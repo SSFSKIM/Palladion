@@ -532,11 +532,10 @@ private:
     // Its stamps (EndStamps: a missing, overwritten or half-written stamp reads as no host end). 4,096 serials: far
     // above what is outstanding at once (frames in flight times their submissions, with marks).
     EndStamps<4096> endStamps;
-    std::atomic<Serial> submittedUpTo{0};       // what the observer may wait for
-    std::atomic<bool> observerOn{false};        // submit wakes the observer only when there is one
-    std::mutex obsM;
-    std::condition_variable obsCv;
-    bool obsStop = false;  // under obsM
+    // It waits on the timeline alone (level-triggered: no wake can be lost between a submit and its wait), so submit
+    // carries nothing of it.
+    std::atomic<bool> observerOn{false}, obsStop{false};
+    std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
     uint64_t endedOnHost(Serial serial) const { return endStamps.get(serial); }
@@ -1079,12 +1078,11 @@ void VkBackend::shutdown() {
     }
     watchCv.notify_all();
     if (watchdog.joinable()) watchdog.join();
+    obsStop = true;  // the observer's wait is bounded at 100 ms
     {
         std::lock_guard<std::mutex> ol(obsM);
-        obsStop = true;
+        if (observer.joinable()) observer.join();
     }
-    obsCv.notify_all();
-    if (observer.joinable()) observer.join();
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1938,9 +1936,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
     }
-    submittedUpTo.store(rec->serial, std::memory_order_release);
     cv.notify_all();
-    if (observerOn.load(std::memory_order_relaxed)) obsCv.notify_all();
 }
 
 void VkBackend::drain(Serial serial) {
@@ -2006,6 +2002,11 @@ void VkBackend::complete() {
         do {
             r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
         } while (r == VK_TIMEOUT);
+        // When this thread first saw it ended: no earlier than the device's end, and late by however long this thread
+        // was elsewhere (a hook). With the observer on, the earlier of this and the observer's stamp is the host end.
+        const uint64_t sight = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                                            std::chrono::steady_clock::now().time_since_epoch())
+                                            .count());
         if (r == VK_SUCCESS && f->loseDevice) r = VK_ERROR_DEVICE_LOST;  // testing: lost as it completes (LoseDevice)
         if (r == VK_ERROR_DEVICE_LOST) {
             std::vector<CmdSet> sets;
@@ -2060,7 +2061,12 @@ void VkBackend::complete() {
             if (vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
                 start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
-        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, endedOnHost(serial));
+        uint64_t hostEnd = 0;
+        if (observerOn.load(std::memory_order_relaxed)) {
+            const uint64_t stamp = endedOnHost(serial);
+            hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
+        core->backendFinished(serial, failed, failed ? f->what : std::string(), start, end, hostEnd);
         popFront(serial);
     }
 }
@@ -2072,19 +2078,14 @@ void VkBackend::observeDeviceEnds() {
     observer = std::thread([this] { observe(); });
 }
 
-// Every wait here is bounded (100 ms) and the close wakes it, so the observer never blocks the close; shutdown joins
-// it before the timeline is destroyed. A lost device ends it: it reports nothing (backendLost is the completion
-// thread's), and a submission it did not stamp is delivered with no host end.
+// It waits on the timeline for the next serial, made or not, 100 ms at a time, and looks at the stop flag between
+// waits, so it never blocks the close; shutdown joins it before the timeline is destroyed. A lost device ends it: it
+// reports nothing (backendLost is the completion thread's). A jump of the counter stamps every serial it passed with
+// one time, which keeps each a lower bound on the hold; a submission that failed at the queue is stamped when a later
+// value passes it, or not at all, and then its host end is the completion thread's first sight.
 void VkBackend::observe() {
     Serial next = doneSerial.load() + 1;
-    for (;;) {
-        {
-            std::unique_lock<std::mutex> l(obsM);
-            obsCv.wait_for(l, std::chrono::milliseconds(100),
-                           [&] { return obsStop || submittedUpTo.load(std::memory_order_acquire) >= next; });
-            if (obsStop) return;
-            if (submittedUpTo.load(std::memory_order_acquire) < next) continue;
-        }
+    while (!obsStop.load()) {
         VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline;

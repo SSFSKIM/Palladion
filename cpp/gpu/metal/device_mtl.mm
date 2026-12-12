@@ -463,13 +463,11 @@ private:
     // event and stamps the host clock as each serial's value arrives, taking no lock of the layer's and calling
     // nothing of the core. Its stamp replaces nothing: backendFinished keeps carrying the commit feedback's end, and
     // the stamp is kept beside it, so the observer's lateness (stamp less that end) is measured here, the figure
-    // Vulkan's observer cannot give. Off unless asked.
+    // Vulkan's observer cannot give. Off unless asked. It waits on the event alone (level-triggered: no wake can be
+    // lost between a submit and its wait), so submit carries nothing of it.
     EndStamps<4096> endStamps;
-    std::atomic<Serial> submittedUpTo{0};
-    std::atomic<bool> observerOn{false};
-    std::mutex obsM;
-    std::condition_variable obsCv;
-    bool obsStop = false;  // under obsM
+    std::atomic<bool> observerOn{false}, obsStop{false};
+    std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
     mutable std::mutex lateM;     // a leaf: the completion thread appends, a test reads
@@ -661,12 +659,11 @@ void MtlBackend::shutdown() {
     }
     watchCv.notify_all();
     if (watchdog.joinable()) watchdog.join();
+    obsStop = true;  // the observer's wait is bounded at 100 ms
     {
         std::lock_guard<std::mutex> ol(obsM);
-        obsStop = true;
+        if (observer.joinable()) observer.join();
     }
-    obsCv.notify_all();
-    if (observer.joinable()) observer.join();
 }
 
 void MtlBackend::observeDeviceEnds() {
@@ -676,18 +673,12 @@ void MtlBackend::observeDeviceEnds() {
     observer = std::thread([this] { observe(); });
 }
 
-// As Vulkan's (device_vk.cpp, VkBackend::observe): every wait bounded at 100 ms and woken by the close, which joins it
-// before the event goes; a serial it did not stamp has no stamp, and nothing waits for one.
+// As Vulkan's (device_vk.cpp, VkBackend::observe): it waits on the event for the next serial, made or not, 100 ms at a
+// time and looks at the stop flag between waits; the close joins it before the event goes. A serial it did not stamp
+// has no stamp, and nothing waits for one.
 void MtlBackend::observe() {
     Serial next = doneSerial.load() + 1;
-    for (;;) {
-        {
-            std::unique_lock<std::mutex> l(obsM);
-            obsCv.wait_for(l, std::chrono::milliseconds(100),
-                           [&] { return obsStop || submittedUpTo.load(std::memory_order_acquire) >= next; });
-            if (obsStop) return;
-            if (submittedUpTo.load(std::memory_order_acquire) < next) continue;
-        }
+    while (!obsStop.load()) {
         uint64_t value = 0;
         @autoreleasepool {
             if (![event waitUntilSignaledValue:next timeoutMS:100]) continue;
@@ -1573,9 +1564,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         lastSubmitted = serial;
         flights.push_back(std::move(f));
     }
-    submittedUpTo.store(serial, std::memory_order_release);
     cv.notify_all();
-    if (observerOn.load(std::memory_order_relaxed)) obsCv.notify_all();
 }
 
 void MtlBackend::drain(Serial serial) {
@@ -1702,8 +1691,17 @@ void MtlBackend::complete() {
                 if (lateness.size() == 65536) lateness.erase(lateness.begin(), lateness.begin() + 4096);
                 lateness.push_back(int64_t(stamp) - int64_t(uint64_t(c.end * 1e9)));
             }
+        // The host end is the feedback's; when the feedback gave none and the observer is on, the earlier of its stamp
+        // and this thread's sight of the signal, as on Vulkan.
+        uint64_t hostEnd = c.end > 0 ? uint64_t(c.end * 1e9) : 0;
+        if (hostEnd == 0 && observerOn.load(std::memory_order_relaxed)) {
+            const uint64_t sight = uint64_t(
+                std::chrono::duration_cast<std::chrono::nanoseconds>(signalled.time_since_epoch()).count());
+            const uint64_t stamp = endStamps.get(serial);
+            hostEnd = stamp && stamp < sight ? stamp : sight;
+        }
         core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
-                              submissionTiming ? uint64_t(c.end * 1e9) : 0, c.end > 0 ? uint64_t(c.end * 1e9) : 0);
+                              submissionTiming ? uint64_t(c.end * 1e9) : 0, hostEnd);
         Flight done;
         {
             std::lock_guard<std::mutex> l(m);

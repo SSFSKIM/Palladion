@@ -166,17 +166,12 @@ TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasur
                     double(late.back()) / 1e6, double(late.front()) / 1e6);
     }
     EXPECT_GE(in.hookMaxNs, uint64_t(kHoldMs) * 1000000);
-    // The hold is measured from the host time the device ended each submission, which every backend reports on this
-    // arm (Vulkan through its observer, whose stamp is its wake time: late by the wake latency, so the hold it shows
-    // is a lower bound, far above half the hook). The first submission's stamp may lose the race to the completion
-    // thread, which then delivers it with no host end; the later ones end during the hook. A backend that reported
-    // none (delivery runs on Vulkan's completion thread, which sees a later submission end only after the hook
-    // returns) would show no hold, and the case fails by name.
-    if (in.endedOnHost == 0) {
-        ADD_FAILURE() << "the backend reported no host end time for " << in.delivered - in.endedOnHost << " of "
-                      << in.delivered << " deliveries: the hold behind a slow hook is not measured";
-        return;
-    }
+    // The hold is measured from the host time the device ended each submission, which every backend reports for every
+    // delivery on this arm: Vulkan's is the earlier of its observer's stamp and the completion thread's first sight of
+    // the end, both no earlier than the device's end, so the hold it shows is a lower bound (far above half the hook).
+    // A delivery with no host end would show no hold, and the case fails by name.
+    EXPECT_EQ(in.endedOnHost, in.delivered) << "deliveries with no host end time: the hold behind a slow hook is not "
+                                               "measured for them";
     EXPECT_GE(in.delayedBehindEarlier, 1u) << "the later submissions ended during the hook";
     EXPECT_GE(in.heldBehindEarlierMaxNs, uint64_t(kHoldMs / 2) * 1000000);
     EXPECT_GE(in.finishToDeliveryMaxNs, in.heldBehindEarlierMaxNs);
