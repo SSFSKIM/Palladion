@@ -337,6 +337,10 @@ bool Varies::own_varies(const EvalStep& step, Span span) const {
       return false;
     case Kind::Geometry: {
       if (geometry_time_[step.node]) return true;
+      // A StepTrail's range (eval/trail.h) grows every frame a clip of its track runs, whatever the
+      // values (static_path.cpp's line): its track holds only StepClips of 2 or more components
+      // (check_trails), none of a discrete property, so each is moving here and clips_vary answers.
+      if (p.trail) return clips_vary(tracks_[p.trail->track], span);
       const std::int32_t w = p.track[std::size_t(P::Geometry)];
       return w >= 0 && clips_vary(tracks_[std::size_t(w)], span);
     }

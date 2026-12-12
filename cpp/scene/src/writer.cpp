@@ -24,6 +24,7 @@
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/eval/trail.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 
@@ -247,6 +248,14 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
     if (!source) return std::nullopt;
     if (memos && memos->narrow.on()) return narrowed(n, i, resource_identity(n.geometry.resource), false);
     return generated(*source);
+  }
+  if (n.geometry.kind == NodeGeometry::Kind::Trail) {
+    // C3 V7's trail (Realizer::geometry): shown whole, its polyline's hash as a resource; else the
+    // range materialised, generated. No range: no draw. Neither memo nor constant slot serves it.
+    const std::optional<eval::TrailRange> range = eval::held_range(*prep(i).trail, n.geometry);
+    if (!range) return std::nullopt;
+    if (range->whole()) return GeometryRef::resource(range->resource);
+    return generated(*eval::materialise_trail(*range));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
@@ -542,8 +551,8 @@ bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
       if (!cut) return false;
       if (cut.get() != n.geometry.path.get()) bounds = finite_point_bounds(*cut);
     }
-  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource) {
-    return false;
+  } else if (n.geometry.kind != NodeGeometry::Kind::PathResource && n.geometry.kind != NodeGeometry::Kind::Trail) {
+    return false;  // a trail as a resource, with its local bounds: the whole polyline's (keeps_plain)
   }
   const std::array<double, 6> world = eval::affine2(transform);
   return form == eval::RebaseForm::Rebased || !eval::overlay_keeps_plain(world, bounds);

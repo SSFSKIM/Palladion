@@ -433,6 +433,63 @@ TEST(SceneCorpus, AStepClipWithoutItsBakeIsRefusedAtOpen) {
   }
 }
 
+/// C3 V7's trail (D11's third carry, its interim form): every mode at 1 and 8 steps over frames before
+/// its first sample, inside each clip (a head point at the shutter steps), in the gap, and past the
+/// end, equal to production, with the self-check comparing each worker's scene, the range included.
+TEST(SceneCorpus, AStepTrail) {
+  for (std::uint32_t keep : {3u, 0u}) {
+    auto built = trailed(keep);
+    ASSERT_TRUE(built);
+    expect_same("step-trail-keep-" + std::to_string(keep), *built);
+  }
+}
+
+/// A trail past K5.d's switch is a resource's case (Writer::past_switch, with its local bounds, the
+/// whole polyline's): its frames there are refused by name, and every other frame equals production.
+TEST(SceneCorpus, AStepTrailPastKFiveDsSwitchIsRefusedByName) {
+  auto built = trailed(3, nullptr, true);
+  ASSERT_TRUE(built);
+  past_switch_frames("step-trail-past-switch", *built);
+}
+
+/// A trail's geometry varies over a span exactly when the span overlaps a clip of its track: a
+/// worker describing the frames in order writes its records (and its reader's) on the frames whose
+/// span from the one before overlaps a clip, and keeps them on every other. With every step varying
+/// it writes them on every frame, and the descriptions are the same bytes.
+TEST(SceneCorpus, AStepTrailsRecordIsWrittenOnTheFramesThatOverlapAClipAndOnNoneElse) {
+  std::vector<std::pair<std::int64_t, std::int64_t>> clips;
+  auto built = trailed(3, &clips);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  OpenOptions every;
+  every.every_step_varies = true;
+  const auto plain = OpenedScene::open(built->file, d), all = OpenedScene::open(built->file, d, every);
+  ASSERT_TRUE(plain && all) << messages(d);
+  const auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const std::int64_t end = e->duration();
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker a(plain), b(all);
+    std::size_t written = 0, kept = 0;
+    for (std::int64_t f = 0; f <= end; ++f) {
+      const std::uint64_t made_a = a.counts().records_made, made_b = b.counts().records_made;
+      const auto x = a.describe(f, steps, d), y = b.describe(f, steps, d);
+      ASSERT_TRUE(x && y) << messages(d);
+      EXPECT_EQ(x->digest, y->digest) << "frame " << f << " at " << steps;
+      // The span (frame f - 1, frame f]: a clip's start or end inside it, or a clip running at its
+      // start (clips_vary); the first frame writes everything.
+      bool overlaps = f == 0;
+      for (const auto& [start, stop] : clips) overlaps = overlaps || (start <= f && f <= stop);
+      const bool made = a.counts().records_made > made_a;
+      EXPECT_EQ(made, overlaps) << "frame " << f << " at " << steps;
+      EXPECT_GT(b.counts().records_made, made_b) << "frame " << f << " at " << steps;
+      (made ? written : kept) += 1;
+    }
+    EXPECT_EQ(written, 11u);  // frame 0, frames 1-6 and 9-12
+    EXPECT_EQ(kept, std::size_t(end + 1) - 11u);
+  }
+}
+
 TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   // The same content under a view group that never moves: its constant draws are resident (their
   // scene maps made at open, the records at first use).
