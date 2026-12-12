@@ -1072,6 +1072,74 @@ TEST(Budget, MemoryOfNoBytesIsRefusedByNameAndNothingIsHeldUncharged) {
     EXPECT_EQ(f.t->liveAllocations(), live0 + 1) << "q's memory alone";
 }
 
+// A hook's target goes outside the device's lock (gpu.h, Recording::onSegment, onDone): a replaced hook, and a hook that
+// replaces itself while it runs, are destroyed with no layer lock held, so what their captures release may call back
+// into the layer.
+TEST(Record, AReplacedHooksTargetIsDestroyedOutsideTheDevicesLock) {
+    struct Probe {
+        std::atomic<int>* destroyed;
+        std::atomic<int>* underLock;
+        ~Probe() {
+            if (detail::layerLocksHeld()) ++*underLock;
+            ++*destroyed;
+        }
+    };
+    std::atomic<int> destroyed{0}, underLock{0};
+    auto probe = [&] { return std::make_shared<Probe>(&destroyed, &underLock); };
+    {
+        Fixture f;
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        auto r = f.record(f.admit(), g);
+        r->onSegment([p = probe()](SegmentEvent&) {});
+        r->onSegment([p = probe()](SegmentEvent&) {});  // the first goes here
+        r->onDone([p = probe()](const Completion&) {});
+        r->onDone([p = probe()](const Completion&) {});  // the first goes here
+        EXPECT_EQ(destroyed.load(), 2);
+        // A hook that replaces itself while it runs: its target's last copy goes when the pump is done with it.
+        bool ran = false;
+        r->onSegment([&, p = probe()](SegmentEvent&) {
+            ran = true;
+            r->onSegment([](SegmentEvent&) {});
+        });
+        EXPECT_EQ(destroyed.load(), 3) << "the second segment hook went when the third replaced it";
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u);
+        f.t->complete(s);
+        EXPECT_TRUE(ran);
+        EXPECT_EQ(destroyed.load(), 4) << "the self-replacing hook has gone";
+        r.reset();
+    }
+    EXPECT_EQ(destroyed.load(), 5) << "every hook has gone";
+    EXPECT_EQ(underLock.load(), 0) << "a hook's target was destroyed under a layer lock";
+}
+
+// Under SyncMode::Oracle a submission is waited for in submit (Backend::drain). Made on the delivering thread (inside a
+// segment hook or a completion waiter), it would wait for the thread that has to complete it: it is refused by name, and
+// the recording with it.
+TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g), second = f.record(frame, g);
+    Serial inner = ~Serial(0);
+    first->onSegment([&](SegmentEvent&) { inner = f.submit(second, 0); });
+    const Serial s = f.submitAll(first);
+    ASSERT_NE(s, 0u);
+    EXPECT_EQ(f.d().wait(s).outcome, Outcome::Completed);
+    EXPECT_EQ(inner, 0u) << "the hook's submit was not refused";
+    EXPECT_EQ(second->state(), RecordingState::Refused);
+    EXPECT_NE(second->refusal().find("delivering thread"), std::string::npos) << second->refusal();
+    // From an owner's thread the same submit goes.
+    auto third = f.record(frame, g);
+    EXPECT_NE(f.submitAll(third), 0u);
+}
+
 TEST(Submit, WaitThrowsOnAFailedSubmission) {
     Fixture f;
     Builder b;

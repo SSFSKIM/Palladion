@@ -104,6 +104,9 @@ struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
 };
 DriverCounts driverCounts();
+// The layer's own locks this thread holds now (the device's, a recording's pins and bump state, the submitters'): zero
+// inside every callback the layer runs and every target it destroys (tests).
+uint32_t layerLocksHeld();
 void resetDriverCounts();
 const char* roleName(Role);
 

@@ -63,6 +63,35 @@ void timedHook(F&& f) {
 }
 }  // namespace
 
+// The layer's own locks (the device's, a recording's pins and bump state, the submitters'), counted per thread as they
+// are held, so a test can tell that a callback runs with none (layerLocksHeld). The backends' leaf locks, held only
+// around their own maps, are not among them.
+thread_local uint32_t tlLayerLocks = 0;
+template <class M>
+class Counted {
+public:
+    void lock() {
+        m_.lock();
+        ++tlLayerLocks;
+    }
+    bool try_lock() {
+        if (!m_.try_lock()) return false;
+        ++tlLayerLocks;
+        return true;
+    }
+    void unlock() {
+        --tlLayerLocks;
+        m_.unlock();
+    }
+
+private:
+    M m_;
+};
+using LayerMutex = Counted<std::recursive_mutex>;
+using LeafMutex = Counted<std::mutex>;
+
+uint32_t layerLocksHeld() { return tlLayerLocks; }
+
 // A lock as the device's entry points take it: uncontended, one try; else the wait is timed and counted by the
 // waiting thread's role (Instruments::lockWaits).
 template <class M>
@@ -83,7 +112,7 @@ public:
 private:
     M& m_;
 };
-using DevLock = TimedLock<std::recursive_mutex>;
+using DevLock = TimedLock<LayerMutex>;
 
 Instruments instruments() {
     Instruments o;
@@ -701,7 +730,7 @@ public:
     SegRef ref(uint32_t seg) const { return {ledger, int32_t(seg)}; }
     // Pins: added by pin() on any thread, read by submit and released at done, under pinM_ (never held across anything
     // else).
-    mutable std::mutex pinM_;
+    mutable LeafMutex pinM_;
     std::vector<std::shared_ptr<RangeImpl>> pins;
     std::vector<std::shared_ptr<RangeImpl>> uploadingPins;
     std::function<void(SegmentEvent&)> segmentHook;
@@ -725,7 +754,7 @@ public:
     };
     // bumpPools, byteWrites and openHeaders are shared by the recording's lists, which run on their own threads with
     // no device lock (NX3): under bumpM_, held only for their own operations.
-    mutable std::mutex bumpM_;
+    mutable LeafMutex bumpM_;
     std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
     // The byte ranges fills and copies have written, by slot, for the slots that can hold an unguarded pool's header
     // (SlotFacts::bumpHeader: a ReadWrite use at kStageCompute alone, which an unguarded pool's use must be), and the
@@ -944,11 +973,11 @@ public:
     void pump();
     // The backend's queue submission of `rec`, outside the device's lock, with submitM_ held (NX3).
     void handToBackend(const std::shared_ptr<SubmissionRec>& rec);
-    std::mutex submitM_;  // submitters only: serials reach the backend in order; never held by a recording thread
+    LeafMutex submitM_;  // submitters only: serials reach the backend in order; never held by a recording thread
 
     // Recursive: an object's destructor takes it, and the last reference to an object may be dropped by a call that
     // already holds it.
-    mutable std::recursive_mutex m_;
+    mutable LayerMutex m_;
     std::condition_variable_any cv_;
     std::unique_ptr<BackendImpl> backend_;
     DeviceOptions opts_;
@@ -1451,7 +1480,7 @@ bool StagedImpl::commit() {
     if (transfer) {
         // At once, on the transfer queue: a submission of its own, made here.
         std::shared_ptr<SubmissionRec> rec;
-        std::unique_lock<std::mutex> order(dev_->submitM_);
+        std::unique_lock<LeafMutex> order(dev_->submitM_);
         {
             DevLock l(dev_->m_);
             range_->state_ = RangeState::Uploading;
@@ -1662,7 +1691,7 @@ void RecordingImpl::releaseHeld(Deferred& d) {
         sb.surface.reset();
     }
     {
-        TimedLock<std::mutex> l(pinM_);
+        TimedLock<LeafMutex> l(pinM_);
         pins.clear();
         uploadingPins.clear();
     }
@@ -1719,7 +1748,7 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
         return p;
     }
     {
-        TimedLock<std::mutex> l(pinM_);
+        TimedLock<LeafMutex> l(pinM_);
         pins.push_back(r);
         if (st == RangeState::Uploading) uploadingPins.push_back(r);
     }
@@ -1732,15 +1761,21 @@ Pin RecordingImpl::pin(const std::shared_ptr<ResidentRange>& range) {
     return p;
 }
 
+// A replaced hook's target is destroyed after the lock is let go: what its captures release may call into the layer.
 void RecordingImpl::onSegment(std::function<void(SegmentEvent&)> fn) {
-    DevLock l(dev->m_);
-    segmentHook = std::move(fn);
+    std::function<void(SegmentEvent&)> replaced;
+    {
+        DevLock l(dev->m_);
+        replaced = std::exchange(segmentHook, std::move(fn));
+    }
 }
 
 void RecordingImpl::onDone(std::function<void(const Completion&)> fn) {
-    std::unique_lock<std::recursive_mutex> l(dev->m_);
+    std::function<void(const Completion&)> replaced;
+    std::unique_lock<LayerMutex> l(dev->m_);
     if (!doneFired) {
-        doneHook = std::move(fn);
+        replaced = std::exchange(doneHook, std::move(fn));
+        l.unlock();
         return;
     }
     const Completion c = doneCompletion;
@@ -1890,7 +1925,7 @@ void PassImpl::bump(const BumpPool& b) {
     if (!r.live()) return;  // a stopped recording records nothing more (its stop was counted once)
     std::string why;
     {
-        TimedLock<std::mutex> l(r.bumpM_);
+        TimedLock<LeafMutex> l(r.bumpM_);
         const PassDecl& pd = r.graph->passes[pass];
         const bool guarded = b.form == BumpForm::Guarded;
         const UseDecl* u = b.use < pd.useCount ? &r.graph->uses[pd.firstUse + b.use] : nullptr;
@@ -1940,7 +1975,7 @@ bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
     RecordingImpl& r = *list->rec;
     std::string refusal;
     {
-        TimedLock<std::mutex> l(r.bumpM_);
+        TimedLock<LeafMutex> l(r.bumpM_);
         const PassDecl& pd = r.graph->passes[pass];
         for (const BumpPool& b : pools) {
             const uint32_t slot = r.graph->uses[pd.firstUse + b.use].slot;
@@ -2177,7 +2212,7 @@ bool ListImpl::copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint6
             if (srcOffset + size > s.bytes || dstOffset + size > t.bytes) return "a copy reaches past its slots";
             if (const uint32_t slot = g.uses[pd.firstUse + uint32_t(dst)].slot; rec->derived->slots[slot].bumpHeader)
             {
-                TimedLock<std::mutex> l(rec->bumpM_);
+                TimedLock<LeafMutex> l(rec->bumpM_);
                 rec->byteWrites[slot].push_back({pass, dstOffset, dstOffset + size});
             }
             return {};
@@ -2212,7 +2247,7 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
         if (sd.kind != SlotKind::Bytes) return "a fill writes a byte slot";
         if (!size || offset + size > sd.bytes) return "a fill reaches past its slot";
         if (const uint32_t slot = g.uses[pd.firstUse].slot; rec->derived->slots[slot].bumpHeader) {
-            TimedLock<std::mutex> l(rec->bumpM_);
+            TimedLock<LeafMutex> l(rec->bumpM_);
             rec->byteWrites[slot].push_back({pass, offset, offset + size});
         }
         return {};
@@ -2549,7 +2584,7 @@ void DeviceImpl::reclaimStep(bool idle) {
 }
 
 void DeviceImpl::reclaimLoop() {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    std::unique_lock<LayerMutex> l(m_);
     while (!stopping_) {
         if (pressure_) {
             const bool idle = idleLocked();
@@ -3175,6 +3210,9 @@ bool writesIn(const PassGraph& g, uint32_t slot, uint32_t seg) {
 // submitters alone take (before the device's lock): serials reach the backend in the order they were given, and no
 // recording thread waits on a submission in progress.
 Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
+    // Under Oracle, submit waits for the submission (Backend::drain). On the delivering thread (inside a segment hook or
+    // a completion waiter) it would wait for the thread that has to complete it.
+    const bool waitsForItself = opts_.sync == SyncMode::Oracle && role() == Role::Delivering;
     RoleScope role_(Role::Submitting);
     struct Timed {
         uint64_t t0 = nowNs();
@@ -3186,7 +3224,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
     std::shared_ptr<SubmissionRec> rec;
-    std::unique_lock<std::mutex> order(submitM_);
+    std::unique_lock<LeafMutex> order(submitM_);
     {
         DevLock l(m_);
         bool refused = false;
@@ -3206,13 +3244,16 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             std::string why;
             const PassGraph& g = *r->graph;
             if (!r->live()) why = "the recording is no longer recording";
+            else if (waitsForItself)
+                why = "under SyncMode::Oracle a submit waits for its submission, and this one was made on the delivering "
+                      "thread (in a segment hook or a completion waiter), which would have to complete it";
             else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
             else if (r->listsEnded_[ref.segment].load(std::memory_order_acquire) != g.segments[ref.segment].listCount)
                 why = "segment " + std::to_string(ref.segment) + " has lists not ended";
             // An unguarded pool's header no fill or copy had covered when it was declared: every earlier pass is
             // recorded now (this segment's lists have ended, and every earlier segment was submitted).
             {
-                TimedLock<std::mutex> hl(r->bumpM_);  // later segments' lists may be recording beside it
+                TimedLock<LeafMutex> hl(r->bumpM_);  // later segments' lists may be recording beside it
                 for (const RecordingImpl::OpenHeader& h : r->openHeaders)
                     if (why.empty() && r->derived->segmentOfList[r->derived->listOfPass[h.pass]] == ref.segment &&
                         !r->headerWritten(h.pass, h.slot, h.offset))
@@ -3271,7 +3312,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 r->ledger->serial[seg] = serial;
                 SegmentRec sr;
                 {
-                    std::lock_guard<std::mutex> pl(r->pinM_);
+                    std::lock_guard<LeafMutex> pl(r->pinM_);
                     st.uploads = r->uploadingPins;
                     for (auto& p : r->pins) sr.pinned.push_back(p->alloc.id);
                 }
@@ -3368,7 +3409,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 }
 
 void DeviceImpl::pump() {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    std::unique_lock<LayerMutex> l(m_);
     if (delivering_) return;
     delivering_ = true;
     for (;;) {
@@ -3431,6 +3472,7 @@ void DeviceImpl::pump() {
             if (hook) {
                 l.unlock();
                 timedHook([&] { hook(ev); });
+                hook = nullptr;  // the last copy, if the hook replaced itself: destroyed with no lock held
                 l.lock();
             }
             st.inHook = false;
@@ -3489,7 +3531,7 @@ void DeviceImpl::pump() {
 }
 
 void DeviceImpl::onComplete(Serial serial, std::function<void(const Completion&)> fn) {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    std::unique_lock<LayerMutex> l(m_);
     if (serial <= delivered_) {
         Completion c;
         try {
@@ -3528,7 +3570,7 @@ Serial DeviceImpl::mark() {
 }
 
 Completion DeviceImpl::wait(Serial serial) {
-    std::unique_lock<std::recursive_mutex> l(m_);
+    std::unique_lock<LayerMutex> l(m_);
     if (serial >= nextSerial_) throw SubmissionFailed(serial, Outcome::Failed, "no such submission");
     cv_.wait(l, [&] { return delivered_ >= serial; });
     const Completion c = answer(serial);
@@ -3625,7 +3667,7 @@ Serial DeviceImpl::flushUploads() {
     RoleScope role_(Role::Submitting);
     std::shared_ptr<SubmissionRec> rec;
     {
-        std::unique_lock<std::mutex> order(submitM_);
+        std::unique_lock<LeafMutex> order(submitM_);
         {
             DevLock l(m_);
             if (!queuedUploads_.empty()) {
@@ -3838,7 +3880,7 @@ Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
 size_t trackedByteWrites(Recording& r) {
     auto& ri = static_cast<RecordingImpl&>(r);
-    TimedLock<std::mutex> l(ri.bumpM_);
+    TimedLock<LeafMutex> l(ri.bumpM_);
     size_t n = 0;
     for (const auto& [slot, w] : ri.byteWrites) n += w.size();
     return n;
