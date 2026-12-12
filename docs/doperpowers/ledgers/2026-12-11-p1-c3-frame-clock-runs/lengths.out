@@ -1,0 +1,5 @@
+fps 24: counts that are not N, of 108000: {'non-static, R = N/fps': 35999, 'non-static, R = (N - 1/2)/fps': 0, 'frozen, R = N/fps': 0, 'frozen, R = (N + 1/2)/fps': 0}
+fps 25: counts that are not N, of 108000: {'non-static, R = N/fps': 2742, 'non-static, R = (N - 1/2)/fps': 0, 'frozen, R = N/fps': 10796, 'frozen, R = (N + 1/2)/fps': 0}
+fps 30: counts that are not N, of 108000: {'non-static, R = N/fps': 8831, 'non-static, R = (N - 1/2)/fps': 0, 'frozen, R = N/fps': 1632, 'frozen, R = (N + 1/2)/fps': 0}
+fps 50: counts that are not N, of 108000: {'non-static, R = N/fps': 2742, 'non-static, R = (N - 1/2)/fps': 0, 'frozen, R = N/fps': 10796, 'frozen, R = (N + 1/2)/fps': 0}
+fps 60: counts that are not N, of 108000: {'non-static, R = N/fps': 8831, 'non-static, R = (N - 1/2)/fps': 0, 'frozen, R = N/fps': 1632, 'frozen, R = (N + 1/2)/fps': 0}

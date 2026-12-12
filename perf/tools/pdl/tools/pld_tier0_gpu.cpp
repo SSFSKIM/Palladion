@@ -48,7 +48,8 @@ const char* kUsage = R"(usage:
       the frames, segment and pixel counts, the GPU time of the resolve at a sustained clock (each
       of S sampled frames submitted R times back to back, the median of the later half), the
       pipelined rate over every frame (strip build, upload and resolve with K frames in flight),
-      and the load average. --entity also writes the entity buffer, which FD5 renders on request.
+      the device's upload staging pool after the sustained and after the pipelined loop (chunks
+      allocated, freed and held, bytes held), and the load average. --entity also writes the entity buffer, which FD5 renders on request.
 defaults: --frames all, --scales 1, --modes hybrid64,analytic,mask64, --widths 8,16,32,64,
           --tolerances 0.05, --threads 0 (hardware), --slots 3, --sustain 20, --samples 12,
           --backend metal on macOS, vulkan elsewhere
@@ -345,6 +346,17 @@ int cmd_check(const Args& a) {
   return failed || dev->errorCount() ? 1 : 0;
 }
 
+// The device's upload staging pool as its counters show it (rhi::SyncCounters): chunks allocated and freed so far,
+// and the chunks and bytes it holds now.
+std::string staging_state(rhi::Device& d) {
+  const rhi::SyncCounters k = d.syncCounters();
+  char b[200];
+  std::snprintf(b, sizeof b, "{\"chunks_allocated\": %llu, \"chunks_freed\": %llu, \"chunks_held\": %llu, \"bytes_held\": %llu}",
+                (unsigned long long)k.stagingChunks, (unsigned long long)k.stagingChunksFreed,
+                (unsigned long long)(k.stagingChunks - k.stagingChunksFreed), (unsigned long long)k.stagingBytesHeld);
+  return b;
+}
+
 int cmd_replay(const Args& a) {
   if (a.files.size() != 1) throw std::runtime_error("replay needs one FILE.pdl");
   perf::pdl::File file = read_input(a.files[0], 0);
@@ -408,6 +420,7 @@ int cmd_replay(const Args& a) {
             }
             gpu_ms.push_back(median(t));
           }
+          const std::string staging_sustain = staging_state(*dev);
           // Pipelined: build, upload and resolve every frame with `slots` frames in flight.
           rhi::FrameSlots fs_slots(*dev, slots_n);
           double t0 = now_ms();
@@ -421,16 +434,18 @@ int cmd_replay(const Args& a) {
           }
           fs_slots.drain();
           const double wall = now_ms() - t0;
+          const std::string staging_pipelined = staging_state(*dev);
           std::printf(
               "{\"width\": %d, \"height\": %d, \"scale\": %s, \"tolerance\": %s, \"mode\": \"%s\", \"wide\": %d, "
               "\"frames\": %zu, \"cpu_ms_median\": %.3f, \"cpu_ms_mean\": %.3f, \"segments_mean\": %.0f, "
               "\"commands_mean\": %.0f, \"mask_px_mean\": %.0f, \"self_mask_px_mean\": %.0f, \"alpha_px_mean\": %.0f, "
               "\"fill_px_mean\": %.0f, \"complex_tiles4_mean\": %.0f, \"gpu_ms_median\": %.4f, \"gpu_ms_mean\": %.4f, "
-              "\"pipelined_fps\": %.1f, \"pipelined_ms\": %.3f, \"slots\": %u, \"threads\": %d, \"entity\": %s, \"load\": %s}\n",
+              "\"pipelined_fps\": %.1f, \"pipelined_ms\": %.3f, \"slots\": %u, \"threads\": %d, \"entity\": %s, "
+              "\"staging_after_sustain\": %s, \"staging_after_pipelined\": %s, \"load\": %s}\n",
               W, H, fmt(scale).c_str(), fmt(tol).c_str(), ms.c_str(), ww, frames.size(), median(cpu), mean(cpu),
               segments / nf, commands / nf, mask_px / nf, self_mask_px / nf, alpha_px / nf, fill_px / nf, complex4 / nf,
               median(gpu_ms), mean(gpu_ms), nf * 1000.0 / wall, wall / nf, slots_n, pool.size(), a.entity ? "true" : "false",
-              load_average().c_str());
+              staging_sustain.c_str(), staging_pipelined.c_str(), load_average().c_str());
           std::fflush(stdout);
         }
       }

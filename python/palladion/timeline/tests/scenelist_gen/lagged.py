@@ -4,7 +4,7 @@ replacement or copy that writes it, a `FadeTransform` to it), and a later replac
 that writes into that owner, played in the pinned Manim CE 0.20.1's dry run as
 `generate.py` plays a case (its vocabulary, with `run_time` and `lag_ratio`).
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/lagged.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/lagged.py
 
 writes `lagged.json` beside this file. Manim makes its list edits at a group's set-up and
 clean-up, never at a member's own start or end, so a member's length and the lag move
@@ -72,6 +72,7 @@ def main() -> None:
     spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
+    gen.require_hash_seed()
     rng, cases, excluded = random.Random(SEED), [], {}
     for n in range(COUNT):
         c = case(rng, n)
@@ -82,7 +83,7 @@ def main() -> None:
             continue
         cases.append(c)
     out = {"manim": gen.M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/lagged.py",
-           "seed": SEED, "tried": COUNT, "excluded": excluded, "cases": cases}
+           "hash_seed": gen.HASH_SEED, "seed": SEED, "tried": COUNT, "excluded": excluded, "cases": cases}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     print(f"{len(cases)} cases of {COUNT} (excluded {excluded}) -> {OUT.name}")
 

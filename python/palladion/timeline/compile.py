@@ -103,12 +103,14 @@ class _Place:
     index: int
 
 
-def wire(scene) -> bytes:
-    """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back."""
+def wire(scene, arm=None) -> bytes:
+    """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
+    `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
+    default, is the tree's, with the scene-list model's verdicts computed beside it."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
-        compiler = Compiler(scene)
+        compiler = Compiler(scene, arm)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
@@ -139,8 +141,9 @@ def _current(cur):
 
 
 class Compiler(PresenceMixin):
-    def __init__(self, scene):
+    def __init__(self, scene, arm=None):
         self.s, self.core = scene, scene.core
+        self.arm = arm
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not "

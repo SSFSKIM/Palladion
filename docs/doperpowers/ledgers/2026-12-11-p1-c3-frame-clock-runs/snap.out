@@ -1,0 +1,8 @@
+f(t) = t: play of 0.25 s = 8 frames; x at frames 0..7 then the next play's frames: [0.0, 0.166667, 0.333333, 0.5, 0.666667, 0.833333, 1.0, 1.166667, 1.0, 1.0, 1.0]
+   Manim f((k/30)/0.2) at k < 8: [0.0, 0.166667, 0.333333, 0.5, 0.666667, 0.833333, 1.0, 1.166667]; equal to the run: True
+   the plan's alpha, frames 0..8 (frame 8 = the next play's first frame, alpha 1): [0.0, 0.166667, 0.333333, 0.5, 0.666667, 0.833333, 1.0, 1.166667, 1.0]; equal to the run: True
+   with the authored run time 0.25 s in place of the child's length 8/30 s: [0.0, 0.15625, 0.3125, 0.46875, 0.625, 0.78125, 0.9375, 1.09375]; equal to the run: False
+f(t) = t*t: play of 0.25 s = 8 frames; x at frames 0..7 then the next play's frames: [0.0, 0.027778, 0.111111, 0.25, 0.444444, 0.694444, 1.0, 1.361111, 1.0, 1.0, 1.0]
+   Manim f((k/30)/0.2) at k < 8: [0.0, 0.027778, 0.111111, 0.25, 0.444444, 0.694444, 1.0, 1.361111]; equal to the run: True
+   the plan's alpha, frames 0..8 (frame 8 = the next play's first frame, alpha 1): [0.0, 0.027778, 0.111111, 0.25, 0.444444, 0.694444, 1.0, 1.361111, 1.0]; equal to the run: True
+   with the authored run time 0.25 s in place of the child's length 8/30 s: [0.0, 0.024414, 0.097656, 0.219727, 0.390625, 0.610352, 0.878906, 1.196289]; equal to the run: False
