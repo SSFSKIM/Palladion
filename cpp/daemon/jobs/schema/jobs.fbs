@@ -1,4 +1,4 @@
-// The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those this file registers,
+// The payloads of palladiond's jobs (C1 FD14, contract Y8 extended): those src/jobs.cpp registers,
 // build, render, sheet, keys, lint, dump, blobs, pick, encode and frame; and `solve`, which
 // registers itself from src/solve.cpp (C3, on leave: it touches no device, renderer or frame
 // state).
