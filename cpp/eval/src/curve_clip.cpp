@@ -229,7 +229,9 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
-                                                const std::array<double, 2>& half, std::size_t* grown_box_drops) {
+                                                const std::array<double, 2>& half, std::size_t* grown_box_drops,
+                                                Bounds* cut_bounds) {
+  if (cut_bounds) *cut_bounds = local_bounds;  // until a cut is made
   if (!path || !path->complete || local_bounds.empty()) return path;
   const Affine m(world);
   // Wholly inside, in constant time (a static plot in view, every frame): an affine map
@@ -246,10 +248,17 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   auto out = std::make_shared<EvaluatedPath>();
   const auto& pts = path->points;
   bool pen = false;  // the last point written ends the run being drawn
+  // The cut's bounds, in the order its points are written, as a pass over the cut would take them.
+  constexpr double kInf = std::numeric_limits<double>::infinity();
+  double lo_x = kInf, lo_y = kInf, hi_x = -kInf, hi_y = -kInf;
   auto put = [&](S::PathVerb verb, double x, double y) {
     out->verbs.push_back(std::uint8_t(verb));
     out->points.push_back(x);
     out->points.push_back(y);
+    lo_x = std::min(lo_x, x);
+    lo_y = std::min(lo_y, y);
+    hi_x = std::max(hi_x, x);
+    hi_y = std::max(hi_y, y);
   };
   // Each point's outcode, taken once and carried to the segment it starts. A segment wholly beyond
   // one edge, or wholly in a finite box, is decided here as cut_line decides it (an outcode of 0
@@ -285,6 +294,13 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     if (!pen || c0) put(S::PathVerb::MoveTo, p0[0], p0[1]);
     put(S::PathVerb::LineTo, p1[0], p1[1]);
     pen = !c1;
+  }
+  if (cut_bounds) {
+    *cut_bounds = Bounds{};
+    if (!out->points.empty()) {
+      cut_bounds->min = {lo_x, lo_y, 0};
+      cut_bounds->max = {hi_x, hi_y, 0};
+    }
   }
   return out;
 }

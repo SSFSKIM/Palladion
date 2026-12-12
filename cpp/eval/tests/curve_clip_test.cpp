@@ -8,6 +8,7 @@
 #include <limits>
 #include <numbers>
 #include <cstdio>
+#include <cstring>
 #include <optional>
 #include <random>
 #include <string>
@@ -64,6 +65,38 @@ TEST(CurveClip, TheBoxIsTwoHundredFiftySixFramesAboutTheCentre) {
 TEST(CurveClip, APathWhollyInsideIsReturnedItself) {
   const auto p = polyline({{V::MoveTo, {-5, -5}}, {V::LineTo, {5, 5}}, {V::LineTo, {9, -9}}});
   EXPECT_EQ(clip_curve(p, bounds_of(*p), kIdentity, {10, 10}).get(), p.get());
+}
+
+TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
+  // K5.d's switch reads them in place of a pass over the cut, so they must be that pass's bit for
+  // bit: the same comparisons in the order the points are written, so of -0 and +0 the first written
+  // is kept, by min and by max alike (std::min and std::max keep their first argument on a tie).
+  const std::array<double, 2> half{10, 10};
+  auto check = [&](const std::shared_ptr<const EvaluatedPath>& p, const char* what) {
+    Bounds got;
+    const auto out = clip_curve(p, bounds_of(*p), kIdentity, half, nullptr, &got);
+    const Bounds want = out == p ? bounds_of(*p) : bounds_of(*out);
+    EXPECT_EQ(std::memcmp(&want, &got, sizeof want), 0) << what;
+    return got;
+  };
+  // A cut whose first written point has x = -0, then x = +0: both bounds keep -0; the other order, +0.
+  const Bounds neg = check(polyline({{V::MoveTo, {-0.0, 5}}, {V::LineTo, {0.0, 1e9}}}), "-0 first");
+  EXPECT_TRUE(std::signbit(neg.min[0]) && std::signbit(neg.max[0]));
+  const Bounds pos = check(polyline({{V::MoveTo, {0.0, 5}}, {V::LineTo, {-0.0, 1e9}}}), "+0 first");
+  EXPECT_TRUE(!std::signbit(pos.min[0]) && !std::signbit(pos.max[0]));
+  // The source returned whole: its own bounds as given, not its points'.
+  const auto inside = polyline({{V::MoveTo, {-1, -1}}, {V::LineTo, {1, 1}}});
+  Bounds given;
+  given.min = {-5, -5, 0};
+  given.max = {5, 5, 0};
+  Bounds got;
+  EXPECT_EQ(clip_curve(inside, given, kIdentity, half, nullptr, &got), inside);
+  EXPECT_EQ(std::memcmp(&given, &got, sizeof got), 0);
+  // An empty cut: a pass over no points (empty, z as Bounds{} holds it).
+  const Bounds none = check(polyline({{V::MoveTo, {20, 20}}, {V::LineTo, {30, 1e9}}}), "empty");
+  EXPECT_TRUE(none.empty());
+  // A run that leaves and comes back: two runs, one bounds.
+  check(polyline({{V::MoveTo, {-5, 0}}, {V::LineTo, {0, 1e9}}, {V::LineTo, {5, 0}}, {V::LineTo, {6, 1}}}), "two runs");
 }
 
 TEST(CurveClip, AnIncompletePathPassesUntouched) {
@@ -1233,6 +1266,7 @@ struct Tally {
 struct Sweep {
   std::size_t segments = 0, both_far = 0;
   std::size_t grown_drops = 0;     // segments the clip's grown-box comparison dropped
+  std::size_t bounds_checked = 0, bounds_differ = 0;  // the clip's returned bounds against a pass's
   std::string drops_by_matrix;     // where they were
   std::size_t ordinary = 0, ordinary_drops = 0;  // in the ordinary range, and dropped there
   std::string ordinary_drop_at;
@@ -1343,8 +1377,16 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
         ++segments;
         const auto p = polyline({{V::MoveTo, a}, {V::LineTo, b}});
         std::size_t drops = 0;
-        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops);
+        Bounds cut_bounds;
+        const auto out = clip_curve(p, bounds_of(*p), m, half, &drops, &cut_bounds);
         grown_drops += drops;
+        // The bounds the clip returns are, bit for bit, a pass's over what it returns (K5.d's
+        // switch reads them in that pass's place): the source's own when it is returned whole.
+        {
+          const Bounds want = out == p ? bounds_of(*p) : bounds_of(*out);
+          ++bounds_checked;
+          if (std::memcmp(&want, &cut_bounds, sizeof want) != 0) ++bounds_differ;
+        }
         const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
         const int c0 = code(world_a), c1 = code(world_b);
         const double size_ab = ends_size(a, b);
@@ -1534,6 +1576,8 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     ordinary += w.ordinary;
     EXPECT_GT(w.segments, 4200000u);
     EXPECT_GT(w.both_far, 0u);
+    EXPECT_EQ(w.bounds_checked, w.segments);
+    EXPECT_EQ(w.bounds_differ, 0u) << name << ": the clip's bounds differ from a pass over its cut";
     EXPECT_EQ(w.ordinary_drops, 0u) << name << ": the grown box dropped " << w.ordinary_drops
                                     << " segments in the ordinary range, as at " << w.ordinary_drop_at;
     for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_, &w.grown})

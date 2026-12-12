@@ -230,10 +230,15 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 /// drawable. A run that leaves the box and comes back becomes two runs. Where
 /// `grown_box_drops` is given, it counts the segments dropped because a cut imaged beyond
 /// the grown box (for the sweep, which asserts there are none in the ordinary range).
+/// Where `cut_bounds` is given, it receives the bounds of what is returned, as the snapshot's
+/// K5.d switch reads them (RebaseInput::bounds): `local_bounds` when `path` itself is
+/// returned, else the bounds of the cut's points, taken as each is written (every point the
+/// clip writes is finite), in a z of 0; an empty cut's are empty.
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half,
-                                                std::size_t* grown_box_drops = nullptr);
+                                                std::size_t* grown_box_drops = nullptr,
+                                                Bounds* cut_bounds = nullptr);
 
 // -- The view cut of a re-based overlay draw (C3 V7, K5.d) ------------------------------
 // A draw under the view group whose magnitude passes the switch (frame_snapshot.cpp, the

@@ -573,8 +573,10 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p);
 /// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
 /// curve for every reader; only the drawing is cut.
+/// Where `bounds` is given, it receives the drawn path's bounds (clip_curve's `cut_bounds`;
+/// the node's local bounds for a path drawn as it is).
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i);
+                                                std::uint32_t i, Bounds* bounds = nullptr);
 /// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
@@ -623,11 +625,12 @@ struct RebaseInput {
   /// The draw's transform's 2D affine, in affine2's order (m0, m1, m4, m5, m12, m13): whichever
   /// product the caller composes (the snapshot: the node's world). Nothing else of a Mat4 is read.
   std::array<double, 6> world{};
-  /// The bounds of the geometry the plain form writes: for a clipped plot, its cut's, the finite
-  /// points' bounds as a pass over the cut takes them; otherwise the node's local bounds. A cut
-  /// plot's local bounds in their place would flip the form at exactly kRebaseM0. They are the
-  /// cut's as written: no rectangle derived from the node's bounds and the clip's box stands in for
-  /// them, since the points the clip places can pass both, by its placement error (curve_clip.h).
+  /// The bounds of the geometry the plain form writes: for a clipped plot, its cut's, as the clip
+  /// takes them while it writes the cut (clip_curve's `cut_bounds`: the node's local bounds when
+  /// the cut is the path itself); otherwise the node's local bounds. A cut plot's local bounds in
+  /// their place would flip the form at exactly kRebaseM0. They are the cut's as written: no
+  /// rectangle derived from the node's bounds and the clip's box stands in for them, since the
+  /// points the clip places can pass both, by its placement error (curve_clip.h).
   Bounds bounds;
   /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
   /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does
