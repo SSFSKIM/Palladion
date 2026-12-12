@@ -672,17 +672,24 @@ Figures (untimed counts, `palladion-cpu`, at `b68893795`; the self-check off for
 
 - **The windowed variant** (ZIndex tweened over frames 8 to 12 of 24): movers are placed only on frames 8 to 12 (1 a step). Every other frame places 0, visits 3 (24 at 8 steps) at both sizes, and hashes 1 group a step.
 - **715 movers, one in each of 715 parents:** 1,431 visits a step, 9,782 comparisons (13.7 a mover: a search of 13 siblings and the sort of the insertions), and 1 group a step once the order holds. Under one parent: 1,431 visits and 10,148 to 12,642 comparisons.
-- **The worst case** (`root_rank`: a root square crossing every equation once, at frame 12) rehashes every group on the one frame it crosses. It was measured on C12's word with `pld-scene cost --steps 1` at `b68893795`, untimed steady clock, one thread, one round, the self-check off.
-  - Host: `palladion-cpu`, 64 vCPUs. The load was 15.67 at the start (18:35:08Z) and 13.08 at the end, with no N2 or N3 run beside it.
-  - Draw counts are from the runs' own output.
+- **The worst case** (`root_rank`: a root square crossing every equation once, at frame 12) rehashes every group on the one frame it crosses. It was measured on C12's word with `pld-scene cost --steps 1` at `b68893795`, the self-check off. **The figure is for M3's list hash, a leaf per draw kept with its record**, not for the ruled four-to-a-leaf form. Under M3's form a reorder only regroups leaves that already exist: it rehashes the groups over 32 bytes a draw, and no leaf is remade.
+  - Run conditions: one round, untimed, one thread, `palladion-cpu` with 64 vCPUs, load 15.7 at the start and 13.1 at the end (18:35:08Z to 18:35:21Z), no N2 or N3 run beside it. Draw counts are from the runs' own output.
 
 | draws | the crossing frame (frame 12) | of which the list hash | every frame after the first (mean, 24 frames) | production's snapshot (+ key) | worker bytes |
 |---|---|---|---|---|---|
 | 10,012 | 0.085 ms | 0.076 ms (20 of 20 groups) | 0.011 ms | 7.4 (8.7) ms | 6,433 |
 | 100,004 | 0.97 ms | 0.91 ms (196 of 196) | 0.072 ms | 110 (126) ms | 12,065 |
 
-  - So a reorder costs about one full list-hash rewrite, paid on the frame where the order changes. That is C's threshold: about 9 ns a draw for each frame that reorders a long list. NEON was not measured.
-- **The packages for the closing pass:** `DISABLED_WriteSparsePackages` writes `rank`, `rank_window`, `ranks` and `root_rank` at 715 and 7,143 copies, for `pld-scene verify --all-modes` under the self-check.
+  - **Under the four-to-a-leaf form the worst case is not measured yet.** There, a draw that crosses the list shifts which records every leaf after it holds. So every such leaf is remade from its records' encodings before the groups are rehashed. By D18's table (about 21 ns a record on AVX-512, 69 on NEON) that is about 2 ms and 7 ms at 100,000 draws, against about 0.2 and 0.7 ms at 10,000. It is measured again, on both instruction sets, when the leaf is wired in with D18's record.
+  - **What a worker holds on this fixture.** These are worked from `Worker::state_bytes` (worker.cpp), since the tool prints only the total.
+    - The two varying nodes (the moving glyph and the root square), owned by the one step scene: 2 × 1,464 = 2,928 B at both sizes.
+    - The kept L2 group hashes, 32 B a group: 20 × 32 = 640 B at 10,012 draws, and 196 × 32 = 6,272 B at 100,004. The difference between the two sizes, 5,632 B, is exactly (196 − 20) × 32: this term follows the list's length, as M3's accepted remainder does.
+    - The rest, 2,865 B at both sizes, is not split further by the tool. It holds:
+      - the worker's own state and its one step-scene slot, with that scene's shell (time, reads, framed products) and the resident view's;
+      - the kept records, the glyph's and the square's Draw2 blocks with their per-slot bookkeeping (the dirty flags, the geometry identities, the local advances);
+      - the list's pieces (16 B each, a few: the runs split at the mover);
+      - the two movers' places;
+      - the analysis scratch.
 
 ### Item 2: the leaf of four records, isolated (`4c5682387`)
 
