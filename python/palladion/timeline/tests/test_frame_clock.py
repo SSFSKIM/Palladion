@@ -4,8 +4,11 @@ and the guard. Each refusal's remedy is applied as worded and built."""
 
 from __future__ import annotations
 
+import functools
+import json
 import re
 from fractions import Fraction
+from pathlib import Path
 
 import numpy as np
 
@@ -15,6 +18,7 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.mobject.handle import Mobject
 from palladion.timeline.animation import Animation
+from palladion.timeline.composition import AnimationGroup
 
 
 def _compiler(monkeypatch, scene, refused: str | None = None):
@@ -1029,3 +1033,169 @@ def test_the_three_rows_name_the_form_under_the_option() -> None:
                        ("pause", "`Wait(d, frozen_frame=True)`")):
         with pytest.raises(Exception, match=re.escape(form)):
             getattr(s, name)(1)
+
+
+# -- group timings in the release's float64 (review finding 1), and a Succession whose time
+# runs past its own length in its play (finding 4): read from V10's group_timings golden ------
+
+GROUP_TIMINGS = Path(__file__).resolve().parents[4] / "tests" / "parity" / "goldens" / "group_timings.json"
+_GROUP_RATES = {"linear": P.linear, "smooth": P.smooth, "rush_into": P.rush_into, "rush_from": P.rush_from,
+                "double_smooth": P.double_smooth, "ease_in_out_sine": P.ease_in_out_sine,
+                "short (0.8 t)": lambda t: 0.8 * t}
+_GROUP_KINDS = {"LaggedStart": P.LaggedStart, "AnimationGroup": P.AnimationGroup, "Succession": P.Succession}
+
+
+@functools.cache
+def _group_timings() -> dict:
+    """The golden, read in place: absent is a failure, never a skip."""
+    assert GROUP_TIMINGS.is_file(), f"{GROUP_TIMINGS} is absent: V10's group-timings golden is needed"
+    return json.loads(GROUP_TIMINGS.read_text())
+
+
+def _golden_case(name: str) -> dict:
+    return next(c for c in _group_timings()["cases"] if c["name"] == name)
+
+
+def _group_of(spec, member=lambda r: TL.Wait(r), clock="manim"):
+    """A spec of the golden as the SDK's group (its members `member(run_time)`, "FadeIn" one of
+    1 s), marked with the clock as the compile marks it."""
+    if isinstance(spec, dict):
+        kw = {"rate_func": _GROUP_RATES[spec["rate"]]}
+        if spec["lag"] is not None:
+            kw["lag_ratio"] = spec["lag"]
+        if spec["run_time"] is not None:
+            kw["run_time"] = spec["run_time"]
+        g = _GROUP_KINDS[spec["kind"]](*[_group_of(m, member, clock) for m in spec["members"]], **kw)
+        g._frame_clock = clock
+        return g
+    return member(1.0 if spec == "FadeIn" else spec)
+
+
+def test_group_timings_are_the_releases_at_every_case_of_the_golden() -> None:
+    """Every case of V10's golden (3,007, at 15, 30 and 60 fps): the group's run time is the
+    release's float exactly; the play's count is the golden's; a Succession's hand-offs to and
+    from each member (its begin and finish) are the golden's; a lagged group's member first
+    moves and reaches 1 on the golden's frames (its alpha over float end - start, clipped),
+    the clean-up's finish counting where the loop does not reach it."""
+    from palladion.timeline import compile as C
+
+    for case in _group_timings()["cases"]:
+        g = _group_of(case["spec"]["group"])
+        _, ends, M, R = C._manim_timings(g)
+        assert R == case["run_time"], case["name"]
+        for fps, got in case["fps"].items():
+            T_ = 1 / int(fps)
+            frames = C._count_at(max(R, case["spec"].get("beside") or 0.0), T_)
+            assert frames == got["frames"], (case["name"], fps)
+            top = {k: v for k, v in got["members"].items() if "." not in k}
+
+            def alpha(k):
+                return (k * T_) / R if R else 1.0
+            if isinstance(g, P.Succession):
+                b = C._handoffs(g.rate_func, M, ends, alpha, frames, True)
+                assert {str(i): [b[i] if i else -1, b[i + 1]] for i in range(len(g.animations))} == \
+                    {k: v[:2] for k, v in top.items()}, (case["name"], fps)
+                continue
+            for k, a in enumerate(g.animations):
+                p = [g.member_progress(k, g.group_time(alpha(f))) for f in range(frames)]
+                moving = next((f for f, x in enumerate(p) if x > 0), None)
+                done = next((f for f, x in enumerate(p) if x >= 1), None)
+                if isinstance(a, AnimationGroup):  # a nested group: its own progress is not interpolated to 1
+                    assert moving == top[str(k)][3], (case["name"], fps, k)
+                    continue
+                assert [frames if moving is None else moving, frames if done is None else done] == \
+                    top[str(k)][3:5], (case["name"], fps, k)
+
+
+@pytest.mark.parametrize("name", ["review: LaggedStart of 10 FadeIn at lag 0.1", "review: Succession(0.1, 0.2, 0.3)",
+                                  "review: Succession(0.2, 0.7, 0.15, run_time=0.7)"])
+@pytest.mark.parametrize("fps", ["15", "30", "60"])
+def test_the_reviews_three_groups_build_the_releases_count_and_hand_offs(monkeypatch, name, fps) -> None:
+    """Built: LaggedStart of 10 FadeIn at lag 0.1 takes 57 frames at 30 fps (58 by the exact
+    rationals); Succession(0.1, 0.2, 0.3) 19 (18); Succession(0.2, 0.7, 0.15, run_time=0.7)
+    hands off at frame 5 (4), its max_end_time 1.0499999999999998 in the release."""
+    case = _golden_case(name)
+    s = TL.Scene(fps=int(fps), frame_clock="manim")
+    g = _group_of(case["spec"]["group"], member=lambda r: P.FadeIn(P.Dot(), run_time=r))
+    s.timeline = TL.Sequential(g)
+    c = _compiler(monkeypatch, s)
+    got = case["fps"][fps]
+    assert c.frames(c.root_child(g)) == got["frames"]
+    if isinstance(g, P.Succession):
+        _, bounds, _, _ = c._f1_bounds(g, None)
+        assert [[b if i else -1, bounds[i + 1]] for i, b in enumerate(bounds[:-1])] == \
+            [got["members"][str(i)][:2] for i in range(len(g.animations))]
+
+
+@pytest.mark.parametrize("beside", [True, False])
+@pytest.mark.parametrize("fps", ["15", "30", "60"])
+def test_a_succession_whose_time_passes_its_own_length_runs_on_in_its_play(monkeypatch, beside, fps) -> None:
+    """Review finding 4, by the golden's two cases: Succession(0.2, 0.3) under 0.8 t. Beside a
+    1 s animation its alpha passes 1 after its own 0.5 s (the release does not clip it), and its
+    last member finishes when the time reaches its end (frame 19 of 30 at 30 fps); alone it never
+    does, and finishes in the clean-up (frame 15, its count)."""
+    name = ("a Succession(0.2, 0.3) under 0.8 t beside a 1 s animation (its alpha passes 1 after its 0.5 s, "
+            "unclipped)" if beside else
+            "a Succession(0.2, 0.3) under 0.8 t alone (never reaches its last member's end; finish after the loop)")
+    case = _golden_case(name)
+    s = TL.Scene(fps=int(fps), frame_clock="manim")
+    z = P.Triangle()
+    s.add(z)
+    g = _group_of(case["spec"]["group"], member=lambda r: P.FadeIn(P.Dot(), run_time=r))
+    s.timeline = TL.Sequential(TL.Parallel(g, P.Indicate(z, run_time=1)) if beside else g)
+    c = _compiler(monkeypatch, s)
+    got = case["fps"][fps]
+    assert c.frames(c.root_child(g)) == got["frames"]
+    n, bounds, _, _ = c._f1_bounds(g, None)
+    assert [[b if i else -1, bounds[i + 1]] for i, b in enumerate(bounds[:-1])] == \
+        [got["members"][str(i)][:2] for i in range(2)]
+    assert n == got["members"]["1"][1]
+
+
+def test_a_succession_members_alpha_is_over_its_own_run_time() -> None:
+    """V3's condition, by divisor.out (the release's alphas for Succession(0.1, 0.2, 0.3) at 30
+    fps, where member 1's float end - start is 0.20000000000000004 and its run time 0.2): the
+    member's value is the release's (time - start) / run time, within the clip's own rounding
+    (its alpha is `frame / (R / T)` where the release's is `frame · T / R`). No frame of the
+    golden parts on this divisor (none of its 3,000 Successions reaches 1 a frame early by it);
+    a lagged group's, float end - start, is pinned by the golden's frames above (the review's
+    LaggedStart's member 4 reaches 1 at frame 42 at 30 fps, 43 by its own run time)."""
+    from palladion.timeline import compile as C
+
+    release = {1: [0.0, 0.16666666666666663, 0.33333333333333326, 0.5, 0.6666666666666666, 0.8333333333333333,
+                   0.9999999999999999, 1.0],
+               2: [0.11111111111111091, 0.222222222222222, 0.33333333333333326, 0.44444444444444436,
+                   0.5555555555555555, 0.6666666666666665, 0.7777777777777777, 0.8888888888888887,
+                   0.9999999999999998, 1.0]}
+    g = P.Succession(TL.Wait(0.1), TL.Wait(0.2), TL.Wait(0.3))
+    g._frame_clock = "manim"
+    _, ends, M, R = C._manim_timings(g)
+    T_ = 1 / 30
+    b = C._handoffs(g.rate_func, M, ends, lambda k: k * T_ / R, C._count_at(R, T_), True)
+    assert b == [0, 3, 10, 19]
+
+    class _Q:
+        def value(self, q, cur):
+            return (q,)
+    for k, want in release.items():
+        v = g.member_value(k, (b[k], b[k + 1], R / T_), _Q())
+        got = [v((f - b[k]) / (b[k + 1] - b[k]), None)[0] for f in range(b[k], b[k + 1] + 1)]
+        np.testing.assert_allclose(got, want, rtol=0, atol=4e-16)
+
+
+def test_g3_on_a_succession_given_its_members_run_time_drops_it_with_the_wait(monkeypatch) -> None:
+    """Review finding 5: a Wait appended to a Succession with a run_time of its own (here its
+    members' 0.4 s) would not lengthen it; the remedy drops the run_time first, and applied as
+    worded it builds."""
+    def scene(fixed: bool):
+        s = TL.Scene(fps=30, frame_clock="manim")
+        z, x = P.Triangle(), P.Square()
+        s.add(z, x)
+        members = (P.FadeIn(P.Dot(), run_time=0.2), P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back))
+        succ = P.Succession(*members, TL.Wait(0.6)) if fixed else P.Succession(*members, run_time=0.4)
+        s.timeline = TL.Sequential(TL.Parallel(succ, P.Indicate(z, run_time=1)))
+        return s
+
+    _refused(scene(False), _succession_text(0.4, 1.0, 30, "Drop its `run_time=0.4` and append `Wait(0.6)` to the "
+                                                          "Succession, so that it ends with its play."))
+    scene(True).to_wire()

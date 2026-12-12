@@ -67,6 +67,7 @@ class AnimationGroup(Animation):
                                  "an animation group has a fixed length: put elastic content in a Sequential")
         self.group = group
         self._build_timings(lag_ratio)
+        self._run_time_given = run_time is not None  # Manim's init_run_time: the given one, else max_end_time
         if run_time is None:
             run_time = self.max_end_time
         super().__init__(*self._mobjects(), run_time=run_time, rate_func=rate_func, lag_ratio=lag_ratio, key=key)
@@ -170,14 +171,28 @@ class AnimationGroup(Animation):
         return self.rate_func is linear
 
     # -- change: one clip per node and property, piecewise in the group's progress --------
+    def _float_timings(self) -> tuple:
+        """`(starts, ends, max_end_time)` as floats: under Manim's frame clock the release's
+        float64 sums (`compile._manim_timings`), else the exact timings' floats."""
+        if getattr(self, "_frame_clock", "exact") == "manim":
+            got = self.__dict__.get("_manim_float")
+            if got is None:  # the members' run times are fixed once the group is made
+                from .compile import _manim_timings
+
+                got = self.__dict__["_manim_float"] = _manim_timings(self)[:3]
+            return got
+        return [float(s) for s, _ in self.timings], [float(e) for _, e in self.timings], float(self.max_end_time)
+
     def group_time(self, p):
         """The group's own time at its linear progress `p` (Manim: rate_func(alpha) · max_end_time)."""
-        return self.rate_func(p) * float(self.max_end_time)
+        return self.rate_func(p) * self._float_timings()[2]
 
     def member_progress(self, k: int, tau):
         """Member k's linear progress at group time `tau`: clipped to [0, 1], as Manim's
-        `interpolate` clips a begun member's sub-alpha (1 for a member of no length once begun)."""
-        s, e = (float(x) for x in self.timings[k])
+        `interpolate` clips a begun member's sub-alpha (1 for a member of no length once begun),
+        over `end - start` of its window (the release's floats under Manim's frame clock)."""
+        starts, ends, _ = self._float_timings()
+        s, e = starts[k], ends[k]
         if e == s:
             return _where(_ge(tau, s), 1.0, 0.0)
         return _clip01((tau - s) / (e - s))
@@ -422,8 +437,19 @@ class Succession(AnimationGroup):
         progress there is the group's, then the group's time through the rate function,
         and the member's own progress is that time over its window."""
         b0, b1, N = frames
-        M = float(self.max_end_time)
-        s, e = (float(x) for x in self.timings[k])
+        starts, ends, M = self._float_timings()
+        s, e = starts[k], ends[k]
+        if getattr(self, "_frame_clock", "exact") == "manim" and isinstance(self, Succession):
+            # the release's Succession.interpolate: (time - start) / the member's own run time,
+            # not clipped (1 for a member of no run time), and its finish at its window's end
+            r = _manim_run_time(self.animations[k])
+
+            def value(p, cur):
+                tau = self.rate_func((b0 + p * (b1 - b0)) / N if N else 1.0) * M
+                q = (tau - s) / r if r else 1.0
+                return tuple(change.value(_where(_eq1(p), 1.0, q), cur))
+
+            return value
 
         def value(p, cur):
             tau = self.rate_func((b0 + p * (b1 - b0)) / N if N else 1.0) * M
@@ -459,6 +485,16 @@ def _and(a, b):
     if _num(b):
         return a if b else False
     return a & b
+
+
+def _manim_run_time(a) -> float:
+    from .compile import _manim_run_time as run_time
+
+    return run_time(a)
+
+
+def _eq1(p):
+    return p == 1 if _num(p) else X.eq(p, 1.0)
 
 
 def _clip01(v):

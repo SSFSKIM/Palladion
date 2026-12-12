@@ -372,6 +372,9 @@ class Compiler(PresenceMixin):
         what has no fixed count of Manim's frames, or no place in its frame loop: a speech
         asset, an elastic length, `.at`, `.until`, and a `Sequential` below a `Parallel` or
         a group. Each names the facts and one thing to do."""
+        for it in self.items:  # a group's timings follow the clock (`_manim_timings` under Manim's)
+            if isinstance(it, AnimationGroup):
+                it._frame_clock = self.frame_clock
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
@@ -492,6 +495,8 @@ class Compiler(PresenceMixin):
         if isinstance(item, Sequential):
             got = [self._run_time(c) for c in item.items]
             return None if None in got else sum(got, 0.0)
+        if self.frame_clock == "manim" and isinstance(item, AnimationGroup):
+            return _manim_timings(item)[3]  # the release's float sums, not the exact ones
         if isinstance(item, Animation) and item.length[0] == "fixed":
             return float(item.length[1])
         return None
@@ -508,12 +513,7 @@ class Compiler(PresenceMixin):
     def _count(self, run_time: float) -> int:
         """Manim's frames of a play of `run_time` seconds (B2): `len(np.arange(0, R, 1/fps))`,
         R raised to one frame where shorter (`validate_run_time`); 0 for no length."""
-        import numpy as np
-
-        if run_time == 0:
-            return 0
-        T = self._period()
-        return len(np.arange(0, max(run_time, T), T))
+        return _count_at(run_time, self._period())
 
     def _on_play(self, item) -> bool:
         """Whether `item` is a play of its root child (F1): the child itself, or on a branch
@@ -636,23 +636,35 @@ class Compiler(PresenceMixin):
         """The guard's one remedy, its text in this one place. A leaf or a group, and every
         G1 and G2 refusal: the play's run time, which changes the item's length. A `Succession`
         refused for its end (G3): a `Wait` appended, so that it ends with its play and its
-        members keep their lengths, printed only where the `Succession` it makes takes the
-        play's frames by the arithmetic the compile uses (its timings as the constructor sums
-        them, `_count` over their float); else the property alone, as the folded finish
-        states it."""
+        members keep their lengths (its own `run_time` dropped first where it is its members'
+        and so changes nothing), printed only where the `Succession` it makes ends with the
+        play in the compile's arithmetic: the release's float timings (`_manim_timings`), the
+        play's count unchanged, and its last member finishing on the play's last frame
+        (`_handoffs`); else the property alone, as the folded finish states it."""
+        import numpy as np
+
         name, R, N = type(a).__name__, self._run_time(child), self.frames(child)
         g = played(a)
         if not (at_end and isinstance(g, Succession)):
             return (f"Taking the remedy changes {name}'s length, so its frames move. "
                     f"Give `{name}` its play's run time, `run_time={R!r}`.")
-        from .composition import _exact
-
-        own = _exact(g.run_time) == g.max_end_time  # no run time of its own: a Wait lengthens it
-        if own:
-            start = sum((_exact(m.run_time) for m in g.animations), Fraction(0)) * _exact(g.lag_ratio)
-            w = float(Fraction(R) - start)
-            if w > 0 and self._count(float(max(g.max_end_time, start + _exact(w)))) == N:
-                return f"Append `Wait({w!r})` to the Succession, so that it ends with its play."
+        _, _, M, Rg = _manim_timings(g)
+        given = getattr(g, "_run_time_given", False)
+        if not given or Rg == M:  # a Wait appended lengthens it (its run time dropped where it is M)
+            rts = np.array([_manim_run_time(m) for m in g.animations], dtype=np.float64)
+            start = float(np.add.accumulate(rts * g.lag_ratio)[-1]) if len(rts) else 0.0
+            w = R - start
+            if w > 0:
+                rts = np.append(rts, w)
+                starts = np.zeros(len(rts))
+                starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
+                ends = [float(x) for x in starts + rts]
+                M2 = max(ends)
+                T_ = self._period()
+                finish = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
+                if self._count(max(M2, R)) == N and finish == N:
+                    drop = f"Drop its `run_time={g.run_time!r}` and append" if given else "Append"
+                    return f"{drop} `Wait({w!r})` to the Succession, so that it ends with its play."
         return (f"End the Succession with its play: give it a last member, a Wait, that makes its run time "
                 f"take the play's {N} frames.")
 
@@ -1046,18 +1058,26 @@ class Compiler(PresenceMixin):
 
     def _f1_bounds(self, g: Succession, ctx) -> tuple:
         """`(n, bounds, c, shift)` of a `Succession` under Manim's frame clock: its frames
-        `n`, and `bounds[k]` the frame member k is set up at, by Manim's frame loop over
-        frames 0..n-1 in Manim's arithmetic (`t = k · T` over `np.arange`, alpha `t / R`,
-        time `rate(alpha) · total`, a hand-off where the time reaches the active member's
-        end); a member the loop never sets up begins at `n` (the finish). Its alpha at frame
-        k is `(k + shift) · c` for the members' values. `ctx` places one that is not a play's
-        own: `("own", frames)` inside another `Succession`'s window that is its own run time;
-        `("branch", k0, start, R_group, total_group, run_time)` inside a linear lagged group,
-        from its frame k0, its alpha the group's time over its window."""
+        `n`, and `bounds[k]` the frame member k is set up at, by Manim's frame loop in Manim's
+        arithmetic (the release's float64 timings, `_manim_timings`; `t = k · T` over
+        `np.arange`, alpha `t / R`, time `rate(alpha) · max_end_time`, a hand-off where the
+        time reaches the active member's end, `_handoffs`); the last bound, `n`, is the frame
+        its last member finishes. Its alpha at frame k is `(k + shift) · c` for the members'
+        values. A play's own runs over the play's frames with its alpha unclipped (the
+        release's `update_to_time` passes `t / run_time`), so its members run on past its
+        own length while the time has not reached the last one's end, which then finishes
+        there, or at the play's clean-up. `ctx` places one that is not a play's own:
+        `("own", frames)` inside another `Succession`'s window that is its own run time;
+        `("branch", k0, start, R_group, total_group, window)` inside a linear lagged group,
+        from its frame k0, its alpha the group's time over its window (the group clips it)."""
         T_ = self._period()
-        R = float(g.run_time)
+        _, ends, M, R = _manim_timings(g)
+        play = ctx is None and self._on_play(g)
         if ctx is None or ctx[0] == "own":
-            n = (self._own_frames(g) if self._on_play(g) else self._count(R)) if ctx is None else ctx[1]
+            if ctx is None:
+                n = self.frames(self.root_child(g)) if play else self._count(R)
+            else:
+                n = ctx[1]
 
             def alpha_of(k):
                 return (k * T_) / R if R else 1.0
@@ -1071,17 +1091,11 @@ class Compiler(PresenceMixin):
             n = 0
             while alpha_of(n) < 1.0:
                 n += 1
-        M = float(g.max_end_time)
-        rate = g.rate_func
-        ends = [float(e) for _, e in g.timings[:-1]]
-        bounds, active = [0], 0
-        for k in range(n):
-            tau = float(rate(alpha_of(k))) * M
-            while active < len(ends) and tau >= ends[active]:
-                active += 1
-                bounds.append(k)
-        bounds += [n] * (len(g.timings) - len(bounds))
-        return n, bounds + [n], c, shift
+        # a play's own may finish its last member before the play's end; inside a window
+        # given from outside (`ctx`), the window's end is the last member's (the one around
+        # it finishes it there)
+        bounds = _handoffs(g.rate_func, M, ends, alpha_of, n, finish_in_loop=play)
+        return bounds[-1], bounds, c, shift
 
     def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
         """A lagged group with members on intervals of their own (`_branches`): the
@@ -1105,7 +1119,9 @@ class Compiler(PresenceMixin):
         manim = self.frame_clock == "manim" and self._on_play(g)
         if manim:  # F1: its play's frames, and a member's frames where Manim's group time reaches its window
             N = whole = self._own_frames(g)
-            T_, Rf, Mf = self._period(), float(R), float(M)
+            starts_f, ends_f, Mf, Rf = _manim_timings(g)  # the release's float64 timings
+            T_ = self._period()
+            placed = {id(played(a)): (starts_f[k], ends_f[k]) for k, a in enumerate(g.animations)}
 
             def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
                 if not M or (N * T_) / Rf * Mf < float(x):
@@ -1136,9 +1152,11 @@ class Compiler(PresenceMixin):
         for a, start, end in found:
             if isinstance(a, Succession):
                 if manim:  # its alpha at its own frame j: the group's time over its window (`_f1_bounds`)
-                    k0 = frame_at(start)
-                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = (
-                        "branch", k0, float(start), Rf, Mf, float(end - start))
+                    # a direct member's window in the release's floats; one inside a nested group by
+                    # the exact window's floats (the nested group's own division is not modelled)
+                    s0, e0 = placed.get(id(played(a)), (float(start), float(end)))
+                    k0 = frame_at(s0)
+                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("branch", k0, s0, Rf, Mf, e0 - s0)
                     wait = self.core.beat(T.Flicks(k0 * f), label="lag", site=a.site)
                 else:
                     offset = float(start) / float(M) * float(R) if M else 0.0
@@ -1146,6 +1164,8 @@ class Compiler(PresenceMixin):
                     wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
+            if manim:  # the release's float window (a nested group's member by the exact window's floats)
+                start, end = placed.get(id(played(a)), (float(start), float(end)))
             b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
@@ -1153,8 +1173,12 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
-            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
-                                        else Clock(iv, Fraction(0), Fraction(0), whole))
+            if manim:
+                self.member_clock[id(a)] = (Clock(iv, start / Mf, end / Mf, whole) if Mf
+                                            else Clock(iv, Fraction(0), Fraction(0), whole))
+            else:
+                self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
+                                            else Clock(iv, Fraction(0), Fraction(0), whole))
             self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
@@ -2641,6 +2665,66 @@ def _as_member(item) -> str:
         subject = item.mobjects[0] if item.mobjects else None
         return f"{type(subject).__name__}.animate" if subject is not None else ".animate"
     return type(played(item)).__name__
+
+
+def _manim_timings(g) -> tuple:
+    """A group's timings as the pinned release builds them, in float64, under Manim's frame
+    clock: `(starts, ends, max_end_time, run_time)`. `AnimationGroup.build_animations_with_timings`
+    and `init_run_time`: each member's run time (a nested group's its own, in turn), the lags
+    `run_times[:-1] * lag_ratio` summed left to right from 0 (`np.add.accumulate`), each end its
+    start plus its run time, `max_end_time` the largest end, and the group's run time the one
+    given, else that float. The default clock keeps the exact rationals (`_build_timings`)."""
+    import numpy as np
+
+    rts = np.array([_manim_run_time(a) for a in g.animations], dtype=np.float64)
+    starts = np.zeros(len(rts), dtype=np.float64)
+    if len(rts) > 1:
+        starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
+    ends = starts + rts
+    M = float(max(ends, default=0.0))
+    R = float(g.run_time) if getattr(g, "_run_time_given", True) else M
+    return [float(x) for x in starts], [float(x) for x in ends], M, R
+
+
+def _manim_run_time(a) -> float:
+    """An animation's run time as the release holds it: a group's from `_manim_timings` where
+    none was given, else the float of the one it has."""
+    a = played(a)
+    if isinstance(a, AnimationGroup):
+        return _manim_timings(a)[3]
+    return float(a.run_time)
+
+
+def _count_at(run_time: float, T: float) -> int:
+    """Manim's frames of a play of `run_time` seconds at period `T` (B2): `len(np.arange(0,
+    R, T))`, R raised to one frame where shorter (`validate_run_time`); 0 for no length."""
+    import numpy as np
+
+    if run_time == 0:
+        return 0
+    return len(np.arange(0, max(run_time, T), T))
+
+
+def _handoffs(rate, M: float, ends: list, alpha_of, n: int, finish_in_loop: bool) -> list:
+    """The frames at which Manim's `Succession.interpolate` hands off, over its frames
+    `0 .. n-1`: `bounds[i]` the frame member i is set up at (0 for the first), and last the
+    frame the last member finishes. The time at frame k is `rate(alpha_of(k)) · M`; a hand-off
+    is at the first frame it reaches the active member's end (`ends`, every member's). With
+    `finish_in_loop` (a play's own) the last member finishes at the first frame the time
+    reaches its end, else at `n` (the play's clean-up); without, at `n` (the window around it
+    ends there). A member never set up begins at `n`."""
+    if not ends:
+        return [0, n]
+    last = len(ends) if finish_in_loop else len(ends) - 1
+    bounds, active = [0], 0
+    for k in range(n):
+        if active == last:
+            break
+        tau = float(rate(alpha_of(k))) * M
+        while active < last and tau >= ends[active]:
+            active += 1
+            bounds.append(k)
+    return bounds + [n] * (len(ends) + 1 - len(bounds))
 
 
 def _fps_text(fps) -> str:
