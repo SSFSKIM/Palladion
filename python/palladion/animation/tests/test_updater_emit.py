@@ -1646,37 +1646,81 @@ def test_a_read_of_a_morphed_sources_empty_member_is_refused_and_the_remedy_buil
     scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5))).to_wire()
 
 
-def _sharing():
-    """A pair that shares its first member: `(source, target, the shared member)`."""
+def _sharing(swapped=False):
+    """A pair that shares a member, first in both or (`swapped`) first in the source and
+    last in the target: `(source, target, the shared member)`."""
     common = Square(1.0)
     common.node.key = "common"
     src = VGroup(common, Square(0.5).shift(C.LEFT * 2))
-    tgt = VGroup(common, Square(0.5).shift(C.RIGHT * 2))
+    right = Square(0.5).shift(C.RIGHT * 2)
+    tgt = VGroup(right, common) if swapped else VGroup(common, right)
     return src, tgt, common
 
 
+@pytest.mark.parametrize("swapped", [False, True], ids=["same-slot", "swapped"])
 @pytest.mark.parametrize("after", [False, True], ids=["during", "after"])
-def test_a_member_the_pair_share_is_not_drawn_elsewhere_and_reading_the_target_builds(after, suspending,
-                                                                                     drawn_reads):
-    """The target's box reads the shared member, which is in the source's family too: the
-    remedy that reads the target builds, and so does a stateful read of the shared member
-    itself during the play; a read of the source is still refused."""
-    src, tgt, common = _sharing()
+def test_a_member_the_pair_share_is_refused_during_the_play_and_reading_the_target_builds(
+        after, swapped, suspending, drawn_reads):
+    """A read of the source is refused, and the remedy that reads the target builds, though
+    the target's box reads the shared member. A stateful read of the shared member during
+    the play is refused in either slot, comparing nothing (Manim's stays at x = 0 in its
+    own slot and moves to 2 in another, `shared_swapped.out` in head 1's runs), and its
+    remedy builds; after the play a read of it is admitted."""
+    src, tgt, common = _sharing(swapped)
     e = dot("e")
     f = _follower(src) if after else _chaser(src)
     with pytest.raises(UpdaterRefused, match=_after(src, tgt, "follow") if after else _during(src, tgt)):
         scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt),
                                           *(() if after else (RemoveUpdater(e, f),)), Wait(0.5))).to_wire()
-    src, tgt, common = _sharing()
+    src, tgt, common = _sharing(swapped)
     e = dot("e")
     f = _follower(tgt) if after else _chaser(tgt)
     scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5))).to_wire()
-    assert {id(common.node), id(tgt[1].node)} <= drawn_reads[id(e.node)]
-    src, tgt, common = _sharing()
+    assert {id(common.node), id(tgt[1 - swapped].node)} <= drawn_reads[id(e.node)]
+    src, tgt, common = _sharing(swapped)
     e = dot("e")
-    f = _follower(common) if after else _chaser(common)
-    scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+    if not after:
+        f = _chaser(common)
+        with pytest.raises(UpdaterRefused, match=_during(src, tgt)):
+            scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
+                                              Wait(0.5))).to_wire()
+        return
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, _follower(common)),
+                                      Wait(0.5))).to_wire()
     assert id(common.node) in drawn_reads[id(e.node)]
+
+
+def test_a_matched_part_with_no_partner_read_during_its_play_is_refused_and_the_remedy_builds(
+        suspending, drawn_reads):
+    """Two squares into one: the key's counts differ, so `TransformMatchingShapes` names no
+    partner for either square. A stateful read of one during the play is refused all the
+    same, its remedy builds, and a stateful updater beside the play reading neither builds."""
+    from palladion.morph import TransformMatchingShapes
+
+    def ends():
+        part = Square(1.0)
+        part.node.key = "part"
+        return VGroup(part, Square(1.0).shift(C.RIGHT * 2)), VGroup(Square(1.0).shift(C.UP)), part
+
+    src, tgt, part = ends()
+    e = dot("e")
+    e.add_updater(_chaser(part))
+    with pytest.raises(UpdaterRefused, match=r"reads <Square key='part'> while TransformMatchingShapes\("):
+        scene(src, e, timeline=Sequential(TransformMatchingShapes(src, tgt), Wait(0.5))).to_wire()
+    src, tgt, part = ends()
+    e = dot("e")
+
+    def chase(m, dt):
+        m.shift((part.get_center() - m.get_center()) * dt)
+
+    tms = TransformMatchingShapes(src, tgt)
+    scene(src, e, timeline=Sequential(tms, AddUpdater(e, chase), Wait(0.5))).to_wire()
+    assert id(part.node) in drawn_reads[id(e.node)]
+    assert [q for p, q, _ in tms.drawn_elsewhere() if p is part] == [None]
+    src, tgt, part = ends()
+    e, other = dot("e"), dot("other")
+    e.add_updater(_chaser(other))
+    scene(src, e, other, timeline=Sequential(TransformMatchingShapes(src, tgt), Wait(0.5))).to_wire()
 
 
 def test_a_replaced_source_read_after_its_play_in_a_retimed_nested_group(suspending, drawn_reads):

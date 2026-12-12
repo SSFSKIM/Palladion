@@ -177,7 +177,11 @@ stays a named difference:
 A member of the drawn handle without points (an empty `VGroup()`) leaves no read when
 read, where Manim's morph fills it with moving parts: an updater that reaches one, by its
 argument or by what it captures, is refused as a read of it. A member the pair share is
-drawn by neither through the other, so a read of it is not refused.
+refused during the play as any member of the source is, in whatever slot. After the play a
+read of it, the target's remedy among them, is not refused: it reads where the member is
+drawn here, where Manim's, shared in another slot, stays at the place of the member the
+release pairs it with (`VGroup(c, a)` into `VGroup(b, c)`: `c` moves from x = 0 to `b`'s
+x = 2 and stays there, `shared_swapped.out` in head 1's runs).
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -2569,8 +2573,10 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
                        for a, b in ivs):
                 continue
             empty = None
-            if not any(_takes(r, src, tgt) for r in reads):
-                empty = next((m for m in _pointless(src, tgt) if id(m) in pw.write.reached), None)
+            kept = _family_ids(tgt) if after else set()  # the remedy reads the target after the play
+            mine = _drawn_nodes(src, tgt, kept)
+            if not any(_takes(r, mine) for r in reads):
+                empty = next((m for m in _pointless(src, kept) if id(m) in pw.write.reached), None)
                 if empty is None:
                     continue
             play = f"{_play(it)}({it.mobject!r}, {it.target_mobject!r}) at {_where(it.site)}"
@@ -2613,26 +2619,33 @@ def _check_drawn(compiler, clock: _Clock, pw: _Planned, ivs: list, gaps: list, u
             x = x.parent
 
 
-def _takes(read, handle, partner) -> bool:
-    """Whether `read`, a `(node, channel, property)` of `_reads`, takes anything of what
-    `handle`'s family draws and `partner`'s does not (a member the two share is drawn by
-    neither through the other): a box read of a node whose subtree holds a node of it,
-    any other read of such a node."""
+def _takes(read, mine: set) -> bool:
+    """Whether `read`, a `(node, channel, property)` of `_reads`, takes anything of `mine`
+    (`_drawn_nodes`): a box read of a node whose subtree holds one, any other read of one."""
     n, channel, _ = read
-    mine = _drawn_nodes(handle) - _drawn_nodes(partner)
     return any(id(x) in mine for x in _subtree(n)) if channel.endswith("_box") else id(n) in mine
 
 
-def _drawn_nodes(handle) -> set:
-    return {id(x) for f in handle.get_family() if f.node is not None for x in _subtree(f.node)}
+def _drawn_nodes(handle, partner, kept: set) -> set:
+    """The nodes `handle`'s family draws through another node: those of its members'
+    subtrees, less those of the members of either family in `kept` (ids of handles drawn
+    as themselves)."""
+    def nodes(fs):
+        return {id(x) for f in fs if f.node is not None for x in _subtree(f.node)}
+
+    both = handle.get_family() + ([] if partner is None else partner.get_family())
+    return nodes(handle.get_family()) - nodes(f for f in both if id(f) in kept)
 
 
-def _pointless(handle, partner) -> list:
-    """The members of `handle`'s family, `partner`'s left out, whose families hold no
+def _family_ids(handle) -> set:
+    return set() if handle is None else {id(f) for f in handle.get_family()}
+
+
+def _pointless(handle, kept: set) -> list:
+    """The members of `handle`'s family, those in `kept` left out, whose families hold no
     points: a read of one leaves no `Read` (`_reached`)."""
-    theirs = {id(f) for f in partner.get_family()}
     return [m for m in handle.get_family()
-            if id(m) not in theirs and all(f.get_num_points() == 0 for f in m.get_family())]
+            if id(m) not in kept and all(f.get_num_points() == 0 for f in m.get_family())]
 
 
 def _root_child(clock: _Clock, it):
