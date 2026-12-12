@@ -48,3 +48,24 @@ name = "v10-camera-s14"
 hosts = ["mac", "l4"]
 run = 'cmake --preset release > /dev/null && cmake --build --preset release --target palladion palladiond > /dev/null && python3 tests/parity/camera/s14/compare.py --out "$PALLADION_ARTIFACTS/s14"'
 timeout = 30
+
+[[job]]
+# V1's property 6, its producer: the step clip's cross-host test-fixture package (an
+# arithmetic-only step over a linearly tweened tracker, not in examples/SUPPORTED), built by
+# StepBake.ArithmeticOnlyFixture (cpp/eval/tests/step_bake_test.cpp), which builds it twice and
+# prints its package hash. The hash lands in the artifacts for `v1-step-cross`. In no group.
+name = "v1-step-fixture"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = 'build/release/cpp/eval/pld_eval_scene_test --gtest_filter=StepBake.ArithmeticOnlyFixture > "$PALLADION_ARTIFACTS/fixture.log" && sed -n "s/^step-clip cross-host fixture: package //p" "$PALLADION_ARTIFACTS/fixture.log" > "$PALLADION_ARTIFACTS/package-hash.txt" && test -s "$PALLADION_ARTIFACTS/package-hash.txt"'
+timeout = 10
+
+[[job]]
+# V1's property 6: the samples are in the package, so a step built only from correctly rounded
+# operations gives the same package bytes on the Mac and on Linux. The two hosts' package hashes
+# must be equal. No claim for a step that uses the math library. In no group: it runs on main's word.
+name = "v1-step-cross"
+hosts = ["cross"]
+consumes = [{ job = "v1-step-fixture", hosts = ["mac", "linux"] }]
+run = 'a="$PALLADION_GATE_INPUTS/v1-step-fixture/mac/package-hash.txt" && b="$PALLADION_GATE_INPUTS/v1-step-fixture/linux/package-hash.txt" && test -s "$a" && test -s "$b" && echo "mac $(cat "$a")" && echo "linux $(cat "$b")" && cmp -s "$a" "$b"'
+timeout = 5

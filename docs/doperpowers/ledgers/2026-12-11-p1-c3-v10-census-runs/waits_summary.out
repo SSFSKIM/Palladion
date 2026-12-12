@@ -1,0 +1,113 @@
+# wait pass, under the release's skipping play
+population: 1021 units, 4983 scenes; import failures 4; scenes raised 163
+play-count check against the census: 407 scenes differ and are left out; their waits 4172, their off-scene cases 874
+
+all lone waits: 48809 in 4505 scenes; frozen_frame given 198; static 38893, non-static 9916; by call {'literal': 1792, 'computed': 47017}
+
+## waits with D at 30 fps (int(d*fps) != len(arange(0, d, 1/fps))): 44284 waits, 4443 scenes, 42752 lines; in files reading renderer.time 44279; by call: {'computed': 44085, 'literal': 199}
+   e.g. pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/source/scenes.py:415 S04_ManyMolecules (24)
+   e.g. c46val-u1c02-elimination/source/S12_WhenInverse.py:26 S12_WhenInverse (20)
+   e.g. pilot-spot55b-u3c01-kinetic-energy-work-k1/source/style.py:77 S03_DiscoverKW (13)
+   e.g. pilot-spot55b-u3c01-kinetic-energy-work-k1/source/style.py:77 S09_AreaUnderGraph (10)
+
+## waits with D at 15 fps (int(d*fps) != len(arange(0, d, 1/fps))): 47024 waits, 4499 scenes, 45331 lines; in files reading renderer.time 46895; by call: {'computed': 46354, 'literal': 670}
+   e.g. pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/source/scenes.py:415 S04_ManyMolecules (24)
+   e.g. c46val-u1c02-elimination/source/S12_WhenInverse.py:26 S12_WhenInverse (20)
+   e.g. pilot-spot55b-u3c01-kinetic-energy-work-k1/source/style.py:77 S03_DiscoverKW (14)
+   e.g. pilot-spot55b-u3c01-kinetic-energy-work-k1/source/style.py:77 S09_AreaUnderGraph (10)
+
+## static while A holds (a dt-updater holder off the scene's family): 655 waits, 246 scenes, 652 lines; in files reading renderer.time 655; by call: {'literal': 12, 'computed': 643}
+   e.g. linalg-u2c05-graphs/source/scenes.py:190 S02_Incidence (3)
+   e.g. ap2-u9c01-kinetic-theory-ideal-gas/source/scenes.py:1637 S12_Payoff (2)
+   e.g. c46val-higgs-mass-d0/source/S12_MirrorBox.py:99 S12_MirrorBox (1)
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/scenes.py:252 S02_PowerFlow (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:364 S03_ScaleUp (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:625 S05_Phases (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:34 S09_BeadRow (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:37 S09_BeadRow (1)
+
+##   of those, with D at 30 fps: 605 waits, 229 scenes, 603 lines; in files reading renderer.time 605; by call: {'computed': 605}
+   e.g. linalg-u2c05-graphs/source/scenes.py:190 S02_Incidence (2)
+   e.g. ap2-u9c01-kinetic-theory-ideal-gas/source/scenes.py:1637 S12_Payoff (2)
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/scenes.py:252 S02_PowerFlow (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:364 S03_ScaleUp (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:625 S05_Phases (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:34 S09_BeadRow (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:37 S09_BeadRow (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1202 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1205 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1209 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1214 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1218 S09_RoundTrip (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:134 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:143 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:145 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:150 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:157 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:166 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:176 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:401 S03_ClosedLoops (1)
+
+##   of those, with D at 15 fps: 639 waits, 245 scenes, 637 lines; in files reading renderer.time 639; by call: {'computed': 638, 'literal': 1}
+   e.g. linalg-u2c05-graphs/source/scenes.py:190 S02_Incidence (2)
+   e.g. ap2-u9c01-kinetic-theory-ideal-gas/source/scenes.py:1637 S12_Payoff (2)
+   e.g. ap2-u11c02-power-compound-circuits/source/repair/scenes.py:252 S02_PowerFlow (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:364 S03_ScaleUp (1)
+   e.g. apchem-u9c01-entropy/source/scenes.py:625 S05_Phases (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:34 S09_BeadRow (1)
+   e.g. c46val-higgs-mass-d0/source/S09_BeadRow.py:37 S09_BeadRow (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1202 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1205 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1209 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1214 S09_RoundTrip (1)
+   e.g. pilot-spot55d-u3c01-kinetic-energy-work-k1/source/scenes.py:1218 S09_RoundTrip (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:134 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:143 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:145 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:150 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:157 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:166 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:176 S01_Hook (1)
+   e.g. ap2-u12c01-magnetic-fields-moving-charges/source/scenes.py:401 S03_ClosedLoops (1)
+
+## non-static only because of a suspended time-based updater (every family dt holder suspended, no other reason): 0 waits, 0 scenes, 0 lines; in files reading renderer.time 0; by call: {}
+
+##   of those, with D at 30 fps: 0 waits, 0 scenes, 0 lines; in files reading renderer.time 0; by call: {}
+
+## off-scene updaters (an object off the scene's family across a play, holding an updater)
+  first_entry, dt: 674 objects, 298 scenes, 376 attach lines
+     e.g. c46val-higgs-mass-d0/source S12_MirrorBox VGroup: attached S12_MirrorBox.py:94, on again at S12_MirrorBox.py:101
+     e.g. ap2-u11c02-power-compound-circuits/source S01_Hook Flow: attached repair/scenes.py:34, on again at repair/scenes.py:39
+     e.g. ap2-u11c02-power-compound-circuits/source S02_PowerFlow Flow: attached repair/scenes.py:108, on again at repair/scenes.py:113
+     e.g. ap2-u11c02-power-compound-circuits/source S04_Series Flow: attached repair/scenes.py:361, on again at repair/scenes.py:365
+     e.g. ap2-u11c02-power-compound-circuits/source S05_Parallel Flow: attached repair/scenes.py:529, on again at repair/scenes.py:537
+     e.g. ap2-u11c02-power-compound-circuits/source S05_Parallel Flow: attached repair/scenes.py:530, on again at repair/scenes.py:537
+  first_entry, no dt: 6037 objects, 1645 scenes, 5031 attach lines
+     e.g. c46val-higgs-mass-d0/source S12_MirrorBox Text: attached S12_MirrorBox.py:149, on again at S12_MirrorBox.py:152
+     e.g. c46val-higgs-mass-d0/source S12_MirrorBox Text: attached S12_MirrorBox.py:150, on again at S12_MirrorBox.py:156
+     e.g. c2-2-proof-rlay-interest-rates-d0-2dffbb86-20261111-193719-0c32/source S16_PricedIn Rectangle: attached S16_PricedIn.py:102, on again at S16_PricedIn.py:132
+     e.g. local-apcmp2-u12c03-induction-faraday/source S06_FaradayExample VGroup: attached S06_FaradayExample.py:99, on again at S06_FaradayExample.py:113
+     e.g. local-apcmp2-u12c03-induction-faraday/source S06_FaradayExample DecimalNumber: attached S06_FaradayExample.py:105, on again at S06_FaradayExample.py:113
+     e.g. regress-c46-15020d2a-eval23-gebs9w/source S03_Rate Arrow: attached S03_Rate.py:79, on again at S03_Rate.py:104
+  return, dt: 0 objects, 0 scenes, 0 attach lines
+  return, no dt: 62 objects, 33 scenes, 53 attach lines
+     e.g. pilot-spec2-opus-u5c02-torque-rotational-inertia/source S01_Hook Arrow: attached scenes.py:150, on again at scenes.py:217
+     e.g. pilot-spec2-opus-u5c02-torque-rotational-inertia/source S01_Hook MathTex: attached scenes.py:151, on again at scenes.py:217
+     e.g. c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/source S26_MoneyFollowsTheGap VMobject: attached S26_MoneyFollowsTheGap.py:188, on again at S26_MoneyFollowsTheGap.py:262
+     e.g. c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/source S26_MoneyFollowsTheGap VMobject: attached S26_MoneyFollowsTheGap.py:189, on again at S26_MoneyFollowsTheGap.py:262
+     e.g. c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/source S26_MoneyFollowsTheGap Dot: attached S26_MoneyFollowsTheGap.py:193, on again at S26_MoneyFollowsTheGap.py:262
+     e.g. c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/source S26_MoneyFollowsTheGap Dot: attached S26_MoneyFollowsTheGap.py:193, on again at S26_MoneyFollowsTheGap.py:262
+  leaves_for_good, dt: 387 objects, 164 scenes, 204 attach lines
+     e.g. ap2-u11c02-power-compound-circuits/source S01_Hook Flow: attached repair/scenes.py:34, left at repair/scenes.py:43
+     e.g. ap2-u11c02-power-compound-circuits/source S01_Hook Flow: attached repair/scenes.py:53, left at repair/scenes.py:77
+     e.g. ap2-u11c02-power-compound-circuits/source S02_PowerFlow Flow: attached repair/scenes.py:108, left at repair/scenes.py:250
+     e.g. ap2-u11c02-power-compound-circuits/source S10_Meters Flow: attached repair/scenes.py:1185, left at repair/scenes.py:1254
+     e.g. apchem-u3c03-ideal-gas-kmt-real-gases/source S02_InsideTheFlask Mobject: attached scenes.py:107, left at scenes.py:118
+     e.g. apchem-u3c03-ideal-gas-kmt-real-gases/source S02_InsideTheFlask Mobject: attached scenes.py:107, left at scenes.py:118
+  leaves_for_good, no dt: 3558 objects, 1023 scenes, 2884 attach lines
+     e.g. local-apcmp2-u12c03-induction-faraday/source S06_FaradayExample VGroup: attached S06_FaradayExample.py:99, left at S06_FaradayExample.py:163
+     e.g. local-apcmp2-u12c03-induction-faraday/source S06_FaradayExample DecimalNumber: attached S06_FaradayExample.py:105, left at S06_FaradayExample.py:163
+     e.g. regress-c46-15020d2a-eval23-gebs9w/source S03_Rate VGroup: attached S03_Rate.py:40, left at S03_Rate.py:140
+     e.g. regress-c46-15020d2a-eval23-gebs9w/source S03_Rate Arrow: attached S03_Rate.py:79, left at S03_Rate.py:144
+     e.g. ap2-u11c02-power-compound-circuits/source S02_PowerFlow VGroup: attached repair/scenes.py:104, left at repair/scenes.py:250
+     e.g. ap2-u11c02-power-compound-circuits/source S02_PowerFlow Rectangle: attached repair/scenes.py:138, left at repair/scenes.py:250

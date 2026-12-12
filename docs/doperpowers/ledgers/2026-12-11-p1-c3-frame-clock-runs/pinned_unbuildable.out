@@ -1,0 +1,5 @@
+manim 0.20.1
+has SpringTo False
+has MatrixTransform False
+SmoothedVectorizedHomotopy play NameError name 'VMobject' is not defined
+ApplyPointwiseFunctionToCenter construct TypeError ApplyPointwiseFunction.__init__() missing 1 required positional argument: 'mobject'

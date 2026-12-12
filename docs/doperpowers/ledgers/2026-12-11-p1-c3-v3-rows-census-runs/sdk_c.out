@@ -1,0 +1,8 @@
+C1 target on top, source listed: tree ['b', 'o'] model ['b', 'o']
+C2 target new, source in a listed group: tree ['t', 'r', 'q'] model ['t', 'r', 'q']
+C3 target on top, source in a listed group: tree ['t', 'r', 'q'] model ['t', 'r', 'q']
+C4 target in a later listed group: tree ['t', 'q', 'r'] model ['q', 't', 'r']
+C5 target in an earlier listed group: tree ['r', 't', 'q'] model ['r', 't', 'q']
+C6 target listed after the source: tree ['b', 'o'] model ['b', 'o']
+C7 target listed before the source: tree ['b', 'o'] model ['b', 'o']
+C8 target a member of the source's group: tree ['t', 'r'] model ['t', 'r']
