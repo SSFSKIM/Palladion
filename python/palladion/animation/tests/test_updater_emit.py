@@ -13,6 +13,8 @@ V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
+import random
+import re
 from collections import defaultdict, deque
 from fractions import Fraction
 from types import SimpleNamespace
@@ -190,6 +192,223 @@ def test_state_kept_in_python_other_than_a_number_is_refused_and_the_remedy_buil
 
     d.add_updater(step)
     scene(d, hist, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+class _Jitter:
+    """A helper whose method is the updater, holding its generator."""
+
+    def __init__(self, gen):
+        self.gen = gen
+
+    def step(self, m, dt):
+        m.shift(C.RIGHT * self.gen.uniform(-1.0, 1.0) * dt)
+
+
+def _draws():
+    """(case, the updater, the generator it draws from, the name the refusal gives the
+    draw): each form of a draw an updater can reach."""
+    rng, seeded, r, rs = np.random.default_rng(), np.random.default_rng(7), random.Random(), np.random.RandomState()
+    return [
+        ("random", lambda m, dt: m.shift(C.RIGHT * random.uniform(-1.0, 1.0) * dt), random,
+         "random.uniform"),
+        ("numpy.random", lambda m, dt: m.shift(C.RIGHT * np.random.normal() * dt), np.random,
+         "numpy.random.normal"),
+        ("a Generator in a closure", lambda m, dt: m.shift(C.RIGHT * rng.normal() * dt), rng,
+         "Generator.normal"),
+        ("a seeded Generator", lambda m, dt: m.shift(C.RIGHT * seeded.normal() * dt), seeded,
+         "Generator.normal"),
+        ("a RandomState on the helper", _Jitter(rs).step, rs, "RandomState.uniform"),
+        ("a random.Random", lambda m, dt: m.shift(C.RIGHT * r.gauss(0.0, 1.0) * dt), r, "Random.gauss"),
+    ]
+
+
+def _state(gen):
+    if gen is random:
+        return random.getstate()
+    if gen is np.random:
+        return repr(np.random.get_state())
+    if isinstance(gen, np.random.Generator):
+        return repr(gen.bit_generator.state)
+    if isinstance(gen, np.random.RandomState):
+        return repr(gen.get_state())
+    return gen.getstate()
+
+
+@pytest.mark.parametrize("case", range(6), ids=[c[0] for c in _draws()])
+def test_a_random_draw_in_an_updater_is_refused_at_its_line_and_the_remedy_builds(emitting, case):
+    """A draw is traced once, at the compile, and would be held for every frame, where
+    Manim draws again each frame: refused at its line, whatever the generator (the module
+    functions of `random` and `numpy.random`, a `Generator`, `RandomState` or `Random`
+    held in a closure or on a helper, seeded too), before it draws."""
+    _, step, gen, name = _draws()[case]
+    code = getattr(step, "__func__", step).__code__
+    line = code.co_firstlineno + (code.co_name != "<lambda>")  # a method's draw is on its first line of code
+    d = dot("d")
+    d.add_updater(step)
+    before = _state(gen)
+    with pytest.raises(UpdaterRefused, match=(
+            rf"^{_upd(step)} draws a random value at test_updater_emit\.py:{line} \({re.escape(name)}\): its step "
+            r"is traced once, at the compile, so the value drawn there would be held for every frame, where Manim "
+            r"draws a new one each frame\. " + re.escape(REMEDY) + "$")):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert _state(gen) == before  # refused before it drew
+    _drawn_before(dot("d"), 0.5).to_wire()
+
+
+REMEDY = ("Draw the values before the timeline into SampledTable(0, T, values), one for each frame of the T seconds "
+          "the updater runs and one more, and read them in the updater with sampled(table, t), t the seconds it has "
+          "counted (t += dt).")
+REMEDY_WITHOUT_DT = ("Draw the values before the timeline into SampledTable(0, T, values), one for each frame of "
+                     "the T seconds the updater runs and one more, and read them in the updater, given a dt "
+                     "parameter, with sampled(table, t), t the seconds it has counted (t += dt).")
+
+
+def _drawn_before(d, T, values=None):
+    """The remedy as worded (`REMEDY`), on `d` over a wait of `T` seconds."""
+    from palladion.expr import SampledTable, sampled
+
+    if values is None:
+        values = np.random.default_rng(7).normal(size=round(T * FPS) + 1)
+    table, counted = SampledTable(0, T, values), {"t": 0.0}
+
+    def jitter(m, dt):
+        counted["t"] += dt
+        m.set_x(sampled(table, counted["t"]))
+
+    d.add_updater(jitter)
+    return scene(d, timeline=Sequential(Wait(T)))
+
+
+def test_the_remedy_for_a_draw_steps_through_the_values_drawn_before(emitting, pld_ir, tmp_path):
+    """Frame k shows the k-th value drawn, as Manim's k-th call draws its k-th."""
+    values = np.random.default_rng(7).normal(size=FPS + 1)
+    ev = golden.Evaluated(pld_ir, _drawn_before(dot("d"), 1.0, values), tmp_path)
+    for k in range(1, FPS + 1):
+        assert x(ev, "d", k) == pytest.approx(values[k], abs=1e-9)
+
+
+def _quiet_caller():
+    """`call(f)`, `return f()`, compiled as a site of one of palladion's modules the watch
+    may stop watching (`updaters._QUIET`): a fresh code object per test."""
+    space: dict = {}
+    exec(compile("def call(f):\n    return f()\n", updaters._QUIET[0] + "_a_test_site.py", "exec"), space)
+    return space["call"]
+
+
+def _refused_draw(step) -> None:
+    d = dot("d")
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match=r" draws a random value at "):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def _builds(step) -> None:
+    d = dot("d")
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_quiet_site_that_called_an_authors_function_still_sees_a_draw_there_later(emitting):
+    """A site of palladion's that is passed a callable stays watched once it calls the
+    author's function: a generator's method passed there later, in a later trace or in the
+    same one, is refused; so is a draw inside the author's function."""
+    rng, call = np.random.default_rng(1), _quiet_caller()
+    _refused_draw(lambda m, dt: m.shift(C.RIGHT * call(rng.random) * dt))
+    _builds(lambda m, dt: m.shift(C.RIGHT * call(lambda: 1.0) * dt))
+    _refused_draw(lambda m, dt: m.shift(C.RIGHT * call(rng.random) * dt))
+    call = _quiet_caller()
+    _refused_draw(lambda m, dt: m.shift(C.RIGHT * (call(lambda: 1.0) + call(rng.random)) * dt))
+    _refused_draw(lambda m, dt: m.shift(C.RIGHT * call(lambda: rng.random()) * dt))
+
+
+def test_a_quiet_site_that_calls_what_it_was_passed_stays_watched(emitting):
+    """A site of palladion's that calls a function it was passed (a parameter, or a closure
+    over one) stays watched after calling one of palladion's own, so a generator's method
+    passed there later is refused: a summation's term after a sine."""
+    from palladion import expr as X
+
+    rng = np.random.default_rng(2)
+    _builds(lambda m, dt: m.set_x(X.summation(3, X.sin)))
+    _refused_draw(lambda m, dt: m.set_x(X.summation(3, rng.normal)))
+    plus_one = X.const(1.0).__add__  # a bound method of palladion's own object: the local the CALL reports
+    _builds(lambda m, dt: m.set_x(X.summation(3, plus_one)))
+    _refused_draw(lambda m, dt: m.set_x(X.summation(3, rng.normal)))
+
+
+def test_an_updater_without_dt_is_told_to_take_one_and_the_remedy_builds(emitting):
+    def jitter(m):
+        m.set_x(random.uniform(-1.0, 1.0))
+
+    d = dot("d")
+    d.add_updater(jitter)
+    with pytest.raises(UpdaterRefused, match=re.escape(REMEDY_WITHOUT_DT) + "$"):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    _drawn_before(dot("d"), 0.5).to_wire()  # given a dt parameter, as worded
+
+
+def test_making_or_moving_a_generator_draws_nothing(emitting):
+    rng = np.random.default_rng(3)
+
+    def step(m, dt):
+        rng.spawn(1)
+        rng.bit_generator.jumped()
+        np.random.PCG64(1).advance(5)
+        m.shift(C.RIGHT * dt)
+
+    d = dot("d")
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_with_no_monitoring_tool_id_free_the_build_fails_by_name(emitting):
+    import sys
+
+    mon, taken = sys.monitoring, []
+    try:
+        for i in range(6):
+            if mon.get_tool(i) is None:
+                mon.use_tool_id(i, "a test's tool")
+                taken.append(i)
+        d = dot("d")
+        d.add_updater(mover())
+        with pytest.raises(RuntimeError, match=r"^the updater move cannot be traced: the trace watches its calls for "
+                                               r"random draws through sys\.monitoring, and all six of its tool ids "
+                                               r"are held by other tools \(.*a test's tool.*\)\. Run the build "
+                                               r"without the tool that holds them\.$"):
+            scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    finally:
+        for i in taken:
+            mon.free_tool_id(i)
+
+
+def _upd(fn) -> str:
+    return re.escape(updaters._updater_name(fn))
+
+
+def test_a_draw_inside_a_library_function_is_refused_at_the_authors_call(emitting):
+    from palladion.theme.colors import random_bright_color
+
+    def tint(m):
+        m.set_color(random_bright_color())
+
+    d, line = dot("d"), tint.__code__.co_firstlineno + 1
+    d.add_updater(tint)
+    with pytest.raises(UpdaterRefused, match=rf"^the updater tint draws a random value at "
+                                             rf"test_updater_emit\.py:{line} \(random\.choice\): "):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_reading_and_seeding_a_generator_draws_nothing(emitting):
+    rng = np.random.default_rng(3)
+
+    def step(m, dt):
+        random.getstate()
+        rng.bit_generator.state  # noqa: B018 (a read)
+        m.shift(C.RIGHT * dt)
+
+    d = dot("d")
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
 
 
 def test_attach_and_remove_during_the_scene_are_items_of_the_timeline(emitting, steps, pld_ir, tmp_path):

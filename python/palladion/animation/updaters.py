@@ -127,7 +127,17 @@ value counts a rotation or a scale about the object's own centre as a step of tr
 though Manim's sum is then exact. A read the tracer does not rebind (a path through a library's own objects)
 is taken as a constant, its value at the compile, and a change the updater makes to a
 library object's attributes (other than a container's or a `SimpleNamespace`'s) is not
-seen: it is made once, at the compile, on the author's object.
+seen: it is made once, at the compile, on the author's object. A random draw is no such
+read: one the trace reaches (a module function of `random` or `numpy.random`, a method of
+a `Generator`, `RandomState`, `BitGenerator` or `random.Random`, seeded or not, called by
+the updater or inside a library it calls) is refused at its line, since its value would be
+held for every frame (`_refusing_draws`); the values drawn before the timeline into a
+`SampledTable`, read at the seconds the updater counts, step as Manim's draws do. A
+generator made and seeded inside the call is refused too, though Manim then draws the same
+value each frame. Not seen: a draw outside those generators (`os.urandom`, `uuid.uuid4()`)
+and one made from C or Cython code, which calls no Python method; nor a generator's
+method stored on an object and called later through an attribute by palladion's own code,
+at a site that once called a safe function there.
 
 **Seams.** What V3's compile does not give yet is asked through one function each,
 raising its own `WaitsForV3` subclass (`WAITING`): which items suspend a node and over
@@ -147,11 +157,14 @@ and `emit`.
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import functools
 import inspect
 import itertools
+import random
 import sys
+import threading
 import types
 import weakref
 from collections.abc import MutableMapping, MutableSequence, MutableSet
@@ -853,10 +866,11 @@ def _run(fns, handle, dt, split, inject) -> tuple:
             arg_family.current = cap_family.current = capture.current = fn
             before = _snapshot(handle)
             g = _bound(fn, capture, arg_family, split)
-            if _takes_dt(fn):
-                g(arg, dt)
-            else:
-                g(arg)
+            with _refusing_draws(fn):
+                if _takes_dt(fn):
+                    g(arg, dt)
+                else:
+                    g(arg)
             _refuse_reached(handle, before, fn)
             if len(fns) > 1:
                 _credit(arg_family, cap_family, fn, capture.credits)
@@ -864,6 +878,130 @@ def _run(fns, handle, dt, split, inject) -> tuple:
         _as_written(e, fns, (arg_family, cap_family))
         raise
     return arg_family, cap_family, capture, split
+
+
+# A draw from a generator, reached while the trace runs the updater: the trace runs it once,
+# at the compile, so the value drawn would be held for every frame. Python's calls are
+# watched for the trace's span (`sys.monitoring`'s CALL event): every draw ends in a call of
+# a generator's method, made in Python code, at the author's line or inside a library the
+# author called, and the event comes before the call runs, so the author's generator is
+# left as it was.
+_GENERATORS = (random.Random, np.random.Generator, np.random.RandomState, np.random.BitGenerator)
+_NOT_DRAWS = frozenset({"getstate", "setstate", "seed", "get_state", "set_state", "spawn", "jumped", "advance"})
+_BOUND = (types.BuiltinMethodType, types.MethodType)
+_WATCHING: list = []  # the tool id while a trace watches (a trace inside a trace watches once)
+# palladion's own modules the trace runs through that call no generator: a call site there
+# whose callee is in the safe set (`_safe`) is watched no more, for the rest of the process
+# (`DISABLE` holds until a global `restart_events()`, which would re-arm other tools' sites
+# too and is never called). So a disabled site only ever called a safe callee, and never
+# one it was passed: one that calls an author's callable, a function handed to it (as
+# `_affine_in`'s and `summation`'s do), or anything else, stays watched.
+_QUIET = tuple(f"{_PKG}{p}" for p in ("expr/", "core/", "mobject/values.py", "mobject/animate.py",
+                                        "mobject/frame.py", "mobject/lowering.py", "mobject/manim_math.py",
+                                        "mobject/guards.py", "mobject/placement.py", "animation/updaters.py"))
+
+
+_SAFE_MODULES = frozenset({"builtins", "math", "operator", "_struct"})
+
+
+def _safe(callee) -> bool:
+    """A callee that draws nothing whatever it is passed: a constructor, a Python function of
+    a `_QUIET` module, a ufunc, a method of a builtin type, or a C function of `builtins`,
+    `math`, `operator`, `struct` or numpy outside `numpy.random`."""
+    if isinstance(callee, type) or isinstance(callee, np.ufunc):
+        return True
+    fn = callee.__func__ if isinstance(callee, types.MethodType) else callee
+    code = getattr(fn, "__code__", None)
+    if code is not None:
+        return isinstance(fn, types.FunctionType) and code.co_filename.startswith(_QUIET)
+    if type(callee) in (types.MethodDescriptorType, types.WrapperDescriptorType):  # `list.append`, as `x.append` calls
+        return getattr(callee.__objclass__, "__module__", None) == "builtins"
+    if type(callee) is types.BuiltinFunctionType:
+        owner = callee.__self__
+        if isinstance(owner, type):  # `object.__new__`
+            return owner.__module__ == "builtins"
+        if isinstance(owner, types.ModuleType):
+            module = owner.__name__
+            return module in _SAFE_MODULES or (module.startswith("numpy") and not module.startswith("numpy.random"))
+    return False
+
+
+def _drawn(callee, first):
+    """`(generator, method)` where calling `callee` with first argument `first` draws, else
+    None: a generator's method other than its state's reads, writes and seeding, bound or
+    called with the generator first."""
+    gen = callee.__self__ if type(callee) in _BOUND else None
+    if isinstance(gen, _GENERATORS):
+        name = callee.__name__
+    elif isinstance(first, _GENERATORS):
+        name = getattr(callee, "__name__", None)
+        if not isinstance(name, str) or getattr(type(first), name, None) is not callee:
+            return None
+        gen = first
+    else:
+        return None
+    return None if name.startswith("__") or name in _NOT_DRAWS else (gen, name)
+
+
+def _draw_name(gen, name: str) -> str:
+    if gen is random._inst:
+        return f"random.{name}"
+    if gen is np.random.mtrand._rand:
+        return f"numpy.random.{name}"
+    return f"{type(gen).__name__}.{name}"
+
+
+@contextlib.contextmanager
+def _refusing_draws(fn):
+    """Refuses a draw `fn` reaches while it runs, at its line (the author's frame nearest
+    the call: a library's draw is named at the author's call into it)."""
+    mon = sys.monitoring
+    if _WATCHING:  # a trace inside a trace: watched already
+        yield
+        return
+    tool = next((i for i in (3, 4, 2, 0, 1, 5) if mon.get_tool(i) is None), None)
+    if tool is None:
+        held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
+        raise RuntimeError(
+            f"{_updater_name(fn)} cannot be traced: the trace watches its calls for random draws through "
+            f"sys.monitoring, and all six of its tool ids are held by other tools ({held}). Run the build without "
+            "the tool that holds them.")
+    thread = threading.get_ident()
+
+    def on_call(code, offset, callee, first):
+        got = _drawn(callee, first)
+        if threading.get_ident() != thread:
+            return None
+        if got is None:
+            if not (code.co_filename.startswith(_QUIET) and _safe(callee)):
+                return None
+            # a site that calls what it was passed (a parameter, or a closure over one) may
+            # be passed a generator's method later: it stays watched
+            passed = sys._getframe(1).f_locals.values()
+            return None if any(v is callee for v in passed) else mon.DISABLE
+        frame = sys._getframe(1)
+        while frame is not None and not _author_file(frame.f_code.co_filename):
+            frame = frame.f_back
+        site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else _site_of(fn)
+        raise UpdaterRefused(
+            f"{_updater_name(fn)} draws a random value at {_where(site)} ({_draw_name(*got)}): its step is traced "
+            "once, at the compile, so the value drawn there would be held for every frame, where Manim draws a new "
+            "one each frame. Draw the values before the timeline into SampledTable(0, T, values), one for each "
+            f"frame of the T seconds the updater runs and one more, and read them in the updater"
+            f"{'' if _takes_dt(fn) else ', given a dt parameter,'} with sampled(table, t), t the seconds it has "
+            "counted (t += dt).")
+
+    mon.use_tool_id(tool, "palladion: random draws in an updater's trace")
+    _WATCHING.append(tool)
+    try:
+        mon.register_callback(tool, mon.events.CALL, on_call)
+        mon.set_events(tool, mon.events.CALL)
+        yield
+    finally:
+        mon.set_events(tool, 0)
+        mon.register_callback(tool, mon.events.CALL, None)
+        mon.free_tool_id(tool)
+        _WATCHING.pop()
 
 
 def _bound(fn, capture, arg_family, split):
