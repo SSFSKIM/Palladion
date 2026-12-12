@@ -33,9 +33,9 @@ namespace palladion::ir {
 /// `Producer` is what a snapshot's producer checks of its own output: every check
 /// but two costly ones that guard only the form a correct producer builds by
 /// construction. It compares no two per-step tables by canonical encoding (it
-/// still checks their count), and verifies the buffer
-/// only when it is large enough (4 MB) to exceed the verifier's table limit. Every
-/// check it runs gives the code and message the full check gives. The 4 MB bound
+/// still checks their count), and runs the FlatBuffers verifier only on a buffer
+/// with room for more tables than the verifier's limit (verifier.h), so at no real
+/// size. Every check it runs gives the code and message the full check gives. That
 /// holds for a tree packed without shared offsets (FrameSnapshot::Pack of an object
 /// tree, as the evaluator packs it): the verifier counts every visit to a shared
 /// table, so a producer that reuses offsets runs `Full`. The renderer,
