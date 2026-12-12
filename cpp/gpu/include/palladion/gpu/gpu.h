@@ -330,8 +330,10 @@ public:
 // a frame's reserved() may exceed what it asked for and the frame may use the rest. The pool keeps a finished frame's
 // chunks for the next frame of the same kind and size; it never holds more than its root budget's limit (idle chunks
 // are freed before a new chunk would pass it); a steady loop of frames makes and frees nothing; and a chunk no frame
-// has taken for 64 completed submissions is freed, down to a floor of 16 MiB of idle chunks. This is what bounds depth
-// in flight on a slow GPU: a frame that does not fit waits.
+// has taken for 64 completed submissions is freed, down to a floor of 16 MiB of idle chunks. Any memory the device
+// refuses (a frame's chunk, a resident range or its staging, a product, a surface) is tried once more after every idle
+// chunk is freed and the backend has given back its spare memory, so nothing is refused while idle memory sits unused.
+// This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
 // in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots

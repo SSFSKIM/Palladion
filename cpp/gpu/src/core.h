@@ -210,6 +210,10 @@ public:
         return allocate(kind, textureBytes(d), out);
     }
     virtual void free(const Allocation&) = 0;
+    // The device refused an allocation and the core has freed its idle chunks: give back what the backend keeps of its
+    // own (its spare memory) and make the frees take effect (Metal: commit the residency set, which a freed buffer
+    // leaves only then), so that the one retry can use the memory. Everything freed was used only by completed work.
+    virtual void reclaim() {}
     // A texture placed in an arena of MemKind::Textures: its size and alignment there.
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no

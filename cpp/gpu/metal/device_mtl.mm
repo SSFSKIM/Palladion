@@ -252,6 +252,7 @@ public:
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
+    void reclaim() override;
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     void unplaceTexture(uint64_t) override;
@@ -611,6 +612,21 @@ void MtlBackend::free(const Allocation& a) {
         if (mem.heap) [residency removeAllocation:mem.heap];
         residencyDirty = true;
     }
+}
+
+void MtlBackend::reclaim() {
+    Pool pool;
+    std::lock_guard<std::mutex> l(m);
+    for (auto& [k, mem] : spare) {
+        if (mem.buffer) [residency removeAllocation:mem.buffer];
+        if (mem.heap) [residency removeAllocation:mem.heap];
+        residencyDirty = true;
+    }
+    spare.clear();
+    spareBytes = 0;
+    // A freed buffer leaves the residency set only when it is committed: commit it now, so that its memory can back
+    // the retry. Everything removed was used only by completed work.
+    if (residencyDirty) [residency commit], residencyDirty = false;
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {

@@ -573,15 +573,25 @@ public:
     void freeAlloc(const Allocation& a) {
         if (a.id) backend_->free(a);
     }
+    // Every allocation from the device: refused, it frees the pools' idle chunks, has the backend give back what it
+    // keeps, and tries once more (C1 K2.h's rule; gpu.h, "Release"): nothing fails while idle memory sits unused.
+    template <class Try>
+    bool withRetry(Try&& attempt) {
+        if (attempt()) return true;
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
+            while (!b->pool.idle.empty()) freeIdle(b->pool, 0);
+        backend_->reclaim();
+        return attempt();
+    }
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) {
-        if (!backend_->allocate(k, bytes, out)) return false;
+        if (!withRetry([&] { return backend_->allocate(k, bytes, out); })) return false;
         out.kind = k;
         return true;
     }
     // A byte allocation, or a texture of its own memory.
     bool allocOf(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
         if (kind == SlotKind::Bytes) return alloc(k, bytes, out);
-        if (!backend_->allocateTexture(k, t, out)) return false;
+        if (!withRetry([&] { return backend_->allocateTexture(k, t, out); })) return false;
         out.kind = k;
         return true;
     }
@@ -1706,12 +1716,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     }
     // A new one: the idle chunks the bound needs go first, oldest first.
     while (p.held + size > root->limit() && !p.idle.empty()) freeIdle(p, 0);
-    bool ok = alloc(kind, size, out);
-    if (!ok && !p.idle.empty()) {
-        while (!p.idle.empty()) freeIdle(p, 0);
-        ok = alloc(kind, size, out);
-    }
-    if (!ok) return false;
+    if (!alloc(kind, size, out)) return false;  // refused, after the idle chunks went and one more try
     p.held += size, ++p.chunks, ++p.made;
     return true;
 }

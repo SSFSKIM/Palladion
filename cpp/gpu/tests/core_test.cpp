@@ -1161,6 +1161,31 @@ TEST(FramePool, ADeviceRefusalFreesTheIdleChunksAndTriesOnceMore) {
 
 // A frame's room is in its scratch arena and a graph binds a readback slot: the new arena is charged to the budget, so
 // that a frame's arenas are never more than its reservation; with no room for it, the slot is refused by name.
+// Every allocation the device refuses, not only a frame's chunk, is retried once after the idle chunks are freed (C1
+// K2.h's rule; gpu.h, "Release"): a resident range, its staging and a product's memory never fail while idle frame
+// memory sits in the pool.
+TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceTakeTheIdleChunksMemory) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    frameOf(f, 6 * MiB);
+    frameOf(f, 3 * MiB);
+    f.t->completeAll();
+    ASSERT_EQ(f.t->framePool().idleBytes, 9 * MiB);
+    // The device holds nothing more than these.
+    f.t->capMemory(f.t->liveBytes());
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * MiB, "range");
+    EXPECT_NE(range->state(), RangeState::Refused) << "refused while idle chunks sat in the pool";
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "every idle chunk goes, as K2.h's pool releases them all";
+    auto staged = f.d().stage(range);
+    ASSERT_TRUE(staged);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 1 * MiB, {}, "component"}}, "product");
+    EXPECT_EQ(p->state(), ProductState::Empty) << "refused while idle chunks sat in the pool";
+    // Nothing idle is left: a refusal now is the device's.
+    auto big = f.d().allocate(f.d().residentBudget(), 32 * MiB, "too big");
+    EXPECT_EQ(big->state(), RangeState::Refused);
+}
+
 TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
     Fixture f;  // a frame budget of 64 KiB
     auto frame = f.admit(8 * KiB);

@@ -371,6 +371,7 @@ public:
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
+    void reclaim() override;
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     void unplaceTexture(uint64_t) override;
@@ -1051,6 +1052,13 @@ void VkBackend::free(const Allocation& a) {
     } else {
         destroyBuffer(b);
     }
+}
+
+void VkBackend::reclaim() {
+    std::lock_guard<std::mutex> l(m);
+    for (auto& [k, b] : spare) destroyBuffer(b);
+    spare.clear();
+    spareBytes = 0;
 }
 
 uint32_t VkBackend::takeSlot() {
