@@ -437,3 +437,86 @@ def test_child_bound_counts_a_wait_on_a_branch_as_a_play(monkeypatch) -> None:
     assert c.frames(par) == 16
     assert c.child_bound(LP.Edge(par, wait, "end")) == "end"
     assert c.child_bound(LP.Edge(par, fade, "end")) is None
+
+
+# -- F2: what Manim's frame clock refuses, each remedy applied as worded ---------------------
+
+CLOCK = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+
+
+def _refused(scene, message: str, kind=NotImplementedError) -> None:
+    with pytest.raises(kind, match="^" + message + "$"):
+        scene.to_wire()
+
+
+def _manim(*items, mobjects=()):
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.add(*mobjects)
+    s.timeline = TL.Sequential(*items)
+    return s
+
+
+def test_f2_an_elastic_length_is_refused_and_a_fixed_one_builds() -> None:
+    d = P.Dot()
+    _refused(_manim(P.FadeIn(d, run_time=(1, 3))),
+             r"FadeIn at .*test_frame_clock\.py:\d+ has an elastic run_time \(1, 3\): " + re.escape(
+                 f"the solve stretches it, and under {CLOCK} every animation plays a fixed count of Manim's frames. "
+                 "Give it a fixed run_time."))
+    _manim(P.FadeIn(d, run_time=1)).to_wire()
+    _refused(_manim(P.FadeIn(d), TL.Hold()), r"Hold\(\) at .*test_frame_clock\.py:\d+ is elastic: " + re.escape(
+        f"the solve stretches it, and under {CLOCK} every child of the root Sequential plays a fixed count of "
+        "Manim's frames. Write a Wait of the seconds it holds in its place."))
+    _manim(P.FadeIn(d), TL.Wait(1)).to_wire()
+
+
+def test_f2_at_is_refused_and_a_wait_of_the_gap_builds() -> None:
+    d, e = P.Dot(), P.Square()
+    _refused(_manim(P.FadeIn(d, run_time=1), P.FadeIn(e, run_time=1).at(2.0)),
+             r"FadeIn at .*test_frame_clock\.py:\d+ " + re.escape(
+                 f"is placed by .at(2.0), which the solve resolves; under {CLOCK} each child of the root Sequential "
+                 "starts where the one before it ends. Remove the .at(...) and put a Wait of the gap before it."))
+    _manim(P.FadeIn(d, run_time=1), TL.Wait(1), P.FadeIn(e, run_time=1)).to_wire()
+
+
+def test_f2_until_is_refused_and_the_run_time_that_ends_it_there_builds() -> None:
+    d, e = P.Dot(), P.Square()
+    first = P.FadeIn(d, run_time=1)
+    _refused(_manim(first, P.FadeIn(e, run_time=1).until(first.end)),
+             r"FadeIn at .*test_frame_clock\.py:\d+ " + re.escape(
+                 f"is ended by .until(FadeIn.end), which the solve resolves; under {CLOCK} every animation plays a "
+                 "fixed count of Manim's frames. Remove the .until(...) and give it the run_time that ends it "
+                 "there."))
+    _manim(P.FadeIn(d, run_time=1), P.FadeIn(e, run_time=1)).to_wire()
+
+
+def test_f2_a_narration_is_refused_and_the_default_clock_builds_it(tmp_path) -> None:
+    from palladion.narration.tests.test_narration import FIXTURE, REQUEST, SPEC, fake_store
+
+    def scene(**kw):
+        s = TL.Scene(fps=30, **kw)
+        s.lock_dir, s.blob_store = FIXTURE / "riemann.lock", fake_store(tmp_path / f"blobs{len(kw)}")
+        s.timeline = TL.Sequential(s.narrate(REQUEST["id"], REQUEST["spec"]["text"], **SPEC))
+        return s
+
+    _refused(scene(frame_clock="manim"), re.escape(f"the narration {REQUEST['id']!r} at ") + r".*test_frame_clock\.py:\d+"
+             + re.escape(f" is a speech asset, whose length the build reads from the asset; {CLOCK} plays a "
+                         "translation of Manim's scenes, each child of the root Sequential a fixed count of Manim's "
+                         "frames. Build the narrated scene with the default clock: drop frame_clock=\"manim\"."))
+    scene().to_wire()
+
+
+def test_f2_a_sequential_below_a_parallel_is_refused_and_its_succession_builds() -> None:
+    d, e, f = P.Dot(), P.Square(), P.Circle()
+    _refused(_manim(TL.Parallel(TL.Sequential(P.FadeIn(d), P.FadeIn(e)), P.FadeIn(f, run_time=2))),
+             r"the Sequential at .*test_frame_clock\.py:\d+ sits below a Parallel \(at .*test_frame_clock\.py:\d+\): "
+             + re.escape(f"its later items begin after its root child does, and under {CLOCK} every animation of a "
+                         "root child runs on Manim's progress from the child's start. Write it as "
+                         "`Succession(FadeIn, FadeIn)`."))
+    _manim(TL.Parallel(P.Succession(P.FadeIn(d), P.FadeIn(e)), P.FadeIn(f, run_time=2))).to_wire()
+
+
+def test_f2_a_sequential_reached_only_through_sequentials_is_flattened_not_refused(monkeypatch) -> None:
+    d, e = P.Dot(), P.Square()
+    a, b = P.FadeIn(d, run_time=0.52), P.FadeIn(e, run_time=0.52)
+    c = _compiler(monkeypatch, _manim(TL.Sequential(a, TL.Sequential(b))))
+    assert [c.frames(x) for x in (a, b)] == [16, 16] and c.first_frame(b) == 16

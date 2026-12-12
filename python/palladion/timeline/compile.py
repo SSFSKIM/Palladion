@@ -337,13 +337,55 @@ class Compiler(PresenceMixin):
     def _check_frame_clock(self) -> None:
         """What the scene's frame clock refuses of the timeline, before anything is made.
         Under the default clock: a `Wait(frozen_frame=...)`, which means something under
-        Manim's frame clock alone (B8: never accepted and ignored)."""
+        Manim's frame clock alone (B8: never accepted and ignored). Under Manim's (F2):
+        what has no fixed count of Manim's frames, or no place in its frame loop: a speech
+        asset, an elastic length, `.at`, `.until`, and a `Sequential` below a `Parallel` or
+        a group. Each names the facts and one thing to do."""
         if self.frame_clock != "manim":
             for it in self.items:
                 if isinstance(it, Wait) and it.frozen_frame is not None:
                     raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
                                      "takes effect only under Manim's frame clock; this scene uses the default clock. "
                                      "Set `Scene(frame_clock=\"manim\")`.")
+            return
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+        for n in self.s.narrations:
+            raise NotImplementedError(
+                f"the narration {n.asset_id!r} at {_line(n)} is a speech asset, whose length the build reads from the "
+                f"asset; {clock} plays a translation of Manim's scenes, each child of the root Sequential a fixed "
+                "count of Manim's frames. Build the narrated scene with the default clock: drop "
+                "frame_clock=\"manim\".")
+        _, flat = self._root_children()
+        for it in self.items:
+            name = type(it).__name__
+            if isinstance(it, Animation) and it.length[0] == "elastic":
+                if isinstance(it, Hold):
+                    raise NotImplementedError(
+                        f"Hold() at {_line(it)} is elastic: the solve stretches it, and under {clock} every child of "
+                        "the root Sequential plays a fixed count of Manim's frames. Write a Wait of the seconds it "
+                        "holds in its place.")
+                _, lo, hi = it.length
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} has an elastic run_time ({lo}, {hi}): the solve stretches it, and under "
+                    f"{clock} every animation plays a fixed count of Manim's frames. Give it a fixed run_time.")
+            if it._at is not None:
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} is placed by .at({it._at!r}), which the solve resolves; under {clock} each "
+                    "child of the root Sequential starts where the one before it ends. Remove the .at(...) and put "
+                    "a Wait of the gap before it.")
+            if it._until is not None:
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} is ended by .until({it._until!r}), which the solve resolves; under "
+                    f"{clock} every animation plays a fixed count of Manim's frames. Remove the .until(...) and give "
+                    "it the run_time that ends it there.")
+            if isinstance(it, Sequential) and id(it) not in flat:
+                parent = self.places[id(it)].parent
+                items = ", ".join(type(played(c)).__name__ for c in it.items)
+                raise NotImplementedError(
+                    f"the Sequential at {_line(it)} sits below a {type(parent).__name__} (at {_line(parent)}): its "
+                    "later items begin after its root child does, and under " + clock + " every animation of a "
+                    "root child runs on Manim's progress from the child's start. Write it as "
+                    f"`Succession({items})`.")
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
