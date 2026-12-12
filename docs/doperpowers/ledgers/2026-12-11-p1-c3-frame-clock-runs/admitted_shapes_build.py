@@ -17,7 +17,8 @@ for name, (spec, (start, end), rows) in F._admitted_blocks().items():
         scene = F._admitted_scene(spec)
         wire = scene.to_wire()
     except Exception as e:
-        print(f"{name}: refused: {type(e).__name__}: {str(e)[:300]}")
+        msg = str(e).replace(str(Path.cwd()) + "/", "")  # sites relative to the checkout, as in the repository
+        print(f"{name}: refused: {type(e).__name__}: {msg[:300]}")
         continue
     d = Path(tempfile.mkdtemp())
     (d / "s.wire").write_bytes(wire)
