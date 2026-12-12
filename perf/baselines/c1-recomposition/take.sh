@@ -6,12 +6,12 @@
 # (a hold syncs the worktree as it is and records no commit there, so the caller names the commit its clean worktree
 # is at).
 # Sets: w3d (FD16 S3 F2, F3/F4, F9), media (FD16 S3 F5a; the mini only), expr (FD16 S5), fixture (the fixture's cost
-# per frame and G4's edit loop).
+# per frame and G4's edit loop), sweep (the cache's levels by writers, K9.c's table).
 # Every timed command takes the machine's measurement lock itself (tools/measure, or a script that execs it), so this
 # script is not run under tools/measure. Output goes to $PALLADION_ARTIFACTS (the hold's artifact directory), raw, one
 # file per tool run, and each file's sha256 is printed so the log proves the bytes.
 set -euo pipefail
-set="${1:?usage: take.sh w3d|media|expr|fixture}"
+set="${1:?usage: take.sh w3d|media|expr|fixture|sweep}"
 # C1R_TRIAL=1: the same commands at their smallest size, to prove the script on a host before a timed hold is spent
 # on it (untimed; its figures are not rows and its output directory is named so).
 trial="${C1R_TRIAL:-}"
@@ -50,25 +50,41 @@ case "$set" in
   expr)
     step expr cpp/render/expr/tools/run_bench.sh "$out/expr.jsonl" release ${trial:+--reps 1 --edits 1}
     ;;
-  fixture)
-    # A private daemon, cache and scratch, removed at the end: a timed run shares none with another session.
+  fixture|sweep)
+    # A private daemon, cache and scratch, removed at the end: a timed run shares none with another session. The
+    # packages are built first (the builder's typesetting starts the private daemon), then that daemon is stopped,
+    # so no process of this set's own sits on the GPU beside a cost row; the cost tool renders in process.
     priv="$(mktemp -d "${TMPDIR:-/tmp}/c1r.XXXXXX")"
     trap 'rm -rf "$priv"' EXIT
     export PALLADION_RUNTIME_DIR="$priv/rt" PALLADION_CACHE_DIR="$priv/cache"
     mkdir -m 700 "$PALLADION_RUNTIME_DIR"  # the daemon refuses a runtime directory others can reach
     for scene in foundation_seams vertex_form; do
       python3 "examples/$scene/scene.py" --build --out "$priv/pkg-$scene" > /dev/null
-      step "cost $scene" tools/measure build/release/bin/pld-cache-cost "$priv/pkg-$scene/scene.pldn" \
-        --preset master-1080p --frames "$frames" --scratch "$priv" > "$out/cost-$scene.json"
-      # The same with the device's validation on, as the tool ran until this recomposition (its Vulkan rows in FD16
-      # carry the layers' cost): for comparison with those rows only. On Metal the flag alone turns nothing on.
-      if [ "$(uname -s)" = Linux ]; then
-        step "cost $scene, validation on" tools/measure build/release/bin/pld-cache-cost "$priv/pkg-$scene/scene.pldn" \
-          --preset master-1080p --frames "$frames" --validation --scratch "$priv" > "$out/cost-$scene-validation.json"
-      fi
     done
     build/release/bin/palladion daemon stop > /dev/null  # the private one: PALLADION_RUNTIME_DIR is still set
     unset PALLADION_RUNTIME_DIR PALLADION_CACHE_DIR
+    cost() {  # <scene> <output name> [flags]: one run of the cost tool, its JSON to the output
+      local scene="$1" name="$2"; shift 2
+      step "cost $name" tools/measure build/release/bin/pld-cache-cost "$priv/pkg-$scene/scene.pldn" \
+        --preset master-1080p --frames "$frames" ${@+"$@"} --scratch "$priv" > "$out/cost-$name.json"
+    }
+    if [ "$set" = sweep ]; then
+      # The table the cache's defaults were chosen from (K9.c): zstd levels 3, 1, -1 and -5 by 1, 2, 4, 6 and 8
+      # writers, validation off; on Linux also with it on, as that table was taken there.
+      if [ -n "$trial" ]; then grid="--levels 3,-5 --writers 1,4"; else grid="--levels 3,1,-1,-5 --writers 1,2,4,6,8"; fi
+      for scene in foundation_seams vertex_form; do
+        # shellcheck disable=SC2086
+        cost "$scene" "$scene" $grid
+        # shellcheck disable=SC2086
+        if [ "$(uname -s)" = Linux ]; then cost "$scene" "$scene-validation" $grid --validation; fi
+      done
+    else
+    for scene in foundation_seams vertex_form; do
+      cost "$scene" "$scene"
+      # The same with the device's validation on, as the tool ran until this recomposition (its Vulkan rows in FD16
+      # carry the layers' cost): for comparison with those rows only. On Metal the flag alone turns nothing on.
+      if [ "$(uname -s)" = Linux ]; then cost "$scene" "$scene-validation" --validation; fi
+    done
     edit() {  # <name> <scene> [edit]
       local name="$1" scene="$2"; shift 2
       step "edit $name" tools/measure python3 perf/tools/editloop/editloop.py --scene "$scene" --runs "$runs" \
@@ -80,6 +96,7 @@ case "$set" in
     edit foundation_seams foundation_seams
     edit vertex_form vertex_form
     edit expr_surface expr_surface
+    fi
     ;;
   *) echo "take.sh: unknown set $set" >&2; exit 2 ;;
 esac
