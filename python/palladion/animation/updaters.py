@@ -146,22 +146,27 @@ be taken once, at the compile, and held for every frame, where Manim's call take
 one each frame. So wherever the capture meets one, the updater is refused by name at the
 capture, whether or not a step would advance it (`_unsteppable`: a generator, an iterator of
 `builtins`, `itertools` or `collections`, an io object that can be read (a closed one, or one
-whose `readable()` raises, counts), an object whose class's `__next__` is a function of the
-author's code, whatever its module (a notebook's class included) and a handle among them, and
-a builtin method bound to any of these, such as `f.readline` or `it.__next__`; a write-only
-file or `stderr`, written to, consumes nothing and traces). The capture meets what it
-rebinds: a closure's cells, the globals the code names, the defaults, a bound `self`, the
-attributes of an author's object or a `SimpleNamespace`, every handle whose view the trace
-makes, the attributes of a handle (underscore and double-underscore ones included; Python's
-special names, such as `__dict__`, and the view's own are not the author's), and the items of
-a list, a tuple and a dict's values among these. Before the check, the code may read the
-value's type, or an attribute of a function that holds it; nothing iterates or calls the
-value, and the check itself calls nothing on it but an io object's `readable()`. The values
-put before the timeline into a `SampledTable`, read at the seconds the updater counts, step
-as Manim's calls do. Not seen, so that a value taken there is held for every frame and the
-author's iterator moves:
-- an iterator of another library: numpy's (`array.flat`, `np.nditer`) pass through as
-  constants, as before, and so do `csv.reader`'s and `os.scandir`'s;
+whose `readable()` raises, counts), an object of a class of the author's that has
+`__next__`, however it got it (defined, inherited or assigned; a class is a library's where
+its module has a file that is palladion's own, in site-packages or under Python's prefix,
+and the author's otherwise, so a class whose module has no file counts as the author's: a
+notebook's cell, exec'd source, and a module built into Python, such as `csv.reader`'s and
+`os.scandir`'s), a handle among them, and a builtin method bound to any of these, such as
+`f.readline` or `it.__next__`; a write-only file or `stderr`, written to, consumes nothing
+and traces). The capture meets what it rebinds: a closure's cells, the globals the code
+names, the defaults, a bound `self`, the attributes of an author's object or a
+`SimpleNamespace`, the handle behind every view the trace makes, reuses or is handed (a
+`mob.live` view among them), the attributes of a handle (underscore and double-underscore
+ones included; Python's special names, such as `__dict__`, and the view's own are not the
+author's), and the items of a list, a tuple and a dict's values among these. Before the
+check, the code may read the value's type, or an attribute of a function that holds it;
+nothing iterates or calls the value, and the check itself calls nothing on it but an io
+object's `readable()`. The values put before the timeline into a `SampledTable`, read at
+the seconds the updater counts, step as Manim's calls do. Not seen, so that a value taken
+there is held for every frame and the author's iterator moves:
+- an iterator of another library's class: numpy's (`array.flat`, `np.nditer`) pass through
+  as constants, as before, and so does a pure-Python one of the standard library's
+  (`csv.DictReader`);
 - an iterator held as a dict's key, or inside an object array, a library's object, or an
   author's object or a `SimpleNamespace` kept on a handle's attribute, which no walk checks;
 - an iterator held as a set's member, or inside a named tuple or a frozenset: the capture's
@@ -791,10 +796,25 @@ def _family_views():
             self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
             self.forks = False  # a play copies the object: what is kept on these views is the play's clone's
 
-        def _make(self, real):
-            if self.capture is not None:  # on every path to a view: the handle itself (the view inherits
-                if _unsteppable(real) is not None:  # its class's `__next__`), the containers its making iterates
+        def _held_handle(self, h) -> None:
+            """The real handle behind `h` (itself, or the handle a view of any family is
+            of), checked: a view inherits its class's `__next__`."""
+            if self.capture is not None:
+                real = _real_of(h)
+                if _unsteppable(real) is not None:
                     self.capture.check(real, repr(real))
+
+        def viewed(self, arg):
+            # every view it gives, made, reused or handed in (`mob.live`), meets the check once
+            from palladion.mobject.handle import Mobject
+
+            if isinstance(arg, Mobject):
+                self._held_handle(arg)
+            return super().viewed(arg)
+
+        def _make(self, real):
+            if self.capture is not None:  # on every path to a view: the handle itself, the containers
+                self._held_handle(real)  # the view's making iterates
                 self.capture.before_view(real)
             v = super()._make(real)
             if self.capture is not None:  # a number kept on the handle, as the trace runs again on its read
@@ -1685,11 +1705,12 @@ _ITERATING = frozenset({"builtins", "itertools", "_collections"})  # their types
 def _unsteppable(v) -> str | None:
     """What `v` is, as a refusal names it, where a step would advance it: a generator, an
     iterator of `builtins`, `itertools` or `collections`, an io object that can be read (a
-    closed one, or one whose `readable()` raises, counted so), an object whose class's
-    `__next__` is a function of the author's code (a handle's included), or a builtin method
-    bound to one of these (`f.readline`, `it.__next__`); None for anything else (a write-only
-    file, `stderr`, and their methods). Reads the type, the class's `__next__`, a bound
-    method's `__self__` and an io object's `readable()` only: nothing it does moves `v`."""
+    closed one, or one whose `readable()` raises, counted so), an object of a class of the
+    author's that has `__next__`, however it got it (`_library_class`; a handle's included),
+    or a builtin method bound to one of these (`f.readline`, `it.__next__`); None for
+    anything else (a write-only file, `stderr`, and their methods; a library's iterator).
+    Reads the type, its module, a bound method's `__self__` and an io object's `readable()`
+    only: nothing it does moves `v`."""
     cls = type(v)
     if cls is types.BuiltinMethodType or cls is types.MethodWrapperType:
         own = v.__self__
@@ -1705,13 +1726,29 @@ def _unsteppable(v) -> str | None:
         return None
     if cls is types.GeneratorType or cls.__module__ in _ITERATING:
         return f"a {cls.__name__}"
-    # The author's by its `__next__`, not its module: a class made in a notebook, `python -c`
-    # or exec'd source has a module without a file.
-    nxt = inspect.getattr_static(cls, "__next__", None)
-    nxt = getattr(nxt, "__func__", nxt)  # a staticmethod's or classmethod's function
-    if isinstance(nxt, types.FunctionType) and _author_file(nxt.__code__.co_filename):
-        return f"a {cls.__name__}, whose class defines __next__"
+    if not _library_class(cls):  # however the class got its `__next__`: defined, inherited, assigned
+        return f"a {cls.__name__}, whose class has __next__"
     return None
+
+
+def _real_of(h):
+    """The handle a view (of any family, `mob.live`'s included) is of; `h` itself otherwise."""
+    try:
+        d = object.__getattribute__(h, "__dict__")
+    except AttributeError:
+        return h
+    return d.get("_real", h)
+
+
+def _library_class(cls) -> bool:
+    """A class of a library's, for `_unsteppable`'s test of `__next__` only: its module is
+    loaded and has a file that is palladion's own, in site-packages or under Python's
+    prefix. A class whose module has no file or is not loaded (a notebook's cell, `python
+    -c`, stdin, exec'd source) is the author's. (`_author_class`, which the walk of an
+    author's object follows, stays narrower.)"""
+    module = sys.modules.get(getattr(cls, "__module__", None) or "")
+    file = getattr(module, "__file__", None) if module is not None else None
+    return bool(file) and (_internal(file) or "site-packages" in file or file.startswith(sys.base_prefix))
 
 
 _NAMING = frozenset({"LOAD_GLOBAL", "LOAD_NAME", "LOAD_DEREF", "LOAD_CLOSURE", "LOAD_FROM_DICT_OR_DEREF",

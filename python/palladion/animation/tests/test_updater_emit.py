@@ -454,7 +454,7 @@ def _held_routes():
         def step(m, dt):
             m.set_x(next(c))  # <-
 
-        return step, "c", "a _Counter, whose class defines __next__", _marked(step), lambda: next(c)
+        return step, "c", "a _Counter, whose class has __next__", _marked(step), lambda: next(c)
 
     def own_iterator_list(d, tmp_path, files):
         q = _Queue([1.0, 2.0])
@@ -462,11 +462,11 @@ def _held_routes():
         def step(m, dt):
             m.set_x(next(q))  # <-
 
-        return step, "q", "a _Queue, whose class defines __next__", _marked(step), lambda: next(q)
+        return step, "q", "a _Queue, whose class has __next__", _marked(step), lambda: next(q)
 
     def bound_self(d, tmp_path, files):
         c = _Counter()
-        return c.step, "self", "a _Counter, whose class defines __next__", _marked(_Counter.step), lambda: next(c)
+        return c.step, "self", "a _Counter, whose class has __next__", _marked(_Counter.step), lambda: next(c)
 
     def method_wrapper(d, tmp_path, files):
         it = iter([1.0, 2.0])
@@ -574,7 +574,33 @@ def _held_routes():
         def step(m, dt):
             m.set_x(next(t))  # <-
 
-        return step, "t", "a Ticker, whose class defines __next__", _marked(step), lambda: next(t)
+        return step, "t", "a Ticker, whose class has __next__", _marked(step), lambda: next(t)
+
+    def delegated_on_handle(d, tmp_path, files):
+        """A class whose `__next__` is assigned, not defined: a list iterator's bound one."""
+
+        class Delegated:
+            __next__ = iter([1.0, 2.0]).__next__
+
+        d.tick = Delegated()
+
+        def step(m, dt):
+            m.set_x(next(m.tick))  # <-
+
+        return step, "tick", "a Delegated, whose class has __next__", _marked(step), lambda: next(d.tick)
+
+    def count_subclass(d, tmp_path, files):
+        """An author's subclass of a builtin iterator, with no body: `__next__` inherited."""
+
+        class Counting(itertools.count):
+            pass
+
+        c = Counting(1)
+
+        def step(m, dt):
+            m.set_x(float(next(c)))  # <-
+
+        return step, "c", "a Counting, whose class has __next__", _marked(step), lambda: float(next(c))
 
     def handle_own_iterator_list(d, tmp_path, files):
         """Refused before the handle's view is made, which would iterate it: at the
@@ -584,7 +610,7 @@ def _held_routes():
         def step(m, dt):  # <-
             m.set_x(next(m.queue))
 
-        return step, "queue", "a _Queue, whose class defines __next__", _marked(step), lambda: next(d.queue)
+        return step, "queue", "a _Queue, whose class has __next__", _marked(step), lambda: next(d.queue)
 
     return {name.rstrip("_"): f for name, f in locals().items()}
 
@@ -627,11 +653,12 @@ class _Follower:
         m.set_x(next(self.other))
 
 
-@pytest.mark.parametrize("path", ["argument", "through_self"])
+@pytest.mark.parametrize("path", ["argument", "through_self", "through_live"])
 def test_a_handle_that_is_an_iterator_is_refused_where_its_view_is_made(emitting, path):
-    """A handle whose class defines `__next__` is refused where its view is made, which
-    every path to it passes (the argument's, a bound `self`'s attribute, a capture), before
-    the view, which inherits the `__next__`, is stepped; the author's object does not move."""
+    """A handle whose class has `__next__` is refused where its view is made or given,
+    which every path to it passes (the argument's, a bound `self`'s attribute, a view it
+    is handed such as `mob.live`, a capture), before the view, which inherits the
+    `__next__`, is stepped; the author's object does not move."""
     values = iter([1.0, 2.0])
     if path == "argument":
         held = d = _next_dot("d", values)
@@ -642,9 +669,9 @@ def test_a_handle_that_is_an_iterator_is_refused_where_its_view_is_made(emitting
         fn, line = step, _marked(step)
     else:
         held, d = _next_dot("o", values), dot("d")
-        fn, line = _Follower(held).step, _marked(_Follower.step)
+        fn, line = _Follower(held if path == "through_self" else held.live).step, _marked(_Follower.step)
     d.add_updater(fn)
-    with pytest.raises(UpdaterRefused, match=_held_refusal(fn, repr(held), "a NextDot, whose class defines __next__",
+    with pytest.raises(UpdaterRefused, match=_held_refusal(fn, repr(held), "a NextDot, whose class has __next__",
                                                            line)):
         scene(d, timeline=Sequential(Wait(0.5))).to_wire()
     assert next(held) == 1.0
