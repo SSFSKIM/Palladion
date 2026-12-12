@@ -1,7 +1,7 @@
 // What graph-check computes on the CPU with every binary32 operation rounded on its own: exact.cpp is built with
 // contraction off (the target's -ffp-contract=off and the STDC pragma), so no multiply and add there fuse. The forms'
-// rounding as the kernels compute it, and the fusion chains: the expected words the arms print beside a difference and the
-// fusion control's proof (that it differs by construction).
+// rounding as the kernels compute it, and the fusion chains: the expected words the arms print beside a difference, the
+// fusion control's proof (that it differs by construction) and the pin's evidence probe's two words.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -44,7 +44,7 @@ std::vector<std::array<float, 8>> chain_params(const Chain& ch, std::uint32_t se
 /// g.source's texel of seed 3, then its binary16 form.
 std::array<float, 4> effect_texel(std::uint32_t x, std::uint32_t y, Half half = Half::Forms);
 
-// ---- The fusion control ----------------------------------------------------------------------------------------------
+// ---- The fusion control and the pin's evidence ---------------------------------------------------------------------
 
 /// The fusion control's parameters for a link of `kind`: its multiply's operand (mad and over: p0; lerp: p1) moved by
 /// one unit in the last place of binary32, through its bits. The control applies it to the chain's last link, whose
@@ -54,5 +54,16 @@ std::array<float, 8> ulp_moved(const std::string& kind, std::array<float, 8> p);
 
 /// The words over a chain's whole picture (width x height x 4) in which the control's chain differs from the chain.
 std::uint64_t control_differs(const Chain& ch, std::uint32_t seed, std::uint32_t width, std::uint32_t height);
+
+// ---- The pin's evidence: the probe's triples ------------------------------------------------------------------------
+
+/// A triple on which the exactly rounded fused result and the twice-rounded one differ in binary32, with both words:
+/// `once` is std::fma's, `twice` the product rounded and then the sum rounded.
+struct ProbeTriple {
+  float a, b, c;
+  std::uint32_t once, twice;
+};
+/// The probe's four triples (shaders/graph/probe.slang reads them, one per component of its pushed a, b and c).
+const std::array<ProbeTriple, 4>& probe_triples();
 
 }  // namespace palladion::graph::check

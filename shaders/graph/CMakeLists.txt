@@ -25,3 +25,10 @@ pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::con
 pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT
   SOURCES fused_hw8.slang fused_hw16.slang cost_hw.slang)
 
+# The evidence probes (graph-check's PinEvidenceRecorded, recorded and failing nothing), in no graph and no required
+# set: probe.slang, the one N3 module that calls fma, built pinned (whether a*b+c is the twice-rounded word, and what
+# the explicit fma gives) and unpinned (whether the driver contracts the unmarked a*b+c); store_probe.slang, the
+# direction of the device's stores to binary16 and 8-bit textures and whether it keeps the cast pair.
+pld_gpu_shader_library(pld_graph_probe_shaders NAMESPACE palladion::graph::probe NO_CONTRACT
+  SOURCES probe.slang store_probe.slang)
+pld_gpu_shader_library(pld_graph_probe_free_shaders NAMESPACE palladion::graph::probe_free SOURCES probe.slang)

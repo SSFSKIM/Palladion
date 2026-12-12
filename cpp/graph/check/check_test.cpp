@@ -10,8 +10,10 @@
 #include <cstring>
 
 #include "arms.h"
+#include "evidence.h"
 #include "exact.h"
 #include "palladion/gpu/trace.h"
+#include "palladion/shaders/pld_graph_probe_shaders.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -46,6 +48,29 @@ TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 TEST_P(Trace, HardwareRoundingRecorded) {
   const std::string report = hardware_rounding_record(ex_);
   EXPECT_EQ(report, "");  // the trace device runs no kernel: nothing is compared, on either class
+}
+// The probe of the pin's evidence plans, records, completes and lets its frame go (the trace device runs no kernel, so
+// its words say nothing here: the classification is tested on CPU-made words below).
+TEST_P(Trace, PinEvidenceProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_probe(td_->device(), palladion::graph::probe::probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 8u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
+// The store probe the same way: its two passes plan, record, complete, and its frame is let go.
+TEST_P(Trace, StoreProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_store_probe(td_->device(), palladion::graph::probe::store_probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 32u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
 
@@ -148,6 +173,35 @@ TEST(Binary16CastDroppedOnVulkan, ReproducesRunsAAndB) {
     }
   EXPECT_EQ(effect, 65524u) << "insertion: the effect separate (stored to binary16) against specialised";
   EXPECT_EQ(tuning, 65504u) << "tuning: unfused=1 against the default";
+
+  // After the fix (07acca634), KosmicKrisp's hardware binary16 record: the fused_hw16 kernels' cast pair dropped (no
+  // rounding at the elided products) against the unfused chain rounded by the forms' function, the last link's store
+  // exact (RGBA32F). The mini's run gave 99562 of 147456 texels, the first g.hw16.F1 seed 1 texel (0, 0).
+  std::uint64_t hw16_texels = 0;
+  bool first = true;
+  for (const Chain& ch : chains()) {
+    if (ch.hw16.empty()) continue;
+    for (std::uint32_t seed : {1u, 2u, 3u}) {
+      const auto p = chain_params(ch, seed);
+      for (std::uint32_t y = 0; y < 128; ++y)
+        for (std::uint32_t x = 0; x < 128; ++x) {
+          const auto u = chain_texel(ch, p, x, y, seed), h = chain_texel(ch, p, x, y, seed, Half::None);
+          if (std::memcmp(u.data(), h.data(), 16) == 0) continue;
+          ++hw16_texels;
+          if (!first) continue;
+          first = false;
+          EXPECT_EQ(ch.hw16 + " " + std::to_string(seed) + " " + std::to_string(x) + " " + std::to_string(y),
+                    "g.hw16.F1 1 0 0");
+          const std::array<std::uint32_t, 8> logged_words{0x3efa078e, 0x3e5b2944, 0x3efd819d, 0x3eabb414,
+                                                          0x3efa0a3a, 0x3e5b2a9a, 0x3efd81be, 0x3eabb7c6};
+          for (int i = 0; i < 4; ++i) {
+            EXPECT_EQ(word(u[i]), logged_words[std::size_t(i)]) << "unfused, component " << i;
+            EXPECT_EQ(word(h[i]), logged_words[std::size_t(i) + 4]) << "hardware, component " << i;
+          }
+        }
+    }
+  }
+  EXPECT_EQ(hw16_texels, 99562u) << "KosmicKrisp's hardware binary16 record after the fix";
 }
 
 // ---- The fusion control's proof: it differs by construction ---------------------------------------------------------
@@ -163,6 +217,174 @@ TEST(Control, DiffersByConstructionOnEveryChainAndSeed) {
                   128u * 128u * 4u);
       EXPECT_GT(n, 0u) << ch.fused << " seed " << seed;
     }
+}
+
+// ---- The pin's evidence: the probe's triples and the classification on CPU-made words --------------------------------
+
+TEST(Evidence, TriplesSeparateTheTwoRoundings) {
+  for (const ProbeTriple& t : probe_triples()) EXPECT_NE(t.once, t.twice) << t.a << " " << t.b << " " << t.c;
+}
+
+std::vector<std::uint32_t> words(bool fused_mad, bool fused_fma, int broken = -1) {
+  std::vector<std::uint32_t> w;
+  for (const ProbeTriple& t : probe_triples()) {
+    w.push_back(fused_mad ? t.once : t.twice);
+    w.push_back(fused_fma ? t.once : t.twice);
+  }
+  if (broken >= 0) w[std::size_t(broken)] ^= 0x10u;
+  return w;
+}
+
+TEST(Evidence, ClassifiesFusedTwiceRoundedNeitherAndMixed) {
+  const auto& t = probe_triples();
+  std::vector<std::uint32_t> once, twice;
+  for (const ProbeTriple& p : t) once.push_back(p.once), twice.push_back(p.twice);
+  EXPECT_EQ(classify(t, once).rounding, Rounding::Once);
+  EXPECT_EQ(classify(t, twice).rounding, Rounding::Twice);
+  std::vector<std::uint32_t> mixed = twice;
+  mixed[2] = once[2];
+  EXPECT_EQ(classify(t, mixed).rounding, Rounding::Mixed);
+  std::vector<std::uint32_t> neither = once;
+  neither[1] ^= 1u;
+  const Reading r = classify(t, neither);
+  EXPECT_EQ(r.rounding, Rounding::Neither);
+  EXPECT_NE(r.first.find("triple 1"), std::string::npos) << r.first;
+  EXPECT_EQ(classify(t, std::vector<std::uint32_t>(once.begin(), once.begin() + 3)).rounding, Rounding::Neither);
+}
+
+TEST(Evidence, RecordNamesEachFinding) {
+  // A device that contracts the unmarked a*b+c and fuses fma, with the pin holding.
+  std::string s = pin_evidence("x", "vulkan_core", false, words(false, true), words(true, true));
+  EXPECT_NE(s.find("graph-check pin evidence, x (vulkan_core): pinned a*b+c: the twice-rounded word, as pinned; words "),
+            std::string::npos) << s;
+  EXPECT_NE(s.find("unmarked a*b+c (the unpinned build): this driver contracts it (single rounding)"), std::string::npos)
+      << s;
+  EXPECT_NE(s.find("fma (undecorated) in the pinned build: single rounding"), std::string::npos) << s;
+  // One that contracts nothing and splits fma.
+  s = pin_evidence("x", "apple_tile", true, words(false, false), words(false, false));
+  EXPECT_NE(s.find("x (apple_tile): unmarked a*b+c (the unpinned build): this driver does not contract it"),
+            std::string::npos) << s;
+  EXPECT_NE(s.find("metal fma in the unpinned build: two roundings"), std::string::npos) << s;
+  // A pinned a*b+c that is not the twice-rounded word: fused, then neither.
+  s = pin_evidence("x", "vulkan_core", false, words(true, true), words(true, true));
+  EXPECT_NE(s.find("pinned a*b+c: NOT the twice-rounded word (single rounding)"), std::string::npos) << s;
+  s = pin_evidence("x", "vulkan_core", false, words(false, true, 4), words(true, true));
+  EXPECT_NE(s.find("pinned a*b+c: NOT the twice-rounded word (neither word: triple 2"), std::string::npos) << s;
+  // Every line reads on its own: four, each naming the executor and the class.
+  std::size_t lines = 0;
+  for (std::size_t at = 0; (at = s.find("graph-check pin evidence, x (vulkan_core): ", at)) != std::string::npos; ++at)
+    ++lines;
+  EXPECT_EQ(lines, 4u);
+}
+
+// The build-time reading finds the explicit fma, and a record names it by the one form N2's tool gives it.
+TEST(Evidence, FmaFoundAndNamed) {
+  std::vector<std::uint32_t> w = {0x07230203u, 0x00010600u, 0, 100, 0};
+  w.insert(w.end(), {(6u << 16) | 11u, 1, 0, 0, 0, 0});  // OpExtInstImport %1 "GLSL.std.450"
+  std::memcpy(&w[w.size() - 4], "GLSL.std.450", 12);
+  w.insert(w.end(), {(8u << 16) | 12u, 2, 9, 1, 50, 3, 4, 5});  // %9 = OpExtInst %2 %1 Fma %3 %4 %5
+  std::vector<std::uint8_t> bytes(w.size() * 4);
+  std::memcpy(bytes.data(), w.data(), bytes.size());
+  const SpirvReading r = read_spirv(bytes);
+  EXPECT_TRUE(r.valid);
+  EXPECT_EQ(r.fma, 1u);
+  EXPECT_EQ(fma_form(false), "fma (undecorated)");
+  EXPECT_EQ(fma_form(true), "metal fma");
+}
+
+// ---- The store probes' classifiers, on CPU-made words ----------------------------------------------------------------
+
+/// What each direction gives for the probe's binary16 values, worked by hand (an oracle apart from the classifier):
+/// 1 + 2^-11 (a tie, lower neighbour even), 1 + 3 * 2^-11 (a tie, upper neighbour even), 1 + 2^-12, 1 + 3 * 2^-12.
+std::vector<std::uint32_t> half_words(int pos_ulps0, int pos_ulps1, int pos_ulps2, int pos_ulps3, int neg_ulps0,
+                                      int neg_ulps1, int neg_ulps2, int neg_ulps3) {
+  const int u[8] = {pos_ulps0, pos_ulps1, pos_ulps2, pos_ulps3, neg_ulps0, neg_ulps1, neg_ulps2, neg_ulps3};
+  std::vector<std::uint32_t> w;
+  for (int i = 0; i < 8; ++i) w.push_back(word((i < 4 ? 1.0f : -1.0f) * (1.0f + std::ldexp(float(u[i]), -10))));
+  return w;
+}
+
+TEST(Evidence, HalfStoreDirections) {
+  const auto dir = [](const std::vector<std::uint32_t>& w) {
+    const std::string s = half_direction(w);
+    return s.substr(0, s.find(';'));
+  };
+  EXPECT_EQ(dir(half_words(0, 2, 0, 1, 0, 2, 0, 1)), "nearest even");
+  EXPECT_EQ(dir(half_words(1, 2, 0, 1, 1, 2, 0, 1)), "nearest, ties away");
+  EXPECT_EQ(dir(half_words(0, 1, 0, 0, 0, 1, 0, 0)), "toward zero");
+  EXPECT_EQ(dir(half_words(1, 2, 1, 1, 1, 2, 1, 1)), "away from zero");
+  EXPECT_EQ(dir(half_words(0, 1, 0, 0, 1, 2, 1, 1)), "toward -inf");
+  EXPECT_EQ(dir(half_words(1, 2, 1, 1, 0, 1, 0, 0)), "toward +inf");
+  std::vector<std::uint32_t> unrounded;
+  for (float f : store_values().half) unrounded.push_back(word(f));
+  EXPECT_EQ(dir(unrounded), "none of these");
+  // The host's own conversion (round to nearest even) and the forms' roundHalf are named as such.
+  std::vector<std::uint32_t> host, forms;
+  for (float f : store_values().half) host.push_back(word(host_half(f))), forms.push_back(word(round_half(f)));
+  EXPECT_EQ(dir(host), "nearest even");
+  EXPECT_EQ(dir(forms), "nearest even");
+  // The words in and out are on the line.
+  EXPECT_NE(half_direction(host).find("in 3f801000 3f803000"), std::string::npos) << half_direction(host);
+}
+
+TEST(Evidence, UnormStoreDirections) {
+  const auto loaded = [](std::array<std::uint32_t, 4> c0, std::array<std::uint32_t, 4> c1) {
+    std::vector<std::uint32_t> w;
+    for (std::uint32_t c : c0) w.push_back(word(float(c) / 255.0f));
+    for (std::uint32_t c : c1) w.push_back(word(float(c) / 255.0f));
+    return w;
+  };
+  const auto dir = [](const std::vector<std::uint32_t>& w) {
+    const std::string s = unorm_direction(w);
+    return s.substr(0, s.find(';'));
+  };
+  EXPECT_EQ(dir(loaded({100, 101, 100, 101}, {101, 102, 101, 102})), "nearest");
+  EXPECT_EQ(dir(loaded({100, 100, 100, 100}, {101, 101, 101, 101})), "toward zero (down)");
+  EXPECT_EQ(dir(loaded({101, 101, 101, 101}, {102, 102, 102, 102})), "away from zero (up)");
+  EXPECT_EQ(dir(loaded({100, 101, 101, 101}, {101, 102, 102, 102})), "none of these");  // half-way rounded up
+  // The values straddle the half-way points, which no binary32 value is.
+  const auto& v = store_values().unorm;
+  EXPECT_LT(double(v[2]) * 255.0, 100.5);
+  EXPECT_GT(double(v[3]) * 255.0, 100.5);
+  EXPECT_EQ(std::nextafter(v[2], 1.0f), v[3]);
+  EXPECT_LT(double(v[6]) * 255.0, 101.5);
+  EXPECT_GT(double(v[7]) * 255.0, 101.5);
+}
+
+TEST(Evidence, CastPairKeptOrDropped) {
+  std::vector<std::uint32_t> in, forms, toward;
+  for (float f : store_values().half)
+    in.push_back(word(f)), forms.push_back(word(round_half(f))), toward.push_back(word(round_half_toward_zero(f)));
+  EXPECT_EQ(pair_finding(forms, forms).find("kept (it gives the forms' roundHalf's words on every value); the forms' "
+                                            "roundHalf on this device: the CPU model's words (nearest even)"),
+            0u) << pair_finding(forms, forms);
+  EXPECT_EQ(pair_finding(in, forms).find("dropped (its result is its input, unrounded)"), 0u) << pair_finding(in, forms);
+  EXPECT_EQ(pair_finding(toward, forms).find("kept, but rounding toward zero, not as the forms' roundHalf"), 0u)
+      << pair_finding(toward, forms);
+  EXPECT_NE(pair_finding(forms, toward).find("the forms' roundHalf on this device: NOT the CPU model's words"),
+            std::string::npos);
+}
+
+TEST(Evidence, StoreRecordNamesEachProbe) {
+  std::vector<std::uint32_t> loaded = half_words(0, 2, 0, 1, 0, 2, 0, 1), pair, forms;
+  for (std::uint32_t c : {100u, 101u, 100u, 101u, 101u, 102u, 101u, 102u}) loaded.push_back(word(float(c) / 255.0f));
+  for (float f : store_values().half) pair.push_back(word(f)), forms.push_back(word(round_half(f)));
+  pair.insert(pair.end(), forms.begin(), forms.end());
+  std::string s = store_evidence("kosmickrisp", "vulkan_core", false, loaded, pair);
+  const std::string head = "graph-check store evidence, kosmickrisp (vulkan_core): ";
+  EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA16Float rounds nearest even; in "), std::string::npos)
+      << s;
+  EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA8Unorm rounds nearest; in "), std::string::npos) << s;
+  EXPECT_NE(s.find(head + "the binary16 cast pair UnpackHalf2x16(PackHalf2x16(v)).x (the same pair as "
+                          "shaders/tier1/half16.slang's, not that file's function): dropped"),
+            std::string::npos) << s;
+  EXPECT_NE(s.find(head + "a fragment store (a render pass writing a colour attachment): not probed yet; it follows"),
+            std::string::npos) << s;
+  s = store_evidence("metal", "apple_tile", true, loaded, pair);
+  EXPECT_NE(s.find("the binary16 cast pair float(half(v))"), std::string::npos) << s;
+  // Words missing: each line says so and still reads.
+  s = store_evidence("metal", "apple_tile", true, {}, {});
+  EXPECT_NE(s.find("rounds no words"), std::string::npos) << s;
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

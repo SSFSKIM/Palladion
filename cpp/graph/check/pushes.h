@@ -96,4 +96,30 @@ struct TexParamsPush {
 };
 static_assert(sizeof(TexParamsPush) == 40);
 
+/// shaders/graph/probe.slang's csProbe (the pin's evidence): four triples, one per component, and the words' address.
+struct ProbePush {
+  float a[4], b[4], c[4];
+  std::uint64_t words;
+  std::uint32_t pad[2];
+};
+static_assert(sizeof(ProbePush) == 64);
+
+/// shaders/graph/store_probe.slang's csStoreProbe: the binary16 values (8), the 8-bit values (8), the cast pair's words'
+/// address, and the two storage textures' handles.
+struct StoreProbePush {
+  float half[8], unorm[8];
+  std::uint64_t pair;
+  std::uint32_t pad[2];
+  std::uint64_t out16, out8;
+};
+static_assert(sizeof(StoreProbePush) == 96);
+
+/// store_probe.slang's csLoadProbe: the words' address and the two textures' (sampled) handles.
+struct LoadProbePush {
+  std::uint64_t words;
+  std::uint32_t pad[2];
+  std::uint64_t in16, in8;
+};
+static_assert(sizeof(LoadProbePush) == 32);
+
 }  // namespace palladion::graph::check

@@ -148,4 +148,26 @@ std::uint64_t control_differs(const Chain& ch, std::uint32_t seed, std::uint32_t
   return n;
 }
 
+const std::array<ProbeTriple, 4>& probe_triples() {
+  static const std::array<ProbeTriple, 4> t = [] {
+    // (1 + 2^-12)^2 = 1 + 2^-11 + 2^-24 exactly; its binary32 rounding is a tie, to 1 + 2^-11.
+    const float u = 1.0f + std::ldexp(1.0f, -12);
+    const float v = 1.0f + std::ldexp(1.0f, -23), w = 1.0f - std::ldexp(1.0f, -24);
+    const float g = 1.0f + 3.0f * std::ldexp(1.0f, -22);
+    std::array<ProbeTriple, 4> r{{
+        {u, u, -(1.0f + std::ldexp(1.0f, -11)), 0, 0},  // cancels to the product's rounding error: 2^-24 against 0
+        {v, w, -1.0f, 0, 0},                             // 1 - 2^-47 + ... against 1: the error below the product's ulp
+        {u, u, std::ldexp(1.0f, -25), 0, 0},             // no cancellation: a tie broken by c, against a tie to even
+        {g, g, -1.0f, 0, 0},                             // a product whose low bits the sum keeps
+    }};
+    for (ProbeTriple& p : r) {
+      p.once = bits(std::fma(p.a, p.b, p.c));
+      const float m = p.a * p.b;
+      p.twice = bits(m + p.c);
+    }
+    return r;
+  }();
+  return t;
+}
+
 }  // namespace palladion::graph::check
