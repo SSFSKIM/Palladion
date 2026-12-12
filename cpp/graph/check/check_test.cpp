@@ -321,6 +321,39 @@ TEST(Forms, Unorm8ValueWithoutTheDivisionGivesTheSameBits) {
   }
 }
 
+// graph-cost's 4K encode: 3840 x 2160 records on 64 threads a group is 129,600 groups, past Vulkan's guaranteed 65,535
+// in x. The ranges cover every record once, in order, each within the limit and filling its groups but the last.
+TEST(CostDispatch, RecordRangesStayWithinTheGroupLimit) {
+  const std::uint32_t n = 3840u * 2160u;
+  const std::vector<RecordRange> r = record_ranges(n, 64, 65535);
+  ASSERT_EQ(r.size(), 2u);
+  std::uint32_t next = 0;
+  for (std::size_t i = 0; i < r.size(); ++i) {
+    EXPECT_EQ(r[i].first, next);
+    EXPECT_LE(r[i].groups, 65535u);
+    EXPECT_EQ(r[i].groups, (r[i].count + 63) / 64);
+    if (i + 1 < r.size()) EXPECT_EQ(r[i].count, r[i].groups * 64u);
+    next += r[i].count;
+  }
+  EXPECT_EQ(next, n);
+  EXPECT_EQ(r[0].count, 65535u * 64u);
+  // A device whose limit one dispatch fits (Metal's): one range, the whole of it.
+  const std::vector<RecordRange> one = record_ranges(n, 64, 0xFFFFFFFFu);
+  ASSERT_EQ(one.size(), 1u);
+  EXPECT_EQ(one[0].first, 0u);
+  EXPECT_EQ(one[0].count, n);
+  EXPECT_EQ(one[0].groups, 129600u);
+  // A partial last group, and nothing to dispatch.
+  const std::vector<RecordRange> odd = record_ranges(65u * 4u + 3u, 4, 65);
+  ASSERT_EQ(odd.size(), 2u);
+  EXPECT_EQ(odd[1].first, 260u);
+  EXPECT_EQ(odd[1].count, 3u);
+  EXPECT_EQ(odd[1].groups, 1u);
+  EXPECT_TRUE(record_ranges(0, 64, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 0, 65535).empty());
+  EXPECT_TRUE(record_ranges(n, 64, 0).empty());
+}
+
 // ---- Runs A and B (34e3c543b): the explanation of the Vulkan failures, kept as a test --------------------------------
 
 // On both Vulkan executors (NVIDIA on the L4, KosmicKrisp on the mini) the fused kernel's binary16 rounding was the cast

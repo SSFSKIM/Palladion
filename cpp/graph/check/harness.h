@@ -47,6 +47,14 @@ std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, co
 /// The distinct shader modules the declarations name.
 std::size_t distinct_modules(const std::vector<PipelineDecl>& decls);
 
+/// A one-dimensional dispatch of `n` records cut into ranges a device takes: each at most `max_groups` groups of
+/// `threads` records (the device's DeviceLimits::maxDispatch[0], the entry's threads per group), the first `first`
+/// records past the start. Every range but the last fills its groups. Empty when `threads` or `max_groups` is 0.
+struct RecordRange {
+  std::uint32_t first = 0, count = 0, groups = 0;
+};
+std::vector<RecordRange> record_ranges(std::uint32_t n, std::uint32_t threads, std::uint32_t max_groups);
+
 struct Run {
   std::string name;
   std::function<BuildResult(const RegistrySnapshot&)> build;

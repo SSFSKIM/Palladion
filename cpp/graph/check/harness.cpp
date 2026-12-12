@@ -53,6 +53,17 @@ std::size_t distinct_modules(const std::vector<PipelineDecl>& decls) {
   return m.size();
 }
 
+std::vector<RecordRange> record_ranges(std::uint32_t n, std::uint32_t threads, std::uint32_t max_groups) {
+  std::vector<RecordRange> out;
+  if (!threads || !max_groups) return out;
+  const std::uint64_t per = std::uint64_t(threads) * max_groups;  // records in a full range
+  for (std::uint64_t first = 0; first < n; first += per) {
+    const std::uint32_t count = std::uint32_t(std::min<std::uint64_t>(per, n - first));
+    out.push_back({std::uint32_t(first), count, (count + threads - 1) / threads});
+  }
+  return out;
+}
+
 const std::vector<std::uint8_t>* Outcome::find(RootKind kind, const std::string& node) const {
   for (const Capture& c : captures)
     if (c.kind == kind && (node.empty() || c.node == node)) return &c.bytes;

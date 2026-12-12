@@ -166,9 +166,11 @@ struct Pipes {
   std::uint32_t gx(const gpu::Pipeline* p, std::uint32_t w) const { return groups(w, threads_of.at(p)[0]); }
   std::uint32_t gy(const gpu::Pipeline* p, std::uint32_t h) const { return groups(h, threads_of.at(p)[1]); }
   /// Groups covering n records along x alone: the pipeline's product (groupThreads) where the entry is one-dimensional.
-  std::uint32_t line(const gpu::Pipeline* p, std::uint32_t n) const {
+  std::uint32_t line(const gpu::Pipeline* p, std::uint32_t n) const { return groups(n, line_threads(p)); }
+  /// A one-dimensional entry's threads per group; 0 for any other.
+  std::uint32_t line_threads(const gpu::Pipeline* p) const {
     const Threads& t = threads_of.at(p);
-    return groups(n, t[1] == 1 && t[2] == 1 && p->groupThreads() == t[0] ? t[0] : 0);
+    return t[1] == 1 && t[2] == 1 && p->groupThreads() == t[0] ? t[0] : 0;
   }
 };
 
@@ -352,6 +354,9 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
     gpu::Pipeline* fused = pp.get(sh::effect_encode(), "csEffectEncode");
     const TintParams tp{{0.75f, 0.5f, 0.9f, 1.1f}, {0.125f, 0.03f, 0.2f, -0.05f}};
     const std::uint32_t n = w * h;
+    const std::vector<RecordRange> ranges =
+        record_ranges(n, std::min(pp.line_threads(encode), pp.line_threads(fused)), d->facts().limits.maxDispatch[0]);
+    ASSERT_FALSE(ranges.empty()) << "no dispatch of " << n << " records (an entry is not one-dimensional)";
     const auto run = [&](bool separate) -> double {
       Bench b(w, h);
       const std::uint32_t mid = b.g.texture(gpu::Format::RGBA16Float, w, h);
@@ -380,12 +385,20 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
         if (separate && (pd.flags & gpu::kPassNoAddress)) {
           PackagePush<TintParams> q{{0, 0}, {w, h}, {w, h}, 0, 0, tp, e->handle(1), e->handle(0)};
           e->dispatch(effect, &q, sizeof q, pp.gx(effect, w), pp.gy(effect, h));
-        } else if (separate) {
-          RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
-          e->dispatch(encode, &q, sizeof q, pp.line(encode, n));
         } else {
-          EffectEncodePush<TintParams> q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0)};
-          e->dispatch(fused, &q, sizeof q, pp.line(fused, n));
+          // n records in ranges the device takes (its maxDispatch in x; 4K at 64 a group is 129,600 groups, past
+          // Vulkan's guaranteed 65,535), each from its first record with its output advanced to it. The ranges are
+          // cut for the smaller of the two entries' groups, so both sides do the same ranges, the same work.
+          for (const RecordRange& r : ranges) {
+            const std::uint64_t at = e->address(1) + std::uint64_t(r.first) * 16;
+            if (separate) {
+              RecordsPush q{at, w, r.first, r.count, 0, e->handle(0), 0};
+              e->dispatch(encode, &q, sizeof q, groups(r.count, pp.line_threads(encode)));
+            } else {
+              EffectEncodePush<TintParams> q{at, w, r.first, r.count, 0, 0, 0, tp, e->handle(0)};
+              e->dispatch(fused, &q, sizeof q, groups(r.count, pp.line_threads(fused)));
+            }
+          }
         }
       });
     };
