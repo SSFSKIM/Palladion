@@ -501,13 +501,17 @@ def _shared_frames(plays, order) -> list:
         if isinstance(node, SL.Play):
             continue
         stack.extend(node.children)
-        if not (isinstance(node, SL.Par) and node.timed):
+        if not isinstance(node, SL.Par):
             continue
         t = tree(node)
-        if sum(1 for _ in SL._flatten(t)) > SL._TIMED_EVENTS:  # `_Order` leaves it untimed
-            continue
+        # PROTOTYPE: a Par the solve orders is checked on its solved frames, as `_Order` used them
+        got = SL._solved_windows(node, t) if SL._SOLVED is not None else None
+        if got is None:
+            if not node.timed or sum(1 for _ in SL._flatten(t)) > SL._TIMED_EVENTS:  # `_Order` leaves it untimed
+                continue
+            got = SL._windows(node, t, node.timed)
         same: dict = {}
-        for e, lo, hi in SL._windows(node, t, node.timed):
+        for e, lo, hi in got:
             if lo == hi:
                 same.setdefault(lo, []).append(e)
         out += [sorted(evs, key=lambda e: rank[id(e)]) for evs in same.values()]
