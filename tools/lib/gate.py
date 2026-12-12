@@ -498,10 +498,21 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD"):
         env.pop(k, None)  # only the node's machine and role set these
     env.update(extra or {})
+    rt = runtime_dir(run_id)
+    # Made here, mode 700 as the client requires of it, so that the bytecode prefix below, which
+    # Python would create with the default mode, never makes it first.
+    os.makedirs(rt, mode=0o700, exist_ok=True)
+    # tools/lib/py keeps the gate's own scripts from writing bytecode into the checkout; a job
+    # does not inherit that, or every Python process in it would compile the SDK from source
+    # (a synced checkout holds no __pycache__). Its bytecode goes to the run's runtime directory
+    # instead: shared by the run's jobs on this machine, outside the checkout, removed with the
+    # run, so no job reads bytecode another run or a person's edits left.
+    env.pop("PYTHONDONTWRITEBYTECODE", None)
     env.update({"PALLADION_GATE_HOST": host, "PALLADION_GATE_JOB": job, "PALLADION_ARTIFACTS": str(art),
                 "PALLADION_GATE_RUN_ID": run_id,
                 # the run's daemons, apart from any other's, and reaped with the run (reap_here)
-                "PALLADION_RUNTIME_DIR": runtime_dir(run_id)})
+                "PALLADION_RUNTIME_DIR": rt,
+                "PYTHONPYCACHEPREFIX": os.path.join(rt, "pycache")})
     if (d / "inputs").is_dir():
         env["PALLADION_GATE_INPUTS"] = str(d / "inputs")
     blob_dirs: dict[int, Path] = {}

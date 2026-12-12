@@ -109,6 +109,25 @@ def test_consumes_artifacts_of_one_job_from_two_hosts(repo, tmp_path):
     assert status == {("compare", "c"): "pass", ("produce", "a"): "pass", ("produce", "b"): "pass"}
 
 
+def test_a_jobs_python_writes_bytecode_to_the_runs_runtime_directory_not_the_checkout(repo, tmp_path):
+    """The gate's own scripts run under PYTHONDONTWRITEBYTECODE (tools/lib/py); a job does not
+    inherit it (issue #293): its bytecode goes under the run's runtime directory, which stays
+    mode 700 for the daemons' sockets, and the checkout gets none."""
+    write(repo, "probe_mod.py", "X = 1\n")
+    write(repo, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "unit"
+        hosts = ["a"]
+        run = '''python3 -c "import probe_mod" && test -z "${PYTHONDONTWRITEBYTECODE:-}" &&
+          test "$PYTHONPYCACHEPREFIX" = "$PALLADION_RUNTIME_DIR/pycache" &&
+          ls "$PYTHONPYCACHEPREFIX$(pwd -P)"/probe_mod.*.pyc && test ! -e __pycache__ &&
+          python3 -c "import os; print(oct(os.stat(os.environ[\'PALLADION_RUNTIME_DIR\']).st_mode & 0o777))" > "$PALLADION_ARTIFACTS/mode.txt"'''
+    """)
+    r, status, rd = run(repo, tmp_path, "unit", "--host", "a")
+    assert status == {("unit", "a"): "pass"}, r.stdout + r.stderr + (rd / "a/unit/log.txt").read_text()
+    assert (rd / "a/unit/artifacts/mode.txt").read_text().strip() == "0o700"
+
+
 def test_consumer_is_skipped_when_a_consumed_host_is_not_run(repo, tmp_path):
     write(repo, "ci/jobs.d/k0.toml", """
         [[job]]
