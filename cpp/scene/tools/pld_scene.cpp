@@ -501,7 +501,8 @@ int cost(const Args& a) {
         for (std::size_t g = 0; g < ng; ++g) gh[g] = group_of_records(g, all_encode_ms);
         sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
         all_group_ms += ms(t);
-        // (b) one record changed: record 0.
+        // (b) one record changed: record 0 (an empty list has none).
+        if (n == 0) continue;
         t = Clock::now();
         leaves[0] = scene::draw2_leaf(*draws[0]);
         gh[0] = scene::leaf_group_hash(0, std::min(n, scene::kLeafGroup), leaf_of);
@@ -516,7 +517,7 @@ int cost(const Args& a) {
                         &one_encode_ms})
         *v /= hreps;
       records = n;
-      preimage_bytes = double(pre_all.size()) / double(n);
+      preimage_bytes = n ? double(pre_all.size()) / double(n) : 0.0;
     }
   }
   std::printf(
@@ -693,8 +694,8 @@ int record_form(const Args& a) {
       double(changed) / k, leaf_ms / k,
       double(touched_leaf) / k, rec_ms[0] / k, double(touched_rec[0]) / k, rec_ms[1] / k, double(touched_rec[1]) / k,
       rec_ms[2] / k, double(touched_rec[2]) / k);
-  // (a), (b) and the root over the last frame's list, warm.
-  if (!prev) {
+  // (a), (b) and the root over the last frame's list, warm (none for an empty list).
+  if (!prev || prev->overlay[0]->draws.empty()) {
     std::printf("\"last_list\": null, \"sink\": %llu}\n", static_cast<unsigned long long>(sink % 7));
     return 0;
   }

@@ -58,6 +58,12 @@ pld_test(pld_scene_sparse_test SOURCES tests/sparse_test.cpp "${CMAKE_SOURCE_DIR
   DEPS pld_scene pld_ir_build pld_typeset)
 pld_scene_kit(pld_scene_sparse_test)
 
+# pld-scene's measurement commands run on a package's edges (one with an empty overlay step).
+pld_test(pld_scene_tool_test SOURCES tests/tool_test.cpp DEPS pld_scene pld_ir_build)
+pld_scene_kit(pld_scene_tool_test)
+target_compile_definitions(pld_scene_tool_test PRIVATE PLD_SCENE_TOOL="$<TARGET_FILE:pld-scene>")
+add_dependencies(pld_scene_tool_test pld-scene)
+
 # The math census (D12): the math symbols pld-scene imports, each in one of the plan's two lists.
 pld_test(pld_scene_math_census_test SOURCES tests/math_census_test.cpp DEPS pld_scene)
 target_compile_definitions(pld_scene_math_census_test PRIVATE PLD_SCENE_TOOL="$<TARGET_FILE:pld-scene>")
