@@ -425,6 +425,70 @@ class Compiler(PresenceMixin):
                     "later items begin after its root child does, and under " + clock + " every animation of a "
                     "root child runs on Manim's progress from the child's start. Write it as "
                     f"`Succession({items})`.")
+        self._admitted_shapes()
+
+    # The groups a play may hold under Manim's frame clock, by exact class (C3's ruling of
+    # 2026-12-12): the four the author composes, and the library's composites each pinned at its
+    # own default parameters by admitted_shapes.out (Blink, whose default is two writers of one
+    # object, is not among them).
+    _ADMITTED_GROUPS = ("AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "Flash",
+                        "ShowPassingFlashWithThinningStrokeWidth", "Circumscribe", "Broadcast")
+
+    def _admitted_shapes(self) -> None:
+        """Under Manim's frame clock, the closed list of what a play may be (C3's rulings of
+        2026-12-12; the frame-clock plan's section 10, page v7), read through `played`, each
+        pinned against the release by admitted_shapes.out: a leaf (a Wait included); a
+        `Parallel` of leaves; an `AnimationGroup`, `LaggedStart` or `LaggedStartMap` of
+        leaves; a `Succession` of leaves in which a remover (`removes()`) is at most its last
+        member; and either group as one item of that `Parallel`. A library composite counts
+        as the group it is only where `_ADMITTED_GROUPS` names its class. Everything else is
+        refused by name, failing closed: a group or `Parallel` holding a group or a
+        `Parallel`, another group class, and a `Succession` member before the last that
+        removes or whose removals cannot be read. Each refusal but the last names the default
+        clock as the way to build the scene today; the default clock draws a remover restored
+        at a hand-off too (section 10's known differences, issue #2), so that one names none."""
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+        today = "Use the default clock to build the scene today: drop frame_clock=\"manim\"."
+
+        def refuse(outer, inner):
+            raise NotImplementedError(
+                f"{type(outer).__name__} at {_line(outer)} holds the {type(inner).__name__} at {_line(inner)}: this "
+                f"build does not yet draw this nesting under {clock}. {today}")
+
+        def admitted(g) -> None:
+            name = type(g).__name__
+            if name not in self._ADMITTED_GROUPS or not type(g).__module__.startswith("palladion."):
+                raise NotImplementedError(
+                    f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
+                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
+            members = [played(m) for m in g.animations]
+            for m in members:
+                if isinstance(m, (AnimationGroup, Parallel, Sequential)):
+                    refuse(g, m)
+            if isinstance(g, Succession):
+                for k, m in enumerate(members[:-1]):
+                    try:
+                        gone = list(m.removes())
+                    except Exception:
+                        gone = None
+                    if gone is None or gone:
+                        h = None if not gone else gone[0]
+                        what = ("its removals cannot be read" if gone is None else
+                                f"it removes {_name(h.node)}" if getattr(h, "node", None) is not None else
+                                f"it removes {type(h).__name__}" if h is not None else "it removes an object it makes")
+                        raise NotImplementedError(
+                            f"{type(m).__name__} at {_line(m)}, member {k + 1} of the {name} at {_line(g)}, is not its "
+                            f"last member and {what}: under {clock} this build does not yet draw a remover inside "
+                            f"a {name} the way the release does (the release keeps what that member removed off "
+                            "the scene from its hand-off on; this build draws it again until the play's end).")
+        for child in self._root_children()[0]:
+            x = played(child)
+            tops = [played(c) for c in x.items] if isinstance(x, Parallel) else [x]
+            for t in tops:
+                if isinstance(t, (Parallel, Sequential)):
+                    refuse(x, t)
+                if isinstance(t, AnimationGroup):
+                    admitted(t)
 
     # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
     # through `Sequential`s from the root flattened into them (plays in sequence); a root that
@@ -756,32 +820,67 @@ class Compiler(PresenceMixin):
                         "animations on two branches of a play, so it does not draw an object both write.")
 
     def _f1_counts(self) -> None:
-        """The option's frame-count property (C3, 2026-12-12): every root child of positive
-        length comes out exactly Manim's count for it (`frames`). Under the option every
-        length is fixed (F2 refuses an elastic one and an anchor), so a child's interval is a
-        tree of fixed beats whose length is its sequences' sums and its parallels' maxima;
-        one that differs is this build's error, stopped by name before any clip is written
-        (nested_frames.out)."""
-        def length(iv) -> int | None:
+        """The option's frame-count property (C3's rulings of 2026-12-12): under Manim's frame
+        clock every root child of positive length comes out exactly Manim's count for it
+        (`frames`), and so does each item on its play (a leaf's or a lagged group's own count,
+        `_own_frames`; a `Succession`'s its frames by Manim's loop, `_f1_bounds`) and each
+        member with an interval of its own (a `Succession`'s from hand-off to hand-off, a
+        lagged group's from its first frame to its last, `member_span`). Every length is fixed
+        under the option (F2 refuses an elastic one and an anchor), so an interval is a tree
+        of fixed beats whose length is its sequences' sums and its parallels' maxima. It fails
+        closed: a length it cannot read, or one that differs, is this build's error, stopped by
+        name before any clip is written (nested_frames.out)."""
+        f = self.core.frame
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+
+        def unreadable(x, why):
+            raise RuntimeError(f"internal error: cannot read the length of {type(x).__name__} at {_line(x)} under "
+                               f"{clock} ({why}), so this build cannot show that it is Manim's count. Report it with "
+                               "the scene.")
+
+        def length(iv, x) -> int:
             if iv.group == T.LEAF:
-                return iv.min if iv.min == iv.max else None
-            got = [length(c) for c in iv.children]
-            if any(g is None for g in got):
-                return None
+                if iv.min != iv.max:
+                    unreadable(x, "a beat of it is not of a fixed length")
+                return iv.min
+            got = [length(c, x) for c in iv.children]
             return sum(got) if iv.group == T.SEQUENTIAL else max(got, default=0)
 
-        f = self.core.frame
+        def check(x, want: int, what: str = "Manim's count for it") -> None:
+            iv = self.intervals.get(id(played(x)))
+            if iv is None:
+                iv = self.intervals.get(id(x))
+            if iv is None:
+                unreadable(x, "it has no interval")
+            got = length(iv, x)
+            if got != want * f:
+                raise RuntimeError(
+                    f"internal error: {type(x).__name__} at {_line(x)} under {clock} comes out {got / f:g} frames "
+                    f"long, where {what} is {want}; this build would shift every later play. Report it with the "
+                    "scene.")
+
         for child in self._root_children()[0]:
             if not self._positive(child):
                 continue
-            iv = self.intervals.get(id(played(child))) or self.intervals.get(id(child))
-            got = None if iv is None else length(iv)
-            want = self.frames(child)
-            if got is not None and got != want * f:
-                raise RuntimeError(
-                    f"internal error: {type(child).__name__} at {_line(child)} under Manim's frame clock "
-                    f"(Scene(frame_clock=\"manim\")) comes out {got / f:g} frames long, where Manim's count for it is "
-                    f"{want}; this build would shift every later play. Report it with the scene.")
+            check(child, self.frames(child))
+            top = played(child)
+            for p in ([played(c) for c in top.items] if isinstance(top, Parallel) else [top]):
+                if isinstance(p, Succession):
+                    n, bounds, _, _ = self._f1_bounds(p, None)
+                    if p is not top:
+                        check(p, n)
+                    for k, m in enumerate(p._played()):
+                        check(m, bounds[k + 1] - bounds[k], f"Manim's count from its hand-off to the next "
+                                                           f"(frames {bounds[k]} to {bounds[k + 1]})")
+                    continue
+                if p is not top and self._run_time(p):
+                    check(p, self._own_frames(p))
+                if isinstance(p, AnimationGroup):
+                    for m in p.animations:
+                        span = self.member_span.get(id(played(m)))
+                        if span is not None:
+                            check(m, span[1] - span[0], f"Manim's count from its first frame to its last "
+                                                        f"(frames {span[0]} to {span[1]})")
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -841,6 +940,8 @@ class Compiler(PresenceMixin):
                         f"Manim applies {X} past its end on each frame to the play's end, each part at its own "
                         "progress, and only a positive lag under a rate function that holds its ends keeps every "
                         "part at its end")
+            # G5: a short item holding what another leaf of its play writes (the sixth read's finding 4)
+            self._short_reader(a, child)
             # a Succession's members are finished at its hand-offs and its last one where the time
             # reaches its end, its own end here, and finish resumes updating (resume.out): G1 and
             # G2 read only what the item suspends outside every Succession
@@ -882,14 +983,72 @@ class Compiler(PresenceMixin):
                                     f"the play's end and keeps {n} in the scene until then"}[what]
                 self._refuse_short(a, child, differs, manim, at_end=True)
 
+    def _short_reader(self, a, child) -> None:
+        """G5: short item `a` (a leaf or a lagged group; not into a `Succession`, whose
+        members the release finishes at its hand-offs) refused where a handle a leaf of it
+        holds (`_handles`: its subjects, a path, a source, an argument) is in the family of a
+        node another leaf of its play writes (`_footprint`), or below one. The release applies
+        the short item past its end on each frame to the play's end, reading the object as
+        the play's order leaves it on that frame; this build ends it at its own end
+        (short_reader.out). Read from the handles, failing closed: a leaf whose handles cannot
+        be read is refused as one that reads."""
+        mine = {id(y) for y in _played_leaves(a)}
+        written: dict[int, tuple] = {}
+        stack = [played(child)]
+        while stack:
+            y = played(stack.pop())
+            if isinstance(y, Parallel):
+                stack.extend(y.items)
+            elif isinstance(y, AnimationGroup):
+                stack.extend(y.animations)
+            elif isinstance(y, Animation) and id(y) not in mine and not isinstance(y, Wait):
+                for nid, n in self._footprint(y).items():
+                    written.setdefault(nid, (n, y))
+        if not written:
+            return
+        for x in _suspending_leaves(a):
+            if isinstance(x, AnimationGroup) or not isinstance(x, Animation) or isinstance(x, Wait):
+                continue
+            X = type(x).__name__
+            try:
+                hs = list(x._handles())
+            except Exception:
+                self._refuse_short(a, child, f"what {X} at {_line(x)} reads cannot be read, and another animation "
+                                             "of its play writes",
+                                   f"Manim applies {X} past its end on each frame to the play's end")
+            for h in hs:
+                for n in (h.family_nodes() if hasattr(h, "family_nodes") else ()):
+                    q = n
+                    while q is not None and id(q) not in written:
+                        q = q.parent
+                    if q is None:
+                        continue
+                    m, w = written[id(q)]
+                    W = type(w).__name__
+                    self._refuse_short(
+                        a, child, f"{X} at {_line(x)} reads {_name(n)}, which {W} at {_line(w)} writes in the play "
+                                  f"(its {_name(m)}), and would stop reading it at {type(a).__name__}'s end",
+                        f"Manim applies {X} past its end on each frame to the play's end, reading {_name(n)} as the "
+                        "play's order leaves it on that frame")
+
     def _turns_back(self, x, child) -> bool:
         """Whether remover `x`, a leaf of its play that leaves its subjects invisible at its end
         (`_ends_invisible`), is applied past its end at a value other than its end's: the
         release applies it at its progress 1 and past it on each frame to the play's end, each
         part at its own progress under a lag (lag_subalpha.out), and a rate function whose value there is not 1 leaves its subjects
         in another state than its end's (gap_edges.out R1: `t * (2 - t)` draws them again;
-        past_end.out: `t -> t` takes the opacity below 0, drawn as none)."""
+        past_end.out: `t -> t` takes the opacity below 0, drawn as none). Under a positive lag
+        and a rate function of `_PROVED_RATES` (as authored) it is not asked: such a rate holds
+        1 past 1, so every part is at its end from its own end on (the proof is the rates'
+        test, test_rate_functions_taken_as_proved_hold_their_ends_and_rise), where the float
+        sub-alpha at the play's frames can land a hair below 1 (`1.4 - 0.4`; nested_frames.out,
+        "rigid carrier, lag 0.4")."""
+        from palladion import rate as RATE
+
         if not list(x.removes()) or not x._ends_invisible():
+            return False
+        if (getattr(x, "lag_ratio", 0) or 0) > 0 and \
+                any(x.rate_func is getattr(RATE, n) for n in self._PROVED_RATES):
             return False
         R, T_ = self._run_time(x), self._period()
         if not R:
@@ -931,6 +1090,16 @@ class Compiler(PresenceMixin):
         if not (isinstance(g, Succession) or branched):
             return (f"Taking the remedy changes {name}'s length, so its frames move. "
                     f"Give `{name}` its play's run time, `run_time={R!r}`.")
+        if isinstance(g, Succession) and g.animations:
+            last = played(g.animations[-1])
+            try:
+                gone = bool(list(last.removes()))
+            except Exception:
+                gone = True
+            if gone:  # a Wait appended would leave it a remover before the last member (`_admitted_shapes`)
+                return (f"No Wait appended builds: it would leave {type(last).__name__}, which removes, before the "
+                        f"{name}'s last member, and this build does not yet draw a remover inside a {name} the way "
+                        "the release does.")
         _, _, M, Rg = _manim_timings(g)
         given = getattr(g, "_run_time_given", False)
         # a Wait appended lengthens it, its run time dropped where it has one

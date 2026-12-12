@@ -474,6 +474,13 @@ def test_child_bound_counts_a_wait_on_a_branch_as_a_play(monkeypatch) -> None:
 CLOCK = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
 
 
+def _nesting(outer: str, inner: str) -> str:
+    """The admitted-shapes refusal of a nesting (`Compiler._admitted_shapes`)."""
+    return (re.escape(f"{outer} at ") + ".*" + re.escape(f" holds the {inner} at ") + ".*" + re.escape(
+        f": this build does not yet draw this nesting under {CLOCK}. Use the default clock to build the scene today: "
+        "drop frame_clock=\"manim\"."))
+
+
 def _refused(scene, message: str, kind=NotImplementedError) -> None:
     with pytest.raises(kind, match="^" + message + "$"):
         scene.to_wire()
@@ -546,20 +553,25 @@ def test_f2_a_sequential_below_a_parallel_is_refused_and_its_succession_builds()
 
 
 def test_f2_the_succession_remedy_writes_a_nested_parallel_as_an_animation_group() -> None:
-    """Review finding 6: the remedy names what builds (a Parallel inside is an AnimationGroup
-    there, an `.animate` its subject's), and the remedy as worded builds."""
-    def scene(fixed: bool):
+    """Review finding 6: the remedy names the Succession (a Parallel inside is an AnimationGroup
+    there, an `.animate` its subject's); that Succession holds a group, a nesting the admitted
+    shapes refuse under the option, and it builds on the default clock."""
+    def scene(fixed: bool, clock: str = "manim"):
         a, b, c, d = P.Dot(), P.Square(), P.Circle(), P.Triangle()
         inner = (P.AnimationGroup(P.FadeIn(a), P.FadeIn(b)) if fixed else TL.Parallel(P.FadeIn(a), P.FadeIn(b)),
                  c.animate.shift(P.RIGHT))
         first = P.Succession(*inner) if fixed else TL.Sequential(*inner)
-        return _manim(TL.Parallel(first, P.FadeIn(d, run_time=3)), mobjects=(c,))
+        s = TL.Scene(fps=30, frame_clock=clock)
+        s.add(c)
+        s.timeline = TL.Sequential(TL.Parallel(first, P.FadeIn(d, run_time=3)))
+        return s
 
     _refused(scene(False), r"the Sequential at .*test_frame_clock\.py:\d+ sits below a Parallel \(at .*\): "
              + re.escape(f"its later items begin after its root child does, and under {CLOCK} every animation of a "
                          "root child runs on Manim's progress from the child's start. Write it as "
                          "`Succession(AnimationGroup(FadeIn, FadeIn), Circle.animate)`."))
-    scene(True).to_wire()
+    _refused(scene(True), _nesting("Succession", "AnimationGroup"))
+    scene(True, "exact").to_wire()
 
 
 def test_f2_a_sequential_reached_only_through_sequentials_is_flattened_not_refused(monkeypatch) -> None:
@@ -743,7 +755,9 @@ def test_two_succession_members_on_one_object_without_builders_are_refused() -> 
 # -- succession()'s refusals under the option (limit (f)) ------------------------------------
 
 def _swap(r):
-    return P.ReplacementTransform(P.Square(), P.Circle(), run_time=r)
+    """A member that is not a value of its progress and removes nothing (row 5 refuses a remover before the
+    last member)."""
+    return P.SpringTo(P.Square(), (1.0, 0.0, 0.0), stiffness=100.0, damping=10.0, run_time=r)
 
 
 def _fade(r):
@@ -752,6 +766,7 @@ def _fade(r):
 
 def _succession(clock, *members):
     s = TL.Scene(fps=30, frame_clock=clock)
+    s.add(*[m.mobjects[0] for m in members if isinstance(m, P.SpringTo)])  # what a `_swap` acts on
     s.timeline = TL.Sequential(P.Succession(*members))
     return s
 
@@ -772,17 +787,12 @@ def test_a_successions_elastic_length_or_anchored_member_meets_f2_first() -> Non
 
 
 def test_a_nested_group_whose_window_is_not_its_own_names_the_clock() -> None:
-    """0.1 s members: Manim's hand-offs (t = k T over np.arange, alpha t / R, time alpha ·
-    total) fall a frame from the members' own run times in whole frames, so the nested group's
-    window is not its own. The remedy as worded: the default clock builds it."""
+    """0.1 s members, a Succession in a Succession: a nesting, refused by the admitted shapes under
+    the option; the remedy as worded, the default clock, builds it."""
     def members():
         return _fade(0.1), P.Succession(_fade(0.1), _fade(0.1)), _fade(0.1)
 
-    _refused(_succession("manim", *members()), re.escape(
-        "Succession: its member 2 (Succession) is a group with intervals of its own, and under Manim's frame clock "
-        "(Scene(frame_clock=\"manim\")) its window, frames 3 to 10 of the play, where Manim's progress hands off "
-        "to it and from it, is not its own run time of 0.2 s in whole frames from a frame, so its "
-        "intervals cannot be placed there. Use the default clock: drop frame_clock=\"manim\"."))
+    _refused(_succession("manim", *members()), _nesting("Succession", "Succession"))
     _succession("exact", *members()).to_wire()
 
 
@@ -792,7 +802,7 @@ def test_a_member_not_a_value_of_its_progress_whose_window_is_not_its_own_names_
         return _fade(23 / 30), _swap(23 / 30), _fade(23 / 30)
 
     _refused(_succession("manim", *members()), re.escape(
-        "ReplacementTransform in Succession: under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, "
+        "SpringTo in Succession: under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, "
         "frames 24 to 47 of the play, where Manim's progress hands off to it and from it, is not its own run time "
         "of 0.7666666666666667 s in whole frames from a frame, and its motion is not a value of its progress, so the "
         "group's clock cannot be applied to it. Use the default clock: drop frame_clock=\"manim\"."), TypeError)
@@ -803,10 +813,10 @@ def test_members_that_take_no_frame_and_fold_name_the_frame_and_the_property_to_
     """No single edit builds every fold (a member given a frame is then judged by its window), so
     the refusal states the property; the test applies its plainest instance."""
     _refused(_succession("manim", _fade(1), _swap(0), _fade(0), _fade(1)), re.escape(
-        "Succession: members 2 (ReplacementTransform, run_time 0.0 s), 3 (FadeIn, run_time 0.0 s) take no frame of "
+        "Succession: members 2 (SpringTo, run_time 0.0 s), 3 (FadeIn, run_time 0.0 s) take no frame of "
         "their own under Manim's frame clock (Scene(frame_clock=\"manim\")), whose frames are 1/30 s, so they "
-        "finish at one frame in member order, and ReplacementTransform is not a value of its progress, so its finish "
-        "cannot be folded with the others into one step. Give ReplacementTransform a window of its own: its whole "
+        "finish at one frame in member order, and SpringTo is not a value of its progress, so its finish "
+        "cannot be folded with the others into one step. Give SpringTo a window of its own: its whole "
         "run time on frames of the play, from a frame on."))
     # Why "at least one frame" is not the remedy: Succession(FadeIn(1), FadeIn(0.005),
     # ReplacementTransform(1/30), FadeIn(1/30), FadeIn(1)) gives the swap a frame, and its window
@@ -930,14 +940,35 @@ def _short_succession(play: float, members):
 
 
 def _fade_pair(a, b):
-    return lambda x: (P.FadeIn(P.Dot(), run_time=a), P.FadeOut(x, run_time=b, rate_func=P.there_and_back))
+    """A FadeIn, then a member that places its object in the paint order at its end (no remover: a Wait
+    appended after a remover would leave it before the last member, which row 5 refuses)."""
+    return lambda x: (P.FadeIn(P.Dot(), run_time=a), _PlacesAtEnd(x, b))
 
 
-def _succession_text(R_leaf, play, N, end: str) -> str:
+def _succession_text(R_leaf, play, N, end: str, removes: bool = False) -> str:
+    differs, manim = (("Square would leave the screen at Succession's end, still drawn",
+                       "Manim keeps Square on screen to the play's end") if removes else
+                      ("Square would take its paint order at Succession's end",
+                       "Manim places Square in the paint order when the play ends"))
     return (r"Succession at .*test_frame_clock\.py:\d+" + re.escape(
-        f" under Manim's frame clock (Scene(frame_clock=\"manim\")): Square would leave the screen at Succession's "
-        f"end, still drawn. Succession lasts {R_leaf!r} s and its play {play!r} s ({N} frames); Manim keeps Square on "
-        f"screen to the play's end. {end}"))
+        f" under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. Succession lasts {R_leaf!r} s and its "
+        f"play {play!r} s ({N} frames); {manim}. {end}"))
+
+
+def test_g3_on_a_succession_ending_in_a_remover_offers_no_wait() -> None:
+    """A short Succession whose last member removes (here FadeOut under there_and_back, drawn at its end) is
+    refused for its end (G3) with no Wait to append: a Wait after the remover leaves it before the last
+    member, which the admitted shapes refuse (row 5: the release keeps it removed from its hand-off on)."""
+    def members(x):
+        return P.FadeIn(P.Dot(), run_time=0.2), P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back)
+    s, _ = _short_succession(1.0, members)
+    _refused(s, _succession_text(0.4, 1.0, 30, "No Wait appended builds: it would leave FadeOut, which removes, before "
+                                               "the Succession's last member, and this build does not yet draw a "
+                                               "remover inside a Succession the way the release does.", removes=True))
+    s, _ = _short_succession(1.0, lambda x: (*members(x), TL.Wait(0.6)))
+    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(", member 2 of the Succession at ") + ".*" + re.escape(
+        f", is not its last member and it removes Square: under {CLOCK} this build does not yet draw a remover inside "
+        "a Succession the way the release does") + ".*")
 
 
 def test_g3_on_a_successions_member_is_remedied_by_a_wait_appended(monkeypatch) -> None:
@@ -1203,7 +1234,7 @@ def test_g3_on_a_succession_given_its_members_run_time_drops_it_with_the_wait(mo
         s = TL.Scene(fps=30, frame_clock="manim")
         z, x = P.Triangle(), P.Square()
         s.add(z, x)
-        members = (P.FadeIn(P.Dot(), run_time=0.2), P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back))
+        members = (P.FadeIn(P.Dot(), run_time=0.2), _PlacesAtEnd(x, 0.2))
         succ = P.Succession(*members, TL.Wait(0.6)) if fixed else P.Succession(*members, run_time=0.4)
         s.timeline = TL.Sequential(TL.Parallel(succ, P.Indicate(z, run_time=1)))
         return s
@@ -1230,9 +1261,8 @@ def test_an_option_compile_leaves_no_mark_on_a_group_for_the_default_clock() -> 
 
 
 def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
-    """The release reaches a Succession inside a nested group of a lagged group through two
-    divisions of the group time, which this build does not place under the option: refused by
-    name; the remedy as worded (the default clock) builds."""
+    """A Succession inside a nested group of a lagged group: a nesting, refused by the admitted
+    shapes under the option; the remedy as worded (the default clock) builds."""
     def scene(clock):
         s = TL.Scene(fps=30, frame_clock=clock)
         inner = P.AnimationGroup(P.Succession(P.FadeIn(P.Dot(), run_time=0.2), P.FadeIn(P.Dot(), run_time=0.3)),
@@ -1240,11 +1270,7 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
         s.timeline = TL.Sequential(P.AnimationGroup(P.FadeIn(P.Dot(), run_time=1), inner, lag_ratio=0.5))
         return s
 
-    _refused(scene("manim"), r"Succession at .*test_frame_clock\.py:\d+ is inside the AnimationGroup at .*, a "
-             r"member of the AnimationGroup at .*test_frame_clock\.py:\d+: " + re.escape(
-                 f"under {CLOCK} the release reaches it through the outer group's time over the inner group's window "
-                 "and then the inner group's own time, two divisions this build does not place. Use the default "
-                 "clock: drop frame_clock=\"manim\"."))
+    _refused(scene("manim"), _nesting("AnimationGroup", "AnimationGroup"))
     scene("exact").to_wire()
 
 
@@ -1465,7 +1491,8 @@ def test_other_gap_shapes_are_refused(case) -> None:
     succ = P.Succession(TL.Wait(0.6), member) if not extra else \
         P.Succession(TL.Wait(0.6), P.AnimationGroup(member, *extra))
     s.timeline = TL.Sequential(TL.Parallel(leaf, succ), c.animate(run_time=0.1).shift(P.UP))
-    _refused(s, _cowrite("AnimationBuilder", type(member).__name__, "Square"))
+    _refused(s, _nesting("Succession", "AnimationGroup") if extra else
+             _cowrite("AnimationBuilder", type(member).__name__, "Square"))
 
 
 @pytest.mark.parametrize("placement", ["top-level", "Succession", "Succession alone"])
@@ -1637,13 +1664,14 @@ def _resume_scene(item, extra=()):
 
 
 def test_a_short_succession_on_an_object_that_follows_builds() -> None:
-    """The release resumes the object at the Succession's hand-offs and at its own end, inside
-    an AnimationGroup too (resume.out: frame 12 of 30), where this build's freezes end: G1
-    does not refuse it. resume.out's two Indicates of one object are two writers of it in one
+    """The release resumes the object at the Succession's hand-offs and at its own end (resume.out:
+    frame 12 of 30), where this build's freezes end: G1 does not refuse it. Inside an
+    AnimationGroup it is a nesting, refused by the admitted shapes. resume.out's two Indicates of one object are two writers of it in one
     Succession, refused; one Indicate then a Wait builds."""
     _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2))).to_wire()
-    _resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2)),
-                                             P.FadeIn(P.Dot(), run_time=0.4))).to_wire()
+    _refused(_resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2)),
+                                                      P.FadeIn(P.Dot(), run_time=0.4))),
+             _nesting("AnimationGroup", "Succession"))
     _refused(_resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2))),
              _group_cowrite("Indicate", "Indicate", "Square", "Succession"))
 
@@ -1652,33 +1680,31 @@ def test_the_reviews_succession_is_g3s_and_its_wait_builds() -> None:
     """The review's repro with its Indicate made a Wait (an Indicate then a ReplacementTransform
     of one object are two writers of it in one Succession, refused), Succession(Wait(0.2),
     ReplacementTransform(a, Circle(), 0.2)), is refused for its end (G3: the target comes on at
-    the play's end), not by G1, and the remedy as worded builds."""
+    the play's end), not by G1. The ReplacementTransform removes its source, so no Wait is offered:
+    after one it would be a remover before the last member, which the admitted shapes refuse."""
     def make(wait):
         return lambda a: P.Succession(TL.Wait(0.2), P.ReplacementTransform(a, P.Circle(), run_time=0.2),
                                       *((TL.Wait(0.6),) if wait else ()))
 
     _refused(_resume_scene(make(False)), r"Succession at .* under " + re.escape(
         f"{CLOCK}: Circle would come on screen at Succession's end. Succession lasts 0.4 s and its play 1.0 s (30 "
-        "frames); Manim puts Circle on screen when the play ends. Append `Wait(0.6)` to the Succession, so that it "
-        "ends with its play."))
-    _resume_scene(make(True)).to_wire()
+        "frames); Manim puts Circle on screen when the play ends. No Wait appended builds: it would leave "
+        "ReplacementTransform, which removes, before the Succession's last member, and this build does not yet draw a "
+        "remover inside a Succession the way the release does."))
+    _refused(_resume_scene(make(True)), re.escape("ReplacementTransform at ") + ".*" + re.escape(
+        ", member 2 of the Succession at ") + ".*" + re.escape(", is not its last member and it removes ") + ".*")
 
 
-def test_a_lagged_group_around_a_succession_takes_a_wait_for_its_plain_members() -> None:
-    """A plain member of a short group around a Succession keeps its object frozen to the play's
-    end (the group finishes it in the clean-up), so G1 refuses; the group's own run time would
-    rescale the Succession, which is refused, so the remedy is a Wait appended, and it builds."""
+def test_a_lagged_group_around_a_succession_is_a_nesting_with_its_wait_or_without() -> None:
+    """A short group around a Succession is a nesting, refused by the admitted shapes under the
+    option before the guard reads it, with the Wait the guard's remedy appended or without."""
     def make(wait):
         return lambda a: P.AnimationGroup(P.Succession(P.FadeIn(P.Dot(), run_time=0.2),
                                                        P.FadeIn(P.Dot(), run_time=0.2)),
                                           P.Indicate(a, run_time=0.4), *((TL.Wait(1.0),) if wait else ()))
 
-    _refused(_resume_scene(make(False)), r"AnimationGroup at .* under " + re.escape(
-        f"{CLOCK}: what Square follows and AnimationGroup does not write would follow again from AnimationGroup's "
-        "end, while what it writes holds. AnimationGroup lasts 0.4 s and its play 1.0 s (30 frames); Manim keeps "
-        "Square, rebuilt by always_redraw or written through a captured name, frozen until the play ends. Append "
-        "`Wait(1.0)` to the AnimationGroup, so that it ends with its play."))
-    _resume_scene(make(True)).to_wire()
+    for wait in (False, True):
+        _refused(_resume_scene(make(wait)), _nesting("AnimationGroup", "Succession"))
 
 
 def test_a_follower_under_two_indicates_in_a_succession_is_refused() -> None:
@@ -1744,7 +1770,7 @@ def test_g3_on_a_succession_given_another_run_time_drops_it_with_the_wait(monkey
         s = TL.Scene(fps=30, frame_clock="manim")
         z, x = P.Triangle(), P.Square()
         s.add(z, x)
-        out = P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back)
+        out = _PlacesAtEnd(x, 0.2)
         succ = P.Succession(out, TL.Wait(0.8)) if fixed else P.Succession(out, run_time=0.4)
         s.timeline = TL.Sequential(TL.Parallel(succ, P.Indicate(z, run_time=1)))
         return s
@@ -1913,19 +1939,21 @@ def test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_fram
     _compare(got, want, f"{name} [{shape}]")
 
 
-@pytest.mark.xfail(strict=True, reason="a remover member's end restore is placed at its own end, its removal at the "
-                   "Succession's clean-up: the build draws it restored in between, where the release keeps its end "
-                   "state until clean_up_from_scene (under either clock); the defect is issue #2 (comment "
-                   "7649985243), its runs and repros in docs/doperpowers/ledgers/2026-12-12-p1-c3-v1-remover-runs/, "
-                   "and AD18's per-play lifecycle model is its fix: take the mark off when that lands")
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
 @pytest.mark.parametrize("name", ["ShowPassingFlash", "FadeOut"])
-def test_a_succession_remover_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape) -> None:
-    """The two removers of V10's priority check (ShowPassingFlash 1,760, FadeOut 174), as
-    test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_frames compares
-    the others: nonown_members.out keeps each at its end state (a trim window of no length,
-    opacity 0) from its hand-off to the play's end, where it leaves."""
-    test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape)
+def test_a_succession_remover_before_its_last_member_is_refused(name, shape) -> None:
+    """The two removers of V10's priority check (ShowPassingFlash 1,760, FadeOut 174) with a window not their
+    own: nonown_members.out keeps each at its end state from its hand-off to the play's end, where this build
+    draws it restored (issue #2, under either clock; AD18's to fix). A remover before a Succession's last member
+    is refused under the option (the admitted shapes' row 5), with no default clock named."""
+    make, anim, read, on0 = _NONOWN[name]
+    a, x, b = _SHAPES[shape]
+    m, z = make(), _sq(B, (0.0, -2.0, 0.0))
+    s = _manim(P.Succession(TL.Wait(a), anim(m, x), TL.Wait(b)), z.animate(run_time=0.1).shift(P.UP),
+               mobjects=((m, z) if on0 else (z,)))
+    _refused(s, re.escape(f"{name} at ") + ".*" + re.escape(", member 2 of the Succession at ") + ".*" + re.escape(
+        f", is not its last member and it removes ") + r"\w+" + re.escape(
+        f": under {CLOCK} this build does not yet draw a remover inside a Succession the way the release does") + ".*")
 
 
 @pytest.mark.parametrize("case", ["zero-length member", "ease_in_sine"])
@@ -2110,6 +2138,9 @@ def test_the_five_pairs_runs_are_refused_as_two_writers_of_one_object(block) -> 
     blocks stay as run files; the zero-length member's is a fixture of its own."""
     assert set(_PAIRS_RUNS) | {"zero-length member"} == set(_runs_out())
     scene, _ = _block(block)
+    if block.endswith("in a LaggedStart"):  # a group in a group: refused first as a nesting
+        _refused(scene, _nesting("LaggedStart", _PAIRS_RUNS[block][3]))
+        return
     _refused(scene, _group_cowrite(*_PAIRS_RUNS[block]))
 
 
@@ -2492,7 +2523,8 @@ def _nested_scene(name: str, clock: str = "manim", rate=P.linear):
         a, b = _sq_at(R, 0, 0), _sq_at(B, 0, 1)
         g = P.InWorld(a, b)
         s.add(Mobject(Camera(key="camera")), g)
-        play = TL.Parallel(P.FadeOut(g, run_time=0.5, lag_ratio=0.2, rate_func=P.linear), TL.Wait(1.0))
+        lag = 0.4 if name.endswith("lag 0.4") else 0.2
+        play = TL.Parallel(P.FadeOut(g, run_time=0.5, lag_ratio=lag, rate_func=P.linear), TL.Wait(1.0))
     s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
     return s
 
@@ -2517,16 +2549,15 @@ def _parse_xs(line: str) -> list:
     return [float(parts[i + 2]) for i in range(0, len(parts), 3)]
 
 
-def test_a_succession_in_a_group_ends_by_its_plays_last_frame(pld_ir) -> None:
+def test_a_succession_in_a_group_is_refused_under_the_option_and_builds_the_releases_count_on_the_default(
+        pld_ir) -> None:
     """nested_frames.out (the fifth read's finding 1): AnimationGroup(Succession(FadeToColor(VGroup(a, b),
-    3.7 s, lag 0.5, smooth))) at 30 fps; at frame 111 the float time is 3.6999999999999997, and the
-    release ends the play there (its clean-up finishes the member): the marker starts on 111, the root
-    ends on 114, on both clocks."""
-    want = _nested_out()["nested Succession"][0]
-    for clock in ("manim", "exact"):
-        p = pld_ir.build(_nested_scene("nested Succession", clock))
-        assert p.returncode == 0, p.stderr
-        assert _solved_bounds(pld_ir) == want, clock
+    3.7 s, lag 0.5, smooth))) at 30 fps is a nesting, refused by the admitted shapes under the option; on the
+    default clock it builds, the marker starting on 111 and the root ending on 114, as in the release."""
+    _refused(_nested_scene("nested Succession"), _nesting("AnimationGroup", "Succession"))
+    p = pld_ir.build(_nested_scene("nested Succession", "exact"))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == _nested_out()["nested Succession"][0]
 
 
 @pytest.mark.parametrize("rate", ["linear", "lambda t: t"])
@@ -2550,15 +2581,18 @@ def test_a_scaled_member_spanning_its_groups_window_is_clipped_to_its_end(pld_ir
         assert got[k] == pytest.approx(_parse_xs(line), abs=1e-5), f"frame {k}"
 
 
-def test_a_lagged_fade_of_a_rigid_carriers_members_builds_the_releases_frames(pld_ir) -> None:
+@pytest.mark.parametrize("block", ["rigid carrier", "rigid carrier, lag 0.4"])
+def test_a_lagged_fade_of_a_rigid_carriers_members_builds_the_releases_frames(pld_ir, block) -> None:
     """nested_frames.out (the fifth read's finding 3): FadeOut(InWorld(a, b), 0.5 s, lag 0.2, linear)
     beside Wait(1) at 10 fps, against the release's VGroup: the carrier paints nothing and is no part,
-    so the fade has two parts and ends invisible; every frame's drawn opacities are the release's."""
+    so the fade has two parts and ends invisible; every frame's drawn opacities are the release's. At lag
+    0.4 (the sixth read's finding 1) the last part's sub-alpha at frame 5 is 1.4 - 0.4 = 0.9999999999999999,
+    and the turn-back check is not asked for a proved rate under a positive lag."""
     import struct
     import subprocess
 
-    (bounds, lines) = _nested_out()["rigid carrier"]
-    p = pld_ir.build(_nested_scene("rigid carrier"))
+    (bounds, lines) = _nested_out()[block]
+    p = pld_ir.build(_nested_scene(block))
     assert p.returncode == 0, p.stderr
     assert _solved_bounds(pld_ir) == bounds
     for k, line in enumerate(lines):
@@ -2650,69 +2684,346 @@ def test_a_source_read_at_begin_after_a_writers_begin_builds_as_on_the_default_c
     assert got["manim"] == got["exact"]
 
 
-def test_a_root_child_that_would_come_out_other_than_manims_count_is_stopped_by_name(monkeypatch) -> None:
-    """The option's frame-count property (`Compiler._f1_counts`): a root child whose interval comes out
-    other than `frames` stops the build with an internal error naming it and both counts. Forced here by
-    taking a frame from Manim's count as the check alone reads it (the layout keeps its own); with the
-    branch's frame cap removed instead, nested_frames.out's first block stops so (111 against 112)."""
+@pytest.mark.parametrize("what", ["the play", "a member", "unreadable"])
+def test_a_length_other_than_manims_count_or_unreadable_is_stopped_by_name(monkeypatch, what) -> None:
+    """The option's frame-count property (`Compiler._f1_counts`), per play and per member, failing closed:
+    forced on Succession(a 0.2 s, a 0.3 s shift) beside a 1 s shift at 30 fps by taking a frame from what the
+    check alone reads (the layout keeps its own), or by giving it a beat of no fixed length."""
+    from palladion.core import timing as T
     from palladion.timeline.compile import Compiler
 
-    check, frames = Compiler._f1_counts, Compiler.frames
+    def scene():
+        s = TL.Scene(fps=30, frame_clock="manim")
+        a, b, c = _sq_at(R, -2, 0), _sq_at(R, 0, 0), _sq_at(R, 2, 0)
+        s.add(a, b, c)
+        s.timeline = TL.Sequential(TL.Parallel(
+            P.Succession(a.animate(run_time=0.2).shift(P.UP), b.animate(run_time=0.3).shift(P.UP)),
+            c.animate(run_time=1).shift(P.UP)))
+        return s
+    scene().to_wire()
+    check, frames, bounds = Compiler._f1_counts, Compiler.frames, Compiler._f1_bounds
 
-    def short(self):
-        self.frames = lambda child: frames(self, child) - 1
-        try:
-            check(self)
-        finally:
-            del self.frames
-    monkeypatch.setattr(Compiler, "_f1_counts", short)
-    with pytest.raises(RuntimeError, match=re.escape("internal error: AnimationGroup at ") + ".*" + re.escape(
-            f" under {CLOCK} comes out 111 frames long, where Manim's count for it is 110; this build would shift "
-            "every later play. Report it with the scene.")):
-        _nested_scene("nested Succession").to_wire()
+    def forced(self):
+        if what == "the play":
+            self.frames = lambda child: frames(self, child) - 1
+        elif what == "a member":
+            def short(g, ctx):
+                n, b, c, sh = bounds(self, g, ctx)
+                return n, [b[0], b[1] - 1, *b[2:]], c, sh
+            self._f1_bounds = short
+        else:
+            iv = next(iv for a, iv in self.leaves if isinstance(a, Animation) and a.run_time == 1)
+            iv.max = T.Flicks(iv.min + 1)
+        check(self)
+    monkeypatch.setattr(Compiler, "_f1_counts", forced)
+    text = {"the play": "Parallel at .* comes out 30 frames long, where Manim's count for it is 29",
+            "a member": re.escape("AnimationBuilder at ") + r".* comes out (\d+) frames long, where Manim's count from "
+                        r"its hand-off to the next \(frames 0 to \d+\) is (?!\1)\d+",
+            "unreadable": re.escape("cannot read the length of ") + ".*" + re.escape(
+                "(a beat of it is not of a fixed length)")}[what]
+    with pytest.raises(RuntimeError, match="internal error: " + text):
+        scene().to_wire()
 
 
-def _sweep_scene(form: str, r: float, fps: int):
-    """A nested form of run time `r` at `fps`, then a 0.1 s play of another object. Members write
-    different objects; lagged leaves fade two squares to green under smooth."""
-    s = TL.Scene(fps=fps, frame_clock="manim")
+# -- the admitted shapes (C3's ruling of 2026-12-12; page v7): admitted_shapes.out, every block, every frame ------
+
+_ADMITTED_RATES = {"linear": P.linear, "smooth": P.smooth, "rush_from": P.rush_from, "double_smooth": P.double_smooth,
+                   "rush_into": P.rush_into, "lambda": lambda t: t}
+_SPOTS = [(x, y) for y in (-3.0, -1.5, 0.0, 1.5) for x in (-6.0, -4.5, -3.0, -1.5, 0.0, 1.5, 3.0, 4.5)]
+
+
+def _admitted_scene(spec: dict, clock: str = "manim"):
+    """admitted_shapes.py's scene for a block's spec, as the release made it: its squares in the order made, the
+    play, then a 0.1 s play of a marker (green, (0, 3))."""
+    s = TL.Scene(fps=spec["fps"], frame_clock=clock)
     z = _sq_at(G, 0, 3)
-    a, b, c, d = _sq_at(R, -2, 0), _sq_at(R, -1, 0), _sq_at(B, 1, 0), _sq_at(B, 2, 0)
-    s.add(z, a, b, c, d)
-    lagged = lambda rt: P.FadeToColor(P.VGroup(a, b), P.GREEN, run_time=rt, lag_ratio=0.5, rate_func=P.smooth)  # noqa: E731
-    move = lambda m, rt: m.animate(run_time=rt, rate_func=P.linear).shift(P.DOWN)  # noqa: E731
-    play = {
-        "Succession in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(lagged(r))),
-        "Succession beside a leaf in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(lagged(r / 2), move(c, r / 2)),
-                                                                                  move(d, r / 3)),
-        "AnimationGroup in a Succession": lambda: P.Succession(P.AnimationGroup(lagged(r / 2), move(c, r / 3)), move(d, r / 2)),
-        "lagged members": lambda: P.AnimationGroup(move(c, r / 2), move(d, r / 2), lagged(r / 2), lag_ratio=0.5),
-        "Succession of lagged groups in an AnimationGroup": lambda: P.AnimationGroup(P.Succession(
-            P.AnimationGroup(lagged(r / 3), move(c, r / 3), lag_ratio=0.3), move(d, r / 2))),
-    }[form]()
-    s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
+    s.add(z)
+    made: list = []
+
+    def sq():
+        x, y = _SPOTS[len(made)]
+        q = _sq_at(R, x, y)
+        made.append(q)
+        s.add(q)
+        return q
+
+    def leaf(m):
+        rate = _ADMITTED_RATES[m["rate"]]
+        if m["k"] == "shift":
+            return sq().animate(run_time=m["rt"], rate_func=rate).shift(P.RIGHT)
+        if m["k"] == "fade":
+            return P.FadeOut(sq(), run_time=m["rt"], rate_func=rate)
+        if m["k"] == "lagfade":
+            p = sq()
+            x, y = _SPOTS[len(made) - 1]
+            q = _sq_at(R, x, y + 0.6)
+            made.append(q)
+            s.add(q)
+            return P.FadeOut(P.VGroup(p, q), lag_ratio=0.5, run_time=m["rt"], rate_func=rate)
+        if m["k"] == "fadein":
+            x, y = _SPOTS[len(made)]
+            q = _sq_at(R, x, y)
+            made.append(q)
+            return P.FadeIn(q, run_time=m["rt"], rate_func=rate)
+        return TL.Wait(m["rt"])
+
+    def item(m):
+        if "k" in m:
+            return leaf(m)
+        if "c" in m:
+            if m["c"] in ("ShowPassingFlashWithThinningStrokeWidth", "Broadcast"):
+                x, y = _SPOTS[len(made)]
+                c = P.Circle(radius=0.5, color=B, stroke_width=4, fill_opacity=0).move_to([x, y, 0.0])
+                made.append(c)
+                s.add(c)
+                g = {"ShowPassingFlashWithThinningStrokeWidth": P.ShowPassingFlashWithThinningStrokeWidth,
+                     "Broadcast": P.Broadcast}[m["c"]](c)
+                s._composites = [*getattr(s, "_composites", ()), g]
+                return g
+            if m["c"] == "TransformMatchingShapes":
+                src = P.VGroup(sq(), sq())
+                (x1, y1), (x2, y2) = _SPOTS[len(made)], _SPOTS[len(made) + 1]
+                t1 = _sq_at(R, x1, y1)
+                t2 = P.Circle(radius=0.25, color=R, fill_opacity=1, stroke_width=0).move_to([x2, y2, 0.0])
+                made.extend([t1, t2])
+                return P.TransformMatchingShapes(src, P.VGroup(t1, t2))
+            g = {"Flash": P.Flash, "Circumscribe": P.Circumscribe, "Blink": P.Blink}[m["c"]](sq())
+            if m["c"] in _COMPOSITES:
+                s._composites = [*getattr(s, "_composites", ()), g]
+            return g
+        kw = {} if m["rt"] is None else {"run_time": m["rt"]}
+        if m["g"] == "LaggedStartMap":
+            mob = P.VGroup(*[sq() for _ in range(m["n"])])
+            return P.LaggedStartMap(P.FadeOut, mob, arg_creator=lambda q: (q,), lag_ratio=m["lag"],
+                                    rate_func=_ADMITTED_RATES[m["rate"]], **kw)
+        cls = {"AnimationGroup": P.AnimationGroup, "LaggedStart": P.LaggedStart, "Succession": P.Succession}[m["g"]]
+        return cls(*[leaf(x) for x in m["members"]], lag_ratio=m["lag"], rate_func=_ADMITTED_RATES[m["rate"]], **kw)
+    items = [item(m) for m in spec["items"]]
+    s.timeline = TL.Sequential(TL.Parallel(*items) if len(items) > 1 else items[0], z.animate(run_time=0.1).shift(P.UP))
     return s
 
 
-_SWEEP_FORMS = ["Succession in an AnimationGroup", "Succession beside a leaf in an AnimationGroup",
-                "AnimationGroup in a Succession", "lagged members", "Succession of lagged groups in an AnimationGroup"]
-_SWEEP_RUN_TIMES = [0.2, 0.5, 23 / 30, 1.0, 1.1, 1.7, 2.35, 3.7]
+@functools.cache
+def _admitted_blocks() -> dict:
+    """admitted_shapes.out, read in place: name -> (spec, (marker start, root end), per frame of the play the
+    sorted (x, y, opacity) of everything drawn but the marker)."""
+    out, cur = {}, None
+    for line in (RUNS / "admitted_shapes.out").read_text().splitlines():
+        if ": marker start " in line and not line.startswith(" "):
+            name, rest = line.split(": marker start ", 1)
+            counts, spec = rest.split("; spec ", 1)
+            start, end = (int(v) for v in counts.split(", root end "))
+            cur = out[name] = (json.loads(spec), (start, end), [])
+        elif line.startswith("  frame") and cur is not None:
+            head, body = line.strip().split(":", 1)
+            span = head.split()[1]
+            a, b = (int(v) for v in span.split("-")) if "-" in span else (int(span), int(span))
+            row = sorted(tuple(float(v) for v in e.split(",")) for e in body.split())
+            cur[2].extend([row] * (b - a + 1))
+    return out
 
 
-@pytest.mark.parametrize("fps", [30, 60])
-@pytest.mark.parametrize("form", _SWEEP_FORMS)
-def test_nested_forms_start_the_next_play_on_manims_count(pld_ir, monkeypatch, form, fps) -> None:
-    """The frame-count property swept (tests only): each nested form over a grid of run times, the
-    package's solved marker start is Manim's count for the play (`_count`: `len(np.arange(0, R, 1/fps))`,
-    pinned against the release by clock.out's tests; R the group's run time as `_run_time` reads it,
-    pinned by the group-timings golden) and the root ends the marker's own count later."""
-    for r in _SWEEP_RUN_TIMES:
-        got: list = []
-        with monkeypatch.context() as mp:
-            mp.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: got.append(compiler)))
-            p = pld_ir.build(_sweep_scene(form, r, fps))
-        assert p.returncode == 0, (form, r, p.stderr)
-        c = got[-1]
-        kids = [k for k in c._root_children()[0] if c._positive(k)]
-        manim, marker = c._count(c._run_time(kids[0])), c._count(0.1)
-        assert _solved_bounds(pld_ir) == (manim, manim + marker), (form, r, fps)
+_COMPOSITES = ("Flash", "ShowPassingFlashWithThinningStrokeWidth", "Circumscribe", "Broadcast")
+
+
+def _admitted_stroke(scene) -> float:
+    """The centre tolerance for a partially drawn stroke of one of the four composites in a block's scene: half
+    the widest stroke its members draw, in scene units (Manim's w is w * 0.01: `measure.ink_box`), plus 2e-5. The
+    release measures a centre from its points' box and the build from its ink box, and a partial stroke's caps
+    move the ink box's centre by up to half the stroke's width. 0.0 where the scene has none of the four."""
+    from palladion.timeline.animation import played
+
+    widths = [h.get_stroke_width() for g in getattr(scene, "_composites", ()) for m in g.animations
+              for h in played(m).mobjects if hasattr(h, "get_stroke_width")]
+    return max(widths) * 0.01 / 2 + 2e-5 if widths else 0.0
+
+
+def _admitted_diff(exe: str, package, rows: list, stroke: float = 0.0) -> tuple[list, float, float]:
+    """The built package against a block's rows: the frames where what is drawn but the marker (its green left
+    out; each draw's ink-box centre and opacity) differs from the release's. Each thing the release drew is
+    matched to an unmatched draw within 2e-5 in centre and opacity; failing that, where `stroke` is given (a
+    block with one of the four composites, `_admitted_stroke`), to a draw that is not a red square's fill (a
+    composite's stroke) within `stroke` in centre and 2e-5 in opacity. Also the largest centre and opacity
+    differences met over the matched frames."""
+    evaluated, _, _, _ = _parity()
+    bad, dc, do = [], 0.0, 0.0
+    for k, want in enumerate(rows):
+        ds = [d for d in evaluated.draws(exe, package, k) if d["colour"] != "green" and d["box"] is not None and
+              d["opacity"] > 1e-6 and (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)]
+        got = sorted(((d["box"][0] + d["box"][2]) / 2, (d["box"][1] + d["box"][3]) / 2, d["opacity"],
+                      d["colour"] != "red") for d in ds)
+        left, ok = list(got), len(got) == len(want)
+
+        def dist(g, w):
+            return max(abs(g[0] - w[0]), abs(g[1] - w[1])), abs(g[2] - w[2])
+        for w in want if ok else ():
+            near = [g for g in left if dist(g, w)[0] <= 2e-5 and dist(g, w)[1] <= 2e-5] or \
+                [g for g in left if g[3] and stroke and dist(g, w)[0] <= stroke and dist(g, w)[1] <= 2e-5]
+            if not near:
+                ok = False
+                break
+            g = min(near, key=lambda g: dist(g, w))
+            dc, do = max(dc, dist(g, w)[0]), max(do, dist(g, w)[1])
+            left.remove(g)
+        if not ok:
+            bad.append((k, [g[:3] for g in got], want))
+    return bad, dc, do
+
+
+def _admitted_refusal(spec: dict) -> str | None:
+    """What refuses a block of admitted_shapes.out under the option, or None where it builds: Blink (not on the
+    list: its default is two writers of one object), a Succession with a remover before its last member (row 5),
+    and a composite shorter than its play that leaves something drawn at its end (the guard, G3); beside a
+    shorter item or one as long it builds."""
+    items = spec["items"]
+    if any(m.get("c") == "Blink" for m in items):
+        return re.escape("Blink at ") + ".*" + re.escape(f": this build does not yet draw a Blink under {CLOCK}")
+    for m in items:
+        if m.get("g") == "Succession" and any(x["k"] in ("fade", "lagfade") for x in m["members"][:-1]):
+            return (r"\w+ at .*, member \d+ of the Succession at .*, is not its last member and it removes \w+: "
+                    + re.escape(f"under {CLOCK} this build does not yet draw a remover inside a Succession the way "
+                                "the release does"))
+    own = {"Flash": 1.0, "ShowPassingFlashWithThinningStrokeWidth": 1.0, "Circumscribe": 1.0, "Broadcast": 3.0,
+           "TransformMatchingShapes": 1.0}  # each class's default run time
+    for m in items:
+        if "c" in m and any(x.get("rt", 0) > own[m["c"]] for x in items if x is not m):
+            return re.escape(f"{m['c']} at ") + ".*" + re.escape(f" under {CLOCK}: ") + r"\w+ would (leave|come on) "
+    return None
+
+
+# The unit suite's fixed sample of admitted_shapes.out (C3: under about 10 s on a 4-core runner): the first block
+# of each kind, a Succession refused for an earlier remover, each composite alone at 15 fps, and Blink; the
+# premerge job `c3-frame-clock-shapes` (ci/jobs.d/c3.toml) runs every block (PALLADION_ADMITTED_SHAPES=all).
+_ADMITTED_SAMPLE = ("wait 0", "leaf 6", "parallel 30", "group 54", "group in parallel 84", "succession 108",
+                    "succession in parallel 138", "group and succession in parallel 162",
+                    "succession, no remover 174", "succession, no remover, in parallel 204",
+                    "group and succession, no remover, in parallel 228", "succession, last member removes 240",
+                    "succession, last member removes, in parallel 241",
+                    "AnimationGroup beside a longer and a shorter leaf 260",
+                    "LaggedStart beside a longer and a shorter leaf 266",
+                    "LaggedStartMap beside a longer and a shorter leaf 272",
+                    "Succession beside a longer and a shorter leaf 278", "Flash alone 285",
+                    "ShowPassingFlashWithThinningStrokeWidth alone 288", "Circumscribe alone 291",
+                    "Broadcast alone 294", "Circumscribe beside a longer and a shorter shift 292", "Blink alone 296",
+                    "TransformMatchingShapes alone 300", "Circumscribe beside a shorter shift 306",
+                    "Flash beside a shift as long 303")
+
+
+def _admitted_selection() -> list:
+    import os
+
+    names = list(_admitted_blocks())
+    if os.environ.get("PALLADION_ADMITTED_SHAPES") == "all":
+        return names
+    assert set(_ADMITTED_SAMPLE) <= set(names), sorted(set(_ADMITTED_SAMPLE) - set(names))
+    return list(_ADMITTED_SAMPLE)
+
+
+@pytest.mark.parametrize("block", _admitted_selection())
+def test_admitted_shapes_build_the_releases_frames_or_are_refused_by_name(pld_ir, block) -> None:
+    """admitted_shapes.out (C3's rulings of 2026-12-12; page v7): each block of the admitted shapes builds
+    under the option with the release's solved marker start and root end and, on every frame of its play,
+    everything drawn but the marker at the release's centre and opacity (`_admitted_diff`); a block outside the
+    list, or one the guard refuses, is refused by name (`_admitted_refusal`)."""
+    spec, bounds, rows = _admitted_blocks()[block]
+    refusal = _admitted_refusal(spec)
+    if refusal is not None:
+        _refused(_admitted_scene(spec), refusal + ".*")
+        return
+    p = pld_ir.build(_admitted_scene(spec))
+    assert p.returncode == 0, p.stderr
+    assert _solved_bounds(pld_ir) == bounds
+    scene = _admitted_scene(spec)
+    bad, _, _ = _admitted_diff(pld_ir.exe, pld_ir.tmp / "scene.pldn", rows, _admitted_stroke(scene))
+    assert not bad, f"{block}: {len(bad)} frames differ, first {bad[0]}"
+
+
+def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_the_base() -> None:
+    """C3's condition (2026-12-12): part 1's refusals exist under frame_clock="manim" alone. Each refused
+    shape and play of refused_default.py (a group in a group, either way and of either kind, a library
+    composite in a group, a Succession with a remover before its last member, Blink, a short reader before a
+    writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
+    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137)."""
+    import runpy
+    import subprocess
+    import sys
+
+    root = Path(__file__).resolve().parents[4]
+    rel = RUNS.relative_to(root) / "refused_default.py"
+    base, here = {}, {}
+    for line in (RUNS / "refused_default.out").read_text().splitlines():
+        if line.startswith("base-1a07ae137 "):
+            name, digest = line[len("base-1a07ae137 "):].rsplit(": ", 1)
+            base[name] = digest
+    # run as the .out was made: the script from the repository's root (a wire's sites name files from there)
+    out = subprocess.run([sys.executable, "-B", str(rel), "now"], cwd=root, capture_output=True, text=True, check=True)
+    for line in out.stdout.splitlines():
+        name, digest = line[len("now "):].rsplit(": ", 1)
+        here[name] = digest
+    assert here == base
+    for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
+        s.frame_clock = "manim"
+        with pytest.raises(NotImplementedError):
+            s.to_wire()
+
+
+def _short_reader_scene(first: str, until: float = 0.9):
+    """The sixth read's finding 4 at 10 fps: MoveAlongPath(a, path, 0.5 s, linear) and
+    path.animate(1 s, squish(linear, 0.8, `until`)).shift(UP), listed in the order `first` names, beside each
+    other, a on (-2, 0), path Line(LEFT, RIGHT); then a 0.1 s marker."""
+    s = TL.Scene(fps=10, frame_clock="manim")
+    z, a, path = _sq_at(G, 0, 3), _sq_at(R, -2, 0), P.Line(P.LEFT, P.RIGHT)
+    s.add(z, a, path)
+    move = P.MoveAlongPath(a, path, run_time=0.5, rate_func=P.linear)
+    write = path.animate(run_time=1, rate_func=P.squish_rate_func(P.linear, 0.8, until)).shift(P.UP)
+    s.timeline = TL.Sequential(TL.Parallel(*((move, write) if first == "reader" else (write, move))),
+                               z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+@pytest.mark.parametrize("first", ["reader", "writer"])
+@pytest.mark.parametrize("until", [0.9, 1.0])
+def test_a_short_reader_beside_a_writer_of_what_it_reads_is_refused_by_name(first, until) -> None:
+    """G5 (the sixth read's finding 4): a short item whose handles hold a family another leaf of its play writes
+    is refused by name, in either order: the release applies the short MoveAlongPath past its end on each frame
+    to the play's end, reading the path as the play's order leaves it, where this build would end it at its own
+    end. The remedy as worded, the play's run time, builds: a full-length reader beside a writer builds."""
+    _refused(_short_reader_scene(first, until), re.escape("MoveAlongPath at ")
+             + ".*" + re.escape(f" under {CLOCK}: MoveAlongPath at ") + ".*" + re.escape(" reads Line, which ")
+             + r"AnimationBuilder at .*" + re.escape(" writes in the play (its Line), and would stop reading it at "
+                                                     "MoveAlongPath's end. MoveAlongPath lasts 0.5 s and its play 1.0 s "
+                                                     "(10 frames); Manim applies MoveAlongPath past its end on each "
+                                                     "frame to the play's end, reading Line as the play's order leaves "
+                                                     "it on that frame. Taking the remedy changes MoveAlongPath's "
+                                                     "length, so its frames move. Give `MoveAlongPath` its play's run "
+                                                     "time, `run_time=1.0`."))
+    s = TL.Scene(fps=10, frame_clock="manim")
+    a, path = _sq_at(R, -2, 0), P.Line(P.LEFT, P.RIGHT)
+    s.add(a, path)
+    s.timeline = TL.Sequential(TL.Parallel(P.MoveAlongPath(a, path, run_time=1, rate_func=P.linear),
+                                           path.animate(run_time=1, rate_func=P.squish_rate_func(P.linear, 0.8, until))
+                                           .shift(P.UP)))
+    s.to_wire()
+
+
+def test_a_succession_in_a_group_under_a_rate_short_of_one_is_a_nesting_and_differs_on_the_default_clock(
+        pld_ir) -> None:
+    """nested_frames.out, "Succession in a group under 0.5 t" (the sixth read's trunk item): AnimationGroup(
+    Succession(a.animate(0.5 s, linear).shift(UP), rate_func=0.5 t)) beside Wait(1) at 10 fps holds a at y 0.5
+    on frames 5-9 in the release. Under the option it is a nesting, refused; the default clock builds it and
+    draws a at y 1 there (nested_frames_build.out; section 10's known differences)."""
+    def scene(clock):
+        s = TL.Scene(fps=10, frame_clock=clock)
+        z, a = _sq_at(G, 0, 3), _sq_at(R, 0, 0)
+        s.add(z, a)
+        s.timeline = TL.Sequential(TL.Parallel(P.AnimationGroup(P.Succession(
+            a.animate(run_time=0.5, rate_func=P.linear).shift(P.UP), rate_func=lambda t: 0.5 * t)), TL.Wait(1.0)),
+            z.animate(run_time=0.1).shift(P.UP))
+        return s
+    _refused(scene("manim"), _nesting("AnimationGroup", "Succession"))
+    evaluated, _, _, _ = _parity()
+    p = pld_ir.build(scene("exact"))
+    assert p.returncode == 0, p.stderr
+    ys = [next((d["box"][1] + d["box"][3]) / 2 for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
+               if d["colour"] == "red") for k in range(5, 10)]
+    assert ys == pytest.approx([1.0] * 5, abs=1e-6)
