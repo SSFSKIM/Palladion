@@ -675,6 +675,13 @@ std::vector<Captures> runUnits(Device& d, const std::vector<Unit>& units, const 
                 const size_t at = size_t(it - L.capSlots[k].begin());
                 out[i].push_back(at < perPart[k].size() ? perPart[k][at] : std::vector<uint8_t>{});
             }
+        // A capture never readable would make Derived equal Oracle vacuously: each must hold its slot's bytes.
+        if (out[i].size() != G.captures.size()) ADD_FAILURE() << "unit " << i << ": " << out[i].size() << " of "
+                                                              << G.captures.size() << " captures";
+        for (size_t c = 0; c < out[i].size() && c < G.captures.size(); ++c)
+            if (out[i][c].size() != G.g.slots[G.captures[c]].bytes)
+                ADD_FAILURE() << "unit " << i << ", capture " << c << ": " << out[i][c].size() << " bytes, the slot has "
+                              << G.g.slots[G.captures[c]].bytes;
         L.frame->release();
     }
     return out;

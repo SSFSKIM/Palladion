@@ -141,6 +141,7 @@ TEST(Mutations, UploadIsRecorded) {
         auto f = testkit::admit(*d, g);
         ASSERT_TRUE(f);
         auto r = d->record(f, g);
+        auto captured = Captured::on(r, {out});  // readable in the hook, not once the recording is done
         const Pin pin = r->pin(range);
         ASSERT_TRUE(pin.ok());
         List* l = r->list(0);
@@ -153,7 +154,8 @@ TEST(Mutations, UploadIsRecorded) {
         ASSERT_TRUE(l->end());
         const SegmentRef ref{r, 0};
         d->wait(d->submit({&ref, 1}));
-        const auto got = r->readback(out);
+        const auto got = captured->get()[0];
+        ASSERT_EQ(got.size(), n * 4u);
         const auto* v = reinterpret_cast<const uint32_t*>(got.data());
         for (uint32_t i = 0; i < n; ++i)
             if (v[i] != (i ^ (run << 24))) {
