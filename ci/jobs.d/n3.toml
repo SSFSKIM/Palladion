@@ -40,25 +40,29 @@ timeout = 30
 # macOS and signed ad hoc with an embedded Info.plist whose bundle identifier org.palladion.graph-cost-cold gives
 # Apple's shader cache a folder of its own, in two processes on one salt (GraphCostColdCache.*: Apple's cache empty with
 # the layer's cache empty, then Apple's empty with the layer's cache full, which is what an archive alone buys; it skips
-# only the pipeline step). THE JOB DELETES A DIRECTORY there: before each of the arm's two processes and after the arm
-# it removes <user cache dir>/org.palladion.graph-cost-cold, where <user cache dir> is what `getconf
-# DARWIN_USER_CACHE_DIR` gives, and nothing else; it names that folder in its log before the arm. Before removing it
-# checks, and otherwise refuses by name and removes nothing: the identifier is the job's fixed one; the cache directory
-# is a real absolute directory; the folder is exactly that directory joined with the identifier, a real directory and
-# not a link; and it holds nothing but Apple's com.apple.metal folder, itself a real directory. The shared
-# com.apple.metal folder at the top of the user's cache directory is never touched. After each process the job reads
-# back what Apple's cache wrote in the arm's folder (files and size), and fails by name if it wrote nothing there; the
-# process itself prints the bundle identifier it runs under (refusing any other) and the Apple cache files it holds
-# open, relative to the cache directory. Last of the warming arms, on the mini, the eviction probe: three processes of
-# graph-cost-coldcache in the archive arm's folder alone, under the same checked delete before and after (no other
-# path), with MTL_SHADER_CACHE_SIZE (an undocumented variable, known from strings in the system's binaries and one
-# third-party report) set for those three processes only, to the bytes the archive arm's first process left in its
-# folder: salt A, salt B, salt A again, the folder's size read back after each. A cold again means eviction exists and
-# the variable is honoured; A still warm is printed as uninformative, never as no eviction. The script clears any
-# inherited MTL_SHADER_CACHE_SIZE, so no other launch sees one. Every warming launch then dispatches each pipeline it
-# holds through the job's runs and the coverage runs and prints the digest of what they wrote, one across all launches
-# or the run fails. Then the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
-# rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
+# only the pipeline step). THE JOB DELETES A DIRECTORY there: before each of the arm's two processes, before and after
+# the eviction probe, and from its exit trap if the run ends inside either, it removes <user cache
+# dir>/org.palladion.graph-cost-cold and nothing else, where <user cache dir> is what `/usr/bin/getconf
+# DARWIN_USER_CACHE_DIR` gives, resolved physically once (a failed or malformed answer refuses the arm); it names that
+# folder in its log before the arm. Before removing it checks, and otherwise refuses by name and removes nothing: the
+# identifier is the job's fixed one; the folder is exactly the resolved directory joined with the identifier, a real
+# directory and not a link; its listing succeeds; and it holds nothing but Apple's com.apple.metal folder, itself a real
+# directory. It then removes com.apple.metal recursively from inside the folder, once the folder's physical path is
+# shown to be the checked one, and the folder itself with rmdir from its parent, which fails, leaving it, if anything
+# else appeared in it. (PLD_GETCONF, the script test's stand-in for getconf, is honoured only when its answer lies
+# inside the run's TMPDIR.) The shared com.apple.metal folder at the top of the user's cache directory is never touched.
+# After each process the job reads back what Apple's cache wrote in the arm's folder (files and size), and fails by name
+# if it wrote nothing there; the process itself prints the bundle identifier it runs under (refusing any other) and the
+# Apple cache files it holds open, relative to the cache directory. Last of the warming arms, on the mini, the eviction
+# probe: three processes of graph-cost-coldcache in the archive arm's folder alone, under the same checked delete before
+# and after (no other path), with MTL_SHADER_CACHE_SIZE (an undocumented variable, known from strings in the system's
+# binaries and one third-party report) set for those three processes only, to the bytes the archive arm's first process
+# left in its folder: salt A, salt B, salt A again, the folder's size read back after each. A cold again means eviction
+# exists and the variable is honoured; A still warm is printed as uninformative, never as no eviction. The script clears
+# any inherited MTL_SHADER_CACHE_SIZE, so no other launch sees one. Every warming launch then dispatches each pipeline
+# it holds through the job's runs and the coverage runs and prints the digest of what they wrote, one across all
+# launches or the run fails. Then the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction
+# pin, rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
 # case, and each case prints the modules it used. Every warming line gives modules, pipelines, the time, its salt and
 # the caches in play; the driver's cache is switched by the variables NVIDIA's README documents, pointed at a directory
