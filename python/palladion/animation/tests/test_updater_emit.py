@@ -490,6 +490,31 @@ def test_an_item_off_the_roots_sequential_is_refused_and_the_remedy_builds(emitt
     scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, mover()), Wait(0.5))).to_wire()
 
 
+@pytest.mark.parametrize("anchor", ["at", "until"])
+@pytest.mark.parametrize("kind", ["add", "remove", "clear"])
+def test_an_anchored_updater_item_is_refused_and_the_remedy_builds(emitting, kind, anchor):
+    """An anchor (`.at`, `.until`) on any updater item: the scene-list model passes the
+    items as changing no list (`_no_play`), so an anchored one is refused, naming the
+    anchor, and the item placed between two root children builds."""
+    def items(d, f):
+        attach = AddUpdater(d, f)
+        made = {"add": lambda: attach, "remove": lambda: RemoveUpdater(d, f), "clear": lambda: ClearUpdaters(d)}
+        return attach, made[kind]()
+
+    d, f = dot("d"), mover()
+    attach, item = items(d, f)
+    text = re.escape(item._text())
+    getattr(item, anchor)(0.5 if anchor == "at" else 1.0)
+    tl = [Wait(0.5), item, Wait(0.5)] if kind == "add" else [attach, Wait(0.5), item, Wait(0.5)]
+    with pytest.raises(UpdaterRefused, match=rf"^{text} at .* is placed with \.{anchor}\. Put {text} between two "
+                                             rf"children of the scene's root Sequential\.$"):
+        scene(d, timeline=Sequential(*tl)).to_wire()
+    d, f = dot("d"), mover()
+    attach, item = items(d, f)
+    tl = [Wait(0.5), item, Wait(0.5)] if kind == "add" else [attach, Wait(0.5), item, Wait(0.5)]
+    scene(d, timeline=Sequential(*tl)).to_wire()
+
+
 def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_remedy_builds(emitting, steps):
     d = dot("d")
     f = mover()
