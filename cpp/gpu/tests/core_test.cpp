@@ -2849,6 +2849,50 @@ TEST(Budget, NeedOfIsEnoughForTheGraphWhateverItsSlotSizes) {
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
 }
 
+// A graph's frame-local keys: unique, and none of them kWholeFrame, which a whole-frame growth reserves. Each refused by
+// record, by name.
+TEST(Budget, AFrameLocalSlotsKeyIsUniqueAndNeverTheWholeFrameKey) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    Builder b;
+    const uint32_t s1 = b.scratch(256), s2 = b.scratch(256);
+    b.compute({{s1, W, kStageCompute}, {s2, W, kStageCompute}});
+    PassGraph same = b.build();
+    same.slots[s2].key = same.slots[s1].key;
+    auto r1 = f.d().record(frame, same);
+    EXPECT_EQ(r1->state(), RecordingState::Refused);
+    EXPECT_NE(r1->refusal().find("has a key another frame-local slot of the graph has"), std::string::npos)
+        << r1->refusal();
+    PassGraph whole = b.build();
+    whole.slots[s1].key = kWholeFrame;
+    auto r2 = f.d().record(frame, whole);
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("has the key kWholeFrame, reserved"), std::string::npos) << r2->refusal();
+    // A whole-frame growth's refusal refuses no live recording's stream slot.
+    EXPECT_EQ(frame->grow(kWholeFrame, uint64_t(1) << 40, nullptr), Grow::Refused);
+}
+
+// need counts a texture at no less than its bytes, whatever the backend's footprint says: need >= needOf part by part
+// (fail-first: with the footprint scripted below the texels' bytes, need's textures fell under needOf's).
+TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) {
+    Fixture f;
+    Builder b;
+    const uint32_t tx = b.texture(kTexStorage, Format::RGBA8Unorm, 64, 64);  // 16 KiB of texels
+    b.compute({{tx, W, kStageCompute}});
+    const PassGraph g = b.build();
+    const Reservation of = needOf(g, f.d().deviceClass());
+    EXPECT_EQ(f.d().need(g).textures, of.textures) << "the trace device's footprint is the texture's bytes";
+    f.t->scriptFootprint(4 * KiB);
+    const Reservation n = f.d().need(g);
+    EXPECT_GE(n.textures, of.textures);
+    EXPECT_EQ(n.scratch, of.scratch);
+    EXPECT_EQ(n.stream, of.stream);
+    EXPECT_EQ(n.readback, of.readback);
+    f.t->scriptFootprint(64 * KiB);
+    EXPECT_EQ(f.d().need(g).textures, 64 * KiB) << "a larger footprint is counted whole";
+    f.t->scriptFootprint(0);
+}
+
 // The device refusing a frame's memory part-way: what was made for it stays idle, so the admission waits, and the
 // reclaim step frees it under the pressure the refusal marked (counted), once. A wait while memory may come back
 // (whenRoom then calls); never when nothing can.

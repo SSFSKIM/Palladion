@@ -3066,8 +3066,9 @@ Reservation DeviceImpl::need(const PassGraph& g) {
         if (sd.own != Ownership::FrameLocal || sd.carried || sd.kind != SlotKind::Texture) continue;
         if ((sd.texture.usage & kTexTransient) && class_ == DeviceClass::AppleTile) continue;
         const TextureFootprint fp = backend_->footprint(sd.texture);
+        // At least its bytes, so need >= needOf part by part (no API promises a driver's size is at least the texels').
         // Placed at its alignment: at most align - 1 bytes before it stay free in the arena.
-        r.textures += alignUp(fp.bytes) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
+        r.textures += alignUp(std::max(fp.bytes, textureBytes(sd.texture))) + (std::max<uint64_t>(fp.align, kAlign) - kAlign);
     }
     return r;
 }
@@ -3337,9 +3338,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                     if (!bound.count({sf, p}))
                         why = "plane " + std::to_string(p) + " of surface '" + sf->label_ + "' is not bound";
             // Keys of frame-local slots are unique in a graph (validate reads no key: it is not in the shape).
+            // kWholeFrame is reserved: a growth under it names the frame as a whole and refuses no slot.
             std::set<uint32_t> keys;
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s)
-                if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
+                if (g.slots[s].own == Ownership::FrameLocal && g.slots[s].key == kWholeFrame)
+                    why = "slot " + r->slotName(s) + " has the key kWholeFrame, reserved for a growth of the whole frame";
+                else if (g.slots[s].own == Ownership::FrameLocal && !keys.insert(g.slots[s].key).second)
                     why = "slot " + r->slotName(s) + " has a key another frame-local slot of the graph has";
             // Carried slots: kept by the frame's previous recording, at the same size, from a writer not gone bad.
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {

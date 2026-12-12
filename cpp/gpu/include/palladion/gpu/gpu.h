@@ -430,7 +430,8 @@ struct Reservation {
 enum class Grow : uint8_t { Granted, Waiting, Refused };
 
 // The key of a growth for the frame as a whole (Frame::grow), naming no slot or stream region: its refusal refuses no
-// stream slot. Not 0, which is a slot's default key; a slot declared with this key is never refused by such a growth.
+// stream slot. Not 0, which is a slot's default key. Reserved: a graph with a frame-local slot of this key is refused
+// by record, by name.
 constexpr uint32_t kWholeFrame = ~uint32_t(0);
 
 class Frame {
@@ -886,7 +887,7 @@ public:
     // Admission (above). Never blocks.
     virtual Admission admit(Budget&, const Reservation&) = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
-    // no device, counts as the texture's bytes).
+    // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
     virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;

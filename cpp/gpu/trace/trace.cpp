@@ -102,6 +102,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, loseNext = false;
+    // Testing: every texture's footprint scripted to this many bytes (0: its bytes, textureBytes).
+    std::atomic<uint64_t> scriptedFootprint{0};
+    detail::TextureFootprint footprint(const TextureDesc& d) override {
+        const uint64_t b = scriptedFootprint.load();
+        return {b ? b : textureBytes(d), 1};
+    }
     std::set<Serial> failSerials;
     Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
     // A running device (TraceDevice::running): a thread completes each submission, in order, `latencyUs` after it was
@@ -583,6 +589,8 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->madeUnderLock[size_t(kind)];
 }
+
+void TraceDevice::scriptFootprint(uint64_t bytes) { backend_->scriptedFootprint = bytes; }
 
 void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
     backend_->watchDelivery(bound, every);

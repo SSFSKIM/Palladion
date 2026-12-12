@@ -29,8 +29,9 @@ namespace palladion::gpu::trace {
 // facts() for what it reports.
 DeviceFacts factsFor(DeviceClass);
 // On the trace device a texture's footprint is its bytes (textureBytes, alignment 1), so need(g).textures ==
-// needOf(g, cls).textures, and need(g) == needOf(g, cls). On any device needOf counts each texture at its bytes where
-// need counts what the backend places; in practice that is never less (needOf a lower bound), which no API guarantees.
+// needOf(g, cls).textures, and need(g) == needOf(g, cls). On any device need(g) >= needOf(g, cls), part by part:
+// need counts each texture at the larger of what the backend places and its bytes, since no API promises a driver's
+// size is at least the texels' bytes.
 // Default budgets (DeviceOptions::budgets unset) are fractions of the facts' memory budget, which are tuning. What a
 // test may rely on, with factsFor's facts: a frame budget of at least 256 MiB, and resident, derived and surface
 // budgets of at least 64 MiB each.
@@ -108,6 +109,8 @@ public:
     // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
     // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.
     void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every = std::chrono::seconds(60));
+    // Testing: every texture's footprint as this device places it is `bytes` (0: its bytes), as a driver's may be.
+    void scriptFootprint(uint64_t bytes);
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
     // an owner's creating calls outside the device's lock).
     uint64_t allocationsUnderLock(detail::MemKind kind) const;
