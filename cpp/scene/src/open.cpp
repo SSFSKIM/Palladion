@@ -124,36 +124,90 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
     if (p.kind == schema::NodeKind::Surface || p.card == std::int32_t(i)) o.tier1_nodes.push_back(i);
     if (p.kind == schema::NodeKind::Light) o.lights.push_back(i);
   }
-  // The paint order is static when no ZIndex or PaintRank step can vary: the order paint() visits
-  // at the resident instant, visibility aside.
-  o.order_static = true;
+  // The paint order (D6): a node whose ZIndex or PaintRank step can vary is a mover; every other
+  // node's rank is the resident scene's at every instant.
   std::int32_t view_transform = -1;  // the view group's transform step
+  std::vector<char> rank_varies(count, 0);
   for (std::uint32_t s = 0; s < e.order.size(); ++s) {
     const detail::EvalStep& step = e.order[s];
     if (step.kind == detail::EvalStep::Kind::Property &&
         (step.property == schema::PropertyId::ZIndex || step.property == schema::PropertyId::PaintRank) &&
         o.varies->step_ever(s))
-      o.order_static = false;
+      rank_varies[step.node] = 1;
     if (step.kind == detail::EvalStep::Kind::Transform && step.node == e.view_group) view_transform = std::int32_t(s);
   }
-  if (o.order_static) {
+  {
     auto key = [&](std::uint32_t i) {
       auto z = [](double v) { return std::isnan(v) ? 0.0 : v; };
       const detail::EvaluatedNode& n = o.resident.nodes[i];
       return std::pair{z(n[schema::PropertyId::ZIndex][0]), z(n[schema::PropertyId::PaintRank][0])};
     };
-    auto visit = [&](auto&& self, std::span<const std::uint32_t> siblings) -> void {
-      std::vector<std::uint32_t> order(siblings.begin(), siblings.end());
-      std::stable_sort(order.begin(), order.end(), [&](std::uint32_t a, std::uint32_t b) { return key(a) < key(b); });
-      for (std::uint32_t i : order) {
-        const std::size_t at = o.paint_list.size();
+    std::vector<std::uint32_t> skeleton(count, 0), segment_of(count, 0);
+    std::uint32_t segment = 0;
+    // A sibling list's constant nodes in the order paint() sorts them (stably by key: by key, then
+    // place), each followed by its subtree; its movers set aside, with their parent's table.
+    auto visit = [&](auto&& self, std::span<const std::uint32_t> list, std::int32_t parent) -> void {
+      std::vector<std::uint32_t> constant;  // places in `list`
+      const std::size_t first_mover = o.movers.size();
+      for (std::uint32_t k = 0; k < list.size(); ++k) {
+        if (!rank_varies[list[k]]) {
+          constant.push_back(k);
+          continue;
+        }
+        o.movers.push_back({list[k], parent, k, 0, segment, 0, 0, 0});
+      }
+      const std::size_t last_mover = o.movers.size();
+      std::stable_sort(constant.begin(), constant.end(),
+                       [&](std::uint32_t a, std::uint32_t b) { return key(list[a]) < key(list[b]); });
+      std::vector<std::uint32_t> at(constant.size());
+      for (std::size_t c = 0; c < constant.size(); ++c) {
+        const std::uint32_t i = list[constant[c]];
+        at[c] = std::uint32_t(o.paint_list.size());
+        skeleton[i] = at[c];
+        segment_of[i] = segment;
         o.paint_list.push_back({i, 0});
-        self(self, e.nodes[i].children);
-        o.paint_list[at].end = std::uint32_t(o.paint_list.size());
+        self(self, e.nodes[i].children, std::int32_t(i));
+        o.paint_list[at[c]].end = std::uint32_t(o.paint_list.size());
+      }
+      // The list's table, once its subtrees (and the tables under them) are made.
+      if (last_mover == first_mover) return;
+      for (std::size_t m = first_mover; m < last_mover; ++m) o.movers[m].table = std::uint32_t(o.sibling_starts.size());
+      o.sibling_starts.push_back(std::uint32_t(o.siblings.size()));
+      for (std::size_t c = 0; c < constant.size(); ++c) {
+        const auto [z, rank] = key(list[constant[c]]);
+        o.siblings.push_back({z, rank, constant[c], o.paint_list[at[c]].end});
       }
     };
-    visit(visit, e.roots);
+    o.segments.push_back({0, 0, 0, 0});
+    visit(visit, e.roots, -1);
+    o.segments.back().end = std::uint32_t(o.paint_list.size());
+    // Each mover's segment: the mover, then its subtree with its own movers set aside (which this
+    // loop reaches in turn).
+    for (std::size_t m = 0; m < o.movers.size(); ++m) {
+      const std::uint32_t i = o.movers[m].node;
+      segment = std::uint32_t(o.segments.size());
+      o.movers[m].segment = segment;
+      o.segments.push_back({std::uint32_t(o.paint_list.size()), 0, 0, 0});
+      skeleton[i] = std::uint32_t(o.paint_list.size());
+      segment_of[i] = segment;
+      o.paint_list.push_back({i, 0});
+      visit(visit, e.nodes[i].children, std::int32_t(i));
+      o.paint_list[skeleton[i]].end = std::uint32_t(o.paint_list.size());
+      o.segments.back().end = std::uint32_t(o.paint_list.size());
+    }
+    o.sibling_starts.push_back(std::uint32_t(o.siblings.size()));
+    o.mover_at.assign(count, -1);
+    for (std::size_t m = 0; m < o.movers.size(); ++m) {
+      Impl::Mover& mv = o.movers[m];
+      o.mover_at[mv.node] = std::int32_t(m);
+      if (mv.parent < 0) continue;  // a root: before the roots' segment's first position, at depth 0
+      const std::uint32_t p = std::uint32_t(mv.parent);
+      mv.owner_segment = segment_of[p];
+      mv.gap0 = skeleton[p] + 1;
+      for (std::int32_t a = mv.parent; a >= 0; a = e.nodes[std::uint32_t(a)].parent) ++mv.depth;
+    }
   }
+  o.order_static = o.movers.empty();
   // A node's overlay records are resident when none of its steps can vary, and, for a lattice,
   // the view group it measures its zoom by cannot move either.
   const bool view_moves = view_transform >= 0 && o.varies->step_ever(std::uint32_t(view_transform));
@@ -198,50 +252,57 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
                              o.resident.nodes[i].geometry.path != nullptr;
   }
   o.overlay_resident = overlay_resident;
-  if (o.order_static && !overlay_resident) {
-    // The static paint walk (Impl::walk). A node whose paint step never varies keeps the resident
-    // scene's visibility at every instant (nothing else writes it).
+  if (!overlay_resident) {
+    // The paint walk (Impl::walk), segment by segment. A node whose paint step never varies keeps
+    // the resident scene's visibility at every instant (nothing else writes it).
     std::vector<char> visibility_varies(count, 0);
     for (std::uint32_t s = 0; s < e.order.size(); ++s)
       if (e.order[s].kind == detail::EvalStep::Kind::Paint && o.varies->step_ever(s))
         visibility_varies[e.order[s].node] = 1;
     o.run_starts.push_back(0);
-    auto flush = [&] {
+    auto flush = [&](std::uint32_t at) {
       if (o.run_nodes.size() == o.run_starts.back()) return;
-      o.walk.push_back({Impl::Walk::Kind::Run, std::uint32_t(o.run_starts.size() - 1), 0});
+      o.walk.push_back({Impl::Walk::Kind::Run, std::uint32_t(o.run_starts.size() - 1), 0, at});
       o.run_starts.push_back(std::uint32_t(o.run_nodes.size()));
     };
-    std::vector<std::pair<std::uint32_t, std::size_t>> open_checks;  // (paint list end, walk item)
     const auto& list = o.paint_list;
-    for (std::uint32_t x = 0; x <= list.size(); ++x) {
-      while (!open_checks.empty() && open_checks.back().first == x) {  // a checked subtree ends here
-        flush();
-        o.walk[open_checks.back().second].end = std::uint32_t(o.walk.size());
-        open_checks.pop_back();
+    for (Impl::Segment& sg : o.segments) {
+      sg.walk_begin = std::uint32_t(o.walk.size());
+      std::vector<std::pair<std::uint32_t, std::size_t>> open_checks;  // (paint list end, walk item)
+      std::uint32_t run_at = 0;  // the first skeleton position of the run being gathered
+      for (std::uint32_t x = sg.begin; x <= sg.end; ++x) {
+        while (!open_checks.empty() && open_checks.back().first == x) {  // a checked subtree ends here
+          flush(run_at);
+          o.walk[open_checks.back().second].end = std::uint32_t(o.walk.size());
+          open_checks.pop_back();
+        }
+        if (x == sg.end) break;
+        const std::uint32_t i = list[x].node;
+        const eval::NodePrep& p = e.nodes[i];
+        const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        if (visibility_varies[i]) {
+          flush(run_at);
+          open_checks.emplace_back(list[x].end, o.walk.size());
+          o.walk.push_back({Impl::Walk::Kind::Check, i, 0, x});
+          continue;
+        }
+        if (!o.resident.nodes[i].visible) {  // hidden at every instant: its subtree never draws
+          x = list[x].end - 1;
+          continue;
+        }
+        if (!draws) continue;
+        if (o.record_resident[i]) {
+          if (o.run_nodes.size() == o.run_starts.back()) run_at = x;
+          o.run_nodes.push_back(i);
+          o.run_pos.push_back(x);
+        } else {
+          flush(run_at);
+          o.walk.push_back({Impl::Walk::Kind::Node, i, 0, x});
+        }
       }
-      if (x == list.size()) break;
-      const std::uint32_t i = list[x].node;
-      const eval::NodePrep& p = e.nodes[i];
-      const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
-      if (visibility_varies[i]) {
-        flush();
-        open_checks.emplace_back(list[x].end, o.walk.size());
-        o.walk.push_back({Impl::Walk::Kind::Check, i, 0});
-        continue;
-      }
-      if (!o.resident.nodes[i].visible) {  // hidden at every instant: its subtree never draws
-        x = list[x].end - 1;
-        continue;
-      }
-      if (!draws) continue;
-      if (o.record_resident[i]) {
-        o.run_nodes.push_back(i);
-      } else {
-        flush();
-        o.walk.push_back({Impl::Walk::Kind::Node, i, 0});
-      }
+      flush(run_at);
+      sg.walk_end = std::uint32_t(o.walk.size());
     }
-    flush();
   }
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
   // from the resident scene.

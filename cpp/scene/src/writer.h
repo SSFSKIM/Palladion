@@ -77,12 +77,28 @@ struct Kept {
   std::uint64_t advance = 0;            // this scene's advances, counted
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
   // The overlay step's list at this scene's previous instant, for L2's groups: each piece of the
-  // list in order (a node's records or a run of resident nodes: its id, then its size), and the
-  // group hashes. When the pieces are the same, a position holds the same node's record as then,
-  // and only a group holding a record written again is hashed again.
-  std::vector<std::uint64_t> pieces;
+  // list in order (a node's records, or a stretch of a run of resident nodes), and the group
+  // hashes. Where the pieces are the same, a position holds the same record as then; only the
+  // groups over the stretch between the two lists' common prefix and common suffix, and those
+  // holding a record written again, are hashed again (the composite's 4.4, form A: D6).
+  struct Piece {
+    std::uint64_t id = 0;  // a node, or kRunPiece | a run
+    std::uint32_t start = 0, size = 0;  // the piece's draws are its source's [start, start + size)
+    bool operator==(const Piece&) const = default;
+  };
+  static constexpr std::uint64_t kRunPiece = std::uint64_t(1) << 63;
+  std::vector<Piece> pieces;
+  std::size_t length = 0;  // the list's draws
   std::vector<ir::Hash> groups;
   bool has_list = false;
+  // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
+  // its rank at this scene's instant: placed again only when its rank's step ran in an advance.
+  struct Placed {
+    std::uint32_t c = 0;
+    double z = 0, rank = 0;
+    bool dirty = true;
+  };
+  std::vector<Placed> movers;
 };
 
 /// What the worker lends one frame's writer.

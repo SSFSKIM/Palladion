@@ -437,8 +437,9 @@ TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
 /// every later group shifts, and one near the end whose colour moves in every frame, so that its
 /// group is hashed again in place. Each frame's overlay hash is the one made from scratch; a frame
 /// whose list keeps its pieces hashes again only the groups holding records written again, a frame
-/// where the blinker enters or leaves hashes every group; and every mode is the oracle's bytes, with the self-check comparing each
-/// incremental hash with one made from scratch.
+/// where the blinker enters or leaves hashes every group from the blinker's on and not the first,
+/// which the common prefix holds (form A: D6); and every mode is the oracle's bytes, with the
+/// self-check comparing each incremental hash with one made from scratch.
 TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup) {
   Package s;
   Spans span{s, {}};
@@ -474,7 +475,8 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
       EXPECT_EQ(hashed, size == 1402 ? 2u : 1u) << "frame " << f << ": the same pieces";
       ++in_place;
     } else {
-      EXPECT_EQ(hashed, leaf_groups(size)) << "frame " << f;
+      // The blinker's records are draws 600 and 601, in the second group.
+      EXPECT_EQ(hashed, f == 0 ? leaf_groups(size) : leaf_groups(size) - 1) << "frame " << f;
       shifted += f > 0;
     }
     previous = size;

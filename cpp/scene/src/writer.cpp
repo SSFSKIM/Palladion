@@ -358,10 +358,11 @@ const RunRecords& Writer::resident_run(std::uint32_t run) {
   for (std::uint32_t at = o_.run_starts[run]; at < o_.run_starts[run + 1]; ++at) {
     const std::uint32_t i = o_.run_nodes[at];
     const NodeRecords& r = resident_records(i);
-    if (r.unresolved) made->unresolved.push_back(i);
-    if (r.switched) made->switched.push_back(i);
+    if (r.unresolved) made->unresolved.push_back(at - o_.run_starts[run]);
+    if (r.switched) made->switched.push_back(at - o_.run_starts[run]);
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) made->draws.push_back(&d);
+    made->ends.push_back(std::uint32_t(made->draws.size()));
   }
   return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
 }
@@ -593,27 +594,62 @@ eval::Mat4 Writer::view_map(const Scene& sc, std::uint32_t i, std::size_t k) {
   return kn.map;
 }
 
+namespace {
+
+using Piece = Kept::Piece;
+
+/// The draws two lists of pieces share from their front (or, `back`, from their end): pieces of
+/// the same source at the same place hold the same records, a record written again aside.
+std::size_t common(std::span<const Piece> a, std::span<const Piece> b, bool back) {
+  std::size_t i = 0, j = 0, oa = 0, ob = 0, out = 0;
+  auto at = [&](std::span<const Piece> v, std::size_t x) -> const Piece& { return back ? v[v.size() - 1 - x] : v[x]; };
+  while (i < a.size() && j < b.size()) {
+    const Piece& p = at(a, i);
+    const Piece& q = at(b, j);
+    if (oa == p.size) {
+      ++i, oa = 0;
+      continue;
+    }
+    if (ob == q.size) {
+      ++j, ob = 0;
+      continue;
+    }
+    const std::size_t pa = back ? p.start + p.size - 1 - oa : p.start + oa;
+    const std::size_t qb = back ? q.start + q.size - 1 - ob : q.start + ob;
+    if (p.id != q.id || pa != qb) break;
+    const std::size_t step = std::min(p.size - oa, q.size - ob);
+    out += step, oa += step, ob += step;
+  }
+  return out;
+}
+
+}  // namespace
+
 std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   const auto t0 = std::chrono::steady_clock::now();
   const Scene& sc = *scenes_[k];
   Kept& kept = *ctx_.kept[k];
+  WorkerCounts& counts = *ctx_.counts;
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
   bool resident = false;
   // The list's pieces in order (Kept::pieces), and where records were written again.
-  std::vector<std::uint64_t> pieces;
+  std::vector<Piece> pieces;
   std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
-  auto piece = [&](std::uint64_t id, std::size_t size) { pieces.push_back(id << 32 | std::uint64_t(size)); };
+  std::vector<std::uint32_t> walked;  // under the self-check: the nodes drawn, in order
+  auto piece = [&](std::uint64_t id, std::uint32_t start, std::size_t size) {
+    if (size) pieces.push_back({id, start, std::uint32_t(size)});
+  };
   auto emit = [&](std::uint32_t i) {
-    ++ctx_.counts->paint_visits;
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
+    if (ctx_.check) walked.push_back(i);
     if (o_.record_resident[i]) {
       const NodeRecords& r = resident_records(i);
       if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
       if (r.switched) switched_.push_back(i);
       finite_ = finite_ && r.finite;
-      piece(i, r.draws.size());
+      piece(i, 0, r.draws.size());
       for (const Draw2& d : r.draws) list.push_back(&d);
       resident = true;
       return;
@@ -624,7 +660,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     Kept::Node& kn = kept.nodes[slot];
     const bool cut = drawn_inline(i);
     if (kn.written && !kept.dirty[slot] && kn.inline_ == cut) {
-      ctx_.counts->records_kept += kn.block ? kn.block->size() : 0;
+      counts.records_kept += kn.block ? kn.block->size() : 0;
     } else {
       auto block = std::make_shared<std::vector<Draw2>>();
       const std::size_t u = unresolved_.size(), sw = switched_.size();
@@ -637,37 +673,120 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.inline_ = cut;
       kn.written = true;
       kept.dirty[slot] = 0;
-      ctx_.counts->records_made += block->size();
+      counts.records_made += block->size();
       if (!block->empty()) written.emplace_back(list.size(), block->size());
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     if (kn.switched) switched_.push_back(i);
     finite_ = finite_ && kn.finite;
-    piece(i, kn.block ? kn.block->size() : 0);
+    piece(i, 0, kn.block ? kn.block->size() : 0);
     if (kn.block) {
       for (const Draw2& d : *kn.block) list.push_back(&d);
       blocks.push_back(kn.block);
     }
   };
-  if (o_.order_static) {
-    // The static walk: a run of resident nodes appended whole; the scene read only where
-    // visibility can vary.
-    using W = OpenedScene::Impl::Walk::Kind;
-    const auto& walk = o_.walk;
-    ++ctx_.counts->overlay_steps_settled;
-    for (std::size_t w = 0; w < walk.size();) {
-      const auto& item = walk[w];
-      if (item.kind != W::Node) ++ctx_.counts->paint_visits;  // a Node item: emit counts it
+  // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
+  auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
+    if (from == to) return;
+    const std::uint32_t d0 = from ? r.ends[from - 1] : 0, d1 = r.ends[to - 1];
+    for (std::uint32_t x : r.unresolved)
+      if (x >= from && x < to) unresolved_.emplace_back(o_.run_nodes[o_.run_starts[run] + x], times_[k]);
+    for (std::uint32_t x : r.switched)
+      if (x >= from && x < to) switched_.push_back(o_.run_nodes[o_.run_starts[run] + x]);
+    finite_ = finite_ && r.finite;
+    piece(Kept::kRunPiece | run, d0, d1 - d0);
+    list.insert(list.end(), r.draws.begin() + d0, r.draws.begin() + d1);
+    resident = true;
+    if (ctx_.check)
+      walked.insert(walked.end(), o_.run_nodes.begin() + o_.run_starts[run] + from,
+                    o_.run_nodes.begin() + o_.run_starts[run] + to);
+  };
+
+  // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
+  // key and place among its siblings (stable_sort's order in paint()).
+  struct Insert {
+    std::uint32_t segment, at, depth;
+    double z, rank;
+    std::uint32_t pos, mover;
+  };
+  std::vector<Insert> inserts;
+  const std::uint64_t placed = counts.movers_placed;
+  for (std::uint32_t m = 0; m < o_.movers.size(); ++m) {
+    const OpenedScene::Impl::Mover& mv = o_.movers[m];
+    // Visibility through its ancestors is read again at every step: a hidden ancestor drops the
+    // mover whatever its place, and its kept place stands for when the ancestor shows again.
+    bool shown = true;
+    for (std::int32_t a = mv.parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
+      shown = node(sc, std::uint32_t(a)).visible;
+    if (!shown) continue;
+    Kept::Placed& pl = kept.movers[m];
+    if (pl.dirty) {
+      const EvaluatedNode& n = node(sc, mv.node);
+      pl.z = z_order(n[P::ZIndex][0]);
+      pl.rank = z_order(n[P::PaintRank][0]);
+      const auto* first = o_.siblings.data() + o_.sibling_starts[mv.table];
+      const auto* last = o_.siblings.data() + o_.sibling_starts[mv.table + 1];
+      const auto below = std::partition_point(first, last, [&](const OpenedScene::Impl::Sibling& c) {
+        ++counts.mover_comparisons;
+        return std::tie(c.z, c.rank, c.pos) < std::tie(pl.z, pl.rank, mv.pos);
+      });
+      pl.c = std::uint32_t(below - first);
+      pl.dirty = false;
+      ++counts.movers_placed;
+    }
+    // Else the place kept from the scene's previous instant holds (D6's fast path with the settled
+    // rank): the rank's step did not run, so its value is the one placed, and the constant
+    // siblings' keys and subtree ends it was placed among are fixed at open.
+    const std::uint32_t at =
+        pl.c == 0 ? mv.gap0 : o_.siblings[o_.sibling_starts[mv.table] + pl.c - 1].end;
+    inserts.push_back({mv.owner_segment, at, mv.depth, pl.z, pl.rank, mv.pos, m});
+  }
+  std::sort(inserts.begin(), inserts.end(), [&](const Insert& a, const Insert& b) {
+    ++counts.mover_comparisons;
+    if (a.segment != b.segment) return a.segment < b.segment;
+    if (a.at != b.at) return a.at < b.at;
+    if (a.depth != b.depth) return a.depth > b.depth;
+    return std::tie(a.z, a.rank, a.pos) < std::tie(b.z, b.rank, b.pos);
+  });
+  if (counts.movers_placed == placed) ++counts.overlay_steps_settled;
+
+  // The walk: a segment's items in order, each mover's segment where it was placed. A run of
+  // resident nodes is appended whole, or split where a mover goes inside it; the scene is read
+  // only where visibility can vary.
+  using W = OpenedScene::Impl::Walk::Kind;
+  auto walk = [&](auto&& self, std::uint32_t seg) -> void {
+    const OpenedScene::Impl::Segment& sg = o_.segments[seg];
+    auto c = std::lower_bound(inserts.begin(), inserts.end(), seg,
+                              [](const Insert& x, std::uint32_t s) { return x.segment < s; });
+    auto place = [&](std::uint32_t upto) {
+      while (c != inserts.end() && c->segment == seg && c->at <= upto) {
+        ++counts.paint_visits;
+        const std::uint32_t mover = (c++)->mover;
+        self(self, o_.movers[mover].segment);
+      }
+    };
+    for (std::uint32_t w = sg.walk_begin; w < sg.walk_end;) {
+      const auto& item = o_.walk[w];
+      place(item.at);
+      ++counts.paint_visits;
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
-        for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
-        switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
-        finite_ = finite_ && r.finite;
-        piece(std::uint64_t(1) << 31 | item.index, r.draws.size());
-        list.insert(list.end(), r.draws.begin(), r.draws.end());
-        resident = true;
+        const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
+        const std::uint32_t* pos = o_.run_pos.data() + base;
+        std::uint32_t from = 0;
+        while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
+          const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
+          run_part(item.index, r, from, to);
+          from = to;
+          place(c->at);
+        }
+        run_part(item.index, r, from, n);
       } else if (item.kind == W::Check && !node(sc, item.index).visible) {
+        // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
+        // its hidden ancestor) with it.
+        const std::uint32_t end = o_.paint_list[item.at].end;
+        while (c != inserts.end() && c->segment == seg && c->at < end) ++c;
         w = item.end;
         continue;
       } else {
@@ -675,35 +794,64 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       }
       ++w;
     }
-  } else {
-    paint(sc, e_.roots, emit);
+    place(sg.end);
+  };
+  walk(walk, 0);
+  if (ctx_.check) {
+    // The order every renderer reads, unchanged (binding, C12's writer 2026-12-12): the walk's
+    // nodes are those of the sort-everything walk (paint()) of this step's scene, in its order.
+    std::vector<std::uint32_t> sorted;
+    paint(sc, e_.roots, [&](std::uint32_t i) {
+      const eval::NodePrep& p = prep(i);
+      if (p.draws_2d() && p.embedding == S::Embedding::Screen) sorted.push_back(i);
+    });
+    if (sorted != walked) {
+      std::size_t at = 0;
+      while (at < sorted.size() && at < walked.size() && sorted[at] == walked[at]) ++at;
+      std::fprintf(stderr,
+                   "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's paint walk differs from the "
+                   "sorted walk at draw node %zu of %zu (walk %zu nodes): node %lld, sorted %lld\n",
+                   static_cast<long long>(ctx_.frame), ctx_.steps, k, at, sorted.size(), walked.size(),
+                   at < walked.size() ? static_cast<long long>(walked[at]) : -1LL,
+                   at < sorted.size() ? static_cast<long long>(sorted[at]) : -1LL);
+      std::abort();
+    }
   }
   if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
   const auto t1 = std::chrono::steady_clock::now();
-  // L2 over the list: when its pieces are the previous instant's, only the groups holding a record
-  // written again are hashed again (a position holds the same node's record as then, and a record
-  // kept or resident is the same bytes); else every group.
-  const std::size_t groups = leaf_groups(list.size());
+  // L2 over the list (form A): the groups over the stretch between the common prefix and suffix
+  // of this list's pieces and the previous instant's (or from the prefix on, when the length
+  // changed), and those holding a record written again; every group the first time.
+  const std::size_t n = list.size(), groups = leaf_groups(n);
   const auto leaf = [&](std::size_t i) -> const Hash& { return list[i]->leaf; };
   const auto group_at = [&](std::size_t g) {
-    return leaf_group_hash(g * kLeafGroup, std::min(kLeafGroup, list.size() - g * kLeafGroup), leaf);
+    return leaf_group_hash(g * kLeafGroup, std::min(kLeafGroup, n - g * kLeafGroup), leaf);
   };
-  ctx_.counts->overlay_groups += groups;
-  if (kept.has_list && pieces == kept.pieces) {
-    std::size_t done = 0;  // groups below this one are hashed already
-    for (const auto& [at, n] : written)
-      for (std::size_t g = std::max(done, at / kLeafGroup); g <= (at + n - 1) / kLeafGroup; ++g, done = g) {
-        kept.groups[g] = group_at(g);
-        ++ctx_.counts->overlay_groups_hashed;
-      }
+  counts.overlay_groups += groups;
+  std::vector<std::pair<std::size_t, std::size_t>> stale;  // [first group, last group]
+  if (!kept.has_list) {
+    if (groups) stale.emplace_back(0, groups - 1);
   } else {
-    kept.groups.resize(groups);
-    for (std::size_t g = 0; g < groups; ++g) kept.groups[g] = group_at(g);
-    ctx_.counts->overlay_groups_hashed += groups;
-    kept.pieces = std::move(pieces);
-    kept.has_list = true;
+    const std::size_t prefix = common(kept.pieces, pieces, false);
+    if (prefix < n || kept.length != n) {
+      const std::size_t end = kept.length == n ? n - common(kept.pieces, pieces, true) : n;
+      if (end > prefix) stale.emplace_back(prefix / kLeafGroup, (end - 1) / kLeafGroup);
+      else if (groups && kept.length != n) stale.emplace_back(groups - 1, groups - 1);  // a shorter last group
+    }
+    for (const auto& [at, count] : written) stale.emplace_back(at / kLeafGroup, (at + count - 1) / kLeafGroup);
+    std::sort(stale.begin(), stale.end());
   }
-  const Hash hash = list_root(kOverlayStepDomain, list.size(), kept.groups);
+  kept.groups.resize(groups);
+  std::size_t done = 0;  // groups below this one are hashed already
+  for (const auto& [g0, g1] : stale)
+    for (std::size_t g = std::max(done, g0); g <= g1; ++g, done = g) {
+      kept.groups[g] = group_at(g);
+      ++counts.overlay_groups_hashed;
+    }
+  kept.pieces = std::move(pieces);
+  kept.length = n;
+  kept.has_list = true;
+  const Hash hash = list_root(kOverlayStepDomain, n, kept.groups);
   if (ctx_.check && hash != overlay_step_hash(list)) {
     std::fprintf(stderr,
                  "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's hash differs from the one made "
@@ -713,8 +861,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   }
   auto out = make_overlay_step(std::move(list), std::move(blocks), hash);
   const auto t2 = std::chrono::steady_clock::now();
-  ctx_.counts->overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
-  ctx_.counts->overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
+  counts.overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
+  counts.overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
   return out;
 }
 

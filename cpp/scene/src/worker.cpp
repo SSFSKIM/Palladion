@@ -225,7 +225,12 @@ struct Worker::State {
       o.e->run_step(sc, s, t, {});
     }
     if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
-    if (step.kind == eval::EvalStep::Kind::Property) ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
+    if (step.kind == eval::EvalStep::Kind::Property) {
+      ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
+      // A mover's rank ran: it is placed again from the scene (D6); otherwise its place holds.
+      if (step.property == P::ZIndex || step.property == P::PaintRank)
+        if (const std::int32_t m = o.mover_at[i]; m >= 0) ss.kept.movers[std::size_t(m)].dirty = true;
+    }
     if (std::int32_t(s) == o.view_transform)
       for (std::uint32_t slot : o.lattice_slots) ss.kept.dirty[slot] = 1;
   }
@@ -287,6 +292,7 @@ struct Worker::State {
       ss.kept.dirty.assign(o.draw_slots, 1);
       ss.kept.identity.assign(o.geometry_slots, {});
       ss.kept.local_at.assign(o.owned.size(), 0);
+      ss.kept.movers.assign(o.movers.size(), {});
       ++counts.scene_copies;
       run_list = &o.varies->ever();
     } else if (ss.scene->time == t) {
@@ -355,7 +361,8 @@ std::size_t Worker::state_bytes() const {
   auto kept_bytes = [&](const detail::Kept& k) {
     std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() +
                     k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
-                    k.pieces.capacity() * sizeof(std::uint64_t) + k.groups.capacity() * sizeof(ir::Hash);
+                    k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
+                    k.movers.capacity() * sizeof(detail::Kept::Placed);
     for (const detail::Kept::Node& n : k.nodes) {
       if (!n.block || !once(n.block.get())) continue;
       b += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);
