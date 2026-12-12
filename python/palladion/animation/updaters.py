@@ -89,7 +89,11 @@ animation that plays on it, and the animation's copies may run them):
   a handle from the argument kept for a later frame); an animation that writes a
   property the step advances from its own old value (Manim adds the two). And under any
   animation: an updater on a morph's source across its play, or on a
-  `ReplacementTransform`'s source after it.
+  `ReplacementTransform`'s source after it; two plays that both hold the object's
+  updaters over times that overlap and are not set to start together (the compile places
+  no hold over such a pair, so the updater would step through it; the solve route places
+  it); an updater that writes what an animation writes while nothing holds its own
+  updaters (which of the two a frame shows is not decided here).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 
@@ -2011,10 +2015,11 @@ def emit(compiler, handles) -> None:
         w = pw.write
         gaps = _gaps(compiler, clock, pw)
         upd = _who(w, pw.fns)
+        _refuse_unplaced_hold(compiler, clock, pw, gaps, upd)
         ivs = _between(clock, pw.start, pw.end, gaps)
         _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
-            _check_writers(compiler, clock, pw.h, w, a, b, gaps, pw.live, upd)
+            _check_writers(compiler, clock, pw, w, a, b, gaps, upd)
             pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns))
     updaters = {}
     for (_, prop), ps in pieces.items():
@@ -2675,9 +2680,12 @@ def _held_through(compiler, clock: _Clock, at, node, prop: str, written: set):
     return compiler.held(node, prop, at=at)
 
 
-def _check_writers(compiler, clock: _Clock, h, w: Write, a: _Pt, b: _Pt, gaps: list, live: list, upd: str) -> None:
+def _check_writers(compiler, clock: _Clock, pw: _Planned, w: Write, a: _Pt, b: _Pt, gaps: list, upd: str) -> None:
     """An animation that writes what a piece steps, beside it: Manim adds an increment to
-    it, and an absolute write of an updater overrides it."""
+    it, and an absolute write of an updater overrides it. Where nothing holds the
+    carrier's updaters, which of the two a frame shows is AD7's ordering, which this head
+    does not decide: the `beside` seam, raised as a refusal reads."""
+    h, live = pw.h, pw.live
     for other in compiler.writers(w.node, w.prop):
         if not _meets(clock, other, a, b, gaps):
             continue
@@ -2688,10 +2696,41 @@ def _check_writers(compiler, clock: _Clock, h, w: Write, a: _Pt, b: _Pt, gaps: l
                     f"advances from its own old value each frame while {_play(other)} plays: Manim adds "
                     f"the two. Play {_play(other)} on {w.handle!r} before {upd} is attached.")
             _live_rule(compiler, other, w.node, w.prop, upd)
+        fn = w.origin if w.origin is not None else pw.fns[0]
+        r = _root_child(clock, other)
         raise WAITING["beside"](
-            f"{_play(other)} at {_where(other.site)} writes {_node_name(w.node)}'s {w.prop}, which {upd} "
-            f"also writes while {_play(other)} plays, and no animation suspends {h!r} there: which of the "
-            "two the frame shows waits for V3's compile to order an updater beside an animation (AD7)")
+            f"{upd}, attached to {h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} while {_play(other)} at "
+            f"{_where(other.site)} animates it, and nothing holds {h!r}'s updaters there: which of the two the frame "
+            f"shows is not decided here. Attach {upd} with {ITEMS['add']}({h!r}, {_code_name(fn)}) after the "
+            f"{_play(r)} at {_where(r.site)}.")
+
+
+def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
+    """A suspension the clip should be split around that no span `_gaps` took covers: V3's
+    `suspension_spans` gives a cluster of leaves the tree does not order against one
+    another no span where their starts are not proved equal, and the write would step
+    through it. Refused where two such leaves overlap; a leaf of a fixed length that rounds
+    to no frames is no suspension (`brief`)."""
+    from palladion.core import timing as T
+
+    taken = {id(x) for *_, items in gaps for x in items}
+
+    def brief(g, giv) -> bool:
+        a, b = clock.time(_Pt(g, "start", giv)), clock.time(_Pt(g, "end", giv))
+        return a is not None and b is not None and int(compiler.core.frame_offset(T.to_flicks(float(b - a)))) == 0
+
+    left = [(g, giv) for g, giv in pw.splits if id(g) not in taken and not brief(g, giv)]
+    for i, (g, giv) in enumerate(left):
+        for k, kiv in left[i + 1:]:
+            if clock.disjoint(k, kiv, _Pt(g, "start", giv), _Pt(g, "end", giv)):
+                continue
+            ta, tb = clock.time(_Pt(g, "start", giv)), clock.time(_Pt(k, "start", kiv))
+            first, later = (k, g) if ta is not None and tb is not None and tb < ta else (g, k)
+            raise UpdaterRefused(
+                f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, runs while {_play(g)} at {_where(g.site)} and "
+                f"{_play(k)} at {_where(k.site)} both hold {pw.h!r}'s updaters, over times that overlap, and the "
+                f"two are not set to start together, so this build places no hold over them. Start the "
+                f"{_play(later)} at {_where(later.site)} where the {_play(first)} at {_where(first.site)} starts.")
 
 
 def _composed(clock: _Clock, ps: list) -> list:

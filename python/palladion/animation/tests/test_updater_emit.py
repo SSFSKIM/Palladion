@@ -1972,16 +1972,49 @@ def test_a_carriers_write_of_another_object_is_split_around_its_frozen_group(sus
     assert x(ev, "inc", 20) == pytest.approx(1.0, abs=1e-12)
 
 
-def test_an_updater_beside_an_animation_of_what_it_writes_waits_for_the_ordering(suspending):
+def test_an_updater_beside_an_animation_of_what_it_writes_is_refused_and_the_remedy_builds(suspending):
     """An updater on `d` writes `e`'s place while `e.animate.shift(...)` plays and nothing
-    suspends `d`: which of the two the frame shows is AD7's ordering, head 2's C3c with V3's
-    compile half, so head 1 raises the `beside` seam on the real compile (`Compiler.beside`
-    reports clips and their ends, not that order)."""
+    holds `d`'s updaters: which of the two the frame shows is not decided here, so it is
+    refused (the `beside` seam, raised on the real compile), and attaching the updater after
+    the play builds."""
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
-    d.add_updater(lambda m: e.move_to(C.RIGHT))
-    with pytest.raises(WAITING["beside"], match=r"which of the two the frame shows waits for V3's compile to "
-                                                r"order an updater beside an animation \(AD7\)$"):
-        scene(d, e, timeline=Sequential(e.animate.shift(C.UP))).to_wire()
+
+    def place(m):
+        e.move_to(C.RIGHT)
+
+    d.add_updater(place)
+    with pytest.raises(WAITING["beside"], match=_site(
+            "the updater place, attached to <Dot key='d'> at @, writes <Dot key='e'>'s translation while "
+            "<Dot key='e'>.animate.shift(...) at @ animates it, and nothing holds <Dot key='d'>'s updaters there: "
+            "which of the two the frame shows is not decided here. Attach the updater place with AddUpdater("
+            "<Dot key='d'>, place) after the <Dot key='e'>.animate.shift(...) at @.")):
+        scene(d, e, timeline=Sequential(e.animate.shift(C.UP), Wait(0.5))).to_wire()
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+
+    def place(m):  # noqa: F811
+        e.move_to(C.RIGHT)
+
+    scene(d, e, timeline=Sequential(e.animate.shift(C.UP), AddUpdater(d, place), Wait(0.5))).to_wire()
+
+
+def test_two_holds_of_an_object_not_set_to_start_together_are_refused_and_the_remedy_builds(suspending):
+    """Two groups both hold `e`'s updaters, the second starting inside the first: the
+    compile places one hold over a cluster only where the starts are tied to one instant,
+    so the updater would step through both; refused, and the remedy (the later group
+    started where the earlier starts) builds."""
+    e = dot("e")
+    e.add_updater(mover())
+    first, second = AnimationGroup(Wait(2), group=e), AnimationGroup(Wait(1), group=e)
+    with pytest.raises(UpdaterRefused, match=_site(
+            "the updater move, attached to <Dot key='e'> at @, runs while AnimationGroup at @ and AnimationGroup at "
+            "@ both hold <Dot key='e'>'s updaters, over times that overlap, and the two are not set to start "
+            "together, so this build places no hold over them. Start the AnimationGroup at @ where the "
+            "AnimationGroup at @ starts.")):
+        scene(e, timeline=Sequential(Parallel(first, Sequential(Wait(0.5), second)), Wait(0.5))).to_wire()
+    e = dot("e")
+    e.add_updater(mover())
+    first, second = AnimationGroup(Wait(2), group=e), AnimationGroup(Wait(1), group=e)
+    scene(e, timeline=Sequential(Parallel(first, second), Wait(0.5))).to_wire()
 
 
 def test_an_updater_that_refuses_a_step_of_twice_the_period_builds(suspending):
