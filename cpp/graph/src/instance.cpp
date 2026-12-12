@@ -157,6 +157,12 @@ class Build {
     if (!width_ || !height_)
       return fail("the preset gives no output size (PresetSettings.output_width and output_height), which is the "
                   "extent of every frame it renders");
+    if (ctx_.pipelines && !ctx_.device)
+      return fail("the instance is given warmed pipelines and no device: a unit to record is sized by its device's need");
+    if (ctx_.pipelines && ctx_.pipelines->device() != ctx_.device)
+      return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
+    if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
+      return fail("the instance's device is of another class than its plan's");
     if (carry_) I_.demands = carry_->demands;
     I_.registry = ctx_.registry;
     I_.pipelines = ctx_.pipelines;
@@ -1272,7 +1278,9 @@ class Build {
                " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
                " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
     }
-    u.reservation = gpu::needOf(g, cls_);
+    // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
+    // needOf, a lower bound, only for an instance made to inspect.
+    u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
@@ -1469,7 +1477,8 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
     // L5.validate
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
-  // L5.reservation
+  // L5.reservation: against needOf, the device-free lower bound every device's need meets (a reservation sized by
+  // Device::need passes it by construction; this catches an implementation's reserve below its stream bytes).
   const gpu::Reservation need = gpu::needOf(g, cls);
   const gpu::Reservation& r = u.reservation;
   const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {

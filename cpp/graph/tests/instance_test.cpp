@@ -1042,6 +1042,7 @@ class CountingDevice final : public gpu::Device {
  public:
   explicit CountingDevice(gpu::Device& d) : d_(&d) {}
   std::uint64_t created = 0;
+  std::uint64_t pad = 0;  // added to need's textures per texture slot: a backend that pads (the trace device does not)
   gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
   const gpu::DeviceFacts& facts() const override { return d_->facts(); }
   const gpu::DeviceOptions& options() const override { return d_->options(); }
@@ -1050,7 +1051,12 @@ class CountingDevice final : public gpu::Device {
   gpu::Budget& frameBudget() override { return d_->frameBudget(); }
   gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
   gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
-  gpu::Reservation need(const gpu::PassGraph& g) override { return d_->need(g); }
+  gpu::Reservation need(const gpu::PassGraph& g) override {
+    gpu::Reservation r = d_->need(g);
+    for (const gpu::SlotDecl& s : g.slots)
+      if (s.own == gpu::Ownership::FrameLocal && !s.carried && s.kind == gpu::SlotKind::Texture) r.textures += pad;
+    return r;
+  }
   std::shared_ptr<gpu::Recording> record(const std::shared_ptr<gpu::Frame>& f, const gpu::PassGraph& g,
                                          const gpu::Bindings& b, const gpu::GraphLabels& l) override {
     return d_->record(f, g, b, l);
@@ -1130,6 +1136,7 @@ TEST(Threading, RecordingAFrameCreatesNothingItsPipelinesWereWarmedBefore) {
   FixedResolver res(w.td->device(), Answer::Keep);
   InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
   ctx.pipelines = pipes;
+  ctx.device = &counting;
   const Instantiated in = instantiate(ctx);
   ASSERT_TRUE(in.instance) << in.error;
   EXPECT_EQ(in.instance->pipelines, pipes);  // the instance holds the set it was made against
@@ -1393,6 +1400,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
         ctx.preset = &pa;
         ctx.resolver = &res;
         ctx.pipelines = PA;
+        ctx.device = &w.td->device();
         Instantiated in = instantiate(ctx);
         if (!in.instance) {
           lane.error = in.error;
@@ -1482,6 +1490,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
     ctx.preset = &*pb;
     ctx.resolver = &res;
     ctx.pipelines = PB;
+    ctx.device = &w.td->device();
     const Instantiated in = instantiate(ctx);
     ASSERT_TRUE(in.instance) << in.error;
     Runner run(*w.td);
@@ -1495,6 +1504,161 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
     EXPECT_FALSE(stale.instance);
     EXPECT_NE(stale.error.find("not in the instance's warmed pipelines"), std::string::npos) << stale.error;
   }
+}
+
+
+// ---- Reservations are the device's need; the plan never sees the device -------------------------------------------
+
+TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice) {
+  World w(true);
+  const Graph g = built(today_3d(*w.snapshot(), 2, true, true));
+  const ResolvedPreset pr = w.preset({}, 2);
+  // The plan is lowered with no device at all (lower's signature takes none, nor does its memo key), once.
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const PlanKey key = plan_key(p.canonical.shape, pr, *w.snapshot());
+  // Two devices of the class: the trace device as it is, and one that pads every texture by 4 KiB.
+  CountingDevice padded(w.td->device());
+  padded.pad = 4096;
+  std::string e;
+  const std::shared_ptr<const Pipelines> padded_pipes = Pipelines::warm(*w.snapshot(), padded, nullptr, &e);
+  ASSERT_TRUE(padded_pipes) << e;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext plain = w.context(g, p.canonical, *p.plan, pr, res);
+  InstanceContext pads = plain;
+  pads.device = &padded;
+  pads.pipelines = padded_pipes;
+  const Instantiated a = instantiate(plain), b = instantiate(pads);
+  ASSERT_TRUE(a.instance && b.instance) << a.error << b.error;
+  ASSERT_EQ(a.instance->units.size(), b.instance->units.size());
+  std::size_t textured = 0;
+  for (std::size_t ui = 0; ui < a.instance->units.size(); ++ui) {
+    const Unit& ua = a.instance->units[ui];
+    const Unit& ub = b.instance->units[ui];
+    EXPECT_EQ(ua.labels.passes, ub.labels.passes);  // the same graph: one plan, two devices
+    const gpu::Reservation na = w.td->device().need(ua.graph), nb = padded.need(ub.graph);
+    // The trace device places a texture at its bytes (its backend's footprint is the texture's size, aligned 1), so
+    // its need equals needOf; the stream reservation is the instance's own (each stream slot's reserve), on both.
+    EXPECT_EQ(na.textures, gpu::needOf(ua.graph, w.cls).textures);
+    EXPECT_EQ(ua.reservation.textures, na.textures);
+    EXPECT_EQ(ub.reservation.textures, nb.textures);
+    EXPECT_EQ(ua.reservation.scratch, na.scratch);
+    EXPECT_EQ(ua.reservation.readback, na.readback);
+    EXPECT_EQ(ub.reservation.scratch, ua.reservation.scratch);
+    EXPECT_EQ(ub.reservation.stream, ua.reservation.stream);
+    if (na.textures) {
+      ++textured;
+      EXPECT_GT(ub.reservation.textures, ua.reservation.textures);
+    }
+    // growth asks for what the device's need is beyond the frame's free room: a frame admitted at needOf grows by the
+    // padding.
+    gpu::Reservation lower_bound = gpu::needOf(ub.graph, w.cls);
+    lower_bound.stream = ub.reservation.stream;
+    gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), lower_bound);
+    ASSERT_TRUE(adm.frame) << adm.what;
+    const std::uint64_t free = adm.frame->reserved() - adm.frame->used();
+    EXPECT_EQ(growth(ub, *adm.frame), ub.reservation.total() > free ? ub.reservation.total() - free : 0);
+    if (na.textures) EXPECT_GT(growth(ub, *adm.frame), 0u);
+    adm.frame->release();
+  }
+  EXPECT_GT(textured, 0u);
+  // The plan, and its key, are what they were: the device reached the instances only.
+  const Planned again = plan_of(g, pr, w.r);
+  ASSERT_TRUE(again.plan);
+  EXPECT_EQ(*again.plan, *p.plan);
+  EXPECT_EQ(plan_key(again.canonical.shape, pr, *w.snapshot()), key);
+  // Pipelines warmed on one device and a reservation sized for another, or pipelines with no device, are refused.
+  InstanceContext mixed = plain;
+  mixed.device = &padded;
+  const Instantiated m = instantiate(mixed);
+  EXPECT_FALSE(m.instance);
+  EXPECT_NE(m.error.find("warmed on another device"), std::string::npos) << m.error;
+  mixed.device = nullptr;
+  const Instantiated n = instantiate(mixed);
+  EXPECT_FALSE(n.instance);
+  EXPECT_NE(n.error.find("no device"), std::string::npos) << n.error;
+}
+
+// ---- The judge's limits against every graph the repository builds ------------------------------------------------
+
+struct LimitCounts {
+  std::size_t readbacks = 0, fragment_caps = 0, segment_caps = 0;
+};
+
+LimitCounts limit_counts(const Instance& inst) {
+  LimitCounts c;
+  for (const Work& w : inst.works) {
+    for (const JudgedPoint& j : w.fragment->judged) c.readbacks = std::max(c.readbacks, j.readbacks.size());
+    c.fragment_caps = std::max(c.fragment_caps, w.fragment->capacities.size());
+  }
+  for (const Unit& u : inst.units)
+    for (const JudgedSegment& j : u.judged) {
+      std::set<std::uint32_t> caps;
+      for (const JudgedSegment& k : u.judged)
+        if (k.segment == j.segment) caps.insert(inst.works[k.work].capacities.begin(), inst.works[k.work].capacities.end());
+      c.segment_caps = std::max(c.segment_caps, caps.size());
+    }
+  return c;
+}
+
+TEST(Judge, EveryGraphTheRepositoryBuildsIsWellInsideTheJudgesLimits) {
+  struct Case {
+    std::string name;
+    bool standins;
+    std::uint32_t steps;
+    std::function<Graph(const RegistrySnapshot&)> make;
+  };
+  std::vector<Case> cases = {
+      {"test graph of 30", false, 1, [](const RegistrySnapshot& r) { return built(test_graph(r, 30)); }},
+      {"test graph of 200", false, 1, [](const RegistrySnapshot& r) { return built(test_graph(r, 200)); }},
+      {"three segments", false, 1, [](const RegistrySnapshot& r) { return three_segments(r); }},
+      {"shared chain", false, 1,
+       [](const RegistrySnapshot& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.pool_shared", seed(3)}}); }},
+      {"pools", false, 1,
+       [](const RegistrySnapshot& r) { return chain(r, {{"t.pool", seed(1)}, {"t.pool_shared", seed(2)}, {"t.offset", amount(0.5f)}}); }},
+      {"surface", false, 1, [](const RegistrySnapshot& r) { return surface_graph(r); }},
+      {"today's 2D frame, ids and cache", true, 1, [](const RegistrySnapshot& r) { return built(today_2d(r, true, true)); }},
+  };
+  for (std::uint32_t steps : {1u, 2u, 4u, 8u})
+    cases.push_back({"today's 3D frame at " + std::to_string(steps) + " steps, ids and cache", true, steps,
+                     [steps](const RegistrySnapshot& r) { return built(today_3d(r, steps, true, true)); }});
+  for (std::uint32_t k : {0u, 1u, 3u}) {
+    cases.push_back({"a window of " + std::to_string(k), false, 1,
+                     [k](const RegistrySnapshot& r) { return built(temporal_frame(r, 4, k, SceneFrames{0, 10})); }});
+    cases.push_back({"today's 3D frame at 8 steps under a window of " + std::to_string(k), true, 8,
+                     [k](const RegistrySnapshot& r) { return built(today_3d_window(r, 8, 4, k, SceneFrames{0, 10})); }});
+  }
+  LimitCounts most;
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+    for (const Case& c : cases) {
+      World w(c.standins, cls);
+      const Graph g = c.make(*w.snapshot());
+      const ResolvedPreset pr = w.preset({}, c.steps);
+      const Planned p = plan_of(g, pr, w.r);
+      ASSERT_TRUE(p.plan) << c.name << ": " << p.error;
+      LimitCounts row;
+      for (Answer a : {Answer::Keep, Answer::Publish}) {
+        FixedResolver res(w.td->device(), a);
+        InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+        if (c.name == "surface") ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+        const Instantiated in = instantiate(ctx);
+        ASSERT_TRUE(in.instance) << c.name << ": " << in.error;
+        const LimitCounts n = limit_counts(*in.instance);
+        row = {std::max(row.readbacks, n.readbacks), std::max(row.fragment_caps, n.fragment_caps),
+               std::max(row.segment_caps, n.segment_caps)};
+      }
+      if (cls == DeviceClass::VulkanCore)
+        std::printf("judge limits | %-60s | readbacks/point %zu of %zu | capacities/fragment %zu of %zu | "
+                    "capacities/segment %zu of %zu\n",
+                    c.name.c_str(), row.readbacks, kMaxReadbacksPerPoint, row.fragment_caps, kMaxCapacitiesPerFragment,
+                    row.segment_caps, kMaxCapacitiesPerSegment);
+      most = {std::max(most.readbacks, row.readbacks), std::max(most.fragment_caps, row.fragment_caps),
+              std::max(most.segment_caps, row.segment_caps)};
+    }
+  // The ruling: where a real graph comes within 2 of a limit, the storage is raised rather than the graph refused.
+  EXPECT_LT(most.readbacks + 2, kMaxReadbacksPerPoint);
+  EXPECT_LT(most.fragment_caps + 2, kMaxCapacitiesPerFragment);
+  EXPECT_LT(most.segment_caps + 2, kMaxCapacitiesPerSegment);
 }
 
 }  // namespace
