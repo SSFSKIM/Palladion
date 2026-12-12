@@ -817,7 +817,9 @@ def test_the_sdks_native_classes_are_exactly_its_list() -> None:
         except Exception as e:  # noqa: BLE001 - named below
             failed.append(f"{mod.name}: {type(e).__name__}")
             continue
-        found |= {c for c in vars(m).values() if isinstance(c, type) and issubclass(c, Animation)
-                  and c.__module__ == m.__name__}
+        # every `Animation` subclass a module holds, wherever its `__module__` says it was
+        # defined: an SDK class that names another module is the one way past the rule
+        found |= {c for c in vars(m).values() if isinstance(c, type) and issubclass(c, Animation)}
     assert not failed, failed
-    assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK())
+    assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK()), \
+        sorted(f"{c.__module__}.{c.__qualname__}" for c in found if LP._native_class(c))
