@@ -1021,6 +1021,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (vkCreateSemaphore(dev, &sci, nullptr, &timeline) != VK_SUCCESS) return fail("no timeline semaphore");
 
     // The pipeline cache (DeviceOptions::pipelineCache): one file per device and driver (its pipelineCacheUUID).
+    // It is made without VK_PIPELINE_CACHE_CREATE_EXTERNALLY_SYNCHRONIZED_BIT, so the driver synchronizes it and
+    // pipelines may be created into it from many threads at once with no lock of ours; it is read back and saved to
+    // the file only at close, after the device is idle.
     VkPipelineCacheCreateInfo pci{VK_STRUCTURE_TYPE_PIPELINE_CACHE_CREATE_INFO};
     std::vector<char> blob;
     if (!opt.pipelineCache.empty()) {

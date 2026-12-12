@@ -4,7 +4,10 @@
 //
 // The test plays the GPU: it completes submissions itself, in submission order, with an outcome it chooses; it writes
 // the bytes a slot holds (a Readback slot's, before the completion that makes them readable); and it makes pipelines
-// from modules with no code, named by its own ids. Its memory is host memory, so a test can read and write every slot.
+// from any ShaderModule, the shader tool's included, reading only its description (entries, threads per group, the
+// pushed block's size) and never its code: a compute pipeline's groupThreads is its entry's and a render pipeline's
+// is 0, and a pushed block is checked against a tool-built module's recorded size as on any device. Its memory is host
+// memory, so a test can read and write every slot.
 // It cannot see what a kernel does: a wrong load action or a read of unwritten bytes shows only on a GPU under the
 // poison mode.
 #pragma once

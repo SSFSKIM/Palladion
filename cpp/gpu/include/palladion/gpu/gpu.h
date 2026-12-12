@@ -515,7 +515,10 @@ struct ShaderEntry {
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
-    std::string msl;             // Metal: Metal Shading Language
+    // Metal: Metal Shading Language. The Metal backend compiles every module's text with math mode safe and
+    // invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
+    // what the device's compiler does is not promised.
+    std::string msl;
     std::vector<ShaderEntry> entries;
     // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): in SPIR-V,
     // NoContraction on every result of the core floating-point arithmetic (negate, add, subtract, multiply, divide,
@@ -752,7 +755,8 @@ public:
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
     // Three uint32 group counts at `offset` in the slot `use` names (a Read at kStageIndirect).
     virtual void dispatchIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
-    // Render passes.
+    // Render passes. A draw's one pushed block is given to its vertex entry and to its fragment entry, on every
+    // backend; either may read it, or neither.
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;

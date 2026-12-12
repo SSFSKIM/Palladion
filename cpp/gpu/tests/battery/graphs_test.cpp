@@ -163,6 +163,64 @@ TEST(BatteryGraphs, AGraphWhoseStepsFoundNothingLiveGetsOneFill) {
         }
 }
 
+// The trace device takes a module the shader tool built, code and all, and reads only its description: a compute
+// pipeline's threads per group are its entry's and a render pipeline's are 0, and a pushed block is checked against the
+// size the tool recorded, as on any device. csWrite reads gWrite; vsFull reads no block and fsValue reads gDraw.
+TEST(TraceDevice, MakesPipelinesFromAToolBuiltModuleAndChecksItsPushedBlock) {
+    for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+        auto t = trace::TraceDevice::create(cls);
+        const Completed completed{*t};
+        Device& d = t->device();
+        Kernels k(d);
+        auto write = k.compute(shaders::basics(), "csWrite");
+        auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+        ASSERT_TRUE(write && draw);
+        uint32_t threads = 0;
+        for (const ShaderEntry& e : shaders::basics()->entries)
+            if (e.name == "csWrite") threads = e.threads[0] * e.threads[1] * e.threads[2];
+        EXPECT_GT(threads, 0u);
+        EXPECT_EQ(write->groupThreads(), threads);
+        EXPECT_EQ(draw->groupThreads(), 0u);
+        EXPECT_EQ(write->pushBytes(), uint32_t(sizeof(WritePush)));
+        EXPECT_EQ(draw->pushBytes(), uint32_t(sizeof(DrawPush)));
+        auto f = testkit::admit(d, [] {
+            Builder b;
+            b.scratch(256);
+            return b.build();
+        }());
+        ASSERT_TRUE(f);
+        uint8_t push[kPushBytes] = {};
+        const auto dispatch = [&](uint32_t bytes) {
+            Builder b;
+            const uint32_t s = b.scratch(256);
+            b.compute({{s, W, kStageCompute}});
+            auto r = d.record(f, b.build());
+            PassEncoder* e = r->list(0)->compute(0);
+            e->dispatch(write.get(), push, bytes, 1);
+            const std::string why = r->refusal();
+            if (r->state() == RecordingState::Recording) e->end(), r->list(0)->end();
+            return why;
+        };
+        const auto drawWith = [&](uint32_t bytes) {
+            Builder b;
+            const uint32_t tex = b.texture(kTexColorTarget, Format::R32Uint, 4, 4);
+            b.render({{tex, W, kStageColorTarget}});
+            auto r = d.record(f, b.build());
+            Attachment a;
+            PassEncoder* e = r->list(0)->render(0, {&a, 1});
+            e->draw(draw.get(), push, bytes, 3);
+            const std::string why = r->refusal();
+            if (r->state() == RecordingState::Recording) e->end(), r->list(0)->end();
+            return why;
+        };
+        EXPECT_EQ(dispatch(sizeof(WritePush)), "");
+        EXPECT_NE(dispatch(sizeof(WritePush) - 4).find("a pushed block of"), std::string::npos);
+        EXPECT_EQ(drawWith(sizeof(DrawPush)), "");
+        EXPECT_NE(drawWith(sizeof(DrawPush) + 4).find("a pushed block of"), std::string::npos);
+        f->release();
+    }
+}
+
 // A row measured without validation refuses a device that validates, by what the device reports it set up, not by
 // the options asked for (design section 17); its tag names what was read.
 // A mutated run that captured nothing, or less, is incomplete and never a difference; a complete one that differs is.
