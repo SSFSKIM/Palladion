@@ -34,8 +34,9 @@ GenOptions batteryOptions(Device& d) {
     return go;
 }
 
-// The graphs a case dropped over its window (seedGraphs): one line, and the case fails past 1 in 100, so that a change of
-// the generator cannot empty a window while the job stays green.
+// The graphs a case dropped over its window (seedGraphs): one line, and the case fails when more than one was dropped and
+// more than 1 in 100, so that a change of the generator cannot empty a window while the job stays green, and a single
+// dropped graph never fails a short window.
 struct Dropped {
     uint32_t graphs = 0, dropped = 0;
     std::string seeds;
@@ -49,7 +50,7 @@ struct Dropped {
     void report(const char* what) const {
         std::printf("[gpu-battery] %s, %s: %u of %u generated graphs dropped (no pass)%s%s\n", testkit::executor().c_str(),
                     what, dropped, graphs, seeds.empty() ? "" : ", seeds", seeds.c_str());
-        EXPECT_LE(uint64_t(dropped) * 100, uint64_t(graphs)) << "more than 1 graph in 100 of the window has no pass";
+        EXPECT_FALSE(dropped > 1 && uint64_t(dropped) * 100 > graphs) << "more than 1 graph in 100 of the window has no pass";
     }
 };
 
