@@ -53,8 +53,9 @@ chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin"
 # Every run starts from an environment with none of the variables the script reads or clears.
 clean=(env -u PALLADION_GATE_HOST -u PALLADION_GRAPH_COST -u PALLADION_GPU_NO_VALIDATION -u PALLADION_GPU_API_VALIDATION_ONLY
        -u PALLADION_GPU_HANG_TESTS -u PALLADION_BATTERY_EXECUTORS -u PALLADION_LAVAPIPE_ICD -u VK_DRIVER_FILES
-       -u MTL_DEBUG_LAYER PLD_RUN_BATTERY="$tmp/runner")
+       -u MTL_DEBUG_LAYER)
 for v in $(compgen -e); do case "$v" in GTEST_*) clean+=(-u "$v") ;; esac; done
+clean+=(PLD_RUN_BATTERY="$tmp/runner")  # after every -u: env reads the first assignment's end as its options' end
 check() { rm -rf "$tmp/out"; "${clean[@]}" "$@" bash "$script" check "$tmp/bin" "$tmp/out" 2>&1; }
 
 # 1. graph-check is N3's only job, and linux is not one of its hosts until the lock defines the extra.
