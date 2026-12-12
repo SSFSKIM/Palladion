@@ -18,9 +18,11 @@ import functools
 import inspect
 import itertools
 import os
+import queue
 import random
 import re
 import struct
+import threading
 import types
 from collections import defaultdict, deque
 from fractions import Fraction
@@ -2842,13 +2844,13 @@ def _edit_paths():
     """(case, the handle the updater is on, the updater, the handle its verb reaches, that
     handle's repr, the verb): each path other than the argument."""
     out = []
-    d, e = dot("d"), dot("e")
+    d1, captured = dot("d"), dot("e")  # names no later case rebinds: the step closes over them
 
     def step(m, dt):
         m.shift(C.RIGHT * dt)
-        e.clear_updaters()
+        captured.clear_updaters()
 
-    out.append(("a captured handle", d, step, e, "<Dot key='e'>", "clear_updaters"))
+    out.append(("a captured handle", d1, step, captured, "<Dot key='e'>", "clear_updaters"))
     a, b = dot("a"), dot("b")
     g = VGroup(a, b)
 
@@ -2857,16 +2859,16 @@ def _edit_paths():
         m[0].suspend_updating()
 
     out.append(("a member of the argument", g, step, a, "<Dot key='a'>", "suspend_updating"))
-    d, e = dot("d"), dot("e")
-    out.append(("a bound self's handle", d, _Keeper(e).step, e, "<Dot key='e'>", "remove_updater"))
-    d, e = dot("d"), dot("e")
-    held = Indicate(e)
+    d3, e3 = dot("d"), dot("e")
+    out.append(("a bound self's handle", d3, _Keeper(e3).step, e3, "<Dot key='e'>", "remove_updater"))
+    d4, e4 = dot("d"), dot("e")
+    held = Indicate(e4)
 
     def step(m, dt):
         m.shift(C.RIGHT * dt)
         held.mobject.add_updater(_edited)
 
-    out.append(("a handle a library's object holds", d, step, e, "<Dot key='e'>", "add_updater"))
+    out.append(("a handle a library's object holds", d4, step, e4, "<Dot key='e'>", "add_updater"))
     return out
 
 
@@ -2952,3 +2954,107 @@ def test_a_step_that_removes_itself_by_its_own_name_is_refused_at_the_capture_fi
     with pytest.raises(UpdaterRefused, match=r"^the updater step reaches step \(defined at test_updater_emit\.py:"
                                              r"\d+\), whose closure reaches step itself: "):
         scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_trace_view_kept_past_its_trace_refuses_a_verb_and_the_real_handle_takes_it(emitting):
+    """The view check stands without a running trace: a view the step handed out, used
+    after the trace has returned, refuses the verb and keeps its record; the handle
+    itself then takes the same call."""
+    d, box = dot("d"), queue.SimpleQueue()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        box.put(m)
+
+    updaters.trace([step], d, dt=DT)
+    view = box.get_nowait()
+    assert view is not d and view.__dict__["_real"] is d
+    before = list(view.__dict__.get("_updaters", []))
+    line = inspect.currentframe().f_lineno + 2
+    with pytest.raises(UpdaterRefused) as got:
+        view.clear_updaters()
+    assert str(got.value) == _edits(line, "clear_updaters", "<Dot key='d'>")
+    assert view.__dict__.get("_updaters", []) == before
+    d.clear_updaters()
+    assert [e.kind for e in updaters._events(d)] == ["clear"]
+
+
+def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
+    """The running traces are each thread's own: a call on a handle made by another thread
+    while a step is being traced is a call in that thread's script, and is recorded."""
+    d, other = dot("d"), dot("o")
+    started, finished, got = threading.Event(), threading.Event(), []
+
+    def worker():
+        started.wait(30)
+        try:
+            other.add_updater(_edited)
+            got.append(None)
+        except Exception as e:  # noqa: BLE001 (the assertion names it)
+            got.append(e)
+        finished.set()
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        started.set()
+        finished.wait(30)
+
+    t = threading.Thread(target=worker)
+    t.start()
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    t.join(30)
+    assert got == [None]
+    assert [e.kind for e in updaters._events(other)] == ["add"]
+
+
+def test_a_verb_in_a_trace_inside_a_step_names_the_inner_updater(emitting):
+    """A trace run inside a step: the verb is the inner step's, which is named, though the
+    view it reaches is the outer trace's."""
+    d, e = dot("d"), dot("e")
+    held = Indicate(e)  # the inner trace's handle, as itself (a library's object is not rebound)
+
+    def outer(m, dt):
+        def inner(n, dt):
+            n.shift(C.UP * dt)
+            m.clear_updaters()
+
+        updaters.trace([inner], held.mobject, dt=dt)
+
+    with pytest.raises(UpdaterRefused) as got:
+        updaters.trace([outer], d, dt=DT)
+    assert str(got.value) == _edits(outer.__code__.co_firstlineno + 3, "clear_updaters", "<Dot key='d'>",
+                                    "the updater inner")
+
+
+def shift(m, dt):
+    m.shift(C.RIGHT * dt)
+
+
+def wander(m, dt, depth=2):
+    if depth:
+        return wander(m, dt, depth - 1)
+    m.shift(C.RIGHT * dt)
+
+
+@pytest.mark.parametrize("fn", [shift, wander], ids=["named as a method it calls", "calling itself by name"])
+def test_a_top_level_updater_that_names_itself_as_a_global_builds(emitting, fn):
+    """A top-level function reached again through a global name (`m.shift` names the
+    global `shift`; `wander` calls itself) is copied once more and the copy ends, as
+    before the guard: the namespace takes each global once."""
+    d = dot("d")
+    d.add_updater(fn)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_step_that_holds_itself_in_a_container_it_closes_over_builds(emitting):
+    """A container is copied once, before its items: a step reached again through a list it
+    closes over ends there, and is copied as before."""
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * len(chain) * dt)
+
+    chain = [step]
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
