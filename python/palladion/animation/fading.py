@@ -19,6 +19,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
+from palladion.ir.diagnostics import DiagnosticError
 from palladion.timeline.animation import Change, _handles_only
 
 from .recorded import Recorded
@@ -121,12 +122,14 @@ class FadeOut(_Fade):
     def _ends_invisible(self) -> bool:
         """Its subjects end at opacity 0 by construction, where its rate function ends at 1
         (`rate_func(1) == 1` as a number) and it is not reversed: then it draws nothing at
-        its end (the frame-clock guard's G3 exemption)."""
+        its end (the frame-clock guard's G3 exemption). Where that value cannot be read as a
+        number (a rate that reads a tracker or the time gives an expression), the exemption
+        does not hold, and G3 applies."""
         if self.reverse_rate_function:
             return False
         try:
             return float(self.rate_func(1.0)) == 1.0
-        except (TypeError, ValueError):
+        except (TypeError, ValueError, DiagnosticError):
             return False
 
 

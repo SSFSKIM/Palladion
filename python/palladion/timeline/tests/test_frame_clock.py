@@ -915,7 +915,20 @@ def test_g3_a_short_fade_out_that_ends_invisible_builds() -> None:
     assert P.FadeOut(x)._ends_invisible() and not P.FadeOut(x, rate_func=P.there_and_back)._ends_invisible()
     assert not P.FadeOut(x, reverse_rate_function=True)._ends_invisible()
     assert not P.FadeIn(x)._ends_invisible()
+    k = P.ValueTracker(1)  # a rate whose value at 1 is an expression, not a number (V5's owner read, PR #332)
+    assert not P.FadeOut(x, rate_func=lambda t: t * k.get_value())._ends_invisible()
     _short(P.FadeOut(x, run_time=0.5), mobjects=(x,)).to_wire()
+
+
+def test_g3_a_short_fade_out_whose_rate_reads_a_tracker_is_refused_by_the_guard() -> None:
+    """V5's owner read (PR #332): a rate function that reads a tracker traces, so the compile's
+    rate check passes it, but its value at 1 is an expression, not a number. The exemption does
+    not hold there (`_ends_invisible` is False), so G3 refuses the short remover by name, where
+    the build used to stop at the expression's own error from an SDK line the author never wrote."""
+    x, k = P.Square(), P.ValueTracker(1)
+    fade = P.FadeOut(x, run_time=0.5, rate_func=lambda t: t * k.get_value())
+    _refused(_short(fade, mobjects=(x, k)), _guard_text("FadeOut", 0.5, "Square would leave the screen at FadeOut's end, still drawn",
+                                                     "Manim keeps Square on screen to the play's end"))
 
 
 def test_g3_a_short_replacement_is_refused_and_the_remedy_builds() -> None:
