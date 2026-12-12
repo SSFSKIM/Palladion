@@ -1,0 +1,51 @@
+# Part 1's admitted play shapes (frame_clock="manim") against the reference set: a RUN read by structure (each play's tree as
+# the release builds it, recorded by playlist-shapes.py's WRITERS=4 rider), not a shape match over an older record.
+# Group kinds by the release's class hierarchy: Succession, LaggedStart (LaggedStartMap included), else AnimationGroup; a
+# library composite (Flash, ShowPassingFlashWithThinningStrokeWidth, Circumscribe, Blink, Broadcast, TransformMatching*, ...)
+# counts as its kind and is named by class beside it. 'Inside the 232' = the play has a mobject-family or extended-footprint
+# writer pair (the extended-writers runs' reading), computed per play from this record.
+population: 1,021 files, units {0: 998, 1: 23}; 128751 plays; 4539 scenes, 859 files, 319 videos (every play begun, in scenes with a play, a scene that
+  raised later included, as the writers record counts them; play-count scenes excluded); check: plays with a mobject-family pair 227, with an extended pair only 5 (the 227 and the 5)
+  plays with a group or two or more leaves (recorded): 35632; shapes_error lines 0; plays whose tree the record cannot tell: 0
+
+(a) outside the list, a group with a group member at any depth: 255 plays; 215 scenes, 144 files, 101 videos; inside the 232: 14
+    by outer > inner kind (a play under each edge it has):
+      LaggedStart > AnimationGroup: 152 plays; 132 scenes, 101 files, 71 videos; inside the 232: 1
+      LaggedStart > Succession (Circumscribe): 31 plays; 30 scenes, 18 files, 16 videos; inside the 232: 2
+      Succession > AnimationGroup: 26 plays; 18 scenes, 12 files, 9 videos; inside the 232: 5
+      LaggedStart > AnimationGroup (Flash): 25 plays; 22 scenes, 19 files, 17 videos; inside the 232: 0
+      LaggedStart > Succession: 12 plays; 11 scenes, 11 files, 9 videos; inside the 232: 7
+      LaggedStart > LaggedStart: 8 plays; 8 scenes, 8 files, 6 videos; inside the 232: 0
+      AnimationGroup > Succession: 5 plays; 5 scenes, 5 files, 4 videos; inside the 232: 1
+      Succession > LaggedStart: 3 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0
+      AnimationGroup > LaggedStart: 1 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0
+      Succession > AnimationGroup (TransformMatchingTex): 1 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0
+      Succession > Succession (Circumscribe): 1 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0
+      AnimationGroup > AnimationGroup (Flash): 1 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0
+(b) a row 4 or 5 group (no group inside it; a library composite as its kind, named) beside other items in a parallel: 1926 plays; 1215 scenes, 456 files, 267 videos; inside the 232: 31
+      LaggedStart: 823 plays; 605 scenes, 303 files, 190 videos; inside the 232: 3
+      Succession (Circumscribe): 334 plays; 296 scenes, 173 files, 132 videos; inside the 232: 19
+      AnimationGroup (Flash): 300 plays; 234 scenes, 141 files, 111 videos; inside the 232: 0
+      AnimationGroup: 228 plays; 64 scenes, 25 files, 17 videos; inside the 232: 0
+      AnimationGroup (TransformMatchingTex): 162 plays; 114 scenes, 74 files, 60 videos; inside the 232: 0
+      AnimationGroup (TransformMatchingShapes): 60 plays; 46 scenes, 35 files, 31 videos; inside the 232: 1
+      Succession: 27 plays; 11 scenes, 10 files, 10 videos; inside the 232: 8
+    of which two or more groups side by side in the parallel: 287 plays; 254 scenes, 165 files, 125 videos; inside the 232: 5
+(c) plays whose only groups are library composites (none of Blink, Broadcast or ShowPassingFlashWithThinningStrokeWidth occurs): 3451 plays; 1891 scenes, 522 files, 297 videos; inside the 232: 87; by class (a play under each class it has):
+      Circumscribe: 1954 plays; 1277 scenes, 423 files, 249 videos; inside the 232: 86
+      Flash: 631 plays; 462 scenes, 216 files, 166 videos; inside the 232: 0
+      TransformMatchingTex: 599 plays; 344 scenes, 181 files, 131 videos; inside the 232: 0
+      TransformMatchingShapes: 271 plays; 174 scenes, 90 files, 75 videos; inside the 232: 1
+(d1) a leaf inside a lagged group (a Succession, or lag ratio above 0, at any depth) that ends before its play: 3677 plays; 1932 scenes, 602 files, 293 videos; inside the 232: 127
+(d2) a leaf that ends before its play and is in a writer pair with another leaf of it: 127 plays; 76 scenes, 37 files, 31 videos; inside the 232: 127
+(e) a Succession (library ones included) with a member that removes its object; removers by the release's class default
+    (remover=True unless passed otherwise): Broadcast, FadeOut, RemoveTextLetterByLetter, ShowPassingFlash, ShowPassingFlashWithThinningStrokeWidth, Uncreate, UntypeWithCursor. Unwrite is not one in the release (it leaves its object, emptied);
+    a remover=True passed by a script to another class is not seen (the record holds classes, not the flag).
+    some remover is not the last member (in any Succession of the play): 14 plays; 2 scenes, 2 files, 2 videos; already under (a): 0; inside the 232: 10
+      Succession: 14 plays; 2 scenes, 2 files, 2 videos
+    the remover is the last member only (and no Succession of the play has another): 2009 plays; 1302 scenes, 431 files, 251 videos; already under (a): 38; inside the 232: 108
+      Circumscribe: 1989 plays; 1296 scenes, 428 files, 251 videos
+      Succession: 20 plays; 8 scenes, 8 files, 8 videos
+    besides: a Succession member that is a group holding a remover leaf (its kind is (a)'s): 4 plays; 3 scenes, 3 files, 3 videos; under (a): 4
+ChangeSpeed anywhere in the play (not on the list; refused by name): 0 plays; 0 scenes, 0 files, 0 videos; inside the 232: 0
+union of (a) to (e): 7274 plays; 3057 scenes, 720 files, 316 videos; inside the 232: 128
