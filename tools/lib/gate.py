@@ -745,6 +745,15 @@ def runtime_dir(run_id: str) -> str:
     return f"/tmp/pld-run-{on.run_tag(run_id)}"
 
 
+def drop_bytecode(run_id: str) -> None:
+    """Remove the bytecode the run's jobs wrote here (run_entries), and the runtime directory
+    with it when nothing else is left in it (a daemon's socket keeps it)."""
+    rt = runtime_dir(run_id)
+    shutil.rmtree(os.path.join(rt, "pycache"), ignore_errors=True)
+    with contextlib.suppress(OSError):
+        os.rmdir(rt)
+
+
 def others(lines: list[str], run_id: str) -> list[str]:
     """The `proc` lines of processes that are not this run's own."""
     return [x for x in lines if x.startswith("proc\t") and not on.own(x, run_id)]
@@ -849,6 +858,8 @@ def reap_here(root: Path, run_id: str, before: dict[int, str] | None = None,
             break
     if not any(k.endswith("(another checkout's executable)") for k in kept.values()):
         shutil.rmtree(runtime_dir(run_id), ignore_errors=True)  # else the daemon left there keeps its socket
+    else:
+        drop_bytecode(run_id)
     gone = {int(x.split()[0]) for x in ended}
     return ended, [kept[pid] for pid in sorted(kept) if pid not in gone]
 
@@ -1073,8 +1084,11 @@ def cmd_hold(a) -> int:
             if held.get("refused"):
                 status, reason = "fail", held["refused"]
             else:
-                status, reason = execute_here(ROOT, "hold", a.host, [entry], d, log, run_id,
-                                              node_env(cfg, a.host, machine))
+                try:
+                    status, reason = execute_here(ROOT, "hold", a.host, [entry], d, log, run_id,
+                                                  node_env(cfg, a.host, machine))
+                finally:
+                    drop_bytecode(run_id)  # a hold is never reaped; a daemon it started keeps the directory
         log(f"gate: hold {status} {reason}\n")
     return 0 if status == "pass" else 1
 
@@ -1179,6 +1193,8 @@ class Machine:
         its line and hold let anything else onto the machine. Once per run; what it ended is
         kept in `ended`, for the run's record."""
         with self.reap_lock:
+            if self.ssh is None and not self.contacted and not self.reaped:
+                drop_bytecode(run_id)  # a local machine with no first contact (no floor) still had jobs
             if self.reaped or self.lost or not self.contacted:
                 return  # done; never contacted again; or not contacted at all (every node resumed)
             if self.ssh is not None and STOPPING.is_set() and not stopping:

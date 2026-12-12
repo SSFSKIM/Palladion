@@ -25,12 +25,14 @@ def pytest_configure(config):
     worker = os.environ.get("PYTEST_XDIST_WORKER")
     if not worker:
         return
+    # mkdtemp: a directory this worker made (mode 700), never another invocation's worker of the
+    # same name (gw0 recurs in every run)
     base = os.environ.get("PALLADION_RUNTIME_DIR")
     if base:
-        rt = Path(base) / f"xdist-{worker}"
-        rt.mkdir(mode=0o700, parents=True, exist_ok=True)
+        Path(base).mkdir(mode=0o700, parents=True, exist_ok=True)
+        rt = Path(tempfile.mkdtemp(prefix=f"{worker}-", dir=base))
     else:
-        rt = Path(tempfile.mkdtemp(prefix=f"pldrt-{worker}-", dir="/tmp"))  # mode 700
+        rt = Path(tempfile.mkdtemp(prefix=f"pldrt-{worker}-", dir="/tmp"))
     os.environ["PALLADION_RUNTIME_DIR"] = str(rt)
     _made = rt
 
