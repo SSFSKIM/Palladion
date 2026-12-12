@@ -176,3 +176,23 @@ void csBumpCost(uint3 t : SV_DispatchThreadID) {
     if (bumpRefused(at)) return;
     for (uint k = 0; k < words; ++k) gCost.pool[at + k] = t.x + 1u;
 }
+
+// The scripted order (csBumpScript's: A 10, B 5, C 3, D 4 words, from 2 of 10 words handed out) against each arm of
+// the cost measurement, one thread: the rule's form, the floor form and wave aggregation (one lane: each request its
+// own wave's range). Four first words each (kRefused: refused).
+struct ArmsPush {
+    BumpCounter* counters;  // three, each from claimed 2, capacity 10, demand 0
+    uint* out;
+};
+[[vk::push_constant]] ConstantBuffer<ArmsPush> gArms;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBumpScriptArms(uint3 t : SV_DispatchThreadID) {
+    const uint sizes[4] = { 10u, 5u, 3u, 4u };
+    for (uint i = 0; i < 4; ++i) {
+        gArms.out[i] = bumpTake(gArms.counters + 0, sizes[i]);
+        gArms.out[4 + i] = floorTake(gArms.counters + 1, sizes[i]);
+        gArms.out[8 + i] = waveTake(gArms.counters + 2, sizes[i]);
+    }
+}

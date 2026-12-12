@@ -529,6 +529,53 @@ TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheRule) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// The scripted order against each arm of the cost measurement (forms.slang, csBumpScriptArms; one thread): no arm hands
+// out a word twice, and each counter read back is the exact demand. The rule's form and wave aggregation refuse A and
+// D and give B [2, 7) and C [7, 10); the floor form refuses all four, since A's add carries its counter past the
+// capacity and the overshoot is never handed out (what it wastes, at most a request less one word, is A's 9).
+TEST(Bump, TheScriptedOrderAgainstEachArm) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto script = k.compute(shaders::forms(), "csBumpScriptArms");
+    ASSERT_TRUE(script);
+    Builder b;
+    const uint32_t init = b.stream(48), counters = b.scratch(48), out = b.readback(48), rc = b.readback(48);
+    b.copy(init, counters);                                                    // 0
+    b.compute({{counters, RW, kStageCompute}, {out, W, kStageCompute}});       // 1
+    b.copy(counters, rc);                                                      // 2
+    const PassGraph g = b.build();
+    auto got = runGraph(
+        *d, g,
+        [&](List& l, uint32_t p, Frame&) {
+            if (p != 1) return l.copy(p, 0, 0, 48);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            const uint64_t push[2] = {e->address(0), e->address(1)};
+            e->dispatch(script.get(), push, sizeof push, 1);
+            e->end();
+            return true;
+        },
+        {out, rc}, {},
+        [&](Frame& f) {
+            const uint32_t c[12] = {0, 0, 2, 10, 0, 0, 2, 10, 0, 0, 2, 10};
+            std::memcpy(f.stream(g.slots[init].key, 48).data(), c, 48);
+        });
+    ASSERT_EQ(got.size(), 2u);
+    const auto v = words(got[0]), c = words(got[1]);
+    const uint32_t sizes[4] = {10, 5, 3, 4};
+    const char* arm[3] = {"the rule's form", "the floor form", "wave aggregation"};
+    for (uint32_t a = 0; a < 3; ++a) EXPECT_EQ(overlap(v.data() + 4 * a, sizes, 4), "") << arm[a];
+    EXPECT_EQ(std::vector<uint32_t>(v.begin(), v.begin() + 4), (std::vector<uint32_t>{~0u, 2, 7, ~0u}));
+    EXPECT_EQ(std::vector<uint32_t>(v.begin() + 4, v.begin() + 8), (std::vector<uint32_t>{~0u, ~0u, ~0u, ~0u}));
+    EXPECT_EQ(std::vector<uint32_t>(v.begin() + 8, v.end()), (std::vector<uint32_t>{~0u, 2, 7, ~0u}));
+    EXPECT_EQ(c[0], 22u) << "the rule's form: the demand";
+    EXPECT_EQ(c[2], 10u) << "the rule's form: the cursor";
+    EXPECT_EQ(c[6] - 2, 22u) << "the floor form: its counter is the demand (from 2)";
+    EXPECT_EQ(c[8], 22u) << "wave aggregation: the demand";
+    EXPECT_EQ(c[10], 10u) << "wave aggregation: the cursor";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // The check the stress below relies on, given rounds made up on the CPU (no device): a right one passes, and each
 // seeded fault fails it. The take-back form's rounds below are recorded and not asserted, since whether its race
 // shows depends on scheduling; the control that shows that form wrong is the scripted case above.
