@@ -8,6 +8,8 @@
 // wrote is used (the device refuses one; HangRule.*).
 #include "differential.h"
 
+#include <gtest/gtest-spi.h>
+
 #include <algorithm>
 #include <cstdlib>
 
@@ -95,6 +97,46 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
         if (!d) {
             ADD_FAILURE() << "no device";
             return {};
+        }
+        if (sync == SyncMode::Derived && mm != Mutation::None && mutationValidation()) {
+            // Validated, a hazard the layer reports fails its submission (and invalidates the recording's later
+            // segments, whose passes are then refused): each seed alone, on a device of its own, its failures
+            // intercepted and counted rather than failing the case (the knob records; it requires nothing).
+            d.reset();
+            std::vector<Captures> out;
+            uint32_t flagged = 0;
+            uint64_t errors = 0;
+            std::string first;
+            for (const GenGraph& g : graphs) {
+                auto dd = testkit::open(o);
+                if (!dd) {
+                    ADD_FAILURE() << "no device";
+                    return {};
+                }
+                ::testing::TestPartResultArray caught;
+                std::vector<Captures> one;
+                std::string why;
+                {
+                    ::testing::ScopedFakeTestPartResultReporter intercept(
+                        ::testing::ScopedFakeTestPartResultReporter::INTERCEPT_ONLY_CURRENT_THREAD, &caught);
+                    try {
+                        one = runPacks(*dd, {g}, po);
+                    } catch (const std::exception& e) {
+                        why = e.what();
+                    }
+                }
+                if (why.empty() && caught.size()) why = caught.GetTestPartResult(0).message();
+                errors += dd->errorCount();
+                if (!why.empty() || dd->errorCount()) {
+                    if (!flagged++) first = why;
+                }
+                out.push_back(one.empty() ? Captures{} : one[0]);
+            }
+            std::printf("[gpu-battery] %s, mutation %s, generator: %u of %zu seeds flagged under validation; %llu "
+                        "error(s) counted; the first: %.300s\n",
+                        testkit::executor().c_str(), mutationName(mm), flagged, graphs.size(),
+                        (unsigned long long)errors, first.c_str());
+            return out;
         }
         auto out = runPacks(*d, graphs, po);
         if (sync == SyncMode::Oracle) EXPECT_TRUE(testkit::noErrors(*d));
