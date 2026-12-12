@@ -77,10 +77,15 @@ class Varies {
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
     std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
-    /// [start, end) of each step clip of a discrete property (D11): its value is sample
+    /// Each step clip of a discrete property (D11) whose value can change: its value is sample
     /// clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
-    /// changes only where that index does, at a frame's start, and holds inside a frame.
-    std::vector<std::pair<std::int64_t, std::int64_t>> stepped;
+    /// changes exactly at start + kF for k = 1 .. (end - start) / F, from `first` to `last`, and
+    /// holds inside a frame. Sorted by `first`; `reach` is the latest `last` of this clip and every
+    /// one before it, so a query stops at the first clip back whose reach is behind the span.
+    struct Stepped {
+      std::int64_t start, first, last, reach;
+    };
+    std::vector<Stepped> stepped;
   };
   struct ReadDeps {
     bool always = false;                 // a channel N1 has no rule for (D3)
@@ -99,6 +104,7 @@ class Varies {
   void clear(Scratch& scratch) const;
 
   const EvalImpl& e_;
+  std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
   bool every_step_ = false;
   std::vector<Track> tracks_;
   std::vector<char> base_time_;      // per node * kPropertyCount: the base value has a Time leaf of its own

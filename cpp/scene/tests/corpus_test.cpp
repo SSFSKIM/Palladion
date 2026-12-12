@@ -2,7 +2,9 @@
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 #include <thread>
 
@@ -311,6 +313,77 @@ std::unique_ptr<Built> stepped(bool discrete, bool strip_bakes = false) {
     add_bakes(pb, bakes);
     if (strip_bakes) pb.object().baked->tracks.clear();
   });
+}
+
+/// Many step clips of a discrete property on one track (1,000 of 1 to 5 frames, with gaps): every
+/// span's answer, indexed at open, equals the clips taken one by one (each clip's sample index at
+/// the span's two ends), over spans inside a frame, of one frame, of a few, of many, and all time;
+/// and the frames equal production's. Prints what a query costs (untimed).
+TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
+  Package s;
+  Spans span{s, {}};
+  const auto node = s.path(0, unit_square());
+  styled(s, node);
+  std::int64_t at = 1;
+  for (int k = 0; k < 1000; ++k) {
+    const std::int64_t length = 1 + (k * 7) % 5, gap = (k * 3) % 4;
+    s.step(node, P::Visible, span(at, length), {s.b.param(1).id});
+    at += length + gap;
+  }
+  span.finish(at + 2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const scene::detail::EvalImpl& e = *o->impl().e;
+  const std::int64_t F = e.grid.frame_start(1);
+  std::vector<std::pair<std::int64_t, std::int64_t>> clips;
+  for (const eval::TrackEval& tr : e.tracks)
+    if (tr.node == node && tr.property == P::Visible)
+      for (const eval::ClipEval& c : tr.clips) clips.emplace_back(c.start, c.end);
+  ASSERT_EQ(clips.size(), 1000u);
+  auto alone = [&](scene::detail::Span sp) {
+    for (const auto& [start, end] : clips) {
+      const auto index = [&](std::int64_t t) {
+        const std::int64_t local = t <= start ? 0 : t >= end ? end - start : t - start;
+        return local / F;
+      };
+      if (index(sp.t0) != index(sp.t1)) return true;
+    }
+    return false;
+  };
+  const scene::detail::Varies& v = *o->impl().varies;
+  scene::detail::Varies::Scratch scratch = v.scratch();
+  std::vector<scene::detail::Span> spans{scene::detail::Span{}};
+  for (std::int64_t f = 0; f < at; ++f) {
+    const std::int64_t t = e.grid.frame_start(f);
+    for (std::int64_t length : {F / 3, F, F + F / 2, 5 * F, 37 * F})
+      spans.push_back(scene::detail::Span::between(t + (f % 3) * F / 4, t + length));
+  }
+  std::size_t varying = 0;
+  for (const scene::detail::Span& sp : spans) {
+    const bool want = alone(sp);
+    varying += want;
+    ASSERT_EQ(v.any(sp, scratch), want) << "span [" << sp.t0 << ", " << sp.t1 << "]";
+  }
+  EXPECT_GT(varying, spans.size() / 4);
+  EXPECT_LT(varying, spans.size());
+  const auto t0 = std::chrono::steady_clock::now();
+  std::size_t sink = 0;
+  for (int round = 0; round < 10; ++round)
+    for (const scene::detail::Span& sp : spans) sink += v.any(sp, scratch);
+  const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() /
+                    double(10 * spans.size());
+  std::printf("%zu spans over %zu step clips on one track: %.1f ns a query (%zu)\n", spans.size(), clips.size(), ns,
+              sink % 2);
+  for (std::uint32_t steps : {1u, 8u}) {
+    VerifyMode m{"many-step-clips", steps, VerifyMode::Order::InOrder};
+    ir::Diagnostics x;
+    const auto r = verify(built->file, m, 0, 400, x);
+    ASSERT_TRUE(r) << messages(x);
+    EXPECT_TRUE(r->ok()) << summary(*r);
+  }
 }
 
 /// Both step clips: all ten modes, the thread deals over 1, 4 and 16 workers in each deal at 1 and 8

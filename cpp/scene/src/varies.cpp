@@ -65,7 +65,8 @@ struct OwnTime {
 
 }  // namespace
 
-Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_step) {
+Varies::Varies(const EvalImpl& e, bool every_step)
+    : e_(e), frame_period_(e.grid.frame_start(1)), every_step_(every_step) {
   const std::size_t count = e.nodes.size();
   const S::Composition* comp = e.pkg ? e.pkg->composition() : nullptr;
   const OwnTime own(e);
@@ -133,9 +134,11 @@ Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_st
       }
       const eval::PropertyInfo* info = eval::property_info(tr.property);
       const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete;
-      if (stepped && ce.start < ce.end)
-        out.stepped.emplace_back(ce.start, ce.end);
-      else if (!constant && ce.start < ce.end)
+      if (stepped && ce.start < ce.end) {
+        // A clip shorter than a frame period never changes value.
+        if (const std::int64_t k = (ce.end - ce.start) / frame_period_; k >= 1)
+          out.stepped.push_back({ce.start, ce.start + frame_period_, ce.start + k * frame_period_, 0});
+      } else if (!constant && ce.start < ce.end)
         out.moving.emplace_back(ce.start, ce.end);
     }
     std::sort(out.bounds.begin(), out.bounds.end());
@@ -148,6 +151,10 @@ Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_st
       else
         out.moving[n++] = run;
     out.moving.resize(n);
+    std::sort(out.stepped.begin(), out.stepped.end(),
+              [](const Track::Stepped& a, const Track::Stepped& b) { return a.first < b.first; });
+    std::int64_t reach = std::numeric_limits<std::int64_t>::min();
+    for (Track::Stepped& c : out.stepped) c.reach = reach = std::max(reach, c.last);
   }
 
   // What each live read's value is computed from (D5.1), for the reads some step takes.
@@ -278,14 +285,19 @@ bool Varies::clips_vary(const Track& tr, Span span) const {
   auto moving = std::upper_bound(tr.moving.begin(), tr.moving.end(), span.t0,
                                  [](std::int64_t t, const auto& run) { return t < run.first; });
   if (moving != tr.moving.begin() && span.t0 < std::prev(moving)->second) return true;
-  // A stepped clip: its sample index at either end (scene.cpp step_value's, clamped to its run).
-  const std::int64_t F = e_.grid.frame_start(1);
-  for (const auto& [start, end] : tr.stepped) {
-    const auto index = [&](std::int64_t t) {
-      const std::int64_t local = t <= start ? 0 : t >= end ? end - start : t - start;
-      return local / F;
-    };
-    if (index(span.t0) != index(span.t1)) return true;
+  // A stepped clip: its sample index (scene.cpp step_value's, clamped to its run) differs at the
+  // span's ends exactly when one of its changes, start + kF, lies in (t0, t1]. The clips that
+  // can hold one start changing by t1 and stop after t0.
+  const std::int64_t F = frame_period_;
+  const auto& st = tr.stepped;
+  auto i = std::upper_bound(st.begin(), st.end(), span.t1,
+                            [](std::int64_t t, const Track::Stepped& c) { return t < c.first; });
+  while (i != st.begin()) {
+    const Track::Stepped& c = *--i;
+    if (c.reach <= span.t0) break;  // neither it nor any clip before it changes after t0
+    if (c.last <= span.t0) continue;
+    const std::int64_t next = span.t0 < c.first ? c.first : c.start + ((span.t0 - c.start) / F + 1) * F;
+    if (next <= span.t1) return true;  // next <= last, as t0 < last
   }
   return false;
 }
