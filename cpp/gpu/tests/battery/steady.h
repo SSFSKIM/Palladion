@@ -3,8 +3,12 @@
 #pragma once
 #include "flow.h"
 
+#include <condition_variable>
 #include <cstring>
 #include <deque>
+#include <functional>
+#include <memory>
+#include <mutex>
 
 namespace palladion::gpu::battery {
 
@@ -44,7 +48,8 @@ struct Loop {
         failed = true;
     }
     // One frame of `s`, submitted; its frame released as soon as it is (it finishes when its recording is done).
-    Serial frame(const Shape& s) {
+    // `hook`, when given, is its segment's onSegment hook.
+    Serial frame(const Shape& s, std::function<void(SegmentEvent&)> hook = {}) {
         const PassGraph g = frameGraph(s);
         Admission a = d.admit(d.frameBudget(), d.need(g));
         if (!a.frame) return fail("a frame was not admitted: " + a.what), 0;
@@ -55,6 +60,7 @@ struct Loop {
         std::memset(staged->bytes().data(), int(salt & 0xFF), staged->bytes().size());
         if (!staged->commit()) return fail("the staged copy was not committed"), 0;
         auto rec = d.record(a.frame, g);
+        if (hook) rec->onSegment(std::move(hook));
         const Pin pin = rec->pin(range);
         List* l = rec->list(0);
         PassEncoder* e = l ? l->compute(0) : nullptr;
@@ -83,10 +89,30 @@ struct Loop {
         }
         drain();
     }
-    // `n` frames at once (a burst), then every one waited for.
+    // `n` frames at once (a burst), then every one waited for. The burst is the loop's peak whatever the device's
+    // speed: the first frame's hook holds every delivery (they are in serial order) until the last frame is submitted,
+    // so no frame's memory, staging or image comes back for a later frame of the burst to reuse.
     void burst(const Shape& s, uint32_t n) {
-        for (uint32_t i = 0; i < n && !failed; ++i)
-            if (const Serial x = frame(s)) inFlight.push_back(x);
+        struct Gate {
+            std::mutex m;
+            std::condition_variable cv;
+            bool open = false;
+        };
+        auto gate = std::make_shared<Gate>();
+        for (uint32_t i = 0; i < n && !failed; ++i) {
+            std::function<void(SegmentEvent&)> hold;
+            if (i == 0 && n > 1)
+                hold = [gate](SegmentEvent&) {
+                    std::unique_lock<std::mutex> l(gate->m);
+                    gate->cv.wait(l, [&] { return gate->open; });
+                };
+            if (const Serial x = frame(s, std::move(hold))) inFlight.push_back(x);
+        }
+        {
+            std::lock_guard<std::mutex> l(gate->m);
+            gate->open = true;
+        }
+        gate->cv.notify_all();
         drain();
     }
     void drain() {
