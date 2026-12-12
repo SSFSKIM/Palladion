@@ -108,7 +108,8 @@ class Verdicts:
     the ids of the leaves a `Succession` sets up only in its finish (Manim's frame loop
     never reaches their start), whose play draws them from its end alone. The drawn sets
     (`initial`, each step's `drawn`, `named`) are computed on an arm only. `fact`: the stop
-    as a clause another message can quote."""
+    as a clause another message can quote. `reached`: the instants `(id(item), at)` the
+    run applied, up to its stop (`_reached`; `Compiler.model_reached`)."""
 
     stop: str | None = None
     fact: str | None = None  # the stop as a clause, no remedy and no final period (`ModelStops.fact`)
@@ -116,6 +117,7 @@ class Verdicts:
     steps: list = field(default_factory=list)
     named: dict = field(default_factory=dict)
     finish: set = field(default_factory=set)
+    reached: set = field(default_factory=set)
 
 
 def verdicts(compiler, watch=None) -> Verdicts:
@@ -227,6 +229,8 @@ def _remove_place(root, item) -> str:
 
 
 def _verdicts(compiler, watch=None) -> Verdicts:
+    from .animation import played
+
     scene, root_node = compiler.s, compiler.core.root
     root = compiler.root_item
     out = Verdicts()
@@ -291,6 +295,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
     plans: dict = {}
+    out.reached.add((id(played(root)), "begin"))  # the lists before the timeline
     for ev in order.events:
         sl._event = ev.index
         try:
@@ -298,6 +303,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         except (SL.ManimRaises, SL.Unmodelled) as e:
             out.stop, out.fact = f"the model stops: {e}", _stop_fact(e, ev)
             return out
+        out.reached |= _reached(ev, compiler)
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
@@ -418,6 +424,22 @@ def _edge(ev, compiler) -> tuple | None:
     play = ev.play
     item = play.item if play.item is not None else _together(play, compiler)
     return None if item is None else (item, "begin" if ev.kind == "begin" else "end")
+
+
+def _reached(ev, compiler) -> set:
+    """The instants `(id(item), at)` an applied event stands for (`Compiler.model_reached`):
+    a play's begin ("begin") and clean-up ("end") at the play's own item, the items of its
+    direct animations and the item its edges sit on (`_edge`); a `Succession` member's
+    set-up ("setup") at the member."""
+    if ev.kind == "frame":
+        edge = _edge(ev, compiler)
+        return set() if edge is None else {(id(edge[0]), "setup")}
+    at = "begin" if ev.kind == "begin" else "end"
+    items = {ev.play.item, *(a.item for a in ev.play.animations)}
+    edge = _edge(ev, compiler)
+    if edge is not None:
+        items.add(edge[0])
+    return {(id(x), at) for x in items if x is not None}
 
 
 def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:

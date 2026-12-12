@@ -464,6 +464,68 @@ def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) ->
     assert _stop_of(scene(lambda f, rm, last: TL.Sequential(f, rm, last))) is None
 
 
+def _reached(monkeypatch, scene, ask):
+    """`ask(compiler)`, called from the emitter's planning hook (as V5's `Remove` asks), and
+    the scene's wire built: what it returned."""
+    from palladion.mobject import Mobject
+
+    got: dict = {}
+
+    def plan(compiler, _reached) -> None:
+        got["v"] = ask(compiler)
+
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
+    scene.to_wire()
+    return got["v"]
+
+
+def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monkeypatch, remove_class) -> None:
+    """The reader's case: `f` alone, then `Wait, Remove(VGroup(f)), Wait`. The Remove
+    changes no list (Manim's `self.remove` of a group not on them) and is reached. With an
+    empty `AnimationGroup` appended the model stops at that group's begin: the Remove's
+    instants stay reached, the group's and what follows are not, and every instant an
+    `on_lists` edge names is reached. A Remove placed off the root `Sequential` stops the
+    model before the timeline: nothing is reached."""
+    def scene(*tail):
+        s = TL.Scene(fps=30)
+        f = P.Square()
+        s.add(f)
+        w1, rm, w2 = TL.Wait(1), remove_class(P.VGroup(f)), TL.Wait(1)
+        s.timeline = TL.Sequential(w1, rm, w2, *tail)
+        return s, f, w1, rm, w2
+
+    s, f, w1, rm, w2 = scene()
+    got = _reached(monkeypatch, s, lambda c: ([c.model_reached(rm), c.model_reached(rm, "end"),
+                                               c.model_reached(w2, "end")], c.on_lists(f).stop))
+    assert got == ([True, True, True], None)
+
+    empty, after = TL.AnimationGroup(), TL.Wait(1)
+    s, f, w1, rm, w2 = scene(empty, after)
+    asks = [(s.timeline, "begin"), (w1, "begin"), (w1, "end"), (rm, "begin"), (rm, "end"), (w2, "end"),
+            (empty, "begin"), (empty, "end"), (after, "begin")]
+
+    def ask(c):
+        on_f = c.on_lists(f)
+        edges = [e for sp in on_f.spans for e in (sp.on, sp.off) if isinstance(e, LP.Edge)]
+        return [c.model_reached(i, at) for i, at in asks], on_f.stop, edges, [c.model_reached(e.item, e.at)
+                                                                             for e in edges]
+
+    got, stop, edges, on_edges = _reached(monkeypatch, s, ask)
+    assert stop is not None and str(stop).startswith("the model stops")
+    assert got == [True] * 6 + [False] * 3
+    assert edges and all(on_edges)
+
+    s = TL.Scene(fps=30)
+    f = P.Square()
+    s.add(f)
+    first, nested = TL.Wait(1), remove_class(f)
+    s.timeline = TL.Sequential(first, TL.Sequential(nested, TL.Wait(1)))
+    asks = [(s.timeline, "begin"), (first, "begin"), (nested, "begin")]
+    assert _reached(monkeypatch, s, lambda c: [c.model_reached(i, at) for i, at in asks]) == [False] * 3
+    with pytest.raises(ValueError, match="'begin', 'setup' or 'end'"):
+        _reached(monkeypatch, scene()[0], lambda c: c.model_reached(c.root_item, "start"))
+
+
 def test_a_remove_of_nothing_changes_nothing_and_one_without_its_subjects_is_a_stop(remove_class) -> None:
     """An empty record (V5 leaves a camera frame out of `_subjects_given`) is a `Scene.remove`
     of nothing; no record at all is a stop."""
