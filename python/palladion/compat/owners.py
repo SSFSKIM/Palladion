@@ -249,6 +249,9 @@ EXAMPLES = {
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
+    ("methods", "updaters"): (
+        "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
+        "the scene); what is attached is not read back or stepped by hand"),
 }
 
 # A raising class row's counterpart where the classification's names a mechanism that is
