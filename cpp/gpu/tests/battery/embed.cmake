@@ -1,0 +1,16 @@
+# Writes ${OUT}, a header defining kClassicSpirv (the words of ${IN}).
+file(READ "${IN}" hex HEX)
+string(LENGTH "${hex}" len)
+set(words "")
+set(i 0)
+while(i LESS len)
+  string(SUBSTRING "${hex}" ${i} 8 w)
+  # SPIR-V on disk is little-endian: the word's bytes reversed.
+  string(SUBSTRING "${w}" 6 2 b0)
+  string(SUBSTRING "${w}" 4 2 b1)
+  string(SUBSTRING "${w}" 2 2 b2)
+  string(SUBSTRING "${w}" 0 2 b3)
+  string(APPEND words "0x${b0}${b1}${b2}${b3}u,")
+  math(EXPR i "${i} + 8")
+endwhile()
+file(WRITE "${OUT}" "// Generated from classic.slang by embed.cmake.\n#pragma once\n#include <cstdint>\ninline constexpr uint32_t kClassicSpirv[] = {${words}};\n")

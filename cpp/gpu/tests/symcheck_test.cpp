@@ -135,7 +135,9 @@ public:
                 const PassDecl& pd = g.passes[p];
                 switch (pd.kind) {
                     case PassKind::Compute: list->compute(p)->end(); break;
-                    case PassKind::Native: list->native(p)->end(); break;
+                    // The checker runs nothing: its Native passes are declared mutation-safe so a mutated Apple
+                    // device records them (the hang rule's refusal is core_test's).
+                    case PassKind::Native: list->native(p, NativeSafety::MutationSafe)->end(); break;
                     case PassKind::Render: {
                         std::vector<Attachment> atts;
                         for (uint32_t i = 0; i < pd.useCount; ++i) {
