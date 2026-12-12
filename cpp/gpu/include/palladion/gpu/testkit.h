@@ -154,6 +154,7 @@ Reclaim reclaim(Device&);
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t endedOnHost = 0;  // deliveries whose backend reported the host time the device ended them
     uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0, delayedBehindEarlier = 0;
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;

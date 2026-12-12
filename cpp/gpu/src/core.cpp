@@ -39,6 +39,7 @@ namespace {
 struct InstrumentCounters {
     std::atomic<uint64_t> submits{0}, submitNs{0}, submitMaxNs{0}, backendSubmitNs{0};
     std::atomic<uint64_t> lockWaits[kRoles], lockWaitNs[kRoles];
+    std::atomic<uint64_t> endedOnHost{0};
     std::atomic<uint64_t> delivered{0}, finishToDeliveryNs{0}, finishToDeliveryMaxNs{0}, delayedBehindEarlier{0};
     std::atomic<uint64_t> heldBehindEarlierNs{0}, heldBehindEarlierMaxNs{0};
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
@@ -142,7 +143,7 @@ Instruments instruments() {
     o.submits = inst.submits, o.submitNs = inst.submitNs, o.submitMaxNs = inst.submitMaxNs;
     o.backendSubmitNs = inst.backendSubmitNs;
     for (size_t r = 0; r < kRoles; ++r) o.lockWaits[r] = inst.lockWaits[r], o.lockWaitNs[r] = inst.lockWaitNs[r];
-    o.delivered = inst.delivered, o.finishToDeliveryNs = inst.finishToDeliveryNs;
+    o.delivered = inst.delivered, o.finishToDeliveryNs = inst.finishToDeliveryNs, o.endedOnHost = inst.endedOnHost;
     o.finishToDeliveryMaxNs = inst.finishToDeliveryMaxNs, o.delayedBehindEarlier = inst.delayedBehindEarlier;
     o.heldBehindEarlierNs = inst.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = inst.heldBehindEarlierMaxNs;
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
@@ -159,7 +160,7 @@ void resetInstruments() {
     for (auto* a : {&inst.submits, &inst.submitNs, &inst.submitMaxNs, &inst.backendSubmitNs, &inst.delivered,
                     &inst.finishToDeliveryNs, &inst.finishToDeliveryMaxNs, &inst.delayedBehindEarlier,
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
-                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.recordLockWaits,
+                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.walkVisits, &inst.endedOnHost, &inst.recordLockWaits,
                     &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
         a->store(0);
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
@@ -3813,6 +3814,7 @@ void DeviceImpl::pump() {
         {
             const uint64_t t = nowNs();
             inst.delivered.fetch_add(1, std::memory_order_relaxed);
+            if (s.endedAtNs) inst.endedOnHost.fetch_add(1, std::memory_order_relaxed);
             const uint64_t ended = s.endedAtNs ? s.endedAtNs : s.finishedAtNs;
             if (ended) {
                 addMax(inst.finishToDeliveryNs, inst.finishToDeliveryMaxNs, t > ended ? t - ended : 0);

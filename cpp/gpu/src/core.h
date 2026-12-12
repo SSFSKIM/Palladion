@@ -131,6 +131,7 @@ struct ReclaimStats {
 struct Instruments {
     uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
     uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t endedOnHost = 0;  // deliveries whose backend reported the host time the device ended them
     uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0;
     uint64_t delayedBehindEarlier = 0;  // delivered later than its end because an earlier one was still delivering
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most

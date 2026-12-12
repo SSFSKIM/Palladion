@@ -249,11 +249,23 @@ TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFligh
 TEST(Errors, ACaseThatReturnsWithItsWorkOutstandingIsReportedNotFatal) {
     PLD_GPU_OPEN(probe, testkit::options());  // skips where no device opens
     probe.reset();
+    // Its outstanding work is a fill, which needs no pipeline: a pipeline destroyed while its submission is in flight
+    // is the caller's misuse, which validation counts, and the case's own failure is the one to read.
     const testkit::Case leaves = [](Device& d) {
-        Kernels k(d);
-        auto write = k.compute(shaders::basics(), "csWrite");
-        if (write) (void)submitBusy(d, *write, 1u << 12, 64);  // its frame and recording go here, undelivered
-        return testkit::Captures{};
+        constexpr uint32_t kBytes = 64u << 20;
+        Builder b;
+        b.fill(b.scratch(kBytes));
+        const PassGraph g = b.build();
+        auto f = testkit::admit(d, g);
+        if (!f) return testkit::Captures{};
+        auto r = d.record(f, g);
+        List* l = r->list(0);
+        if (l->fill(0, 0, kBytes, 0x5a5a5a5au) && l->end()) {
+            const SegmentRef ref{r, 0};
+            (void)d.submit({&ref, 1});
+        }
+        f->release();
+        return testkit::Captures{};  // its frame and recording go here, undelivered
     };
     const ::testing::AssertionResult r = testkit::derivedEqualsOracle(leaves);
     EXPECT_FALSE(r);
