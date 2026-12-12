@@ -300,10 +300,14 @@ Instruments instruments() {
     o.heldBehindEarlierNs = s.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = s.heldBehindEarlierMaxNs;
     o.hooks = s.hooks, o.hookNs = s.hookNs, o.hookMaxNs = s.hookMaxNs;
     o.admissions = s.admissions, o.admissionsWaited = s.admissionsWaited;
+    o.recordLockWaits = s.recordLockWaits, o.recordLockWaitNs = s.recordLockWaitNs;
+    o.submitLockWaits = s.submitLockWaits, o.submitLockWaitNs = s.submitLockWaitNs;
+    o.lockHoldMaxNs = s.lockHoldMaxNs, o.holdsTimed = s.holdsTimed;
     return o;
 }
 
 void resetInstruments() { detail::resetInstruments(); }
+void timeLockHolds(bool on) { detail::timeLockHolds(on); }
 
 FeedbackHold feedbackHold(Device& d) {
     const detail::FeedbackHold h = detail::backendOf(d).feedbackHold();

@@ -135,9 +135,16 @@ struct Instruments {
     uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
     uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
     uint64_t admissions = 0, admissionsWaited = 0;
+    uint64_t recordLockWaits = 0, recordLockWaitNs = 0;  // the device's lock, waited for inside Device::record
+    uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
+    uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
+    bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
 };
 Instruments instruments();
 void resetInstruments();
+// The instrumented arm: each outermost hold of a device's lock is timed (Instruments::lockHoldMaxNs). Off by default,
+// and off on a timed arm: the clock is read only while it is on.
+void timeLockHolds(bool on);
 // Metal: how long the completion thread's wait for a submission's commit feedback held it (and so the frame's memory)
 // after its shared event had signalled. Zero elsewhere.
 struct FeedbackHold {

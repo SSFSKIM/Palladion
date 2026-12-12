@@ -43,8 +43,12 @@ struct InstrumentCounters {
     std::atomic<uint64_t> heldBehindEarlierNs{0}, heldBehindEarlierMaxNs{0};
     std::atomic<uint64_t> hooks{0}, hookNs{0}, hookMaxNs{0};
     std::atomic<uint64_t> admissions{0}, admissionsWaited{0};
+    std::atomic<uint64_t> recordLockWaits{0}, recordLockWaitNs{0}, submitLockWaits{0}, submitLockWaitNs{0};
+    std::atomic<uint64_t> lockHoldMaxNs{0};
+    std::atomic<bool> timeHolds{false};  // the instrumented arm: the device's lock's holds are timed
 };
 InstrumentCounters inst;
+thread_local bool tlInRecord = false;  // inside Device::record: its lock waits are counted apart from Recording's
 
 uint64_t nowNs() {
     return uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
@@ -94,6 +98,17 @@ using LeafMutex = Counted<std::mutex>;
 
 uint32_t layerLocksHeld() { return tlLayerLocks; }
 
+// The submitters' lock as submit, flushUploads and a transfer-queue commit take it: uncontended, one try; else the
+// wait is timed (Instruments::submitLockWaits).
+std::unique_lock<LeafMutex> submitters(LeafMutex& m) {
+    if (m.try_lock()) return std::unique_lock<LeafMutex>(m, std::adopt_lock);
+    const uint64_t t0 = nowNs();
+    m.lock();
+    inst.submitLockWaits.fetch_add(1, std::memory_order_relaxed);
+    inst.submitLockWaitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
+    return std::unique_lock<LeafMutex>(m, std::adopt_lock);
+}
+
 // A lock as the device's entry points take it: uncontended, one try; else the wait is timed and counted by the
 // waiting thread's role (Instruments::lockWaits).
 template <class M>
@@ -125,14 +140,20 @@ Instruments instruments() {
     o.heldBehindEarlierNs = inst.heldBehindEarlierNs, o.heldBehindEarlierMaxNs = inst.heldBehindEarlierMaxNs;
     o.hooks = inst.hooks, o.hookNs = inst.hookNs, o.hookMaxNs = inst.hookMaxNs;
     o.admissions = inst.admissions, o.admissionsWaited = inst.admissionsWaited;
+    o.recordLockWaits = inst.recordLockWaits, o.recordLockWaitNs = inst.recordLockWaitNs;
+    o.submitLockWaits = inst.submitLockWaits, o.submitLockWaitNs = inst.submitLockWaitNs;
+    o.lockHoldMaxNs = inst.lockHoldMaxNs, o.holdsTimed = inst.timeHolds.load();
     return o;
 }
+
+void timeLockHolds(bool on) { inst.timeHolds.store(on, std::memory_order_relaxed); }
 
 void resetInstruments() {
     for (auto* a : {&inst.submits, &inst.submitNs, &inst.submitMaxNs, &inst.backendSubmitNs, &inst.delivered,
                     &inst.finishToDeliveryNs, &inst.finishToDeliveryMaxNs, &inst.delayedBehindEarlier,
                     &inst.heldBehindEarlierNs, &inst.heldBehindEarlierMaxNs, &inst.hooks,
-                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited})
+                    &inst.hookNs, &inst.hookMaxNs, &inst.admissions, &inst.admissionsWaited, &inst.recordLockWaits,
+                    &inst.recordLockWaitNs, &inst.submitLockWaits, &inst.submitLockWaitNs, &inst.lockHoldMaxNs})
         a->store(0);
     for (size_t r = 0; r < kRoles; ++r) inst.lockWaits[r] = 0, inst.lockWaitNs[r] = 0;
 }
@@ -238,21 +259,34 @@ public:
     // Recursive. Whether a hold is the thread's outermost is a count only the holder touches, so no thread-local and no
     // atomic is added to taking the lock.
     // Uncontended, one try; else the wait is timed and counted by the waiting thread's role (Instruments::lockWaits).
+    // A wait inside Device::record is counted apart (Instruments::recordLockWaits). The instrumented arm
+    // (timeLockHolds) also times each outermost hold; otherwise no clock is read while the lock is held or uncontended.
     void lock() {
         if (!m_.try_lock()) {
             const uint64_t t0 = nowNs();
             m_.lock();
-            const size_t r = size_t(tlRole);
-            inst.lockWaits[r].fetch_add(1, std::memory_order_relaxed);
-            inst.lockWaitNs[r].fetch_add(nowNs() - t0, std::memory_order_relaxed);
+            const uint64_t ns = nowNs() - t0;
+            if (tlInRecord) {
+                inst.recordLockWaits.fetch_add(1, std::memory_order_relaxed);
+                inst.recordLockWaitNs.fetch_add(ns, std::memory_order_relaxed);
+            } else {
+                const size_t r = size_t(tlRole);
+                inst.lockWaits[r].fetch_add(1, std::memory_order_relaxed);
+                inst.lockWaitNs[r].fetch_add(ns, std::memory_order_relaxed);
+            }
         }
-        ++depth_;
+        if (depth_++ == 0) heldSince_ = inst.timeHolds.load(std::memory_order_relaxed) ? nowNs() : 0;
     }
     // Releases one hold; the outermost takes what its hold deferred into `taken`, for the caller to run once unlocked.
     void unlock(Deferred& taken) {
         if (--depth_ == 0) {
             for (auto& f : pending_) taken.push_back(std::move(f));
             pending_.clear();
+            if (heldSince_) {
+                uint64_t held = nowNs() - heldSince_, m = inst.lockHoldMaxNs.load(std::memory_order_relaxed);
+                while (held > m && !inst.lockHoldMaxNs.compare_exchange_weak(m, held, std::memory_order_relaxed)) {
+                }
+            }
         }
         m_.unlock();
     }
@@ -296,6 +330,7 @@ public:
 private:
     LayerMutex m_;
     uint32_t depth_ = 0;
+    uint64_t heldSince_ = 0;  // the outermost hold's start, on the instrumented arm (holder only)
     Deferred pending_;
     bool closing_ = false;
     Deferred discarded_;
@@ -1624,7 +1659,7 @@ bool StagedImpl::commit() {
     if (transfer) {
         // At once, on the transfer queue: a submission of its own, made here.
         std::shared_ptr<SubmissionRec> rec;
-        std::unique_lock<LeafMutex> order(dev_->submitM_);
+        std::unique_lock<LeafMutex> order = submitters(dev_->submitM_);
         {
             DeviceLock l(dev_->m_);
             range_->state_ = RangeState::Uploading;
@@ -3018,6 +3053,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
 std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& frameIn, const PassGraph& graph,
                                               const Bindings& bindings, const GraphLabels& labels) {
     RoleScope role_(Role::Recording);
+    struct InRecord {
+        bool prev = tlInRecord;
+        InRecord() { tlInRecord = true; }
+        ~InRecord() { tlInRecord = prev; }
+    } inRecord;
     for (int attempt = 0;; ++attempt) {
         Growth need;
         auto r = recordOnce(frameIn, graph, bindings, labels, attempt < kGrowthRetries ? &need : nullptr);
@@ -3436,7 +3476,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
     std::shared_ptr<SubmissionRec> rec;
-    std::unique_lock<LeafMutex> order(submitM_);
+    std::unique_lock<LeafMutex> order = submitters(submitM_);
     {
         DeviceLock l(m_);
         bool refused = false;
@@ -3948,7 +3988,7 @@ Serial DeviceImpl::flushUploads() {
     RoleScope role_(Role::Submitting);
     std::shared_ptr<SubmissionRec> rec;
     {
-        std::unique_lock<LeafMutex> order(submitM_);
+        std::unique_lock<LeafMutex> order = submitters(submitM_);
         {
             DeviceLock l(m_);
             if (!queuedUploads_.empty()) {
