@@ -1724,6 +1724,20 @@ def test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_fram
     _compare(got, want, f"{name} [{shape}]")
 
 
+@pytest.mark.xfail(strict=True, reason="a remover member's end restore is placed at its own end, its removal at the "
+                   "Succession's clean-up: the build draws it restored in between, where the release keeps its end "
+                   "state until clean_up_from_scene (under either clock); fixed on c3/v1-remover-restore, whose "
+                   "merge makes this pass: then take the mark off")
+@pytest.mark.parametrize("shape", sorted(_SHAPES))
+@pytest.mark.parametrize("name", ["ShowPassingFlash", "FadeOut"])
+def test_a_succession_remover_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape) -> None:
+    """The two removers of V10's priority check (ShowPassingFlash 1,760, FadeOut 174), as
+    test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_frames compares
+    the others: nonown_members.out keeps each at its end state (a trim window of no length,
+    opacity 0) from its hand-off to the play's end, where it leaves."""
+    test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape)
+
+
 def test_a_succession_member_of_no_length_shows_its_end_at_its_hand_off(pld_ir) -> None:
     """V10's zero-length member (nonown_members.out): a dot to (1, 0) in 0.2 s, (1, 1) in 0,
     (2, 1) in 0.2 s; the second shows at frame 6, where the first hands off."""
