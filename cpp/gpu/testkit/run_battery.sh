@@ -6,7 +6,7 @@
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
 # the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU).
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
-# refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
+# refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
 #
@@ -119,9 +119,15 @@ fi
 # Lavapipe, Mesa's CPU Vulkan driver, when PALLADION_LAVAPIPE_ICD names its ICD manifest (with
 # PALLADION_LAVAPIPE_LIBRARY_PATH, when set, for a driver installed under a prefix): the battery under validation, no
 # cost run (a CPU driver's times say nothing of a GPU's). A driver that does not open fails every case naming it (the
-# executor requires an adapter named llvmpipe). Not in the gate's job until C1's install provides the driver.
+# executor requires an adapter named llvmpipe). The install's view exports the variable on every Linux machine, and
+# the driver exists only where `tools/bootstrap --extra cpu-vulkan` built it (deps.d/n2.lock; the job
+# gpu-derivation-cpu). So with no selection a variable naming no file skips lavapipe with one line, and the exit is
+# the host's other executors'; a selection naming lavapipe fails by name when the file is not there.
 if want lavapipe && [ -n "${PALLADION_LAVAPIPE_ICD:-}" ]; then
-  if [ ! -f "$PALLADION_LAVAPIPE_ICD" ]; then
+  if [ ! -f "$PALLADION_LAVAPIPE_ICD" ] && [ -z "$only" ]; then
+    echo "run_battery.sh: skipping lavapipe: PALLADION_LAVAPIPE_ICD names no file ($PALLADION_LAVAPIPE_ICD)" \
+         "(not built on this machine: tools/bootstrap --extra cpu-vulkan)" >&2
+  elif [ ! -f "$PALLADION_LAVAPIPE_ICD" ]; then
     echo "run_battery.sh: PALLADION_LAVAPIPE_ICD names no file ($PALLADION_LAVAPIPE_ICD): lavapipe cannot run" >&2
     rc=1
   else
