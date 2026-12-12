@@ -115,6 +115,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::set<TraceList*> activeLists;
     std::map<Serial, std::vector<TraceList*>> inFlight;
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
+    uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     // The device was lost (TraceDevice::lose), with its verdict: a submission made after is failed with it, never run.
     bool lost = false;
@@ -185,8 +186,10 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (runner.joinable()) runner.join();
     }
 
-    bool allocate(detail::MemKind, uint64_t bytes, detail::Allocation& out) override {
+    bool allocate(detail::MemKind kind, uint64_t bytes, detail::Allocation& out) override {
+        const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
+        if (underLock) ++madeUnderLock[size_t(kind)];
         if (allowed == 0) return false;
         const uint64_t size = bytes ? bytes : 1;
         if (liveBytes + size > cap) return false;
@@ -524,6 +527,11 @@ std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial seri
 uint64_t TraceDevice::liveAllocations() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->live.size();
+}
+
+uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->madeUnderLock[size_t(kind)];
 }
 
 uint64_t TraceDevice::nativeListsAlive() const {

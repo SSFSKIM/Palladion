@@ -17,6 +17,7 @@
 #include <vector>
 
 namespace palladion::gpu::detail {
+enum class MemKind : uint8_t;
 struct SubmissionRec;
 }
 
@@ -95,6 +96,9 @@ public:
     std::string lastLifetimeViolation() const;
     // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
     uint64_t nativeListsAlive() const;
+    // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
+    // an owner's creating calls outside the device's lock).
+    uint64_t allocationsUnderLock(detail::MemKind kind) const;
     // Textures placed in arenas (texture slots) and not yet unplaced.
     uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).

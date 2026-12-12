@@ -1660,6 +1660,35 @@ TEST(Device, AnotherDevicesSurfaceRangeOrFrameIsRefusedAtEveryEntryPoint) {
     }
 }
 
+// An owner's objects are made with no lock of the layer's held (the threading model: reserve under the device's lock,
+// create outside it, publish under it): a resident range and texture, a product and its resize, a surface. A refusal
+// by the device gives the reservation back.
+TEST(Device, AnOwnersObjectsAreMadeWithNoLayerLockHeld) {
+    Fixture f;
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+    auto tex = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    ASSERT_EQ(p->state(), ProductState::Empty);
+    ASSERT_TRUE(p->resize(0, 512));
+    auto sf = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    ASSERT_EQ(tex->state(), RangeState::Allocated);
+    ASSERT_TRUE(sf[0]);
+    for (detail::MemKind k : {detail::MemKind::Resident, detail::MemKind::Product, detail::MemKind::Surface})
+        EXPECT_EQ(f.t->allocationsUnderLock(k), 0u) << "memory of kind " << int(k) << " made under a layer lock";
+    const uint64_t resident = f.d().residentBudget().used(), derived = f.d().derivedBudget().used();
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 256, "refused")->state(), RangeState::Refused);
+    EXPECT_EQ(f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "b"}}, "q")->state(), ProductState::Refused);
+    EXPECT_FALSE(p->resize(0, 1024));
+    EXPECT_EQ(f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0], nullptr);
+    EXPECT_EQ(f.d().residentBudget().used(), resident) << "a refused range kept its reservation";
+    EXPECT_EQ(f.d().derivedBudget().used(), derived) << "a refused product or resize kept its reservation";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+}
+
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
     Fixture f, other;

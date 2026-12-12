@@ -10,6 +10,7 @@
 #include "core.h"
 
 #include <algorithm>
+#include <cassert>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -579,6 +580,7 @@ public:
     std::vector<ComponentDesc> comps_;
     std::string label_;
     ProductState state_ = ProductState::Empty;
+    bool resizing_ = false;  // a resize's memory is being made, outside the lock
     std::string refusal_;
     std::vector<std::shared_ptr<OwnedAlloc>> mem;  // per component
     std::vector<uint64_t> memIds;
@@ -938,6 +940,7 @@ public:
     std::unique_ptr<Staged> stage(const std::shared_ptr<ResidentRange>&) override;
     Serial flushUploads() override;
     std::shared_ptr<Product> product(Budget&, std::vector<ComponentDesc>, std::string label) override;
+    bool reserveProduct(ProductImpl& p, BudgetImpl* b, Budget& budget, uint64_t& total);
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) override;
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
@@ -980,8 +983,14 @@ public:
         return true;
     }
     bool alloc(MemKind k, uint64_t bytes, Allocation& out) { return allocateNow(k, SlotKind::Bytes, bytes, {}, out); }
-    bool allocOf(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
-        return allocateNow(k, kind, bytes, t, out);
+    // An owner's object's memory, made with no lock of the layer's held (the threading model: a creating driver call
+    // is made outside the device's lock): the caller reserved its budget under the lock before, and publishes the
+    // result under it after (on a refusal: notePressure, and the reservation credited back).
+    bool create(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
+        assert(layerLocksHeld() == 0 && "a creating driver call under a lock of the layer's");
+        const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
+        if (ok) out.kind = k;
+        return ok;
     }
     // At once (an idle point on an owner's thread), else to the retire list. A resident byte range retired on a frame's
     // path is kept for the next allocation of its size (the steady loop that replaces a range each frame).
@@ -1670,33 +1679,50 @@ Location ProductImpl::location(size_t i) const {
 }
 
 bool ProductImpl::resize(size_t i, uint64_t bytes) {
-    Deferred d;
+    // Reserved under the lock, made outside it, published under it (the threading model). Meanwhile the product is
+    // marked resizing (a second resize is refused) and its component is unchanged; what changed in between (a recording
+    // that bound it, or began producing it) is read again before the new memory is published.
+    uint64_t now = 0;
+    bool wasHeld = false;
     {
         DeviceLock l(dev_->m_);
-        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0) return false;
+        if (i >= comps_.size() || comps_[i].kind != SlotKind::Bytes || bytes == 0 || resizing_) return false;
         if (state_ != ProductState::Failed && state_ != ProductState::Empty) return false;
         // The old generation is retired without waiting: freed and credited now unless a recording binds it, else when
         // the last recording binding it releases what it holds, which is after every list of it that may name the
         // memory has ended or been discarded and every segment of it that ran has completed (gpu.h, Recording). Held,
         // it stays charged, so the new generation needs room of its own; unheld, room for the difference. Without it,
         // the resize is refused (all copies of `mem` are made and dropped under the lock, so the count is exact).
-        const uint64_t old = alignUp(comps_[i].bytes), now = alignUp(bytes);
-        const bool held = mem[i].use_count() > 1;
-        const uint64_t need = held ? now : now > old ? now - old : 0;
+        const uint64_t old = alignUp(comps_[i].bytes);
+        now = alignUp(bytes);
+        wasHeld = mem[i].use_count() > 1;
+        const uint64_t need = wasHeld ? now : now > old ? now - old : 0;
         if (need && !budget_->fits(need)) return false;
-        Allocation a;
-        if (!dev_->allocOf(MemKind::Product, comps_[i].kind, bytes, comps_[i].texture, a)) return false;
-        auto fresh = std::make_shared<OwnedAlloc>(dev_, a);
-        fresh->budget = budget_, fresh->charged = now;
-        budget_->charge(now);
-        mem[i] = std::move(fresh);
-        memIds[i] = dev_->nextMemId();
-        comps_[i].bytes = bytes;
-        // New memory: nothing wrote it and nothing reads it.
-        writes[i] = {};
-        readerStages[i] = 0;
+        budget_->charge(now);  // reserved; the old generation's charge goes with it (OwnedAlloc)
+        resizing_ = true;
     }
-    runAll(d);
+    Allocation a;
+    const bool ok = dev_->create(MemKind::Product, SlotKind::Bytes, bytes, {}, a);
+    DeviceLock l(dev_->m_);
+    resizing_ = false;
+    const bool held = mem[i].use_count() > 1;
+    // Refused by the device, or no longer a resize that holds: a producer began, or a recording bound the old generation
+    // and the budget cannot hold both.
+    if (!ok || (state_ != ProductState::Failed && state_ != ProductState::Empty) ||
+        (held && !wasHeld && !budget_->fits(0))) {
+        if (ok) dev_->freeAlloc(a);
+        else dev_->notePressure();
+        budget_->credit(now);
+        return false;
+    }
+    auto fresh = std::make_shared<OwnedAlloc>(dev_, a);
+    fresh->budget = budget_, fresh->charged = now;
+    mem[i] = std::move(fresh);
+    memIds[i] = dev_->nextMemId();
+    comps_[i].bytes = bytes;
+    // New memory: nothing wrote it and nothing reads it.
+    writes[i] = {};
+    readerStages[i] = 0;
     return true;
 }
 
@@ -3790,55 +3816,93 @@ Completion DeviceImpl::wait(Serial serial) {
     return c;
 }
 
+// Reserved under the lock, made outside it, published under it (the threading model); nothing sees the range before it
+// is returned. A kept range of the size (the steady loop's) is taken under the lock, with no driver call.
 std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t bytes, std::string label) {
-    DeviceLock l(m_);
-    BudgetImpl* b = ours(budget);
-    auto r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false);
     const uint64_t size = alignUp(bytes);
-    if (!b) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = foreign(budget);
-    } else if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "range '" + r->label_ + "' has no bytes";
-    } else if (!b->fits(size)) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
-                      std::to_string(size) + " asked)";
-    } else if (!takeSpare(MemKind::Resident, bytes, r->alloc) && !alloc(MemKind::Resident, bytes, r->alloc)) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "refused by the device";
-    } else {
+    BudgetImpl* b = nullptr;
+    std::shared_ptr<RangeImpl> r;
+    {
+        DeviceLock l(m_);
+        b = ours(budget);
+        r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), false);
+        if (!b) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = foreign(budget);
+            return r;
+        }
+        if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
+            r->state_ = RangeState::Refused;
+            r->refusal_ = "range '" + r->label_ + "' has no bytes";
+            return r;
+        }
+        if (!b->fits(size)) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
+                          std::to_string(size) + " asked)";
+            return r;
+        }
         b->charge(size);
         r->charged = size;
+        if (takeSpare(MemKind::Resident, bytes, r->alloc)) return r;
+    }
+    Allocation a;
+    const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
+    DeviceLock l(m_);
+    if (ok) {
+        r->alloc = a;
+    } else {
+        notePressure();
+        b->credit(size);
+        r->charged = 0;
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by the device";
     }
     return r;
 }
 
+// As allocate: reserved, made (the texture and its table entry) with no lock held, published.
 std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const TextureDesc& t, std::string label) {
-    DeviceLock l(m_);
-    BudgetImpl* b = ours(budget);
-    const uint64_t bytes = textureBytes(t);
-    auto r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), true);
-    r->desc_ = t;
-    const uint64_t size = alignUp(bytes);
-    if (!b) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = foreign(budget);
-    } else if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "texture '" + r->label_ + "' has no bytes";
-    } else if (!b->fits(size)) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
-                      std::to_string(size) + " asked)";
-    } else if (!allocOf(MemKind::Resident, SlotKind::Texture, bytes, t, r->alloc)) {
-        r->state_ = RangeState::Refused;
-        r->refusal_ = "refused by the device";
-    } else {
+    const uint64_t bytes = textureBytes(t), size = alignUp(bytes);
+    BudgetImpl* b = nullptr;
+    std::shared_ptr<RangeImpl> r;
+    {
+        DeviceLock l(m_);
+        b = ours(budget);
+        r = std::make_shared<RangeImpl>(this, b ? b : resident_.get(), bytes, std::move(label), true);
+        r->desc_ = t;
+        if (!b) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = foreign(budget);
+            return r;
+        }
+        if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
+            r->state_ = RangeState::Refused;
+            r->refusal_ = "texture '" + r->label_ + "' has no bytes";
+            return r;
+        }
+        if (!b->fits(size)) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = "refused by budget '" + b->name() + "' (" + std::to_string(b->room()) + " bytes free, " +
+                          std::to_string(size) + " asked)";
+            return r;
+        }
         b->charge(size);
         r->charged = size;
-        r->index_ = backend_->tableEntry(r->alloc);
+    }
+    Allocation a;
+    const bool ok = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
+    const TableIndex index = ok ? backend_->tableEntry(a) : kNoTableIndex;
+    DeviceLock l(m_);
+    if (ok) {
+        r->alloc = a;
+        r->index_ = index;
+    } else {
+        notePressure();
+        b->credit(size);
+        r->charged = 0;
+        r->state_ = RangeState::Refused;
+        r->refusal_ = "refused by the device";
     }
     return r;
 }
@@ -3907,11 +3971,46 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
     tlSubmitting = 0;
 }
 
+// Reserved under the lock, made with no lock held, published under it (the threading model); nothing sees the product
+// before it is returned.
 std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<ComponentDesc> comps, std::string label) {
-    DeviceLock l(m_);
-    BudgetImpl* b = ours(budget);
-    auto p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
+    std::shared_ptr<ProductImpl> p;
+    BudgetImpl* b = nullptr;
     uint64_t total = 0;
+    {
+        DeviceLock l(m_);
+        b = ours(budget);
+        p = std::make_shared<ProductImpl>(this, b ? b : derived_.get(), std::move(comps), std::move(label));
+        if (!reserveProduct(*p, b, budget, total)) return p;
+    }
+    std::vector<Allocation> made;
+    for (const ComponentDesc& c : p->comps_) {
+        Allocation a;
+        if (!create(MemKind::Product, c.kind, c.bytes, c.texture, a)) break;
+        made.push_back(a);
+    }
+    DeviceLock l(m_);
+    if (made.size() != p->comps_.size()) {
+        for (const Allocation& a : made) freeAlloc(a);
+        notePressure();
+        b->credit(total);
+        p->state_ = ProductState::Refused;
+        p->refusal_ = "refused by the device";
+        return p;
+    }
+    for (size_t i = 0; i < made.size(); ++i) {
+        const ComponentDesc& c = p->comps_[i];
+        p->mem.push_back(std::make_shared<OwnedAlloc>(this, made[i]));
+        p->memIds[i] = nextMemId();
+        p->mem[i]->budget = b, p->mem[i]->charged = alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
+    }
+    return p;
+}
+
+// Under the lock: a product's checks, and its budget reserved (false, with its refusal, when it is refused).
+bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, uint64_t& total) {
+    ProductImpl* p = &pr;
+    total = 0;
     for (const ComponentDesc& c : p->comps_) total += alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
@@ -3919,53 +4018,48 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     if (!b) {
         p->state_ = ProductState::Refused;
         p->refusal_ = foreign(budget);
-        return p;
+        return false;
     }
     // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
     for (const ComponentDesc& c : p->comps_)
         if ((c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture)) == 0) {
             p->state_ = ProductState::Refused;
             p->refusal_ = "component '" + c.label + "' has no bytes";
-            return p;
+            return false;
         }
     if (!b->fits(total)) {
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by budget '" + b->name() + "'";
-        return p;
-    }
-    for (size_t i = 0; i < p->comps_.size(); ++i) {
-        const ComponentDesc& c = p->comps_[i];
-        Allocation a;
-        if (!allocOf(MemKind::Product, c.kind, c.bytes, c.texture, a)) {
-            p->mem.clear();
-            p->state_ = ProductState::Refused;
-            p->refusal_ = "refused by the device";
-            return p;
-        }
-        p->mem.push_back(std::make_shared<OwnedAlloc>(this, a));
-        p->memIds[i] = nextMemId();
+        return false;
     }
     b->charge(total);
-    for (size_t i = 0; i < p->mem.size(); ++i) {
-        const ComponentDesc& c = p->comps_[i];
-        p->mem[i]->budget = b, p->mem[i]->charged = alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
-    }
-    return p;
+    return true;
 }
 
+// Reserved under the lock, made with no lock held, published under it (the threading model).
 std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, std::string label) {
-    DeviceLock l(m_);
-    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     uint64_t total = 0;
-    for (const PlaneDesc& p : sf->planes_) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
-    if (!surface_->fits(total)) return nullptr;
-    for (const PlaneDesc& p : sf->planes_) {
-        Allocation a;
-        if (!allocOf(MemKind::Surface, p.kind, p.bytes, p.texture, a)) return nullptr;  // its destructor frees the rest
-        sf->allocs.push_back(a);
-        sf->memIds.push_back(nextMemId());
+    for (const PlaneDesc& p : planes) total += alignUp(p.kind == SlotKind::Bytes ? p.bytes : textureBytes(p.texture));
+    {
+        DeviceLock l(m_);
+        if (!surface_->fits(total)) return nullptr;
+        surface_->charge(total);
     }
-    surface_->charge(total);
+    std::vector<Allocation> made;
+    for (const PlaneDesc& p : planes) {
+        Allocation a;
+        if (!create(MemKind::Surface, p.kind, p.bytes, p.texture, a)) break;
+        made.push_back(a);
+    }
+    DeviceLock l(m_);
+    if (made.size() != planes.size()) {
+        for (const Allocation& a : made) freeAlloc(a);
+        notePressure();
+        surface_->credit(total);
+        return nullptr;
+    }
+    auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
+    for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
     return sf;
 }
