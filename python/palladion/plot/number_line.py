@@ -63,7 +63,7 @@ from palladion.theme.default import current_theme
 from ._values import (contains_expr, difference, dot, expr_batch, has_expr, interpolate, merge_dicts_recursively,
                       normalize)
 from .numbers import decimal_number
-from .scale import LinearBase
+from .scale import LinearBase, LogBase
 
 
 def _math_tex():
@@ -197,12 +197,16 @@ def _number(v) -> bool:
             and bool(np.isfinite(v)))
 
 
+def _plain_point(v) -> bool:
+    """Three finite floats (an array of them, a placement's read included)."""
+    return isinstance(v, np.ndarray) and v.dtype == np.float64 and v.shape == (3,) and bool(np.isfinite(v).all())
+
+
 def _made_at_ends(size, angle, point) -> bool:
     """The admission of a tick made directly at its ends (`NumberLine._tick`): a half-length
     that is a plain positive number, an angle that is a plain number and a point of three
     finite floats. Every other tick is turned and moved as Manim's."""
-    return (_number(size) and size > 0 and _number(angle) and type(point) is np.ndarray
-            and point.dtype == np.float64 and point.shape == (3,) and bool(np.isfinite(point).all()))
+    return _number(size) and size > 0 and _number(angle) and type(point) is np.ndarray and _plain_point(point)
 
 
 class NumberLine(Line):
@@ -268,10 +272,19 @@ class NumberLine(Line):
             self.add_tip(tip_length=self.tip_height, tip_width=self.tip_width, tip_shape=tip_shape)
             self.tip.set_stroke(self.stroke_color, self.stroke_width)
 
-        if self.include_ticks:
-            self.add_ticks()
-
-        self.rotate(self.rotation)
+        if self._turns_bare():
+            # Turned before its ticks, and not by 0 (Manim turns it after them, by 0 too): its
+            # ticks are then made turned, where they stand, and no turn moves them.
+            if self.rotation != 0:
+                self.rotate(self.rotation)
+            if self.include_ticks:
+                self.add_ticks()
+                if self.rotation != 0:  # the group of ticks, which Manim's turn also turns
+                    self.ticks.rotate_sheen_direction(self.rotation, family=False)
+        else:  # Manim's order
+            if self.include_ticks:
+                self.add_ticks()
+            self.rotate(self.rotation)
         if self.include_numbers or self.numbers_to_include is not None:
             if self.scaling.custom_labels:
                 tick_range = self.get_tick_range()
@@ -281,6 +294,77 @@ class NumberLine(Line):
             else:
                 self.add_numbers(x_values=self.numbers_to_include, excluding=self.numbers_to_exclude,
                                  font_size=self.font_size)
+
+    # What making a line in its turned order reads: a class that redefines any of them is
+    # made in Manim's order.
+    _MAKING = ("add_ticks", "_tick", "_tick_points", "get_tick_range", "number_to_point", "get_angle", "rotate",
+               "get_critical_point", "get_center", "get_start", "get_end", "get_start_and_end")
+
+    def _turns_bare(self) -> bool:
+        """The admission of turning the line before its ticks are made, and of not turning
+        it by 0: Manim's points but for their last bits, where all of these hold:
+
+        - the class makes its line as this one does (`_MAKING`);
+        - the line is straight (no buff, no arc) with distinct ends, and its rotation is a
+          plain number;
+        - with ticks: tick and elongated sizes that are plain positive numbers; a linear or
+          logarithmic scaling of plain numbers, every tick value finite and in its domain;
+          and, for a turn that is not 0, a centre the upright ticks leave where it is (the
+          middle of the line and tip's bounds is the middle of those bounds with the ticks'
+          ends: the turn Manim takes about the whole family is this one).
+
+        Anything else is made in Manim's order."""
+        cls = type(self)
+        if any(_defining(cls, n) is not _defining(NumberLine, n) for n in self._MAKING):
+            return False
+        if not (_number(self.rotation) and _number(self.buff) and self.buff == 0 and _number(self.path_arc)
+                and self.path_arc == 0):
+            return False
+        start, end = self.get_start(), self.get_end()
+        if not (_plain_point(start) and _plain_point(end) and bool(np.any(start != end))):
+            return False
+        if not self.include_ticks:
+            return True
+        big = self.tick_size * self.longer_tick_multiple
+        if not (_number(self.tick_size) and self.tick_size > 0 and _number(big) and big > 0
+                and all(_number(v) for v in self.numbers_with_elongated_ticks)):
+            return False
+        scaling = self.scaling
+        if type(scaling) is LinearBase:
+            domain = _number(scaling.scale_factor) and scaling.scale_factor != 0
+        elif type(scaling) is LogBase:
+            domain = _number(scaling.base) and scaling.base > 0 and scaling.base != 1
+        else:
+            return False
+        ticks = self.get_tick_range()
+        if not (domain and isinstance(ticks, np.ndarray) and ticks.dtype == np.float64
+                and bool(np.isfinite(ticks).all()) and (type(scaling) is LinearBase or bool((ticks > 0).all()))):
+            return False
+        return self.rotation == 0 or self._centre_holds(ticks)
+
+    def _centre_holds(self, ticks) -> bool:
+        """Whether the upright ticks at `ticks` leave the centre of the line and its tip
+        where it is (`_turns_bare`)."""
+        if not len(ticks):
+            return True
+        elongated = np.array(self.numbers_with_elongated_ticks) - self.x_min
+        sizes = np.array([self.tick_size * self.longer_tick_multiple if np.any(np.isclose(x - self.x_min, elongated))
+                          else self.tick_size for x in ticks], dtype=np.float64)[:, None]
+        points = [self.number_to_point(x) if p is None else p for x, p in zip(ticks, self._tick_points(ticks),
+                                                                                strict=True)]
+        if not all(_plain_point(p) for p in points):
+            return False
+        a = self.get_angle()
+        if not _number(a):
+            return False
+        u = np.array([-np.sin(a), np.cos(a), 0.0])
+        points = np.array(points)
+        ends = np.vstack((points - sizes * u, points + sizes * u))
+        lo, hi, centre = (np.asarray(self.get_critical_point(d)) for d in ((-1, -1, -1), (1, 1, 1), (0, 0, 0)))
+        if not all(_plain_point(v) for v in (lo, hi, centre)) or centre.tobytes() != ((lo + hi) / 2).tobytes():
+            return False
+        lo, hi = np.minimum(lo, ends.min(axis=0)), np.maximum(hi, ends.max(axis=0))
+        return centre.tobytes() == ((lo + hi) / 2).tobytes()
 
     def _custom_labels(self, tick_range, **kwargs) -> list:
         """The scaling's own labels for `tick_range`, each keyed as this line's next label."""

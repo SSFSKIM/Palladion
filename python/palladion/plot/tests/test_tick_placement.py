@@ -4,6 +4,7 @@ a tick made upright, turned and moved, the line turned after its ticks, an axis 
 its ticks), one pass at a time. The passes:
 
 - `1`, the tick body: a tick made directly at its final ends (`number_line._made_at_ends` admits it);
+- `2`, the turn: a line turned before its ticks, and not by 0 (`NumberLine._turns_bare` admits it);
 
 Each pass takes its new order only where its admission states the case positively as safe,
 and keeps the old order, byte for byte, everywhere else (the design session's ruling,
@@ -217,7 +218,7 @@ _OLD_PLANE = _compiled(_PLANE, plane)
 _TRUNK_NL = [(NumberLine, n, _OLD_NL[n]) for n in ("__init__", "add_ticks", "_tick")]
 _TRUNK_AXES = [(Axes, n, _OLD_AXES[n]) for n in ("__init__", "_create_axis")] + [
     (NumberPlane, "_create_axis", _OLD_PLANE["_create_axis"])]
-STATES = [("trunk", _TRUNK_NL + _TRUNK_AXES), ("1", [])]
+STATES = [("trunk", _TRUNK_NL + _TRUNK_AXES), ("1", _TRUNK_NL[:1] + _TRUNK_AXES), ("2", [])]
 
 
 @contextlib.contextmanager
@@ -423,17 +424,17 @@ NUMBER_LINES = {
 
 # The passes that must hold each case's bytes (the rest admit it).
 NUMBER_LINES_HELD = {
-    "descending, turned": "",
-    "tiny, turned": "",
-    "expression size": "1",
-    "expression size, turned": "1",
-    "expression elongated size": "",
-    "custom scaling": "",
-    "custom scaling, turned": "",
-    "logarithmic at underflow": "1",
-    "coincident ends": "",
-    "coincident ends, turned": "",
-    "a buff that takes the line, turned": "",
+    "descending, turned": "2",
+    "tiny, turned": "2",
+    "expression size": "12",
+    "expression size, turned": "12",
+    "expression elongated size": "2",
+    "custom scaling": "2",
+    "custom scaling, turned": "2",
+    "logarithmic at underflow": "12",
+    "coincident ends": "2",
+    "coincident ends, turned": "2",
+    "a buff that takes the line, turned": "2",
 }
 
 
@@ -471,8 +472,7 @@ AXES = {
 
 AXES_HELD = {
     "logarithmic y, numbers": "",
-    "expression size": "1",
-    "expression size on y": "",
+    "expression size": "12",
 }
 
 
@@ -616,3 +616,53 @@ def test_a_tick_is_made_at_its_ends() -> None:
     finally:
         Placement.move_to, NumberLine.get_angle, Placement.rotate = move_to, get_angle, rotate
     assert calls["move_to"] == 0 and calls["rotate"] == 0
+
+
+# No pass moves a tick after it is made ---------------------------------------------------
+def _at_final_ends(line) -> list[int]:
+    """The ticks of `line` that are not, bit for bit, the tick its `add_ticks` makes on the
+    line where it stands now: a pass over the family after the ticks were made moves them."""
+    xs = line.get_tick_range()
+    a = line.get_angle()
+    u = np.array([-np.sin(a), np.cos(a), 0.0])
+    elongated = np.array(line.numbers_with_elongated_ticks) - line.x_min
+    off = []
+    for i, (x, tick) in enumerate(zip(xs, line.ticks, strict=True)):
+        p = line.number_to_point(x)
+        size = line.tick_size * (line.longer_tick_multiple if np.any(np.isclose(x - line.x_min, elongated)) else 1)
+        if Line(p - size * u, p + size * u).points.tobytes() != tick.points.tobytes():
+            off.append(i)
+    return off
+
+
+TICKED_LINES = ("default", "0..1000 length 12", "tip, elongated, large ticks", "rotation 90", "rotation 0.7 with tip",
+                "rotation -2.1", "logarithmic", "logarithmic turned", "numbers at construction",
+                "numbers at construction, turned", "unit interval", "descending", "tiny")
+
+
+@pytest.mark.parametrize("name", TICKED_LINES)
+def test_a_number_line_is_not_moved_after_its_ticks(name: str) -> None:
+    """The turn admits these: their ticks are made where the line stands."""
+    with using_measure_provider(BOXES):
+        line = NUMBER_LINES[name]()
+    assert not _at_final_ends(line)
+
+
+def test_a_line_turned_by_zero_is_not_turned() -> None:
+    from palladion.mobject.placement import Placement
+
+    turns = []
+    rotate = Placement.rotate
+
+    def counted(self, angle, *a, **k):
+        turns.append((type(self).__name__, angle))
+        return rotate(self, angle, *a, **k)
+
+    Placement.rotate = counted
+    try:
+        NumberLine(x_range=[0, 10, 1])
+        NumberLine(x_range=[0, 10, 1], rotation=-0.0)
+        NumberLine(x_range=[0, 10, 1], rotation=0.3)
+    finally:
+        Placement.rotate = rotate
+    assert turns == [("NumberLine", 0.3)]
