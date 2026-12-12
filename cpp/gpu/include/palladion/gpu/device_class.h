@@ -74,6 +74,8 @@ struct DeviceFacts {
     uint32_t subgroupSize = 0;
     uint32_t sampleCounts = 1;  // bit n: 2^n samples per pixel supported for a colour target
     uint32_t encoderInterop = 0;  // EncoderInterop bits
+    // A Vulkan device on an Apple GPU (KosmicKrisp) reports none, by the layer's decision: its timestamps do not bracket
+    // the work (cpp/rhi measured it), so none is given out rather than a wrong one.
     bool timestamps = false;
     DeviceLimits limits;
 

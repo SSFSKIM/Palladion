@@ -221,6 +221,7 @@ std::string validate(const PassGraph&);
 std::string validate(const PassGraph&, const GraphLabels&);
 
 // Whether a Native pass is a render encoder (any use at a vertex, fragment, target or tile stage) or a compute one.
+// Call it: its definition may change, and a copy of it is not kept in step.
 bool nativeIsRender(const PassGraph&, uint32_t pass);
 
 }  // namespace palladion::gpu

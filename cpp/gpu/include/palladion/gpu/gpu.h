@@ -18,12 +18,32 @@
 // recording and ending passes and lists, Staged::commit) waits on a submission, an admission or a completion another
 // thread has in progress: the backend's queue submission and the pool's growth run outside the device's lock, a staged
 // copy is recorded on the committing thread, and a completion event runs with no lock held.
+// A call is made in one of these roles (a callback takes the role of the call it makes):
+//  - Admitting: admit, and the growth an admission, Frame::grow or Frame::stream causes. It may wait on nothing; a
+//    frame that does not fit is an answer (wait, with Budget::whenRoom), never a block.
+//  - Recording: record, every List and PassEncoder call, pin, the bump declarations, writes into slot and stream
+//    memory; one thread per list, many at once. It waits on no submission, admission or completion (above).
+//  - Committing: stage and Staged::commit, on the committing thread; it waits on nothing another thread has in progress.
+//  - Submitting: submit, flushUploads, mark, from one or several threads; never blocking (but SyncMode::Oracle's
+//    submit, which waits for its own submission).
+//  - Delivering: outcomes settled and onSegment, onDone, onComplete called, in serial order, one thread at a time (the
+//    completion thread; a caller's own thread only where its call completes work itself: mark, Oracle). Its callbacks
+//    run with no layer lock held, must not block, and may call into the device, but neither wait nor an Oracle
+//    submit (refused by name) nor reclaim (refused): each would wait for the thread that has to deliver.
+//  - Reclaiming: the reclaim step, on the device's reclaim thread or the caller of Device::reclaim.
+//  - Owner: everything else (making and dropping handles, release, resize, registering hooks and waiters, wait,
+//    closing); wait blocks, and is for tests, tools and teardown.
+// Recording, Committing, Submitting and Delivering are the frame's path.
 //
 // Synchronisation (what the layer derives from a graph; tests/derive_test.cpp, tests/symcheck_test.cpp):
 //  - Execution order is segment order, then list order, then pass order. Pass b depends on an earlier pass a exactly
 //    when they share a slot and one of the two writes it. Dependencies come from shared slots only: two chains of
 //    passes with no slot in common are unordered in effect and overlap as far as the driver allows. Several passes
 //    that write disjoint parts of one slot are ordered Write uses of it, which costs an ordering and nothing else.
+//  - On Metal a list is recorded in encoders: consecutive compute, copy and fill passes share one compute encoder, a
+//    render or native pass is an encoder of its own, and a timestamp ends one; so a change of encoder kind starts a new
+//    encoder. A dependency's reach ends at its encoder, so what a pass needs is stated again at its first use in each
+//    encoder, which is why passes that alternate render and compute cost more barriers on Metal than on Vulkan.
 //  - Inside a graph, by the obligation model cpp/rhi reached at K2.d: a declared write adds to a slot's obligations
 //    and never replaces them; a read needs the writes not yet made visible to its stages; a write needs every earlier
 //    write and read; completion never makes a write visible to a later reader. The result is a function of the graph's
@@ -79,7 +99,8 @@ using Serial = uint64_t;  // 0 is never a submission's
 enum class SyncMode : uint8_t { Derived, Oracle };
 
 // Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
-// script). Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
+// script) and its options ask for it: the variable permits a mutation and never mutates a device whose
+// DeviceOptions::mutation is None. Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
 // a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark, a Native pass its
 // recording call does not declare mutation-safe (List::native, NativeSafety), and a pass with a use at kStageIndirect
 // of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
@@ -369,6 +390,9 @@ public:
 // placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
 // place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged
 // copies take their memory from a staging pool at Device::stage and return it when the copy completes.
+// A frame's whole charge returns to its budget at the frame's finish (released, and its last recording done), with no
+// reclaim step; the pool's idle chunks are bounded against the root's limit and are not counted in Budget::used(), so
+// used() before a frame and after its finish are equal.
 //
 // A steady frame frees nothing and creates nothing: while a frame is in flight, no thread that records, commits,
 // submits or delivers frees device memory or destroys a driver object, and a frame of a shape and sizes the device has
@@ -405,6 +429,10 @@ struct Reservation {
 
 enum class Grow : uint8_t { Granted, Waiting, Refused };
 
+// The key of a growth for the frame as a whole (Frame::grow), naming no slot or stream region: its refusal refuses no
+// stream slot. Not 0, which is a slot's default key; a slot declared with this key is never refused by such a growth.
+constexpr uint32_t kWholeFrame = ~uint32_t(0);
+
 class Frame {
 public:
     virtual ~Frame() = default;
@@ -420,7 +448,7 @@ public:
     // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting (then `done(granted,
     // why)` is called on the completion thread when served or refused), or Refused at once (larger than the budget
     // could ever hold). A refusal leaves the frame with what it had, and makes every live recording of the frame whose
-    // Stream slot of `key` is not yet bound Refused at once.
+    // Stream slot of `key` is not yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -448,7 +476,9 @@ uint64_t textureBytes(const TextureDesc&);
 // A draw or dispatch takes one pushed block of at most kPushBytes on every class (Vulkan's guaranteed
 // maxPushConstantsSize), whose first field is by convention the pass's root pointer. A kPassNoAddress pass has all 128
 // bytes for its parameter values and its textures' handles; the layer reserves none. Draws pull vertices through
-// pointers: there are no vertex buffers, bind groups or layouts.
+// pointers: there are no vertex buffers, bind groups or layouts. At record time the layer checks that a block is at
+// most kPushBytes; neither the layer nor the shader tool checks its size or its fields' offsets against the shader's
+// block, which its user keeps in step (byte for byte with the Slang declaration).
 constexpr uint32_t kPushBytes = 128;
 
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
@@ -470,8 +500,12 @@ struct ShaderModule {
     std::vector<uint8_t> spirv;  // Vulkan
     std::string msl;             // Metal: Metal Shading Language
     std::vector<ShaderEntry> entries;
-    // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): NoContraction on
-    // every floating-point result in SPIR-V, `#pragma METAL fp contract(off)` in the Metal text.
+    // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): in SPIR-V,
+    // NoContraction on every result of the core floating-point arithmetic (negate, add, subtract, multiply, divide,
+    // remainder, modulo, the vector and matrix products, dot); extended instructions (GLSL.std.450: an explicit fma,
+    // mix, length) are kept and left undecorated, so how a device rounds one is its driver's. In the Metal text,
+    // `#pragma METAL fp contract(off)` as the first line. Without the mark a driver may or may not contract: nothing is
+    // promised either way.
     bool noContract = false;
     // The module carries `//! mutation-safe`: its author's declaration that no loop bound, index, address or table
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
@@ -510,6 +544,12 @@ struct RenderPipelineDesc {
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
+// Device::computePipeline and ::renderPipeline may be called from any thread while frames are in flight: the driver's
+// create call is made under no layer lock, and the device's lock is taken only to raise a refusal.
+// The layer keeps no pipeline alive. Its owner keeps one until every recording that drew or dispatched with it is done
+// (its onDone has run, or would have) and none of its lists is still being recorded (List, Recording); a recording
+// done with lists ended and never submitted holds no use of it (they never run). The sanitize and thread-sanitize
+// presets make a breach a named fatal of the layer.
 class Pipeline {
 public:
     virtual ~Pipeline() = default;
@@ -618,7 +658,8 @@ struct BumpPool {
     BumpForm form = BumpForm::Unguarded;
     BumpDemand demand = BumpDemand::Exact;  // the kernel's, a static property of it: for whoever sizes the retry
 };
-// A pool's header as read back (bump.slang's BumpCounter, word for word), judged by its form.
+// A pool's header as read back (bump.slang's BumpCounter, word for word), judged by its form. Fixed: four 32-bit words
+// in this order (used, capacity, restLo, restHi), 16 bytes.
 struct BumpCounterWords {
     uint32_t used = 0;      // the use counter
     uint32_t capacity = 0;  // as written
@@ -698,7 +739,9 @@ inline constexpr uint64_t kTimestampNotYet = ~uint64_t(0);
 // is the same either way.
 enum class NativeSafety : uint8_t { Undeclared, MutationSafe };
 
-// One command list of a recording, recorded by one thread. Passes are opened in graph order; opening a pass out of
+// One command list of a recording, recorded by one thread. The lists of a recording are recorded in any order, on any
+// threads, at once (tests: Differential.DerivedEqualsOracleOnManyThreads records a segment's lists on threads of their
+// own); within a list, passes are opened in graph order (Recording.PassesOpenInGraphOrderAndAsDeclared). Opening a pass out of
 // order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
 // recording Refused). Level, layer and area are arguments of recording and no part of the graph, whose use names the
 // whole slot, so they change no dependency. Every pointer it hands out is valid until the pass's end().
@@ -794,7 +837,8 @@ public:
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
     // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
-    // reads it to give its verdict. Empty otherwise.
+    // reads it to give its verdict. Empty otherwise. It takes the device's lock for the state check and copies nothing:
+    // the span is the slot's own memory, valid while the recording is.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
     // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
     // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the
@@ -869,7 +913,9 @@ public:
     // GPU work. What a readback and a close need.
     virtual Serial mark() = 0;
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
-    // produces frames calls it. wait(mark()) always returns, a lost device's included: every submission outstanding
+    // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
+    // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
+    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
     // on a lost device is delivered as Failed. The device holds what it answers with in fixed memory, so a long-lived
     // device holds the same however many submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;

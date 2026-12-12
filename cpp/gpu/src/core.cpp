@@ -1646,6 +1646,7 @@ void DeviceImpl::forgetLive(RecordingImpl& r) {
 }
 
 void FrameImpl::refuseStreams(uint32_t key, const std::string& why, Deferred& d) {
+    if (key == kWholeFrame) return;  // a growth for the frame as a whole names no slot
     for (auto& r : liveOfFrame())
         for (uint32_t s = 0; s < r->slots.size(); ++s)
             if (r->pendingAt(s) && r->graph->slots[s].key == key) {

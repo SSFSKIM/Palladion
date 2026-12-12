@@ -25,8 +25,15 @@ struct SubmissionRec;
 namespace palladion::gpu::trace {
 
 // Facts a device of the class would report: an Apple8 Metal device, or a Vulkan 1.3 device with the required features,
-// each with timestamps, 8 GiB of memory budget and no transfer queue.
+// each with timestamps, 8 GiB of memory budget and no transfer queue. Its values are no contract: read a device's
+// facts() for what it reports.
 DeviceFacts factsFor(DeviceClass);
+// On the trace device a texture's footprint is its bytes (textureBytes, alignment 1), so need(g).textures ==
+// needOf(g, cls).textures, and need(g) == needOf(g, cls). On any device needOf counts each texture at its bytes where
+// need counts what the backend places; in practice that is never less (needOf a lower bound), which no API guarantees.
+// Default budgets (DeviceOptions::budgets unset) are fractions of the facts' memory budget, which are tuning. What a
+// test may rely on, with factsFor's facts: a frame budget of at least 256 MiB, and resident, derived and surface
+// budgets of at least 64 MiB each.
 
 // A module with no code, named by the test's own id, with one compute, vertex and fragment entry each ("main", "vs",
 // "fs").

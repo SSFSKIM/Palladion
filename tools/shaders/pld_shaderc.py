@@ -794,8 +794,10 @@ def compile_module(src: Path, out_dir: Path, namespace: str, includes: list[str]
 # NO_CONTRACT (--no-contract): contraction pinned off. In SPIR-V every result of the core floating-point arithmetic
 # opcodes in NO_CONTRACT_OPS (negate, add, subtract, multiply, divide, remainder, modulo, the vector and matrix products,
 # the dot product) is decorated NoContraction, which is what Slang's `precise` emits, applied to the whole module.
-# Extended instructions (GLSL.std.450) are not decorated: Fma is a fused operation by definition, and how a driver
-# implements mix, length or the like inside one instruction is the driver's. In the Metal text, the first line is
+# Extended instructions (GLSL.std.450: Fma, mix, length and the like) are kept in place and left undecorated. Whether a
+# device rounds an Fma once is its driver's (SPIR-V does not constrain it without NoContraction, Vulkan gives fma the
+# precision of a*b+c, and a driver may lower it to a multiply and an add), and is measured per device by whoever relies
+# on it. No record says why they were left undecorated. In the Metal text, the first line is
 # `#pragma METAL fp contract(off)` (MSL 4.1 section 1.6.3: MTLMathModeSafe still fuses a*b+c within a statement, and
 # Slang drops `precise` on Metal). The module value's `noContract` is set when, and only when, the library was built so.
 
