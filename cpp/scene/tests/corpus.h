@@ -64,9 +64,10 @@ inline void styled(Package& s, std::uint32_t n, double width = 0.05, double fill
 }
 
 /// Every mode of `--all-modes` over frames [0, duration + 2): no differing frame, no frame refused
-/// by one side only, no class split or merged. Returns the results, for a fixture's own checks.
+/// by one side only, no class split or merged, and no frame past K5.d's switch unless the fixture
+/// says it crosses the switch (`past_switch`). Returns the results, for a fixture's own checks.
 inline std::vector<VerifyResult> expect_same(const std::string& name, const Built& b,
-                                             std::vector<double> inputs = {}) {
+                                             std::vector<double> inputs = {}, bool past_switch = false) {
   std::vector<VerifyResult> out;
   ir::Diagnostics d;
   auto e = eval::SceneEvaluator::create(*b.container, d, inputs);
@@ -80,6 +81,7 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     std::string why;
     for (const std::string& ex : r->examples) why += "\n  " + ex;
     EXPECT_TRUE(r->ok()) << name << ": " << summary(*r) << why;
+    if (!past_switch) EXPECT_EQ(r->refused_past_switch, 0u) << name << ": " << summary(*r);
     out.push_back(*r);
   }
   return out;

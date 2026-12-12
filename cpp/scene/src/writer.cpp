@@ -177,7 +177,7 @@ std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   d->scene3 = tier1();
   d->view = view(d->scene3->draws.empty() && d->scene3->cards.empty());
   d->overlay = overlay();
-  if (!unresolved_.empty()) return nullptr;
+  if (!unresolved_.empty() || !switched_.empty()) return nullptr;
   std::vector<Hash> steps;
   steps.reserve(d->overlay.size());
   for (const auto& s : d->overlay) steps.push_back(s->hash);
@@ -485,10 +485,13 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
   // K5.d's re-based form enters here (the header), as `rebased_draws(n, i, transform, out, *scene,
   // fills ? fill : nullopt, strokes ? stroke : nullopt, width, opacity)` under `scene && in_view`.
-  // Until M3b carries it, a draw trunk's writer takes past the switch is noted (past_switch) and
-  // written in the plain form at its place, so the frame's other refusals stay production's; the
-  // worker refuses the frame by name when there is none. M3b's carry removes this guard.
-  if (scene && prep(i).in_view && past_switch(n, i, transform)) switched_.push_back(i);
+  // Until M3b carries it, a draw trunk's writer takes past the switch is not written and refuses
+  // its frame by name (past_switch), never written in the plain form. M3b's carry removes this
+  // guard.
+  if (scene && prep(i).in_view && past_switch(n, i, transform)) {
+    switched_.push_back(i);
+    return;
+  }
   const auto geom = geometry(n, i, k);
   if (!geom) return;
   const Affine2 m = affine2f(eval::affine2(transform));

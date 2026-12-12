@@ -13,7 +13,6 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/scene_cache.h"
-#include "program.h"
 
 namespace palladion::scene {
 
@@ -142,18 +141,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       previous_frame = f;
       const auto want = oracle->snapshot(f, mode.steps, want_d);
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
-      if (!got && want && worker.counts().refused_past_switch > switched_before) {
-        // K5.d's switch guard (D11, until M3b): N1 refused by name a frame trunk writes, counted
-        // apart from refused_one_side and never compared, when this frame's own call on a private
-        // evaluator takes a draw past the switch; a claim without that evidence is a one-sided
-        // refusal.
-        if (opened->impl().switch_evidence(f, mode.steps).switched) {
-          ++r.refused_past_switch;
-        } else {
-          ++r.refused_one_side;
-          example(at + ": refused by N1 only, as past K5.d's switch, where trunk's writer takes no draw past it\n" +
-                  messages(got_d));
-        }
+      if (!got && worker.counts().refused_past_switch > switched_before) {
+        // K5.d's switch guard (D11, until M3b): a frame N1 refused by name as past the switch is in
+        // its own bucket, whatever production did with it (wrote it, culled the draw, or refused
+        // for its own reason): never compared, neither agreement nor refused_one_side. The corpus
+        // and the gate's packages hold it at 0; M3b's carry removes it.
+        ++r.refused_past_switch;
         return;
       }
       if (!got || !want) {

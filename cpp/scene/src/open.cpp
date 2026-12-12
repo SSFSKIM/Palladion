@@ -97,7 +97,6 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.stages.verify_ms = ms_since(t);
 
   t = Clock::now();
-  o.inputs = options.inputs;
   o.evaluator = eval::SceneEvaluator::create(o.container, diagnostics, options.inputs);
   if (!o.evaluator) return nullptr;
   o.stages.create_ms = ms_since(t);
@@ -271,19 +270,6 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.counts.overlay_resident = o.overlay_resident;
   o.counts.memo_nodes = o.geometry_slots;
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
-  return out;
-}
-
-SwitchEvidence OpenedScene::Impl::switch_evidence(std::int64_t frame, std::uint32_t shutter_steps) const {
-  SwitchEvidence out;
-  std::lock_guard lock(switch_oracle_mutex);
-  if (!switch_oracle) {
-    switch_oracle = eval::SceneEvaluator::create(container, out.diagnostics, inputs);
-    if (!switch_oracle) return out;
-  }
-  const std::uint64_t before = eval::switched_draws(*switch_oracle);
-  out.written = switch_oracle->snapshot(frame, shutter_steps, out.diagnostics).has_value();
-  out.switched = out.written && eval::switched_draws(*switch_oracle) > before;
   return out;
 }
 

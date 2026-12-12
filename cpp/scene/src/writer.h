@@ -107,8 +107,8 @@ class Writer {
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved. With `past_switch()` set, the sections hold those draws in the plain form: the
-  /// worker never gives them out, and reads them only for production's own refusals. `pin` is held by the description (the opened scene), and so is the generation.
+  /// resolved, or with `past_switch()` set when a draw is past K5.d's switch. `pin` is held by the
+  /// description (the opened scene), and so is the generation.
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.

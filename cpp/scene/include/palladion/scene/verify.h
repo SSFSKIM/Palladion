@@ -45,8 +45,10 @@ struct VerifyResult {
   std::uint64_t differing = 0;         // frames whose bytes or refusal messages differ
   std::uint64_t refused_one_side = 0;  // refused by one side only
   std::uint64_t refused_both = 0;
-  /// Frames N1 refused as past K5.d's switch while trunk wrote them (D11's guard until M3b carries
-  /// the re-based form): counted apart, never refused_one_side and never compared.
+  /// Frames N1 refused as past K5.d's switch (D11's guard until M3b carries the re-based form),
+  /// whatever production did with them (wrote them, culled the draw, or refused for its own
+  /// reason): their own bucket, never compared, never refused_one_side. Not in ok(); the corpus
+  /// and pld-scene verify's exit hold it at 0 on every package that does not cross the switch.
   std::uint64_t refused_past_switch = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
   std::uint64_t merged = 0;  // digests whose frames have more than one production key

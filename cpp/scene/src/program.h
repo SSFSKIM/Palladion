@@ -213,24 +213,10 @@ void check_place(std::span<const std::int32_t> place, std::size_t owned);
 
 namespace palladion::scene {
 
-/// What a private evaluator says of a frame refused past K5.d's switch (D11, until M3b).
-struct SwitchEvidence {
-  bool written = false;   // production writes the frame
-  bool switched = false;  // and that call's writer took a draw past the switch
-  ir::Diagnostics diagnostics;  // its refusal, when it refuses
-};
-
 struct OpenedScene::Impl {
   std::vector<std::uint8_t> bytes;  // the package's file, owned (ir::Container is spans over it)
   ir::Container container;
   std::optional<eval::SceneEvaluator> evaluator;
-  std::vector<double> inputs;  // as opened (OpenOptions::inputs)
-  /// The switch guard's evidence: the frame on an evaluator of this scene's own that nothing else
-  /// calls, one call at a time, so switched_draws' advance is that frame's alone (the shared
-  /// evaluator's counter is advanced by every worker's self-check). Made at first need.
-  SwitchEvidence switch_evidence(std::int64_t frame, std::uint32_t shutter_steps) const;
-  mutable std::mutex switch_oracle_mutex;
-  mutable std::optional<eval::SceneEvaluator> switch_oracle;
   const detail::EvalImpl* e = nullptr;
   std::unique_ptr<detail::Varies> varies;
   OpenStages stages;
