@@ -399,7 +399,7 @@ TEST(Targets, AWriteThatDiscardsIsCaughtByThePoison) {
 // run from 0 with no gap (in either form every add that is granted precedes, on the counter, every add that is
 // refused); the demand read back is exact; and once anything was refused, the words held reach within one request of
 // the capacity. The take-back form (the forms' negative control) is held only to its words, recorded and not asserted.
-enum BumpForm32 : uint32_t { kUnguarded = 0, kTakeBack = 1, kGuarded = 2, kCas = 3 };
+enum BumpForm32 : uint32_t { kUnguarded = 0, kTakeBack = 1, kGuarded = 2 };
 struct BumpRound {
     BumpCounterWords header;
     uint64_t restStart = 0;  // the demand counter's start (so it carries)
@@ -432,9 +432,7 @@ std::string bumpProblems(const BumpRound& r, uint32_t requests, uint32_t capacit
         if (!r.pool[i]) return "word " + std::to_string(i) + " unheld below the held words' end";
     const BumpCounterWords& h = r.header;
     const uint64_t rest = h.rest() - r.restStart;
-    if (form == kCas) {
-        if (h.used != held) return "the cursor (" + std::to_string(h.used) + ") is not the words held";
-    } else if (form == kUnguarded) {
+    if (form == kUnguarded) {
         if (h.used + rest != demand)
             return "the use counter plus the demand counter is " + std::to_string(h.used + rest) + ", not the demand " +
                    std::to_string(demand);
@@ -634,8 +632,7 @@ struct CostPush {
     uint32_t n = 0, form = 0, mix = 0, loops = 0;
 };
 const char* const kCostForm[] = {"the unguarded add (bumpTake, shipped for compute)", "the take-back form (reference)",
-                                 "the guarded add (bumpTakeGuarded, shipped for rasterised stages)",
-                                 "the compare-and-swap form (ruled out; reference)"};
+                                 "the guarded add (bumpTakeGuarded, shipped for rasterised stages)"};
 
 // One round of csBumpCost, the dispatch timed by a Timestamp pair when `timed`; the header and the pool read back.
 BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity, uint32_t form, uint32_t mix,
@@ -662,8 +659,7 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
             if (q != bumpPass) return l.timestamp(q);
             PassEncoder* e = l.compute(q);
             if (!e) return false;
-            // The compare-and-swap and take-back references take the unguarded form's declaration: what the check
-            // counts is the same (one add of at most the largest request a thread, or none past the capacity).
+            // The take-back reference takes the unguarded form's declaration: what the check counts is the same.
             e->bump({.use = 0, .capacity = capacity, .maxRequest = mix == 1 ? 1u : 5u,
                      .form = form == kGuarded ? BumpForm::Guarded : BumpForm::Unguarded});
             CostPush cp{e->address(0), e->address(1), threads, form, mix, loops};
@@ -785,9 +781,9 @@ TEST(Bump, AnIndirectDispatchsGuardHoldsAGpuWrittenCountAboveItsMaximum) {
 // request) and one 1-word request per thread, each with a capacity that holds the whole demand and one that holds an
 // eighth of it; and the loop cell, 16 requests of mixed sizes per thread on 2^16 threads against an eighth. The arms:
 // the unguarded add against the guarded add on this compute dispatch (the figure the composite's writer rules the
-// helper's one form on), with the take-back and compare-and-swap references; the compare-and-swap form is not run on
-// Metal, where its command buffer timed out at 2^20 requests (gate run 20261212-043330-c12-n2-gpu-layer-217ba5c-96708).
-// In each cell the take-back reference's failed rounds are printed; two kinds of cell have no power by construction
+// helper's one form on), with the take-back reference. The compare-and-swap form the ruling replaced is not run: its
+// figures are recorded (gate run 20261212-043330-c12-n2-gpu-layer-217ba5c-96708), its command buffer timed out on
+// Metal, and on the L4 it took about 80 s of each run. In each cell the take-back reference's failed rounds are printed; two kinds of cell have no power by construction
 // and say so: a capacity that holds the whole demand never takes back, and one-word requests cannot overlap under the
 // take-back form. Each arm is checked every round; the figures are the median GPU time of the dispatch.
 TEST(BumpCost, FormsWithoutValidation) {
@@ -803,11 +799,6 @@ TEST(BumpCost, FormsWithoutValidation) {
     Kernels k(*d);
     auto p = k.compute(shaders::forms(), "csBumpCost");
     ASSERT_TRUE(p);
-    const bool metal = d->facts().backend == Backend::Metal;
-    if (metal)
-        std::printf("[gpu-battery] %s: %s; bump cost: %s not run (its command buffer timed out on Metal at 2^20 "
-                    "requests)\n",
-                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(), kCostForm[kCas]);
     constexpr uint32_t rounds = 5;
     struct Cell {
         uint32_t threads, mix, loops;
@@ -834,15 +825,11 @@ TEST(BumpCost, FormsWithoutValidation) {
         const uint32_t capacity = uint32_t(cell.fits ? demand : demand / 8);
         uint32_t takeBackFailed = 0;
         std::string example;
-        for (uint32_t form : {kUnguarded, kGuarded, kTakeBack, kCas}) {
-            if (form == kCas && metal) continue;
+        for (uint32_t form : {kUnguarded, kGuarded, kTakeBack}) {
             std::vector<uint64_t> ns;
             for (uint32_t round = 0; round < rounds; ++round) {
                 const BumpRound r = costRound(*d, *p, cell.threads, capacity, form, cell.mix, cell.loops, true);
-                // In the loop cell the references stop at a refusal without counting a rest, so only their words are
-                // checked there.
-                const uint32_t checkForm = cell.mix == 2 && form == kCas ? kTakeBack : form;
-                const std::string problem = bumpProblems(r, requests, capacity, checkForm, checkMix);
+                const std::string problem = bumpProblems(r, requests, capacity, form, checkMix);
                 if (form == kTakeBack) {
                     if (!problem.empty()) ++takeBackFailed, example = problem;
                 } else {

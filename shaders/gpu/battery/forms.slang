@@ -155,9 +155,8 @@ void csWriteArgs(uint3 t : SV_DispatchThreadID) {
 //      can hand out overlapping words, so it is a reference only.
 //   2: the guarded add (bumpTakeGuarded), shipped for rasterised stages; measured here on a compute dispatch, the
 //      figure the composite's writer rules the helper's one form on.
-//   3: the compare-and-swap form the ruling replaced (a loop per request claiming [old, old + n) by compare-and-swap,
-//      counting the demand in 64 bits), a reference only, kept here and in no shipped module. Not run on Metal: its
-//      command buffer timed out there at 2^20 requests.
+// The compare-and-swap form the ruling replaced is not kept: its figures are in the report (gate run 20261212-043330),
+// its command buffer timed out on Metal, and on the L4 it cost about 80 s of each run.
 // `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each; 2: `loops` requests per thread,
 // in a loop, of mixed sizes: request id r = i * loops + k asks for (r % 5) + 1 words and marks them r + 1 (checked as
 // mix 0 over every request). In every form a thread stops at its first refusal; forms 0 and 2 then add the rest of its
@@ -173,28 +172,7 @@ struct CostPush {
 };
 [[vk::push_constant]] ConstantBuffer<CostPush> gCost;
 
-// The compare-and-swap form: [old, old + words) claimed whole by compare-and-swap of the use counter, or kRefused; the
-// request counted in the demand counter (64 bits) first, as that form counted every request.
-uint casTake(BumpCounter* c, uint words) {
-    uint lo;
-    InterlockedAdd(c->restLo, words, lo);
-    if (lo + words < lo) InterlockedAdd(c->restHi, 1u);
-    const uint capacity = c->capacity;
-    uint old;
-    InterlockedAdd(c->used, 0u, old);
-    while (old <= capacity && words <= capacity - old) {
-        uint seen;
-        InterlockedCompareExchange(c->used, old, old + words, seen);
-        if (seen == old) return old;
-        old = seen;
-    }
-    return 0xFFFFFFFFu;
-}
-
-uint costTake(uint words) {
-    if (gCost.form == 3) return casTake(gCost.counter, words);
-    return bumpByForm(gCost.counter, gCost.form, words);
-}
+uint costTake(uint words) { return bumpByForm(gCost.counter, gCost.form, words); }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
