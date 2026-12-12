@@ -751,10 +751,11 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
 // The three forms' cost without validation (the script's cost run: PALLADION_GPU_COST=1, PALLADION_GPU_NO_VALIDATION=1),
 // indicative and untimed (not under tools/measure; the GPU possibly shared). Cells: the battery's mix (1 to 5 words a
 // request) and one 1-word request per thread, each with a capacity that holds the whole demand and one that holds an
-// eighth of it; and the loop cell, 16 one-word requests per thread on 2^16 threads against an eighth. In each cell the
-// take-back reference runs beside the arms and the rounds it fails the check are printed: a cell where it never fails
-// has no power to show a race, and says so (a capacity that holds the whole demand never takes back, so those cells
-// have none by construction). Each arm is checked every round; the figures are the median GPU time of the dispatch.
+// eighth of it; and the loop cell, 16 requests of mixed sizes per thread on 2^16 threads against an eighth. In each
+// cell the take-back reference runs beside the arms and the rounds it fails the check are printed. Two kinds of cell
+// have no power by construction and say so: a capacity that holds the whole demand never takes back, and one-word
+// requests cannot overlap under the take-back form (its first refusal finds the pool full, and held words never return).
+// Each arm is checked every round; the figures are the median GPU time of the dispatch.
 TEST(BumpCost, ThreeFormsWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
@@ -763,6 +764,7 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
     PLD_GPU_OPEN(d, o);
     // Without validation as the device reports it, not as asked (design section 17): else the row is refused.
     ASSERT_TRUE(testkit::unvalidated(*d));
+    testkit::writeManifest(*d);  // the no-validation row's own manifest
     if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     Kernels k(*d);
     auto p = k.compute(shaders::forms(), "csBumpCost");
@@ -772,18 +774,22 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
         uint32_t threads, mix, loops;
         bool fits;
         const char* what;
+        const char* noPowerBecause;  // set where the take-back reference cannot fail by construction
     };
     const Cell cells[] = {
-        {1u << 20, 0, 0, true, "2^20 requests of 1 to 5 words, capacity the whole demand"},
-        {1u << 20, 0, 0, false, "2^20 requests of 1 to 5 words, capacity an eighth"},
-        {1u << 20, 1, 0, true, "2^20 requests of 1 word, capacity the whole demand"},
-        {1u << 20, 1, 0, false, "2^20 requests of 1 word, capacity an eighth"},
-        {1u << 16, 2, 16, false, "2^16 threads of 16 one-word requests in a loop, capacity an eighth"},
+        {1u << 20, 0, 0, true, "2^20 requests of 1 to 5 words, capacity the whole demand",
+         "a capacity that holds the whole demand never takes back"},
+        {1u << 20, 0, 0, false, "2^20 requests of 1 to 5 words, capacity an eighth", nullptr},
+        {1u << 20, 1, 0, true, "2^20 requests of 1 word, capacity the whole demand",
+         "a capacity that holds the whole demand never takes back"},
+        {1u << 20, 1, 0, false, "2^20 requests of 1 word, capacity an eighth",
+         "one-word requests cannot overlap under the take-back form"},
+        {1u << 16, 2, 16, false, "2^16 threads of 16 requests of 1 to 5 words in a loop, capacity an eighth", nullptr},
     };
     for (const Cell& cell : cells) {
         // The check sees each request as a thread of its own in the loop cell (its words carry request ids).
         const uint32_t requests = cell.mix == 2 ? cell.threads * cell.loops : cell.threads;
-        const uint32_t checkMix = cell.mix == 2 ? 1 : cell.mix;
+        const uint32_t checkMix = cell.mix == 2 ? 0 : cell.mix;
         uint64_t demand = 0;
         for (uint32_t i = 0; i < requests; ++i) demand += bumpWords(i, checkMix);
         const uint32_t capacity = uint32_t(cell.fits ? demand : demand / 8);
@@ -813,8 +819,9 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
                         testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what, takeBackFailed,
                         rounds, example.c_str());
         else
-            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference never failed the check: no power\n",
-                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what);
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference never failed the check: no power%s%s\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what,
+                        cell.noPowerBecause ? ", by construction: " : "", cell.noPowerBecause ? cell.noPowerBecause : "");
         RecordProperty(std::string("take_back_failed: ") + cell.what, int(takeBackFailed));
     }
     EXPECT_TRUE(testkit::noErrors(*d));

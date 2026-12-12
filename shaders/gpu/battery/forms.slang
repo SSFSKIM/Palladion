@@ -119,9 +119,10 @@ void csBumpScript(uint3 t : SV_DispatchThreadID) {
 //   form 3: the floor form. One fetch-and-add per request on a counter that only grows; a request is handed out iff
 //           old + words <= capacity, and the overshoot is never handed out. The counter is the demand (below 2^32: see
 //           the report on the bound), so the 64-bit demand is not counted beside it.
-// `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each; 2: `loops` one-word requests
-// each, in a loop (request k of thread i writes i * loops + k + 1), the cell that gives the take-back reference its
-// best chance to fail where the others do not.
+// `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each; 2: `loops` requests per thread,
+// in a loop, of mixed sizes: request id r = i * loops + k asks for (r % 5) + 1 words and marks them r + 1 (checked as
+// mix 0 over every request). One-word requests cannot make the take-back form overlap (its first refusal finds the pool
+// full, and held words never return), so only mixed sizes give its reference a chance to fail.
 struct CostPush {
     BumpCounter* counter;
     uint* pool;
@@ -178,8 +179,11 @@ void csBumpCost(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCost.n) return;  // n is a multiple of 64: every lane of a wave is active
     if (gCost.mix == 2) {
         for (uint k = 0; k < gCost.loops; ++k) {
-            const uint at = costTake(1u);
-            if (!bumpRefused(at)) gCost.pool[at] = t.x * gCost.loops + k + 1u;
+            const uint id = t.x * gCost.loops + k;
+            const uint words = id % 5u + 1u;
+            const uint at = costTake(words);
+            if (bumpRefused(at)) continue;
+            for (uint w = 0; w < words; ++w) gCost.pool[at + w] = id + 1u;
         }
         return;
     }
