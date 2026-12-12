@@ -186,6 +186,33 @@ TEST(SceneOpening, ThreadsOpeningOneColdKeyCreateOneScene) {
   }
 }
 
+/// The cache's key resolves omitted runtime inputs from the package: the defaults given
+/// explicitly and left implicit are one scene, created once.
+TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
+  Package s;
+  const E lift = s.slider("lift");
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(6);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto* slots = b->container->package()->runtime_inputs();
+  ASSERT_TRUE(slots && slots->size() == 1);
+  SceneCache cache;
+  ir::Diagnostics d;
+  const auto implicit = cache.open(b->file, d);
+  OpenOptions given;
+  given.inputs = {slots->Get(0)->default_value()};
+  const auto explicit_ = cache.open(b->file, d, given);
+  ASSERT_TRUE(implicit && explicit_) << messages(d);
+  EXPECT_EQ(implicit, explicit_);
+  EXPECT_EQ(cache.counts().opened, 1u);
+  const auto again = cache.open(*b->container, d, given);
+  EXPECT_EQ(again, implicit);
+  EXPECT_EQ(cache.counts().opened, 1u);
+}
+
 /// Every geometry hash a description names (2D geometry and meshes), and by draw: (overlay step or
 /// card, entity, ordinal among the entity's draws there) -> its geometry hash.
 struct Named {

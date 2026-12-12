@@ -57,8 +57,9 @@ class SceneCache {
   SceneCacheCounts counts() const;
 
  private:
-  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, std::span<const std::uint8_t> bytes,
-                                                    ir::Diagnostics& diagnostics, const OpenOptions& options);
+  std::shared_ptr<const OpenedScene> lookup_or_open(const ir::Hash& package, const std::vector<double>& inputs,
+                                                    std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                                                    const OpenOptions& options);
   mutable std::mutex mutex_;
   std::size_t bound_;
   std::list<ir::Hash> lru_;  // most recent first
