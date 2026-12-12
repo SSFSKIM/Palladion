@@ -278,7 +278,8 @@ public:
     virtual size_t components() const = 0;
     virtual const ComponentDesc& component(size_t) const = 0;
     virtual Location location(size_t component) const = 0;
-    // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry).
+    // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry). New memory at
+    // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here.
     virtual bool resize(size_t component, uint64_t bytes) = 0;
 };
 
@@ -579,7 +580,8 @@ class PassEncoder {
 public:
     virtual ~PassEncoder() = default;
     // The GPU address of the slot a declared use names (its first byte): the only way to an address for a slot. Zero
-    // for a texture slot, a refused slot, or a kPassNoAddress pass.
+    // for a texture slot, a refused slot, or a kPassNoAddress pass. Zero (and handle() zero, location() empty, native()
+    // null) once the recording has stopped: a stopped recording's pass records nothing more (Recording).
     virtual uint64_t address(uint32_t use) const = 0;
     // The 8-byte value a shader's DescriptorHandle<T> takes for a texture slot a use names (sampled for a Read, storage
     // for a write).
@@ -609,7 +611,10 @@ public:
     // header of its own (another offset).
     virtual void bump(const BumpPool&) = 0;
     // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
-    // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device.
+    // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device. It
+    // is borrowed for the pass alone: the caller records into it until the pass's end() and never after. What it may
+    // name stays alive while the list is recorded, whatever happens to the recording meanwhile (Recording), so commands
+    // recorded into it after a stop are discarded with the list, never run; but a caller asking after a stop gets null.
     virtual void* native() = 0;
     virtual void end() = 0;
 };
@@ -691,12 +696,14 @@ public:
 };
 
 // A recording's lifetime as its lists see it: nothing a recording holds is released while one of its lists is still
-// being recorded. A list is being recorded from its first opened pass until it ends, is refused, or the recording's
-// last handle goes (its lists go with it). When a segment fails or is rejected, or the recording is refused or
-// dropped, while another thread records a later list, what that verdict drops (a kept slot, a slot's memory, a placed
-// texture) goes back only once every such list has finished; until then a pass already open records nothing more
-// (its calls do nothing and count nothing, the stop having been counted once), and its end() and the list's end()
-// touch nothing freed. The list's end() then returns false: the list will not run.
+// being recorded. A list is being recorded from its first opened pass until its native recording has ended or been
+// discarded: at its end(), at a refusal of its end(), or when the recording's last handle goes (its lists go with it,
+// their native recordings discarded first). When a segment fails or is rejected, the recording is refused or dropped,
+// or a product it binds is resized, while another thread records a later list, what that drops (a kept slot, a slot's
+// memory, a placed texture, the product's old memory) goes back only once every such list has finished; until then a
+// pass already open records nothing more (its calls do nothing and count nothing, the stop having been counted once),
+// and its end() and the list's end() touch nothing freed. The list's end() then returns false: the list will not run.
+// A list of a stopped recording that is never ended keeps all of it until the recording's last handle goes.
 class Recording {
 public:
     virtual ~Recording() = default;

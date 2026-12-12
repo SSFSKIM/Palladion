@@ -9,6 +9,8 @@
 #include <gtest/gtest.h>
 
 #include <array>
+#include <chrono>
+#include <random>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
@@ -26,7 +28,10 @@ constexpr uint64_t KiB = 1024;
 
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
-    ~Fixture() { EXPECT_EQ(t->badFrees(), 0u) << "the core freed an allocation that was not alive"; }
+    ~Fixture() {
+        EXPECT_EQ(t->badFrees(), 0u) << "the core freed an allocation that was not alive";
+        EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
+    }
     explicit Fixture(DeviceClass c = DeviceClass::VulkanCore, DeviceOptions o = {}) {
         if (!o.budgets.frame) o.budgets.frame = 64 * KiB;
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
@@ -782,6 +787,100 @@ TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
     EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "and its slot's memory";
     EXPECT_EQ(f.submit(r, 1), 0u) << "its later segment never runs";
     EXPECT_EQ(f.d().errorCount(), 1u) << "the fault alone: the open pass's calls after it count nothing";
+}
+
+// The lifetime rule (gpu.h, Recording) as one property over seeded interleavings. Each list is recorded on a thread of
+// its own, which opens its pass (pushing the addresses the pass's uses name), then ends its list or abandons it, a
+// pass left open among them, and lets go of its handle; meanwhile another thread submits segments, fails them or has
+// its hook reject them, drops the recording, resizes its products, releases its frame and lets go of its own handle,
+// in an order the seed picks. Nothing a native list names is freed or unplaced while that list is still recorded or in
+// flight, and once everything is over, everything is freed. PLD_LIFETIME_SEEDS sets how many seeds run.
+TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
+    const char* env = std::getenv("PLD_LIFETIME_SEEDS");
+    const int seeds = env ? std::atoi(env) : 300;
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    Builder b;
+    const uint32_t a = b.scratch(256), tex = b.texture(), p = b.product(false, 256), q = b.product(true, 256);
+    b.compute({{a, W, kStageCompute}, {p, R, kStageCompute}, {q, W, kStageCompute}});         // 0: list 0, segment 0
+    b.render({{tex, W, kStageColorTarget}, {a, R, kStageFragment}, {q, R, kStageFragment}});  // 1: list 1, segment 1
+    b.compute({{a, RW, kStageCompute}, {p, R, kStageCompute}});                               // 2: list 2, segment 1
+    b.lists({1, 2}).segments({1});
+    const PassGraph g = b.build();
+    const Reservation need = f.d().need(g);
+    const uint64_t baseline = f.t->liveAllocations();
+    auto jitter = [](std::mt19937& rng) {
+        if (rng() % 2) std::this_thread::yield();
+        else std::this_thread::sleep_for(std::chrono::microseconds(rng() % 40));
+    };
+    for (int seed = 0; seed < seeds; ++seed) {
+        SCOPED_TRACE("seed " + std::to_string(seed));
+        std::mt19937 rng{uint32_t(seed)};
+        std::shared_ptr<Frame> frame = f.d().admit(f.d().frameBudget(), need).frame;
+        ASSERT_TRUE(frame);
+        auto pp = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
+        auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "q"}}, "q");
+        std::shared_ptr<Recording> r = f.d().record(frame, g, Bindings{{{}, {}, {pp, 0, nullptr, 0}, {qq, 0, nullptr, 0}}});
+        ASSERT_EQ(r->refusal(), "");
+        const bool reject = rng() % 3 == 0;
+        r->onSegment([reject](SegmentEvent& e) {
+            if (reject) e.reject("rejected by its hook");
+        });
+        std::vector<std::thread> lists;
+        for (uint32_t li = 0; li < 3; ++li)
+            lists.emplace_back([&, li, mine = r, s = rng()]() mutable {
+                std::mt19937 lr{s};
+                List* l = mine->list(li);
+                jitter(lr);
+                PassEncoder* e = li == 1 ? l->render(1, std::array{Attachment{.use = 0}}) : l->compute(li);
+                if (e) {
+                    uint64_t push[4] = {};
+                    for (uint32_t u = 0; u < 3; ++u) push[u] = e->address(u);
+                    jitter(lr);
+                    if (li == 1) e->draw(pipe.get(), push, sizeof push, 3);
+                    else e->dispatch(pipe.get(), push, sizeof push, 1);
+                    jitter(lr);
+                    if (lr() % 5) e->end();  // else left open: the list's end is refused, or never comes
+                }
+                if (lr() % 5) l->end();  // else abandoned
+                jitter(lr);
+                mine.reset();
+            });
+        bool released = false;
+        for (int step = 0; step < 14; ++step) {
+            jitter(rng);
+            switch (rng() % 8) {
+                case 0:
+                    if (r) f.submit(r, 0);
+                    break;
+                case 1:
+                    if (r) f.submit(r, 1);
+                    break;
+                case 2: f.t->complete(0, rng() % 2 == 0, "a fault"); break;
+                case 3:
+                    if (r && rng() % 3 == 0) r->drop();
+                    break;
+                case 4: pp->resize(0, 256); break;
+                case 5: qq->resize(0, 256); break;
+                case 6:
+                    if (!released && rng() % 2) frame->release(), released = true;
+                    break;
+                case 7:
+                    if (rng() % 3 == 0) r.reset();
+                    break;
+            }
+        }
+        for (std::thread& t : lists) t.join();
+        if (r) f.submit(r, 0), f.submit(r, 1);
+        f.t->completeAll();
+        r.reset();
+        if (!released) frame->release();
+        frame.reset(), pp.reset(), qq.reset();
+        ASSERT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
+        ASSERT_EQ(f.t->badFrees(), 0u);
+        ASSERT_EQ(f.t->placedTextures(), 0u);
+        ASSERT_EQ(f.t->liveAllocations(), baseline) << "everything is freed once it is over";
+    }
 }
 
 TEST(Submit, WaitThrowsOnAFailedSubmission) {
