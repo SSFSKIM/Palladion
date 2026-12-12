@@ -1690,6 +1690,75 @@ TEST(Device, AnOwnersObjectsAreMadeWithNoLayerLockHeld) {
     f.t->refuseAllocationsAfter(~uint64_t(0));
 }
 
+// What an owner lets go of at an idle point is freed at once, but with no lock of the layer's held (the threading model:
+// a freeing driver call is made outside the device's lock): a product's memory, a range's, a surface's planes.
+TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
+    Fixture f;
+    const uint64_t before = f.t->liveAllocations();
+    {
+        auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+        auto r = f.d().allocate(f.d().residentBudget(), 256, "r");
+        TextureDesc td;
+        td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+        auto t = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+        auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+        ASSERT_TRUE(s[0]);
+    }
+    EXPECT_EQ(f.t->liveAllocations(), before) << "an idle owner's frees did not happen at once";
+    // A refused product or surface gives back what it had made: its first component's memory, its first plane's.
+    f.t->refuseAllocationsAfter(1);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    f.t->refuseAllocationsAfter(1);
+    PlaneDesc plane;
+    plane.kind = SlotKind::Texture;
+    plane.texture.format = Format::R8Unorm, plane.texture.width = plane.texture.height = 16;
+    plane.texture.usage = kTexSampled;
+    EXPECT_FALSE(f.t->surface({plane, plane}, "s"));
+    f.t->refuseAllocationsAfter(~0ull);
+    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's frees did not happen at once";
+    EXPECT_EQ(f.t->freesUnderLock(), 0u) << "a free made under a layer lock";
+}
+
+// A growth's callback is handed to its deferred call by move: no copy of what it captured is destroyed under a lock of
+// the layer's, whether the growth is refused by its frame's release, granted, or refused by the circle rule.
+TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
+    std::atomic<int> underLock{0};
+    struct Copied {
+        std::atomic<int>* underLock;
+        explicit Copied(std::atomic<int>* u) : underLock(u) {}
+        Copied(const Copied& o) : underLock(o.underLock) {}
+        ~Copied() {
+            if (detail::layerLocksHeld()) ++*underLock;
+        }
+    };
+    {
+        // a's growth is refused by its frame's release, which makes the room that grants b's.
+        Fixture f;
+        auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(2 * KiB);
+        int granted = 0, refused = 0;
+        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; }),
+                  Grow::Waiting);
+        EXPECT_EQ(b->grow(1, 6 * KiB, [c = Copied(&underLock), &granted](bool g, const std::string&) { granted += g; }),
+                  Grow::Waiting);
+        a->release();
+        EXPECT_EQ(refused, 1);
+        EXPECT_EQ(granted, 1);
+        b->release(), c->release();
+    }
+    {
+        // Refused by the circle rule: every frame holding memory on the budget waits to grow; the youngest is refused.
+        Fixture f;
+        auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+        int refused = 0;
+        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock)](bool, const std::string&) {}), Grow::Waiting);
+        b->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; });
+        EXPECT_EQ(refused, 1) << "the circle rule refused nothing";
+        a->release(), b->release();
+    }
+    EXPECT_EQ(underLock.load(), 0) << "a copy of a growth callback's capture was destroyed under a layer lock";
+}
+
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
     Fixture f, other;

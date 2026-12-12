@@ -117,6 +117,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<Serial, std::vector<TraceList*>> inFlight;
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
     uint64_t madeUnderLock[16] = {};  // allocations asked for by a thread holding a lock of the layer's, by MemKind
+    uint64_t freedUnderLock = 0;      // frees made by a thread holding a lock of the layer's
     std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     // The device was lost (TraceDevice::lose), with its verdict: a submission made after is failed with it, never run.
     bool lost = false;
@@ -244,7 +245,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     void free(const detail::Allocation& a) override {
+        const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
+        if (underLock) ++freedUnderLock;
         detail::countDriver(detail::DriverOp::Released);
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
@@ -551,6 +554,11 @@ uint64_t TraceDevice::liveAllocations() const {
 uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->madeUnderLock[size_t(kind)];
+}
+
+uint64_t TraceDevice::freesUnderLock() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->freedUnderLock;
 }
 
 uint64_t TraceDevice::nativeListsAlive() const {

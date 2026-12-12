@@ -1415,8 +1415,9 @@ void FrameImpl::maybeFinish(Deferred& d) {
     surfaces.clear();
     if (waiting) {
         waiting = false;
-        auto done = std::move(waitDone);
-        if (done) d.push_back([done] { done(false, "the frame was released"); });
+        // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
+        if (waitDone) d.push_back([done = std::move(waitDone)] { done(false, "the frame was released"); });
+        waitDone = nullptr;
     }
     budget_->credit(reserved_);
     reserved_ = 0;
@@ -1562,8 +1563,8 @@ void DeviceImpl::serveGrowths(Deferred& d) {
         f->budget_->charge(f->waitBytes);
         f->reserved_ += f->waitBytes;
         f->waiting = false;
-        auto done = std::move(f->waitDone);
-        if (done) d.push_back([done] { done(true, ""); });
+        if (f->waitDone) d.push_back([done = std::move(f->waitDone)] { done(true, ""); });
+        f->waitDone = nullptr;
     }
     frames_.erase(std::remove_if(frames_.begin(), frames_.end(), [](const auto& w) { return w.expired(); }),
                   frames_.end());
@@ -1587,10 +1588,11 @@ void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
         }
         if (any && all && youngest) {
             youngest->waiting = false;
-            auto done = std::move(youngest->waitDone);
-            const std::string why = "every frame holding memory on budget '" + b->name() +
-                                    "' waits to grow: the youngest's growth is refused";
-            if (done) d.push_back([done, why] { done(false, why); });
+            std::string why = "every frame holding memory on budget '" + b->name() +
+                              "' waits to grow: the youngest's growth is refused";
+            if (youngest->waitDone)
+                d.push_back([done = std::move(youngest->waitDone), why = std::move(why)] { done(false, why); });
+            youngest->waitDone = nullptr;
             return;
         }
     }
@@ -2739,7 +2741,10 @@ void DeviceImpl::giveStaging(const Allocation& a) {
 
 void DeviceImpl::retire(Retired r) {
     if (!r.alloc.id && !r.placed && r.entry == kNoTableIndex) return;
-    if (freesHere()) return freeNow({r});
+    // At an idle point an owner's drop is freed at once, but once its hold of the lock is released (a freeing driver call
+    // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
+    // kept below and freed by the destructor.
+    if (freesHere() && !m_.closing()) return m_.defer([this, r] { freeNow({r}); });
     if (r.alloc.id && !r.alloc.texture && r.alloc.kind == MemKind::Resident && r.entry == kNoTableIndex) {
         spare_.emplace(std::make_pair(int(MemKind::Resident), r.alloc.bytes), r.alloc);
     } else {

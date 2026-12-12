@@ -99,6 +99,8 @@ public:
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
     // an owner's creating calls outside the device's lock).
     uint64_t allocationsUnderLock(detail::MemKind kind) const;
+    // Frees the core made while its thread held a lock of the layer's (the model frees outside the device's lock).
+    uint64_t freesUnderLock() const;
     // Textures placed in arenas (texture slots) and not yet unplaced.
     uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).
