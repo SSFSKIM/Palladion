@@ -1915,15 +1915,17 @@ def test_a_fold_is_checked_on_the_value_it_emits() -> None:
 # These scenes are built for the test. The recorded cases that meet this refusal (gen0271 and
 # own0257) reach the owners table's ModelStopped once the remedy is applied, so they cannot
 # show that the remedied scene builds.
-def _succession_with_group(inner, **kw):
-    """A maker of `Succession(Write(a), inner(), **kw)`'s scene, or, given True, of the same
-    members in a Sequential's (the refusal's remedy as worded); each scene's objects are new."""
+def _succession_with_group(inner, first: float = 1, **kw):
+    """A maker of `Succession(Write(a, run_time=first), inner(), **kw)`'s scene, or, given
+    True, of the same members in a Sequential's (the refusal's remedy as worded); each
+    scene's objects are new."""
 
     def scene(seq: bool):
         a, group = subject("a"), inner()
         s = TL.Scene(fps=30)
         s.add(a, *group.mobjects)
-        s.timeline = TL.Sequential(Write(a, 1), group) if seq else TL.Succession(Write(a, 1), group, **kw)
+        lead = Write(a, 1, run_time=first)
+        s.timeline = TL.Sequential(lead, group) if seq else TL.Succession(lead, group, **kw)
         return s, group
 
     return scene
@@ -1971,3 +1973,12 @@ def test_a_group_in_a_succession_meeting_both_causes_is_refused_with_both_facts(
                     "rate or run time maps its members' time (the rate smooth), and its window there is not whole "
                     "frames (31.5 frames at 30 fps), which Manim samples frame by frame: write the Succession as a "
                     "Sequential.")
+
+
+def test_a_group_whose_window_starts_off_the_frame_grid_is_refused_with_the_facts() -> None:
+    """The group's own length is whole frames (60), but the member before it, of 0.55 s,
+    puts its start at frame 16.5."""
+    text = _refused_then_remedied(_succession_with_group(_whole_inner, first=0.55))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
+                    "Succession is not whole frames (60 frames from frame 16.5 at 30 fps), which Manim samples "
+                    "frame by frame: write the Succession as a Sequential.")
