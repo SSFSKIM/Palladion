@@ -7,9 +7,11 @@
 # every tuning field's sweep, and the whole job once under the oracle and twice under the poison mode; beside them,
 # recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
-# and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh in check mode, which runs
-# N2's run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/), clears every inherited validation,
-# executor and selection override, and fails by name when one of the role's executors did not run or ran no test.
+# and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
+# run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/) after clearing every inherited validation,
+# executor, selection and GTEST_* override, and fails by name unless each of the role's executors ran and completed and
+# passed every GraphCheck test the binary lists (a skip fails). Its output and graph-check.log carry each executor's
+# name and validation mode, and no absolute path or NAME=value assignment.
 # linux is not a host of this job until the lock defines the cpu-vulkan extra; when it does, the script requires the
 # extra only where $PALLADION_GATE_HOST is linux.
 # Proposed for premerge once M3 has landed, after one untimed run on each host it names.
@@ -19,15 +21,3 @@ needs = ["build"]
 run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
 
-[[job]]
-# On demand (no group: `tools/gate run graph-cost --host mac,l4`, each run on the composite writer's word): what the
-# rules this plan questions cost on each GPU (Sizes/GraphCost.*: the contraction pin, rounding in the kernel against
-# the store's conversion and the target's own pack, the 80-byte parameter block, a separate package kernel against its
-# specialised form; GraphCostWarm.*: warming a class's pipelines), WITHOUT validation, through run_graph_check.sh in
-# cost mode (the host's GPU executor alone, behind the battery's pid lock). Indicative, not a timed row: not under
-# tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device reports.
-name = "graph-cost"
-hosts = ["mac", "l4"]
-needs = ["build"]
-run = 'cpp/graph/check/run_graph_check.sh cost build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
-timeout = 20
