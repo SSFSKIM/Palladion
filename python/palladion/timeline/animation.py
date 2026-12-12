@@ -413,6 +413,7 @@ class Animation(Item):
         lag = self.lag_ratio
         if count <= 1 or lag == 0:
             return self.rate_func(p)
+        _lagged(self, count)
         full = (count - 1) * lag + 1
         return self.rate_func(p * full - index * lag)
 
@@ -485,6 +486,18 @@ class Animation(Item):
 
 
 Animation._original__init__ = Animation.__init__
+
+
+# The compile's record of lagged parts while its leaves emit (`Compiler._count_lagged`): a
+# callable `(animation, count)`, called where `alpha` gives several parts their own progress
+# under a lag; None elsewhere.
+_LAGGED: contextvars.ContextVar = contextvars.ContextVar("lagged", default=None)
+
+
+def _lagged(x, count: int) -> None:
+    record = _LAGGED.get()
+    if record is not None:
+        record(x, count)
 
 
 # The stand-ins of the compile running now (`played`): one per wrapper for the whole

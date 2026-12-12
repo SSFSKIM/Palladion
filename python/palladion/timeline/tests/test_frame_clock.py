@@ -730,15 +730,14 @@ def test_two_succession_members_on_one_object_as_builders_are_refused() -> None:
 
 def test_two_succession_members_on_one_object_without_builders_are_refused() -> None:
     """The same acceptance case with no builder, along (0, 0)->(1, 0) in 0.13 s then (1, 0)->(0, 1)
-    in 0.12 s of one dot: MoveAlongPath then MoveAlongPath is no row of the Succession turns
-    table (C3's cut, 2026-12-12), so under the option it is refused."""
+    in 0.12 s of one dot: two members of one Succession on one object, refused under the option
+    (C3's ruling, 2026-12-12)."""
     a = _dot(R)
     lin = P.linear
     g = P.Succession(P.MoveAlongPath(a, P.Line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), run_time=0.13, rate_func=lin),
                      P.MoveAlongPath(a, P.Line([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), run_time=0.12, rate_func=lin))
-    _refused(_manim(g, TL.Wait(0.1), mobjects=(a,)), _turn_refused(
-        "MoveAlongPath", "MoveAlongPath", "Dot", re.escape("MoveAlongPath then MoveAlongPath in a Succession is no "
-                                                          "pinned pair")))
+    _refused(_manim(g, TL.Wait(0.1), mobjects=(a,)), _group_cowrite("MoveAlongPath", "MoveAlongPath", "Dot",
+                                                                     "Succession"))
 
 
 # -- succession()'s refusals under the option (limit (f)) ------------------------------------
@@ -1273,14 +1272,6 @@ def _group_cowrite(a: str, b: str, node: str, group: str = "AnimationGroup") -> 
             f": under {CLOCK} this build does not draw an object two members of one group write."))
 
 
-def _turn_refused(a: str, b: str, node: str, why: str, succession: str = "Succession") -> str:
-    """Two direct members of a Succession writing one object in turn, not admitted by the table."""
-    return (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" + re.escape(
-        f" both write {node}, in turn in the {succession} at ") + ".*" + re.escape(" in the play at ") + ".*" +
-        re.escape(f": under {CLOCK} this build draws an object two members of a Succession write in turn only for a "
-                  "pair a release run pins, under the conditions it covered, and here ") + why + re.escape("."))
-
-
 RUNS = Path(__file__).resolve().parents[4] / "docs" / "doperpowers" / "ledgers" / "2026-12-11-p1-c3-frame-clock-runs"
 
 
@@ -1312,7 +1303,9 @@ def test_the_gap_is_refused_as_a_co_write(rate) -> None:
 @pytest.mark.parametrize("case", ["reversed", "at the end", "finishes early", "two animations"])
 def test_writers_never_names_a_refused_writer(monkeypatch, case) -> None:
     """A co-write is refused before any clip is written: when the pass refuses, the compile's
-    author map (what `Compiler.writers` answers from) is empty, and no planning hook is reached."""
+    author map (what `Compiler.writers` answers from), read after the refusal, is empty, and no
+    planning step is reached (the base warps, the animations' `_plan`, the generated clips, the
+    updaters' plan: each after the pass)."""
     from palladion.timeline.compile import Compiler
 
     if case == "two animations":
@@ -1324,17 +1317,24 @@ def test_writers_never_names_a_refused_writer(monkeypatch, case) -> None:
         s, _, _ = _gap_scene(lambda t: t, **{"reversed": {"order": "succ, leaf"},
                                              "at the end": {"wait": 0.96, "turn": 0.04, "fps": 10},
                                              "finishes early": {"turn": 0.2, "tail": 0.2}}[case])
-    authors, planned = [], []
+    compilers, planned = [], []
     orig = Compiler._f1_cowrites
 
     def spy(self):
-        authors.append(dict(self.authors))
+        compilers.append(self)
         return orig(self)
+
+    def step(name):
+        def reached(self, *args, **kwargs):
+            planned.append(name)
+        return reached
     monkeypatch.setattr(Compiler, "_f1_cowrites", spy)
-    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: planned.append(compiler)))
+    for name in ("_emit_base_warps", "_hooks", "_write_generated"):
+        monkeypatch.setattr(Compiler, name, step(name))
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: planned.append("updaters")))
     with pytest.raises(NotImplementedError, match=_COWRITE + "$"):
         s.to_wire()
-    assert authors == [{}] and planned == []
+    assert len(compilers) == 1 and compilers[0].authors == {} and planned == []
 
 
 def test_the_gap_listed_the_other_way_is_a_refused_co_write() -> None:
@@ -1420,15 +1420,17 @@ def test_a_writer_of_its_own_clips_with_no_changes_counts_by_its_handles(first) 
     _refused(s, _cowrite(type(pair[0]).__name__, type(pair[1]).__name__, "Square"))
 
 
-def test_a_wait_beside_a_writer_and_a_rows_pair_in_turn_build() -> None:
-    """A Wait writes nothing; a builder then a FadeOut of one object in one Succession is a row
-    of the table (succession_turns.out, builder->FadeOut)."""
+def test_a_wait_beside_a_writer_builds_and_a_pair_in_turn_is_refused() -> None:
+    """A Wait writes nothing; a builder then a FadeOut of one object in one Succession is two
+    writers of it (succession_turns.out, builder->FadeOut, refused since the table's withdrawal)."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square()
     s.add(a)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Wait(1.0), a.animate.shift(P.RIGHT)))
+    s.to_wire()
     s.timeline = TL.Sequential(TL.Parallel(TL.Wait(1.0), a.animate.shift(P.RIGHT)),
                                P.Succession(a.animate(run_time=1.0).shift(P.UP), P.FadeOut(a, run_time=0.2)))
-    s.to_wire()
+    _refused(s, _group_cowrite("AnimationBuilder", "FadeOut", "Square", "Succession"))
 
 
 @pytest.mark.parametrize("lag", [1.0, 0.5])
@@ -1507,6 +1509,40 @@ def test_every_change_speed_is_refused() -> None:
         "function."))
 
 
+def _past_end() -> str:
+    return re.escape("FadeOut at ") + ".*" + re.escape(
+        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function, at progress 1 and "
+        "past it, gives a value other than 1. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim applies "
+        "FadeOut at its progress past 1 on each frame to the play's end and keeps Square in the scene until then. "
+        "Taking the remedy changes FadeOut's length, so its frames move. Give `FadeOut` its play's run time, "
+        "`run_time=1.0`.")
+
+
+def _past_end_scene(rate):
+    """past_end.py's scene: a red square of side 1, FadeOut(a, 0.5 s) beside Wait(1) at 10 fps,
+    then a 0.1 s play of another object."""
+    s = TL.Scene(fps=10, frame_clock="manim")
+    a, z = P.Square(side_length=1.0, color=R, **SOLID), _sq05(G).move_to([0.0, 3.0, 0.0])
+    s.add(z, a)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5, rate_func=rate), TL.Wait(1.0)),
+                               z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+def test_a_short_remover_whose_rate_passes_1_past_its_end_is_refused_for_that_rate(pld_ir) -> None:
+    """past_end.out (the re-read's finding 11): FadeOut(a, 0.5 s) beside Wait(1). Under t -> t the
+    release applies it at progress 1.2 to 1.8 on frames 6 to 9, its opacity below 0 and drawn as
+    nothing (the centre pixel black): the refusal says what differs, the rate past the end, not that
+    the square comes back. Under linear (which holds 1 past 1) it builds, every frame the run's."""
+    _refused(_past_end_scene(lambda t: t), re.escape("FadeOut at ") + ".*" + re.escape(
+        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function, at progress 1 and "
+        "past it, gives a value other than 1. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim applies "
+        "FadeOut at its progress past 1 on each frame to the play's end and keeps Square in the scene until then. ")
+        + ".*")
+    _compare_run(pld_ir, _past_end_scene(P.linear), "FadeOut(a, 0.5 s, linear) beside Wait(1)", "centre",
+                 run="past_end.out", after=1, names={"a": "red"})
+
+
 def test_a_short_remover_drawn_again_past_its_end_is_refused() -> None:
     """gap_edges.out R1: FadeOut under t * (2 - t) is drawn again past its end (fill 0.16 at frame 7,
     0.64 at 9), where this build's presence takes it off at its end (gap_edges_p1.out)."""
@@ -1515,11 +1551,7 @@ def test_a_short_remover_drawn_again_past_its_end_is_refused() -> None:
     s.add(a, w)
     s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5, rate_func=lambda t: t * (2 - t)),
                                            P.Indicate(w, run_time=1.0)))
-    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(
-        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function, given progress "
-        "from 1 on, draws it again. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim draws FadeOut from its end at "
-        "its rate there and keeps Square on screen to the play's end. Taking the remedy changes FadeOut's length, so "
-        "its frames move. Give `FadeOut` its play's run time, `run_time=1.0`."))
+    _refused(s, _past_end())
     s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=1.0, rate_func=lambda t: t * (2 - t)),
                                            P.Indicate(w, run_time=1.0)))
     s.to_wire()  # the remedy as worded
@@ -1607,19 +1639,18 @@ def _resume_scene(item, extra=()):
 def test_a_short_succession_on_an_object_that_follows_builds() -> None:
     """The release resumes the object at the Succession's hand-offs and at its own end, inside
     an AnimationGroup too (resume.out: frame 12 of 30), where this build's freezes end: G1
-    does not refuse it. resume.out's two Indicates of one object are no row of the Succession
-    turns table, so they are refused; one Indicate then a Wait builds."""
+    does not refuse it. resume.out's two Indicates of one object are two writers of it in one
+    Succession, refused; one Indicate then a Wait builds."""
     _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2))).to_wire()
     _resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2)),
                                              P.FadeIn(P.Dot(), run_time=0.4))).to_wire()
     _refused(_resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2))),
-             _turn_refused("Indicate", "Indicate", "Square",
-                           re.escape("Indicate then Indicate in a Succession is no pinned pair")))
+             _group_cowrite("Indicate", "Indicate", "Square", "Succession"))
 
 
 def test_the_reviews_succession_is_g3s_and_its_wait_builds() -> None:
     """The review's repro with its Indicate made a Wait (an Indicate then a ReplacementTransform
-    of one object is no row of the Succession turns table), Succession(Wait(0.2),
+    of one object are two writers of it in one Succession, refused), Succession(Wait(0.2),
     ReplacementTransform(a, Circle(), 0.2)), is refused for its end (G3: the target comes on at
     the play's end), not by G1, and the remedy as worded builds."""
     def make(wait):
@@ -1652,8 +1683,8 @@ def test_a_lagged_group_around_a_succession_takes_a_wait_for_its_plain_members()
 
 def test_a_follower_under_two_indicates_in_a_succession_is_refused() -> None:
     """resume.out's moving case, Succession(Indicate(a, 0.2), Indicate(a, 0.2)) beside b's 1 s move,
-    whose frames this build matched from the Succession's end: two Indicates of one object are no
-    row of the Succession turns table, so it is refused under the option."""
+    whose frames this build matched from the Succession's end: two Indicates of one object are two
+    writers of it in one Succession, so it is refused under the option."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square(side_length=3.0, color=R, **SOLID)
     b = P.Circle(radius=1.0, color=G, **SOLID)
@@ -1661,8 +1692,7 @@ def test_a_follower_under_two_indicates_in_a_succession_is_refused() -> None:
     s.add(a, b)
     s.timeline = TL.Sequential(TL.Parallel(P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2)),
                                            b.animate(run_time=1).shift(P.RIGHT)))
-    _refused(s, _turn_refused("Indicate", "Indicate", "Square",
-                              re.escape("Indicate then Indicate in a Succession is no pinned pair")))
+    _refused(s, _group_cowrite("Indicate", "Indicate", "Square", "Succession"))
 
 
 # -- a root child's length is its play's, not its Succession's last finish (re-review R1, R2) ----
@@ -1900,15 +1930,14 @@ def test_a_succession_remover_whose_window_is_not_its_own_draws_the_releases_fra
 
 @pytest.mark.parametrize("case", ["zero-length member", "ease_in_sine"])
 def test_moves_of_one_dot_in_turn_in_a_succession_are_refused(case) -> None:
-    """MoveAlongPath then MoveAlongPath is no row of the table (V10's two small populations,
-    nonown_members.out, handoff_paths.out)."""
+    """Two members of one Succession on one dot (V10's two small populations, nonown_members.out,
+    handoff_paths.out)."""
     d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
     g = (P.Succession(_along(d, (0, 0), (1, 0), 0.2), _along(d, (1, 0), (1, 1), 0), _along(d, (1, 1), (2, 1), 0.2))
          if case == "zero-length member" else
          P.Succession(_along(d, (0, 0), (1, 0), 0.3), _along(d, (1, 0), (1, 1), 0.4), rate_func=P.ease_in_sine))
-    _refused(_manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), _turn_refused(
-        "MoveAlongPath", "MoveAlongPath", "Dot", re.escape("MoveAlongPath then MoveAlongPath in a Succession is no "
-                                                          "pinned pair")))
+    _refused(_manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)),
+             _group_cowrite("MoveAlongPath", "MoveAlongPath", "Dot", "Succession"))
 
 
 def test_a_succession_member_of_no_length_shows_its_end_at_its_hand_off(pld_ir) -> None:
@@ -1917,18 +1946,19 @@ def test_a_succession_member_of_no_length_shows_its_end_at_its_hand_off(pld_ir) 
     dot, so losing it shows. Every frame is the run's."""
     d = _dot(R)
     g = P.Succession(TL.Wait(0.2), _move(d, (0, 0), (1, 1), 0), TL.Wait(0.2))
-    _compare_turns(pld_ir, _turn_scene(g, (d,), (d,)), "zero-length member", "centre")
+    _compare_run(pld_ir, _turn_scene(g, (d,), (d,)), "zero-length member", "centre")
 
 
-# -- the Succession turns table (C3's cut (b)): succession_turns.out -------------------------------
+# -- runs read in place: succession_turns.out, tfc_writers.out, lag_parts.out ----------------------
 
-def _turns_out() -> dict:
-    """succession_turns.out, read in place (absent is a failure): per block, per frame, per colour,
-    None where nothing is drawn (off the scene, no ink, no opacity), else (centre, box, opacity)."""
+def _runs_out(name: str = "succession_turns.out") -> dict:
+    """A run file in the frame format of succession_turns.py, read in place (absent is a failure):
+    per block, per frame, per subject, None where nothing is drawn (off the scene, no ink, no
+    opacity), else (centre, box, opacity)."""
     import ast
 
     out, rows = {}, None
-    for line in (RUNS / "succession_turns.out").read_text().splitlines():
+    for line in (RUNS / name).read_text().splitlines():
         if ": covered " in line and not line.startswith(" "):
             rows = out[line.split(": covered ", 1)[0]] = []
         elif line.startswith("  frame ") and rows is not None:
@@ -1952,29 +1982,49 @@ def _turn_scene(item, subjects, others=()):
     return s
 
 
-def _compare_turns(pld_ir, scene, block: str, read: str) -> None:
-    """The build's frames against the block's: what is drawn per colour on each frame (presence,
-    and the centre, or the box of Circumscribe's frame, and the opacity), N included."""
+def _compare_run(pld_ir, scene, block: str, read: str, run: str = "succession_turns.out", after: int = 3,
+                 names: dict | None = None) -> None:
+    """The build's frames against the run's block: the build's two plays last the block's play
+    and the `after` frames of the play after it (the release's frame count), and on each frame
+    what is drawn per colour (presence, and the centre, or the box, and the opacity), N included.
+    `names`: the run's subject -> the colour the build draws it in (each subject's own by default).
+    Under `read="centres"` the subjects share one colour and are compared as one sorted list of
+    centres and opacities."""
     evaluated, _, _, _ = _parity()
-    want = _turns_out()[block]
+    want = _runs_out(run)[block]
+    with pytest.MonkeyPatch.context() as mp:
+        assert _counts(mp, scene) == [len(want) - after, after], block
     p = pld_ir.build(scene)
     assert p.returncode == 0, p.stderr
-    names = {"red": "red", "blue": "blue"}
+    names = names or {}
+
+    def inked(d):
+        return d["box"] is not None and d["opacity"] > 1e-6 and \
+            (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)
     for k, row in enumerate(want):
         ds = evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
-        for colour, w in row.items():
-            got = [d for d in ds if d["colour"] == names[colour] and d["box"] is not None and d["opacity"] > 1e-6
-                   and (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)]
-            assert (not got) == (w is None), f"{block}: frame {k}: {colour}: built {got}, the release {w}"
+        if read == "centres":
+            colour = next(iter(set(names.values())))
+            got = sorted((((d["box"][0] + d["box"][2]) / 2, (d["box"][1] + d["box"][3]) / 2), d["opacity"])
+                         for d in ds if d["colour"] == colour and inked(d))
+            w = sorted((v[0], v[2]) for v in row.values() if v is not None)
+            assert len(got) == len(w), f"{block}: frame {k}: built {got}, the release {w}"
+            for (gc, go), (wc, wo) in zip(got, w):
+                np.testing.assert_allclose(gc, wc, atol=1e-5, err_msg=f"{block}: frame {k}")
+                np.testing.assert_allclose(go, wo, atol=1e-5, err_msg=f"{block}: frame {k} opacity")
+            continue
+        for subject, w in row.items():
+            got = [d for d in ds if d["colour"] == names.get(subject, subject) and inked(d)]
+            assert (not got) == (w is None), f"{block}: frame {k}: {subject}: built {got}, the release {w}"
             if w is None:
                 continue
             (x0, y0, x1, y1), op = got[0]["box"], got[0]["opacity"]
             if read == "box":
-                np.testing.assert_allclose((x0, y0, x1, y1), w[1], atol=2e-3, err_msg=f"{block}: frame {k}: {colour}")
+                np.testing.assert_allclose((x0, y0, x1, y1), w[1], atol=2e-3, err_msg=f"{block}: frame {k}: {subject}")
             else:
                 np.testing.assert_allclose(((x0 + x1) / 2, (y0 + y1) / 2), w[0], atol=1e-5,
-                                           err_msg=f"{block}: frame {k}: {colour}")
-            np.testing.assert_allclose(op, w[2], atol=1e-5, err_msg=f"{block}: frame {k}: {colour} opacity")
+                                           err_msg=f"{block}: frame {k}: {subject}")
+            np.testing.assert_allclose(op, w[2], atol=1e-5, err_msg=f"{block}: frame {k}: {subject} opacity")
 
 
 def _sq05(colour):
@@ -2026,39 +2076,29 @@ def _block(name):
     raise KeyError(name)
 
 
-def _blocks() -> list:
-    from palladion.timeline.compile import Compiler
-
-    return sorted({b for _, _, blocks in Compiler._SUCCESSION_TURNS.values() for b in blocks})
-
-
-def test_the_succession_turns_table_holds_the_five_rows_and_names_runs_that_exist() -> None:
-    from palladion.timeline.compile import Compiler
-
-    assert set(Compiler._SUCCESSION_TURNS) == {
-        ("Create", "FadeOut", "Circumscribe"), ("FadeIn", "FadeOut", "Succession"),
-        ("MoveAlongPath", "FadeOut", "Succession"), ("FadeIn", "MoveAlongPath", "Succession"),
-        ("AnimationBuilder", "FadeOut", "Succession")}
-    assert set(_blocks()) <= set(_turns_out())
-    assert "Create->FadeOut, two Circumscribes in a LaggedStart" not in _blocks()
+# succession_turns.out's blocks: the first pair the pass meets, (earlier, later, object, group)
+_PAIRS_RUNS = {
+    "Create->FadeOut, Circumscribe alone": ("Create", "FadeOut", "RoundedRectangle", "Circumscribe"),
+    "Create->FadeOut, two Circumscribes in a LaggedStart": ("Create", "FadeOut", "RoundedRectangle", "Circumscribe"),
+    "FadeIn->FadeOut": ("FadeIn", "FadeOut", "Square", "Succession"),
+    "MoveAlongPath->FadeOut": ("MoveAlongPath", "FadeOut", "Dot", "Succession"),
+    "FadeIn->MoveAlongPath": ("FadeIn", "MoveAlongPath", "Dot", "Succession"),
+    "FadeIn->MoveAlongPath->FadeOut, the owner's shape": ("FadeIn", "MoveAlongPath", "Dot", "Succession"),
+    "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart": ("FadeIn", "MoveAlongPath", "Dot", "Succession"),
+    "builder->FadeOut, ease_in_quad": ("AnimationBuilder", "FadeOut", "Square", "Succession"),
+    "builder->FadeOut, smooth": ("AnimationBuilder", "FadeOut", "Square", "Succession"),
+}
 
 
-@pytest.mark.parametrize("block", _blocks())
-def test_each_row_draws_its_runs_frames(pld_ir, block) -> None:
-    """Each row's run, every frame, N and visibility included, on this build's emission."""
-    scene, read = _block(block)
-    _compare_turns(pld_ir, scene, block, read)
-
-
-@pytest.mark.parametrize("block", ["Create->FadeOut, two Circumscribes in a LaggedStart",
-                                   "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart"])
-def test_the_rows_runs_inside_a_lagged_start_do_not_pin_them_and_are_refused(block) -> None:
-    """succession_turns.out's two LaggedStart blocks: from the first Succession's FadeOut end
-    the release keeps its object at opacity 0 to the group's end, where this build draws it again
-    (issue #2's remover restore), so no row admits a group above the Succession."""
+@pytest.mark.parametrize("block", sorted(_PAIRS_RUNS))
+def test_the_five_pairs_runs_are_refused_as_two_writers_of_one_object(block) -> None:
+    """C3's ruling (2026-12-12): the Succession turns table is withdrawn, so every block of
+    succession_turns.out (its five pairs, alone, in the owner's shape and inside a LaggedStart)
+    is two members of one group writing one object, refused by name under the option. The
+    blocks stay as run files; the zero-length member's is a fixture of its own."""
+    assert set(_PAIRS_RUNS) | {"zero-length member"} == set(_runs_out())
     scene, _ = _block(block)
-    with pytest.raises(NotImplementedError, match=r"inside which no run pins the pair\.$"):
-        scene.to_wire()
+    _refused(scene, _group_cowrite(*_PAIRS_RUNS[block]))
 
 
 class _Wrap(Animation):
@@ -2084,61 +2124,21 @@ class _Wrap(Animation):
         return rate
 
 
-_CONDITIONS = {  # case: (make the play from a square `a`, the refusal's reason, as a regular expression)
-    "rate": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), rate_func=P.smooth),
-             r"the Succession at .* has the rate smooth, not linear"),
-    "lag": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), lag_ratio=0.5),
-            re.escape("the Succession's lag_ratio is 0.5, not 1")),
-    "nested": (lambda a: P.LaggedStart(P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15)),
-                                       TL.Wait(0.1), lag_ratio=0.5),
-               r"the Succession sits in the LaggedStart at .*, inside which no run pins the pair"),
-    "group rate": (lambda a: P.LaggedStart(P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15)),
-                                           rate_func=P.smooth), None),  # refused before the pass: a group with a
-                                                                        # rate around a Succession (succession())
-    "remover early": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), TL.Wait(0.2)),
-                      r"FadeOut removes its object at frame \d+, not on the play's last frame \(\d+\), where no run "
-                      r"pins the pair"),
-    "wrapper": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), _Wrap(P.FadeOut(a, run_time=0.15))),
-                re.escape("a wrapper stands between the play and one of them")),
-    "two receivers": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(P.VGroup(a), run_time=0.15)),
-                      re.escape("they have not one receiver")),
-    "member rate": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1, rate_func=P.linear), P.FadeOut(a, run_time=0.15)),
-                    re.escape("their rates linear and smooth are not the run's (smooth, then smooth)")),
-    "no length": (lambda a: P.Succession(P.FadeIn(a, run_time=0), P.FadeOut(a, run_time=0.15)),
-                  re.escape("one of them has no length")),
-    "not direct": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.AnimationGroup(P.FadeOut(a, run_time=0.15))),
-                   re.escape("they are not both its direct members")),
-}
-
-
-@pytest.mark.parametrize("case", sorted(_CONDITIONS))
-def test_a_rows_pair_outside_its_conditions_is_refused(case) -> None:
-    """FadeIn then FadeOut is a row; its run covered a linear Succession with lag_ratio 1, linear
-    groups above it, no wrapper, one receiver, positive lengths and smooth members."""
-    make, why = _CONDITIONS[case]
-    a = _sq05(R)
-    s = _turn_scene(make(a), (a,))
-    _refused(s, _turn_refused("FadeIn", "FadeOut", "Square", why) if why is not None else
-             r"LaggedStart with a Succession.*")
-
-
 @pytest.mark.parametrize("case", ["F5a", "5e"])
 def test_a_builder_after_another_writer_in_a_succession_is_refused(case) -> None:
     """writers_adversarial.out F5a (Rotate then a builder: the release shrinks the square to width 0
     at frame 45, the builder's target being made with it) and writers_partition.out 5e (a builder
-    of VGroup(a, c), then one of a): no row."""
+    of VGroup(a, c), then one of a): two writers of one family in one Succession."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a, c = P.Square(side_length=2.0), P.Circle().shift(2 * P.RIGHT)
     s.add(a, c)
     if case == "F5a":
         s.timeline = TL.Sequential(P.Succession(P.Rotate(a, np.pi), a.animate(rate_func=P.linear).set_fill(opacity=0.8)))
-        _refused(s, _turn_refused("Rotate", "AnimationBuilder", "Square",
-                                  re.escape("Rotate then AnimationBuilder in a Succession is no pinned pair")))
+        _refused(s, _group_cowrite("Rotate", "AnimationBuilder", "Square", "Succession"))
     else:
         g = P.VGroup(a, c)
         s.timeline = TL.Sequential(P.Succession(g.animate.shift(P.RIGHT), a.animate.shift(0.5 * P.UP)))
-        _refused(s, r"AnimationBuilder at .* and AnimationBuilder at .* both write Square, in turn in the Succession "
-                    r"at .*AnimationBuilder then AnimationBuilder in a Succession is no pinned pair\.")
+        _refused(s, _group_cowrite("AnimationBuilder", "AnimationBuilder", "Square", "Succession"))
 
 
 @pytest.mark.parametrize("case", ["empty builder", "SpringTo"])
@@ -2198,6 +2198,17 @@ def test_writers_on_two_branches_of_a_play_are_refused_as_unordered() -> None:
         "play, so it does not draw an object both write."))
 
 
+def _lagged(cls: str, n: int, lag) -> str:
+    return (re.escape(f"{cls} at ") + ".*" + re.escape(f" lags its {n} parts (lag_ratio {lag!r}) under the rate "
+            "function ") + ".*" + re.escape(" in the play at ") + ".*" + re.escape(
+            f": under {CLOCK} the release gives a part a progress past 1 or below 0, which that rate function may "
+            "turn into a value beyond its ends, so this build does not draw it."))
+
+
+def _tt(t):
+    return t * (2 - t)
+
+
 @pytest.mark.parametrize("kind", ["FadeOut", "FadeIn", "builder"])
 @pytest.mark.parametrize("rate", ["t(2-t)", "smooth"])
 def test_a_lagged_leaf_over_parts_needs_a_proved_rate(kind, rate) -> None:
@@ -2206,7 +2217,7 @@ def test_a_lagged_leaf_over_parts_needs_a_proved_rate(kind, rate) -> None:
     0; FadeIn's first left at 0.75), for each class. Under smooth, which holds its ends, it builds."""
     s = TL.Scene(fps=10, frame_clock="manim")
     a, b = _sq05(R), _sq05(B).shift(P.UP)
-    rf = (lambda t: t * (2 - t)) if rate == "t(2-t)" else P.smooth
+    rf = _tt if rate == "t(2-t)" else P.smooth
     if kind != "FadeIn":
         s.add(a, b)
     x = {"FadeOut": lambda: P.FadeOut(a, b, run_time=0.5, lag_ratio=0.5, rate_func=rf),
@@ -2216,10 +2227,90 @@ def test_a_lagged_leaf_over_parts_needs_a_proved_rate(kind, rate) -> None:
     if rate == "smooth":
         s.to_wire()
     else:
-        _refused(s, re.escape(f"{type(x).__name__} at ") + ".*" + re.escape(" lags its 2 parts (lag_ratio 0.5) under "
-                 "the rate function ") + ".*" + re.escape(f" in the play at ") + ".*" + re.escape(
-                 f": under {CLOCK} the release gives each part a progress past 1 or below 0, which that rate function "
-                 "may turn into a value beyond its ends, so this build does not draw it."))
+        _refused(s, _lagged(type(x).__name__, 2, 0.5))
+
+
+def _lag_scene(item, added):
+    """lag_parts.py's scene: 10 fps, the block's play, then a 0.1 s play of another object."""
+    s = TL.Scene(fps=10, frame_clock="manim")
+    z = _sq05(G).move_to([0.0, 3.0, 0.0])
+    s.add(z, *added)
+    s.timeline = TL.Sequential(item, z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+def _sq_at(colour, x, y):
+    return _sq05(colour).move_to([float(x), float(y), 0.0])
+
+
+@pytest.mark.parametrize("case", ["FadeTransform", "ReplacementTransform to a VGroup", "TransformMatchingShapes",
+                                  "lag_ratio -2"])
+def test_the_parts_a_lowering_lags_count_its_aligned_and_ghost_families(case) -> None:
+    """lag_parts.out (the re-read's findings 5 and 6): the parts are the lowering's own. A
+    FadeTransform lags its source and the target's copy (the copy's opacity -1.25 on frame 0), a
+    ReplacementTransform its source aligned to the target's two members, a TransformMatchingShapes
+    its matched pieces (the second 1.25 behind its start on frame 0); a lag below -1 / (n - 1)
+    leaves the range too (opacity 1.44 to 3.24). Each refused under t(2-t)."""
+    a = _sq_at(R, 0, 0)
+    if case == "FadeTransform":
+        c = P.Circle(radius=0.25, color=G, **SOLID).move_to([1.0, 0.0, 0.0])
+        s, cls, lag = _lag_scene(P.FadeTransform(a, c, run_time=0.5, lag_ratio=0.5, rate_func=_tt), (a,)), \
+            "FadeTransform", 0.5
+    elif case == "ReplacementTransform to a VGroup":
+        g = P.VGroup(_sq_at(R, 1, 0), _sq_at(R, 1, 1))
+        s, cls, lag = _lag_scene(P.ReplacementTransform(a, g, run_time=0.5, lag_ratio=0.5, rate_func=_tt), (a,)), \
+            "ReplacementTransform", 0.5
+    elif case == "TransformMatchingShapes":
+        src, dst = P.VGroup(a, _sq_at(R, 0, 1)), P.VGroup(_sq_at(R, 1, 0), _sq_at(R, 1, 1))
+        s, cls, lag = _lag_scene(P.TransformMatchingShapes(src, dst, run_time=0.5, lag_ratio=0.5, rate_func=_tt),
+                                 (src,)), "TransformMatchingShapes", 0.5
+    else:
+        b = _sq_at(B, 0, 1)
+        s, cls, lag = _lag_scene(P.FadeOut(a, b, run_time=0.5, lag_ratio=-2, rate_func=_tt), (a, b)), "FadeOut", -2
+    _refused(s, _lagged(cls, 2, lag))
+
+
+@pytest.mark.parametrize("block", ["FadeOut(a, b), lag_ratio -0.5", "MoveAlongPath(VGroup(a, b), path), lag_ratio 0.5"])
+def test_a_lag_that_keeps_each_part_in_range_or_a_whole_move_builds_the_releases_frames(pld_ir, block) -> None:
+    """lag_parts.out: a lag of -0.5 over two parts keeps each one's progress in [0, 1] (b starts at
+    opacity 0.25), and MoveAlongPath moves its group whole at rate(alpha), its lag reaching
+    nothing; under t(2-t) both build, every frame the run's, N included."""
+    a, b = _sq_at(R, 0, 0), _sq_at(B, 0, 1)
+    x = (P.FadeOut(a, b, run_time=0.5, lag_ratio=-0.5, rate_func=_tt) if block.startswith("FadeOut") else
+         P.MoveAlongPath(P.VGroup(a, b), P.Line(P.LEFT, P.RIGHT), run_time=0.5, lag_ratio=0.5, rate_func=_tt))
+    _compare_run(pld_ir, _lag_scene(x, (a, b)), block, "centre", run="lag_parts.out", after=1)
+
+
+def _tfc_scene(block):
+    """tfc_writers.py's scene for `block`."""
+    s = TL.Scene(fps=10, frame_clock="manim")
+    z = _sq05(G).move_to([0.0, 3.0, 0.0])
+    a = _sq_at(R, 0, 0)
+    if block == "b.animate beside TransformFromCopy(a, b)":
+        b = _sq_at(B, 1, 1)
+        s.add(z, a, b)
+        play = TL.Parallel(b.animate.shift(P.RIGHT), P.TransformFromCopy(a, b))
+    else:
+        s.add(z, a)
+        play = TL.Parallel(P.TransformFromCopy(a, _sq_at(R, 1, 1)), P.TransformFromCopy(a, _sq_at(R, 2, -1)))
+    s.timeline = TL.Sequential(play, z.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+def test_a_transform_from_copy_beside_a_writer_of_its_target_is_refused() -> None:
+    """tfc_writers.out (the re-read's finding 1): TransformFromCopy(a, b) writes b, the release's
+    Transform(b, a.copy()) run backwards (the later of the two writers, it draws b from a's copy to
+    b's start: (0.5, 0.5) on frame 5); beside b.animate it is two writers of b."""
+    _refused(_tfc_scene("b.animate beside TransformFromCopy(a, b)"), _cowrite("AnimationBuilder",
+                                                                              "TransformFromCopy", "Square"))
+
+
+def test_two_transforms_from_copies_of_one_source_build_the_releases_frames(pld_ir) -> None:
+    """tfc_writers.out: TransformFromCopy(a, b) beside TransformFromCopy(a, c) only reads a, so it
+    builds; every frame the run's (a, b and c, all red, compared as one sorted list), N included."""
+    _compare_run(pld_ir, _tfc_scene("TransformFromCopy(a, b) beside TransformFromCopy(a, c)"),
+                 "TransformFromCopy(a, b) beside TransformFromCopy(a, c)", "centres", run="tfc_writers.out", after=1,
+                 names={"a": "red", "b": "red", "c": "red"})
 
 
 def _every_exported_animation(a, b):
@@ -2248,7 +2339,7 @@ def _every_exported_animation(a, b):
         "ApplyMatrix": (P.ApplyMatrix([[1, 0], [0, 1]], a), ()), "MatrixTransform": (P.MatrixTransform([[1, 0], [0, 1]], a), ()),
         "ApplyPointwiseFunctionToCenter": (P.ApplyPointwiseFunctionToCenter(lambda p: p, a), ()),
         "Rotate": (P.Rotate(a), ()), "Rotating": (P.Rotating(a), ()), "Broadcast": (P.Broadcast(a), ()),
-        "SpringTo": (P.SpringTo(a, (1.0, 0.0, 0.0), stiffness=100.0, damping=10.0), ()),
+        "SpringTo": (P.SpringTo(a, (1.0, 0.0, 0.0), stiffness=100.0, damping=10.0, run_time=1.0), ()),
         "FadeToColor": (P.FadeToColor(a, P.RED), ()), "ScaleInPlace": (P.ScaleInPlace(a, 2.0), ()),
         "ShrinkToCenter": (P.ShrinkToCenter(a), ()), "CyclicReplace": (P.CyclicReplace(a, b), ()),
         "Swap": (P.Swap(a, b), ()), "FadeTransform": (P.FadeTransform(a, b), ()),
@@ -2268,35 +2359,97 @@ def _every_exported_animation(a, b):
     return made, exported
 
 
-def test_every_exported_animation_writes_its_receivers_family_and_not_what_it_reads() -> None:
-    """C3's cut (c): a leaf other than a Wait writes the family of its receiver in every case, plus
-    what its changes name; arguments and paths it only reads are not its footprint. Walks every
-    animation class the SDK exports (a group through its leaves; ChangeSpeed is refused wherever it
-    sits)."""
-    from palladion.timeline.compile import Compiler
+# The ratchet's table (C3's ruling, 2026-12-12, item 2): every exported class whose receiver is not
+# its first argument's family, or that takes more than one object, with the objects it writes and
+# those it only reads, by hand from the release's source (manim 0.20.1) and this build's presence.
+# Named as `_every_exported_animation` builds them: `a` its first argument, `b` its second object,
+# `line` MoveAlongPath's path, `own` an object the animation makes. A target this build puts on
+# screen at the end is written (it reads the target there, where the release copies it at the start).
+_RECEIVERS = {
+    "TransformFromCopy": (("a",), ("b",)),  # made as (b, a): the release's Transform(a, b.copy()) backwards
+    "ReplacementTransform": (("a", "b"), ()),  # writes a, then puts b on in its place
+    "ClockwiseTransform": (("a", "b"), ()),  # the release's Transform(a, b) copies b; this build puts b on
+    "CounterclockwiseTransform": (("a", "b"), ()),
+    "FadeTransform": (("a", "b"), ()),  # Group(a, b.copy()), then b put on
+    "FadeTransformPieces": (("a", "b"), ()),
+    "TransformMatchingShapes": (("a", "b"), ()),  # a's pieces, then b put on
+    "CyclicReplace": (("a", "b"), ()),  # Group(a, b)
+    "Swap": (("a", "b"), ()),
+    "FadeIn": (("a",), ("b",)),  # target_position=b: its centre read
+    "FadeOut": (("a",), ("b",)),
+    "GrowFromPoint": (("a",), ("b",)),  # the point it grows from
+    "MoveAlongPath": (("a",), ("line",)),  # the path
+    "AnimationBuilder": (("a",), ("b",)),  # a.animate.next_to(b)
+    "FocusOn": (("own",), ("b",)),  # a Dot it makes, on b
+    "Flash": (("own",), ("b",)),  # lines it makes, around b
+    "Circumscribe": (("own",), ("a",)),  # a frame it makes, around a
+    "Broadcast": (("own",), ("a",)),  # copies of a
+    "ShowPassingFlashWithThinningStrokeWidth": (("own",), ("a",)),  # copies of a
+}
+_FIRST_NOT_A = {"GrowArrow", "Wait", "Hold"}  # an Arrow it is given; no object
 
-    a, b = P.Square(), P.Circle().shift(2 * P.RIGHT)
-    made, exported = _every_exported_animation(a, b)
-    assert exported <= set(made), sorted(exported - set(made))
+
+def test_every_exported_animation_writes_what_the_release_writes_and_not_what_it_reads() -> None:
+    """C3's ruling (2026-12-12, item 2), a ratchet: each exported class built on `a` (and `b`
+    where it takes a second object) under the option, its leaves' footprints (`_footprint`, read
+    as the pass reads them) held to `_RECEIVERS` where it is there, and otherwise to its first
+    argument's family and no other object. A new class that takes a second object fails here
+    until it is entered in `_RECEIVERS` (it would read `b`). ChangeSpeed is refused wherever it
+    sits; a class of no length or one refused before the pass is read on its own."""
+    from palladion.timeline.compile import Compiler
 
     def leaves(x):
         if isinstance(x, AnimationGroup):
             for m in x.animations:
                 yield from leaves(m)
-        elif type(x).__name__ != "ChangeSpeed":
+        else:
             yield x
-    for name, (x, reads) in made.items():
-        for leaf in leaves(x):
-            fp = Compiler._footprint(leaf)
-            if isinstance(leaf, (TL.Wait, TL.Hold)):  # a Hold is a Wait of elastic length
-                assert fp == {}, name
-                continue
-            assert fp, name
-            for m in leaf.mobjects:
-                assert {id(n) for n in m.family_nodes()} <= set(fp), name
-            if name not in ("Circumscribe", "FocusOn", "Flash"):  # their receivers are frames and lines they make
-                for r in reads:
-                    assert not ({id(n) for n in r.family_nodes()} & set(fp)), (name, type(leaf).__name__)
+
+    names = sorted(_every_exported_animation(P.Square(), P.Circle())[0])
+    _, exported = _every_exported_animation(P.Square(), P.Circle())
+    assert exported <= set(names), sorted(exported - set(names))
+    assert set(_RECEIVERS) <= set(names)
+    for name in names:
+        if name == "ChangeSpeed":
+            continue
+        a, b = P.Square(), P.Circle().shift(2 * P.RIGHT)
+        x, reads = _every_exported_animation(a, b)[0][name]
+        line = next((r for r in reads if r is not b and r is not a), None)
+        got: list = []
+        orig = Compiler._footprint
+        with pytest.MonkeyPatch.context() as mp:
+            mp.setattr(Compiler, "_footprint", staticmethod(lambda leaf: got.append(orig(leaf)) or got[-1]))
+            s = TL.Scene(fps=10, frame_clock="manim")
+            s.add(a, b, *([line] if line is not None else []))
+            s.timeline = TL.Sequential(x)
+            try:
+                s.to_wire()
+            except NotImplementedError:  # a refusal after the pass read the footprints
+                pass
+        if not got:  # no length, or refused before the pass: read on its own
+            got = [orig(leaf) for leaf in leaves(x)]
+        fp: dict = {}
+        for f in got:
+            fp.update(f)
+        fam = {"a": {id(n) for n in a.family_nodes()}, "b": {id(n) for n in b.family_nodes()},
+               "line": {id(n) for n in line.family_nodes()} if line is not None else set()}
+        own = set(fp) - set().union(*fam.values())
+        if name in ("Wait", "Hold"):
+            assert fp == {}, name
+            continue
+        writes, only_reads = _RECEIVERS.get(name, ((() if name in _FIRST_NOT_A else ("a",)), ()))
+        for w in writes:
+            assert (own if w == "own" else fam[w] <= set(fp)), (name, w)
+        for r in [*only_reads, *(() if name in _RECEIVERS else ("b", "line"))]:
+            assert not (fam[r] & set(fp)), (name, r)
+        if name not in _RECEIVERS:
+            handles = [h for leaf in [x, *leaves(x)] for h in leaf._handles()]
+            assert not any(h is b or h is line for h in handles), f"{name} takes a second object: enter it in " \
+                                                                  "_RECEIVERS"
+            if name in _FIRST_NOT_A:
+                assert fp, name
+            else:
+                assert fam["a"] <= set(fp), name
 
 
 def test_rate_functions_taken_as_proved_hold_their_ends_and_rise() -> None:
