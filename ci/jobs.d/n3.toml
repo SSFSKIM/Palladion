@@ -11,8 +11,8 @@
 # run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/) after clearing every inherited validation,
 # executor, selection and GTEST_* override and every VK_* variable but the two layer search paths (the Khronos layer's
 # environment settings outrank the testkit's own), and fails by name unless the binary's listing succeeded and each of
-# the role's executors ran and completed and passed every GraphCheck test it lists (a skip fails). Its output and graph-check.log carry each executor's
-# name and validation mode, and no absolute path or NAME=value assignment.
+# the role's executors ran and completed and passed every GraphCheck test it lists (a skip fails). Its output and
+# graph-check.log carry each executor's name and validation mode, and no absolute path or NAME=value assignment.
 # linux is not a host of this job until the lock defines the cpu-vulkan extra; when it does, the script requires the
 # extra only where $PALLADION_GATE_HOST is linux, and there runs lavapipe from the manifest the install's environment
 # gives as PALLADION_LAVAPIPE_ICD, failing by name where it is absent.
