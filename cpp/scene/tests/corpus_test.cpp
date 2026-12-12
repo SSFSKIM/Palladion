@@ -291,9 +291,10 @@ std::unique_ptr<Built> stepped(bool discrete, bool strip_bakes = false) {
 }
 
 /// Many step clips of a discrete property on one track (1,000 of 1 to 5 frames, with gaps): every
-/// span's answer, indexed at open, equals the clips taken one by one (each clip's sample index at
-/// the span's two ends), over spans inside a frame, of one frame, of a few, of many, and all time;
-/// and the frames equal production's. Prints what a query costs (untimed).
+/// span's answer, indexed at open, equals the clips taken one by one (a clip's start or end inside
+/// the span, or its sample index differing at the span's two ends), over spans inside a frame, of
+/// one frame, of a few, of many, and all time; and the frames equal production's. Prints what a
+/// query costs (untimed).
 TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
   Package s;
   Spans span{s, {}};
@@ -320,6 +321,7 @@ TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
   ASSERT_EQ(clips.size(), 1000u);
   auto alone = [&](scene::detail::Span sp) {
     for (const auto& [start, end] : clips) {
+      if ((sp.t0 < start && start <= sp.t1) || (sp.t0 < end && end <= sp.t1)) return true;
       const auto index = [&](std::int64_t t) {
         const std::int64_t local = t <= start ? 0 : t >= end ? end - start : t - start;
         return local / F;
