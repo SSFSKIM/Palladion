@@ -229,6 +229,44 @@ std::string validationTag(const Device& d) {
                                          << ": refused";
 }
 
+HazardProof hazardProof(const DeviceOptions& options) {
+    const detail::HazardRun r = detail::runHazardProof(options, [](const DeviceOptions& o, std::string* why) {
+        return open(o, why);
+    });
+    HazardProof p;
+    p.errors = r.errors;
+    const ValidationState& v = r.validation;
+    const std::string tag = !v.on() ? std::string("validation off")
+                                    : std::string("validation ON (") + (v.api ? "api" : "") + (v.api && v.shader ? ", " : "") +
+                                          (v.shader ? "shader" : "") + ": " + v.detail + ")";
+    if (!r.opened) {
+        p.what = "the proof's device did not open: " + r.openError;
+    } else if (r.backend == Backend::Metal) {
+        p.state = HazardProof::NoHazardTracking;
+        p.what = "Metal 4's debug layer tracks no hazards; " + tag;
+    } else if (!v.api) {
+        p.what = "no API validation on the proof's device (" + tag + ")";
+    } else if (r.errors == 0) {
+        p.what = "validation counted no error on a fill and a copy with no dependency between them (" + tag +
+                 "; synchronisation validation off?)";
+    } else if (r.first.find("SYNC-HAZARD") == std::string::npos) {
+        p.what = "the error counted is not a synchronisation hazard: " + r.first;
+    } else {
+        p.state = HazardProof::Proven;
+        p.what = r.first;
+    }
+    return p;
+}
+
+const char* hazardProofStateName(HazardProof::State s) {
+    switch (s) {
+        case HazardProof::Proven: return "proven";
+        case HazardProof::NoHazardTracking: return "no hazard tracking";
+        case HazardProof::NotProven: return "not proven";
+    }
+    return "?";
+}
+
 void observeDeviceEnds(Device& d) { detail::backendOf(d).observeDeviceEnds(); }
 std::vector<int64_t> observerLateness(Device& d) { return detail::backendOf(d).observerLateness(); }
 

@@ -5,6 +5,8 @@
 
 #include "differential.h"
 
+#include <cstdlib>
+
 namespace shaders = palladion::gpu::battery;
 
 namespace palladion::gpu::battery {
@@ -221,6 +223,29 @@ TEST(TraceDevice, MakesPipelinesFromAToolBuiltModuleAndChecksItsPushedBlock) {
         EXPECT_NE(drawWith(sizeof(DrawPush) + 4).find("a pushed block of"), std::string::npos);
         f->release();
     }
+}
+
+// The hazard proof on the trace device, which has no validation: on a Vulkan-class one it is not proven, and says
+// why; on an Apple-class one there is no hazard tracking to prove. It needs no PALLADION_GPU_MUTATIONS, and does not
+// widen the guard: a mutated device asked for outside it is still refused.
+TEST(HazardProof, OnTheTraceDeviceItIsNotProvenOrHasNoHazardTrackingAndTheGuardStays) {
+    const char* was = std::getenv("PALLADION_GPU_EXECUTOR");
+    const std::string saved = was ? was : "";
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    setenv("PALLADION_GPU_EXECUTOR", "trace-vulkan", 1);
+    const testkit::HazardProof v = testkit::hazardProof(testkit::options());
+    EXPECT_EQ(v.state, testkit::HazardProof::NotProven);
+    EXPECT_NE(v.what.find("no API validation"), std::string::npos) << v.what;
+    setenv("PALLADION_GPU_EXECUTOR", "trace-apple", 1);
+    const testkit::HazardProof a = testkit::hazardProof(testkit::options());
+    EXPECT_EQ(a.state, testkit::HazardProof::NoHazardTracking) << a.what;
+    DeviceOptions o = testkit::options();
+    o.mutation = Mutation::InList;
+    std::string why;
+    EXPECT_FALSE(testkit::open(o, &why)) << "a mutated device outside the proof";
+    EXPECT_NE(why.find("PALLADION_GPU_MUTATIONS=1"), std::string::npos) << why;
+    if (was) setenv("PALLADION_GPU_EXECUTOR", saved.c_str(), 1);
+    else unsetenv("PALLADION_GPU_EXECUTOR");
 }
 
 // A row measured without validation refuses a device that validates, by what the device reports it set up, not by

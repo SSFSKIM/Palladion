@@ -8,6 +8,7 @@
 #include "watchdog.h"
 
 #include <condition_variable>
+#include <functional>
 #include <optional>
 #include <span>
 #include <deque>
@@ -475,5 +476,20 @@ bool deviceLockHeld(Device&);
 // what the mutation drops on the way to it. Only on a trace device, which runs no kernel: on any other device it ends
 // the process by name.
 void waiveIndirectHangRule(Device&);
+
+// testkit::hazardProof's run, which only it calls: `open` makes one device with `options` and the in-list mutation,
+// permitted without PALLADION_GPU_MUTATIONS for that one call on this thread; the run records and submits one fixed
+// graph on it (a fill of 4 KiB, then a copy of it to a Readback slot, in one list, their dependency dropped), waits,
+// and closes the device. No other graph runs on it and the device does not outlive the call.
+struct HazardRun {
+    bool opened = false;
+    std::string openError;       // !opened: why
+    Backend backend = Backend::Vulkan;  // the device's (its facts)
+    ValidationState validation;         // as the device reported it
+    uint64_t errors = 0;         // counted on the device by the run
+    std::string first;           // the first error's text (the submission's failure), if any
+};
+HazardRun runHazardProof(const DeviceOptions& options,
+                         const std::function<std::unique_ptr<Device>(const DeviceOptions&, std::string*)>& open);
 
 }  // namespace palladion::gpu::detail
