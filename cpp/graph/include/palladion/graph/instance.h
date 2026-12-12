@@ -1,0 +1,378 @@
+// The plan's instances (C12 N3, "The lowering", L2 and L4 to L7, and "The verdict handed to N4"): a plan made into
+// pass graphs in the layer's form (pass_graph.h) for one frame.
+//
+// L2. An instance is a function of the plan and of what the plan must not see: the stream data's sizes (each
+//     implementation's `sizes`, which may count from the frame its node belongs to), the resolver's answer per product
+//     the plan stores Shared (read it; produce it here and publish it; produce it here and keep it), the capacity
+//     table, and the chooser's pick per identity group among the members whose needs hold on the device. The extent is
+//     the preset's output size (PresetSettings.output_width and output_height, in the preset key), the same for every
+//     frame of the preset. A hit, a miss that publishes and a miss that keeps are one plan and three instances. An
+//     instance is one or more units, each a pass graph with its bindings, its reservation, its CPU work, its record
+//     callbacks and its judged segments. A node of another frame is produced, read or published like any other: no
+//     instance relies on another frame's instance to publish. Its sizes, CPU work and record read the data of the frame
+//     it belongs to, which N4 supplies (InstanceContext::frame_at: its worker describes the frames of its window).
+//     The resolver is asked only for a product a unit would bind, walking from the picture and the roots (then from each
+//     product answered publish) through the inputs, in the plan's order, and never below a product answered read: what
+//     lies under a hit is not in the instance (no work, slot, reservation or unit). So the questions and their order
+//     are a function of the plan and of the answers given.
+// L3. A product the resolver says to read is bound read-only; one it says to publish is produced in a unit of its own
+//     and bound read-only where it is read; one it says to keep is a frame-local slot of the host's recording, written
+//     in the same form and read as a published one is, or elided where a match the instance takes covers it (plan.h,
+//     Fusion). `no_reuse` asks the resolver for a fresh product every time, and the answer is to produce and keep it.
+//     Ids: a node's ids are made in the frame's own unit, into a frame-local slot, never read from the store. The
+//     production that writes the node's main product there writes both (its fragment with ids, or a fused form that
+//     writes ids); where its main product is read, published from a unit of its own, or elided by a fused form that does
+//     not write ids, one more production of the node writes its ids and its main product into a slot of its own that
+//     only other such productions read (a shadow production), and the inputs it needs that this unit does not hold are
+//     made by shadow productions too. So an ids demand never changes how the main products are lowered.
+// L4. Units and their order. Each product this instance produces and publishes has a recording of its own (a Producer
+//     unit) on a frame of its own, holding the publishing node and every ancestor whose product is neither published
+//     nor read; it comes before every unit that reads the product (units are listed in admission order, producers
+//     first). The frame's own work is the last unit. Inside a unit the passes take a deterministic topological order
+//     of their slots' dependencies: work that no judged point precedes first (so the segments a retry would carry come
+//     before a segment that can be judged to have overflowed), then by program order (canonical node order, a node's
+//     production before its shadow production, then each fragment's passes), and on apple_tile, among those ready, a
+//     pass of the encoder kind of the one before (a change of encoder is what costs there); a judged work, once begun,
+//     writes all its judged readbacks before another judged work's pass is taken. With `timed`, program order, with a
+//     timestamp before and after each node's passes. A segment ends after the last write of each judged point's
+//     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
+//     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
+//     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
+// L5. The checks every instance passes before it is handed over (check_unit), each refused by name:
+//       L5.parts        every read of a slot follows one whole write or a complete set of parts
+//       L5.target       the first writer of a render target declares Write (clear or discard); a later pass that draws
+//                       into part of it declares ReadWrite (load)
+//       L5.readback     each judged segment has Readback slots of its own, written by that segment only
+//       L5.stream       a Stream slot's key is the plan's (from its node, its role and whether its work is a shadow
+//                       production), so the CPU can write the frame's region before the graph exists
+//       L5.reservation  each unit's reservation is at least the sum of its slots
+//       L5.validate     the layer's validate
+//     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
+//     before a unit is recorded (prepare): L5.read, every product it reads from the store is complete or being
+//     produced, so a read the resolver answered for a product nobody produced, publishes or was admitted to publish is
+//     refused by name and never waits.
+// L6. Capacities: a count the implementation makes from the frame, else (with `capacities` on) the capacity table,
+//     kept per (kind, implementation, role, preset key), else the implementation's first size. A retry's demand comes
+//     first.
+// L7. Retry: an instance that overflowed is instantiated again with the demand as the capacity (or more parts where a
+//     split size is reached). The cutoff of a unit is its first segment that failed, was rejected, was invalidated or
+//     was judged to have overflowed; a kept slot whose last write lies before it comes back carried, and everything
+//     at or after it is produced again, kept or not. Products are asked of the resolver again. A retry that cannot be
+//     sized fails the frame by name.
+#pragma once
+#include <array>
+#include <cstdint>
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <span>
+#include <string>
+#include <tuple>
+#include <vector>
+
+#include "palladion/graph/exec.h"
+#include "palladion/graph/plan.h"
+
+namespace palladion::graph {
+
+// ---- The three interfaces N4 implements ---------------------------------------------------------------------------
+
+enum class Answer : std::uint8_t {
+  Read,     // the store holds it (complete, or being produced): bind it read-only
+  Publish,  // produce it here, in a unit of its own, into this product, which the store then serves
+  Keep,     // produce it here, in the host's recording, unpublished: a frame-local slot, never a hit for another frame
+};
+const char* name(Answer);
+
+struct ProductRequest {
+  ir::Hash key;  // product_key(node hash, port, preset key, render epoch, stored layout)
+  std::string label;
+  std::vector<gpu::ComponentDesc> components;  // as this frame would produce it: its form's components, cut as `split`
+  /// Per component of the product's form, the slots it is cut into here: 1 for a texture; for a byte component, the
+  /// part count, which follows from its bytes (so from capacities) and slot_bytes_limit. Not in the key: a product of
+  /// one key may be stored at another split, and its reader takes the stored one (Resolution::split).
+  std::vector<std::uint32_t> split;
+  bool fresh = false;  // `no_reuse`: answered Keep
+  /// A port with an offset reaches it: by construction another frame of the job wants it (the node is a neighbour this
+  /// frame reads), so the scheduler's default for it is to publish, with single flight. Constant time per product.
+  bool offset_read = false;
+  /// Its place is read at an offset, so other frames' graphs likely read it too (a host node a neighbour reads).
+  bool place_read = false;
+  std::int32_t frame = 0;  // the frame of its node, as an offset from this frame
+};
+struct Resolution {
+  Answer answer = Answer::Keep;
+  std::shared_ptr<gpu::Product> product;  // Read and Publish
+  /// Read: the split the stored product was published with (its publisher's ProductRequest::split), which the store
+  /// keeps beside it; the reader binds the product's components at that split. Empty: the request's.
+  std::vector<std::uint32_t> split;
+};
+
+/// Read it, produce it here and publish it, or produce it here and keep it; with single flight, the store's budget and
+/// eviction. "Read" only for a product that is complete, being produced, or in a producer unit already admitted;
+/// otherwise this frame produces it, whatever frame its node belongs to. Publish gives a product whose components are
+/// exactly the request's, and the store keeps the request's split with it: a product it holds that failed is replaced by
+/// a new one made from the request, as is one never produced whose components differ from the request's; a product is
+/// never resized in place (its split may differ, since the part count follows from bytes). An instance refuses, by
+/// name, a product whose components do not match: on Read, a texture's format or extent, or a component's kind, other
+/// than this frame's (the extent is the preset's), or a split that is not the form's; on Publish, components other
+/// than the request's. N4 implements it; LocalResolver is N3's single-threaded one for its tests and tool.
+class Resolver {
+ public:
+  virtual ~Resolver() = default;
+  virtual Resolution resolve(const ProductRequest& request) = 0;
+};
+
+/// Which member of an identity group runs (the plan holds the fragment of every member registered for the class). It is
+/// handed the members whose needs hold on the device (ResolvedPreset::runnable), in registration order. Bytes are equal
+/// whichever.
+class Chooser {
+ public:
+  virtual ~Chooser() = default;
+  virtual std::uint32_t choose(std::string_view kind, std::string_view group, std::span<const std::string> members) = 0;
+};
+/// The default: the first registered.
+class FirstChooser final : public Chooser {
+ public:
+  std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string>) override { return 0; }
+};
+
+/// A capacity's id: the kind, the implementation and the role, with the preset key, never the node, so what one frame
+/// needed serves the next, whose node has another hash, and never another output size. A fused form's kind is its
+/// links' kinds joined by '+', its implementation the fused form's id.
+struct CapacityId {
+  std::string kind, implementation, role;
+  ir::Hash preset;
+  auto operator<=>(const CapacityId&) const = default;
+};
+
+/// What earlier frames needed. It changes speed only (the `capacities` sweep); its lifetime is N4's.
+class CapacityTable {
+ public:
+  virtual ~CapacityTable() = default;
+  virtual std::optional<std::uint64_t> get(const CapacityId&) const = 0;
+  virtual void learn(const CapacityId&, std::uint64_t demand) = 0;
+};
+class LocalCapacityTable final : public CapacityTable {
+ public:
+  std::optional<std::uint64_t> get(const CapacityId& id) const override;
+  void learn(const CapacityId& id, std::uint64_t demand) override;
+  std::size_t size() const { return table_.size(); }
+
+ private:
+  std::map<CapacityId, std::uint64_t> table_;
+};
+
+/// N3's single-threaded resolver, for its tests and tool. A key it holds is read when its product is complete or being
+/// produced (with the split it was published at), and produced again when its product failed (published into a new
+/// product made from the request) or was never produced (into the same product when its components are the request's,
+/// else into a new one): it never answers Read for a product nobody produced or is producing, and never resizes a
+/// product. A key it does not hold is answered by `policy` (Publish by default: the product is made and held; Keep:
+/// nothing is held; Read is taken as Publish). A fresh request is answered Keep.
+class LocalResolver final : public Resolver {
+ public:
+  LocalResolver(gpu::Device& device, gpu::Budget& budget) : device_(&device), budget_(&budget) {}
+  Resolution resolve(const ProductRequest& request) override;
+  std::function<Answer(const ProductRequest&)> policy;
+  std::shared_ptr<gpu::Product> find(const ir::Hash& key) const;
+  /// Every key asked, in order (a test's record of what was asked again).
+  const std::vector<ir::Hash>& asked() const { return asked_; }
+  void forget() { store_.clear(); }
+  /// Evicts one key.
+  void forget(const ir::Hash& key) { store_.erase(key); }
+
+ private:
+  struct Held {
+    std::shared_ptr<gpu::Product> product;
+    std::vector<std::uint32_t> split;
+  };
+  gpu::Device* device_;
+  gpu::Budget* budget_;
+  std::map<ir::Hash, Held> store_;
+  std::vector<ir::Hash> asked_;
+};
+
+/// The stored layout of a product: its form's id and the rule its components are split into slots by,
+/// `slot_bytes_limit` (a byte component of more than that is cut into parts of whole records). In the product key and
+/// in no other key. It holds no part count: that follows from the product's bytes, which capacities set, so it is the
+/// stored product's own (ProductRequest::split, Resolution::split), and a reader can compute the key before it reads.
+ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit);
+
+// ---- The instance ---------------------------------------------------------------------------------------------
+
+struct InstanceContext {
+  const Graph* graph = nullptr;
+  const Canonical* canonical = nullptr;
+  const Plan* plan = nullptr;
+  const Registry* registry = nullptr;
+  const ResolvedPreset* preset = nullptr;  // its output size is every frame's extent
+  Resolver* resolver = nullptr;
+  Chooser* chooser = nullptr;            // null: the first member whose needs hold
+  CapacityTable* capacities = nullptr;   // null: none learned
+  ir::Hash render_epoch;
+  const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
+  /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
+  /// extent is the preset's, as this frame's is). N4 supplies it (its worker describes the frames of its window; N1's
+  /// description is random-access). Null: this frame's data for every node.
+  std::function<const void*(std::int32_t offset)> frame_at;
+  std::vector<std::shared_ptr<gpu::Surface>> surfaces;  // per output root into a surface form, in the plan's root order
+};
+
+/// A node of the instance's own lowering, or a fused form's chain.
+struct Work {
+  std::uint32_t node = 0;  // canonical; a chain: its last link
+  std::int32_t chain = -1;     // the plan's match
+  std::uint32_t member = 0;    // the plan's member index (0 for a chain)
+  std::string implementation;  // the member's id, or the fused form's
+  const Executable* exec = nullptr;
+  const Fragment* fragment = nullptr;
+  std::vector<std::uint32_t> links;  // canonical nodes: the node, or the chain's links
+  std::vector<const Node*> nodes;    // the same, in the graph, with their values
+  bool ids = false;     // its fragment writes the ids of its links whose ids are demanded
+  bool shadow = false;  // a production for ids alone: its main product goes into a shadow slot (L3)
+  const void* frame = nullptr;  // the data of the frame its node belongs to
+  Sizes sizes;
+  std::uint32_t width = 0, height = 0;   // its raster
+  std::vector<std::uint32_t> capacities;  // per fragment capacity: its index in Instance::capacities
+};
+
+struct PassSite {
+  enum class Kind : std::uint8_t { Work, HandOff, Timestamp };
+  Kind kind = Kind::Work;
+  std::uint32_t work = 0;
+  std::uint32_t tmpl = 0, repetition = 0, count = 1;
+  std::vector<std::vector<std::uint32_t>> uses;  // per template use: indices into the pass's run of uses
+};
+
+/// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
+/// every graph of the frame: a stream slot's is the plan's (L5.stream), a carried slot's the one its earlier graph kept.
+///   bits 31..16  the canonical node + 1
+///   bits 15..0   a product piece: port << 14 | shadow << 13 | component << 10 | part;
+///                an own slot: 0x8000 | shadow work << 14 | its template
+/// So a frame holds at most 65,535 nodes, a form at most 8 components, a component at most 1,024 parts, and a fragment
+/// at most 16,384 slot templates. A frame past any of them fails to instantiate, by name; nothing wraps.
+struct SlotSite {
+  enum class Role : std::uint8_t { Product, Own };
+  Role role = Role::Own;
+  bool shadow = false;         // Product: a shadow production's main product; Own: a shadow production's own slot
+  std::uint32_t node = 0;      // canonical (Own: its work's node)
+  std::uint32_t index = 0;     // Product: the plan's product; Own: the work
+  std::uint32_t component = 0, part = 0, parts = 1;  // Product: the piece; Own: the template in `component`
+  std::int32_t last_segment = -1;  // the segment holding its last write here (-1: not written here)
+  std::uint64_t reserve = 0;       // a Stream slot: what the reservation holds for it
+};
+
+struct UsePart {
+  std::uint16_t part = 0, parts = 0;  // parts 0: the whole slot
+};
+
+struct JudgedSegment {
+  std::uint32_t segment = 0, work = 0, point = 0;
+  std::vector<std::uint32_t> readbacks;  // graph slots
+};
+
+struct Unit {
+  enum class Kind : std::uint8_t { Frame, Producer };
+  Kind kind = Kind::Frame;
+  std::optional<std::uint32_t> product;    // Producer: the plan's product it publishes
+  std::optional<std::uint32_t> continues;  // a retry: the previous instance's unit whose frame it records on
+  gpu::PassGraph graph;
+  gpu::GraphLabels labels;
+  gpu::Bindings bindings;
+  gpu::Reservation reservation;
+  std::vector<PassSite> passes;  // per graph pass
+  std::vector<SlotSite> slots;   // per graph slot
+  std::vector<UsePart> parts;    // per graph use
+  std::vector<std::uint32_t> works;  // in program order
+  std::vector<JudgedSegment> judged;
+  std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
+};
+
+/// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
+/// a unit of the instance would bind has one (`asked`, or `carried`); one under a read has none. With `offset_read` it
+/// is N4's list of products another frame of the job wants, in constant time per product.
+struct ProductAnswer {
+  bool asked = false;
+  Answer answer = Answer::Keep;
+  bool carried = false;      // a retry: kept by a unit of the previous instance and carried; answered keep, not asked
+  bool elided = false;       // kept, and a match the instance took covers it
+  bool offset_read = false;  // a port with an offset reaches it (ProductRequest::offset_read)
+  ir::Hash key;
+  std::shared_ptr<gpu::Product> product;
+  std::optional<std::uint32_t> unit;  // Publish: its producer unit
+};
+
+struct Instance {
+  std::vector<Unit> units;  // in admission and submission order: producers first, the frame last
+  std::vector<Work> works;              // what its units hold: nothing under a read
+  std::vector<ProductAnswer> answers;  // per plan product
+  std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
+  std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)
+  std::vector<CapacityId> capacities;
+  std::map<CapacityId, std::uint64_t> demands;  // what retries asked for, carried into later retries
+  std::string print() const;
+};
+
+struct Instantiated {
+  std::optional<Instance> instance;
+  std::string error;  // "L5.<check>: ..." for a check, else what could not be instantiated
+};
+
+Instantiated instantiate(const InstanceContext& ctx);
+
+/// The L5 checks on one unit (instantiate runs them on every unit): "" or "L5.<check>: ...".
+std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
+
+/// L5.read: every product the unit reads from the store is complete or being produced: "" or "L5.read: ...".
+std::string check_reads(const Instance& instance, std::uint32_t unit);
+
+/// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
+/// work. Before recording; the unit's frame is admitted with its reservation.
+bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
+             std::string* error = nullptr);
+
+/// Records every list of the unit's recording: each pass by its implementation's record callback (or opened as
+/// declared), each hand-off and timestamp by the lowering.
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, gpu::Device& device,
+            PipelineCache& pipelines, const InstanceContext& ctx, std::string* error = nullptr);
+
+// ---- The verdict ------------------------------------------------------------------------------------------------
+
+struct Verdict {
+  static constexpr std::size_t kMax = 8;
+  bool retry = false;   // judged to have overflowed: the frame is instantiated again (retry)
+  bool reject = false;  // retry, and the recording publishes a product whose last write lies in this segment or later
+  std::uint8_t count = 0;
+  std::array<std::pair<std::uint32_t, std::uint64_t>, kMax> demands{};  // Instance::capacities index, demand
+};
+
+/// The verdict on a judged segment, composed from the implementations' judges over the segment's readback words
+/// (recording.readback, inside its onSegment hook). Pure, non-blocking, no allocation. A segment that is not judged
+/// is accepted. N4 calls the layer's reject for that segment when `reject` is set; with `retry` and no reject, it does
+/// not give the frame's surface and retries.
+Verdict judge(const Instance& instance, std::uint32_t unit, std::uint32_t segment, const gpu::Recording& recording);
+
+struct SegmentOutcome {
+  bool submitted = true;
+  gpu::Outcome outcome = gpu::Outcome::Completed;
+  Verdict verdict;  // for a judged segment
+};
+using UnitOutcome = std::vector<SegmentOutcome>;
+
+/// A unit's cutoff: its first segment that failed, was rejected, was invalidated, was not submitted or was judged to
+/// have overflowed; none when every segment completed and fit.
+std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
+
+/// What a unit that continues a frame (a retry's) needs the frame to grow by before it is recorded: its reservation's
+/// total less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
+/// the new graph binds, and the retry may size a pool larger, so N4 grows the frame by this (Frame::grow) first.
+std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
+
+/// The frame's next instance: each unit with a cutoff is instantiated again on the same frame (Unit::continues), with
+/// its kept slots last written before the cutoff carried and every demand as the new capacity; a unit with no cutoff is
+/// done and gone. The resolver is asked again for every product the new units read or publish. Every demand is also
+/// in Instance::demands, for the caller to learn into its table.
+Instantiated retry(const Instance& previous, std::span<const UnitOutcome> outcomes, const InstanceContext& ctx);
+
+}  // namespace palladion::graph
