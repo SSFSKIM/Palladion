@@ -23,6 +23,15 @@ ROWS = [n for n in CASES if n.startswith("row")]
 GENERATED = [n for n in CASES if n.startswith("gen")]
 
 
+# Manim's `(introducer, remover)` for the rows record's one-subject kinds (`scenelist_gen/rows.py`);
+# the `GrowFrom...` kinds and `Rotate` and `ApplyMatrix` are `Transform`s of their subject into
+# a copy of itself, with the base Animation's list effects.
+SUBJECT_FLAGS = {"Create": (True, False), "Uncreate": (False, True), "DrawBorderThenFill": (True, False),
+                 "ShowPassingFlash": (True, True), "GrowFromCenter": (True, False), "GrowArrow": (True, False),
+                 "GrowFromEdge": (True, False), "GrowFromPoint": (True, False), "Rotate": (False, False),
+                 "Wiggle": (False, False), "MoveAlongPath": (False, False), "ApplyMatrix": (False, False)}
+
+
 class Replay:
     """A case on the SDK's handles: `names` maps each object's id to its name in the record."""
 
@@ -95,6 +104,9 @@ class Replay:
             flags = {"introducer": not reverse, "remover": a.get("remover", reverse)}
             cls = SL.ReversedWrite if reverse else SL.Animation
             return cls(self.objs[a["m"]], label=label, **flags, **kw)
+        if kind in SUBJECT_FLAGS:  # the rows record's one-subject kinds: the base Animation with Manim's flags
+            introducer, remover = SUBJECT_FLAGS[kind]
+            return SL.Animation(self.objs[a["m"]], label=label, introducer=introducer, remover=remover, **kw)
         if kind in ("ClockwiseTransform", "CounterclockwiseTransform"):  # Manim's: a Transform along an arc
             return SL.Transform(self.objs[a["m"]], self.objs[a["t"]], label=label, **kw)
         if kind == "TransformMatchingShapes":
