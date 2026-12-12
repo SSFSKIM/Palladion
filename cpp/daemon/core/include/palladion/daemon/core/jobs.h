@@ -132,6 +132,12 @@ class Session {
 
   // The queries served in each call so far, in call order.
   virtual std::vector<std::uint32_t> queries_per_call() const = 0;
+
+  // Throws SessionEnded if the session is over (its client gone, a turn refused, the
+  // daemon stopping). A job calls it just before its commit point (an atomic publication):
+  // a session that ended before the commit publishes nothing; one lost after it may leave
+  // one complete publication, never a partial one.
+  virtual void check_open() const = 0;
 };
 
 using PayloadVerifier = std::function<bool(std::span<const std::uint8_t>)>;

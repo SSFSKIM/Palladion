@@ -131,6 +131,35 @@ def withdraw(request: int) -> bytes:
     return _message(b, w.Body.Withdraw, w.WithdrawEnd(b))
 
 
+def turn(request: int, call: int, grant: int, payload: bytes,
+         query: tuple[int, bytes, str] | None = None) -> bytes:
+    """A session's Turn: the answer to call `call`, or with `query` = (index, read, state) a
+    read query in it; `grant` echoes the latest grant the daemon sent in that call."""
+    floor = len(payload) + (len(query[1]) + len(query[2].encode()) if query else 0)
+    if floor > MAX_MESSAGE:
+        raise ProtocolError(f"a message of at least {floor} bytes is over the limit of {MAX_MESSAGE}")
+    b = flatbuffers.Builder(256 + floor)
+    query_off = None
+    if query is not None:
+        index, read, state = query
+        read_off = b.CreateByteVector(read)
+        state_off = b.CreateString(state)
+        w.QueryStart(b)
+        w.QueryAddIndex(b, index)
+        w.QueryAddRead(b, read_off)
+        w.QueryAddState(b, state_off)
+        query_off = w.QueryEnd(b)
+    payload_off = b.CreateByteVector(payload)
+    w.TurnStart(b)
+    w.TurnAddRequest(b, request)
+    w.TurnAddCall(b, call)
+    w.TurnAddGrant(b, grant)
+    if query_off is not None:
+        w.TurnAddQuery(b, query_off)
+    w.TurnAddPayload(b, payload_off)
+    return _message(b, w.Body.Turn, w.TurnEnd(b))
+
+
 @dataclass(frozen=True)
 class Welcome:
     build_id: str
@@ -172,6 +201,27 @@ class ErrorMessage:
     message: str
 
 
+@dataclass(frozen=True)
+class Call:
+    """A session job's call to its client (daemon.fbs, Call)."""
+    request: int
+    call: int
+    grant: int
+    payload: bytes
+
+
+@dataclass(frozen=True)
+class Value:
+    """The value of a session's read query (daemon.fbs, Value)."""
+    request: int
+    call: int
+    index: int
+    read: bytes
+    state: str
+    grant: int
+    payload: bytes
+
+
 def verified(body: bytes, root: str, identifier: bytes | None = None) -> None:
     """Raises ProtocolError unless `body` is a well-formed FlatBuffer of root table `root`
     (verify.py): nothing reads a buffer from the daemon before this."""
@@ -194,7 +244,7 @@ def _text(value: bytes | None) -> str:
     return (value or b"").decode("utf-8")
 
 
-def parse(body: bytes) -> Welcome | Refused | Queued | Started | Result | ErrorMessage:
+def parse(body: bytes) -> Welcome | Refused | Queued | Started | Result | ErrorMessage | Call | Value:
     """A daemon-to-client MESSAGE body as a plain value, verified before it is read."""
     verified(body, "Message", IDENTIFIER)
     try:
@@ -229,6 +279,15 @@ def parse(body: bytes) -> Welcome | Refused | Queued | Started | Result | ErrorM
             x = w.ProtocolError()
             x.Init(t.Bytes, t.Pos)
             return ErrorMessage(_text(x.Message()))
+        if kind == w.Body.Call:
+            x = w.Call()
+            x.Init(t.Bytes, t.Pos)
+            return Call(x.Request(), x.Call(), x.Grant(), _ubytes(t, 10))
+        if kind == w.Body.Value:
+            x = w.Value()
+            x.Init(t.Bytes, t.Pos)
+            return Value(x.Request(), x.Call(), x.Index(), _ubytes(t, 10), _text(x.State()), x.Grant(),
+                         _ubytes(t, 16))
         raise ProtocolError(f"a message of type {kind} the daemon does not send")
     except ProtocolError:
         raise

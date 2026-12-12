@@ -71,6 +71,7 @@ class SessionChannel final : public Session {
   void set_call_timeout(std::chrono::milliseconds timeout) override;
   void set_stall_bound(std::chrono::milliseconds bound) override;
   std::vector<std::uint32_t> queries_per_call() const override;
+  void check_open() const override;
 
   // Called once, on the job's thread, at its first call (the queue parks the job).
   void on_first_call(std::function<void()> park);
@@ -101,7 +102,7 @@ class SessionChannel final : public Session {
   Bytes frame_locked(bool value, const TurnIn* query, std::span<const std::uint8_t> payload);
   void refuse_locked(const std::string& why);
   std::string name_locked() const;
-  [[noreturn]] void throw_ended_locked();
+  [[noreturn]] void throw_ended_locked() const;
 
   const std::uint64_t conn_;
   const std::uint64_t request_;

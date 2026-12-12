@@ -7,7 +7,7 @@
 //
 //   timeout_ms <n>          the per-call timeout (Session::set_call_timeout)
 //   stall_ms <n>            the stall bound on a frame to the client
-//   started <path>          a file it creates once it runs (on the worker)
+//   started <path>          a file it appends a line to each time it runs (on the worker)
 //   hold <path>             before its first call, waits until this file exists
 //   states <tag>...         the closed set of state tags; a query with another is refused
 //   serve <hex read> <tag>  a (read, state) it can serve; any other is "an unsupported read"
@@ -15,8 +15,11 @@
 //   value_bytes <n>         pads each value to at least n bytes
 //   call <hex payload>      a call; `call @<n>` sends n bytes
 //   work_ms <n>             the job's own time between calls
+//   answered <path>         a file it creates once its last call is answered
+//   after_hold <path>       then waits until this file exists before its commit
 //   publish <path> <bytes>  once every call is answered with writes, publishes a file of
-//                           that many bytes through ir::write_file_atomic
+//                           that many bytes through ir::write_file_atomic, unless the
+//                           session has ended by then (Session::check_open)
 //
 // An answer is the stage's envelope in miniature: its first byte is the kind, from a closed
 // set of three, and the rest opaque: 'W' writes, 'R' rebuild (the rest its moves), 'X' a
@@ -60,7 +63,7 @@ Bytes unhex(const std::string& text) {
 
 struct Script {
   std::chrono::milliseconds timeout{30000}, stall{30000}, serve_time{0}, work{0};
-  std::string started, hold, publish;
+  std::string started, hold, publish, answered, after_hold;
   std::size_t publish_bytes = 0, value_bytes = 0;
   std::set<std::string> states;
   std::set<std::pair<Bytes, std::string>> servable;
@@ -83,6 +86,8 @@ Script parse(std::span<const std::uint8_t> payload) {
     else if (what == "value_bytes" && words >> n) s.value_bytes = static_cast<std::size_t>(n);
     else if (what == "started") words >> s.started;
     else if (what == "hold") words >> s.hold;
+    else if (what == "answered") words >> s.answered;
+    else if (what == "after_hold") words >> s.after_hold;
     else if (what == "publish") words >> s.publish >> s.publish_bytes;
     else if (what == "states") {
       for (std::string tag; words >> tag;) s.states.insert(tag);
@@ -109,6 +114,15 @@ void touch(const std::string& path) {
   std::filesystem::rename(tmp, path);
 }
 
+void append_line(const std::string& path) {
+  if (!path.empty()) std::ofstream(path, std::ios::app) << "1\n";
+}
+
+void wait_for(const std::string& path) {
+  if (path.empty()) return;
+  while (!std::filesystem::exists(path)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
+}
+
 // A file a reader can check whole: its length, then bytes that are a function of the
 // answers and of their position, so two publications differ and a torn file shows.
 Bytes package(const std::string& transcript, std::size_t size) {
@@ -124,10 +138,8 @@ JobReply run(const JobRequest& q) {
   const Script s = parse(q.payload);
   q.session->set_call_timeout(s.timeout);
   q.session->set_stall_bound(s.stall);
-  touch(s.started);
-  if (!s.hold.empty()) {
-    while (!std::filesystem::exists(s.hold)) std::this_thread::sleep_for(std::chrono::milliseconds(5));
-  }
+  append_line(s.started);
+  wait_for(s.hold);
   const auto serve = [&](const SessionQuery& query) {
     const std::string state(query.state);
     if (!s.states.contains(state)) throw JobError("query " + std::to_string(query.index) + ": the state tag \"" + state + "\" is not one of this job's");
@@ -165,6 +177,9 @@ JobReply run(const JobRequest& q) {
                        std::to_string(answer[0]));
     }
   }
+  touch(s.answered);
+  wait_for(s.after_hold);
+  q.session->check_open();  // the commit point: a session already over commits nothing
   if (!s.publish.empty()) {
     std::string error;
     if (!ir::write_file_atomic(s.publish, package(transcript, s.publish_bytes), error)) throw JobError(error);
@@ -183,6 +198,7 @@ bool stall_loop(std::span<const std::uint8_t> payload) {
   std::string path;
   long long ms = 0;
   in >> path >> ms;
+  append_line(path + ".entered");  // the loop is stalled from here
   while (!std::filesystem::exists(path)) std::this_thread::sleep_for(std::chrono::milliseconds(2));
   std::this_thread::sleep_for(std::chrono::milliseconds(ms));
   return true;

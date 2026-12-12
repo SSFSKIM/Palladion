@@ -60,7 +60,12 @@ std::string SessionChannel::name_locked() const {
   return "request " + std::to_string(request_) + ", call " + std::to_string(call_);
 }
 
-void SessionChannel::throw_ended_locked() { throw SessionEnded(*ended_); }
+void SessionChannel::throw_ended_locked() const { throw SessionEnded(*ended_); }
+
+void SessionChannel::check_open() const {
+  std::lock_guard lock(m_);
+  if (ended_) throw_ended_locked();
+}
 
 Bytes SessionChannel::frame_locked(bool value, const TurnIn* query, std::span<const std::uint8_t> payload) {
   grant_ = next_grant();
