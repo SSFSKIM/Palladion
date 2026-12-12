@@ -329,7 +329,8 @@ is a maximal run of consecutive frames over which the object is drawn, or not dr
 where drawn (a dot's opacity; a flash's extent, the larger side of its ink box in units: the release's from its
 points, the SDK's from its drawn box with the stroke, so extents are compared by kind, a sliver or the whole arc,
 not by value). A play is compared frame for frame where the owner's run times are whole frames at 30 fps, and by
-stretch where they are not (the tolerance is stated on that play). The last frames of each block are a 0.1 s play
+stretch where they are not (the tolerance is stated on that play). Hosts: the release and the trunk passes ran on
+the MacBook, the cut's on palladion-cpu (Linux); what is compared is what each frame draws. The last frames of each block are a 0.1 s play
 of another object, after the clean-up: the object's state after the play.
 """
 

@@ -1,0 +1,192 @@
+The 14 owner plays the hide-only remover cut is for, and S08_LenzDirection's flash (removers_owner14.py).
+The defect: a remover that is a non-last member of a Succession (FadeOut, ShowPassingFlash) ends its own clips on
+what Manim's clean-up restores (the object as it began), while presence takes it off the screen only at the
+clean-up (the end of the outermost Succession holding it); so between the member's own end and the clean-up the
+SDK draws the object restored (a dot at full opacity, a flash's whole arc), where the release draws its end
+state, which is nothing. The cut (c3/v1-remover-hide, b0c15e2b6) takes it off at its own end instead, where the
+object's end draws nothing and nothing else in the play touches it; it changes no clip.
+These are runs of each play rebuilt by hand at its owner timings, with plain shapes in place of the owner's
+geometry, on both sides (the release and the SDK): no pass runs the owner's own script.
+Per play, per faded object, three rows: the release (Manim CE 0.20.1, the pinned venv), trunk (996186dcf for
+now; to be rerun at the merge base after the trunk merge), the cut. Each row is a list of stretches: a stretch
+is a maximal run of consecutive frames over which the object is drawn, or not drawn, with the range of its value
+where drawn (a dot's opacity; a flash's extent, the larger side of its ink box in units: the release's from its
+points, the SDK's from its drawn box with the stroke, so extents are compared by kind, a sliver or the whole arc,
+not by value). A play is compared frame for frame where the owner's run times are whole frames at 30 fps, and by
+stretch where they are not (the tolerance is stated on that play). Hosts: the release and the trunk passes ran on
+the MacBook, the cut's on palladion-cpu (Linux); what is compared is what each frame draws. The last frames of each block are a 0.1 s play
+of another object, after the clean-up: the object's state after the play.
+
+S34_GiltCrisis.py:153 (lap(1.8); flashes at :149)
+  timings: Succession of 3 ShowPassingFlash, each 0.6 s, linear, time_width 0.6, beside Indicate(down, run_time=1.8); play 1.8 s
+  comparison: frame for frame
+  flash0:
+    release:            f0 nothing; f1-17 drawn (extent 0.089..0.738); f18-56 nothing
+      after the play, off the scene: extent 1.130 (whole: 1.130): its begin state
+    trunk (996186dcf):   f0 nothing; f1-53 drawn (extent 0.122..1.163); f54-56 nothing
+    the cut (25dcbd04d): f0 nothing; f1-17 drawn (extent 0.122..0.762); f18-56 nothing
+  flash1:
+    release:            f0-18 nothing; f19-35 drawn (extent 0.130..0.987); f36-56 nothing
+      after the play, off the scene: extent 1.590 (whole: 1.590): its begin state
+    trunk (996186dcf):   f0-18 nothing; f19-53 drawn (extent 0.169..1.632); f54-56 nothing
+    the cut (25dcbd04d): f0-18 nothing; f19-35 drawn (extent 0.169..1.013); f36-56 nothing
+
+S34_GiltCrisis.py:155 (lap(1.2); flashes at :149)
+  timings: Succession of 3 ShowPassingFlash, each 0.4 s, linear, time_width 0.6, beside Indicate(down, run_time=1.2); play 1.2 s
+  comparison: frame for frame
+  flash0:
+    release:            f0 nothing; f1-11 drawn (extent 0.131..0.728); f12-38 nothing
+      after the play, off the scene: extent 1.130 (whole: 1.130): its begin state
+    trunk (996186dcf):   f0 nothing; f1-35 drawn (extent 0.181..1.163); f36-38 nothing
+    the cut (25dcbd04d): f0 nothing; f1-11 drawn (extent 0.181..0.755); f12-38 nothing
+  flash1:
+    release:            f0-12 nothing; f13-23 drawn (extent 0.198..0.987); f24-38 nothing
+      after the play, off the scene: extent 1.590 (whole: 1.590): its begin state
+    trunk (996186dcf):   f0-12 nothing; f13-35 drawn (extent 0.235..1.632); f36-38 nothing
+    the cut (25dcbd04d): f0-12 nothing; f13-23 drawn (extent 0.235..1.013); f24-38 nothing
+
+S34_GiltCrisis.py:156 (lap(0.8); flashes at :149)
+  timings: Succession of 3 ShowPassingFlash, each 0.266667 s, linear, time_width 0.6, beside Indicate(down, run_time=0.8); play 0.8 s
+  comparison: frame for frame
+  flash0:
+    release:            f0 nothing; f1-7 drawn (extent 0.191..0.743); f8-26 nothing
+      after the play, off the scene: extent 1.130 (whole: 1.130): its begin state
+    trunk (996186dcf):   f0 nothing; f1-23 drawn (extent 0.246..1.163); f24-26 nothing
+    the cut (25dcbd04d): f0 nothing; f1-7 drawn (extent 0.246..0.765); f8-26 nothing
+  flash1:
+    release:            f0-8 nothing; f9-15 drawn (extent 0.302..0.987); f16-26 nothing
+      after the play, off the scene: extent 1.590 (whole: 1.590): its begin state
+    trunk (996186dcf):   f0-8 nothing; f9-23 drawn (extent 0.336..1.632); f24-26 nothing
+    the cut (25dcbd04d): f0-8 nothing; f9-15 drawn (extent 0.336..1.013); f16-26 nothing
+
+S34_GiltCrisis.py:157 (lap(0.6); flashes at :149)
+  timings: Succession of 3 ShowPassingFlash, each 0.2 s, linear, time_width 0.6, beside Indicate(down, run_time=0.6); play 0.6 s
+  comparison: frame for frame
+  flash0:
+    release:            f0 nothing; f1-5 drawn (extent 0.248..0.692); f6-20 nothing
+      after the play, off the scene: extent 1.130 (whole: 1.130): its begin state
+    trunk (996186dcf):   f0 nothing; f1-17 drawn (extent 0.304..1.163); f18-20 nothing
+    the cut (25dcbd04d): f0 nothing; f1-5 drawn (extent 0.304..0.727); f6-20 nothing
+  flash1:
+    release:            f0-6 nothing; f7-11 drawn (extent 0.408..0.987); f12-20 nothing
+      after the play, off the scene: extent 1.590 (whole: 1.590): its begin state
+    trunk (996186dcf):   f0-6 nothing; f7-17 drawn (extent 0.440..1.632); f18-20 nothing
+    the cut (25dcbd04d): f0-6 nothing; f7-11 drawn (extent 0.440..1.013); f12-20 nothing
+
+S07_StableName.py:121 (via(p, run=1.6))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.64, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.64, Wait 0.2, FadeOut(d2) 0.1); play 1.82 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-23 drawn (opacity 0.300..1.000); f24-57 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-54 drawn (opacity 0.007..1.000); f55-57 nothing
+    the cut (25dcbd04d): f0 nothing; f1-24 drawn (opacity 0.007..1.000); f25-57 nothing
+      boundary: the release draws nothing from f24, the cut from f25 (1 frame(s) apart, within the tolerance)
+      in between the cut draws what trunk draws (identical: f24 opacity 0.007): the default clock's window for the member, not the cut
+
+S07_StableName.py:125 (via(p, run=1.6))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.64, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.64, Wait 0.2, FadeOut(d2) 0.1); play 1.82 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-23 drawn (opacity 0.300..1.000); f24-57 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-54 drawn (opacity 0.007..1.000); f55-57 nothing
+    the cut (25dcbd04d): f0 nothing; f1-24 drawn (opacity 0.007..1.000); f25-57 nothing
+      boundary: the release draws nothing from f24, the cut from f25 (1 frame(s) apart, within the tolerance)
+      in between the cut draws what trunk draws (identical: f24 opacity 0.007): the default clock's window for the member, not the cut
+
+S07_StableName.py:126 (via(p, run=1.6))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.64, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.64, Wait 0.2, FadeOut(d2) 0.1); play 1.82 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-23 drawn (opacity 0.300..1.000); f24-57 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-54 drawn (opacity 0.007..1.000); f55-57 nothing
+    the cut (25dcbd04d): f0 nothing; f1-24 drawn (opacity 0.007..1.000); f25-57 nothing
+      boundary: the release draws nothing from f24, the cut from f25 (1 frame(s) apart, within the tolerance)
+      in between the cut draws what trunk draws (identical: f24 opacity 0.007): the default clock's window for the member, not the cut
+
+S07_StableName.py:134 (via(p, run=1.6))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.64, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.64, Wait 0.2, FadeOut(d2) 0.1); play 1.82 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-23 drawn (opacity 0.300..1.000); f24-57 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-54 drawn (opacity 0.007..1.000); f55-57 nothing
+    the cut (25dcbd04d): f0 nothing; f1-24 drawn (opacity 0.007..1.000); f25-57 nothing
+      boundary: the release draws nothing from f24, the cut from f25 (1 frame(s) apart, within the tolerance)
+      in between the cut draws what trunk draws (identical: f24 opacity 0.007): the default clock's window for the member, not the cut
+
+S07_StableName.py:154 (via(p, run=1.3))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.52, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.52, Wait 0.2, FadeOut(d2) 0.1); play 1.58 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-20 drawn (opacity 0.028..1.000); f21-50 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-46 drawn (opacity 0.011..1.000); f47-49 nothing
+    the cut (25dcbd04d): f0 nothing; f1-20 drawn (opacity 0.011..1.000); f21-49 nothing
+      boundary: the release and the cut both draw nothing from f21
+
+S07_StableName.py:168 (via(p, run=1.4))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.56, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.56, Wait 0.2, FadeOut(d2) 0.1); play 1.66 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-21 drawn (opacity 0.070..1.000); f22-52 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-49 drawn (opacity 0.099..1.000); f50-52 nothing
+    the cut (25dcbd04d): f0 nothing; f1-21 drawn (opacity 0.099..1.000); f22-52 nothing
+      boundary: the release and the cut both draw nothing from f22
+
+S07_StableName.py:168 (via(p, run=1.4))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.56, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.56, Wait 0.2, FadeOut(d2) 0.1); play 1.66 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-21 drawn (opacity 0.070..1.000); f22-52 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-49 drawn (opacity 0.099..1.000); f50-52 nothing
+    the cut (25dcbd04d): f0 nothing; f1-21 drawn (opacity 0.099..1.000); f22-52 nothing
+      boundary: the release and the cut both draw nothing from f22
+
+S07_StableName.py:168 (via(p, run=1.4))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.56, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.56, Wait 0.2, FadeOut(d2) 0.1); play 1.66 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-21 drawn (opacity 0.070..1.000); f22-52 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-49 drawn (opacity 0.099..1.000); f50-52 nothing
+    the cut (25dcbd04d): f0 nothing; f1-21 drawn (opacity 0.099..1.000); f22-52 nothing
+      boundary: the release and the cut both draw nothing from f22
+
+S07_StableName.py:169 (via(p, run=1.4))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.56, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.56, Wait 0.2, FadeOut(d2) 0.1); play 1.66 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-21 drawn (opacity 0.070..1.000); f22-52 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-49 drawn (opacity 0.099..1.000); f50-52 nothing
+    the cut (25dcbd04d): f0 nothing; f1-21 drawn (opacity 0.099..1.000); f22-52 nothing
+      boundary: the release and the cut both draw nothing from f22
+
+S07_StableName.py:170 (via(p, run=1.4))
+  timings: Succession(FadeIn(d1) 0.08, MoveAlongPath(d1) 0.56, FadeOut(d1) 0.08, FadeIn(d2) 0.08, MoveAlongPath(d2) 0.56, Wait 0.2, FadeOut(d2) 0.1); play 1.66 s
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  d1:
+    release:            f0 nothing; f1-21 drawn (opacity 0.070..1.000); f22-52 nothing
+      after the play, off the scene: opacity 1.000, centre (-0.200, 0.000): its begin state
+    trunk (996186dcf):   f0 nothing; f1-49 drawn (opacity 0.099..1.000); f50-52 nothing
+    the cut (25dcbd04d): f0 nothing; f1-21 drawn (opacity 0.099..1.000); f22-52 nothing
+      boundary: the release and the cut both draw nothing from f22
+
+S08_LenzDirection.py:292 (drive(mid, ..., FadeIn(lab, 0.5), AnimationGroup(...), Circumscribe(frame, run_time=1.5)))
+  timings: one play of 2.995 s (run_time=rt): d.animate linear 2.995 s, and each short animation in Succession(a, Wait(rt - a)): Circumscribe 1.5 s then Wait 1.495 s (FadeIn(lab) 0.5 s likewise; the AnimationGroup of trackers is left out)
+  comparison: by stretch (the owner's run times are not whole frames at 30 fps; tolerance 1 frame on each stretch boundary: the default clock places each member on whole frames (rounding to the nearest), where the release samples its float times, so a boundary may fall one frame apart; the clock difference is named in the frame-clock plan and is not the remover's)
+  frame:
+    release:            f0 nothing; f1-44 drawn (extent 0.010..1.200); f45-92 nothing
+      after the play, off the scene: extent 1.200 (whole: 1.200): its begin state
+    trunk (996186dcf):   REFUSED: NotImplementedError: a group with intervals of its own inside a Succession that rescales or remaps time, or whose members are not whole frames, is left to Manim's frame sampling, which V5 registers: write the Succession as a Sequential, or give it a linear rate and its members' run time
+    the cut (25dcbd04d): REFUSED: NotImplementedError: a group with intervals of its own inside a Succession that rescales or remaps time, or whose members are not whole frames, is left to Manim's frame sampling, which V5 registers: write the Succession as a Sequential, or give it a linear rate and its members' run time
+    -- the SDK as the refusal asks (each Succession(a, Wait) written as a Sequential):
+    trunk (996186dcf):   f0 nothing; f1-44 drawn (extent 0.040..1.240); f45-92 nothing
+    the cut (25dcbd04d): f0 nothing; f1-44 drawn (extent 0.040..1.240); f45-92 nothing
+      boundary: the release and the cut both draw nothing from f45
+

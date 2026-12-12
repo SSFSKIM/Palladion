@@ -548,7 +548,7 @@
   "own0526": "refused:ModelStopped:4d8265dbf1f4b246",
   "own0527": "refused:ModelStopped:f2154eededed4d3d",
   "own0528": "sha256:869fce4670f6d268a3eab7146b53b391571544c0aa3624cbf32b1d1451018d0a",
-  "own0529": "sha256:a2b945d8774d0943deac96a9b5304467cd4d2bfc19c207e0dd094eb6e837b343",
+  "own0529": "sha256:0c0a39dadbc2f69d9a157b214506738805d18588969ae7e5e68fb7b6fd5efc3a",
   "own0532": "refused:ModelStopped:39a24aefdabfc6fb",
   "own0533": "refused:ModelStopped:d807351b659784ad",
   "own0538": "sha256:ba33d138225d743942889ca4dd03609a8a3509ca385b93a86a2776d2f6240d67",
@@ -561,7 +561,7 @@
   "own0549": "sha256:5336dd2b89975a7d3480e2506e97bd74ec5cb018edbd785121e02c0668e74dda",
   "own0550": "sha256:2678c72b8f40b979db6dcd388f240ba37bcb5d8eb6d63b5cc0bf6ae0d9d35b70",
   "own0551": "sha256:2cfd562083f300822b2a6496948aa216253200668702ab80a61de741995b9af5",
-  "own0552": "sha256:e1233194444d27419e6974f752100ae0dc16ad7c2b645dd0112b2f0f922e3cc8",
+  "own0552": "sha256:6b21f4adff9b768cb6c8c9918e15a19b1f9a48d07f359be870087d4586824243",
   "own0553": "sha256:7794f75fa00bcd4d5395a92f4d42f1eeaf428d51a91c3b5872f284dbebe47312",
   "own0554": "refused:NotImplementedError:f4132865382a0f28",
   "own0555": "refused:NotImplementedError:eda44f668bfd9f7d",
@@ -785,6 +785,8 @@
   "gen0204": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(x0, x1)` then `s.remove(g0)`, `g0 = VGroup(x0, x1)`: drawn before the timeline `[]` -> `[x0, x1]`; each now draws what the pinned Manim's lists hold",
   "own0010": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): removes `g2` beside a listed `g1` of the same members: `[]` -> `[x0, g1, x2, x1, x0]`; each now draws what the pinned Manim's lists hold",
   "own0160": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): removes `g0`, whose members are listed: `[x2, x2]` -> `[g1, x2, x0, x1]`; each now draws what the pinned Manim's lists hold",
+  "own0529": "c3/v1-remover-hide (a remover whose end draws nothing leaves at its own end, presence's removal moved from the clean-up): `Succession(FadeOut(x3), ReplacementTransform(x0, x1))`: x3 off the screen from FadeOut's end (1 s) where the base drew it restored to the clean-up (2 s); the release draws its end state, nothing, there",
+  "own0552": "c3/v1-remover-hide (a remover whose end draws nothing leaves at its own end, presence's removal moved from the clean-up): `Succession(FadeOut(g0, x3), ReplacementTransform(x2, t2))`, `g0 = VGroup(x3)`: g0 and x3 off the screen from FadeOut's end (1 s) where the base drew them restored to the clean-up (2 s); the release draws its end state, nothing, there",
   "own0734": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(g2, x1)` then `s.remove(g1)`, `g1 = VGroup(x1, g0)`: `[g2]` -> `[g2, x1]`; each now draws what the pinned Manim's lists hold",
   "own0765": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(g1, x0)` then `s.remove(g1)`, `g1 = VGroup(x1, x0)`: `[]` -> `[x0]`; each now draws what the pinned Manim's lists hold"
  }
