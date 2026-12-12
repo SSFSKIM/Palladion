@@ -1,0 +1,138 @@
+// What M2's tests share: a world (a registry, a trace device, a preset), graph builders over the test kinds, instance
+// contexts and lookups by label.
+#pragma once
+#include <gtest/gtest.h>
+
+#include <array>
+#include <memory>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "exec_kinds.h"
+#include "palladion/graph/forms.h"
+#include "palladion/graph/today.h"
+#include "test_kinds.h"
+
+namespace palladion::graph::test {
+
+inline Graph built(BuildResult b) {
+  if (!b.graph) {
+    ADD_FAILURE() << "the graph did not build: " << (b.errors.empty() ? "" : b.errors[0].rule + ": " + b.errors[0].message);
+    return Graph{};
+  }
+  return std::move(*b.graph);
+}
+
+inline Params tint(float v) { return {Value::f32s(std::array<float, 3>{v, 0.5f, 0.25f})}; }
+inline Params amount(float v) { return {Value::f32(v)}; }
+inline Params seed(std::uint32_t v) { return {Value::u32(v)}; }
+inline Params den1() { return {Value::u32(1)}; }
+
+struct World {
+  Registry r;
+  gpu::DeviceClass cls;
+  std::unique_ptr<gpu::trace::TraceDevice> td;
+  std::uint32_t width = 64, height = 64;
+
+  explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {})
+      : cls(c) {
+    if (standins) register_standins(r);
+    else register_exec(r, o);
+    td = gpu::trace::TraceDevice::create(c);
+  }
+  ResolvedPreset preset(const std::vector<std::pair<std::string, std::uint64_t>>& tuning = {}, std::uint32_t steps = 1) const {
+    std::string e;
+    std::optional<ResolvedPreset> p = preset_for(r, cls, tuning, steps, width, height, &e);
+    if (!p) {
+      ADD_FAILURE() << "the preset did not resolve: " << e;
+      return {};
+    }
+    return std::move(*p);
+  }
+  InstanceContext context(const Graph& g, const Canonical& c, const Plan& p, const ResolvedPreset& pr, Resolver& res,
+                          Chooser* ch = nullptr, CapacityTable* t = nullptr) const {
+    InstanceContext x;
+    x.graph = &g;
+    x.canonical = &c;
+    x.plan = &p;
+    x.registry = &r;
+    x.preset = &pr;
+    x.resolver = &res;
+    x.chooser = ch;
+    x.capacities = t;
+    return x;
+  }
+};
+
+/// A chain over the test kinds: t.fill, then each (kind, params) reading the one before, then t.encode on the last,
+/// which is the picture; with the cache root on it when asked.
+inline Graph chain(const Registry& r, const std::vector<std::pair<std::string, Params>>& mids, bool cache = false) {
+  GraphBuilder b(r);
+  NodeRef last = b.add("t.fill", den1());
+  for (const auto& [k, p] : mids) last = b.add(k, p, {{Input::of(last)}});
+  b.picture(last);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(last)}}));
+  if (cache) b.root(RootKind::CacheWrite, last);
+  return built(b.build());
+}
+
+/// The three-segment graph: fill -> tint (A) -> pool (B, judged); stack [A, B] (S, an accumulator); pool (C, judged,
+/// the picture) -> encode. Its frame unit's segments: [fill, tint, stack step 0, B's pool to its report], [B's consume,
+/// stack step 1, C's pool to its report], [C's consume, the encode].
+inline Graph three_segments(const Registry& r) {
+  GraphBuilder b(r);
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef a = b.add("t.tint", tint(0.3f), {{Input::of(f)}});
+  const NodeRef pb = b.add("t.pool", seed(1), {{Input::of(a)}});
+  const NodeRef s = b.add("t.stack", {}, {{Input::of(a), Input::of(pb)}});
+  const NodeRef pc = b.add("t.pool", seed(2), {{Input::of(s)}});
+  b.picture(pc);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(pc)}}));
+  return built(b.build());
+}
+
+inline std::vector<std::string> chain_ids(const Plan& p) {
+  std::vector<std::string> out;
+  for (const PlanChain& c : p.chains) out.push_back(c.id);
+  return out;
+}
+
+/// The graph slot of a unit whose label contains `part`, or -1.
+inline std::int64_t slot_of(const Unit& u, const std::string& part) {
+  for (std::size_t s = 0; s < u.labels.slots.size(); ++s)
+    if (u.labels.slots[s].find(part) != std::string::npos) return std::int64_t(s);
+  return -1;
+}
+
+/// The labels of a unit's passes, in order.
+inline std::vector<std::string> pass_labels(const Unit& u) { return u.labels.passes; }
+
+/// The labels of a unit's carried slots.
+inline std::set<std::string> carried(const Unit& u) {
+  std::set<std::string> out;
+  for (std::size_t s = 0; s < u.graph.slots.size(); ++s)
+    if (u.graph.slots[s].carried) out.insert(u.labels.slots[s]);
+  return out;
+}
+
+/// The access of a slot's first use in a unit.
+inline std::optional<gpu::Access> first_access(const Unit& u, std::uint32_t slot) {
+  for (const gpu::PassDecl& p : u.graph.passes)
+    for (std::uint32_t k = 0; k < p.useCount; ++k)
+      if (u.graph.uses[p.firstUse + k].slot == slot) return u.graph.uses[p.firstUse + k].access;
+  return std::nullopt;
+}
+
+class PickChooser final : public Chooser {
+ public:
+  explicit PickChooser(std::uint32_t p) : p_(p) {}
+  std::uint32_t choose(std::string_view, std::string_view, std::span<const std::string> m) override {
+    return std::min<std::uint32_t>(p_, std::uint32_t(m.size() - 1));
+  }
+
+ private:
+  std::uint32_t p_;
+};
+
+}  // namespace palladion::graph::test
