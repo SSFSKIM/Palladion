@@ -108,7 +108,10 @@ The emitter also compares a span's solved frames with the endpoints of the windo
   - It runs on the daemon's job thread like every job, between jobs; it starts no thread, uses none of the render path's worker threads, and takes no lock a frame takes.
   - It lives in its own file beside the registry, with no edit to the render job's code or to `build.cpp`.
   - Its result is the solve's own, with parity to `eval::solve_timing` shown in its test.
-- **Shown by construction:** `solve.cpp` includes only the `ir`, eval-timing and daemon-core headers, and its test target links the job's object without the renderer and device libraries, so a renderer symbol fails the link. A CMake check lists the target's link libraries, and a test compares `solve.cpp`'s includes with an allow-list.
+- **What holds the job's contract, each for what it shows:**
+  - *The link proof:* `solve.cpp` is its own object library, `pld_daemon_solve_job`, archived into `pld_daemon_jobs` so that `palladiond`'s whole-archive link carries its registration. Its test links that library alone with the IR build and the daemon core, so a reference into the renderer, a device or the frame path fails that link.
+  - *A tripwire:* `solve.cpp`'s `#include`s are the exact list its test names, read with comments stripped, so a new include means editing that list where a reviewer sees it.
+  - *The contract:* the job runs `eval::solve_timing` after the first-step verification and no other stage, and starts no thread. That is held by reading the handler, not by a test.
 - **Parity:** both forms equal the build's `solve_stage` intervals on the same wire at two frame rates (24 and 60 fps) and with a cue, in `cpp/ir`'s tests for the subcommand and in `solve.cpp`'s test for the job.
 - **The SDK's seam:** the compile asks one function for the solved frames. It is served by `pld-ir solve` first and by the daemon job once that lands, switched in that one place. A solve diagnostic at compile is the scene's refusal, with the code the build would give.
 - *What the timing-only form buys over the whole build the prototype used:* it solves scenes the build refuses after the solve (the 270 typeset compiles, and the corpus's PROPERTY_CONFLICT scenes), and it pays no bake.
