@@ -127,6 +127,7 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
             emit(scene, compiler)
             out = core.to_wire()
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
+            compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
             raise _Rollback(out)
     except _Rollback as done:
         return done.wire
@@ -268,6 +269,9 @@ class Compiler(PresenceMixin):
         solver: `solve.SolverMissing` where `need`, else None."""
         got = self.__dict__.get("_solved")
         if got is None and not self.__dict__.get("_solver_missing"):
+            if self.__dict__.get("_compiled"):
+                raise RuntimeError("internal: the solve is read after the compile rolled its table back (ask "
+                                   "solved_frame while compiling)")
             got = self._read_solve(lambda: _timing_wire(self.core))
         if got is None and need:
             raise solve.SolverMissing("solved_frame reads the build's solve, and no pld-ir is found: build the "

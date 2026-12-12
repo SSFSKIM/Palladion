@@ -67,27 +67,24 @@ def remove_class(monkeypatch) -> type:
     return remove_standin.install(monkeypatch)
 
 
-@pytest.fixture
-def needs_solver(monkeypatch) -> list:
-    """For a test of the solved route (the solve page's B7): skips without a solver
-    (`solve.tool()`), unless PALLADION_REQUIRE_PLD_IR=1 (C3's job), where it fails. There,
-    a compile in the test whose order route is "windows" (no solver answered, so the model
-    answered from the tree; `Compiler.order_route`) fails the test too, as does a
-    `solve.WindowsRouteUnanswered` it raises; a route of "none" (nothing to order) passes.
-    Yields the compilers that reached step 3, in order."""
+def solver_required(monkeypatch, require: bool):
+    """`needs_solver`'s body, a generator a test can drive: skips (or, where `require`, fails)
+    without a solver; yields the compilers that reached step 3 while the solver was not
+    hidden by the test itself (`windows_route`, a patched `solve.tool`); on resuming, fails
+    where `require` and one of them took the windows route."""
     from palladion.timeline import compile as C
     from palladion.timeline import solve
 
-    require = os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1"
     if solve.tool() is None:
         if require:
             pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir to solve with: build it or set PALLADION_PLD_IR")
         pytest.skip("no pld-ir to solve with (build the release preset, or set PALLADION_PLD_IR)")
     seen: list = []
-    real = C.Compiler._solve_now
+    real, real_tool = C.Compiler._solve_now, solve.tool
 
     def solve_now(self):
-        seen.append(self)
+        if solve.tool is real_tool:
+            seen.append(self)
         return real(self)
 
     monkeypatch.setattr(C.Compiler, "_solve_now", solve_now)
@@ -97,6 +94,17 @@ def needs_solver(monkeypatch) -> list:
         if windows:
             pytest.fail(f"PALLADION_REQUIRE_PLD_IR=1 and {len(windows)} compile(s) of this test ordered by the "
                         "windows route: no solver answered")
+
+
+@pytest.fixture
+def needs_solver(monkeypatch):
+    """For a test of the solved route (the solve page's B7): skips without a solver
+    (`solve.tool()`), unless PALLADION_REQUIRE_PLD_IR=1 (C3's job), where it fails. There,
+    a compile in the test whose order route is "windows" (no solver answered, so the model
+    answered from the tree; `Compiler.order_route`) fails the test too, as does a
+    `solve.WindowsRouteUnanswered` it raises (nothing catches it); a route of "none"
+    (nothing to order) passes. Yields the compilers that reached step 3, in order."""
+    yield from solver_required(monkeypatch, os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1")
 
 
 @pytest.fixture

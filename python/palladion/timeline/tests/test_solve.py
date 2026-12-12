@@ -1,0 +1,788 @@
+"""Orders from the build's solve (C3 V3, the solve page `2026-12-12-p1-c3-v3-solve-orders.md`;
+owner V3): on the default clock the compile asks the build's solver for the timing table once
+the intervals and pins are written (`solve.solved_frames`), and the scene-list model orders
+each `Parallel` by the solved frames. Tests of the solved route need a solver (`needs_solver`:
+skipped on a bare checkout, failed under PALLADION_REQUIRE_PLD_IR=1); those of the windows
+route hide it (`windows_route`)."""
+
+from __future__ import annotations
+
+import os
+import stat
+
+import pytest
+
+import palladion as P
+from palladion import timeline as TL
+from palladion.core import timing as T
+from palladion.mobject.handle import Mobject
+from palladion.timeline import compile as C
+from palladion.timeline import listpresence as LP
+from palladion.timeline import scenelist as SL
+from palladion.timeline import owners, solve
+
+from .test_animate import square
+from .test_listpresence import _stop_of
+from .test_suspension import Fade, _two_followed
+
+
+def _compiled(monkeypatch, scene, arm=None, **kw):
+    """`(wire, compiler)` of one compile of `scene` (the compiler as the end check saw it)."""
+    got: dict = {}
+    real = C.Compiler.check_solve
+
+    def check(self, wire):
+        got["c"] = self
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    wire = scene._to_wire(arm, **kw)
+    monkeypatch.setattr(C.Compiler, "check_solve", real)
+    return wire, got["c"]
+
+
+def _events(order, item):
+    return {e.kind: e for e in order.events if e.play is not None and any(a.item is item for a in e.play.animations)}
+
+
+def _before(order, a, b) -> bool:
+    return bool(order.anc[b.index] >> a.index & 1)
+
+
+# -- the prototype's measured cases, on the real route ------------------------------------
+def _held_nested():
+    a, b, c, d, x = (P.FadeIn(m(), key=k) for m, k in
+                     ((P.Square, "A"), (P.Circle, "B"), (P.Dot, "C"), (P.Star, "D"), (P.Triangle, "X")))
+    x.at(5.0)
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Parallel(a, b), c), d), x)
+    return s, (a, b, c, d, x)
+
+
+def test_the_held_nested_group_is_ordered_as_the_build_places_it(monkeypatch, needs_solver) -> None:
+    """The first read's shape (a group held by a later pin): the solve holds the inner
+    Parallel, so D ends (frame 30) before C begins (frame 120); ordered by the solve, the
+    model says so, where the tree proves no order between them."""
+    s, (a, b, c, d, x) = _held_nested()
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "solved"
+    assert (comp.solved_frame(d, "end"), comp.solved_frame(c, "start")) == (30, 120)
+    frames = comp.model_frames()
+    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
+    assert _before(order, _events(order, d)["end"], _events(order, c)["begin"])
+    tree = SL._Order(SL.from_timeline(s.timeline, s.core.frame), 30.0)  # the windows route: no order
+    e, b_ = _events(tree, d)["end"], _events(tree, c)["begin"]
+    assert not _before(tree, e, b_) and not _before(tree, b_, e)
+
+
+def _anchored_twin(pinned: bool):
+    s_, b, c, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
+    E, m = P.VGroup(s_, b), P.VGroup(b, c)
+    back = P.FadeIn(m)
+    if pinned:
+        back.at(2.5)
+        other = TL.Sequential(back)
+    else:
+        other = TL.Sequential(TL.Wait(2.5), back)
+    sc = TL.Scene(fps=30)
+    sc.add(m, E)
+    rt = P.ReplacementTransform(s_, t)
+    sc.timeline = TL.Sequential(TL.Parallel(TL.Sequential(TL.Wait(1), P.FadeOut(c)), other), rt)
+    return sc, E, s_, b, t, m
+
+
+def test_an_anchored_parallel_decides_as_its_unanchored_twin(monkeypatch, needs_solver) -> None:
+    """`FadeOut(c)` from 1 s to 2 s on one branch, `FadeIn(m)` pinned at 2.5 s on the other,
+    then a replacement whose write depends on their order: refused by the tree's structure
+    (the windows route), and decided by the solve as the same branches written with a wait
+    (timed by the tree) decide: the write goes to the top level."""
+    sc, E, s_, b, t, m = _anchored_twin(True)
+    with pytest.raises(SL.OrderRefused):
+        SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame))
+    _, comp = _compiled(monkeypatch, sc)
+    frames = comp.model_frames()
+    got = SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame, solved=frames), solved=frames)
+    twin, E2, s2, b2, t2, m2 = _anchored_twin(False)
+    want = SL.run(SL.SceneList([m2, E2]), SL.from_timeline(twin.timeline, twin.core.frame))
+    for r, e, bb in ((got, E, b), (want, E2, b2)):
+        [w] = r[-1].writes
+        assert w.owner is None and r[-1].members(e)[1:] == (bb,)
+    assert got[-1].members(E)[0] is s_ and want[-1].members(E2)[0] is s2  # the write went to the top level
+
+
+def _pinned_on_end(fade_out_first: bool):
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    s.add(b)
+    fade_in, fade_out = P.FadeIn(b, run_time=1).at(1.0), P.FadeOut(b, run_time=1)
+    s.timeline = TL.Parallel(*((fade_out, fade_in) if fade_out_first else (fade_in, fade_out)))
+    return s, fade_in, fade_out
+
+
+def _at(item) -> str:
+    return f"{item.site[0]}:{item.site[1]}"
+
+
+@pytest.mark.parametrize("fade_out_first", [False, True])
+def test_a_begin_pinned_on_a_siblings_end_frame_meets_the_one_frame_check(needs_solver, fade_out_first) -> None:
+    """The adversarial read's tie: `FadeIn(b)` pinned at 1 s begins on the frame `FadeOut(b)`
+    ends, in two branches the tree cannot time (an anchor). Ordered by the solve, P4's
+    one-frame check runs on the solved frames: where the begin is authored first the model
+    stops (Manim's plays give the clean-up first); the other way it decides."""
+    s, fade_in, fade_out = _pinned_on_end(fade_out_first)
+    stop = _stop_of(s)
+    if fade_out_first:
+        assert stop is None
+    else:
+        assert stop == (f"on one frame the model takes a begin before an end: FadeIn at {_at(fade_in)} (begin) before "
+                        f"FadeOut at {_at(fade_out)} (end), where Manim's plays give the clean-up first")
+
+
+@pytest.mark.parametrize("fade_out_first", [False, True])
+def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(windows_route, fade_out_first) -> None:
+    """The same scenes with no solver: the tree times no Parallel with an anchor, so the
+    two edits have no proven order and the model stops, either way round."""
+    assert (_stop_of(_pinned_on_end(fade_out_first)[0]) or "").startswith("two edits with no proven order")
+
+
+# -- B2: declarations never change default-clock timing -------------------------------------
+def _authored_timing(monkeypatch, scene) -> bytes:
+    """The timing table the compile has written at `pins()` (before any derived span), as the
+    wire carries it (`compile._timing_wire`)."""
+    got: list = []
+    real = C.Compiler._solve_now
+
+    def solve_now(self):
+        got.append(C._timing_wire(self.core))
+        return real(self)
+
+    monkeypatch.setattr(C.Compiler, "_solve_now", solve_now)
+    scene.to_wire()
+    monkeypatch.setattr(C.Compiler, "_solve_now", real)
+    [wire] = got
+    return wire
+
+
+def test_b2_an_updaters_declarations_leave_the_authored_timing_byte_for_byte(monkeypatch) -> None:
+    """One scene compiled twice on the default clock, once with an updater's declarations
+    over a wait (its stepped property and its suspension spans, as the updater emitter
+    declares them from `_plan_updaters` on) and once with none: the intervals, constraints,
+    cues and weights written up to `pins()` are the same bytes. (No length, hold, pin or cue
+    the compile writes on the default clock reads a declaration; the emitter's own spans join
+    the final table later, which is expected.)"""
+    def scene():
+        a, b = _two_followed()
+        s = TL.Scene(fps=30)
+        s.add(a, b)
+        s.timeline = TL.Sequential(Fade(b), TL.Parallel(TL.Wait(1.5), Fade(a, run_time=0.5)), Fade(b))
+        return s, a
+
+    s, _ = scene()
+    plain = _authored_timing(monkeypatch, s)
+    s, a = scene()
+    asked: list = []
+
+    def plan(compiler, _reached) -> None:
+        compiler.stepped(a.node, "trim_end")
+
+    def emit(compiler, _reached) -> None:
+        asked.append(compiler.suspension_spans(a.node, "trim_end"))
+
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
+    monkeypatch.setattr(Mobject, "_emit_updaters", staticmethod(emit))
+    declared = _authored_timing(monkeypatch, s)
+    assert asked and asked[0]  # the declarations were made and read
+    assert declared == plain
+
+
+# -- B3: the end check -------------------------------------------------------------------
+def test_b3_an_interval_the_later_requirements_move_is_an_internal_error_naming_both(monkeypatch,
+                                                                                     needs_solver) -> None:
+    """The end-of-compile solve (the final table, through the same seam) is compared with the
+    frames read at step 3; a test hook moves one interval by a frame in the second answer,
+    and the compile raises B3's internal error, worded as the page gives it."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    fa, fb = P.FadeIn(a, run_time=1), P.FadeIn(b, run_time=2)
+    s.timeline = TL.Sequential(TL.Parallel(fa, fb), P.FadeOut(a))
+    real, calls = solve.solved_frames, []
+
+    def solved(wire):
+        got = real(wire)
+        calls.append(got)
+        if len(calls) == 2:  # the end check's
+            comp = needs_solver[-1]
+            k = comp._solved_index[id(comp.intervals[id(fa)])]
+            ivs = list(got.intervals)
+            ivs[k] = (ivs[k][0] + 1, ivs[k][1] + 1)
+            return solve.SolvedFrames(tuple(ivs), got.frames)
+        return got
+
+    monkeypatch.setattr(solve, "solved_frames", solved)
+    with pytest.raises(RuntimeError) as e:
+        s.to_wire()
+    site = f"{fa.site[0]}:{fa.site[1]}"
+    assert str(e.value) == (f"Internal error: the solve placed FadeIn at {site} on frames 0–30 before the compile's "
+                            "later requirements and on 1–31 after them; the scene-list model ordered it by the first.")
+    assert len(calls) == 2
+
+
+def test_b3_the_end_check_asks_nothing_where_no_solve_was_read(monkeypatch, needs_solver) -> None:
+    """A scene with no `Parallel` to order asks the solver nothing, at step 3 or at the end
+    (the solve page's B6: the structural model asks no solve)."""
+    calls: list = []
+    real = solve.solved_frames
+    monkeypatch.setattr(solve, "solved_frames", lambda w: calls.append(w) or real(w))
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.timeline = TL.Sequential(P.FadeIn(a), P.FadeOut(a))
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "none" and calls == []
+
+
+# -- B4: nothing presence decides reaches timing --------------------------------------------
+_DERIVED = ("placement", "presence", "suspension")
+
+
+def _table_wire(core, keep) -> bytes:
+    """The timing-only wire (`compile._timing_wire`) of `core`'s table with only the intervals
+    `keep` holds (by id) and the constraints between them."""
+    from palladion.core import Scene as CoreScene
+
+    t = CoreScene(fps=core.frame_rate)
+    t.timeline, t._grouped, t._cues = core.timeline, core._grouped, core._cues
+    t._intervals = [iv for iv in core._intervals if id(iv) in keep]
+    t._constraints = [c for c in core._constraints
+                      if all(p.kind not in (1, 2) or id(p.target) in keep for p in (c.a, c.b))]
+    return t.to_wire()
+
+
+def _derived_ok(core, iv) -> bool:
+    """B4's shape check of one derived row (`_DERIVED`): tied only to the anchor B3 allows
+    for its kind, at no cost. A placement or presence step: one equality from an earlier
+    interval's edge to its start. A suspension span: its start equal to one leaf's start,
+    its end at least each other leaf's end, weight 0. Its length costs nothing (weight 0, or
+    a fixed length)."""
+    if iv.children or id(iv) in core._grouped or not (iv.weight == 0 or iv.min == iv.max):
+        return False
+    mine = [c for c in core._constraints if any(p.kind in (1, 2) and p.target is iv for p in (c.a, c.b))]
+
+    def old(p) -> bool:
+        return p.kind in (1, 2) and p.target is not iv and p.target.label not in _DERIVED
+
+    if iv.label in ("placement", "presence"):
+        return len(mine) == 1 and mine[0].b.kind == 1 and mine[0].b.target is iv and old(mine[0].a) \
+            and (mine[0].lo, mine[0].hi) == (0, 0)
+    starts = [c for c in mine if c.b.kind == 1 and c.b.target is iv]
+    ends = [c for c in mine if c.b.kind == 2 and c.b.target is iv]
+    return iv.weight == 0 and len(starts) == 1 and len(starts) + len(ends) == len(mine) \
+        and old(starts[0].a) and starts[0].a.kind == 1 and (starts[0].lo, starts[0].hi) == (0, 0) \
+        and all(old(c.a) and c.a.kind == 2 and c.lo == 0 for c in ends)
+
+
+def _b4_table(monkeypatch, scene, verdicts=None) -> bytes:
+    """The final timing table of `scene` compiled on the model's arm (`arms.MODEL`), with the
+    derived rows that pass the shape check removed, as a timing-only wire. `verdicts`, given,
+    stands in for `listpresence.verdicts`."""
+    from .arms import MODEL
+
+    got: dict = {}
+    real = C.Compiler.check_solve
+
+    def check(self, wire):
+        core = self.core
+        keep = {id(iv) for iv in core._intervals if not (iv.label in _DERIVED and _derived_ok(core, iv))}
+        got["wire"] = _table_wire(core, keep)
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    if verdicts is not None:
+        monkeypatch.setattr(LP, "verdicts", verdicts)
+    try:
+        scene._to_wire(MODEL)
+    finally:
+        monkeypatch.setattr(C.Compiler, "check_solve", real)
+    return got["wire"]
+
+
+def _b4_decided():
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.timeline = TL.Sequential(P.FadeIn(a), TL.Parallel(P.FadeIn(b, run_time=1), P.FadeOut(a, run_time=2)))
+    return s
+
+
+def _b4_only_the_solve():
+    return _anchored_twin(True)[0]
+
+
+def _b4_remove(Remove):
+    s = TL.Scene(fps=30)
+    a, b, x = P.Square(), P.Circle(), P.Dot()
+    g = P.VGroup(a, b)
+    s.add(g)
+    rm = Remove(a)
+    s.timeline = TL.Sequential(TL.Parallel(P.Indicate(g), P.FadeIn(x, run_time=2)), rm, P.Indicate(b))
+    return s
+
+
+def _forced(real):
+    """A verdict forced to a stop (every B4 scene is one the model decides)."""
+    def verdicts(compiler, watch=None):
+        out = real(compiler, watch)
+        assert out.stop is None, out.stop  # the scene is one the model decides
+        return LP.Verdicts(stop="a stop forced by B4's test hook", fact="a forced stop")
+    return verdicts
+
+
+@pytest.mark.parametrize("which", ["decided", "only_the_solve", "remove"])
+def test_b4_a_forced_verdict_leaves_the_timing_table_byte_for_byte(monkeypatch, needs_solver, remove_class,
+                                                                   which) -> None:
+    """Main's condition 2: each scene compiled on the model's arm as the model answers it and
+    with its verdict forced (a stop, where the model decides) by a hook on
+    `listpresence.verdicts`; the core's timing tables (intervals, groups, constraints, cues,
+    weights, root and grid, as the wire carries them) are the same bytes once the derived
+    rows B3 names (placement and presence steps, suspension spans) are removed, each after
+    its shape check (a row that fails it is compared, not removed)."""
+    make = {"decided": _b4_decided, "only_the_solve": _b4_only_the_solve,
+            "remove": lambda: _b4_remove(remove_class)}[which]
+    answered = _b4_table(monkeypatch, make())
+    assert needs_solver[-1].order_route == "solved"
+    forced = _b4_table(monkeypatch, make(), _forced(LP.verdicts))
+    assert forced == answered
+
+
+def test_b4_a_verdict_that_writes_a_slack_constraint_fails_the_comparison(monkeypatch, needs_solver) -> None:
+    """B4's negative control: a hook that makes the forced verdict add one constraint between
+    two earlier intervals, one the optimum already satisfies (no frame moves), is caught."""
+    answered = _b4_table(monkeypatch, _b4_decided())
+    real = LP.verdicts
+
+    def leaking(compiler, watch=None):
+        out = _forced(real)(compiler, watch)
+        root = compiler.core.timeline
+        compiler.core.constrain(root.start, root.children[-1].start, lo=0, label="slack", site=("leak", 1))
+        return out
+
+    leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
+    assert leaked != answered
+
+
+# -- B6: the edges V5 receives, and solved_frame ---------------------------------------------
+def _lists_and_compiler(monkeypatch, scene, *handles):
+    got: dict = {}
+
+    def plan(compiler, _reached) -> None:
+        for h in handles:
+            got[id(h)] = compiler.on_lists(h)
+
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
+    _, comp = _compiled(monkeypatch, scene)
+    return [got[id(h)] for h in handles], comp
+
+
+def _held_merged():
+    """The held-nested shape with the inner `Parallel`'s leaves taking `a` and `b` off: those
+    two leaves are one play, whose parent the solve holds for the pin after it."""
+    s = TL.Scene(fps=30)
+    a, b, c, d, x = P.Square(), P.Circle(), P.Dot(), P.Star(), P.Triangle()
+    s.add(a, b)
+    fa, fb = P.FadeOut(a), P.FadeOut(b)
+    inner = TL.Parallel(fa, fb)
+    late = P.FadeIn(x)
+    late.at(5.0)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Sequential(inner, P.FadeIn(c)), P.FadeIn(d)), late)
+    return s, a, inner, fa
+
+
+def test_b6_a_merged_play_held_past_its_leaves_reads_its_off_edge_at_the_leaves_end(monkeypatch,
+                                                                                     needs_solver) -> None:
+    """`Parallel(FadeOut(a), FadeOut(b))`, all one play, inside the prototype's held group: the
+    solve holds that `Parallel` past its leaves' end (frame 30) to frame 120 for the pin after
+    it. The merged clean-up is reported at the frame the edit ran, the first leaf's end, never
+    at the held Parallel's end."""
+    s, a, inner, fa = _held_merged()
+    [on_a], comp = _lists_and_compiler(monkeypatch, s, a)
+    assert (comp.solved_frame(fa, "end"), comp.solved_frame(inner, "end")) == (30, 120)  # the Parallel is held
+    [span] = on_a.spans
+    assert span.off.item is fa and span.off.at == "end"
+    assert comp.solved_frame(span.off.item, "end") == 30
+
+
+def test_b6_on_the_windows_route_the_merged_clean_up_sits_on_the_parallel(monkeypatch, windows_route) -> None:
+    """The same scene with no solver: the tree proves no order between the branches (a pin
+    follows them), so the model stops before the clean-up and the span ends STOPPED."""
+    s, a, inner, fa = _held_merged()
+    [on_a], comp = _lists_and_compiler(monkeypatch, s, a)
+    assert comp.order_route == "windows"
+    [span] = on_a.spans
+    assert span.off is LP.STOPPED and str(on_a.stop).startswith("two edits with no proven order")
+
+
+def test_solved_frame_reads_an_on_lists_edge_inside_an_unordered_parallel(monkeypatch, needs_solver) -> None:
+    """`FadeIn(a)` pinned at 1 s in one branch, `FadeOut(b)` after a 0.5 s wait in the other:
+    the tree orders neither edge against the other, and `solved_frame` reads each on_lists
+    edge's frame (a begin at its item's start, an end at its item's end)."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(b)
+    fi, fo = P.FadeIn(a), P.FadeOut(b)
+    fi.at(1.0)
+    s.timeline = TL.Parallel(fi, TL.Sequential(TL.Wait(0.5), fo))
+    (on_a, on_b), comp = _lists_and_compiler(monkeypatch, s, a, b)
+    [sa], [sb] = on_a.spans, on_b.spans
+    assert (sa.on.item, sa.on.at, sb.off.item, sb.off.at) == (fi, "begin", fo, "end")
+    assert comp.solved_frame(sa.on.item, "start") == 30
+    assert comp.solved_frame(sb.off.item, "end") == 45
+
+
+def test_solved_frame_asks_start_or_end_of_an_item_with_an_interval(monkeypatch, needs_solver) -> None:
+    s, (a, b, c, d, x) = _held_nested()
+    _, comp = _compiled(monkeypatch, s)
+    with pytest.raises(ValueError, match="`at` is 'start' or 'end'"):
+        comp.solved_frame(a, "begin")
+    with pytest.raises(ValueError, match="has no interval on the core"):
+        comp.solved_frame(P.FadeIn(P.Square()), "start")
+
+
+# -- the windows route: solved_frame equals the solve wherever the tree proves one frame -----
+def _chain():
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.timeline = TL.Sequential(P.FadeIn(a), TL.Wait(0.5), P.FadeIn(b, run_time=2), P.FadeOut(a))
+    return s
+
+
+def _timed_par():
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Dot()
+    s.timeline = TL.Sequential(P.FadeIn(a), TL.Parallel(P.FadeIn(b, run_time=2), TL.Sequential(TL.Wait(1),
+                                                                                                P.FadeIn(c))),
+                               P.FadeOut(a, run_time=1.5))
+    return s
+
+
+def _root_children():
+    s = TL.Scene(fps=24)
+    a, b = P.Square(), P.Circle()
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeIn(a, run_time=0.5), P.FadeIn(b)), TL.Wait(1),
+                               TL.Parallel(P.FadeOut(a), P.FadeOut(b, run_time=0.25)))
+    return s
+
+
+
+
+@pytest.mark.parametrize("make", [_chain, _timed_par, _root_children], ids=["chain", "timed_par", "root_children"])
+def test_the_windows_route_answers_only_the_frames_the_solve_gives(monkeypatch, needs_solver, make) -> None:
+    """Binding: wherever the windows route answers `solved_frame` (the tree proves exactly
+    one frame for the point), its answer is the solved frame. Every point of each scene is
+    asked on both routes; the windows route answers at least one."""
+    s = make()
+    solved, want = _asked_while_compiling(monkeypatch, s)
+    assert solved.__dict__.get("_solved") is not None  # read from the solver (at step 3, or when first asked)
+    monkeypatch.setattr(solve, "tool", lambda: None)
+    s2 = make()
+    windows, got = _asked_while_compiling(monkeypatch, s2)
+    assert windows.order_route == ("windows" if solved.order_route == "solved" else "none")
+    answered = 0
+    for k, (w, g) in enumerate(zip(want, got, strict=True)):
+        if isinstance(g, solve.WindowsRouteUnanswered):
+            continue
+        answered += 1
+        assert g == w, f"point {k}: windows {g}, solved {w}"
+    assert answered > 0
+
+
+def _asked_while_compiling(monkeypatch, scene) -> tuple:
+    """`(compiler, answers)`: `solved_frame` of every item's start and end, in tree order, asked
+    while compiling (before the table is rolled back); a `WindowsRouteUnanswered` kept as
+    the answer where raised."""
+    got: dict = {}
+    real = C.Compiler.check_solve
+
+    def check(self, wire):
+        out = []
+        for it in _walk(scene.timeline):
+            for at in ("start", "end"):
+                try:
+                    out.append(self.solved_frame(it, at))
+                except solve.WindowsRouteUnanswered as e:
+                    out.append(e)
+        got["c"], got["a"] = self, out
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    scene.to_wire()
+    monkeypatch.setattr(C.Compiler, "check_solve", real)
+    return got["c"], got["a"]
+
+
+def _walk(root) -> list:
+    out, stack = [], [root]
+    while stack:
+        it = stack.pop(0)
+        out.append(it)
+        stack[:0] = list(getattr(it, "items", ()))
+    return out
+
+
+def test_on_the_windows_route_the_held_group_answers_no_frame(monkeypatch, windows_route) -> None:
+    """The prototype's held group: the tree proves no frame here (a pin follows the group),
+    so the windows route raises at every point rather than answer a frame the solve would
+    not give (the solve holds the inner Parallel to frame 120)."""
+    s, items = _held_nested()
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "windows"
+    for it in (*_walk(s.timeline), *items):
+        for at in ("start", "end"):
+            with pytest.raises(solve.WindowsRouteUnanswered, match="on the windows route the tree proves no single"):
+                comp.solved_frame(it, at)
+
+
+# -- suspension clusters: the union of the leaves' solved intervals ------------------------
+def _suspension_example():
+    """The page's example: `e`'s updaters suspended by two groups in branches the tree leaves
+    unordered, from 0 to 2 s and from 0.5 s to 1.5 s (one run, 0 to 2 s)."""
+    from palladion.timeline.composition import AnimationGroup
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    long, short = AnimationGroup(TL.Wait(2), group=a), AnimationGroup(TL.Wait(1), group=a)
+    par = TL.Parallel(long, TL.Sequential(TL.Wait(0.5), short))
+    return s, a, b, par, long, short
+
+
+def _recorded_gaps(monkeypatch) -> list:
+    """Every span the freeze writes a hold over: `(prop, items, interval)`."""
+    written: list = []
+    real = C.Compiler._gaps
+
+    def gaps(self, node, prop, holds):
+        for items, during in real(self, node, prop, holds):
+            written.append((prop, items, during))
+            yield items, during
+
+    monkeypatch.setattr(C.Compiler, "_gaps", gaps)
+    return written
+
+
+def test_the_freeze_holds_the_suspension_example_from_0_to_2_s(monkeypatch, needs_solver) -> None:
+    """The freeze of `e`'s followed properties over the example's cluster: one hold each, over
+    one span whose solved frames are 0 and 60 (0 to 2 s at 30 fps), where the tree, which does
+    not prove the two starts equal, gives none."""
+    s, a, b, par, long, short = _suspension_example()
+    s.timeline = par
+    written = _recorded_gaps(monkeypatch)
+    _, comp = _compiled(monkeypatch, s)
+    assert [(p, items) for p, items, _ in written] == [("trim_start", (long, short)), ("trim_end", (long, short))]
+    for _, _, during in written:
+        assert (comp.solved_frame(during, "start"), comp.solved_frame(during, "end")) == (0, 60)
+
+
+def test_on_the_windows_route_the_suspension_example_has_no_span(monkeypatch, windows_route) -> None:
+    """With no solver the cluster keeps today's answer: no span (the tree does not prove its
+    starts equal), so the freeze holds nothing over it."""
+    s, a, b, par, long, short = _suspension_example()
+    s.timeline = par
+    written = _recorded_gaps(monkeypatch)
+    s.to_wire()
+    assert written == []
+
+
+def test_suspension_spans_give_the_suspension_example_one_span_from_0_to_2_s(monkeypatch, needs_solver) -> None:
+    """At V5's seam: `suspension_spans` gives the example's cluster one span, its solved frames
+    0 and 60, read through `solved_frame` on the span's interval."""
+    from .test_emitter_surface import _Asks
+
+    s, a, b, par, long, short = _suspension_example()
+    probe = _Asks(b, "_check", lambda c: [(items, c.solved_frame(iv, "start"), c.solved_frame(iv, "end"))
+                                          for items, iv in c.suspension_spans(a.node, "trim_end")])
+    s.timeline = TL.Sequential(par, probe)
+    s.to_wire()
+    assert probe.got == [((long, short), 0, 60)]
+
+
+def test_two_disjoint_pinned_suspenders_in_reverse_authored_order_give_two_spans_in_time_order(
+        monkeypatch, needs_solver) -> None:
+    """Two suspenders of `e` in unordered branches, pinned at 2 s and at 0 s (authored in that
+    order), lie apart in time: two spans, in solved order (0 to 30, then 60 to 90), each its
+    leaf's own interval, and the freeze holds each property over each span alone, so between
+    them (30 to 60) the property follows its expression, as each leaf's own suspension says."""
+    from .test_emitter_surface import _Asks
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    late, early = Fade(a), Fade(a)
+    late.at(2.0)
+    early.at(0.0)
+    probe = _Asks(b, "_check", lambda c: [(items, c.solved_frame(iv, "start"), c.solved_frame(iv, "end"))
+                                          for items, iv in c.suspension_spans(a.node, "trim_end")])
+    s.timeline = TL.Sequential(TL.Parallel(late, early), probe)
+    written = _recorded_gaps(monkeypatch)
+    s.to_wire()
+    assert probe.got == [((early,), 0, 30), ((late,), 60, 90)]
+    held = [(p, items) for p, items, _ in written if items in ((early,), (late,))]
+    assert len(held) == 4 and {(p, items) for p, items in held} == {
+        ("trim_start", (early,)), ("trim_start", (late,)), ("trim_end", (early,)), ("trim_end", (late,))}
+
+
+# -- no solver: the windows route, and a build that refuses it ------------------------------
+def _ordering_scene():
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeIn(a, run_time=1), P.FadeIn(b, run_time=2)), P.FadeOut(a))
+    return s
+
+
+def _other_schema(tmp_path) -> str:
+    """A stand-in `pld-ir` of another schema: it refuses every wire as the tool refuses a
+    package of another schema version (PACKAGE_INVALID)."""
+    exe = tmp_path / "pld-ir"
+    exe.write_text("#!/bin/sh\n"
+                   "echo '{\"code\":\"PACKAGE_INVALID\",\"severity\":\"error\",\"message\":\"schema version 1, this "
+                   "build reads 2\",\"fix\":\"\",\"node_id\":\"0000000000000000\"}' >&2\n"
+                   "exit 1\n")
+    exe.chmod(exe.stat().st_mode | stat.S_IXUSR)
+    return str(exe)
+
+
+def test_a_build_with_no_solver_is_refused_naming_what_was_looked_for(monkeypatch, windows_route) -> None:
+    """`to_wire(for_build=True)` on a scene whose order needs the solve, with no solver: the
+    refusal states what was looked for and what each answered."""
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    with pytest.raises(solve.NoSolverAnswered) as e:
+        _ordering_scene().to_wire(for_build=True)
+    assert str(e.value) == ("No timing solver answered this build. Looked for: the daemon's `solve` job (no daemon "
+                            "client); `pld-ir` named by PALLADION_PLD_IR (unset). A build needs one of them to answer.")
+
+
+def test_a_build_with_a_solver_of_another_schema_is_refused_naming_its_refusal(monkeypatch, tmp_path) -> None:
+    """A `pld-ir` that refuses the wire (another schema) answered nothing: the build's
+    refusal names it and its code, not "not found"."""
+    exe = _other_schema(tmp_path)
+    monkeypatch.setenv("PALLADION_PLD_IR", exe)
+    with pytest.raises(solve.NoSolverAnswered) as e:
+        _ordering_scene().to_wire(for_build=True)
+    assert str(e.value) == ("No timing solver answered this build. Looked for: the daemon's `solve` job (no daemon "
+                            f"client); `pld-ir` named by PALLADION_PLD_IR ({exe} refused the wire: PACKAGE_INVALID). A "
+                            "build needs one of them to answer.")
+
+
+def test_a_solver_of_another_schema_fails_a_compile_and_is_never_taken_for_none(monkeypatch, tmp_path) -> None:
+    """B7: outside a build, a solver of another schema is the tool's refusal, raised (a test
+    fails on it), never the windows route."""
+    monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
+    with pytest.raises(solve.SolveRefused, match="PACKAGE_INVALID: schema version 1, this build reads 2"):
+        _ordering_scene().to_wire()
+
+
+def test_a_build_with_nothing_to_order_needs_no_solver(monkeypatch, windows_route) -> None:
+    """A scene with no `Parallel` to order asks no solve: route "none", built without one."""
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.timeline = TL.Sequential(P.FadeIn(a), P.FadeOut(a))
+    _, comp = _compiled(monkeypatch, s, for_build=True)
+    assert comp.order_route == "none"
+
+
+def test_a_compile_with_no_solver_takes_the_windows_route(monkeypatch, windows_route) -> None:
+    _, comp = _compiled(monkeypatch, _ordering_scene())
+    assert comp.order_route == "windows" and comp.model_frames() is None
+
+
+def test_a_runner_build_with_no_solver_is_refused(monkeypatch, windows_route, tmp_path) -> None:
+    """The runner's build (`runner.run`) compiles a timeline scene with `for_build=True`: with
+    no solver, a scene whose order needs the solve is refused there, before any build job."""
+    from palladion import runner
+
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    with pytest.raises(solve.NoSolverAnswered, match="No timing solver answered this build"):
+        runner.run(_ordering_scene(), ["--out", str(tmp_path / "out")], script=tmp_path / "probe.py")
+
+
+@pytest.mark.parametrize("route", ["windows", "none"])
+def test_under_the_job_a_solver_test_whose_compile_took_the_windows_route_fails(monkeypatch, needs_solver,
+                                                                                route) -> None:
+    """`needs_solver` under PALLADION_REQUIRE_PLD_IR=1 (`conftest.solver_required`, driven by
+    hand): a compile whose route is "windows" fails the test; one whose route is "none"
+    passes."""
+    from . import conftest as CF
+
+    body = CF.solver_required(monkeypatch, require=True)
+    seen = next(body)
+    a = P.Square()
+    s = _ordering_scene() if route == "windows" else TL.Scene(fps=30)
+    if route == "none":
+        s.timeline = TL.Sequential(P.FadeIn(a), P.FadeOut(a))
+    real = C.Compiler._read_solve
+    monkeypatch.setattr(C.Compiler, "_read_solve", lambda self, wire: self.__dict__.update(_solver_missing=True))
+    s.to_wire()
+    monkeypatch.setattr(C.Compiler, "_read_solve", real)
+    assert [c.order_route for c in seen] == [route]
+    if route == "windows":
+        with pytest.raises(pytest.fail.Exception, match="ordered by the windows route"):
+            next(body, None)
+    else:
+        assert next(body, None) is None
+
+
+# -- B5: a defaulted Write's count reads no order -------------------------------------------
+def _b5_scene(into_e: bool):
+    """`E(p, q)` listed; in two branches the tree leaves unordered, `FadeIn(m)`, `m(p, r)`
+    (Manim's add breaks `E` apart) and `FadeIn(E)` (its add breaks `m` apart), each pinned;
+    then `ReplacementTransform(p, t)` and a defaulted `Write(E)`. Their order decides where
+    the replacement writes: `m` then `E` leaves `E` listed, so it writes into `E`
+    (`into_e`); `E` then `m` leaves `p` in `m`, so it writes into `m`."""
+    p, q, r, t = P.Square(), P.Circle(), P.Dot(), P.Triangle()
+    E, m = P.VGroup(p, q), P.VGroup(p, r)
+    s = TL.Scene(fps=30)
+    s.add(E)
+    in_m, in_e = P.FadeIn(m), P.FadeIn(E)
+    in_m.at(0.5 if into_e else 1.5)
+    in_e.at(1.5 if into_e else 0.5)
+    write = P.Write(E)
+    s.timeline = TL.Sequential(TL.Parallel(in_m, in_e), P.ReplacementTransform(p, t), write)
+    return s, E, write
+
+
+def test_b5_where_the_solved_order_writes_into_the_written_owner_the_scene_is_refused(monkeypatch,
+                                                                                      needs_solver) -> None:
+    """Two parallel edits that decide where a later replacement writes, ahead of a defaulted
+    `Write` of the owner: the solve orders them so the replacement writes into `E`, and the
+    `Write(E)` is refused (AD14's refusal of an owner Manim wrote into), so the scene never
+    builds with a count an order decided. (B5's structural rule, where a count reads the
+    model, waits for the alignment port: on trunk no count reads the model.)"""
+    s, E, write = _b5_scene(into_e=True)
+    with pytest.raises(owners.OwnerRefused) as e:
+        s.to_wire()
+    assert needs_solver[-1].order_route == "solved"
+    assert str(e.value).startswith(f"The Write at {write.site[0]}:{write.site[1]} names, as its subject, the VGroup ")
+
+
+@pytest.mark.parametrize("into_e", [True, False])
+def test_b5_a_defaulted_writes_count_is_the_authored_count_in_either_order(monkeypatch, needs_solver,
+                                                                           into_e) -> None:
+    """The defaulted `Write(E)`'s count, and so its length and lag ratio, is the authored
+    count (`creation._drawn_count`, `p` and `q`: 1 s, 0.2) in both orders of the two edits:
+    it reads no order the solve decides. Where the scene builds (the replacement writes into
+    `m`), the solved length is that count's, 30 frames."""
+    from palladion.animation.creation import _drawn_count
+
+    s, E, write = _b5_scene(into_e)
+    assert _drawn_count(E) == 2
+    try:
+        _, comp = _compiled(monkeypatch, s)
+    except owners.OwnerRefused:
+        assert into_e
+    else:
+        assert not into_e and comp.solved_frame(write, "end") - comp.solved_frame(write, "start") == 30
+    assert (write.length, write.lag_ratio) == (("fixed", 1), 0.2)
+
+
+def test_b5_on_the_windows_route_the_two_edits_are_refused_for_their_order(windows_route) -> None:
+    """With no solver, today's refusal: the tree proves no order between the two edits."""
+    s, E, write = _b5_scene(into_e=True)
+    with pytest.raises(SL.OrderRefused):
+        s.to_wire()
