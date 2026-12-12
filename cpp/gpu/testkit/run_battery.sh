@@ -4,8 +4,9 @@
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
-# the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
-# cases alone instead (gpu-hang): Metal without validation, macOS only. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
+# the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU).
+# PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
+# refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
 #
@@ -80,6 +81,8 @@ run() {
 
 if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
   [ "$(uname -s)" = Darwin ] || { echo "run_battery.sh: the GpuHang cases are Metal's (macOS only)" >&2; exit 2; }
+  want metal || { echo "run_battery.sh: the GpuHang cases are Metal's, and PALLADION_BATTERY_EXECUTORS='$selected'" \
+                       "does not select it" >&2; exit 2; }
   run metal -- --gtest_filter='GpuHang.*' "$@"
   exit "$rc"
 fi

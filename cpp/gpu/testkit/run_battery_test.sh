@@ -29,6 +29,7 @@ if [ "$(uname -s)" = Darwin ]; then
   foreign=vulkan
   expect 0 '^ran metal$' PALLADION_BATTERY_EXECUTORS=metal
   expect 0 '^ran kosmickrisp$' PALLADION_BATTERY_EXECUTORS=kosmickrisp PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
+  expect 0 '^ran metal$' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=metal
 else
   foreign=metal
   expect 0 '^ran vulkan$' PALLADION_BATTERY_EXECUTORS=vulkan
@@ -37,6 +38,8 @@ expect 2 "names '$foreign', which this host cannot run" PALLADION_BATTERY_EXECUT
 expect 2 "names 'kosmickrisp'|PALLADION_KOSMICKRISP_ICD" PALLADION_BATTERY_EXECUTORS=kosmickrisp
 expect 0 '^ran lavapipe$' PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 expect 2 'PALLADION_LAVAPIPE_ICD is not set' PALLADION_BATTERY_EXECUTORS=lavapipe
+# The GpuHang cases are Metal's: a selection without metal runs none of them, and says so.
+expect 2 'GpuHang' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
 expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
 exit "$fail"
