@@ -1,0 +1,18 @@
+before --size 1080p --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:24:29Z up 7304 load 1.26 1.64 1.72 steal 2457 of 20424960 cpus 28 gpu 0,0 apps none
+after --size 1080p --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:24:34Z up 7310 load 1.16 1.61 1.72 steal 2459 of 20439880 cpus 28 gpu 0,0 apps none
+before --size 1080p --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:24:34Z up 7310 load 1.16 1.61 1.72 steal 2459 of 20440186 cpus 28 gpu 0,0 apps none
+after --size 1080p --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:24:39Z up 7314 load 1.06 1.59 1.71 steal 2460 of 20452073 cpus 28 gpu 63,0 apps none
+before --size 1080p --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:24:39Z up 7314 load 1.06 1.59 1.71 steal 2460 of 20452380 cpus 28 gpu 0,0 apps none
+after --size 1080p --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:24:44Z up 7319 load 0.98 1.56 1.70 steal 2461 of 20466636 cpus 28 gpu 2,0 apps none
+before --size 4k --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:24:44Z up 7319 load 0.98 1.56 1.70 steal 2461 of 20466943 cpus 28 gpu 0,0 apps none
+after --size 4k --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:24:58Z up 7333 load 0.91 1.52 1.68 steal 2463 of 20505590 cpus 28 gpu 94,0 apps none
+before --size 4k --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:24:58Z up 7333 load 0.91 1.52 1.68 steal 2463 of 20505900 cpus 28 gpu 0,0 apps none
+after --size 4k --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:25:11Z up 7347 load 0.87 1.47 1.66 steal 2463 of 20543234 cpus 28 gpu 83,0 apps none
+before --size 4k --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:25:11Z up 7347 load 0.87 1.47 1.66 steal 2463 of 20543544 cpus 28 gpu 1,0 apps none
+after --size 4k --frames 60 --transparency abuf_px_cs --sync oracle --slots 1: mark 2026-12-12T01:25:25Z up 7361 load 0.89 1.46 1.66 steal 2464 of 20582129 cpus 28 gpu 95,0 apps none
+before --size 1080p --frames 60 --transparency abuf_px_cs --steps 1 --slots 3: mark 2026-12-12T01:25:25Z up 7361 load 0.82 1.43 1.65 steal 2464 of 20582451 cpus 28 gpu 0,0 apps none
+after --size 1080p --frames 60 --transparency abuf_px_cs --steps 1 --slots 3: mark 2026-12-12T01:25:26Z up 7362 load 0.82 1.43 1.65 steal 2465 of 20585255 cpus 28 gpu 61,0 apps none
+before --fixture f12 --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:25:26Z up 7362 load 0.82 1.43 1.65 steal 2465 of 20585560 cpus 28 gpu 61,0 apps none
+after --fixture f12 --frames 60 --transparency abuf_px_cs --slots 1: mark 2026-12-12T01:25:28Z up 7363 load 0.82 1.43 1.65 steal 2465 of 20589123 cpus 28 gpu 91,0 apps none
+before --fixture f12 --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:25:28Z up 7363 load 0.82 1.43 1.65 steal 2465 of 20589418 cpus 28 gpu 48,0 apps none
+after --fixture f12 --frames 60 --transparency abuf_px_cs --slots 3: mark 2026-12-12T01:25:29Z up 7365 load 0.82 1.43 1.65 steal 2466 of 20592864 cpus 28 gpu 100,0 apps none

@@ -10,6 +10,7 @@
 
 #include "palladion/ir/hash.h"
 #include "palladion/ir/reflect.h"
+#include "palladion/ir/verifier.h"
 
 namespace palladion::ir {
 
@@ -92,10 +93,7 @@ std::optional<Container> parse_container(std::span<const std::uint8_t> file, Ver
       return invalid(diagnostics, "resource " + std::to_string(i) + " is misaligned or out of bounds");
   }
 
-  flatbuffers::Verifier::Options options;
-  options.max_tables = 1u << 30;
-  options.max_depth = 128;
-  flatbuffers::Verifier verifier(c.ir.data(), c.ir.size(), options);
+  flatbuffers::Verifier verifier(c.ir.data(), c.ir.size(), verifier_options());
   if (!schema::VerifyScenePackageBuffer(verifier)) return invalid(diagnostics, "the IR buffer does not verify");
   const schema::ScenePackage& pkg = *c.package();
   // A package is rebuilt across schema versions, never read under another (FD4).

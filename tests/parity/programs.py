@@ -67,11 +67,12 @@ def keywords(kwargs: dict, objs: dict, color) -> dict:
     return {k: tuple(x) if k == "buff" and isinstance(x, list) else arg(x, objs, color) for k, x in kwargs.items()}
 
 
-def run(steps: list, classes, color, on_get) -> dict:
+def run(steps: list, classes, color, on_get, objs: dict | None = None) -> dict:
     """Runs `steps` with `classes` (a name's constructor: `getattr(classes, name)`) and
     `color` (a colour from "#RRGGBB"), calling `on_get(step, value)` for each `get`;
-    returns the named objects."""
-    objs: dict = {}
+    returns the named objects. `objs`, when given, holds the names already made (a program
+    continued between two plays) and is extended in place."""
+    objs = {} if objs is None else objs
     for step in steps:
         op = step[0]
         if op == "new":

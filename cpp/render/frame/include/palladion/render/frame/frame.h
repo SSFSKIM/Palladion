@@ -91,7 +91,9 @@
 // with a serial after the renderer was made and at or before the frame's last serial (rhi.h:
 // SubmitOutcome, Device::failedBetween). Uploads cached across frames ride the next submission on the
 // device, whoever made it (Tier 1's meshes and Slug cards, the view tables, the pre-pass's buffers), so
-// a failure anywhere in that window may have left what later frames read wrong. Otherwise finish
+// a failure anywhere in that window may have left what later frames read wrong. An upload refused
+// for want of staging memory is one such failure (C1 K2.i): it fails the submission it would have
+// ridden (rhi.h, writeBuffer), so a cached upload that never landed spends the renderer. Otherwise finish
 // throws FrameFailed, a std::runtime_error carrying FRAME_SUBMISSION_FAILED (never a Refused: the input
 // was not wrong; the device's rhi::SubmissionFailed nested when the frame's own submission failed); the
 // ticket ends, the slot is consumed, and nothing of the frame is returned. So the failed frame and

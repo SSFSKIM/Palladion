@@ -5,6 +5,7 @@
 // and readers before they read, so a missing dependency shows. Also: the barriers derived synchronisation records,
 // counted pass by pass.
 #include "battery.h"
+#include "palladion/rhi/testing.h"
 #include "palladion/shaders/pld_rhi_battery_shaders.h"
 #include "variants.h"
 
@@ -42,6 +43,10 @@ class Rig {
 public:
     Device& d;
     uint32_t writeSpin, readSpin;
+    // The negative control's rig only (DroppedBarriersAreCaught): a submission the device fails is recorded here (its
+    // message) instead of failing the case; what it would have produced reads as lost (an empty result).
+    bool tolerateFailures = false;
+    std::vector<std::string> failures;
 
     Rig(Device& dev, uint32_t ws, uint32_t rs) : d(dev), writeSpin(ws), readSpin(rs) {
         lw = keep(createBindGroupLayout(d, sh::hazard(), 0));
@@ -193,10 +198,23 @@ public:
         }
         p->end();
     }
-    // Submits, waits, and returns the words of `rb`.
+    // Submits and waits; false when the device failed the submission and the rig tolerates it (else it throws).
+    bool run(CommandEncoder* enc) {
+        try {
+            d.wait(d.submit(enc));
+            return true;
+        } catch (const SubmissionFailed& f) {
+            if (!tolerateFailures) throw;
+            failures.emplace_back(f.what());
+            return false;
+        }
+    }
+    // Submits, waits, and returns the words of `rb`: none when they are lost to a failed submission (this one, or an
+    // earlier one that wrote `rb`, which mapRead refuses).
     std::vector<uint32_t> finish(CommandEncoder* enc, Buffer* rb, uint32_t words = kWords) {
-        d.wait(d.submit(enc));
+        if (!run(enc)) return {};
         const auto* p = static_cast<const uint32_t*>(d.mapRead(rb));
+        if (!p) return {};
         return std::vector<uint32_t>(p, p + words);
     }
 
@@ -556,8 +574,11 @@ Results runCases(Rig& r) {
         enc->copyBufferToBuffer(o, 0, ro, 0, kWords * 4);
         enc->copyTextureToBuffer(t, rt, 0, kRowBytes);
         std::vector<uint32_t> got = r.finish(enc, ro);
-        const auto* tp = static_cast<const uint32_t*>(r.d.mapRead(rt));
-        got.insert(got.end(), tp, tp + kWords);
+        const auto* tp = got.empty() ? nullptr : static_cast<const uint32_t*>(r.d.mapRead(rt));
+        if (tp)
+            got.insert(got.end(), tp, tp + kWords);
+        else
+            got.clear();  // lost to a failed submission
         std::vector<uint32_t> want = words(seed, 64, ws, times3);
         const uint32_t acc = spin(seed, ws);
         const std::vector<uint32_t> cells =
@@ -591,7 +612,7 @@ Results runCases(Rig& r) {
         r.d.submit(enc);
         enc = r.d.beginCommands();
         use(enc);  // the first submission may still run
-        r.d.wait(r.d.submit(enc));
+        r.run(enc);
         enc = r.d.beginCommands();
         use(enc);  // both have completed
         for (size_t i = 1; i < copies.size(); ++i)  // all four answers in the first copy, 1024 words apart
@@ -615,7 +636,7 @@ Results runCases(Rig& r) {
         BindGroup* table = r.table(x, o);
         BindGroup* gs[] = {table};
         if (ComputePass* c = enc->beginComputePass({gs, "table, idle"})) c->end();
-        r.d.wait(r.d.submit(enc));
+        r.run(enc);
         enc = r.d.beginCommands();
         ComputePass* c = enc->beginComputePass({gs, "table"});
         c->setPipeline(r.readTable);
@@ -670,7 +691,7 @@ Results runCases(Rig& r) {
         for (uint32_t i = 0; i < kWords; ++i) a[i] = i * 53u + 9u;
         // X is created idle (written directly, so no earlier copy of it is pending), then work goes in flight, so
         // the uploads below are staged.
-        r.d.wait(r.d.submit(r.d.beginCommands()));
+        r.run(r.d.beginCommands());
         Buffer* x = r.storage();
         Buffer* o = r.storage();
         Buffer* busyOut = r.storage();
@@ -743,9 +764,24 @@ TEST_F(Hazards, DerivedSynchronisationGivesTheOraclesResults) {
     recordObservation("hazard.cases", std::to_string(derived.size()));
 }
 
+// The submissions after serial `after`, through the device's last, that failed: each serial asked (failedBetween), so a
+// submission no one waited on counts too.
+uint32_t failedIn(Device& d, SubmitSerial after) {
+    uint32_t n = 0;
+    for (SubmitSerial s = after + 1; s <= d.lastSubmitted(); ++s) n += d.failedBetween(s - 1, s);
+    return n;
+}
+
 // The negative control: the derivation runs, no dependency is recorded. The battery must see it. Its races are between
 // passes on the GPU, which neither the completion timeline nor program order (handoff_test.cpp) can show; any one of
-// its cases going wrong, or a validation error, suffices.
+// its cases going wrong, a validation error, or a submission the device fails (on Metal a racing command buffer can end
+// in an error, MTL4CommandQueueErrorDomain) suffices. A failed submission is seen only here: the rig tolerates it in
+// this case alone (Rig::tolerateFailures), and anywhere else in the battery it fails its case. The run goes on after
+// one (the device stays usable: rhi.h, SubmitOutcome). Failed submissions are counted exactly, every one of the run's
+// serials asked, waited on or not. A case that read no words is counted as lost: its readback's own submission
+// failed, or an earlier failed one wrote that readback (mapRead refuses it). Stale words that an earlier failed
+// submission left in a buffer reach "wrong" only where mapRead does not refuse them (a buffer the case copied from,
+// not its readback); either way the run was seen.
 TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::vector<std::string> errors;
     DeviceOptions o;
@@ -754,23 +790,113 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::unique_ptr<Device> nd = makeDevice(o);
     ASSERT_TRUE(nd);
     Results res;
+    std::vector<std::string> failures;
+    const SubmitSerial before = nd->lastSubmitted();
     {
         Rig r(*nd, 400000, 20000);
         ASSERT_TRUE(r.ok());
+        r.tolerateFailures = true;
         res = runCases(r);
+        failures = r.failures;
     }
-    uint32_t wrongCases = 0;
-    std::string names;
+    const uint32_t failedSubmissions = failedIn(*nd, before);
+    uint32_t wrongCases = 0, lostCases = 0;
+    std::string names, lost;
+    // A case with no words, in a run with a failed submission, lost them to it (one with none otherwise, a native copy
+    // the device did not record, is wrong; in a run with a failure such a case would read as lost).
     for (auto& [name, x] : res)
-        if (mismatches(x)) {
+        if (x.got.empty() && !x.want.empty() && failedSubmissions) {
+            ++lostCases;
+            lost += (lost.empty() ? "" : ", ") + name;
+        } else if (mismatches(x)) {
             ++wrongCases;
             names += (names.empty() ? "" : ", ") + name;
         }
-    const uint32_t validationErrors = nd->errorCount();
+    // Validation's errors: with no failed submission, every error the device counted, as before. With one, the device's
+    // messages apart from what a failure reports (its own, and mapRead's or readTimestamps' refusal of what it wrote),
+    // counted from the messages alone: with an error sink every counted error reaches it, once the drain is done.
+    uint32_t validationErrors = nd->errorCount();  // also drains Metal's feedback into `errors`
+    std::string firstValidation = errors.empty() ? "" : errors.front();
+    if (failedSubmissions) {
+        validationErrors = 0;
+        firstValidation.clear();
+        for (const std::string& e : errors) {
+            const bool ofAFailure = e.rfind("metal command buffer:", 0) == 0 || e.rfind("vulkan: submission", 0) == 0 ||
+                                    e.rfind("metal: submission", 0) == 0 || e.rfind("mapRead:", 0) == 0 ||
+                                    e.rfind("readTimestamps:", 0) == 0;
+            if (ofAFailure) continue;
+            if (!validationErrors++) firstValidation = e;
+        }
+    }
     recordObservation("hazard.dropped-barriers.wrong-cases", std::to_string(wrongCases) + " of " +
                                                                  std::to_string(res.size()) + ": " + names);
-    recordObservation("hazard.dropped-barriers.validation-errors", std::to_string(validationErrors));
-    EXPECT_GT(wrongCases + validationErrors, 0u) << "with no dependencies recorded, nothing looked wrong";
+    recordObservation("hazard.dropped-barriers.validation-errors",
+                      std::to_string(validationErrors) + (firstValidation.empty() ? "" : ": " + firstValidation));
+    recordObservation("hazard.dropped-barriers.failed-submissions",
+                      std::to_string(failedSubmissions) + (failures.empty() ? "" : ": " + failures.front()) +
+                          (lostCases ? "; " + std::to_string(lostCases) + " cases that read no words: " + lost : ""));
+    std::string seen = wrongCases ? "wrong words" : "";
+    if (validationErrors) seen += std::string(seen.empty() ? "" : ", ") + "validation errors";
+    if (failedSubmissions) seen += std::string(seen.empty() ? "" : ", ") + "a failed submission";
+    recordObservation("hazard.dropped-barriers.seen-by", seen.empty() ? "nothing" : seen);
+    EXPECT_GT(wrongCases + validationErrors + failedSubmissions, 0u)
+        << "with no dependencies recorded, nothing looked wrong";
+}
+
+// The negative control's tolerance of a failed submission, exercised on demand: a racing command buffer fails only
+// rarely (on Metal), so the failure here is forced, without racing anything, by a refused upload (rhi.h, writeBuffer: it
+// fails the device's next submit), on a device of its own. A tolerant rig records the failure and loses the words that
+// submission wrote, and of any readback it wrote; an intolerant one throws; the next submission runs.
+TEST_F(Hazards, TheNegativeControlsRigToleratesAFailedSubmission) {
+    std::vector<std::string> errors;
+    DeviceOptions o;
+    o.onError = [&](const char* m) { errors.emplace_back(m); };
+    std::unique_ptr<Device> fd = makeDevice(o);
+    ASSERT_TRUE(fd);
+    Device& d = *fd;
+    Texture* staged = d.createTexture({Format::RGBA8Unorm, 4, 4, 1, kTexCopyDst, "hazard.staged"});
+    Buffer* large = d.createBuffer({5u << 20, kBufCopyDst, "hazard.large"});  // over the 4 MiB chunk: a chunk of its own
+    ASSERT_TRUE(staged && large);
+    const std::vector<uint8_t> bytes(5u << 20, 1);
+    // A staged upload (Metal writes a buffer in place only with no upload queued and nothing in flight), then the large
+    // one, refused: its chunk and the attempt after the idle chunks are released.
+    auto refuse = [&] {
+        d.writeTexture(staged, bytes.data(), 16);
+        palladion::rhi::testing::failStagingAllocations(d, 2);
+        d.writeBuffer(large, 0, bytes.data(), bytes.size());
+    };
+    const SubmitSerial before = d.lastSubmitted();
+    {
+        Rig r(d, 0, 0);
+        ASSERT_TRUE(r.ok());
+        r.tolerateFailures = true;
+        Buffer* x = r.storage();
+        Buffer* rb = r.readback();
+        refuse();
+        CommandEncoder* enc = d.beginCommands();
+        enc->copyBufferToBuffer(x, 0, rb, 0, kWords * 4);
+        EXPECT_TRUE(r.finish(enc, rb).empty()) << "words of a failed submission";
+        ASSERT_EQ(r.failures.size(), 1u);
+        EXPECT_NE(r.failures.front().find("runs nothing"), std::string::npos) << r.failures.front();
+        // A readback the failed submission wrote: mapRead refuses it, and the rig loses its words, recording nothing new.
+        EXPECT_TRUE(r.finish(d.beginCommands(), rb).empty()) << "words of a readback a failed submission wrote";
+        EXPECT_EQ(r.failures.size(), 1u);
+        // Without tolerance the rig throws, as anywhere else in the battery.
+        r.tolerateFailures = false;
+        refuse();
+        EXPECT_THROW(r.run(d.beginCommands()), SubmissionFailed);
+        // The next submission on the same rig runs.
+        Buffer* rb2 = r.readback();
+        enc = d.beginCommands();
+        enc->copyBufferToBuffer(x, 0, rb2, 0, kWords * 4);
+        EXPECT_EQ(r.finish(enc, rb2).size(), size_t(kWords));
+    }
+    // Two, because every encoder here is on the main queue: a refusal ahead of a copy-queue encoder fails two serials
+    // (its uploads' submission and its own).
+    EXPECT_EQ(failedIn(d, before), 2u) << "the exact count: the two forced failures";
+    if (const SubmitSerial last = d.lastSubmitted()) d.settle(last);
+    d.destroy(large);
+    d.destroy(staged);
 }
 
 // Metal: a table's settling covers later passes of its own command buffer only, and a timestamp ends the command

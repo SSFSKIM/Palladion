@@ -77,7 +77,7 @@ struct Context {
   std::string sink;          // "Table.field" of the enclosing baked sink, if any
   std::uint32_t params = 0;  // the domain parameters an ExprRef here may read
   std::uint32_t components = 0;  // inside a Track: its property's component count
-  bool captures = false;  // a ProgressClip's value or a WarpClip's map: a captured read may stand here
+  bool captures = false;  // a ProgressClip's value, a WarpClip's map or a StepClip's step: a captured read may stand here
 };
 
 /// Walks a package by the binary schema, calling `ref` on every expression it names:
@@ -94,6 +94,7 @@ class Walker {
         expr_clip_(&ir::object("palladion.schema.ExprClip")),
         progress_clip_(&ir::object("palladion.schema.ProgressClip")),
         warp_clip_(&ir::object("palladion.schema.WarpClip")),
+        step_clip_(&ir::object("palladion.schema.StepClip")),
         track_(&ir::object("palladion.schema.Track")),
         visit_(std::move(visit)),
         is_sink_(std::move(is_sink)) {}
@@ -135,6 +136,11 @@ class Walker {
       }
       if (&o == warp_clip_ && f->name()->string_view() == "map") {
         c.params = 3;  // progress, x, y
+        c.captures = true;
+      }
+      // Progress, the previous sample's components, elapsed seconds, the frame period (C3 AD13).
+      if (&o == step_clip_ && f->name()->string_view() == "step") {
+        c.params = 3 + ctx.components;
         c.captures = true;
       }
       const reflection::Type& type = *f->type();
@@ -198,6 +204,7 @@ class Walker {
   const reflection::Object* expr_clip_;
   const reflection::Object* progress_clip_;
   const reflection::Object* warp_clip_;
+  const reflection::Object* step_clip_;
   const reflection::Object* track_;
   Visit visit_;
   SinkRule is_sink_;
@@ -1680,7 +1687,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
           if (comp->reads()->Get(r)->captured())
             return invalid("expression node " + std::to_string(o) + " holds Composition.reads[" + std::to_string(r) +
                            "], a captured read, which is taken at a clip's start: valid only in a ProgressClip's "
-                           "value or a WarpClip's map");
+                           "value, a WarpClip's map or a StepClip's step");
       }
     for (std::uint32_t o : outputs) {
       const NodeFacts& f = facts[o];
@@ -1713,7 +1720,9 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
         ok = false;
         return;
       }
-      if (!ctx.sink.empty() && f.has_read) {  // the bake that reads the scene: C3 V1, M4
+      // The bake that reads the scene: C3 V1, M4. A StepClip's step reads it by design
+      // (C3 AD13): the step stage evaluates its reads, so it is exempt by name (D4).
+      if (!ctx.sink.empty() && f.has_read && ctx.sink != "StepClip.step") {
         ir::Diagnostic& d = diagnostics.add(
             ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
             ctx.sink + " is baked at build, and its value (" + ctx.path.substr(1) +

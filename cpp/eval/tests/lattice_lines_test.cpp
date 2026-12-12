@@ -1,5 +1,6 @@
 // lattice_lines.h: the ladder, which lines exist, the read path and the draws (C3 V7, M3).
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/eval/frame_of.h"
 
 #include <gtest/gtest.h>
 
@@ -11,12 +12,14 @@
 #include <cstdarg>
 #include <cstdio>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <limits>
 #include <map>
 #include <numbers>
 #include <optional>
+#include <random>
 #include <set>
 #include <sstream>
 #include <string>
@@ -26,11 +29,13 @@
 #include <vector>
 
 #include "../../render/tier0/tests/snapshot_scene.h"
+#include "hand_glyphs.h"
 #include "palladion/curve/scene_map.h"
 #include "palladion/curve/stroke.h"
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/render/tier0/strips.h"
+#include "../src/scene_impl.h"
 #include "palladion/render/tier0/thread_pool.h"
 #include "scene_build.h"
 
@@ -1208,7 +1213,12 @@ enum class Form {
   Scaled,        // the cap: the plane's own scale 1/500
   RankOne,       // the plane's own matrix (1, 1; 1, 1)
 };
-enum class Kind { Fixed, P1, P2, P3, P4, P5 };
+// Z and Pc: K5.d's switch-crossing runs (amendment 1): ln z from 0 to ln 1e6 in 6,000 equal steps
+// about c; and z fixed with |c| from 0.1 to 1e4 along (0.6, -0.8) in 6,000 equal steps of ln |c|, F
+// with it: Pc is run as one still per instant (run_job), the probes' points drawn about F each time,
+// since a package's resource points cannot follow the centre and a group that follows it composes
+// the far translation away in double.
+enum class Kind { Fixed, P1, P2, P3, P4, P5, Z, Pc };
 struct Camera {
   Kind kind = Kind::Fixed;
   double z = 1;
@@ -1222,6 +1232,8 @@ std::int64_t frames_of(Kind k) {
     case Kind::P3: return 601;
     case Kind::P4: return 1000;
     case Kind::P5: return 2000;
+    case Kind::Z:
+    case Kind::Pc: return 6001;
   }
   return 1;
 }
@@ -1324,6 +1336,15 @@ CamE camera(Package& s, std::uint32_t view, const Camera& c) {
       ty = -(z * (sin(*theta) * cx + cos(*theta) * cy));
       break;
     }
+    case Kind::Z: {  // ln z from 0 to ln 1e6 in 6,000 equal steps, about c
+      z = exp(i * (std::log(1e6) / 6000));
+      cx = b.constant(c.c[0]);
+      cy = b.constant(c.c[1]);
+      tx = -(z * c.c[0]);
+      ty = -(z * c.c[1]);
+      break;
+    }
+    case Kind::Pc:  // the P run is a sequence of stills (run_job), never a camera of its own
     case Kind::Fixed: break;
   }
   if (c.kind == Kind::P1 || c.kind == Kind::P5)
@@ -2106,12 +2127,14 @@ std::vector<Case> registered_cases() {
   return out;
 }
 
-/// Runs `jobs` on up to eight threads, in the order given.
+/// Runs `jobs` on up to eight threads (K5D_THREADS=<n> sets the count, for a shared host), in the
+/// order given.
 template <class T>
 std::vector<T> parallel(std::size_t n, const std::function<T(std::size_t)>& job) {
   std::vector<T> out(n);
   std::atomic<std::size_t> next{0};
-  const unsigned threads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+  unsigned threads = std::max(1u, std::min(8u, std::thread::hardware_concurrency()));
+  if (const char* v = std::getenv("K5D_THREADS"); v && std::atoi(v) > 0) threads = unsigned(std::atoi(v));
   std::vector<std::thread> pool;
   for (unsigned t = 0; t < threads; ++t)
     pool.emplace_back([&] {
@@ -2968,6 +2991,2246 @@ TEST(M3Registered, ReportedGeneratorTime) {
                 static_cast<long long>(pm.second), lines, us);
   }
 }
+
+// =============================================================================================
+// K5.d phase A (C1's plan item K5.d, C3 V7): how far each overlay route's draw lands from where
+// float64 puts it, on the writer as it stands, before any design. A measurement, not a criterion:
+// nothing here is asserted against the 0.05 px bound (the draft registration,
+// probe/k5d-inline-registration.md, binds it once C3 has these figures). It runs only with
+// K5D_PROBE=1 (880 s on palladion-cpu, 2026-12-10); K5D_EVERY=n samples every nth instant of each
+// pan (41 by default: 25 instants whose pixel phases spread over [0, 1) in x and y; a stride of
+// 50 lands every instant on a half pixel, where Tier 0's own rounding can hide a drift);
+// K5D_NO_MIRROR=1 leaves the mirror out (the outline and f64 readings alone, in seconds). The worst
+// slope it prints is over z|c| >= 100, where the mirror's own floor (about 0.01 px) still dominates
+// up to z|c| = 1e3: read the slope from the decades past 1e4.
+//
+// Population. One package per (zoom z, decade d): plane A's grid (the anchor step, K5.c) and the
+// probes below, all directly under the marked view group, with criterion 9's P1 pan (1,000
+// instants, centre c0 + i (0.37, 0.23) px / z at 1080p) about c0 = F + (0.4, -0.3) / z, where the
+// feature point F = 10^d / z (0.6, -0.8), so z |c| is 10^d to within the pan. z in {1, 1e3, 1e6}, d in
+// 0..13. Each probe's feature passes through F:
+// - plot h, plot v: criterion 9's traced curve (ParametricCurve, the evaluated-path writer), the
+//   line through F along x (along y), t in [-1, 1] times 13 / z (the view and the pan's travel);
+// - res h, res v: (a), a Path2D resource whose local points lie at F +- 13 / z, no transform;
+// - res0 h, res0 v: (a)'s control, the same segment about its own origin, the node translated to F;
+// - dash h, dash s: (b), a resource line through F, half length R = max(|F|, 20 / z), horizontal and
+//   along (1, 2), dashed by the pattern (0.75 p, 0.25 p), p = 2 R / 25, so a dash covers F; not cut
+//   to the view (the writer cuts only plotted curves);
+// - trim h, trim s: (b), the line through F of half length 2 R, trimmed to [0.25, 0.75];
+// - tick: (c), an axis tick as the SDK writes one (a Line whose shift moved its points: the
+//   resource (F.x, F.y -+ 0.1), no transform);
+// - label left, label bottom: (d), an axis label as the SDK writes one (a typeset node, its
+//   outline about its own origin, placed by its translation): an Equation whose outline is the
+//   filled box (0.1, 0.05)-(0.35, 0.3), translated by F - (0.1, 0.05); its left and bottom edges.
+// Measured at each sampled instant, on the pixel row (for a vertical or sloped feature) or column
+// (for a horizontal one) through the feature at F:
+// - mirror: criterion 9's CPU mirror (Tier 0's overlay lists, strips and resolve) at 1920x1080 and
+//   3840x2160; the probe's draws drawn alone against its twin drawn alone. The twin is the same draw
+//   placed where float64 puts it: its double local points under its evaluated double world matrix,
+//   computed exactly, cut to the frame grown by one unit in long double, written in frame units
+//   under the identity (narrowed once, near the frame). A line's position is its coverage centroid
+//   (criterion 9's reading) within 200 px (1080p) of the twin's; an edge's, its coverage summed
+//   across the edge. A sloped line's offset is taken perpendicular to it.
+// - outline: the probe's snapshot geometry (its float32 points under its float32 transform, computed
+//   exactly, a resource's points narrowed as Tier 0 reads them) against the twin's, in 1080p pixels.
+// - f64: the twin (float64's placement) against the declared doubles of the scene under the camera
+//   in real arithmetic, in 1080p pixels: float64's own error. For the grid, the anchor step's snapshot
+//   geometry against the exact lattice line under that camera.
+// =============================================================================================
+namespace k5d {
+
+using V = S::PathVerb;
+using Aff = std::array<double, 6>;  // SVG order: x' = a x + c y + e, y' = b x + d y + f
+using Seg = std::array<LD, 4>;
+
+struct Res {
+  const char* name;
+  int w, h;
+};
+constexpr Res kRes[] = {{"1080p", 1920, 1080}, {"4K", 3840, 2160}};
+constexpr LD kHalfW = LD(64) / 9, kHalfH = 4, kGrow = 1;  // the frame's half extents; the twin's cut grows them
+const LD kSin = 2 / std::sqrt(LD(5));                      // the sloped probes' angle to x: (1, 2)
+const LD kSin45 = 1 / std::sqrt(LD(2));                    // the diamond's edge
+
+std::vector<float> mirror(const std::vector<std::uint8_t>& bytes, int w, int h, const SceneEvaluator& e) {
+  render::tier0::OverlayLists lists;
+  render::tier0::overlay_lists(
+      root(bytes), w, h,
+      [&](const S::Hash256& hh) -> std::span<const std::uint8_t> {
+        ir::Hash x;
+        std::copy(hh.bytes()->begin(), hh.bytes()->end(), x.bytes.begin());
+        if (auto r = e.resource(x)) return *r;
+        throw std::logic_error("no resource");
+      },
+      render::tier0::kFlattenTolerance, lists);
+  render::tier0::ThreadPool pool(4);
+  render::tier0::StripBuilder builder(pool);
+  render::tier0::StripBuffer sb;
+  builder.build(lists.steps.at(0), {render::tier0::Mode::Hybrid64, 64, nullptr}, sb);
+  render::tier0::Overlay o;
+  render::tier0::resolve(sb, pool, o);
+  return o.rgba;
+}
+
+Aff of_world(const Mat4& m) { return {m[0], m[1], m[4], m[5], m[12], m[13]}; }
+
+/// m applied to (x, y), exactly, rounded once to long double.
+std::array<LD, 2> apply(const Aff& m, double x, double y) {
+  using namespace exact;
+  return {approx(add(add(prod(m[0], x), prod(m[2], y)), of(m[4]))), approx(add(add(prod(m[1], x), prod(m[3], y)), of(m[5])))};
+}
+
+/// The segments of a path's polyline (a curve's control points taken as its polygon), mapped by m.
+std::vector<Seg> segments(const std::vector<std::uint8_t>& verbs, const std::vector<double>& pts, const Aff& m,
+                          std::vector<std::array<LD, 2>>* all = nullptr) {
+  std::vector<Seg> out;
+  std::size_t k = 0;
+  std::array<LD, 2> pen{0, 0}, start{0, 0};
+  for (std::uint8_t v : verbs) {
+    const int n = v == std::uint8_t(V::MoveTo) || v == std::uint8_t(V::LineTo) ? 1 : v == std::uint8_t(V::QuadTo) ? 2
+                  : v == std::uint8_t(V::CubicTo)                                 ? 3
+                                                                                  : 0;
+    if (v == std::uint8_t(V::Close)) {
+      out.push_back({pen[0], pen[1], start[0], start[1]});
+      pen = start;
+      continue;
+    }
+    for (int j = 0; j < n; ++j, k += 2) {
+      const auto q = apply(m, pts[k], pts[k + 1]);
+      if (all) all->push_back(q);
+      if (v == std::uint8_t(V::MoveTo))
+        start = q;
+      else
+        out.push_back({pen[0], pen[1], q[0], q[1]});
+      pen = q;
+    }
+  }
+  return out;
+}
+
+/// The crossing nearest `near` of the segments with x = at (column: returns y) or y = at (row: returns x).
+std::optional<LD> crossing(const std::vector<Seg>& segs, bool row, LD at, LD near) {
+  std::optional<LD> best;
+  for (const Seg& s : segs) {
+    const LD a0 = row ? s[1] : s[0], a1 = row ? s[3] : s[2], b0 = row ? s[0] : s[1], b1 = row ? s[2] : s[3];
+    if (a0 == a1 || (a0 - at) * (a1 - at) > 0) continue;
+    const LD v = b0 + (at - a0) * (b1 - b0) / (a1 - a0);
+    if (!best || std::fabs(v - near) < std::fabs(*best - near)) best = v;
+  }
+  return best;
+}
+
+/// Where the line through a and b meets x = at (column: returns y) or y = at (row: returns x).
+LD through(LD ax, LD ay, LD bx, LD by, bool row, LD at) {
+  return row ? ax + (at - ay) * (bx - ax) / (by - ay) : ay + (at - ax) * (by - ay) / (bx - ax);
+}
+
+/// Liang-Barsky: s cut to the frame grown by kGrow.
+std::optional<Seg> cut(Seg s) {
+  LD t0 = 0, t1 = 1;
+  const LD dx = s[2] - s[0], dy = s[3] - s[1];
+  const LD p[4] = {-dx, dx, -dy, dy};
+  const LD q[4] = {s[0] + (kHalfW + kGrow), (kHalfW + kGrow) - s[0], s[1] + (kHalfH + kGrow), (kHalfH + kGrow) - s[1]};
+  for (int i = 0; i < 4; ++i) {
+    if (p[i] == 0) {
+      if (q[i] < 0) return std::nullopt;
+      continue;
+    }
+    const LD r = q[i] / p[i];
+    if (p[i] < 0) t0 = std::max(t0, r);
+    else t1 = std::min(t1, r);
+    if (t0 > t1) return std::nullopt;
+  }
+  return Seg{s[0] + t0 * dx, s[1] + t0 * dy, s[0] + t1 * dx, s[1] + t1 * dy};
+}
+
+/// The snapshot with only `entity`'s draw, its geometry replaced by `verbs`/`pts` (frame units)
+/// under the identity and no scene map.
+std::vector<std::uint8_t> twin_bytes(const std::vector<std::uint8_t>& bytes, std::uint32_t entity,
+                                     const std::vector<std::uint8_t>& verbs, const std::vector<float>& pts) {
+  S::FrameSnapshotT f;
+  root(bytes).UnPackTo(&f);
+  for (auto& step : f.overlay->steps) {
+    std::erase_if(step->draws, [&](const auto& d) { return d->entity != entity; });  // a fill and a stroke: each
+    for (auto& d : step->draws) {
+      S::InlinePathT g;
+      g.verbs = verbs;
+      for (std::size_t k = 0; k + 1 < pts.size(); k += 2) g.points.emplace_back(pts[k], pts[k + 1]);
+      d->geometry.Set(std::move(g));
+      const float id[6] = {1, 0, 0, 1, 0, 0};
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(id));
+      d->scene_map.reset();
+    }
+  }
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &f));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+/// The coverage centroid along a row (or column) over [at - half, at + half], pixel i's centre at i + 0.5.
+double centroid_in(const std::vector<float>& rgba, int w, int h, bool row, int fixed, double at, double half) {
+  double sum = 0, moment = 0;
+  const int n = row ? w : h;
+  for (int i = std::max(0, int(std::floor(at - half))); i < std::min(n, int(std::ceil(at + half)) + 1); ++i) {
+    const double a = rgba[(row ? std::size_t(fixed) * std::size_t(w) + std::size_t(i) : std::size_t(i) * std::size_t(w) + std::size_t(fixed)) * 4 + 3];
+    sum += a;
+    moment += a * (i + 0.5);
+  }
+  return sum > 1e-6 ? moment / sum : NAN;
+}
+/// The coverage summed along a row (or column) over pixels [lo, hi).
+double coverage(const std::vector<float>& rgba, int w, int h, bool row, int fixed, int lo, int hi) {
+  double sum = 0;
+  const int n = row ? w : h;
+  for (int i = std::max(0, lo); i < std::min(n, hi); ++i)
+    sum += rgba[(row ? std::size_t(fixed) * std::size_t(w) + std::size_t(i) : std::size_t(i) * std::size_t(w) + std::size_t(fixed)) * 4 + 3];
+  return sum;
+}
+
+// Diag: a filled outline's edge at 45 degrees, read on a row; Disc: a filled and stroked circle's leftmost
+// point, read on the row through it. BorderLine: a stroked line at (1, 2) crossing the view's edge;
+// BorderFill: a filled triangle whose edge along (1, 2) crosses it; each read on the frame's top or
+// bottom row of pixels (Probe::side).
+enum class Shape { H, V, Slope, Left, Bottom, Diag, Disc, BorderLine, BorderFill };
+
+struct Probe {
+  std::string name;
+  Shape shape = Shape::H;
+  std::uint32_t node = 0, entity = 0;
+  bool scene_path = false;            // the twin from the evaluated path (a curve, dashes, a trim), else from `pts`
+  std::vector<std::uint8_t> verbs;    // the declared local path, doubles
+  std::vector<double> pts;
+  std::array<double, 2> t{0, 0};      // the node's declared translation
+  std::array<double, 4> line{};       // declared local points the feature passes through (a line's two; an edge's corner)
+  double scale = 1;                   // the node's declared scale (the label's control: authored large)
+  int side = 0;                       // a border probe's row: +1 the frame's top row of pixels, -1 its bottom
+};
+
+Probe named(std::string name, Shape shape) {
+  Probe p;
+  p.name = std::move(name);
+  p.shape = shape;
+  return p;
+}
+
+struct Rigged {
+  std::unique_ptr<Built> built;
+  std::optional<SceneEvaluator> e;
+  std::uint32_t view = 0, grid = 0, ent_grid = 0;
+  std::uint32_t parent = 0;  // the probes' parent: the view, or under Pc the group that follows the centre
+  bool grid_on = true;
+  std::array<double, 2> F{}, c0{};
+  double z = 1;
+  std::vector<Probe> probes;
+};
+
+/// The package of one (zoom, decade). `label_only`: the label alone (no grid, no other probe), its node
+/// scaled by `label_scale` (1: as the SDK writes it; above 1: the label's control, authored that large).
+/// `diamond`: the label's outline is the square (0.1, 0.175), (0.225, 0.05), (0.35, 0.175), (0.225, 0.3)
+/// instead of the box, its lower-left edge's midpoint (0.1625, 0.1125) at F: an edge no axis carries.
+/// `disc`: the disc alone (C1, 2026-12-10): a Path2D resource, the circle of radius 0.25 about its own
+/// origin as four cubics (Manim's kappa), filled and stroked, translated so its leftmost point is at F.
+/// `border`: the border case alone (C3, 2026-12-11): a stroked line along (1, 2) through F, and a
+/// filled triangle whose edge along (1, 2) passes through F, both Path2D resources in absolute points
+/// (the far form), each reaching 20 frame units past F both ways, so both cross the view's edge.
+/// `crossing`: the switch-crossing package (amendment 1): the plot, res h and v, the tick, dash h and s,
+/// trim h and s, the box and the diamond labels and the disc, all through F, under the camera `cam`
+/// (Z: about F = 10 (0.6, -0.8), z the sizes' reference 1; Pc: one still of the P run, P1's package at
+/// its frame 0 with |F| = `mag`). `mag`, when positive, replaces 10^d / z.
+struct RigOpts {
+  bool label_only = false;
+  double label_scale = 1;
+  bool diamond = false, disc = false, border = false, crossing = false;
+  Kind cam = Kind::P1;
+  double mag = 0;
+  bool purity = false;  // run_job: criterion 3 at every sampled instant (forward, in reverse, fresh)
+};
+
+Rigged rig(double z, double mag, const RigOpts& o = {}) {
+  const bool label_only = o.label_only || o.disc || o.border, diamond = o.diamond, disc = o.disc,
+             border = o.border, crossing = o.crossing;
+  const double label_scale = o.label_scale;
+  Rigged r;
+  r.z = z;
+  r.grid_on = !label_only && !crossing;
+  Package s;
+  r.view = s.group();
+  s.pkg->composition->view_group = r.view;
+  const Kind cam = o.cam == Kind::Pc ? Kind::P1 : o.cam;
+  if (o.mag > 0) mag = o.mag;
+  if (cam == Kind::Z) mag = 10;
+  r.F = {0.6 * mag, -0.8 * mag};
+  const double F0 = r.F[0], F1 = r.F[1];
+  r.c0 = cam == Kind::P1 ? std::array<double, 2>{F0 + 0.4 / z, F1 - 0.3 / z} : r.F;
+  camera(s, r.view, Camera{cam, z, r.c0});
+  s.t().root = s.frames(frames_of(cam));
+  const std::uint32_t parent = r.view;
+  r.parent = parent;
+  if (r.grid_on) r.grid = lattice_node(s, r.view, *plane("A").spec, S::LatticePart::Grid, kBlueD, 1);
+  auto stroke = [&](std::uint32_t n) {
+    s.base(n, P::StrokeWidth, constant({kWidth}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+    s.base(n, P::StrokeColor, constant({1, 1, 0}));
+  };
+  const double L = 13 / z, R = std::max(mag, 20 / z);
+  const double ux = 1 / std::sqrt(5.0), uy = 2 / std::sqrt(5.0);
+  Builder& b = s.b;
+  const E t = b.param(0);
+  auto add = [&](Probe p) {
+    const bool at_border = p.shape == Shape::BorderLine || p.shape == Shape::BorderFill;
+    static const std::set<std::string> kCrossing{"plot h", "res h",  "res v",      "tick",         "dash h",      "dash s",
+                                                 "trim h", "trim s", "label left", "label bottom", "diamond edge", "disc edge"};
+    if (crossing ? kCrossing.count(p.name) != 0
+        : border ? at_border
+        : disc ? p.shape == Shape::Disc
+               : !at_border && (!label_only || p.shape == Shape::Left || p.shape == Shape::Bottom || p.shape == Shape::Diag))
+      r.probes.push_back(std::move(p));
+  };
+  if (disc || crossing) {
+    constexpr double rr = 0.25, k = 0.5522847498307936 * rr;
+    const std::vector<double> pts{rr, 0,   rr,  k,   k,  rr, 0,   rr, -k, rr, -rr, k,   -rr, 0,
+                                  -rr, -k, -k, -rr, 0, -rr, k, -rr, rr, -k, rr, 0};
+    const std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo, V::Close};
+    Probe p = named("disc edge", Shape::Disc);
+    p.node = s.path(parent, path_data(verbs, pts));
+    p.t = {F0 + rr, F1};
+    s.base(p.node, P::Translation, constant({p.t[0], p.t[1], 0}));
+    s.base(p.node, P::FillColor, constant({1, 1, 0}));
+    s.base(p.node, P::FillOpacity, constant({1}));
+    stroke(p.node);
+    for (V v : verbs) p.verbs.push_back(std::uint8_t(v));
+    p.pts = pts;
+    p.line = {-rr, 0, 0, 0};
+    add(p);
+  }
+  if (border) {
+    const double h = 20 / z;
+    const std::vector<double> ln{F0 - h * ux, F1 - h * uy, F0 + h * ux, F1 + h * uy};
+    const std::uint32_t line = s.path(r.view, path_data({V::MoveTo, V::LineTo}, ln));
+    stroke(line);
+    const std::vector<double> tri{ln[0], ln[1], ln[2], ln[3], ln[2] + 2 * h, ln[3]};
+    const std::uint32_t fill = s.path(r.view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, tri));
+    s.base(fill, P::FillColor, constant({1, 1, 0}));
+    s.base(fill, P::FillOpacity, constant({1}));
+    s.base(fill, P::StrokeWidth, constant({0}));
+    for (int side : {1, -1}) {
+      Probe p = named(std::string("border line ") + (side > 0 ? "top" : "bottom"), Shape::BorderLine);
+      p.node = line;
+      p.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)};
+      p.pts = ln;
+      p.line = {ln[0], ln[1], ln[2], ln[3]};
+      p.side = side;
+      add(p);
+      Probe q = named(std::string("border fill ") + (side > 0 ? "top" : "bottom"), Shape::BorderFill);
+      q.node = fill;
+      q.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::Close)};
+      q.pts = tri;
+      q.line = {ln[0], ln[1], ln[2], ln[3]};
+      q.side = side;
+      add(q);
+    }
+  }
+  if (!label_only) {  // the plots
+    Probe h = named("plot h", Shape::H);
+    h.node = s.curve(parent, b.constant(F0) + t * L, b.constant(F1) + t * 0.0, -1, 1);
+    h.scene_path = true;
+    h.line = {F0, F1, F0 + 1, F1};
+    stroke(h.node);
+    add(h);
+    Probe v = named("plot v", Shape::V);
+    v.node = s.curve(parent, b.constant(F0) + t * 0.0, b.constant(F1) + t * L, -1, 1);
+    v.scene_path = true;
+    v.line = {F0, F1, F0, F1 + 1};
+    stroke(v.node);
+    add(v);
+  }
+  auto resource = [&](std::string name, Shape shape, std::vector<double> pts, std::array<double, 2> tr) {
+    Probe p = named(std::move(name), shape);
+    p.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)};
+    p.pts = pts;
+    p.t = tr;
+    p.line = {pts[0], pts[1], pts[2], pts[3]};
+    p.node = s.path(parent, path_data({V::MoveTo, V::LineTo}, pts));
+    if (tr != std::array<double, 2>{0, 0}) s.base(p.node, P::Translation, constant({tr[0], tr[1], 0}));
+    stroke(p.node);
+    return p;
+  };
+  add(resource("res h", Shape::H, {F0 - L, F1, F0 + L, F1}, {0, 0}));
+  add(resource("res v", Shape::V, {F0, F1 - L, F0, F1 + L}, {0, 0}));
+  add(resource("res0 h", Shape::H, {-L, 0, L, 0}, {F0, F1}));
+  add(resource("res0 v", Shape::V, {0, -L, 0, L}, {F0, F1}));
+  auto dashed = [&](std::string name, Shape shape, std::vector<double> pts) {
+    Probe p = resource(std::move(name), shape, std::move(pts), {0, 0});
+    p.scene_path = true;
+    S::Path2DT& path = *s.pkg->composition->nodes[p.node]->kind.AsPath2D();
+    path.dash = std::make_unique<S::DashT>();
+    const double period = 2 * R / 25;
+    path.dash->pattern = {0.75 * period, 0.25 * period};
+    return p;
+  };
+  add(dashed("dash h", Shape::H, {F0 - R, F1, F0 + R, F1}));
+  add(dashed("dash s", Shape::Slope, {F0 - R * ux, F1 - R * uy, F0 + R * ux, F1 + R * uy}));
+  auto trimmed = [&](std::string name, Shape shape, std::vector<double> pts) {
+    Probe p = resource(std::move(name), shape, std::move(pts), {0, 0});
+    p.scene_path = true;
+    s.base(p.node, P::TrimStart, constant({0.25}));
+    s.base(p.node, P::TrimEnd, constant({0.75}));
+    return p;
+  };
+  add(trimmed("trim h", Shape::H, {F0 - 2 * R, F1, F0 + 2 * R, F1}));
+  add(trimmed("trim s", Shape::Slope, {F0 - 2 * R * ux, F1 - 2 * R * uy, F0 + 2 * R * ux, F1 + 2 * R * uy}));
+  add(resource("tick", Shape::V, {F0, F1 - 0.1, F0, F1 + 0.1}, {0, 0}));
+  // The label: an Equation typeset by hand (hand_glyphs.h), its outline the box in the node's units.
+  std::vector<HandEquation> labels;  // the box, the diamond, or both (crossing)
+  const std::vector<bool> shapes = crossing ? std::vector<bool>{false, true} : std::vector<bool>{diamond};
+  labels.reserve(shapes.size());
+  for (const bool dia : shapes) {
+    HandEquation& label = labels.emplace_back();
+    S::EquationT eq;
+    eq.source = "x";
+    eq.style = std::make_unique<S::TextStyleT>();
+    eq.style->font_size = 0.5;
+    S::NodeKindUnion k;
+    k.Set(std::move(eq));
+    label.node = s.add(std::move(k), parent, "MathTex");
+    s.base(label.node, P::FillColor, constant({1, 1, 0}));
+    s.base(label.node, P::FillOpacity, constant({1}));
+    s.base(label.node, P::StrokeWidth, constant({0}));
+    const double Sc = label_scale;
+    const std::array<double, 2> tr = dia ? std::array<double, 2>{F0 - Sc * 0.1625, F1 - Sc * 0.1125}
+                                         : std::array<double, 2>{F0 - Sc * 0.1, F1 - Sc * 0.05};
+    s.base(label.node, P::Translation, constant({tr[0], tr[1], 0}));
+    if (Sc != 1) s.base(label.node, P::Scale, constant({Sc, Sc, 1}));
+    const std::vector<double> box = dia ? std::vector<double>{0.1, 0.175, 0.225, 0.05, 0.35, 0.175, 0.225, 0.3}
+                                        : std::vector<double>{0.1, 0.05, 0.35, 0.05, 0.35, 0.3, 0.1, 0.3};
+    label.outlines = {path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, box)};
+    label.placements = {{1, 0, 0, 1, 0, 0}};
+    for (Shape sh : dia ? std::vector<Shape>{Shape::Diag} : std::vector<Shape>{Shape::Left, Shape::Bottom}) {
+      Probe p = named(sh == Shape::Left ? "label left" : sh == Shape::Bottom ? "label bottom" : "diamond edge", sh);
+      p.node = label.node;
+      p.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo),
+                 std::uint8_t(V::Close)};
+      p.pts = box;
+      p.t = tr;
+      p.line = dia ? std::array<double, 4>{0.1, 0.175, 0.225, 0.05} : std::array<double, 4>{0.1, 0.05, 0, 0};
+      p.scale = Sc;
+      add(p);
+    }
+  }
+  r.built = build_typeset(s, [&](ir::PackageBuild& pb) {
+    for (HandEquation& l : labels) l.typeset(pb);
+  });
+  if (!r.built) return r;
+  r.e = evaluator(*r.built);
+  std::map<std::uint32_t, std::uint32_t> ent;
+  if (const auto* es = r.built->container->package()->entities())
+    for (std::uint32_t k = 1; k < es->size(); ++k) ent.emplace(es->Get(k)->node(), k);
+  r.ent_grid = ent.count(r.grid) ? ent.at(r.grid) : 0;
+  for (Probe& p : r.probes) p.entity = ent.count(p.node) ? ent.at(p.node) : 0;
+  return r;
+}
+
+/// One probe's figures over one job's instants.
+struct Tally {
+  std::array<double, 2> mirror{0, 0};  // worst, px, at 1080p and at 4K
+  double outline = 0, f64 = 0;         // worst, 1080p px
+  std::array<std::size_t, 2> n{0, 0}, lost{0, 0};
+  std::size_t no_outline = 0, no_twin = 0;
+  std::string thrown;  // the mirror's first refusal
+  double secs = 0;     // the mirror's time on this probe
+  double zc_lo = 1e300, zc_hi = 0;
+  // The switch crossing's second criterion (amendment 1): the forms forced plain and re-based against
+  // each other through the mirror, at instants whose magnitude lies in [M0 / 4, 1.05 M0].
+  std::array<double, 2> forms{0, 0};
+  std::array<std::size_t, 2> forms_n{0, 0}, forms_lost{0, 0};
+  std::size_t over = 0;  // instants whose reading against the twin exceeds 0.05 px, either resolution
+  double worst_zc = 0;   // z|c| at the worst reading
+};
+
+/// The magnitude of `entity`'s draws in a snapshot (the census's, on the written transform and
+/// points): the largest over its draws.
+double drawn_magnitude(const std::vector<std::uint8_t>& bytes, std::uint32_t entity, const SceneEvaluator& e) {
+  double out = 0;
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  if (!draws) return out;
+  for (const S::Draw2D* d : *draws) {
+    if (d->entity() != entity) continue;
+    const auto* m = d->transform()->m();
+    std::array<double, 6> a;
+    for (std::uint32_t k = 0; k < 6; ++k) a[k] = double(m->Get(k));
+    Bounds b;
+    auto put = [&](double x, double y) {
+      b.min = {std::min(b.min[0], x), std::min(b.min[1], y), 0};
+      b.max = {std::max(b.max[0], x), std::max(b.max[1], y), 0};
+    };
+    if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
+      for (const S::Vec2f* v : *g->points()) put(double(v->x()), double(v->y()));
+    } else if (const S::PathGeometry* g = d->geometry_as_PathGeometry()) {
+      ir::Hash x;
+      std::copy(g->path()->bytes()->begin(), g->path()->bytes()->end(), x.bytes.begin());
+      const auto* data = flatbuffers::GetRoot<S::PathData>(e.resource(x)->data());
+      for (std::uint32_t k = 0; k + 1 < data->points()->size(); k += 2) put(data->points()->Get(k), data->points()->Get(k + 1));
+    }
+    out = std::max(out, overlay_magnitude(a, b));
+  }
+  return out;
+}
+struct Job {
+  double z = 1, scale = 1;  // scale: the label's own (its control rows)
+  int d = 0;
+  std::vector<std::string> names;
+  std::vector<Tally> t;  // per probe, then the grid's two lines last
+  std::size_t instants = 0, refused = 0;
+  // Criterion 3 (RigOpts::purity): instants compared in reverse and from a fresh evaluator, those
+  // that differ, and the host time it took (s).
+  std::size_t purity_checked = 0, purity_failed = 0;
+  double purity_secs = 0;
+  std::string why;
+};
+
+/// The snapshot draw of `entity` (its first), and its geometry mapped exactly by its float32
+/// transform, a resource's points narrowed to float32 as Tier 0 reads them.
+std::vector<Seg> drawn(const std::vector<std::uint8_t>& bytes, std::uint32_t entity, const SceneEvaluator& e,
+                       std::vector<std::array<LD, 2>>* corners = nullptr) {
+  std::vector<Seg> out;
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  if (!draws) return out;
+  for (const S::Draw2D* d : *draws) {
+    if (d->entity() != entity) continue;
+    Aff m;
+    for (std::uint32_t k = 0; k < 6; ++k) m[k] = double(d->transform()->m()->Get(k));
+    std::vector<std::uint8_t> verbs;
+    std::vector<double> pts;
+    if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
+      verbs.assign(g->verbs()->begin(), g->verbs()->end());
+      for (const S::Vec2f* p : *g->points()) pts.push_back(double(p->x())), pts.push_back(double(p->y()));
+    } else if (const S::PathGeometry* g = d->geometry_as_PathGeometry()) {
+      ir::Hash x;
+      std::copy(g->path()->bytes()->begin(), g->path()->bytes()->end(), x.bytes.begin());
+      const auto* data = flatbuffers::GetRoot<S::PathData>(e.resource(x)->data());
+      verbs.assign(data->verbs()->begin(), data->verbs()->end());
+      for (double v : *data->points()) pts.push_back(double(float(v)));
+    }
+    auto s = segments(verbs, pts, m, corners);
+    out.insert(out.end(), s.begin(), s.end());
+  }
+  return out;
+}
+
+/// The grid's line nearest F as the snapshot draws it, alone, and its twin (registration: the grid
+/// controls, bound). `horizontal`: the line y = pr (frame units), else x = pr. The snapshot's draw
+/// that holds it keeps only the subpath whose segments, through its float32 transform, lie along
+/// that axis and nearest pr; every other draw goes. The twin is that draw with the exact line
+/// across the grown frame, under the identity. Nothing when no subpath is found.
+std::optional<std::pair<std::vector<std::uint8_t>, std::vector<std::uint8_t>>> grid_line(const std::vector<std::uint8_t>& bytes,
+                                                                                           std::uint32_t entity, bool horizontal,
+                                                                                           LD pr) {
+  S::FrameSnapshotT f;
+  root(bytes).UnPackTo(&f);
+  auto& draws = f.overlay->steps.at(0)->draws;
+  std::size_t best_draw = 0;
+  std::optional<std::pair<std::size_t, std::size_t>> best;  // (first verb, end verb) of the subpath
+  LD best_d = 1e300L;
+  for (std::size_t di = 0; di < draws.size(); ++di) {
+    const auto& d = draws[di];
+    if (d->entity != entity || !d->geometry.AsInlinePath()) continue;
+    const S::InlinePathT& g = *d->geometry.AsInlinePath();
+    const auto* m = d->transform->m();
+    auto img = [&](const S::Vec2f& q, int axis) {
+      return axis == 0 ? LD(m->Get(0)) * q.x() + LD(m->Get(2)) * q.y() + LD(m->Get(4))
+                       : LD(m->Get(1)) * q.x() + LD(m->Get(3)) * q.y() + LD(m->Get(5));
+    };
+    std::size_t k = 0;
+    while (k < g.verbs.size()) {
+      std::size_t e = k + 1;
+      while (e < g.verbs.size() && g.verbs[e] != std::uint8_t(V::MoveTo)) ++e;
+      if (e - k >= 2) {  // a MoveTo and at least one LineTo (a lattice line is a polyline)
+        const S::Vec2f& a = g.points[k];
+        const S::Vec2f& b = g.points[e - 1];
+        const int along = horizontal ? 0 : 1, across = 1 - along;
+        const LD spread = std::fabs(img(a, across) - img(b, across)), len = std::fabs(img(a, along) - img(b, along));
+        const LD dist = std::fabs((img(a, across) + img(b, across)) / 2 - pr);
+        if (spread < 1e-3L * (len + 1) && dist < best_d) best_d = dist, best_draw = di, best = std::make_pair(k, e);
+      }
+      k = e;
+    }
+  }
+  if (!best || best_d > 0.1L) return std::nullopt;
+  auto keep = [&](bool twin) {
+    S::FrameSnapshotT g;
+    root(bytes).UnPackTo(&g);
+    auto& ds = g.overlay->steps.at(0)->draws;
+    std::unique_ptr<S::Draw2DT> d = std::move(ds[best_draw]);
+    ds.clear();
+    S::InlinePathT path;
+    if (twin) {
+      const LD X = kHalfW + kGrow, Y = kHalfH + kGrow;
+      path.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo)};
+      if (horizontal)
+        path.points = {S::Vec2f(float(-X), float(pr)), S::Vec2f(float(X), float(pr))};
+      else
+        path.points = {S::Vec2f(float(pr), float(-Y)), S::Vec2f(float(pr), float(Y))};
+      const float id[6] = {1, 0, 0, 1, 0, 0};
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(id));
+      d->scene_map.reset();
+    } else {
+      const S::InlinePathT& src = *d->geometry.AsInlinePath();
+      path.verbs.assign(src.verbs.begin() + std::ptrdiff_t(best->first), src.verbs.begin() + std::ptrdiff_t(best->second));
+      path.points.assign(src.points.begin() + std::ptrdiff_t(best->first), src.points.begin() + std::ptrdiff_t(best->second));
+    }
+    d->geometry.Set(std::move(path));
+    ds.push_back(std::move(d));
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    fbb.Finish(S::FrameSnapshot::Pack(fbb, &g));
+    return std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
+  };
+  return std::make_pair(keep(false), keep(true));
+}
+
+/// One job: the package of (z, d) under `o`, its instants [first, last) every `every`th (last < 0:
+/// to the run's end). `forms`: the switch crossing's second criterion at each instant in its band.
+Job run_job(double z, int d, std::int64_t every, const RigOpts& o = {}, std::int64_t first = 0, std::int64_t last = -1,
+            bool forms = false) {
+  if (o.cam == Kind::Pc) {  // the P run: one still per instant, |c| = 0.1 e^(i ln 1e5 / 6000)
+    Job j;
+    j.z = z;
+    j.d = d;
+    const std::int64_t end = last < 0 ? frames_of(Kind::Pc) : std::min(last, frames_of(Kind::Pc));
+    for (std::int64_t i = first; i < end; i += every) {
+      RigOpts q = o;
+      q.cam = Kind::P1;
+      q.mag = 0.1 * std::exp(double(i) * (std::log(1e5) / 6000));
+      const Job one = run_job(z, d, 1, q, 0, 1, forms);
+      if (j.names.empty()) j.names = one.names, j.t.resize(one.t.size());
+      if (j.why.empty()) j.why = one.why;
+      j.instants += one.instants;
+      j.refused += one.refused;
+      j.purity_checked += one.purity_checked;
+      j.purity_failed += one.purity_failed;
+      j.purity_secs += one.purity_secs;
+      for (std::size_t p = 0; p < one.t.size() && p < j.t.size(); ++p) {
+        Tally& a = j.t[p];
+        const Tally& b = one.t[p];
+        for (std::size_t ri = 0; ri < 2; ++ri) {
+          if (b.mirror[ri] > a.mirror[ri]) a.worst_zc = b.worst_zc;
+          a.mirror[ri] = std::max(a.mirror[ri], b.mirror[ri]);
+          a.n[ri] += b.n[ri];
+          a.lost[ri] += b.lost[ri];
+          a.forms[ri] = std::max(a.forms[ri], b.forms[ri]);
+          a.forms_n[ri] += b.forms_n[ri];
+          a.forms_lost[ri] += b.forms_lost[ri];
+        }
+        a.outline = std::max(a.outline, b.outline);
+        a.f64 = std::max(a.f64, b.f64);
+        a.no_outline += b.no_outline;
+        a.no_twin += b.no_twin;
+        a.over += b.over;
+        a.secs += b.secs;
+        a.zc_lo = std::min(a.zc_lo, b.zc_lo);
+        a.zc_hi = std::max(a.zc_hi, b.zc_hi);
+        if (a.thrown.empty()) a.thrown = b.thrown;
+      }
+    }
+    return j;
+  }
+  Job j;
+  j.z = z;
+  j.d = d;
+  j.scale = o.label_scale;
+  const double mag = std::pow(10.0, d) / z;
+  Rigged r = rig(z, mag, o);
+  for (const Probe& p : r.probes) j.names.push_back(p.name);
+  if (r.grid_on) {
+    j.names.push_back("grid h (anchor)");
+    j.names.push_back("grid v (anchor)");
+  }
+  j.t.resize(j.names.size());
+  if (!r.e) {
+    j.why = "the package did not build";
+    return j;
+  }
+  const Sp sp = spacing(level_of(z));
+  const std::int64_t end = last < 0 ? frames_of(o.cam) : std::min(last, frames_of(o.cam));
+  std::vector<std::pair<std::int64_t, std::vector<std::uint8_t>>> forward;  // criterion 3's
+  for (std::int64_t i = first; i < end; i += every) {  // P1 or Z
+    ir::Diagnostics dg;
+    const auto snap = r.e->snapshot(i, 1, dg);
+    // The two forms forced, for the crossing's second criterion.
+    std::optional<std::vector<std::uint8_t>> plain_form, rebased_form;
+    if (forms) {
+      ir::Diagnostics d2;
+      set_rebase_form(*r.e, RebaseForm::Plain);
+      plain_form = r.e->snapshot(i, 1, d2);
+      set_rebase_form(*r.e, RebaseForm::Rebased);
+      rebased_form = r.e->snapshot(i, 1, d2);
+      set_rebase_form(*r.e, RebaseForm::Switch);
+    }
+    if (!snap) {
+      ++j.refused;
+      if (j.why.empty()) j.why = messages(dg);
+      continue;
+    }
+    const std::vector<std::uint8_t>& bytes = *snap;
+    ++j.instants;
+    if (o.purity) forward.emplace_back(i, bytes);
+    const EvaluatedScene sc = r.e->evaluate(r.e->step_times(i, 1)[0]);
+    const Aff vw = of_world(sc.nodes[r.view].world);
+    const double zi = std::hypot(vw[0], vw[1]);  // the view's zoom at this instant
+    const bool p1 = o.cam != Kind::Z;
+    // F where float64 puts it, frame units (under Pc, F follows the centre)
+    const auto Ff = apply(of_world(sc.nodes[r.parent].world), r.F[0], r.F[1]);
+    // The camera in real arithmetic on its declared doubles (camera(): P1).
+    const LD tx = -exact::approx(exact::prod(z, r.c0[0])) - LD(i) * (LD(37) / 100 / 135);
+    const LD ty = -exact::approx(exact::prod(z, r.c0[1])) - LD(i) * (LD(23) / 100 / 135);
+    auto real = [&](double a, double b, int axis) {  // z (a + b) + t, a and b declared doubles
+      return exact::approx(exact::add(exact::prod(z, a), exact::prod(z, b))) + (axis == 0 ? tx : ty);
+    };
+    const LD cx = LD(r.c0[0]) + LD(i) * 37 / 100 / (135 * LD(z)), cy = LD(r.c0[1]) + LD(i) * 23 / 100 / (135 * LD(z));
+    const double zc = p1 ? double(LD(z) * std::hypot(cx, cy)) : std::hypot(vw[4], vw[5]);
+    // Where each feature is measured: a row (a vertical or sloped feature) or a column, in 1080p pixels
+    // and frame units (the same frame position at either resolution).
+    struct Line {
+      bool row;
+      LD at;  // frame units
+    };
+    auto line_for = [&](Shape sh, double own = 1) {  // own: the probe's node scale
+      constexpr LD s = 135;
+      const LD inward = std::min(LD(0.125) * LD(zi) * LD(own) * s, LD(30)) / s;  // into the label's box
+      auto row_at = [&](LD y) {
+        const int rr = std::clamp(int(std::floor(LD(kH) / 2 - s * y)), 60, kH - 61);
+        return Line{true, (LD(kH) / 2 - (rr + LD(0.5))) / s};
+      };
+      auto col_at = [&](LD x) {
+        const int cc = std::clamp(int(std::floor(LD(kW) / 2 + s * x)), 60, kW - 61);
+        return Line{false, (cc + LD(0.5) - LD(kW) / 2) / s};
+      };
+      switch (sh) {
+        case Shape::H: return col_at(Ff[0]);
+        case Shape::Bottom: return col_at(Ff[0] + inward);
+        case Shape::Left: return row_at(Ff[1] + inward);
+        default: return row_at(Ff[1]);
+      }
+    };
+    for (std::size_t pi = 0; pi < r.probes.size(); ++pi) {
+      const Probe& p = r.probes[pi];
+      Tally& tl = j.t[pi];
+      tl.zc_lo = std::min(tl.zc_lo, zc);
+      tl.zc_hi = std::max(tl.zc_hi, zc);
+      const Aff w = of_world(sc.nodes[p.node].world);
+      // a border probe: the frame's top (bottom) row of pixels at 1080p, its centre's frame position
+      const Line ln = p.side ? Line{true, p.side * (LD(kH) / 2 - LD(1.5)) / 135} : line_for(p.shape, p.scale);
+      const LD near = Ff[0] + (ln.at - Ff[1]) / 2;  // where a feature along (1, 2) through F meets that row
+      const bool diag = p.shape == Shape::Diag || p.shape == Shape::BorderFill, round = p.shape == Shape::Disc,
+                 edge = p.shape == Shape::Left || p.shape == Shape::Bottom || diag || round;
+      const LD factor = p.shape == Shape::Slope || p.side ? kSin : diag ? kSin45 : 1;
+      // The twin: float64's placement.
+      std::vector<Seg> twin;
+      std::vector<std::array<LD, 2>> twin_corners;
+      if (p.scene_path) {
+        const auto& g = sc.nodes[p.node].geometry;
+        if (!g.path) {
+          ++tl.no_twin;
+          continue;
+        }
+        twin = segments(g.path->verbs, g.path->points, w);
+      } else {
+        twin = segments(p.verbs, p.pts, w, &twin_corners);
+      }
+      std::vector<std::uint8_t> tv;
+      std::vector<float> tp;
+      std::optional<LD> p64;
+      if (round) {  // the outline, each cubic split until it lies beyond the grown frame (its chord) or spans a unit
+        std::vector<std::array<LD, 2>> q;
+        for (std::size_t k = 0; k + 1 < p.pts.size(); k += 2) q.push_back(apply(w, p.pts[k], p.pts[k + 1]));
+        const LD X = kHalfW + kGrow, Y = kHalfH + kGrow;
+        std::function<void(std::array<std::array<LD, 2>, 4>, int)> piece = [&](std::array<std::array<LD, 2>, 4> c, int depth) {
+          LD x0 = c[0][0], x1 = x0, y0 = c[0][1], y1 = y0;
+          for (const auto& v : c) x0 = std::min(x0, v[0]), x1 = std::max(x1, v[0]), y0 = std::min(y0, v[1]), y1 = std::max(y1, v[1]);
+          auto put = [&](const std::array<LD, 2>& v) { tp.push_back(float(v[0])), tp.push_back(float(v[1])); };
+          if (x0 > X || x1 < -X || y0 > Y || y1 < -Y) {
+            tv.push_back(std::uint8_t(V::LineTo));
+            put(c[3]);
+          } else if (depth > 80 || std::max(x1 - x0, y1 - y0) <= 1) {
+            tv.push_back(std::uint8_t(V::CubicTo));
+            put(c[1]), put(c[2]), put(c[3]);
+          } else {
+            auto mid = [](const std::array<LD, 2>& a, const std::array<LD, 2>& b) { return std::array<LD, 2>{(a[0] + b[0]) / 2, (a[1] + b[1]) / 2}; };
+            const auto m01 = mid(c[0], c[1]), m12 = mid(c[1], c[2]), m23 = mid(c[2], c[3]);
+            const auto m012 = mid(m01, m12), m123 = mid(m12, m23), m = mid(m012, m123);
+            piece({c[0], m01, m012, m}, depth + 1);
+            piece({m, m123, m23, c[3]}, depth + 1);
+          }
+        };
+        tv.push_back(std::uint8_t(V::MoveTo));
+        tp.push_back(float(q[0][0])), tp.push_back(float(q[0][1]));
+        for (std::size_t k = 1; k + 2 < q.size(); k += 3) piece({q[k - 1], q[k], q[k + 1], q[k + 2]}, 0);
+        tv.push_back(std::uint8_t(V::Close));
+        LD lo = 1e300L;
+        for (const auto& v : twin_corners) lo = std::min(lo, v[0]);
+        p64 = lo;
+      } else if (diag) {  // the outline cut to the grown frame (Sutherland-Hodgman), its edge read on the row
+        std::vector<std::array<LD, 2>> poly = twin_corners;
+        for (int side = 0; side < 4 && !poly.empty(); ++side) {
+          const int axis = side / 2;
+          const LD lim = (side % 2 ? 1 : -1) * (axis == 0 ? kHalfW + kGrow : kHalfH + kGrow);
+          auto in = [&](const std::array<LD, 2>& q) { return side % 2 ? q[std::size_t(axis)] <= lim : q[std::size_t(axis)] >= lim; };
+          std::vector<std::array<LD, 2>> out;
+          for (std::size_t k = 0; k < poly.size(); ++k) {
+            const auto& a = poly[k];
+            const auto& b = poly[(k + 1) % poly.size()];
+            if (in(a)) out.push_back(a);
+            if (in(a) != in(b)) {
+              const LD u = (lim - a[std::size_t(axis)]) / (b[std::size_t(axis)] - a[std::size_t(axis)]);
+              out.push_back({a[0] + u * (b[0] - a[0]), a[1] + u * (b[1] - a[1])});
+            }
+          }
+          poly = std::move(out);
+        }
+        for (std::size_t k = 0; k < poly.size(); ++k) {
+          tv.push_back(std::uint8_t(k == 0 ? V::MoveTo : V::LineTo));
+          tp.push_back(float(poly[k][0]));
+          tp.push_back(float(poly[k][1]));
+        }
+        if (!poly.empty()) tv.push_back(std::uint8_t(V::Close));
+        p64 = crossing(twin, true, ln.at, p.side ? near : Ff[0]);
+      } else if (edge) {
+        LD x0 = 1e300L, x1 = -1e300L, y0 = 1e300L, y1 = -1e300L;
+        for (const auto& q : twin_corners) x0 = std::min(x0, q[0]), x1 = std::max(x1, q[0]), y0 = std::min(y0, q[1]), y1 = std::max(y1, q[1]);
+        p64 = p.shape == Shape::Left ? x0 : y0;
+        const LD bx0 = std::max(x0, -(kHalfW + kGrow)), bx1 = std::min(x1, kHalfW + kGrow);
+        const LD by0 = std::max(y0, -(kHalfH + kGrow)), by1 = std::min(y1, kHalfH + kGrow);
+        if (bx0 < bx1 && by0 < by1) {
+          tv = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::Close)};
+          tp = {float(bx0), float(by0), float(bx1), float(by0), float(bx1), float(by1), float(bx0), float(by1)};
+        }
+      } else {
+        p64 = crossing(twin, ln.row, ln.at, p.side ? near : ln.row ? Ff[0] : Ff[1]);
+        for (const Seg& sg : twin)
+          if (const auto c = cut(sg)) {
+            tv.push_back(std::uint8_t(V::MoveTo));
+            tv.push_back(std::uint8_t(V::LineTo));
+            for (LD v : *c) tp.push_back(float(v));
+          }
+      }
+      if (!p64 || tv.empty()) {
+        ++tl.no_twin;
+        continue;
+      }
+      // The real position of the declared feature.
+      LD pr;
+      if (!p1) {
+        pr = *p64;  // the f64 reading is P1's (its camera in real arithmetic): none under Z and Pc
+      } else if (edge) {
+        auto edge_at = [&](double t, double x, int axis) {  // z (t + scale x) + the camera's
+          return exact::approx(exact::add(exact::prod(z, t), exact::scale(exact::prod(z, x), p.scale))) + (axis == 0 ? tx : ty);
+        };
+        pr = round ? edge_at(p.t[0], p.line[0], 0)
+             : diag ? through(edge_at(p.t[0], p.line[0], 0), edge_at(p.t[1], p.line[1], 1), edge_at(p.t[0], p.line[2], 0),
+                            edge_at(p.t[1], p.line[3], 1), true, ln.at)
+             : p.shape == Shape::Left ? edge_at(p.t[0], p.line[0], 0)
+                                      : edge_at(p.t[1], p.line[1], 1);
+      } else {
+        const LD ax = real(p.t[0], p.line[0], 0), ay = real(p.t[1], p.line[1], 1), bx = real(p.t[0], p.line[2], 0),
+                 by = real(p.t[1], p.line[3], 1);
+        pr = through(ax, ay, bx, by, ln.row, ln.at);
+      }
+      tl.f64 = std::max(tl.f64, double(std::fabs(*p64 - pr) * 135 * factor));
+      // The outline the snapshot holds.
+      std::vector<std::array<LD, 2>> corners;
+      const std::vector<Seg> got = drawn(bytes, p.entity, *r.e, &corners);
+      std::optional<LD> p32;
+      if (diag) {
+        p32 = crossing(got, true, ln.at, *p64);
+      } else if (edge) {
+        LD lo = 1e300L;
+        for (const auto& q : corners) lo = std::min(lo, p.shape == Shape::Bottom ? q[1] : q[0]);
+        if (!corners.empty()) p32 = lo;
+      } else {
+        p32 = crossing(got, ln.row, ln.at, *p64);
+      }
+      if (p32)
+        tl.outline = std::max(tl.outline, double(std::fabs(*p32 - *p64) * 135 * factor));
+      else
+        ++tl.no_outline;
+      // The mirror, at each resolution.
+      if (std::getenv("K5D_NO_MIRROR")) continue;
+      const auto alone = only(bytes, {p.entity});
+      const auto twin_snap = twin_bytes(bytes, p.entity, tv, tp);
+      // The crossing's band: this draw's magnitude in its plain form.
+      bool in_band = false;
+      if (plain_form && rebased_form) {
+        const double m = drawn_magnitude(*plain_form, p.entity, *r.e);
+        in_band = m >= kRebaseM0 / 4 && m <= 1.05 * kRebaseM0;
+      }
+      for (std::size_t ri = 0; ri < 2; ++ri) {
+        const int W = kRes[ri].w, H = kRes[ri].h;
+        const LD s = LD(W) * 9 / 128;
+        // the measuring row or column at this resolution: the same frame position
+        const int fixed = p.side ? (p.side > 0 ? 1 : H - 2)
+                          : ln.row ? int(std::floor(LD(H) / 2 - s * ln.at)) : int(std::floor(LD(W) / 2 + s * ln.at));
+        const double at = double(ln.row ? LD(W) / 2 + s * *p64 : LD(H) / 2 - s * *p64);
+        // A reading: an edge's coverage summed across it (NaN with none), or a line's centroid; px.
+        auto reading = [&](const std::vector<float>& img, bool drawn) -> double {
+          if (edge) {
+            const double box = (diag ? 0.125 : 0.25) * zi * p.scale * double(s),
+                         half = p.side ? 40.0 * W / 1920 : std::min(40.0 * W / 1920, 0.45 * box);
+            const int lo = int(std::floor(at - half)), hi = int(std::floor(at + half));
+            const double c = coverage(img, W, H, ln.row, fixed, lo, hi);
+            return drawn && c <= 0 ? NAN : c * (p.side ? double(kSin) : 1);  // the border fill: across its edge
+          }
+          return centroid_in(img, W, H, ln.row, fixed, at, 200.0 * W / 1920) * double(factor);
+        };
+        std::vector<float> a, t2;
+        try {
+          const auto m0 = std::chrono::steady_clock::now();
+          a = mirror(alone, W, H, *r.e);
+          t2 = mirror(twin_snap, W, H, *r.e);
+          tl.secs += std::chrono::duration<double>(std::chrono::steady_clock::now() - m0).count();
+        } catch (const std::exception& x) {
+          ++tl.lost[ri];
+          if (tl.thrown.empty()) tl.thrown = x.what();
+          continue;
+        }
+        const double e = std::fabs(reading(a, true) - reading(t2, false));
+        if (in_band) {
+          try {
+            const double f = std::fabs(reading(mirror(only(*plain_form, {p.entity}), W, H, *r.e), true) -
+                                       reading(mirror(only(*rebased_form, {p.entity}), W, H, *r.e), true));
+            if (std::isnan(f)) {
+              ++tl.forms_lost[ri];
+            } else {
+              ++tl.forms_n[ri];
+              tl.forms[ri] = std::max(tl.forms[ri], f);
+            }
+          } catch (const std::exception&) {
+            ++tl.forms_lost[ri];
+          }
+        }
+        if (std::isnan(e)) {
+          ++tl.lost[ri];
+          continue;
+        }
+        ++tl.n[ri];
+        if (e > 0.05) ++tl.over;
+        if (e > tl.mirror[ri]) tl.worst_zc = zc;
+        tl.mirror[ri] = std::max(tl.mirror[ri], e);
+      }
+    }
+    // The grid's lines nearest F: the anchor step against the exact lattice line under the real camera.
+    const std::vector<Seg> grid = r.grid_on ? drawn(bytes, r.ent_grid, *r.e) : std::vector<Seg>{};
+    for (int f = 0; f < (r.grid_on ? 2 : 0); ++f) {  // 0: the horizontal line nearest F, read on F's column; 1: the vertical, on F's row
+      Tally& tl = j.t[r.probes.size() + std::size_t(f)];
+      tl.zc_lo = std::min(tl.zc_lo, zc);
+      tl.zc_hi = std::max(tl.zc_hi, zc);
+      const Line ln = line_for(f == 0 ? Shape::H : Shape::V);
+      const double Fc = r.F[f == 0 ? 1 : 0];
+      const long long k = std::llroundl(LD(Fc) * LD(sp.den) / LD(sp.num));
+      const LD at_local = LD(k) * LD(sp.num) / LD(sp.den);
+      const LD pr = LD(z) * at_local + (f == 0 ? ty : tx);
+      const auto p32 = crossing(grid, ln.row, ln.at, pr);
+      if (!p32) {
+        ++tl.no_outline;
+      } else {
+        tl.outline = std::max(tl.outline, double(std::fabs(*p32 - pr) * 135));
+        tl.f64 = tl.outline;
+      }
+      // The mirror reading (bound, as every control): the line alone against its exact twin.
+      if (std::getenv("K5D_NO_MIRROR")) continue;
+      const auto pair = grid_line(bytes, r.ent_grid, f == 0, pr);
+      if (!pair) {
+        ++tl.lost[0], ++tl.lost[1];
+        if (tl.thrown.empty()) tl.thrown = "the grid's line nearest F is not among its draws";
+        continue;
+      }
+      for (std::size_t ri = 0; ri < 2; ++ri) {
+        const int W = kRes[ri].w, H = kRes[ri].h;
+        const LD s = LD(W) * 9 / 128;
+        const int fixed = ln.row ? int(std::floor(LD(H) / 2 - s * ln.at)) : int(std::floor(LD(W) / 2 + s * ln.at));
+        const double at = double(ln.row ? LD(W) / 2 + s * pr : LD(H) / 2 - s * pr), half = 200.0 * W / 1920;
+        double e = NAN;
+        try {
+          e = std::fabs(centroid_in(mirror(pair->first, W, H, *r.e), W, H, ln.row, fixed, at, half) -
+                        centroid_in(mirror(pair->second, W, H, *r.e), W, H, ln.row, fixed, at, half));
+        } catch (const std::exception& x) {
+          if (tl.thrown.empty()) tl.thrown = x.what();
+        }
+        if (std::isnan(e)) {
+          ++tl.lost[ri];
+          continue;
+        }
+        ++tl.n[ri];
+        if (e > 0.05) ++tl.over;
+        if (e > tl.mirror[ri]) tl.worst_zc = zc;
+        tl.mirror[ri] = std::max(tl.mirror[ri], e);
+      }
+    }
+  }
+  if (o.purity && !forward.empty()) {  // criterion 3: in reverse, then from a fresh evaluator
+    const auto t0 = std::chrono::steady_clock::now();
+    auto same = [&](const SceneEvaluator& e, std::int64_t i, const std::vector<std::uint8_t>& want) {
+      ir::Diagnostics dg;
+      const auto again = e.snapshot(i, 1, dg);
+      ++j.purity_checked;
+      if (!again || *again != want) ++j.purity_failed;
+    };
+    for (auto it = forward.rbegin(); it != forward.rend(); ++it) same(*r.e, it->first, it->second);
+    const auto fresh = evaluator(*r.built);
+    if (fresh)
+      for (const auto& [i, want] : forward) same(*fresh, i, want);
+    else
+      j.purity_failed += forward.size();
+    j.purity_secs += std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  }
+  return j;
+}
+
+std::int64_t probe_every() {
+  const char* v = std::getenv("K5D_EVERY");
+  return v && std::atoll(v) > 0 ? std::atoll(v) : 41;
+}
+
+TEST(K5dPhaseA, DriftOfEveryOverlayRouteAgainstFloat64) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1 (K5D_EVERY=n samples every nth instant)";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  const std::array<double, 3> zooms{1, 1e3, 1e6};
+  constexpr int kDecades = 14;
+  std::vector<std::pair<double, int>> jobs;
+  for (double z : zooms)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(z, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) { return run_job(jobs[k].first, jobs[k].second, every); });
+  const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+  std::printf("K5d population: zooms 1, 1e3, 1e6; decades d = 0..%d (|F| = 10^d / z); P1 pan, every %lldth of 1000 instants; "
+              "%.0f s\n", kDecades - 1, static_cast<long long>(every), secs);
+  for (const Job& j : outs) {
+    if (!j.why.empty()) std::printf("K5d z %g d %d: %zu instants refused: %s\n", j.z, j.d, j.refused, j.why.c_str());
+    for (std::size_t p = 0; p < j.names.size(); ++p) {
+      const Tally& t = j.t[p];
+      std::printf("K5d detail %-13s z %-5g d %2d z|c| %.3g-%.3g: mirror %.4f px 1080p (%zu, %zu lost), %.4f px 4K (%zu, %zu lost); "
+                  "outline %.4g px; f64 %.3g px; no outline %zu, no twin %zu; mirror %.2f s\n",
+                  j.names[p].c_str(), j.z, j.d, t.zc_lo, t.zc_hi, t.mirror[0], t.n[0], t.lost[0], t.mirror[1], t.n[1], t.lost[1],
+                  t.outline, t.f64, t.no_outline, t.no_twin, t.secs);
+      if (!t.thrown.empty()) std::printf("K5d   the mirror refused a frame: %s\n", t.thrown.c_str());
+    }
+  }
+  // Per probe and metric: each zoom's figure by decade ("-" where nothing was measured: a mirror
+  // reading lost past its window, or an outline whose line collapsed), the worst over the zooms, the
+  // first decade over 0.05 px and the worst slope (px per z|c|, z|c| >= 100, 1080p px).
+  const auto& names = outs.front().names;
+  for (std::size_t p = 0; p < names.size(); ++p) {
+    std::printf("K5d %s, by decade z|c| = 1e0 .. 1e%d:\n", names[p].c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      std::vector<double> worst(kDecades, -1);
+      double slope = 0, slope_zc = 0;
+      for (double z : zooms) {
+        std::string row;
+        for (int d = 0; d < kDecades; ++d) {
+          for (const Job& j : outs) {
+            if (j.d != d || j.z != z) continue;
+            const Tally& t = j.t[p];
+            const bool none = metric < 2 ? t.n[std::size_t(metric)] == 0 : metric == 2 && t.no_outline > 0 && t.outline == 0;
+            const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+            row += none ? "      -" : fmt(" %6.2g", v);
+            if (metric < 2 && t.lost[std::size_t(metric)]) row += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+            if (metric == 2 && t.no_outline) row += fmt("(%zu collapsed)", t.no_outline);
+            if (!none) worst[std::size_t(d)] = std::max(worst[std::size_t(d)], v);
+            const double unit = metric == 1 ? 2 : 1;  // 4K px in 1080p px
+            if (!none && t.zc_lo >= 100 && v / unit / t.zc_lo > slope) slope = v / unit / t.zc_lo, slope_zc = t.zc_lo;
+          }
+        }
+        std::printf("  %-12s z %-5g%s\n", label, z, row.c_str());
+      }
+      std::string row;
+      int first = -1;
+      for (int d = 0; d < kDecades; ++d) {
+        row += worst[std::size_t(d)] < 0 ? "      -" : fmt(" %6.2g", worst[std::size_t(d)]);
+        if (first < 0 && worst[std::size_t(d)] > 0.05) first = d;
+      }
+      std::printf("  %-12s worst  %s | first over 0.05 px: %s; worst slope %.3g px per z|c| (1080p px, at z|c| %.3g)\n", label,
+                  row.c_str(), first < 0 ? "none" : fmt("1e%d", first).c_str(), slope, slope_zc);
+    }
+  }
+}
+
+
+/// The label by magnification M (C3's ruling on phase A, 2026-12-10): rows under the camera at z = M
+/// (M in 1, 1e3, 1e4, 1e5, 1e6; the label as the SDK writes it), and the control rows at z = 1 with the
+/// label authored M times larger (its node's scale M, M >= 1e3), the same size on screen. Decades and
+/// instants as the probe above (z|c| = 10^d within the pan); the label alone in its package.
+TEST(K5dPhaseA, LabelByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  struct Row {
+    const char* name;
+    double z, scale;
+  };
+  const std::vector<Row> rows{{"camera z 1", 1, 1},          {"camera z 1e3", 1e3, 1},      {"camera z 1e4", 1e4, 1},
+                              {"camera z 1e5", 1e5, 1},      {"camera z 1e6", 1e6, 1},      {"control M 1e3, z 1", 1, 1e3},
+                              {"control M 1e4, z 1", 1, 1e4}, {"control M 1e5, z 1", 1, 1e5}, {"control M 1e6, z 1", 1, 1e6}};
+  std::vector<std::pair<std::size_t, int>> jobs;
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(r, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    const Row& r = rows[jobs[k].first];
+    return run_job(r.z, jobs[k].second, every, RigOpts{.label_only = true, .label_scale = r.scale});
+  });
+  std::printf("K5d label population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < 2; ++p) {
+    std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t r = 0; r < rows.size(); ++r) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[r * kDecades + std::size_t(d)];
+          if (!j.why.empty()) std::printf("K5d %s d %d: %zu refused: %s\n", rows[r].name, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
+      }
+    }
+  }
+}
+
+
+/// The disc (C1, 2026-12-10): a curved bound case, its leftmost point read under the camera at z = 1 to
+/// 1e6, where a cut's splitting of a curve at the window would show an error the straight cases cannot.
+TEST(K5dPhaseA, DiscByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  struct Row {
+    const char* name;
+    double z, scale;
+  };
+  const std::vector<Row> rows{{"camera z 1", 1, 1}, {"camera z 1e3", 1e3, 1}, {"camera z 1e4", 1e4, 1},
+                              {"camera z 1e5", 1e5, 1}, {"camera z 1e6", 1e6, 1}};
+  std::vector<std::pair<std::size_t, int>> jobs;
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(r, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    const Row& r = rows[jobs[k].first];
+    return run_job(r.z, jobs[k].second, every, RigOpts{.disc = true});
+  });
+  std::printf("K5d disc population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < 1; ++p) {
+    std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t r = 0; r < rows.size(); ++r) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[r * kDecades + std::size_t(d)];
+          if (!j.why.empty()) std::printf("K5d %s d %d: %zu refused: %s\n", rows[r].name, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
+      }
+    }
+  }
+}
+
+/// The same rows with the label's outline the diamond (rig): an edge at 45 degrees, whose far
+/// vertices a cut or a re-basing must carry, where the box's edges lie along the axes.
+TEST(K5dPhaseA, DiamondLabelByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  struct Row {
+    const char* name;
+    double z, scale;
+  };
+  const std::vector<Row> rows{{"camera z 1", 1, 1},          {"camera z 1e3", 1e3, 1},      {"camera z 1e4", 1e4, 1},
+                              {"camera z 1e5", 1e5, 1},      {"camera z 1e6", 1e6, 1},      {"control M 1e3, z 1", 1, 1e3},
+                              {"control M 1e4, z 1", 1, 1e4}, {"control M 1e5, z 1", 1, 1e5}, {"control M 1e6, z 1", 1, 1e6}};
+  std::vector<std::pair<std::size_t, int>> jobs;
+  for (std::size_t r = 0; r < rows.size(); ++r)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(r, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    const Row& r = rows[jobs[k].first];
+    return run_job(r.z, jobs[k].second, every, RigOpts{.label_only = true, .label_scale = r.scale, .diamond = true});
+  });
+  std::printf("K5d diamond population: %zu rows x %d decades, every %lldth of 1000 instants; %.0f s\n", rows.size(), kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < 1; ++p) {
+    std::printf("K5d %s by magnification, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names.at(p).c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t r = 0; r < rows.size(); ++r) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[r * kDecades + std::size_t(d)];
+          if (!j.why.empty()) std::printf("K5d %s d %d: %zu refused: %s\n", rows[r].name, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s %-19s%s | worst %.3g\n", label, rows[r].name, line.c_str(), worst);
+      }
+    }
+  }
+}
+
+/// The border case (C3, 2026-12-11): a stroked sloped line and a filled shape crossing the view's
+/// edge, each read on the frame's top and bottom rows of pixels against its float64 twin; the
+/// population of the phase A run (zooms 1, 1e3, 1e6; decades 0..13).
+TEST(K5dPhaseA, BorderByMagnification) {
+  if (!std::getenv("K5D_PROBE")) GTEST_SKIP() << "a measurement for K5.d phase A: run with K5D_PROBE=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const std::int64_t every = probe_every();
+  constexpr int kDecades = 14;
+  const std::array<double, 3> zooms{1, 1e3, 1e6};
+  std::vector<std::pair<double, int>> jobs;
+  for (double z : zooms)
+    for (int d = 0; d < kDecades; ++d) jobs.emplace_back(z, d);
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(jobs.size(), [&](std::size_t k) {
+    return run_job(jobs[k].first, jobs[k].second, every, RigOpts{.border = true});
+  });
+  std::printf("K5d border population: zooms 1, 1e3, 1e6 x %d decades, every %lldth of 1000 instants; %.0f s\n", kDecades,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  for (std::size_t p = 0; p < outs.front().names.size(); ++p) {
+    std::printf("K5d %s, by decade z|c| = 1e0 .. 1e%d:\n", outs.front().names[p].c_str(), kDecades - 1);
+    for (int metric = 0; metric < 4; ++metric) {
+      const char* label = metric == 0 ? "mirror 1080p" : metric == 1 ? "mirror 4K" : metric == 2 ? "outline" : "f64";
+      for (std::size_t zi = 0; zi < zooms.size(); ++zi) {
+        std::string line;
+        double worst = 0;
+        for (int d = 0; d < kDecades; ++d) {
+          const Job& j = outs[zi * kDecades + std::size_t(d)];
+          if (!j.why.empty() && p == 0 && metric == 0)
+            std::printf("K5d z %g d %d: %zu refused: %s\n", j.z, d, j.refused, j.why.c_str());
+          const Tally& t = j.t.at(p);
+          if (metric == 0 && (t.no_twin || t.no_outline || !t.thrown.empty()))
+            std::printf("K5d   %s z %g d %d: no twin %zu, no outline %zu%s%s\n", j.names[p].c_str(), j.z, d, t.no_twin,
+                        t.no_outline, t.thrown.empty() ? "" : "; mirror refused: ", t.thrown.c_str());
+          const bool none = metric < 2 && t.n[std::size_t(metric)] == 0;
+          const double v = metric < 2 ? t.mirror[std::size_t(metric)] : metric == 2 ? t.outline : t.f64;
+          line += none ? "      -" : fmt(" %6.2g", v);
+          if (metric < 2 && t.lost[std::size_t(metric)]) line += fmt("(%zu lost)", t.lost[std::size_t(metric)]);
+          if (!none) worst = std::max(worst, v);
+        }
+        std::printf("  %-12s z %-6g%s | worst %.3g\n", label, zooms[zi], line.c_str(), worst);
+      }
+    }
+  }
+}
+
+/// The census for the switch's byte side (C3, 2026-12-11): over every frame of each built example
+/// package (K5D_PACKAGES: a directory of <example>/scene.pldn), each overlay draw's magnitude
+/// m = |A|inf * max|p|inf + |t|inf on its snapshot transform (path-local -> frame units) and its points
+/// (inline, or the resource's PathData), the worst per entity and per example.
+TEST(K5dPhaseA, ExampleMagnitudes) {
+  const char* dir = std::getenv("K5D_PACKAGES");
+  if (!dir) GTEST_SKIP() << "a census for K5.d: run with K5D_PACKAGES=<dir of <example>/scene.pldn>";
+  std::vector<std::filesystem::path> files;
+  for (const auto& en : std::filesystem::directory_iterator(dir))
+    if (std::filesystem::exists(en.path() / "scene.pldn")) files.push_back(en.path() / "scene.pldn");
+  std::sort(files.begin(), files.end());
+  ASSERT_FALSE(files.empty());
+  for (const auto& f : files) {
+    std::ifstream in(f, std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ir::Diagnostics dg;
+    auto c = ir::parse_container(bytes, ir::Verify::Full, dg);
+    ASSERT_TRUE(c) << messages(dg);
+    auto e = SceneEvaluator::create(*c, dg, {});
+    ASSERT_TRUE(e) << messages(dg);
+    const std::int64_t frames = frame_count(*c->package());
+    const auto* nodes = c->package()->composition()->nodes();
+    const auto* ents = c->package()->entities();
+    struct Worst {
+      double m = 0, reach = 0, t = 0;
+      std::int64_t frame = 0;
+      bool inline_path = false;
+      std::size_t draws = 0;
+    };
+    std::map<std::uint32_t, Worst> by;
+    std::size_t draws = 0, over = 0;
+    for (std::int64_t i = 0; i < frames; ++i) {
+      ir::Diagnostics d2;
+      const auto snap = e->snapshot(i, 1, d2);
+      ASSERT_TRUE(snap) << messages(d2);
+      const auto* steps = root(*snap).overlay() ? root(*snap).overlay()->steps() : nullptr;
+      if (!steps) continue;
+      for (const S::OverlayStep* st : *steps) {
+        if (!st->draws()) continue;
+        for (const S::Draw2D* dr : *st->draws()) {
+          const auto* m = dr->transform()->m();
+          const double a = std::max(std::fabs(double(m->Get(0))) + std::fabs(double(m->Get(2))),
+                                    std::fabs(double(m->Get(1))) + std::fabs(double(m->Get(3))));
+          const double t = std::max(std::fabs(double(m->Get(4))), std::fabs(double(m->Get(5))));
+          double p = 0;
+          bool inl = false;
+          if (const S::InlinePath* g = dr->geometry_as_InlinePath()) {
+            inl = true;
+            for (const S::Vec2f* v : *g->points()) p = std::max({p, std::fabs(double(v->x())), std::fabs(double(v->y()))});
+          } else if (const S::PathGeometry* g = dr->geometry_as_PathGeometry()) {
+            ir::Hash x;
+            std::copy(g->path()->bytes()->begin(), g->path()->bytes()->end(), x.bytes.begin());
+            const auto* data = flatbuffers::GetRoot<S::PathData>(e->resource(x)->data());
+            for (double v : *data->points()) p = std::max(p, std::fabs(v));
+          }
+          const double mm = a * p + t;
+          ++draws;
+          if (mm > 1024) ++over;
+          Worst& w = by[dr->entity()];
+          ++w.draws;
+          if (mm > w.m) w = Worst{mm, a * p, t, i, inl, w.draws};
+        }
+      }
+    }
+    std::vector<std::pair<std::uint32_t, Worst>> v(by.begin(), by.end());
+    std::sort(v.begin(), v.end(), [](const auto& x, const auto& y) { return x.second.m > y.second.m; });
+    std::printf("K5d census %s: %lld frames, %zu draws, %zu entities, %zu draws over 2^10; worst m %.4g\n",
+                f.parent_path().filename().c_str(), static_cast<long long>(frames), draws, by.size(), over,
+                v.empty() ? 0.0 : v.front().second.m);
+    for (std::size_t k = 0; k < std::min<std::size_t>(v.size(), 8); ++k) {
+      const auto& [ent, w] = v[k];
+      const std::uint32_t node = ents && ent < ents->size() ? ents->Get(ent)->node() : 0;
+      const auto* n = nodes && node < nodes->size() ? nodes->Get(node) : nullptr;
+      std::printf("K5d   entity %u node %u %-14s %-7s m %.4g (reach %.4g, |t| %.4g) at frame %lld\n", ent, node,
+                  n && n->type_name() ? n->type_name()->c_str() : "?", w.inline_path ? "inline" : "path", w.m, w.reach, w.t,
+                  static_cast<long long>(w.frame));
+    }
+  }
+}
+
+/// Writer time on a zoomed scene whose draws are mostly off screen (C1's read of the K5.d design,
+/// 2026-12-11): the view at z = 300 panning (P1) about (0.01, 0.005); 41 x 41 Path2D circles (radius
+/// 0.02, four cubics, filled and stroked) on a grid of 0.5 over [-10, 10]^2, so 1,512 of the 1,681 lie
+/// beyond m = 2^10 on their translation alone and one shows. Times snapshot() in process, frames
+/// 0..199, at 1 and 4 shutter steps, 7 runs each; K5D_TIME=1 runs it.
+TEST(K5dPhaseA, OffscreenWriterTime) {
+  if (!std::getenv("K5D_TIME")) GTEST_SKIP() << "a timing for K5.d: run with K5D_TIME=1";
+  Package s;
+  const std::uint32_t view = s.group();
+  s.pkg->composition->view_group = view;
+  const double z = 300;
+  const std::array<double, 2> c0{0.01, 0.005};
+  camera(s, view, Camera{Kind::P1, z, c0});
+  s.t().root = s.frames(frames_of(Kind::P1));
+  constexpr double rr = 0.02, k = 0.5522847498307936 * rr;
+  const std::vector<double> pts{rr, 0,   rr,  k,   k,  rr, 0,   rr, -k, rr, -rr, k,   -rr, 0,
+                                -rr, -k, -k, -rr, 0, -rr, k, -rr, rr, -k, rr, 0};
+  const std::vector<V> verbs{V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo, V::Close};
+  std::size_t far = 0, n = 0;
+  for (int gx = -20; gx <= 20; ++gx)
+    for (int gy = -20; gy <= 20; ++gy) {
+      const double x = 0.5 * gx, y = 0.5 * gy;
+      const std::uint32_t node = s.path(view, path_data(verbs, pts));
+      s.base(node, P::Translation, constant({x, y, 0}));
+      s.base(node, P::FillColor, constant({1, 1, 0}));
+      s.base(node, P::FillOpacity, constant({1}));
+      s.base(node, P::StrokeWidth, constant({kWidth}));
+      s.base(node, P::StrokeOpacity, constant({1}));
+      s.base(node, P::StrokeColor, constant({1, 1, 0}));
+      ++n;
+      if (z * rr + z * std::max(std::fabs(x - c0[0]), std::fabs(y - c0[1])) > 1024) ++far;
+    }
+  const auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  std::string load = "?";
+  if (std::ifstream la("/proc/loadavg"); la) std::getline(la, load);
+  std::printf("K5d off-screen scene: %zu circles, %zu with m > 2^10 at frame 0; loadavg %s\n", n, far, load.c_str());
+  constexpr std::int64_t kFrames = 200;
+  for (std::uint32_t steps : {1u, 4u}) {
+    std::size_t draws = 0;
+    {
+      const auto snap = snapshot_of(*e, 0, steps);
+      for (const S::OverlayStep* st : *root(snap).overlay()->steps()) draws += st->draws() ? st->draws()->size() : 0;
+    }
+    std::vector<double> per;
+    for (int run = 0; run < 7; ++run) {
+      const auto t0 = std::chrono::steady_clock::now();
+      for (std::int64_t i = 0; i < kFrames; ++i) {
+        ir::Diagnostics dg;
+        const auto snap = e->snapshot(i, steps, dg);
+        ASSERT_TRUE(snap) << messages(dg);
+      }
+      per.push_back(std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count() / kFrames);
+    }
+    std::vector<double> sorted = per;
+    std::sort(sorted.begin(), sorted.end());
+    std::printf("K5d off-screen writer, %u step(s): %zu draws in frame 0's snapshot; ms per frame over 7 runs of %lld "
+                "frames: median %.4f min %.4f max %.4f\n",
+                steps, draws, static_cast<long long>(kFrames), sorted[3], sorted.front(), sorted.back());
+  }
+  if (std::ifstream la("/proc/loadavg"); la) std::getline(la, load);
+  std::printf("K5d off-screen loadavg after %s\n", load.c_str());
+}
+
+// -- K5.d's writer (design revision 3; registration 4fa907c1 and amendment 29212703) -----------
+
+/// A package whose view is at zoom z about c (a fixed camera), one frame.
+struct Still {
+  Package s;
+  std::uint32_t view = 0;
+  double z = 1;
+  std::array<double, 2> c{0, 0};
+  Still(double zoom, std::array<double, 2> centre) : z(zoom), c(centre) {
+    view = s.group();
+    s.pkg->composition->view_group = view;
+    camera(s, view, Camera{Kind::Fixed, z, c});
+    s.t().root = s.frames(1);
+  }
+  std::uint32_t path(const std::vector<V>& verbs, const std::vector<double>& pts, bool fill, bool stroke,
+                     std::uint32_t parent = 0) {
+    const std::uint32_t n = s.path(parent ? parent : view, path_data(verbs, pts));
+    s.base(n, P::FillColor, constant({1, 1, 0}));
+    s.base(n, P::FillOpacity, constant({fill ? 1.0 : 0.0}));
+    s.base(n, P::StrokeWidth, constant({stroke ? kWidth : 0.0}));
+    s.base(n, P::StrokeOpacity, constant({1}));
+    s.base(n, P::StrokeColor, constant({1, 1, 0}));
+    return n;
+  }
+  /// The frame image of a declared local point under the declared camera, in long double: the
+  /// view's Scale z and Translation -z c (each a double, as camera() declares them), exactly.
+  std::array<LD, 2> frame(double x, double y) const {
+    return {exact::approx(exact::prod(z, x)) + LD(-z * c[0]), exact::approx(exact::prod(z, y)) + LD(-z * c[1])};
+  }
+};
+
+struct Evaluated {
+  std::unique_ptr<Built> built;
+  std::optional<SceneEvaluator> e;
+  std::map<std::uint32_t, std::uint32_t> entity;  // by node
+};
+Evaluated evaluate(Package& s) {
+  Evaluated out;
+  out.built = build(s);
+  if (!out.built) return out;
+  out.e = evaluator(*out.built);
+  if (const auto* es = out.built->container->package()->entities())
+    for (std::uint32_t k = 1; k < es->size(); ++k) out.entity.emplace(es->Get(k)->node(), k);
+  return out;
+}
+
+std::vector<const S::Draw2D*> draws_of(const std::vector<std::uint8_t>& bytes, std::uint32_t entity) {
+  std::vector<const S::Draw2D*> out;
+  const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+  if (draws)
+    for (const S::Draw2D* d : *draws)
+      if (d->entity() == entity) out.push_back(d);
+  return out;
+}
+
+/// Only the draws of `entity` that are (stroke true) or are not strokes.
+std::vector<std::uint8_t> only_kind(const std::vector<std::uint8_t>& bytes, std::uint32_t entity, bool stroke) {
+  S::FrameSnapshotT f;
+  root(bytes).UnPackTo(&f);
+  for (auto& step : f.overlay->steps)
+    std::erase_if(step->draws, [&](const auto& d) { return d->entity != entity || bool(d->stroke) != stroke; });
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &f));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+/// Every float a draw holds is finite.
+bool finite_draw(const S::Draw2D& d) {
+  for (float v : *d.transform()->m())
+    if (!std::isfinite(v)) return false;
+  if (d.scene_map())
+    for (float v : *d.scene_map()->m())
+      if (!std::isfinite(v)) return false;
+  if (const S::InlinePath* g = d.geometry_as_InlinePath())
+    for (const S::Vec2f* v : *g->points())
+      if (!std::isfinite(v->x()) || !std::isfinite(v->y())) return false;
+  return true;
+}
+
+/// The coverage summed over the pixels within `half` of (cx, cy) (pixel centres), px^2.
+double window(const std::vector<float>& rgba, int w, int h, double cx, double cy, double half) {
+  double sum = 0;
+  for (int y = std::max(0, int(std::floor(cy - half))); y < std::min(h, int(std::ceil(cy + half)) + 1); ++y)
+    for (int x = std::max(0, int(std::floor(cx - half))); x < std::min(w, int(std::ceil(cx + half)) + 1); ++x)
+      if (std::fabs(x + 0.5 - cx) <= half && std::fabs(y + 0.5 - cy) <= half)
+        sum += rgba[(std::size_t(y) * std::size_t(w) + std::size_t(x)) * 4 + 3];
+  return sum;
+}
+
+/// A path's points as float32 InlinePath points (for a twin written in frame units).
+std::vector<float> narrowed(const std::vector<std::array<LD, 2>>& q) {
+  std::vector<float> out;
+  for (const auto& v : q) out.push_back(float(v[0])), out.push_back(float(v[1]));
+  return out;
+}
+
+TEST(K5dWriter, AClosedSubpathWhollyInsideIsWrittenInlineWithItsClose) {
+  // z |c| = 1e6: past the switch on its points and its translation alike.
+  Still st(1e3, {600, -800});
+  const double c0 = st.c[0], c1 = st.c[1], h = 0.002;
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                  {c0 - h, c1 - h, c0 + h, c1 - h, c0 + h, c1 + h, c0 - h, c1 + h}, true, true);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const auto bytes = snapshot_of(*ev.e, 0);
+  const auto ds = draws_of(bytes, ev.entity.at(n));
+  ASSERT_EQ(ds.size(), 2u);  // the fill and the stroke
+  for (const S::Draw2D* d : ds) {
+    const S::InlinePath* g = d->geometry_as_InlinePath();
+    ASSERT_NE(g, nullptr) << "a re-based draw is written inline";
+    ASSERT_GT(g->verbs()->size(), 0u);
+    EXPECT_EQ(g->verbs()->Get(g->verbs()->size() - 1), std::uint8_t(V::Close));
+    EXPECT_EQ(g->points()->size(), 4u);
+    EXPECT_TRUE(finite_draw(*d));
+    EXPECT_LT(std::fabs(d->transform()->m()->Get(4)), 64.f);  // re-based: its translation is near the view
+    EXPECT_LT(std::fabs(d->transform()->m()->Get(5)), 64.f);
+  }
+}
+
+TEST(K5dWriter, AReBasedDrawOffTheViewIsLeftOutAndAPlainOneIsNot) {
+  // z = 300 about (0.01, 0.005): a circle at the origin shows; one at (10, 0) lies 3,000 frame units
+  // off and past the switch on its translation alone; one at (3, 0) lies 900 off, under the switch.
+  Still st(300, {0.01, 0.005});
+  constexpr double rr = 0.02, k = 0.5522847498307936 * rr;
+  auto circle = [&](double x, double y) {
+    return st.path({V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo, V::CubicTo, V::Close},
+                   {x + rr, y,      x + rr, y + k,  x + k,  y + rr, x,      y + rr, x - k,  y + rr, x - rr, y + k, x - rr, y,
+                    x - rr, y - k,  x - k,  y - rr, x,      y - rr, x + k,  y - rr, x + rr, y - k,  x + rr, y},
+                   true, true);
+  };
+  const std::uint32_t shown = circle(0, 0), far = circle(10, 0), near = circle(3, 0);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const std::uint64_t culled = culled_draws(*ev.e);
+  const auto bytes = snapshot_of(*ev.e, 0);
+  EXPECT_EQ(draws_of(bytes, ev.entity.at(shown)).size(), 2u);
+  EXPECT_EQ(draws_of(bytes, ev.entity.at(far)).size(), 0u) << "off the view and re-based: left out";
+  const auto plain = draws_of(bytes, ev.entity.at(near));
+  ASSERT_EQ(plain.size(), 2u) << "off the view and plain: written as before";
+  for (const S::Draw2D* d : plain) EXPECT_NE(d->geometry_as_PathGeometry(), nullptr);
+  EXPECT_EQ(culled_draws(*ev.e) - culled, 2u);  // the far circle's fill and stroke
+}
+
+/// Three quarters of a circle as three cubics, open at the bottom, its chord's ends at angles 225
+/// and -45 degrees (the vc_arc of curve_clip_test.cpp), about `c` with radius r.
+std::vector<double> arc_points(double r, std::array<double, 2> c) {
+  std::vector<double> p;
+  const double k = 4.0 / 3 * std::tan(std::numbers::pi / 8);
+  double a = -std::numbers::pi / 4;
+  p.insert(p.end(), {c[0] + r * std::cos(a), c[1] + r * std::sin(a)});
+  for (int q = 0; q < 3; ++q, a += std::numbers::pi / 2) {
+    const double b = a + std::numbers::pi / 2;
+    p.insert(p.end(), {c[0] + r * std::cos(a) - k * r * std::sin(a), c[1] + r * std::sin(a) + k * r * std::cos(a),
+                       c[0] + r * std::cos(b) + k * r * std::sin(b), c[1] + r * std::sin(b) - k * r * std::cos(b),
+                       c[0] + r * std::cos(b), c[1] + r * std::sin(b)});
+  }
+  return p;
+}
+
+TEST(K5dWriter, AFillAndAStrokeAreCutApartAnOpenArcsChordFilledNotStroked) {
+  // The arc lies wholly off the view (radius 30 frame units about (0, 21.2)); its chord, y = 0
+  // across the view, closes the fill and is no part of the stroke. z |c| = 1e6.
+  Still st(1e3, {600, -800});
+  const double r = 30 / st.z;
+  const std::vector<double> pts = arc_points(r, {st.c[0], st.c[1] + r / std::sqrt(2.0)});
+  const std::uint32_t n = st.path({V::MoveTo, V::CubicTo, V::CubicTo, V::CubicTo}, pts, true, true);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const auto bytes = snapshot_of(*ev.e, 0);
+  const std::uint32_t ent = ev.entity.at(n);
+  // The twin of the fill: the region above the chord, cut to the frame grown by a unit.
+  const auto a = st.frame(pts[0], pts[1]), b = st.frame(pts[pts.size() - 2], pts[pts.size() - 1]);
+  const LD X = kHalfW + kGrow, Y = kHalfH + kGrow;
+  const LD yl = a[1] + (-X - a[0]) * (b[1] - a[1]) / (b[0] - a[0]), yr = a[1] + (X - a[0]) * (b[1] - a[1]) / (b[0] - a[0]);
+  const auto twin = twin_bytes(only_kind(bytes, ent, false), ent,
+                               {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo),
+                                std::uint8_t(V::LineTo), std::uint8_t(V::Close)},
+                               narrowed({{-X, yl}, {X, yr}, {X, Y}, {-X, Y}}));
+  for (std::size_t ri = 0; ri < 2; ++ri) {
+    const int W = kRes[ri].w, H = kRes[ri].h;
+    const LD s = LD(W) * 9 / 128;
+    const auto stroke = mirror(only_kind(bytes, ent, true), W, H, *ev.e);
+    double any = 0;
+    for (std::size_t k = 3; k < stroke.size(); k += 4) any += stroke[k];
+    EXPECT_EQ(any, 0) << kRes[ri].name << ": the stroke draws no chord";
+    const auto fill = mirror(only_kind(bytes, ent, false), W, H, *ev.e), want = mirror(twin, W, H, *ev.e);
+    const int col = W / 2;
+    const double rc = double(LD(H) / 2 - s * (yl + yr) / 2), half = 40.0 * W / 1920;
+    const double e = std::fabs(coverage(fill, W, H, false, col, int(rc - half), int(rc + half)) -
+                               coverage(want, W, H, false, col, int(rc - half), int(rc + half)));
+    EXPECT_LE(e, 0.05) << kRes[ri].name << ": the fill's edge along the chord, px";
+  }
+}
+
+TEST(K5dWriter, AClosedStrokeCutAcrossTheBoxKeepsItsJoinAtItsStart) {
+  // A square of side 1,000 frame units whose first vertex is in the frame at (-0.5, -0.3); the rest
+  // lies far past the box. Miter joins, butt caps: a cut that fails to weld the run into the close to
+  // the run out of the first vertex shows two caps there, the miter's corner missing. The centre's
+  // digits are arbitrary, so float32's rounding of the plain form does not happen to cancel.
+  Still st(1e3, {611.3717, -793.2291});
+  const double x0 = st.c[0] - 0.5 / st.z, y0 = st.c[1] - 0.3 / st.z, side = 1000 / st.z;
+  const std::vector<double> pts{x0, y0, x0 + side, y0, x0 + side, y0 + side, x0, y0 + side};
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, pts, false, true);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const auto bytes = snapshot_of(*ev.e, 0);
+  const std::uint32_t ent = ev.entity.at(n);
+  const auto v0 = st.frame(x0, y0);
+  const LD X = kHalfW + kGrow, Y = kHalfH + kGrow;
+  const auto twin = twin_bytes(bytes, ent, {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo)},
+                               narrowed({{v0[0], Y}, v0, {X, v0[1]}}));
+  for (std::size_t ri = 0; ri < 2; ++ri) {
+    const int W = kRes[ri].w, H = kRes[ri].h;
+    const LD s = LD(W) * 9 / 128;
+    const auto got = mirror(only(bytes, {ent}), W, H, *ev.e), want = mirror(twin, W, H, *ev.e);
+    const double cx = double(LD(W) / 2 + s * v0[0]), cy = double(LD(H) / 2 - s * v0[1]), half = 20.0 * W / 1920;
+    const double e = std::fabs(window(got, W, H, cx, cy, half) - window(want, W, H, cx, cy, half));
+    // A missing miter corner is (w / 2)^2: 1.8 px^2 at 1080p, 7.3 at 4K.
+    EXPECT_LE(e, 0.5 * W / 1920) << kRes[ri].name << ": coverage about the first vertex, px^2";
+  }
+}
+
+TEST(K5dWriter, ASingularOrNearlySingularWorldDrawsFiniteBytesNoWorseThanBefore) {
+  // A square of half side 3 frame units about c, stroked, under a node scale of (1, sy): sy = 0, and
+  // sy = 1e-50, which float32 narrows to 0. Its image is the segment y = 0, x in [-3, 3]; read at its
+  // right end along the row through it. z |c| = 1e6.
+  for (const double sy : {0.0, 1e-50}) {
+    Still st(1e3, {1000, 0});
+    const double h = 3 / st.z;
+    const std::vector<double> pts{st.c[0] - h, -0.001, st.c[0] + h, -0.001, st.c[0] + h, 0.001, st.c[0] - h, 0.001};
+    const std::uint32_t g = st.s.group(st.view);
+    st.s.base(g, P::Scale, constant({1, sy, 1}));
+    const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close}, pts, false, true, g);
+    Evaluated ev = evaluate(st.s);
+    ASSERT_TRUE(ev.e);
+    const auto bytes = snapshot_of(*ev.e, 0);
+    const std::uint32_t ent = ev.entity.at(n);
+    const auto ds = draws_of(bytes, ent);
+    ASSERT_EQ(ds.size(), 1u) << "sy " << sy;
+    EXPECT_TRUE(finite_draw(*ds.front())) << "sy " << sy;
+    // The twin: the declared points through the scale and the camera, exactly.
+    std::vector<std::array<LD, 2>> q;
+    for (std::size_t k = 0; k < pts.size(); k += 2) {
+      const auto f = st.frame(pts[k], 0);
+      q.push_back({f[0], LD(sy) * LD(pts[k + 1]) * LD(st.z)});
+    }
+    const auto twin = twin_bytes(bytes, ent,
+                                 {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo),
+                                  std::uint8_t(V::LineTo), std::uint8_t(V::Close)},
+                                 narrowed(q));
+    for (std::size_t ri = 0; ri < 2; ++ri) {
+      const int W = kRes[ri].w, H = kRes[ri].h;
+      const LD s = LD(W) * 9 / 128;
+      const auto got = mirror(only(bytes, {ent}), W, H, *ev.e), want = mirror(twin, W, H, *ev.e);
+      const int row = H / 2;
+      const double at = double(LD(W) / 2 + s * q[1][0]), half = 40.0 * W / 1920;
+      const double e = std::fabs(coverage(got, W, H, true, row, int(at - half), int(at + half)) -
+                                 coverage(want, W, H, true, row, int(at - half), int(at + half)));
+      EXPECT_LE(e, 0.05) << "sy " << sy << ", " << kRes[ri].name << ": the end along its row, px";
+    }
+  }
+}
+
+TEST(K5dWriter, AWorldThatOverflowsIsRefusedAsBeforeInEitherForm) {
+  // Nested scales of 1e200 under the view: the world's product overflows to infinity with no
+  // inf * 0, so the magnitude is infinite. The frame is refused as the plain form refuses it
+  // ("transform: holds a non-finite entry"), in the switch's form and forced re-based: the draw
+  // never takes the re-based form, where it would be culled or cut to nothing and vanish.
+  for (const RebaseForm form : {RebaseForm::Switch, RebaseForm::Rebased, RebaseForm::Plain}) {
+    Still st(1, {0, 0});
+    const std::uint32_t g1 = st.s.group(st.view), g2 = st.s.group(g1);
+    st.s.base(g1, P::Scale, constant({1e200, 1e200, 1}));
+    st.s.base(g2, P::Scale, constant({1e200, 1e200, 1}));
+    st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {0, 0, 1, 0, 0, 1}, true, true, g2);
+    Evaluated ev = evaluate(st.s);
+    ASSERT_TRUE(ev.e);
+    set_rebase_form(*ev.e, form);
+    ir::Diagnostics dg;
+    const auto snap = ev.e->snapshot(0, 1, dg);
+    EXPECT_FALSE(snap) << "form " << int(form) << ": the frame is refused";
+    EXPECT_NE(messages(dg).find("non-finite entry"), std::string::npos) << "form " << int(form) << ": " << messages(dg);
+  }
+}
+
+/// The coverage summed over the whole image, px^2.
+double total(const std::vector<float>& rgba) {
+  double sum = 0;
+  for (std::size_t k = 3; k < rgba.size(); k += 4) sum += rgba[k];
+  return sum;
+}
+
+/// The entity's draws in two snapshots, byte for byte.
+bool same_draws(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b, std::uint32_t ent) {
+  return only(a, {ent}) == only(b, {ent});
+}
+
+TEST(K5dWriter, AMapFloat32CannotHoldRefusesBelowTheSwitchAndPastItTheFillAloneIsWritten) {
+  // A node 2^130 scene units out (a group's translation, past float32's 2^128), its points near
+  // -2^130 so the scene holds them near the origin: its scene map's translation, narrowed, is
+  // infinite, so the plain form refuses the frame. Below the switch that holds as before; past it,
+  // a culled draw writes no map, and a written fill composes its maps about q0, both finite. Its
+  // stroke is cut to nothing: the stroke's cut keeps the plain form's float32 test on the points as
+  // written, before re-basing (curve_clip.cpp cut_line), and these points are past float32's range,
+  // outside K5.d's stated domain. That is a named limit; a cut that tests p - q0 would write it.
+  constexpr double kFar = 0x1p130, kStep = 0x1p80;  // 2^80 apart: distinct doubles at 2^130
+  struct Case {
+    const char* what;
+    double z;
+    std::array<double, 2> c;
+    bool accepted;
+    std::uint64_t rebased, culled;  // past the switch: the fill and the stroke, both counted switched
+  };
+  for (const Case& k : {Case{"below the switch (m = 64)", 0x1p-125, {0, 0}, false, 0, 0},
+                        Case{"past it and culled (2^20 frame units off)", 0x1p-80, {0x1p100, 0}, true, 0, 2},
+                        Case{"past it and written (in view): the fill alone", 0x1p-80, {0, 0}, true, 1, 0}}) {
+    Still st(k.z, k.c);
+    const std::uint32_t g = st.s.group(st.view);
+    st.s.base(g, P::Translation, constant({kFar, 0, 0}));
+    const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close},
+                                    {-kFar, 0, -kFar + kStep, 0, -kFar, kStep}, true, true, g);
+    Evaluated ev = evaluate(st.s);
+    ASSERT_TRUE(ev.e) << k.what;
+    const std::uint64_t switched = switched_draws(*ev.e), rebased = rebased_draws(*ev.e), culled = culled_draws(*ev.e);
+    ir::Diagnostics dg;
+    const auto snap = ev.e->snapshot(0, 1, dg);
+    EXPECT_EQ(bool(snap), k.accepted) << k.what << ": " << messages(dg);
+    if (!snap) {
+      EXPECT_NE(messages(dg).find("scene_map"), std::string::npos) << k.what << ": " << messages(dg);
+      EXPECT_EQ(switched_draws(*ev.e) - switched, 0u) << k.what << ": plain, the switch not passed";
+      continue;
+    }
+    EXPECT_EQ(switched_draws(*ev.e) - switched, 2u) << k.what;
+    EXPECT_EQ(rebased_draws(*ev.e) - rebased, k.rebased) << k.what;
+    EXPECT_EQ(culled_draws(*ev.e) - culled, k.culled) << k.what;
+    const auto drawn = draws_of(*snap, ev.entity.at(n));
+    ASSERT_EQ(drawn.size(), k.rebased) << k.what;
+    for (const S::Draw2D* d : drawn) {
+      EXPECT_EQ(d->stroke(), nullptr) << k.what << ": the fill; the stroke is cut to nothing (the limit above)";
+      ASSERT_NE(d->scene_map(), nullptr);
+      for (int j = 0; j < 6; ++j) {
+        EXPECT_TRUE(std::isfinite(d->scene_map()->m()->Get(j))) << k.what;
+        EXPECT_TRUE(std::isfinite(d->transform()->m()->Get(j))) << k.what;
+      }
+    }
+    // The same frame in the plain form forced is refused: the change is the re-based form's.
+    set_rebase_form(*ev.e, RebaseForm::Plain);
+    ir::Diagnostics d2;
+    EXPECT_FALSE(ev.e->snapshot(0, 1, d2)) << k.what << ": the plain form refuses it";
+    EXPECT_NE(messages(d2).find("scene_map"), std::string::npos) << k.what << ": " << messages(d2);
+    set_rebase_form(*ev.e, RebaseForm::Switch);
+  }
+}
+
+TEST(K5dWriter, DecideRebaseAnswersPlainCulledWrittenAndPlainPastSwitch) {
+  // A small square under a world of zoom 10^4: 10^6 frame units off (past the switch: both parts
+  // culled) and at the origin (below it under the switch's form; written, fill and stroke, forced
+  // re-based). The plain form answers Plain with no part, as a caller that does not call it
+  // writes; so does a source that is not given, and a path that is not complete. A stroke's reach
+  // past float32's makes the draw PlainPastSwitch, no part.
+  using Form = RebaseDecision::Form;
+  using Part = RebaseDecision::Part;
+  EvaluatedPath sq;
+  sq.verbs = {std::uint8_t(V::MoveTo), std::uint8_t(V::LineTo), std::uint8_t(V::LineTo), std::uint8_t(V::Close)};
+  sq.points = {0, 0, 1e-3, 0, 0, 1e-3};
+  auto input = [&](double tx) {
+    RebaseInput in;
+    in.world = {1e4, 0, 0, 1e4, tx, 0};
+    in.bounds = {{0, 0, 0}, {1e-3, 1e-3, 0}};
+    in.path = &sq;
+    in.fill = in.stroke = true;
+    in.reach = 0.01;
+    in.frame_size = {8.0 * 16 / 9, 8};
+    return in;
+  };
+  auto plain = [](const RebaseDecision& d, Form f, const char* what) {
+    EXPECT_EQ(d.form, f) << what;
+    EXPECT_EQ(d.fill.part, Part::Absent) << what;
+    EXPECT_EQ(d.stroke.part, Part::Absent) << what;
+    EXPECT_TRUE(d.fill.points.verbs.empty() && d.stroke.points.verbs.empty()) << what;
+  };
+  for (const RebaseForm form : {RebaseForm::Switch, RebaseForm::Rebased, RebaseForm::Plain}) {
+    RebaseInput far = input(1e6), near = input(0);
+    far.form = near.form = form;
+    const RebaseDecision f = decide_rebase(far), n = decide_rebase(near);
+    if (form == RebaseForm::Plain) {
+      plain(f, Form::Plain, "far, plain form");
+      plain(n, Form::Plain, "near, plain form");
+      continue;
+    }
+    EXPECT_EQ(f.form, Form::Rebased) << int(form);
+    EXPECT_EQ(f.fill.part, Part::Culled) << int(form);
+    EXPECT_EQ(f.stroke.part, Part::Culled) << int(form);
+    if (form == RebaseForm::Switch) {
+      plain(n, Form::Plain, "near, below the switch");
+    } else {
+      EXPECT_EQ(n.form, Form::Rebased);
+      EXPECT_EQ(n.fill.part, Part::Written);
+      EXPECT_EQ(n.stroke.part, Part::Written);
+      EXPECT_FALSE(n.fill.points.verbs.empty() || n.stroke.points.verbs.empty());
+    }
+  }
+  RebaseInput none = input(1e6);
+  none.path = nullptr;
+  plain(decide_rebase(none), Form::Plain, "no source");
+  EvaluatedPath unresolved = sq;
+  unresolved.complete = false;
+  RebaseInput incomplete = input(1e6);
+  incomplete.path = &unresolved;
+  plain(decide_rebase(incomplete), Form::Plain, "a path that is not complete");
+  RebaseInput reach = input(1e6);
+  reach.reach = 0x1p101;
+  plain(decide_rebase(reach), Form::PlainPastSwitch, "a stroke's reach past float32's");
+}
+
+TEST(K5dWriter, AFarFillIsReBasedAndCoversWhatItShouldOrIsPlain) {
+  // C3's ruling on the bounded read (finding 1): a square of half side R frame units, turned by an
+  // angle, placed about the view (it covers the frame) or beside it (it misses the frame by 1.5 R),
+  // in each world kind, sizes by decade from 1e12 to 1e20. Every case ends in exactly one of two
+  // outcomes: written re-based (or culled) and covering exactly the frame's sample points the shape
+  // covers, or the plain form's bytes. The reference is exact: the frame's corners taken back to the
+  // square's own coordinates in long double, all inside it or all beyond one of its edges by a
+  // margin (a case that is neither is counted unchecked).
+  struct Kind {
+    const char* name;
+    double z, sx, sy;
+  };
+  const std::vector<Kind> kinds{{"identity", 1, 1, 1},
+                                {"zoom", 1e3, 1, 1},
+                                {"anisotropic", 1, 4, 0.25},
+                                {"a zero scale", 1, 1, 0},
+                                {"extreme", 1, 0x1p40, 0x1p-10}};
+  const std::vector<double> angles{0, 0.1, 0.29, 0.3, 0.31, 0.785, 1.08, 1.6, 2.5, 3.0};
+  const int W = 480, H = 270;
+  // By placement (about the view, beside it), then decade: cases, written re-based, culled on their
+  // bounds, past the switch with nothing written, plain, unchecked (re-based or culled, reference
+  // undecided); and the about-the-view cases re-based by kind.
+  struct Tally {
+    std::size_t cases = 0, written = 0, culled = 0, empty = 0, plain = 0, unchecked = 0;
+  };
+  std::map<bool, std::map<int, Tally>> by;
+  std::map<int, std::vector<std::size_t>> about_by_kind;
+  std::size_t covering_checked = 0;  // about-the-view cases re-based and checked covering the frame
+  for (int dec = 12; dec <= 20; ++dec) {
+    const double R = std::pow(10.0, dec);
+    for (const Kind& kd : kinds)
+      for (const double angle : angles)
+        for (const bool beside : {false, true}) {
+          Still st(kd.z, {0, 0});
+          const std::uint32_t g1 = st.s.group(st.view), g2 = st.s.group(g1);
+          st.s.base(g1, P::Scale, constant({kd.sx, kd.sy, 1}));
+          if (angle != 0) st.s.base(g2, P::Angle, constant({angle}));
+          const double L = R / kd.z, x0 = beside ? 2.5 * L : 0;
+          const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::LineTo, V::Close},
+                                          {x0 - L, -L, x0 + L, -L, x0 + L, L, x0 - L, L}, true, false, g2);
+          Evaluated ev = evaluate(st.s);
+          ASSERT_TRUE(ev.e);
+          const std::uint32_t ent = ev.entity.at(n);
+          set_rebase_form(*ev.e, RebaseForm::Plain);
+          const auto plain = snapshot_of(*ev.e, 0);
+          set_rebase_form(*ev.e, RebaseForm::Switch);
+          const std::uint64_t culled0 = culled_draws(*ev.e);
+          const auto got = snapshot_of(*ev.e, 0);
+          const bool culled = culled_draws(*ev.e) != culled0;
+          const std::string what = std::string(kd.name) + ", R 1e" + std::to_string(dec) + ", angle " + std::to_string(angle) +
+                                   (beside ? ", beside" : ", about");
+          Tally& tally = by[beside][dec];
+          ++tally.cases;
+          auto& per_kind = about_by_kind[dec];
+          per_kind.resize(kinds.size());
+          if (same_draws(got, plain, ent)) {
+            ++tally.plain;
+            continue;
+          }
+          const bool written = !draws_of(got, ent).empty();
+          ++(written ? tally.written : culled ? tally.culled : tally.empty);
+          if (!beside && written) ++per_kind[std::size_t(&kd - kinds.data())];
+          // Re-based: every draw inline, and the coverage exact where the reference decides it.
+          for (const S::Draw2D* d : draws_of(got, ent)) EXPECT_NE(d->geometry_as_InlinePath(), nullptr) << what;
+          // The reference: the frame's corners in the square's coordinates (undo z, the scale, the turn).
+          int want = -1;  // 1: covers the frame, 0: misses it, -1: unchecked
+          if (kd.sy == 0) {
+            want = 0;  // no area
+          } else {
+            const LD c = std::cos(LD(angle)), sn = std::sin(LD(angle)), m = LD(L) * LD(1e-6);
+            bool all_in = true;
+            std::array<bool, 4> beyond{true, true, true, true};  // all corners past x0 - L, x0 + L, -L, L
+            for (const LD fx : {-kHalfW, kHalfW})
+              for (const LD fy : {-kHalfH, kHalfH}) {
+                const LD gx = fx / LD(kd.z) / LD(kd.sx), gy = fy / LD(kd.z) / LD(kd.sy);
+                const LD lx = c * gx + sn * gy, ly = -sn * gx + c * gy;  // turned back
+                all_in = all_in && lx > LD(x0 - L) + m && lx < LD(x0 + L) - m && ly > -LD(L) + m && ly < LD(L) - m;
+                beyond[0] = beyond[0] && lx < LD(x0 - L) - m;
+                beyond[1] = beyond[1] && lx > LD(x0 + L) + m;
+                beyond[2] = beyond[2] && ly < -LD(L) - m;
+                beyond[3] = beyond[3] && ly > LD(L) + m;
+              }
+            if (all_in) want = 1;
+            else if (beyond[0] || beyond[1] || beyond[2] || beyond[3]) want = 0;
+          }
+          if (want < 0) {
+            ++tally.unchecked;
+            continue;
+          }
+          covering_checked += !beside && want == 1;
+          const double cover = total(mirror(only(got, {ent}), W, H, *ev.e));
+          EXPECT_EQ(cover, want ? double(W) * H : 0.0) << what << ": re-based, covering " << cover << " of " << double(W) * H;
+        }
+  }
+  for (const bool beside : {false, true})
+    for (const auto& [dec, t] : by[beside]) {
+      std::string kinds_s;
+      if (!beside)
+        for (std::size_t k = 0; k < kinds.size(); ++k)
+          kinds_s += fmt("%s%s %zu/%zu", k ? ", " : "; written re-based by kind: ", kinds[k].name, about_by_kind[dec][k],
+                         angles.size());
+      std::printf("K5d far fill %s the view, R 1e%d frame units: %zu cases: %zu written re-based, %zu culled, %zu past the "
+                  "switch with nothing written, %zu plain, %zu unchecked%s\n",
+                  beside ? "beside" : "about", dec, t.cases, t.written, t.culled, t.empty, t.plain, t.unchecked, kinds_s.c_str());
+    }
+  std::printf("K5d far fill: %zu about-the-view cases written re-based and checked covering the frame\n", covering_checked);
+  EXPECT_GT(covering_checked, 100u);
+}
+
+TEST(K5dWriter, AFarFillsEdgeThroughTheViewKeepsThePlainForm) {
+  // A triangle with two corners 1e16 frame units off and its edge between them through the view
+  // (along (1, 2), 0.3 left of the centre): the fill's cut would solve that edge's crossings from two
+  // far ends, which it refuses, so the whole draw keeps the plain form: its edge is where trunk puts
+  // it, today's bytes.
+  Still st(1, {0, 0});
+  const double R = 1e16, ux = 1 / std::sqrt(5.0), uy = 2 / std::sqrt(5.0), x0 = -0.3;
+  const std::vector<double> pts{x0 - R * ux, -R * uy, x0 + R * ux, R * uy, x0 + R * ux + R, R * uy};
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, pts, true, true);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const std::uint32_t ent = ev.entity.at(n);
+  set_rebase_form(*ev.e, RebaseForm::Plain);
+  const auto plain = snapshot_of(*ev.e, 0);
+  set_rebase_form(*ev.e, RebaseForm::Switch);
+  const std::uint64_t switched = switched_draws(*ev.e);
+  const auto got = snapshot_of(*ev.e, 0);
+  EXPECT_TRUE(same_draws(got, plain, ent)) << "the fill and its stroke, both plain";
+  EXPECT_EQ(switched_draws(*ev.e) - switched, 2u) << "both draws passed the switch";
+}
+
+TEST(K5dWriter, ADrawPastTheSwitchThatWritesNothingIsCounted) {
+  // A thin triangle whose bounds hold the view but which lies wholly beside it, at z |c| = 1e6: past
+  // the switch, not culled on its bounds, and its cut is empty. The census counts it at the decision
+  // (the bounded read, finding 2).
+  Still st(1e3, {1000, 0});
+  std::vector<double> pts;
+  for (const auto& q : std::vector<std::array<double, 2>>{{-100, -70}, {70, 100}, {70, 99}})
+    pts.insert(pts.end(), {st.c[0] + q[0] / st.z, st.c[1] + q[1] / st.z});
+  const std::uint32_t n = st.path({V::MoveTo, V::LineTo, V::LineTo, V::Close}, pts, true, false);
+  Evaluated ev = evaluate(st.s);
+  ASSERT_TRUE(ev.e);
+  const std::uint64_t s0 = switched_draws(*ev.e), r0 = rebased_draws(*ev.e), c0 = culled_draws(*ev.e);
+  const auto got = snapshot_of(*ev.e, 0);
+  EXPECT_TRUE(draws_of(got, ev.entity.at(n)).empty());
+  EXPECT_EQ(rebased_draws(*ev.e) - r0, 0u);
+  EXPECT_EQ(culled_draws(*ev.e) - c0, 0u);
+  EXPECT_EQ(switched_draws(*ev.e) - s0, 1u);
+}
+
+TEST(K5dWriter, ASnapshotIsAPureFunctionOfItsInstantInEitherForm) {
+  // Forward, in reverse and from a fresh evaluator, in the switch's form and forced re-based: the
+  // same bytes (registration criterion 3).
+  struct Case {
+    double z;
+    int d;
+    RigOpts o;
+  };
+  const std::vector<Case> cases{{1e3, 6, {}}, {1e3, 6, RigOpts{.border = true}}, {1e3, 4, RigOpts{.disc = true}},
+                                {1, 0, RigOpts{.crossing = true, .cam = Kind::Z}}, {1e3, 0, RigOpts{.crossing = true, .cam = Kind::Pc}}};
+  for (RebaseForm form : {RebaseForm::Switch, RebaseForm::Rebased}) {
+    for (const Case& c : cases) {
+      const std::vector<std::int64_t> at = c.o.cam == Kind::Z ? std::vector<std::int64_t>{0, 2000, 3000, 6000}
+                                                               : std::vector<std::int64_t>{0, 41, 500, 999};
+      Rigged a = rig(c.z, std::pow(10.0, c.d) / c.z, c.o), b = rig(c.z, std::pow(10.0, c.d) / c.z, c.o);
+      ASSERT_TRUE(a.e && b.e);
+      set_rebase_form(*a.e, form);
+      set_rebase_form(*b.e, form);
+      std::vector<std::vector<std::uint8_t>> fwd, rev(at.size()), fresh;
+      for (std::int64_t i : at) fwd.push_back(snapshot_of(*a.e, i));
+      for (std::size_t k = at.size(); k-- > 0;) rev[k] = snapshot_of(*a.e, at[k]);
+      for (std::int64_t i : at) fresh.push_back(snapshot_of(*b.e, i));
+      for (std::size_t k = 0; k < at.size(); ++k) {
+        EXPECT_EQ(fwd[k], rev[k]) << "instant " << at[k];
+        EXPECT_EQ(fwd[k], fresh[k]) << "instant " << at[k];
+      }
+    }
+  }
+}
+
+/// The registration's bound cases, criterion 1 (and criterion 4's camera rows): each bound case's
+/// mirror reading within 0.05 px of its twin at 1080p and 4K, every sampled instant with
+/// z|c| <= 1e9, no reading lost. `light`: the suite's sample (z = 1e3, three decades, every 241st
+/// instant); else the registration's populations, every probe_every()th instant.
+struct BoundRun {
+  std::string what;
+  double z;
+  int d;
+  RigOpts o;
+};
+void check_bound(const std::vector<BoundRun>& runs, std::int64_t every, bool purity = false) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(runs.size(), [&](std::size_t k) {
+    RigOpts o = runs[k].o;
+    o.purity = purity;
+    return run_job(runs[k].z, runs[k].d, every, o);
+  });
+  std::size_t checked = 0, pure = 0, impure = 0;
+  double pure_secs = 0;
+  for (std::size_t k = 0; k < runs.size(); ++k) {
+    const Job& j = outs[k];
+    EXPECT_TRUE(j.why.empty()) << runs[k].what << ": " << j.why;
+    pure += j.purity_checked, impure += j.purity_failed, pure_secs += j.purity_secs;
+    EXPECT_EQ(j.purity_failed, 0u) << runs[k].what << ": snapshots that differ in reverse or from a fresh evaluator";
+    if (purity) EXPECT_EQ(j.purity_checked, 2 * j.instants) << runs[k].what;
+    for (std::size_t p = 0; p < j.names.size(); ++p) {  // the grid's two lines included (bound controls)
+      const Tally& t = j.t[p];
+      for (std::size_t ri = 0; ri < 2; ++ri) {
+        ++checked;
+        EXPECT_EQ(t.lost[ri], 0u) << runs[k].what << " " << j.names[p] << " " << kRes[ri].name;
+        EXPECT_GT(t.n[ri], 0u) << runs[k].what << " " << j.names[p] << " " << kRes[ri].name;
+        EXPECT_LE(t.mirror[ri], 0.05) << runs[k].what << " " << j.names[p] << " " << kRes[ri].name << ", z|c| "
+                                      << t.worst_zc;
+      }
+    }
+  }
+  std::printf("K5d bound: %zu runs, %zu probe-resolutions, every %lldth instant, %.0f s\n", runs.size(), checked,
+              static_cast<long long>(every), std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+  if (purity)
+    std::printf("K5d purity (bound runs): %zu snapshots compared in reverse and fresh, %zu differ; %.1f s of host time "
+                "(summed over threads)\n",
+                pure, impure, pure_secs);
+}
+
+std::vector<BoundRun> bound_runs(bool light, std::vector<int> decades = {}) {
+  std::vector<BoundRun> out;
+  const std::vector<double> zooms = light ? std::vector<double>{1e3} : std::vector<double>{1, 1e3, 1e6};
+  if (decades.empty()) decades = light ? std::vector<int>{3, 6, 9} : std::vector<int>{0, 1, 2, 3, 4, 5, 6, 7, 8, 9};
+  for (double z : zooms)
+    for (int d : decades) {
+      out.push_back({fmt("routes z %g d %d", z, d), z, d, {}});
+      out.push_back({fmt("border z %g d %d", z, d), z, d, RigOpts{.border = true}});
+    }
+  const std::vector<std::pair<double, double>> label_rows =
+      light ? std::vector<std::pair<double, double>>{{1e3, 1}, {1, 1e4}}
+            : std::vector<std::pair<double, double>>{{1, 1},   {1e3, 1}, {1e4, 1}, {1e5, 1}, {1e6, 1},
+                                                     {1, 1e3}, {1, 1e4}, {1, 1e5}, {1, 1e6}};
+  for (const auto& [z, sc] : label_rows)
+    for (int d : decades) {
+      out.push_back({fmt("label z %g M %g d %d", z, sc, d), z, d, RigOpts{.label_only = true, .label_scale = sc}});
+      out.push_back({fmt("diamond z %g M %g d %d", z, sc, d), z, d,
+                     RigOpts{.label_only = true, .label_scale = sc, .diamond = true}});
+    }
+  const std::vector<double> disc_rows = light ? std::vector<double>{1e3} : std::vector<double>{1, 1e3, 1e4, 1e5, 1e6};
+  for (double z : disc_rows)
+    for (int d : decades) out.push_back({fmt("disc z %g d %d", z, d), z, d, RigOpts{.disc = true}});
+  return out;
+}
+
+/// Criterion 3 past the bound's decades (the bounded read, finding 3): the bound runs' populations at
+/// decades 10 to 13, every sampled instant compared in reverse and from a fresh evaluator. The bound
+/// itself is not asserted there (registered to z|c| <= 1e9); an instant refused is reported.
+void check_purity_only(const std::vector<BoundRun>& runs, std::int64_t every) {
+  const auto t0 = std::chrono::steady_clock::now();
+  const auto outs = parallel<Job>(runs.size(), [&](std::size_t k) {
+    RigOpts o = runs[k].o;
+    o.purity = true;
+    return run_job(runs[k].z, runs[k].d, every, o);
+  });
+  std::size_t pure = 0, impure = 0, refused = 0;
+  double pure_secs = 0;
+  for (std::size_t k = 0; k < runs.size(); ++k) {
+    const Job& j = outs[k];
+    pure += j.purity_checked, impure += j.purity_failed, pure_secs += j.purity_secs, refused += j.refused;
+    EXPECT_EQ(j.purity_failed, 0u) << runs[k].what << ": snapshots that differ in reverse or from a fresh evaluator";
+    EXPECT_EQ(j.purity_checked, 2 * j.instants) << runs[k].what;
+    EXPECT_GT(j.purity_checked, 0u) << runs[k].what;
+  }
+  std::printf("K5d purity (decades 10-13): %zu runs, %zu snapshots compared in reverse and fresh, %zu differ, %zu instants "
+              "refused; %.1f s of host time (summed over threads), %.0f s wall\n",
+              runs.size(), pure, impure, refused, pure_secs,
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+TEST(K5dCriteria, PurityHoldsPastTheBoundsDecades) {
+  if (!std::getenv("K5D_CRITERIA")) GTEST_SKIP() << "the registration's populations: run with K5D_CRITERIA=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the rig's real camera needs an 80-bit long double";
+  check_purity_only(bound_runs(false, {10, 11, 12, 13}), probe_every());
+}
+
+TEST(K5dCriteria, TheBoundHoldsOnTheSuitesSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  check_bound(bound_runs(true), 241);
+}
+
+TEST(K5dCriteria, TheBoundHolds) {
+  if (!std::getenv("K5D_CRITERIA")) GTEST_SKIP() << "the registration's populations: run with K5D_CRITERIA=1";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  check_bound(bound_runs(false), probe_every(), true);
+}
+
+/// The switch crossed (amendment 1): one package through F under the Z and the Pc runs. Every
+/// instant (every `every`th), each case within 0.05 px of its twin at both resolutions; and at every
+/// instant whose magnitude lies in [M0 / 4, M0] or (M0, 1.05 M0], its two forms forced within
+/// 0.05 px of each other.
+void check_crossing(std::int64_t every, std::int64_t chunk, bool every_band, bool purity = false) {
+  const auto t0 = std::chrono::steady_clock::now();
+  for (Kind cam : {Kind::Z, Kind::Pc}) {
+    const double z = cam == Kind::Z ? 1 : 1e3;
+    std::vector<std::int64_t> starts;
+    for (std::int64_t i = 0; i < frames_of(cam); i += chunk) starts.push_back(i);
+    const auto outs = parallel<Job>(starts.size(), [&](std::size_t k) {
+      return run_job(z, 0, every, RigOpts{.crossing = true, .cam = cam, .purity = purity}, starts[k], starts[k] + chunk, true);
+    });
+    std::size_t pure = 0, impure = 0, instants = 0;
+    double pure_secs = 0;
+    for (const Job& j : outs) pure += j.purity_checked, impure += j.purity_failed, pure_secs += j.purity_secs, instants += j.instants;
+    if (purity) {
+      std::printf("K5d purity (crossing %s): %zu snapshots compared in reverse and fresh, %zu differ; %.1f s of host time "
+                  "(summed over threads)\n",
+                  cam == Kind::Z ? "Z" : "P", pure, impure, pure_secs);
+      EXPECT_EQ(impure, 0u);
+      EXPECT_EQ(pure, 2 * instants);
+    }
+    const auto& names = outs.front().names;
+    for (std::size_t p = 0; p < names.size(); ++p) {
+      Tally all;
+      std::string why;
+      for (const Job& j : outs) {
+        if (!j.why.empty()) why = j.why;
+        const Tally& t = j.t.at(p);
+        for (std::size_t ri = 0; ri < 2; ++ri) {
+          all.n[ri] += t.n[ri];
+          all.lost[ri] += t.lost[ri];
+          all.forms_n[ri] += t.forms_n[ri];
+          all.forms_lost[ri] += t.forms_lost[ri];
+          all.forms[ri] = std::max(all.forms[ri], t.forms[ri]);
+          if (t.mirror[ri] > all.mirror[ri]) all.worst_zc = t.worst_zc;
+          all.mirror[ri] = std::max(all.mirror[ri], t.mirror[ri]);
+        }
+        all.over += t.over;
+      }
+      const char* run = cam == Kind::Z ? "Z" : "P";
+      EXPECT_TRUE(why.empty()) << run << ": " << why;
+      std::printf("K5d crossing %s %-13s: vs twin %.4f / %.4f px (%zu / %zu, lost %zu / %zu, over 0.05 at %zu, worst at "
+                  "z|c| %.3g); forms apart %.4f / %.4f px (%zu / %zu in band, lost %zu / %zu)\n",
+                  run, names[p].c_str(), all.mirror[0], all.mirror[1], all.n[0], all.n[1], all.lost[0], all.lost[1], all.over,
+                  all.worst_zc, all.forms[0], all.forms[1], all.forms_n[0], all.forms_n[1], all.forms_lost[0],
+                  all.forms_lost[1]);
+      for (std::size_t ri = 0; ri < 2; ++ri) {
+        EXPECT_EQ(all.lost[ri], 0u) << run << " " << names[p] << " " << kRes[ri].name;
+        EXPECT_LE(all.mirror[ri], 0.05) << run << " " << names[p] << " " << kRes[ri].name;
+        EXPECT_LE(all.forms[ri], 0.05) << run << " " << names[p] << " " << kRes[ri].name;
+        EXPECT_EQ(all.forms_lost[ri], 0u) << run << " " << names[p] << " " << kRes[ri].name;
+      }
+      if (every_band) EXPECT_GT(all.forms_n[0], 0u) << run << " " << names[p] << ": no instant in the band";
+    }
+  }
+  std::printf("K5d crossing: every %lldth instant, %.0f s\n", static_cast<long long>(every),
+              std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count());
+}
+
+TEST(K5dCriteria, TheSwitchCrossedOnTheSuitesSample) {
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  check_crossing(397, 1000, false);
+}
+
+TEST(K5dCriteria, TheSwitchCrossed) {
+  if (!std::getenv("K5D_CRITERIA")) GTEST_SKIP() << "every instant of both runs: run with K5D_CRITERIA=1 (K5D_CROSS_EVERY=n)";
+  if (std::numeric_limits<LD>::digits < 64) GTEST_SKIP() << "the twin's cut and the real camera need an 80-bit long double";
+  const char* v = std::getenv("K5D_CROSS_EVERY");
+  check_crossing(v && std::atoll(v) > 0 ? std::atoll(v) : 1, 50, true, true);
+}
+
+/// Criterion 4 (binding): no draw of the five supported examples is re-based, at any frame
+/// (K5D_PACKAGES: a directory of <example>/scene.pldn, built by each example's scene.py --build).
+TEST(K5dCriteria, TheSupportedExamplesStayPlain) {
+  const char* dir = std::getenv("K5D_PACKAGES");
+  if (!dir) GTEST_SKIP() << "run with K5D_PACKAGES=<dir of <example>/scene.pldn>";
+  std::set<std::string> seen;
+  for (const auto& en : std::filesystem::directory_iterator(dir)) {
+    const auto f = en.path() / "scene.pldn";
+    if (!std::filesystem::exists(f)) continue;
+    std::ifstream in(f, std::ios::binary);
+    std::vector<std::uint8_t> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+    ir::Diagnostics dg;
+    auto c = ir::parse_container(bytes, ir::Verify::Full, dg);
+    ASSERT_TRUE(c) << messages(dg);
+    auto e = SceneEvaluator::create(*c, dg, {});
+    ASSERT_TRUE(e) << messages(dg);
+    const std::string name = en.path().filename().string();
+    seen.insert(name);
+    const std::int64_t frames = frame_count(*c->package());
+    std::size_t over = 0;
+    for (std::int64_t i = 0; i < frames; ++i) {
+      const std::uint64_t before = switched_draws(*e);  // counted at the decision, whatever is then written
+      ir::Diagnostics d2;
+      ASSERT_TRUE(e->snapshot(i, 1, d2)) << messages(d2);
+      over += switched_draws(*e) - before;
+    }
+    EXPECT_EQ(over, 0u) << name << ": draws past the switch over " << frames << " frames";
+    std::printf("K5d %s: %lld frames, %zu draws past the switch\n", name.c_str(), static_cast<long long>(frames), over);
+  }
+  for (const char* want : {"camera_pixels", "foundation_seams", "expr_surface", "vertex_form", "circle_area"})
+    EXPECT_TRUE(seen.count(want)) << want << " is not in " << dir;
+}
+
+/// The predicate's cost on its own: overlay_magnitude on a draw's world and bounds, the one test
+/// every plain draw under the view group pays (design revision 3, section 6). K5D_TIME=1.
+TEST(K5dPhaseA, ThePredicatesCostOnItsOwn) {
+  if (!std::getenv("K5D_TIME")) GTEST_SKIP() << "a timing for K5.d: run with K5D_TIME=1";
+  std::vector<std::pair<std::array<double, 6>, Bounds>> in(1024);
+  std::mt19937_64 rng(11);
+  std::uniform_real_distribution<double> u(-10, 10);
+  for (auto& [a, b] : in) {
+    a = {u(rng), u(rng), u(rng), u(rng), u(rng), u(rng)};
+    b.min = {u(rng), u(rng), 0};
+    b.max = {b.min[0] + 1, b.min[1] + 1, 0};
+  }
+  volatile double sink = 0;
+  std::vector<double> per;
+  for (int run = 0; run < 7; ++run) {
+    const auto t0 = std::chrono::steady_clock::now();
+    double acc = 0;
+    for (int rep = 0; rep < 10000; ++rep)
+      for (const auto& [a, b] : in) acc += overlay_magnitude(a, b) > kRebaseM0 ? 1 : 0;
+    sink = sink + acc;
+    per.push_back(std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() / (10000.0 * 1024));
+  }
+  std::sort(per.begin(), per.end());
+  std::printf("K5d predicate: ns per draw over 7 runs of 10,240,000: median %.3f min %.3f max %.3f; at 100 draws a "
+              "frame, %.3f us per frame\n",
+              per[3], per.front(), per.back(), per[3] * 100 / 1000);
+}
+
+}  // namespace k5d
 
 }  // namespace m3
 }  // namespace palladion::eval::test
