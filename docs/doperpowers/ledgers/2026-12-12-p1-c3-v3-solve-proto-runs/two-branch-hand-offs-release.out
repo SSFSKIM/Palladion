@@ -1,0 +1,27 @@
+manim.__version__ = 0.20.1
+
+### x's Succession listed first: 60 frames
+FadeIn begin calls, in call order (the frame each falls before): [(16, 'FadeIn(x)'), (16, 'FadeIn(y)')]
+x: first frame listed in scene.mobjects: 16; index there: 4
+y: first frame listed in scene.mobjects: 16; index there: 5
+  frame  0: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 13: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 14: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 15: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 16: x listed=True family=True index=4 fill_opacity=0.002153 stroke_opacity=0.002153; y listed=True family=True index=5 fill_opacity=0.0 stroke_opacity=0.005929
+  frame 17: x listed=True family=True index=4 fill_opacity=0.010956 stroke_opacity=0.010956; y listed=True family=True index=5 fill_opacity=0.0 stroke_opacity=0.017376
+  frame 18: x listed=True family=True index=4 fill_opacity=0.028129 stroke_opacity=0.028129; y listed=True family=True index=5 fill_opacity=0.0 stroke_opacity=0.038663
+  frame 59: x listed=True family=True index=4 fill_opacity=1.0 stroke_opacity=1.0; y listed=True family=True index=5 fill_opacity=0.0 stroke_opacity=1.0
+
+### y's Succession listed first: 60 frames
+FadeIn begin calls, in call order (the frame each falls before): [(16, 'FadeIn(y)'), (16, 'FadeIn(x)')]
+x: first frame listed in scene.mobjects: 16; index there: 5
+y: first frame listed in scene.mobjects: 16; index there: 4
+  frame  0: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 13: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 14: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 15: x listed=False family=False index=None fill_opacity=1.0 stroke_opacity=1.0; y listed=False family=False index=None fill_opacity=0.0 stroke_opacity=1.0
+  frame 16: x listed=True family=True index=5 fill_opacity=0.002153 stroke_opacity=0.002153; y listed=True family=True index=4 fill_opacity=0.0 stroke_opacity=0.005929
+  frame 17: x listed=True family=True index=5 fill_opacity=0.010956 stroke_opacity=0.010956; y listed=True family=True index=4 fill_opacity=0.0 stroke_opacity=0.017376
+  frame 18: x listed=True family=True index=5 fill_opacity=0.028129 stroke_opacity=0.028129; y listed=True family=True index=4 fill_opacity=0.0 stroke_opacity=0.038663
+  frame 59: x listed=True family=True index=5 fill_opacity=1.0 stroke_opacity=1.0; y listed=True family=True index=4 fill_opacity=0.0 stroke_opacity=1.0

@@ -1,0 +1,66 @@
+# two-branch-hand-offs.py on palladion-cpu, 2026-12-12 (pld-ir: the head's release build)
+### head (362bf2b54), solver
+{
+ "hide_solver": false,
+ "route": "solved",
+ "stop": null,
+ "steps": [
+  [
+   "frame",
+   "FadeIn(y)",
+   "start"
+  ],
+  [
+   "frame",
+   "FadeIn(x)",
+   "start"
+  ]
+ ],
+ "plays": "Par(Play[Succession], Play[Succession], Play[Wait, ReplacementTransform])",
+ "drawn": {
+  "x": [
+   16,
+   30
+  ],
+  "y": [
+   15,
+   30
+  ]
+ }
+}
+### head (362bf2b54), solver hidden
+{
+ "hide_solver": true,
+ "route": "windows",
+ "stop": "two edits with no proven order: Succession at /tmp/v3-two-branch.py:40 (frame) and Succession at /tmp/v3-two-branch.py:40 (frame)",
+ "steps": [],
+ "plays": "Par(Play[Succession], Play[Succession], Play[Wait, ReplacementTransform])",
+ "drawn": {
+  "x": [
+   16,
+   30
+  ],
+  "y": [
+   15,
+   30
+  ]
+ }
+}
+### trunk (771e4c1e7)
+{
+ "hide_solver": false,
+ "route": "(trunk: no route)",
+ "stop": "two edits with no proven order: Succession at /tmp/v3-two-branch.py:40 (frame) and Succession at /tmp/v3-two-branch.py:40 (frame)",
+ "steps": [],
+ "plays": "Par(Play[Succession], Play[Succession], Play[Wait, ReplacementTransform])",
+ "drawn": {
+  "x": [
+   16,
+   30
+  ],
+  "y": [
+   15,
+   30
+  ]
+ }
+}
