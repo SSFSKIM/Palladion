@@ -7,8 +7,9 @@ applied as worded and building.
 Two kinds of test: the clips the emitter writes (`Node.step`, recorded), and the built
 package evaluated frame by frame (`golden.Evaluated`, which needs `pld-ir`). Which items
 suspend an object, and where it is on Manim's scene lists, are V3's reads
-(`Compiler.suspenders`, `suspension_spans`, `live`, `on_lists`), which the seams call. The pictures a built scene is held to within a play are
-V10's suspension golden's (`tests/parity/goldens/suspension.json`)."""
+(`Compiler.suspenders`, `suspension_spans`, `live`, `on_lists`), which the seams call. The
+pictures a built scene is held to within a play are V10's suspension golden's
+(`tests/parity/goldens/suspension.json`)."""
 
 from __future__ import annotations
 
