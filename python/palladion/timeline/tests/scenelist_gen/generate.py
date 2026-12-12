@@ -1,11 +1,20 @@
 """The scene-list model's differential record (C3 V3): small timelines over small group
 structures, played in the pinned Manim CE 0.20.1's dry run, with the scene's lists and
-every named group's members after each play.
+every named group's members at each play's start and after each play.
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/generate.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/generate.py
 
 writes `scenelist.json` beside this file, which `test_scenelist.py` replays through
 `palladion.timeline.scenelist` (the tests never import Manim).
+
+**The hash seed** is 0 for every recorder here (each refuses to run under another, and
+writes it as its record's `hash_seed`): a `TransformMatchingShapes`' keys are `hash()`
+values and its matching iterates a `set` of them, so a fixed seed makes a regeneration
+byte-equal to the last. `-I` would ignore `PYTHONHASHSEED` (it implies `-E`), so the run
+is isolated by `env -i`, `-P` and `-s` instead. `PATH` holds the system's tools and TeX's
+(MacTeX's): pydub, which Manim imports, reads it at import (a dry run never encodes), and
+`owners_manim.py`'s `MathTex` compiles through `latex` and `dvisvgm`, whose glyphs shape its
+member lists, so that record's header names the TeX it ran under.
 
 **A case** is `{"name", "leaves", "groups", "steps", "after"}`:
 
@@ -44,7 +53,14 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
   `FadeTransformPieces`' group label + ".kmp", a `fade_transform_mismatches`'
   `FadeTransformPieces`' group label + ".ftp"). `members` covers the
   case's groups and the labelled groups made so far (not TransformMatchingShapes', whose
-  members are Manim's internal groups).
+  members are Manim's internal groups); and `made`, where the case has a
+  TransformMatchingShapes, the members of each of its groups named here (its group,
+  `.ts`, `.fs`, `.k<i>`, `.km`, `.kmp`, `.ftp`), so the drawn order can be read from the
+  record alone.
+- `start`: one entry per play, in `after`'s form (no `raises`): the lists and members
+  once the play's adds, every animation's set-up and its begin are done (Manim's
+  `Scene.begin_animations`), where the play starts drawing. A member list holds the
+  faded copies Manim's alignment pads it with there ("?"), which the model does not add.
 
 **Excluded** from the record, counted in its `excluded` field and never written as cases:
 
@@ -65,6 +81,7 @@ writes `scenelist.json` beside this file, which `test_scenelist.py` replays thro
 from __future__ import annotations
 
 import json
+import os
 import random
 import sys
 from pathlib import Path
@@ -75,6 +92,7 @@ OUT = Path(__file__).resolve().parent / "scenelist.json"
 GENERATOR = "python/palladion/timeline/tests/scenelist_gen/generate.py"
 SEED = 20261210
 COUNT = 600  # generated timelines to try; the kept ones are written
+HASH_SEED = 0  # every recorder's PYTHONHASHSEED (the module docstring)
 
 M.config.dry_run = True
 M.config.pixel_width, M.config.pixel_height = 64, 36
@@ -88,33 +106,57 @@ TRANSFORMS = ["Transform", "ReplacementTransform", "TransformFromCopy", "FadeTra
 GROUPS = ["AnimationGroup", "LaggedStart", "Succession"]
 
 
+def require_hash_seed() -> None:
+    if os.environ.get("PYTHONHASHSEED") != str(HASH_SEED) or sys.flags.hash_randomization:
+        sys.exit(f"a record is made under PYTHONHASHSEED={HASH_SEED}: run the command in generate.py's docstring")
+
+
 class Excluded(Exception):
     pass
 
 
+class Misnamed(AssertionError):
+    """A name looked up under an id whose object is not held: never an exclusion."""
+
+
 # -- running a case in Manim -----------------------------------------------------------
 def play_case(case: dict, copies: bool | str = False) -> list:
-    """The case's `after`, from Manim's dry run (raises Excluded). `copies`: a named group's
-    members may hold the faded copies Manim's alignment pads them with (named "?"), and
-    the case is not excluded for them (the scene's lists still may not hold one, unless
-    `copies` is "all")."""
-    names: dict[int, str] = {}
+    """The case's `after`, from Manim's dry run (raises Excluded); the case's `start` is
+    written too. `copies`: a named group's members may hold the faded copies Manim's
+    alignment pads them with (named "?"), and the case is not excluded for them (the
+    scene's lists still may not hold one, unless `copies` is "all")."""
+    names: dict[int, str] = {}  # written only through `give_name`
+    held: dict[int, object] = {}  # each named object, kept for the case's life: no later object takes its id
     objs: dict[str, object] = {}
     recorded: list[str] = []  # groups whose members are recorded, in order made
+    made: list[str] = []  # TransformMatchingShapes' groups whose members are recorded, in order named
+
+    def give_name(x, label: str) -> None:
+        names[id(x)] = label
+        held[id(x)] = x
+
+    def named(m) -> str | None:
+        """`m`'s name, or None. The tripwire: the object held under `m`'s id is `m` itself,
+        which fails for a name written without its object held."""
+        label = names.get(id(m))
+        if label is not None and held.get(id(m)) is not m:
+            raise Misnamed(f"{label!r} is named under the id of an object not held")
+        return label
 
     def name(m) -> str:
-        return names.get(id(m), "?")
+        label = named(m)
+        return "?" if label is None else label
 
     for n, cls in case["leaves"].items():
         objs[n] = getattr(M, cls)()
-        names[id(objs[n])] = n
+        give_name(objs[n], n)
     for n, cls, members in case.get("parents", ()):  # an object with points of its own holding members
         objs[n] = getattr(M, cls)().add(*(objs[x] for x in members))
-        names[id(objs[n])] = n
+        give_name(objs[n], n)
         recorded.append(n)
     for n, members in case["groups"]:
         objs[n] = M.VGroup(*(objs[x] for x in members))
-        names[id(objs[n])] = n
+        give_name(objs[n], n)
         recorded.append(n)
 
     def build(a: dict):
@@ -128,7 +170,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                                  affects_speed_updaters=False, **kw)
         if kind == "ShowSubmobjectsOneByOne":
             anim = M.ShowSubmobjectsOneByOne(objs[a["m"]], **kw)
-            names[id(anim.mobject)] = label
+            give_name(anim.mobject, label)
             objs[label] = anim.mobject
             recorded.append(label)
             return anim
@@ -137,19 +179,19 @@ def play_case(case: dict, copies: bool | str = False) -> list:
             return getattr(M, kind)(objs[a["m"]], **kw)
         if kind in GROUPS:
             anim = getattr(M, kind)(*(build(x) for x in a["anims"]), **kw)
-            names[id(anim.group)] = label
+            give_name(anim.group, label)
             objs[label] = anim.group
             recorded.append(label)
             return anim
         if kind == "Wait":
             anim = M.Wait(**kw)
-            names[id(anim.mobject)] = label
+            give_name(anim.mobject, label)
             return anim
         if kind in ("FadeIn", "FadeOut"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             anim = getattr(M, kind)(*(objs[x] for x in ms), **kw)
             if len(ms) > 1:
-                names[id(anim.mobject)] = label
+                give_name(anim.mobject, label)
                 objs[label] = anim.mobject
                 recorded.append(label)
             return anim
@@ -159,11 +201,11 @@ def play_case(case: dict, copies: bool | str = False) -> list:
         if kind == "TransformMatchingShapes":
             parts, keys = src.family_members_with_points(), {}
             for q in parts + tgt.family_members_with_points():
-                if id(q) not in names:
+                if named(q) is None:
                     if copies == "all":  # a copy Manim's alignment made, which no case names
                         continue
                     raise Excluded("padding")
-                keys[names[id(q)]] = M.TransformMatchingShapes.get_mobject_key(q)
+                keys[name(q)] = M.TransformMatchingShapes.get_mobject_key(q)
             a["keys"] = keys  # this process's hashes: their equalities and Python's set order over them
             for k in ("transform_mismatches", "fade_transform_mismatches"):
                 if k in a:
@@ -174,24 +216,28 @@ def play_case(case: dict, copies: bool | str = False) -> list:
         if kind == "ReplacementTransform" and a.get("replace") is False:
             anim.replace_mobject_with_target_in_scene = False
         if kind in ("FadeTransform", "FadeTransformPieces"):
-            names[id(anim.mobject)] = label
-            names[id(anim.mobject[1])] = label + "'"
+            give_name(anim.mobject, label)
+            give_name(anim.mobject[1], label + "'")
             objs[label] = anim.mobject
             recorded.append(label)
         if kind == "TransformMatchingShapes":
-            names[id(anim.group)] = label
-            names[id(anim.to_remove[1])] = label + ".fade_target"
+            give_name(anim.group, label)
+            give_name(anim.to_remove[1], label + ".fade_target")
             ts, rest = anim.animations[0].mobject, list(anim.animations[1:])
-            km = None
+            km = kmp = ftp = None
             if isinstance(rest[0], M.FadeTransformPieces) and len(rest) > 1:  # a key_map's, then the mismatches'
                 kmp = rest.pop(0).mobject
                 km = kmp[0]
-                names[id(kmp)], names[id(km)], names[id(kmp[1])] = label + ".kmp", label + ".km", label + ".kmp'"
+                give_name(kmp, label + ".kmp")
+                give_name(km, label + ".km")
+                give_name(kmp[1], label + ".kmp'")
             fs = rest[0].mobject
             if isinstance(rest[0], M.FadeTransformPieces):
-                names[id(fs)], names[id(fs[1])] = label + ".ftp", label + ".ftp'"
-                fs = fs[0]
-            names[id(ts)], names[id(fs)] = label + ".ts", label + ".fs"
+                give_name(fs, label + ".ftp")
+                give_name(fs[1], label + ".ftp'")
+                ftp, fs = fs, fs[0]
+            give_name(ts, label + ".ts")
+            give_name(fs, label + ".fs")
             first: dict = {}
             for i, q in enumerate(parts):
                 first.setdefault(id(q), i)
@@ -199,13 +245,34 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                                                     *(km.submobjects if km is not None else ())]}.values(),
                             key=lambda sg: min(first[id(q)] for q in sg.submobjects))
             for i, sg in enumerate(groups):
-                names[id(sg)] = f"{label}.k{i}"
+                give_name(sg, f"{label}.k{i}")
+            # their members, so a record's drawn order is read through them (copies hold no case's shape)
+            for obj in (anim.group, kmp, km, ftp, ts, fs, *groups):
+                if obj is not None:
+                    made.append(name(obj))
+                    objs[name(obj)] = obj
         return anim
 
     after: list = []
+    starts: list = []
+
+    def state() -> dict:
+        rec = {"mobjects": [name(m) for m in M_scene[0].mobjects],
+               "foreground": [name(m) for m in M_scene[0].foreground_mobjects],
+               "members": {g: [name(m) for m in objs[g].submobjects] for g in recorded}}
+        if made:
+            rec["made"] = {g: [name(m) for m in objs[g].submobjects] for g in made}
+        return rec
+
+    M_scene: list = []
 
     class S(M.Scene):
+        def begin_animations(self) -> None:
+            super().begin_animations()  # the play's adds, then each animation's set-up and begin
+            starts.append(state())
+
         def construct(self):
+            M_scene.append(self)
             for step, arg in case["steps"]:
                 if step == "add":
                     self.add(*(objs[x] for x in arg))
@@ -222,6 +289,8 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                     anims = [build(a) for a in arg]
                     try:
                         self.play(*anims)
+                    except Misnamed:
+                        raise
                     except ValueError as e:
                         if "Could not find" not in str(e):
                             raise Excluded(f"raises: {type(e).__name__}") from e
@@ -229,9 +298,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                         return
                     except Exception as e:  # noqa: BLE001
                         raise Excluded(f"raises: {type(e).__name__}") from e
-                    rec = {"mobjects": [name(m) for m in self.mobjects],
-                           "foreground": [name(m) for m in self.foreground_mobjects],
-                           "members": {g: [name(m) for m in objs[g].submobjects] for g in recorded}}
+                    rec = state()
                     seen = ([] if copies == "all" else rec["mobjects"] + rec["foreground"]) + (
                         [] if copies else [x for v in rec["members"].values() for x in v])
                     if "?" in seen:
@@ -239,6 +306,7 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                     after.append(rec)
 
     S().render()
+    case["start"] = starts
     return after
 
 
@@ -385,6 +453,7 @@ def generate(rng: random.Random, n: int) -> dict:
 def main() -> None:
     if M.__version__ != "0.20.1":
         sys.exit(f"the record is of Manim CE 0.20.1, not {M.__version__}")
+    require_hash_seed()
     cases, excluded = [], {}
     for case in rows():
         case["after"] = play_case(case)  # a hand-picked row is never excluded
@@ -398,8 +467,8 @@ def main() -> None:
             excluded[str(e)] = excluded.get(str(e), 0) + 1
             continue
         cases.append(case)
-    out = {"manim": M.__version__, "generator": GENERATOR, "seed": SEED, "tried": COUNT, "excluded": excluded,
-           "cases": cases}
+    out = {"manim": M.__version__, "generator": GENERATOR, "hash_seed": HASH_SEED, "seed": SEED, "tried": COUNT,
+           "excluded": excluded, "cases": cases}
     OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
     kept = len(cases) - len(rows())
     print(f"{len(cases)} cases ({kept} generated of {COUNT}; excluded {excluded}) -> {OUT.name}")
