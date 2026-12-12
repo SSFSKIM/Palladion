@@ -172,31 +172,24 @@ def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
     assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
 
 
-def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path) -> None:
+def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path, remove_class) -> None:
     """The table's admission: for each row, a recorded case of the differential against
-    the pinned release (the scene-list, owners, lagged, padding and ported records) whose
+    the pinned release (the scene-list, owners, lagged, padding, ported and rows records) whose
     SDK script plays that exact class, played as the row's model class, and whose
     compile's model leaves Manim's lists and members after every play
-    (`test_owners._compiled_as_in_manim`)."""
+    (`test_owners._compiled_as_in_manim`). A row of several model classes (one per form)
+    needs a case for each: the model class an item is played as is the one the model's
+    verdicts' plays give it in its place in the tree (`from_timeline`'s, with `scene_adds`:
+    `SL.SceneAdd`, `SL.SceneRemove` there), and no other. V5's `Remove` is a row only where it
+    imports: here it, or the tests' stand-in in its place (`remove_standin`)."""
     from palladion.timeline import scenelist as SL
-    from palladion.timeline.animation import played
 
     from . import test_owners as TO
     from .test_scenelist import RECORD
 
-    def items(root) -> list:
-        out, stack = [], [root]
-        while stack:
-            it = played(stack.pop())
-            out.append(it)
-            stack.extend(getattr(it, "items", ()))
-            stack.extend(getattr(it, "animations", ()))
-        return out
-
-    table = LP.table()
-    left = dict(table)
+    left = {(cls, model) for cls, row in LP.table().items() for model in (row if isinstance(row, tuple) else (row,))}
     records = [(RECORD["cases"], 30), (TO.MANIM["cases"], 30), (TO.LAGGED["cases"], 30), (TO.PADDING["cases"], 30),
-               (TO.PORTED["cases"], 60)]
+               (TO.PORTED["cases"], 60), (TO.ROWS["cases"], 30)]
     for cases, fps in records:
         for case in cases:
             if not left:
@@ -208,20 +201,56 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
             import runpy
 
             try:
-                its = items(runpy.run_path(str(path))["s"].timeline)
+                s = runpy.run_path(str(path))["s"]
+                plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True)
             except Exception:  # noqa: BLE001 - a script the SDK does not write is no case
                 continue
-            rows = {cls for cls in left for it in its
-                    if type(it) is cls and type(SL.animation_of(it)) is left[cls]}
+            played_as = set()  # each form of a row by the verdicts' plays alone, as the case plays it
+            stack = [plays] if plays is not None else []
+            while stack:
+                node = stack.pop()
+                if isinstance(node, SL.Play):
+                    played_as |= {(type(a.item), type(a)) for a in SL._all_animations(node.animations)}
+                else:
+                    stack.extend(node.children)
+            rows = left & played_as
             if not rows:
                 continue
             try:
                 TO._compiled_as_in_manim(case, tmp_path, fps)
             except Exception:  # noqa: BLE001 - lists not Manim's, or not one play per Manim play
                 continue
-            for cls in rows:
-                del left[cls]
-    assert left == {}, f"rows no recorded case plays with Manim's lists: {sorted(c.__name__ for c in left)}"
+            left -= rows
+    assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
+
+
+def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch) -> None:
+    """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
+    longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
+    `Parallel` makes the `Add` a play of its own beside the other's, with no proven order
+    between them, and in `zero_beside_indicate` the lists come out otherwise in authored
+    order. The model's replay of Manim's one play leaves Manim's lists; the compile's model
+    stops at each (the owners' refusal, which the replacement after meets first on the
+    default path, turned off)."""
+    import runpy
+
+    import palladion.timeline.owners as owners
+
+    from . import test_owners as TO
+    from .test_scenelist import Replay
+
+    for case in TO.ROWS["zero"]:
+        Replay(case).run(guard=True)
+    with pytest.raises(AssertionError):  # the SDK's plays, unordered, in authored order: not Manim's lists
+        TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
+    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
+    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
+    stops = {}
+    for case in TO.ROWS["zero"]:
+        path = tmp_path / f"{case['name']}.py"
+        path.write_text(TO.Script(case).source()[0])
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
+    assert len(stops) == 4 and all(v.startswith("two edits with no proven order: ") for v in stops.values()), stops
 
 
 def test_a_succession_holding_a_succession_is_a_stop() -> None:
@@ -285,6 +314,10 @@ def test_a_transform_the_sdk_draws_as_a_replacement_where_manims_keeps_its_sourc
 
 # -- stops --------------------------------------------------------------------------------
 def _stop_of(scene) -> str | None:
+    return _verdicts_of(scene).stop
+
+
+def _verdicts_of(scene) -> LP.Verdicts:
     import palladion.timeline.presence as PR
 
     got = {}
@@ -299,7 +332,7 @@ def _stop_of(scene) -> str | None:
         scene.to_wire()
     finally:
         PR.PresenceMixin.presence = real
-    return got["v"].stop
+    return got["v"]
 
 
 def _own_introduces(self):
@@ -313,6 +346,252 @@ def test_a_declaration_written_outside_the_sdk_is_a_stop(monkeypatch) -> None:
     a = P.Square()
     s.timeline = TL.Sequential(P.FadeIn(a, run_time=1))
     assert _stop_of(s) == "FadeIn declares its own introduces"
+
+
+def test_an_add_of_no_length_between_plays_is_scene_add_and_of_a_group_a_stop(tmp_path) -> None:
+    """`Scene.add` between plays, which the SDK writes as an `Add` of no length standing
+    alone in a `Sequential`: the model's verdicts play it as `SL.SceneAdd` (Manim's
+    `self.add`, which moves what is already on to the end), not as an `Add` play (which
+    adds only what is absent); its rows are admitted by `rows.json`'s `between_*` cases.
+    Its subject a plain `Group` (the SDK's `Add(a, b)`, or `Add(Group(a, b))`) is a stop:
+    `rows.json`'s `several` case, whose replay leaves Manim's lists."""
+    import runpy
+
+    from palladion.timeline import scenelist as SL
+
+    from . import test_owners as TO
+    from .test_scenelist import Replay
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a, b)
+    lone, timed = P.Add(a), P.Add(a, run_time=0.5)
+    s.timeline = TL.Sequential(P.Indicate(b), lone, timed, TL.Parallel(P.Add(b), P.Indicate(a)))
+    plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True).children
+    assert [type(a) for p in plays[1:3] for a in p.animations] == [SL.SceneAdd, SL.Add]
+    assert [type(a) for p in SL.from_timeline(s.timeline, s.core.frame).children[1:3] for a in p.animations] == \
+        [SL.Add, SL.Add]  # the owners' table on the default path, as the base had it
+    [case] = TO.ROWS["several"]
+    Replay(case).run(guard=True)
+    path = tmp_path / f"{case['name']}.py"
+    path.write_text(TO.Script(case).source()[0])
+    assert (_stop_of(runpy.run_path(str(path))["s"]) or "").startswith(
+        "the model stops: an Add of no length between plays adds a Group")
+
+
+def test_an_add_of_no_length_between_plays_adds_its_subjects_as_given(tmp_path, monkeypatch) -> None:
+    """Where the SDK's `Add` keeps its subjects as given (`_subjects_given`, the attribute
+    agreed with V5, a tuple in the order written), the model plays `Scene.add` of each:
+    `rows.json`'s `several` case (`self.add(p, u)`) compiles to Manim's lists, and an
+    `Add` of one group still adds the group."""
+    from palladion.animation.add import Add
+    from palladion.timeline import scenelist as SL
+
+    from . import test_owners as TO
+
+    real = Add.__init__
+
+    def keeping(self, *mobjects, **kwargs):
+        real(self, *mobjects, **kwargs)
+        self._subjects_given = tuple(mobjects)
+
+    monkeypatch.setattr(Add, "__init__", keeping)
+    [case] = TO.ROWS["several"]
+    assert TO._compiled_as_in_manim(case, tmp_path) == len(case["after"])
+    a, b = P.Square(), P.Circle()
+    g = P.Group(a, b)
+    sl = SL.SceneList([a])
+    SL.SceneAdd(g, item=Add(g))._setup_scene(sl)
+    assert [id(x) for x in sl.mobjects] == [id(g)]  # `self.add(group)`: `a` taken out of the lists, the group appended
+
+
+def _remove_scene(Remove, given=None):
+    """`g(a, b)` listed, a play, then `Remove(a)` between plays (`given` replacing the
+    subjects it keeps as given), a play."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    g = P.VGroup(a, b)
+    s.add(g)
+    rm = Remove(a)
+    if given is not None:
+        rm._subjects_given = given
+    s.timeline = TL.Sequential(P.Indicate(g), rm, P.Indicate(b))
+    return s, g, a, b, rm
+
+
+def test_a_remove_between_plays_is_scene_remove(monkeypatch, remove_class) -> None:
+    """V5's `Remove` between plays is Manim's `Scene.remove` (`SL.SceneRemove`): with
+    `g(a, b)` listed, `Remove(a)` splits `g` and leaves `b` on the lists; `on_lists` reads
+    `g` and `a` off at the Remove's begin and `b` on throughout (V5's joint test's read)."""
+    from palladion.timeline import scenelist as SL
+
+    from .test_on_lists import Edge, _lists
+
+    s, g, a, b, rm = _remove_scene(remove_class)
+    plays = SL.from_timeline(s.timeline, s.core.frame, scene_adds=True).children
+    assert type(plays[1].animations[0]) is SL.SceneRemove
+    assert _stop_of(s) is None
+    s, g, a, b, rm = _remove_scene(remove_class)
+    on_g, on_a, on_b = _lists(monkeypatch, s, g, a, b)
+    assert on_g.stop is None and [sp.off for sp in on_g.spans] == [Edge(rm, rm, "begin")]
+    assert [sp.off for sp in on_a.spans] == [Edge(rm, rm, "begin")]
+    assert [sp.off for sp in on_b.spans] == [None]
+
+
+def test_a_remove_anchored_or_off_the_root_sequential_is_a_stop(remove_class) -> None:
+    """The model takes V5's `Remove` as `Scene.remove` between plays only as an unanchored
+    child of the root `Sequential` (its recorded cases' place), on its own condition, not
+    on the SDK's placement refusal: anchored, nested in a `Sequential`, or in a `Parallel`,
+    the verdicts stop at it."""
+    def scene(build):
+        s = TL.Scene(fps=30)
+        a, b = P.Square(), P.Circle()
+        s.add(a, b)
+        first = P.Indicate(b)
+        rm = remove_class(a)
+        s.timeline = build(first, rm, P.Indicate(b))
+        return s
+
+    remedy = "; put it between two children of the scene's root Sequential, with no anchor"
+    for build, where in ((lambda f, rm, last: TL.Sequential(f, rm.at(f.end), last), "placed with `.at` or `.until`"),
+                         (lambda f, rm, last: TL.Sequential(f, TL.Sequential(rm, last)),
+                          "inside a Sequential that is not the scene's root Sequential"),
+                         (lambda f, rm, last: TL.Sequential(f, TL.Parallel(rm, last)),
+                          "inside a Parallel that is not the scene's root Sequential"),
+                         (lambda f, rm, last: rm, "the whole timeline")):
+        got = _stop_of(scene(build)) or ""
+        assert got.startswith("the model stops: the Remove at ") and got.endswith(f" is {where}{remedy}"), got
+    assert _stop_of(scene(lambda f, rm, last: TL.Sequential(f, rm, last))) is None
+
+
+def _reached(monkeypatch, scene, ask):
+    """`ask(compiler)`, called from the emitter's planning hook (as V5's `Remove` asks), and
+    the scene's wire built: what it returned."""
+    from palladion.mobject import Mobject
+
+    got: dict = {}
+
+    def plan(compiler, _reached) -> None:
+        got["v"] = ask(compiler)
+
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(plan))
+    scene.to_wire()
+    return got["v"]
+
+
+def test_model_reached_tells_a_stop_after_an_item_from_one_at_or_before_it(monkeypatch, remove_class) -> None:
+    """The reader's case: `f` alone, then `Wait, Remove(VGroup(f)), Wait`. The Remove
+    changes no list (Manim's `self.remove` of a group not on them) and is reached. With an
+    empty `AnimationGroup` appended the model stops at that group's begin: the Remove's
+    instants stay reached, the group's and what follows are not, and every instant an
+    `on_lists` edge names is reached. A Remove placed off the root `Sequential` stops the
+    model before the timeline: nothing is reached."""
+    def scene(*tail):
+        s = TL.Scene(fps=30)
+        f = P.Square()
+        s.add(f)
+        w1, rm, w2 = TL.Wait(1), remove_class(P.VGroup(f)), TL.Wait(1)
+        s.timeline = TL.Sequential(w1, rm, w2, *tail)
+        return s, f, w1, rm, w2
+
+    s, f, w1, rm, w2 = scene()
+    got = _reached(monkeypatch, s, lambda c: ([c.model_reached(rm), c.model_reached(rm, "end"),
+                                               c.model_reached(w2, "end")], c.on_lists(f).stop))
+    assert got == ([True, True, True], None)
+
+    empty, after = TL.AnimationGroup(), TL.Wait(1)
+    s, f, w1, rm, w2 = scene(empty, after)
+    asks = [(s.timeline, "begin"), (w1, "begin"), (w1, "end"), (rm, "begin"), (rm, "end"), (w2, "end"),
+            (empty, "begin"), (empty, "end"), (after, "begin")]
+
+    def ask(c):
+        on_f = c.on_lists(f)
+        edges = [e for sp in on_f.spans for e in (sp.on, sp.off) if isinstance(e, LP.Edge)]
+        return [c.model_reached(i, at) for i, at in asks], on_f.stop, edges, [c.model_reached(e.item, e.at)
+                                                                             for e in edges]
+
+    got, stop, edges, on_edges = _reached(monkeypatch, s, ask)
+    assert stop is not None and str(stop).startswith("the model stops")
+    assert got == [True] * 6 + [False] * 3
+    assert edges and all(on_edges)
+
+    s = TL.Scene(fps=30)
+    f = P.Square()
+    s.add(f)
+    first, nested = TL.Wait(1), remove_class(f)
+    s.timeline = TL.Sequential(first, TL.Sequential(nested, TL.Wait(1)))
+    asks = [(s.timeline, "begin"), (first, "begin"), (nested, "begin")]
+    assert _reached(monkeypatch, s, lambda c: [c.model_reached(i, at) for i, at in asks]) == [False] * 3
+    for root in (lambda: TL.AnimationGroup(), lambda: TL.Parallel(P.FadeIn(P.Circle()), TL.AnimationGroup(run_time=1))):
+        s = TL.Scene(fps=30)  # a root that is its own play: its begin is the stop's own instant
+        s.add(P.Square())
+        s.timeline = root()
+        assert _reached(monkeypatch, s, lambda c: (c.model_reached(c.root_item), c.on_lists(c.root_item).stop is not None)) \
+            == (False, True)
+    for between in ((), (_Between(),)):  # a root Parallel of one play, a call between plays left out of it
+        s = TL.Scene(fps=30)
+        q = P.Square()
+        s.add(q)
+        s.timeline = TL.Parallel(P.FadeIn(P.Circle()), P.Indicate(q), *between)
+        assert (id(s.timeline), "begin") in _verdicts_of(s).reached  # its begin applied: the root's reached
+    with pytest.raises(ValueError, match="'begin', 'setup' or 'end'"):
+        _reached(monkeypatch, scene()[0], lambda c: c.model_reached(c.root_item, "start"))
+
+
+def test_a_remove_of_nothing_changes_nothing_and_one_without_its_subjects_is_a_stop(remove_class) -> None:
+    """An empty record (V5 leaves a camera frame out of `_subjects_given`) is a `Scene.remove`
+    of nothing; no record at all is a stop."""
+    from palladion.timeline import scenelist as SL
+
+    s, *_ = _remove_scene(remove_class, ())
+    assert _stop_of(s) is None
+    _, g, a, b, rm = _remove_scene(remove_class)
+    lists = SL.SceneList([g])
+    SL.SceneRemove(a, item=rm)._setup_scene(lists)
+    assert lists.mobjects == [b]
+    rm.__dict__.pop("_subjects_given")
+    assert (LP._unported(rm) or "").startswith("Remove does not keep its subjects as given")
+    with pytest.raises(SL.Unmodelled, match="does not keep its subjects as given"):
+        SL.SceneRemove(a, item=rm)._setup_scene(SL.SceneList([g]))
+
+
+class _Between(TL.Animation):
+    """A call Manim makes between plays (as the SDK's `add_updater`): a class of the
+    `palladion` package (this test package) that says so, of no length."""
+
+    __module__ = "palladion.timeline.tests.test_listpresence"  # as the package names it, however pytest imports it
+    _no_play = True
+
+    def __init__(self):
+        super().__init__(run_time=0)
+
+
+def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> None:
+    from palladion.timeline import scenelist as SL
+
+    def scene(between: bool):
+        s = TL.Scene(fps=30)
+        a, b = P.Square(), P.Circle()
+        s.add(a)
+        s.timeline = TL.Sequential(P.FadeIn(b), *([_Between()] if between else []), P.FadeOut(a))
+        return s
+
+    assert _Between.__module__.startswith("palladion.") and SL._no_play(_Between())
+    assert LP._unported(_Between()) is None and SL.from_timeline(TL.Sequential(_Between())) is None
+    got, plain = _verdicts_of(scene(True)), _verdicts_of(scene(False))
+    assert got.stop is None
+    assert not any(isinstance(x, _Between) for st in got.steps for x in (st.item, *st.play))
+    assert [(st.kind, type(st.item).__name__) for st in got.steps] == \
+        [(st.kind, type(st.item).__name__) for st in plain.steps]
+
+
+def test_a_class_outside_the_sdk_that_claims_no_play_is_a_stop() -> None:
+    Outside = type("Outside", (_Between,), {"__module__": "authors"})
+    s = TL.Scene(fps=30)
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(Outside(), P.FadeOut(a))
+    assert (_stop_of(s) or "").startswith("Outside is not a class the model plays")
 
 
 def test_a_layout_call_is_a_stop() -> None:

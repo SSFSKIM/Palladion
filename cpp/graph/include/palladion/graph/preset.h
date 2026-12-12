@@ -1,0 +1,70 @@
+// The resolved preset on the new path (C12 N3, contract NX8): a preset resolved by device class into a ClassPreset,
+// whose canonical hash is the preset key, so the class enters the render key through it. Beside
+// cpp/rhi/include/palladion/rhi/preset.h, which is not edited and resolves the present path's ResolvedPreset.
+//
+// A preset's line is per node kind and device class: an ordered list of identity-group ids (FD8's list, with "pass"
+// read as node kind, "backend" as class and "variant" as a group of implementations that cannot differ in a byte).
+#pragma once
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "palladion/graph/registry.h"
+#include "palladion/ir/hash.h"
+
+namespace palladion::graph {
+
+/// The device class in the schema's terms (schema::DeviceClass, a key field of ClassPreset) and in the layer's
+/// (gpu::DeviceClass, which cpp/gpu keeps without the schema's header): the one place the two are mapped. A schema value
+/// that names no class of the layer (`unset`, or one the layer lacks) maps to none.
+schema::DeviceClass schema_class(gpu::DeviceClass c);
+std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c);
+/// Whether the schema names the layer's class `c` (so that schema_class does not truncate it or map it to `unset`).
+bool named_class(gpu::DeviceClass c);
+
+/// The built-in presets keep the present path's four names and settings ("preview", "master-1080p", "master-4k",
+/// "shared"; cpp/rhi's builtinPreset, which a test compares with these). Their lines are the registry's, except
+/// "shared"'s, which pins each kind to one group with a member on every class (the first whose members need nothing,
+/// else the first), on every class's line.
+std::vector<std::string> builtin_preset_names();
+std::optional<schema::PresetT> builtin_preset(std::string_view name, const Registry& registry);
+
+struct ResolvedPreset {
+  schema::ClassPresetT table;   // implementations sorted by kind, one per kind implemented on the class
+  std::vector<std::uint8_t> buffer;  // the table as a finished FlatBuffer (root ClassPreset)
+  ir::Hash key;                 // the preset key: canonical hash of the table
+  /// Per kind, the members of its group whose needs hold, in registration order: the chooser picks among them.
+  std::vector<std::pair<std::string, std::vector<std::string>>> runnable;
+
+  /// The group resolved for `kind` ("" for a kind the class does not implement).
+  std::string_view group(std::string_view kind) const;
+  /// A tuning field's resolved value; none for a name the registry does not hold.
+  std::optional<std::uint64_t> tuning(std::string_view name) const;
+};
+
+/// The one way a ClassPreset that did not come from resolve_preset enters (read back from a store, a file or the wire):
+/// it verifies the buffer (root ClassPreset) and refuses, by name, an enum value or union member the schema does not
+/// list (with its path), a table without settings, a device class that is
+/// `unset` or that the layer does not name, an implementation with an empty node or group, and implementations that are
+/// not sorted by node or hold a node twice, so that one resolved preset has one encoding and one key. On success the
+/// table, its buffer packed afresh from the table (never the caller's bytes) and its key, as resolve_preset gives them,
+/// with two differences only resolution can fill: no runnable members, and the tuning as stored, which may be absent
+/// (resolution always fills it; `tuning()` then answers none). Tuning is outside the key either way.
+std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> buffer, std::string* error = nullptr);
+
+/// Resolves `preset` for a device of class `device_class` with `facts`. For each kind implemented on the class it takes
+/// the first group of the kind's line for the class that has a member registered for the class; the group resolves
+/// when at least one member's needs hold, and otherwise resolution fails naming the kind, each member and its unmet
+/// need, never looking at a later entry of the line. It fails too, with the reason in `error`, when the settings are
+/// missing, a line's class is `unset` or names no class of the layer, a kind has no line for the class, a (kind, class)
+/// has two lines, a line names a kind or group the registry
+/// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
+/// takes the preset's value, else the default the facts give.
+std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
+                                             gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
+                                             std::string* error = nullptr);
+
+}  // namespace palladion::graph
