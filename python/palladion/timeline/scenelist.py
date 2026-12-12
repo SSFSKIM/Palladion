@@ -1019,6 +1019,47 @@ class Par:
         self.timed = timed
 
 
+# PROTOTYPE (c3/v3-solve-proto, never a slot): the build's solved frames, by id of the SDK item
+# (played) -> (start, end), set around a compile by `solve_proto`; where set, every Par whose
+# events all have frames is ordered by them (`_solved_windows`), not by `_windows`.
+_SOLVED: dict | None = None
+
+
+def _solved_windows(node, t) -> list | None:
+    """PROTOTYPE: a Par's events with their solved frames, absolute: `(event, lo, hi)`, or None
+    where an event has none. A member's set-up without an interval of its own takes the
+    window around Manim's frame for it from its play's solved begin."""
+    S = _SOLVED
+    out: list = []
+
+    def span(a):
+        it = getattr(a, "item", None)
+        return None if it is None else S.get(id(it))
+
+    def walk(n, tn) -> bool:
+        if isinstance(n, Play):
+            spans = [span(a) for a in n.animations]
+            if any(x is None for x in spans):
+                return False
+            b, e = spans[0][0], max(x[1] for x in spans)
+            for ev in tn:
+                if ev.kind == "begin":
+                    out.append((ev, b, b))
+                elif ev.kind == "end":
+                    out.append((ev, e, e))
+                else:
+                    j, _, succession, k = ev.data
+                    got = S.get(id(getattr(succession.animations[k], "item", None)))
+                    if got is not None:
+                        out.append((ev, got[0], got[0]))
+                    else:
+                        out.append((ev, b + max(j - 1, 0), min(b + j + 1, e)))
+            return True
+        return all(walk(c, tc) for c, tc in zip(n.children, tn, strict=True))
+
+    return out if walk(node, t) else None
+
+
 _TIMED = True  # a Parallel whose times are fixed before the solve is ordered by them (`Par.timed`)
 # An implementation limit, not part of the rule: a larger Parallel is left to the part rule
 # whole (untimed: more refusals, never fewer), as ordering it compares every pair of its
@@ -1196,12 +1237,21 @@ class _Order:
             """A timed Par's events with their windows (`_windows`), in authored order."""
             got = timed.get(id(node))
             if got is None:
-                got = timed[id(node)] = _windows(node, t, node.timed)
+                got = timed[id(node)] = solved[id(node)] if id(node) in solved else _windows(node, t, node.timed)
                 for ev, lo, hi in got:
                     self.windows.setdefault(id(ev), (node, lo, hi))  # the first timed Par to order it, from its start
             return got
 
+        solved: dict[int, list] = {}
+
         def is_timed(node, t):
+            if isinstance(node, Par) and _SOLVED is not None:
+                if id(node) not in solved:
+                    got = _solved_windows(node, t)
+                    if got is not None:
+                        solved[id(node)] = got
+                if id(node) in solved:
+                    return True
             return isinstance(node, Par) and bool(node.timed) and sum(1 for _ in _flatten(t)) <= _TIMED_EVENTS
 
         def sources(node, t):
@@ -1251,6 +1301,10 @@ class _Order:
                 for c, tc in zip(node.children, t, strict=True):
                     relate(c, tc)
                 src = sources(node, t)
+                if id(node) in solved:  # PROTOTYPE: a source is one at the Par's first frame
+                    at = {id(e): lo for e, lo, hi in solved[id(node)] if lo == hi}
+                    first = min((lo for _, lo, _ in solved[id(node)]), default=0)
+                    src = [e for e in src if at.get(id(e)) == first]
                 for a, b in zip(src, src[1:]):
                     edge(a, b)
                 ids = {id(e) for e in src}
