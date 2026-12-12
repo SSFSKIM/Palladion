@@ -58,6 +58,7 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
                                                               ir::Diagnostics& diagnostics,
                                                               const OpenOptions& options) {
   const ir::Hash key = key_of(package, options);
+  std::shared_ptr<Opening> opening;
   {
     std::lock_guard lock(mutex_);
     if (auto it = entries_.find(key); it != entries_.end()) {
@@ -65,24 +66,46 @@ std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& pa
       lru_.splice(lru_.begin(), lru_, it->second.at);
       return it->second.scene;
     }
+    if (auto it = opening_.find(key); it != opening_.end()) {
+      opening = it->second;
+      ++counts_.hits;
+    } else {
+      opening_.emplace(key, std::make_shared<Opening>());
+    }
   }
-  // Opened outside the lock (it may take a second at 10^5 nodes); a scene another thread kept for
-  // the same key meanwhile is the one returned, and this one is dropped.
-  auto made = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics, options);
-  std::lock_guard lock(mutex_);
-  if (made) ++counts_.opened;
-  if (!made) return nullptr;
-  if (auto it = entries_.find(key); it != entries_.end()) {
-    ++counts_.hits;
-    return it->second.scene;
+  if (opening) {  // another caller is opening this key: its result is this one's
+    std::unique_lock wait(opening->m);
+    opening->done_cv.wait(wait, [&] { return opening->done; });
+    for (const ir::Diagnostic& x : opening->diagnostics.items()) diagnostics.add(*x.code, x.message);
+    return opening->scene;
   }
-  lru_.push_front(key);
-  entries_.emplace(key, Entry{made, lru_.begin()});
-  while (entries_.size() > bound_ && !lru_.empty()) {
-    entries_.erase(lru_.back());
-    lru_.pop_back();
-    ++counts_.evicted;
+  // Opened outside the lock (it may take a second at 10^5 nodes), no other key held behind it.
+  ir::Diagnostics own;
+  auto made = OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, own, options);
+  for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  std::shared_ptr<Opening> mine;
+  {
+    std::lock_guard lock(mutex_);
+    mine = opening_.at(key);
+    opening_.erase(key);
+    if (made) {
+      ++counts_.opened;
+      lru_.push_front(key);
+      entries_.emplace(key, Entry{made, lru_.begin()});
+      while (entries_.size() > bound_ && !lru_.empty()) {
+        entries_.erase(lru_.back());
+        lru_.pop_back();
+        ++counts_.evicted;
+      }
+    }
   }
+  {
+    std::lock_guard done(mine->m);
+    mine->scene = made;
+    mine->diagnostics = std::move(own);
+    mine->done = true;
+  }
+  mine->done_cv.notify_all();
   return made;
 }
 

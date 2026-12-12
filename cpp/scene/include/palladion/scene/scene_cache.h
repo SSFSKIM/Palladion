@@ -11,6 +11,7 @@
 // (an evaluator created each), reused and evicted. Eviction drops the cache's reference only; a
 // worker or a description that holds the scene keeps it. Safe to use from any number of threads.
 #pragma once
+#include <condition_variable>
 #include <cstdint>
 #include <list>
 #include <map>
@@ -66,6 +67,16 @@ class SceneCache {
     std::list<ir::Hash>::iterator at;
   };
   std::map<ir::Hash, Entry> entries_;
+  /// A key being opened: the first caller opens it outside the lock; later callers of the same key
+  /// wait for its result (one evaluator created per key, D8), callers of other keys do not.
+  struct Opening {
+    std::mutex m;
+    std::condition_variable done_cv;
+    bool done = false;
+    std::shared_ptr<const OpenedScene> scene;
+    ir::Diagnostics diagnostics;  // the refusal, when it refused
+  };
+  std::map<ir::Hash, std::shared_ptr<Opening>> opening_;
   SceneCacheCounts counts_;
 };
 

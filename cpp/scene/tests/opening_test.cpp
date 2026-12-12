@@ -4,8 +4,10 @@
 // cases, the geometry hashes the edited package's twelve descriptions name and the base's do not
 // are exactly those of the draws the edit changed. And the cache of opened scenes: its key, its
 // bound and control, and a scene that outlives its first caller's buffer.
+#include <atomic>
 #include <map>
 #include <set>
+#include <thread>
 #include <tuple>
 
 #include "corpus.h"
@@ -156,6 +158,32 @@ TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
   EXPECT_TRUE(refused.has_errors());
   EXPECT_EQ(cache.counts().uncached, 1u);
   EXPECT_EQ(cache.counts().entries, 0u);
+}
+
+/// D8's creation count under concurrency: threads that open one cold key at once share one opened
+/// scene, so one evaluator is created; a cold open of another key is not held behind them.
+TEST(SceneOpening, ThreadsOpeningOneColdKeyCreateOneScene) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;  // the zooming view group
+  for (int round = 0; round < 3; ++round) {
+    SceneCache cache;
+    constexpr int kThreads = 8;
+    std::vector<std::shared_ptr<const OpenedScene>> got(kThreads);
+    std::atomic<int> ready{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t)
+      threads.emplace_back([&, t] {
+        ready.fetch_add(1);
+        while (ready.load() < kThreads) std::this_thread::yield();
+        ir::Diagnostics d;
+        got[std::size_t(t)] = cache.open(bytes, d);
+      });
+    for (auto& th : threads) th.join();
+    for (const auto& g : got) EXPECT_EQ(g, got[0]);
+    ASSERT_TRUE(got[0]);
+    EXPECT_EQ(cache.counts().opened, 1u) << "round " << round;
+    EXPECT_EQ(cache.counts().hits, std::uint64_t(kThreads - 1)) << "round " << round;
+  }
 }
 
 /// Every geometry hash a description names (2D geometry and meshes), and by draw: (overlay step or
