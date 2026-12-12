@@ -14,7 +14,10 @@
 //
 // Threads. Everything may be called from any thread unless said otherwise. One List is used by one thread at a time;
 // different lists of a recording by different threads at once. Completion events run on the device's completion
-// thread, in serial order; they must not block, and may call into the device.
+// thread, in serial order; they must not block, and may call into the device. Nothing a recording thread does (opening,
+// recording and ending passes and lists, Staged::commit) waits on a submission, an admission or a completion another
+// thread has in progress: the backend's queue submission and the pool's growth run outside the device's lock, a staged
+// copy is recorded on the committing thread, and a completion event runs with no lock held.
 //
 // Synchronisation (what the layer derives from a graph; tests/derive_test.cpp, tests/symcheck_test.cpp):
 //  - Execution order is segment order, then list order, then pass order. Pass b depends on an earlier pass a exactly

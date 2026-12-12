@@ -28,7 +28,8 @@
 //    one dynamic rendering instance (vkCmdBeginRendering) over the whole of its targets' level and layer, its area a
 //    scissor (a target Write clears or discards the whole level and layer: NX4). The viewport has a negative height, so
 //    that clip space has y up as on Metal and pixel rows match.
-//  * Submission. One vkQueueSubmit2 a submission, under the core's lock: the head (image layouts, then the upload batch),
+//  * Submission. One vkQueueSubmit2 a submission, outside the core's lock, one submitter at a time and in serial order:
+//    the head (image layouts; the staged copies, each recorded into a command buffer of its own at commit, attached),
 //    then per segment its lists and its end (the host dependency for its Readback slots), and a signal of the
 //    completion timeline semaphore with the serial. A completion thread waits on the timeline and reports each serial in
 //    order; a lost device fails every outstanding submission (core Vulkan has no narrower report).
@@ -372,6 +373,9 @@ public:
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
     void reclaim() override;
+    std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
+    // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
+    void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     void unplaceTexture(uint64_t) override;
@@ -402,12 +406,9 @@ public:
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
     const void* nativeHandles() const override { return &handles_; }
 
-    // Shared with the lists.
-    VkTex* tex(uint64_t id) {
-        std::lock_guard<std::mutex> l(m);
-        auto it = textures.find(id);
-        return it == textures.end() ? nullptr : it->second.get();
-    }
+    // Shared with the lists. A texture's id is its VkTex's address, so a list finds it without a lock (NX3); the core
+    // names a texture only while it lives.
+    static VkTex* tex(uint64_t id) { return reinterpret_cast<VkTex*>(id); }
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
@@ -454,12 +455,16 @@ private:
     DeviceFacts facts_;
     std::string manifest_;
     VulkanHandles handles_;
-    mutable std::mutex m;
-    uint64_t nextId = 0;
+    // `m` guards the backend's maps and flights, and is held only for their own operations: never across a driver call
+    // that makes or frees memory, a queue submission or a call into the core. setsM (the free command sets), tableM
+    // (the table's slots and descriptor writes) and viewsM (attachment views) are leaves of their own, so that a list
+    // recorded on any thread takes no lock a submission, an allocation or the completion thread holds while it works.
+    mutable std::mutex m, setsM, tableM, viewsM;
+    std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
     std::multimap<std::pair<int, uint64_t>, VkBuf> spare;  // freed, by (kind, size): recycled
     uint64_t spareBytes = 0;
-    std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id
+    std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
     // Images created since the last submission, with their aspect: moved to GENERAL at its head.
     std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
     uint32_t slotCap = 0, nextSlot = 1;
@@ -1007,36 +1012,44 @@ void VkBackend::destroyBuffer(VkBuf& b) {
 }
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
-    std::lock_guard<std::mutex> l(m);
     VkBuf b;
     const uint64_t size = std::max<uint64_t>(bytes, 256);
-    auto it = spare.find({int(kind), size});
-    if (it != spare.end()) {
-        b = it->second;
-        spareBytes -= size;
-        spare.erase(it);
-    } else if (!makeBuffer(kind, bytes, b)) {
-        return false;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = spare.find({int(kind), size});
+        if (it != spare.end()) {
+            b = it->second;
+            spareBytes -= size;
+            spare.erase(it);
+            found = true;
+        }
     }
+    if (!found && !makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
     out.buffer = reinterpret_cast<uint64_t>(b.buffer);
     out.address = b.address;
     out.cpu = static_cast<std::byte*>(b.map);
     out.bytes = bytes;
+    std::lock_guard<std::mutex> l(m);
     buffers[out.id] = b;
     return true;
 }
 
 void VkBackend::free(const Allocation& a) {
-    std::lock_guard<std::mutex> l(m);
     if (a.texture) {
-        auto t = textures.find(a.texture);
-        if (t != textures.end()) {
-            destroyTexture(*t->second);
-            textures.erase(t);
+        std::unique_ptr<VkTex> t;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = textures.find(a.texture);
+            if (it == textures.end()) return;
+            t = std::move(it->second);
+            textures.erase(it);
         }
+        destroyTexture(*t);
         return;
     }
+    std::unique_lock<std::mutex> l(m);
     auto it = buffers.find(a.id);
     if (it == buffers.end()) return;
     VkBuf b = it->second;
@@ -1050,17 +1063,61 @@ void VkBackend::free(const Allocation& a) {
         spareBytes += b.size;
         spare.emplace(std::make_pair(int(b.kind), b.size), b);
     } else {
+        l.unlock();
         destroyBuffer(b);
     }
 }
 
 void VkBackend::reclaim() {
-    std::lock_guard<std::mutex> l(m);
-    for (auto& [k, b] : spare) destroyBuffer(b);
-    spare.clear();
-    spareBytes = 0;
+    std::multimap<std::pair<int, uint64_t>, VkBuf> gone;
+    {
+        std::lock_guard<std::mutex> l(m);
+        gone.swap(spare);
+        spareBytes = 0;
+    }
+    for (auto& [k, b] : gone) destroyBuffer(b);
 }
 
+// A staged copy's command buffer, recorded at commit (NX3); its set goes back once the submission carrying it has ended
+// (the record's last reference), or at once if none did.
+class VkUpload final : public NativeUpload {
+public:
+    VkUpload(VkBackend& b, CmdSet s) : b(b), set(s) {}
+    ~VkUpload() override { b.giveSet(set); }
+    VkBackend& b;
+    CmdSet set;
+};
+
+std::shared_ptr<NativeUpload> VkBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
+    CmdSet s = takeSet();
+    recordCopies(s.cb, lowered, {&up, 1});
+    vkEndCommandBuffer(s.cb);
+    return std::make_shared<VkUpload>(*this, s);
+}
+
+void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups) {
+    for (const Command& c : cmds) {
+        if (c.kind == Command::Barrier) {
+            recordBarrier(cb, c.barrier.dep);
+        } else if (c.kind == Command::Upload) {
+            const UploadRec& u = ups[c.pass];
+            VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
+            if (u.texture) {
+                VkTex* t = tex(u.target.texture);
+                if (!t) continue;
+                VkBufferImageCopy r{};
+                r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
+                r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
+                vkCmdCopyBufferToImage(cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
+            } else {
+                const VkBufferCopy r{0, u.offset, u.bytes};
+                vkCmdCopyBuffer(cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
+            }
+        }
+    }
+}
+
+// Under tableM.
 uint32_t VkBackend::takeSlot() {
     if (!freeSlots.empty()) {
         const uint32_t s = freeSlots.back();
@@ -1070,6 +1127,7 @@ uint32_t VkBackend::takeSlot() {
     return nextSlot < slotCap ? nextSlot++ : 0;
 }
 
+// Under tableM (the table's set is externally synchronised: vkUpdateDescriptorSets).
 void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view) {
     VkDescriptorImageInfo ii{VK_NULL_HANDLE, view, VK_IMAGE_LAYOUT_GENERAL};
     VkWriteDescriptorSet w{VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET};
@@ -1082,7 +1140,7 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
     vkUpdateDescriptorSets(dev, 1, &w, 0, nullptr);
 }
 
-// Under `m`.
+// Without `m`: the driver's calls; tableM for the table, `m` for the image's first-use list.
 bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
@@ -1108,25 +1166,35 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     vi.format = ci.format;
     vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
     vkCreateImageView(dev, &vi, nullptr, &t.view);
-    if (d.usage & kTexSampled) {
-        t.sampledSlot = takeSlot();
-        if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+    {
+        std::lock_guard<std::mutex> l(tableM);
+        if (d.usage & kTexSampled) {
+            t.sampledSlot = takeSlot();
+            if (t.sampledSlot) writeSlot(t.sampledSlot, VK_DESCRIPTOR_TYPE_SAMPLED_IMAGE, t.view);
+        }
+        if (d.usage & kTexStorage) {
+            t.storageSlot = takeSlot();
+            if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
+        }
     }
-    if (d.usage & kTexStorage) {
-        t.storageSlot = takeSlot();
-        if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
-    }
+    std::lock_guard<std::mutex> l(m);
     pendingInit.push_back({t.image, aspectOf(d.format)});
     return true;
 }
 
-// Under `m`. Only once nothing in flight uses it (the core's rule for freeing memory).
+// Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
 void VkBackend::destroyTexture(VkTex& t) {
     for (auto& [k, v] : t.attachViews) vkDestroyImageView(dev, v, nullptr);
     if (t.view) vkDestroyImageView(dev, t.view, nullptr);
-    if (t.sampledSlot) freeSlots.push_back(t.sampledSlot);
-    if (t.storageSlot) freeSlots.push_back(t.storageSlot);
-    std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+    {
+        std::lock_guard<std::mutex> l(tableM);
+        if (t.sampledSlot) freeSlots.push_back(t.sampledSlot);
+        if (t.storageSlot) freeSlots.push_back(t.storageSlot);
+    }
+    {
+        std::lock_guard<std::mutex> l(m);
+        std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+    }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
     t = {};
@@ -1142,37 +1210,42 @@ TextureFootprint VkBackend::footprint(const TextureDesc& d) {
 }
 
 uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
-    std::lock_guard<std::mutex> l(m);
     auto t = std::make_unique<VkTex>();
     VkDeviceMemory mem = VK_NULL_HANDLE;
     if (arena.id) {
+        std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(arena.id);
         if (it == buffers.end() || !it->second.images) return 0;
         mem = it->second.memory;
     }
     if (!makeTexture(d, mem, offset, *t)) return 0;
-    const uint64_t id = ++nextId;
+    const uint64_t id = reinterpret_cast<uint64_t>(t.get());
+    std::lock_guard<std::mutex> l(m);
     textures[id] = std::move(t);
     return id;
 }
 
 void VkBackend::unplaceTexture(uint64_t id) {
-    std::lock_guard<std::mutex> l(m);
-    auto it = textures.find(id);
-    if (it == textures.end()) return;
-    destroyTexture(*it->second);
-    textures.erase(it);
+    std::unique_ptr<VkTex> t;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = textures.find(id);
+        if (it == textures.end()) return;
+        t = std::move(it->second);
+        textures.erase(it);
+    }
+    destroyTexture(*t);
 }
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
-    std::lock_guard<std::mutex> l(m);
     auto t = std::make_unique<VkTex>();
     if (!makeTexture(d, VK_NULL_HANDLE, 0, *t)) return false;
     out.id = ++nextId;
-    out.texture = out.id;
+    out.texture = reinterpret_cast<uint64_t>(t.get());
     out.buffer = reinterpret_cast<uint64_t>(t->image);
     out.bytes = textureBytes(d);
-    textures[out.id] = std::move(t);
+    std::lock_guard<std::mutex> l(m);
+    textures[out.texture] = std::move(t);
     return true;
 }
 
@@ -1190,7 +1263,7 @@ uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
 }
 
 VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
-    std::lock_guard<std::mutex> l(m);
+    std::lock_guard<std::mutex> l(viewsM);
     auto& v = t.attachViews[{level, layer}];
     if (!v) {
         VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
@@ -1351,7 +1424,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
 CmdSet VkBackend::takeSet() {
     CmdSet s;
     {
-        std::lock_guard<std::mutex> l(m);
+        std::lock_guard<std::mutex> l(setsM);
         if (!freeSets.empty()) {
             s = freeSets.back();
             freeSets.pop_back();
@@ -1378,7 +1451,7 @@ CmdSet VkBackend::takeSet() {
 
 void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
-    std::lock_guard<std::mutex> l(m);
+    std::lock_guard<std::mutex> l(setsM);
     freeSets.push_back(s);
 }
 
@@ -1600,7 +1673,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         f.glue.push_back(timingSet);
         f.timing = timingSet.queries;
     }
-    if (!init.empty() || !rec->head.empty()) {
+    const bool uploadsRecorded = !rec->nativeUploads.empty();
+    if (!init.empty() || (!rec->head.empty() && !uploadsRecorded)) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
@@ -1621,29 +1695,13 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             di.pImageMemoryBarriers = ib.data();
             vkCmdPipelineBarrier2(g.cb, &di);
         }
-        for (const Command& c : rec->head) {
-            if (c.kind == Command::Barrier) {
-                recordBarrier(g.cb, c.barrier.dep);
-            } else if (c.kind == Command::Upload) {
-                const UploadRec& u = rec->uploads[c.pass];
-                VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
-                if (u.texture) {
-                    VkTex* t = tex(u.target.texture);
-                    if (!t) continue;
-                    VkBufferImageCopy r{};
-                    r.imageSubresource = {aspectOf(u.desc.format), 0, 0, std::max(1u, u.desc.layers)};
-                    r.imageExtent = {std::max(1u, u.desc.width), std::max(1u, u.desc.height), 1};
-                    vkCmdCopyBufferToImage(g.cb, src, t->image, VK_IMAGE_LAYOUT_GENERAL, 1, &r);
-                } else {
-                    const VkBufferCopy r{0, u.offset, u.bytes};
-                    vkCmdCopyBuffer(g.cb, src, reinterpret_cast<VkBuffer>(u.target.buffer), 1, &r);
-                }
-            }
-        }
+        if (!uploadsRecorded) recordCopies(g.cb, rec->head, rec->uploads);
         vkEndCommandBuffer(g.cb);
         add(g.cb);
         f.glue.push_back(g);
     }
+    // The copies recorded at commit, attached in order ahead of every segment (NX3).
+    for (const auto& n : rec->nativeUploads) add(static_cast<VkUpload&>(*n).set.cb);
     for (const SegmentRec& s : rec->segments) {
         for (const auto& n : s.native)
             if (n) add(static_cast<VkList&>(*n).set.cb);
@@ -1731,12 +1789,16 @@ void VkBackend::complete() {
         } while (r == VK_TIMEOUT);
         if (r == VK_ERROR_DEVICE_LOST) {
             core->backendLost("the Vulkan device was lost (VK_ERROR_DEVICE_LOST)");
-            std::unique_lock<std::mutex> l(m);
-            // Every outstanding submission failed; the core has them all. Nothing more completes.
-            doneSerial = lastSubmitted;
-            for (Flight& x : flights)
-                for (CmdSet& g : x.glue) freeSets.push_back(g);
-            flights.clear();
+            std::vector<CmdSet> sets;
+            {
+                std::unique_lock<std::mutex> l(m);
+                // Every outstanding submission failed; the core has them all. Nothing more completes.
+                doneSerial = lastSubmitted;
+                for (Flight& x : flights)
+                    for (CmdSet& g : x.glue) sets.push_back(g);
+                flights.clear();
+            }
+            for (CmdSet& g : sets) giveSet(g);
             cv.notify_all();
             continue;
         }

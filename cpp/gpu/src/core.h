@@ -177,6 +177,14 @@ struct SegmentRec {
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
 };
 
+// A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission
+// only attaches it, ahead of every segment. It gives its command buffer back when the last reference goes (after the
+// submission that carried it has ended, or at once if none did).
+class NativeUpload {
+public:
+    virtual ~NativeUpload() = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -185,6 +193,9 @@ struct SubmissionRec {
     // into `uploads`, then the upload dependency). Transfer queue: the copies alone.
     std::vector<Command> head;
     std::vector<UploadRec> uploads;
+    // Main queue: the copies as recorded at commit (backends that record them), in order, which a backend attaches
+    // ahead of every segment in place of recording the head's copies and dependency.
+    std::vector<std::shared_ptr<NativeUpload>> nativeUploads;
     // Transfer-queue submissions this one waits for (Vulkan), each at the stages that wait (the layer's stage bits; a
     // backend records them as the wait's stage mask).
     struct Wait {
@@ -249,7 +260,16 @@ public:
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
-    // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
+    // Records a staged copy (`lowered`: the copy as Command::Upload with `pass` 0, then its dependency) into a command
+    // buffer of its own, on the calling thread (Staged::commit), concurrently with any other call. Null: the backend
+    // records the head's copies at submit (the trace device).
+    virtual std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) {
+        (void)lowered;
+        return nullptr;
+    }
+    // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
+    // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
+    // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread).
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
@@ -299,6 +319,12 @@ public:
     // The frame pool of the frame budget's root.
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
+    // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
+    // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk.
+    enum class ParkPoint : uint8_t { Submission, Growth };
+    virtual void armPark(ParkPoint) = 0;
+    virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
+    virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
 };
 
 // The device's core, for its backend and for tests.

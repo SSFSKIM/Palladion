@@ -174,6 +174,15 @@ CacheStats pipelineCacheStats(Device& d) {
     return {s.hits, s.misses};
 }
 
+namespace {
+detail::Core::ParkPoint parkPoint(Park p) {
+    return p == Park::Submission ? detail::Core::ParkPoint::Submission : detail::Core::ParkPoint::Growth;
+}
+}  // namespace
+void park(Device& d, Park p) { detail::coreOf(d).armPark(parkPoint(p)); }
+bool parked(Device& d, Park p, uint32_t ms) { return detail::coreOf(d).waitParked(parkPoint(p), ms); }
+void unpark(Device& d, Park p) { detail::coreOf(d).releasePark(parkPoint(p)); }
+
 FramePool framePool(Device& d) {
     const detail::FramePoolStats s = detail::coreOf(d).framePool();
     return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};

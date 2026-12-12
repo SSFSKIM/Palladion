@@ -28,7 +28,7 @@ add_custom_command(OUTPUT "${_classic_h}"
   COMMENT "slangc classic.slang (the validation control's classic descriptor kernel)"
   VERBATIM)
 # M3's cases: ownership across graphs, budget, refusal and faults.
-set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp
+set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp
   battery/refusal_test.cpp battery/errors_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp

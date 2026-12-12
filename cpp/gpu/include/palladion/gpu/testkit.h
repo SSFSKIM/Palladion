@@ -80,6 +80,13 @@ std::string difference(const Captures& a, const Captures& b);
 // The backend's test hooks, for the battery (not for rendering).
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
+// A point in the layer where a thread is held while the test watches the others (NX3: nothing a recording thread does
+// waits on another thread's submission, admission or completion): inside the backend's queue submission, and inside
+// the device allocation of a new pool chunk (an admission or a slot that grows the pool). Every backend has them.
+enum class Park : uint8_t { Submission, Growth };
+void park(Device&, Park);                       // the next thread to reach it is held there
+bool parked(Device&, Park, uint32_t ms);        // a thread is held there (false: none reached it within ms)
+void unpark(Device&, Park);                     // it goes on, as does any thread that reaches it later
 uint64_t fullBarriers(Device&);                // full dependencies the backend recorded
 uint64_t bufferAddress(Device&, uint64_t buffer);  // the API's GPU address of a backend buffer object
 struct CacheStats {

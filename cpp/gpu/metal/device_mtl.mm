@@ -253,6 +253,9 @@ public:
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
     void reclaim() override;
+    std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
+    // The head's copies and dependencies (Command::Upload, Command::Barrier) on compute encoder `ce`.
+    void recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
     void unplaceTexture(uint64_t) override;
@@ -279,11 +282,10 @@ public:
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
 
-    // Shared with the lists.
-    id<MTLTexture> tex(uint64_t texture) {
-        std::lock_guard<std::mutex> l(m);
-        auto it = textures.find(texture);
-        return it == textures.end() ? nil : it->second.texture;
+    // Shared with the lists. A texture's id is its MtlTex's address, so a list finds it without a lock (NX3); the core
+    // names a texture only while it lives.
+    static id<MTLTexture> tex(uint64_t texture) {
+        return texture ? reinterpret_cast<MtlTex*>(texture)->texture : nil;
     }
     id<MTL4CommandAllocator> takeAllocator();
     id<MTL4CommandBuffer> takeCommandBuffer();
@@ -325,7 +327,10 @@ private:
 
     DeviceFacts facts_;
     std::string manifest_;
-    mutable std::mutex m;
+    // `m` guards the maps, pools and flights, and is held only for their own operations: never across a call that makes
+    // or releases memory, a commit or a call into the core. resM guards the residency set, whose commit can take a
+    // while; no list takes it.
+    mutable std::mutex m, resM;
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
     id<MTLSharedEvent> event;
@@ -335,11 +340,11 @@ private:
     std::string cachePath;
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     std::map<std::string, id<MTLLibrary>> libraries;  // by module id
-    uint64_t nextId = 0;
+    std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
     std::multimap<std::pair<int, uint64_t>, MtlMem> spare;
     uint64_t spareBytes = 0;
-    std::unordered_map<uint64_t, MtlTex> textures;
+    std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
     std::vector<TableIndex> freeEntries;
     TableIndex nextEntry = 0;
@@ -532,14 +537,21 @@ void MtlBackend::shutdown() {
 
 bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     Pool pool;
-    std::lock_guard<std::mutex> l(m);
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     MtlMem mem;
-    auto it = spare.find({int(kind), size});
-    if (it != spare.end()) {
-        mem = it->second;
-        spare.erase(it);
-        spareBytes -= size;
+    bool found = false;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = spare.find({int(kind), size});
+        if (it != spare.end()) {
+            mem = it->second;
+            spare.erase(it);
+            spareBytes -= size;
+            found = true;
+        }
+    }
+    // Made outside `m`; joins the residency set under resM.
+    if (found) {
     } else if (kind == MemKind::Textures) {
         MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
         hd.type = MTLHeapTypePlacement;
@@ -548,12 +560,14 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         hd.size = size;
         mem.heap = [device newHeapWithDescriptor:hd];
         if (!mem.heap) return false;
+        std::lock_guard<std::mutex> rl(resM);
         [residency addAllocation:mem.heap];
         residencyDirty = true;
     } else {
         mem.buffer = [device newBufferWithLength:size
                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (!mem.buffer) return false;
+        std::lock_guard<std::mutex> rl(resM);
         [residency addAllocation:mem.buffer];
         residencyDirty = true;
     }
@@ -565,6 +579,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         out.cpu = static_cast<std::byte*>(mem.buffer.contents);
     }
     out.bytes = bytes;
+    std::lock_guard<std::mutex> l(m);
     mems[out.id] = mem;
     return true;
 }
@@ -574,30 +589,44 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     if (toMtl(d.format) == MTLPixelFormatInvalid) return false;
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
-    std::lock_guard<std::mutex> l(m);
-    [residency addAllocation:t];
-    residencyDirty = true;
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        [residency addAllocation:t];
+        residencyDirty = true;
+    }
+    auto x = std::make_unique<MtlTex>(MtlTex{t, d, true});
     out.id = ++nextId;
-    out.texture = out.id;
+    out.texture = reinterpret_cast<uint64_t>(x.get());
     out.buffer = toId(t);
     out.bytes = textureBytes(d);
-    textures[out.id] = {t, d, true};
+    std::lock_guard<std::mutex> l(m);
+    textures[out.texture] = std::move(x);
     return true;
 }
 
 void MtlBackend::free(const Allocation& a) {
     Pool pool;
-    std::lock_guard<std::mutex> l(m);
     if (a.texture) {
-        auto t = textures.find(a.texture);
-        if (t == textures.end()) return;
-        if (t->second.resident) [residency removeAllocation:t->second.texture], residencyDirty = true;
-        textures.erase(t);
+        std::unique_ptr<MtlTex> t;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = textures.find(a.texture);
+            if (it == textures.end()) return;
+            t = std::move(it->second);
+            textures.erase(it);
+        }
+        if (t->resident) {
+            std::lock_guard<std::mutex> rl(resM);
+            [residency removeAllocation:t->texture];
+            residencyDirty = true;
+        }
         return;
     }
+    MtlMem mem;
+    std::unique_lock<std::mutex> l(m);
     auto it = mems.find(a.id);
     if (it == mems.end()) return;
-    MtlMem mem = it->second;
+    mem = it->second;
     mems.erase(it);
     // Kept for the next request of its kind and size, up to a bound. Frame memory is not: the core's frame pool keeps
     // it under its own bound (core.h, framepool), and what it frees goes back to the device.
@@ -607,23 +636,29 @@ void MtlBackend::free(const Allocation& a) {
     if (!frameMemory && spareBytes + mem.size <= kSpareBound) {
         spareBytes += mem.size;
         spare.emplace(std::make_pair(int(mem.kind), mem.size), mem);
-    } else {
-        if (mem.buffer) [residency removeAllocation:mem.buffer];
-        if (mem.heap) [residency removeAllocation:mem.heap];
-        residencyDirty = true;
+        return;
     }
+    l.unlock();
+    std::lock_guard<std::mutex> rl(resM);
+    if (mem.buffer) [residency removeAllocation:mem.buffer];
+    if (mem.heap) [residency removeAllocation:mem.heap];
+    residencyDirty = true;
 }
 
 void MtlBackend::reclaim() {
     Pool pool;
-    std::lock_guard<std::mutex> l(m);
-    for (auto& [k, mem] : spare) {
+    std::multimap<std::pair<int, uint64_t>, MtlMem> gone;
+    {
+        std::lock_guard<std::mutex> l(m);
+        gone.swap(spare);
+        spareBytes = 0;
+    }
+    std::lock_guard<std::mutex> rl(resM);
+    for (auto& [k, mem] : gone) {
         if (mem.buffer) [residency removeAllocation:mem.buffer];
         if (mem.heap) [residency removeAllocation:mem.heap];
         residencyDirty = true;
     }
-    spare.clear();
-    spareBytes = 0;
     // A freed buffer leaves the residency set only when it is committed: commit it now, so that its memory can back
     // the retry. Everything removed was used only by completed work.
     if (residencyDirty) [residency commit], residencyDirty = false;
@@ -638,26 +673,36 @@ TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
 uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return 0;
-    std::lock_guard<std::mutex> l(m);
     id<MTLTexture> t;
     if (!arena.id) {
         // A transient texture: tile memory only (MTLStorageModeMemoryless), nothing to make resident.
         t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeMemoryless)];
     } else {
-        auto it = mems.find(arena.id);
-        if (it == mems.end() || !it->second.heap) return 0;
-        t = [it->second.heap newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate) offset:offset];
+        id<MTLHeap> heap;
+        {
+            std::lock_guard<std::mutex> l(m);
+            auto it = mems.find(arena.id);
+            if (it == mems.end() || !it->second.heap) return 0;
+            heap = it->second.heap;
+        }
+        t = [heap newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate) offset:offset];
     }
     if (!t) return 0;
-    const uint64_t id = ++nextId;
-    textures[id] = {t, d, false};
+    auto x = std::make_unique<MtlTex>(MtlTex{t, d, false});
+    const uint64_t id = reinterpret_cast<uint64_t>(x.get());
+    std::lock_guard<std::mutex> l(m);
+    textures[id] = std::move(x);
     return id;
 }
 
 void MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
+    std::unique_ptr<MtlTex> t;  // released outside the lock
     std::lock_guard<std::mutex> l(m);
-    textures.erase(id);
+    auto it = textures.find(id);
+    if (it == textures.end()) return;
+    t = std::move(it->second);
+    textures.erase(it);
 }
 
 TableIndex MtlBackend::tableEntry(const Allocation& a) {
@@ -673,7 +718,7 @@ TableIndex MtlBackend::tableEntry(const Allocation& a) {
     } else {
         return kNoTableIndex;
     }
-    static_cast<uint64_t*>(resourceTable.contents)[i] = t->second.texture.gpuResourceID._impl;
+    static_cast<uint64_t*>(resourceTable.contents)[i] = t->second->texture.gpuResourceID._impl;
     return i;
 }
 
@@ -866,15 +911,20 @@ id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     return t;
 }
 id<MTLBuffer> MtlBackend::takeChunk() {
-    std::lock_guard<std::mutex> l(m);
-    if (!freeChunks.empty()) {
-        id<MTLBuffer> c = freeChunks.back();
-        freeChunks.pop_back();
-        return c;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (!freeChunks.empty()) {
+            id<MTLBuffer> c = freeChunks.back();
+            freeChunks.pop_back();
+            return c;
+        }
     }
     id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
                                           options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
-    if (c) [residency addAllocation:c], residencyDirty = true;
+    if (c) {
+        std::lock_guard<std::mutex> rl(resM);
+        [residency addAllocation:c], residencyDirty = true;
+    }
     return c;
 }
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
@@ -1189,56 +1239,92 @@ void MtlList::end() {
 // Submission and completion
 // ---------------------------------------------------------------------------------------------------------------------
 
+// A staged copy's command buffer, recorded at commit (NX3). The submission that carries it holds it; its allocator and
+// command buffer go back when the last reference goes (after that submission has ended, or at once if none did).
+class MtlUpload final : public NativeUpload {
+public:
+    MtlUpload(MtlBackend& b) : b(b) {}
+    ~MtlUpload() override {
+        Pool pool;
+        std::vector<Piece> pieces{{cmd, false}};
+        std::vector<id<MTLBuffer>> none;
+        b.giveBack(allocator, pieces, nil, none);
+    }
+    MtlBackend& b;
+    id<MTL4CommandAllocator> allocator;
+    id<MTL4CommandBuffer> cmd;
+};
+
+std::shared_ptr<NativeUpload> MtlBackend::recordUpload(const UploadRec& up, std::span<const Command> lowered) {
+    Pool pool;
+    auto u = std::make_shared<MtlUpload>(*this);
+    u->allocator = takeAllocator();
+    u->cmd = takeCommandBuffer();
+    [u->cmd beginCommandBufferWithAllocator:u->allocator];
+    id<MTL4ComputeCommandEncoder> ce = [u->cmd computeCommandEncoder];
+    recordCopies(ce, lowered, {&up, 1});
+    [ce endEncoding];
+    [u->cmd endCommandBuffer];
+    return u;
+}
+
+void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds,
+                              std::span<const UploadRec> ups) {
+    for (const Command& c : cmds) {
+        if (c.kind == Command::Barrier) {
+            countBarrier(c.barrier.dep);
+            const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
+            const MTLStages before = mtlStages(c.barrier.dep.dstStages);
+            if (c.barrier.kind == Barrier::Producer)
+                [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
+            else if (c.barrier.kind == Barrier::Consumer)
+                [ce barrierAfterQueueStages:after
+                               beforeStages:before & kComputeStages
+                          visibilityOptions:MTL4VisibilityOptionDevice];
+        } else if (c.kind == Command::Upload) {
+            const UploadRec& u = ups[c.pass];
+            if (u.texture) {
+                id<MTLTexture> t = tex(u.target.texture);
+                if (!t) continue;
+                const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
+                const uint64_t row = w * texelBytes(u.desc.format);
+                for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
+                    [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                               sourceOffset:row * h * layer
+                          sourceBytesPerRow:row
+                        sourceBytesPerImage:row * h
+                                 sourceSize:MTLSizeMake(w, h, 1)
+                                  toTexture:t
+                           destinationSlice:layer
+                           destinationLevel:0
+                          destinationOrigin:MTLOriginMake(0, 0, 0)];
+            } else {
+                [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                         sourceOffset:0
+                             toBuffer:bufferOf(u.target.buffer)
+                    destinationOffset:u.offset
+                                 size:u.bytes];
+            }
+        }
+    }
+}
+
 void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     Pool pool;
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
-    // The head: the upload batch, on a compute encoder of its own, and the producer barrier after it.
+    // The head: the staged copies recorded at commit (NX3), attached in order; else the upload batch, on a compute
+    // encoder of its own, and the producer barrier after it.
     bool hasHead = false;
     for (const Command& c : rec->head) hasHead |= c.kind == Command::Upload || c.kind == Command::Barrier;
-    if (hasHead) {
+    for (const auto& n : rec->nativeUploads) f.head.push_back({static_cast<MtlUpload&>(*n).cmd, false});
+    if (hasHead && rec->nativeUploads.empty()) {
         f.headAllocator = takeAllocator();
         id<MTL4CommandBuffer> hc = takeCommandBuffer();
         [hc beginCommandBufferWithAllocator:f.headAllocator];
         id<MTL4ComputeCommandEncoder> ce = [hc computeCommandEncoder];
-        for (const Command& c : rec->head) {
-            if (c.kind == Command::Barrier) {
-                countBarrier(c.barrier.dep);
-                const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
-                const MTLStages before = mtlStages(c.barrier.dep.dstStages);
-                if (c.barrier.kind == Barrier::Producer)
-                    [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
-                else if (c.barrier.kind == Barrier::Consumer)
-                    [ce barrierAfterQueueStages:after
-                                   beforeStages:before & kComputeStages
-                              visibilityOptions:MTL4VisibilityOptionDevice];
-            } else if (c.kind == Command::Upload) {
-                const UploadRec& u = rec->uploads[c.pass];
-                if (u.texture) {
-                    id<MTLTexture> t = tex(u.target.texture);
-                    if (!t) continue;
-                    const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
-                    const uint64_t row = w * texelBytes(u.desc.format);
-                    for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
-                        [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                                   sourceOffset:row * h * layer
-                              sourceBytesPerRow:row
-                            sourceBytesPerImage:row * h
-                                     sourceSize:MTLSizeMake(w, h, 1)
-                                      toTexture:t
-                               destinationSlice:layer
-                               destinationLevel:0
-                              destinationOrigin:MTLOriginMake(0, 0, 0)];
-                } else {
-                    [ce copyFromBuffer:bufferOf(u.staging.buffer)
-                             sourceOffset:0
-                                 toBuffer:bufferOf(u.target.buffer)
-                        destinationOffset:u.offset
-                                     size:u.bytes];
-                }
-            }
-        }
+        recordCopies(ce, rec->head, rec->uploads);
         [ce endEncoding];
         [hc endCommandBuffer];
         f.head.push_back({hc, false});
@@ -1266,6 +1352,9 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         f.fail = std::exchange(armFail, false);
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
+    }
+    {
+        std::lock_guard<std::mutex> rl(resM);
         if (residencyDirty) [residency commit], residencyDirty = false;
     }
     {
