@@ -1463,6 +1463,180 @@ def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refuse
     stopped(entering, d, sq, AddUpdater(sq, mover())).to_wire()
 
 
+# -- reads of what another node draws: refused where a stateful write keeps them ---------
+
+def _site(text: str) -> str:
+    """`text` as a whole message, each `@` a site of this file."""
+    return "^" + re.escape(text).replace("@", r"test_updater_emit\.py:\d+") + "$"
+
+
+def _ends(side=0.5, at=2.0):
+    src, tgt = Square(1.0), Square(side).shift(C.RIGHT * at)
+    src.node.key, tgt.node.key = "src", "tgt"
+    return src, tgt
+
+
+def _chaser(h):
+    """A stateful write (it advances `m` from its own old value) that reads `h`'s centre."""
+    def chase(m, dt):
+        m.shift((h.get_center() - m.get_center()) * dt)
+
+    return chase
+
+
+def _follower(h):
+    def follow(m):
+        m.next_to(h, C.UP)
+
+    return follow
+
+
+@pytest.mark.parametrize("make", [_chaser, _follower], ids=["stateful", "stateless"])
+def test_a_replaced_sources_read_after_its_play_is_refused_and_the_remedy_builds(make, suspending):
+    src, tgt = _ends()
+    e = dot("e")
+    f = make(src)
+    e.add_updater(f)
+    with pytest.raises(UpdaterRefused, match=_site(
+            f"the updater {f.__name__}, attached to <Dot key='e'> at @, reads {src!r} after "
+            f"ReplacementTransform({src!r}, {tgt!r}) at @: Manim's {src!r} keeps {tgt!r}'s place and style from "
+            f"then on, and here it keeps its own. Read {tgt!r} in the updater {f.__name__} instead.")):
+        scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e = dot("e")
+    e.add_updater(make(tgt))
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+
+
+def test_a_morph_sources_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(
+        suspending):
+    src, tgt = _ends()
+    e, f = dot("e"), _chaser(src)
+    rt = ReplacementTransform(src, tgt)
+    with pytest.raises(UpdaterRefused, match=_site(
+            f"the updater chase, attached to <Dot key='e'> at @, reads {src!r} while ReplacementTransform({src!r}, "
+            f"{tgt!r}) at @ draws it through its morph, and its write carries the value from frame to frame, so it "
+            f"keeps after the play what it read there: Manim's {src!r} moves and restyles in place towards {tgt!r}, "
+            "and here it holds its own place and style. Attach the updater chase with AddUpdater(<Dot key='e'>, "
+            f"chase) after the ReplacementTransform at @, reading {tgt!r} in it.")):
+        scene(src, e, timeline=Sequential(AddUpdater(e, f), rt, RemoveUpdater(e, f), Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e, f = dot("e"), _chaser(tgt)
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), AddUpdater(e, f), Wait(0.5),
+                                      RemoveUpdater(e, f))).to_wire()
+
+
+def _matching():
+    """A `TransformMatchingShapes` whose matched square moves: `(source, target, its square)`."""
+    from palladion.morph import TransformMatchingShapes
+
+    part = Square(1.0)
+    part.node.key = "part"
+    src, tgt = VGroup(part, Dot(C.RIGHT)), VGroup(Square(1.0).shift(C.UP), Dot(C.LEFT))
+    return src, tgt, part, TransformMatchingShapes
+
+
+def test_a_matched_parts_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(suspending):
+    src, tgt, part, TMS = _matching()
+    e = dot("e")
+    e.add_updater(_chaser(part))
+    with pytest.raises(UpdaterRefused, match=_site(
+            f"the updater chase, attached to <Dot key='e'> at @, reads {part!r} while TransformMatchingShapes("
+            f"{src!r}, {tgt!r}) at @ draws it through its morph, and its write carries the value from frame to "
+            f"frame, so it keeps after the play what it read there: Manim's {part!r} moves and restyles in place, "
+            "and here it holds its own place and style. Attach the updater chase with AddUpdater(<Dot key='e'>, "
+            "chase) after the TransformMatchingShapes at @.")):
+        scene(src, e, timeline=Sequential(TMS(src, tgt), Wait(0.5))).to_wire()
+    src, tgt, part, TMS = _matching()
+    e = dot("e")
+    scene(src, e, timeline=Sequential(TMS(src, tgt), AddUpdater(e, _chaser(part)), Wait(0.5))).to_wire()
+
+
+def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(suspending):
+    from palladion.morph import TransformFromCopy
+
+    src, tgt = _ends()
+    e = dot("e")
+    e.add_updater(_chaser(tgt))
+    with pytest.raises(UpdaterRefused, match=_site(
+            f"the updater chase, attached to <Dot key='e'> at @, reads {tgt!r} while TransformFromCopy({src!r}, "
+            f"{tgt!r}) at @ draws it through its morph, and its write carries the value from frame to frame, so it "
+            f"keeps after the play what it read there: Manim's {tgt!r} starts at {src!r}'s place and style and "
+            "morphs to its own, and here it holds its own from the play's first frame. Attach the updater chase with "
+            "AddUpdater(<Dot key='e'>, chase) after the TransformFromCopy at @.")):
+        scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e = dot("e")
+    scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), AddUpdater(e, _chaser(tgt)), Wait(0.5))).to_wire()
+
+
+def _faded():
+    """A square inside an owner (its node the square's parent) a `FadeOut` fades, and a
+    stateful write of `e` that reads the square's paint opacity."""
+    from palladion.core import Group
+    from palladion.mobject.owner import Owner
+
+    sq = Square(1.0)
+    sq.node.key = "sq"
+    g = Owner(Group(), sq)
+    g.node.key = "g"
+    e = dot("e")
+
+    def grow(m, dt):
+        m.shift(C.RIGHT * sq.get_fill_opacity() * dt)
+
+    return sq, g, e, grow
+
+
+def test_a_stateful_read_of_paint_opacity_during_a_fade_of_an_ancestor_is_refused_and_the_remedy_builds(
+        suspending):
+    sq, g, e, grow = _faded()
+    e.add_updater(grow)
+    with pytest.raises(UpdaterRefused, match=_site(
+            f"the updater grow, attached to <Dot key='e'> at @, reads {updaters._node_name(sq.node)}'s fill_opacity "
+            f"while FadeOut at @ fades {updaters._node_name(g.node)}, and its write carries the value from frame to "
+            "frame: the fade writes the node's opacity, which a read of fill_opacity does not include, where Manim's "
+            "fade changes fill_opacity itself. Attach the updater grow with AddUpdater(<Dot key='e'>, grow) after "
+            "the FadeOut at @.")):
+        scene(g, e, timeline=Sequential(FadeOut(g), Wait(0.5))).to_wire()
+    sq, g, e, grow = _faded()
+    scene(g, e, timeline=Sequential(FadeOut(g), AddUpdater(e, grow), Wait(0.5))).to_wire()
+
+
+def test_stateless_followers_during_a_play_stay_named_differences(suspending):
+    """A follower is right again once the play ends: a morph's source read through the play,
+    a copy's target, paint opacity under a fade, each builds."""
+    from palladion.morph import TransformFromCopy
+
+    src, tgt = _ends()
+    e, f = dot("e"), _follower(src)
+    scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
+                                      Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e = dot("e")
+    e.add_updater(_follower(tgt))
+    scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), Wait(0.5))).to_wire()
+    sq, g, e, _ = _faded()
+    e.add_updater(lambda m: m.set_x(sq.get_fill_opacity()))
+    scene(g, e, timeline=Sequential(FadeOut(g), Wait(0.5))).to_wire()
+
+
+def test_a_morph_whose_ends_give_the_read_alike_is_not_refused(suspending):
+    """The read takes nothing the morph changes: a restyled square in the source's place read
+    by its centre, a matched part that stays where it is."""
+    from palladion.morph import TransformMatchingShapes
+
+    src, tgt = Square(1.0), Square(1.0).set_stroke(width=8)
+    e = dot("e")
+    e.add_updater(_chaser(src))
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+    part = Square(1.0)
+    src, tgt = VGroup(part, Dot(C.RIGHT)), VGroup(Square(1.0), Dot(C.LEFT))
+    e = dot("e")
+    e.add_updater(_chaser(part))
+    scene(src, e, timeline=Sequential(TransformMatchingShapes(src, tgt), Wait(0.5))).to_wire()
+
+
 def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspending, monkeypatch):
     """V3's `Compiler.live(node, prop, item)` drops the play's own clip of the property: an
     absolute write through the argument overrides it in Manim, an increment adds to it
