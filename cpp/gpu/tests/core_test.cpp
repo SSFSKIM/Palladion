@@ -1679,6 +1679,38 @@ TEST(Pipelines, DestroyedOnceItsRecordingsAreDoneIsQuiet) {
         u.p.reset();
     }
 }
+// A caller that keeps the rule exactly never meets the guard: the count falls (releaseHeld) before onDone is called and
+// before the serial is delivered, so a pipeline destroyed inside onDone, or on another thread the moment wait returns,
+// is quiet. Many times, for the thread-sanitize preset.
+TEST(Pipelines, DestroyedInsideOnDoneOrTheMomentWaitReturnsIsQuiet) {
+    for (int i = 0; i < 200; ++i) {
+        {
+            GuardedUse u("inside onDone");
+            u.dispatch();
+            u.r->list(0)->end();
+            auto held = std::make_shared<std::shared_ptr<Pipeline>>(std::move(u.p));
+            u.r->onDone([held](const Completion&) { held->reset(); });
+            const SegmentRef ref{u.r, 0};
+            const Serial s = u.t->device().submit({&ref, 1});
+            u.t->completeAll();
+            u.t->device().wait(s);
+            EXPECT_FALSE(*held);
+        }
+        {
+            GuardedUse u("after wait");
+            u.dispatch();
+            u.r->list(0)->end();
+            const SegmentRef ref{u.r, 0};
+            const Serial s = u.t->device().submit({&ref, 1});
+            std::thread waiter([&u, s] {
+                u.t->device().wait(s);
+                u.p.reset();
+            });
+            u.t->completeAll();
+            waiter.join();
+        }
+    }
+}
 #endif
 
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
