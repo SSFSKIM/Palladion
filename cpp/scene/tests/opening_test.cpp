@@ -249,6 +249,18 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   EXPECT_FALSE(held.expired()) << "what realized() gives does not pin its generation";
 }
 
+/// D6: the resident scene is published once and never written; the view a worker and the writer
+/// read it through owns no node, so a write through it aborts in every build (entry 15's rule).
+TEST(SceneOpeningDeathTest, AWriteThroughTheResidentViewAborts) {
+  auto sheet = sheets();
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(sheet[2].second->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const scene::detail::ResidentView rv(o->impl());
+  EXPECT_EQ(&rv.view->node(0), &o->impl().resident.nodes[0]);  // read in place, not copied
+  EXPECT_DEATH(rv.view->write(0), "which its scene does not own");
+}
+
 /// D6's shared place index is checked once at open, in every build: an entry outside the owned
 /// nodes, or two nodes at one place, aborts naming the node and the numbers.
 TEST(SceneOpeningDeathTest, APlaceIndexOutOfRangeOrSharedAborts) {

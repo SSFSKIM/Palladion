@@ -91,6 +91,7 @@ struct FrameContext {
   std::uint32_t steps = 0;
   Resident* resident = nullptr;    // the generation the frame reads (the description pins it)
   std::shared_ptr<const void> resident_pin;
+  const Scene* resident_view = nullptr;  // the worker's ResidentView: how the writer reads the resident scene
   std::span<Kept* const> kept;     // per scene of the frame
   Memos* memos = nullptr;          // null: no memo
   WorkerCounts* counts = nullptr;
@@ -127,7 +128,7 @@ class Writer {
   /// resident scene (D6).
   static const EvaluatedNode& node(const Scene& sc, std::uint32_t i) { return sc.node(i); }
   /// Whether `sc` is the shared resident scene (whole), which the writer never writes.
-  bool is_resident(const Scene& sc) const { return &sc.time == &o_.resident.time; }
+  bool is_resident(const Scene& sc) const { return &sc == ctx_.resident_view; }
   eval::Mat4 relative(const eval::Mat4& m) const;
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>

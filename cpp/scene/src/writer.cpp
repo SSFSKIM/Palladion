@@ -330,7 +330,7 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   }
   // From the shared resident scene, read only: its scene map was made at open.
   auto made = std::make_unique<NodeRecords>();
-  const Scene rs(const_cast<EvaluatedScene&>(o_.resident));
+  const Scene& rs = *ctx_.resident_view;
   const std::size_t u = unresolved_.size(), sw = switched_.size();
   draws(node(rs, i), i, rs.time, node(rs, i).world, made->draws, &rs, kResident);
   made->unresolved = unresolved_.size() > u;

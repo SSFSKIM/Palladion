@@ -188,6 +188,16 @@ struct Resident {
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
 };
 
+/// The resident scene as a worker and the writer read it (D6): a view that owns no node over the
+/// published resident scene's nodes (every place -1), so a write through it aborts in every build
+/// (entry 15's rule) and the published scene is never passed by non-const reference. Its time and
+/// reads are copies of the resident scene's, and its framed products (in_frame) are its own.
+struct ResidentView {
+  explicit ResidentView(const OpenedScene::Impl& o);
+  EvaluatedScene shell;
+  std::unique_ptr<Scene> view;
+};
+
 /// D6's shared place index, checked once at open in every build: every entry is -1 or below
 /// `owned`, and no two nodes share a place. A bad entry aborts, naming the node and the numbers
 /// (the subset scene reads place[i] with no check of its own).
@@ -254,6 +264,8 @@ struct OpenedScene::Impl {
   /// every worker scene of the opened scene.
   std::vector<std::int32_t> place;
   std::vector<std::uint32_t> owned;
+  /// Every node at -1: the place index of a view that owns no node (ResidentView).
+  std::vector<std::int32_t> no_place;
 
   /// Per node: its place among the Screen 2D nodes that can vary, whose records a worker keeps
   /// between frames (D17), or -1.

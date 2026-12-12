@@ -190,13 +190,14 @@ struct Worker::State {
   std::vector<std::uint32_t> rerun;
   WorkerCounts counts;
   detail::Memos memos;
+  detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   std::shared_ptr<detail::Resident> resident;  // the generation of the resident slots this worker reads
   std::uint64_t epoch = ~std::uint64_t(0);
   std::int64_t frame = 0;  // the frame being described, for a defect's message
   std::uint32_t steps = 0;
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
-      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()) {
+      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
@@ -361,7 +362,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   bool refused_past_switch = false;
   std::vector<std::int64_t> times;
   std::vector<const Scene*> scenes;
-  const Scene resident(const_cast<EvaluatedScene&>(o.resident));  // read only: nothing writes it
+  const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
   if (shutter_steps == 0) {
     own.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
@@ -398,6 +399,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.steps = shutter_steps;
     ctx.resident = s.resident.get();
     ctx.resident_pin = s.resident;
+    ctx.resident_view = &resident;
     ctx.kept = kept;
     ctx.memos = &s.memos;
     ctx.counts = &s.counts;

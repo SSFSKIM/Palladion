@@ -246,6 +246,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
   // from the resident scene.
   o.place.assign(count, -1);
+  o.no_place.assign(count, -1);
   for (std::uint32_t s : o.varies->ever()) {
     const std::uint32_t i = e.order[s].node;
     if (o.place[i] < 0) o.place[i] = 0;
@@ -271,6 +272,18 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
   return out;
 }
+
+namespace detail {
+
+ResidentView::ResidentView(const OpenedScene::Impl& o) {
+  shell.time = o.resident.time;
+  shell.reads = o.resident.reads;
+  shell.has_read = o.resident.has_read;
+  view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
+                                 std::span<const std::int32_t>(o.no_place));
+}
+
+}  // namespace detail
 
 SlotCounts OpenedScene::slot_counts() const {
   std::uint64_t epoch = 0;
