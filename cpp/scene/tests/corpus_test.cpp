@@ -200,6 +200,45 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   }
 }
 
+/// The guard never turns production's own refusal into N1's: a frame with a draw past the switch
+/// (a square 3,000 frame units out under the view group) and a transform that is not finite (a
+/// square outside it at scale 1e200) is refused as production refuses it, with its diagnostics,
+/// and not counted past the switch.
+TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesKeepsProductionsRefusal) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.base(far, P::Translation, constant({0, 3000, 0}));
+  const auto huge = s.path(0, unit_square());
+  styled(s, huge);
+  s.base(huge, P::Scale, constant({1e200, 1e200, 1}));
+  s.t().root = s.frames(4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  std::uint64_t past = 0, both = 0, frames = 0;
+  for (const VerifyResult& r : expect_same("past-switch-and-not-finite", *built)) {
+    past += r.refused_past_switch;
+    both += r.refused_both;
+    frames += r.frames;
+  }
+  EXPECT_EQ(past, 0u);
+  EXPECT_EQ(both, frames);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics got, want;
+  EXPECT_FALSE(w.describe(1, 1, got));
+  EXPECT_FALSE(e->snapshot(1, 1, want));
+  EXPECT_EQ(messages(got), messages(want));
+  EXPECT_NE(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
+  EXPECT_EQ(w.counts().refused_past_switch, 0u);
+}
+
 /// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip
 /// reads its package's bake through sample_step. `discrete`: a path whose Visible a StepClip steps
 /// over [2, 6) (samples by hand); else its Translation stepped over [5, 9) between two tweens.

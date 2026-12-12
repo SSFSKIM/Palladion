@@ -418,18 +418,6 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
                                                ": its curve was not resolved within the sampling limits at t = " +
                                                std::to_string(time) + " Flicks");
-    if (w.unresolved().empty() && !w.past_switch().empty()) {
-      // K5.d's switch guard (D11): trunk's writer takes these draws past the switch, a form N1
-      // carries in M3b; until then the frame is refused by name, never described in the plain form.
-      // M3b's carry removes this refusal.
-      std::string nodes;
-      for (std::uint32_t i : w.past_switch()) nodes += (nodes.empty() ? "" : ", ") + std::to_string(i);
-      own.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-              "frame " + std::to_string(frame) + ": the overlay draw of node " + nodes +
-                  " is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b");
-      refused_past_switch = true;
-      ++s.counts.refused_past_switch;
-    }
     if (d) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
       // check names it, with its message.
@@ -448,8 +436,22 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
         for (const ir::Diagnostic& x : invalid.items())
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
-      if (!own.has_errors()) out = std::move(d);
     }
+    if (!own.has_errors() && !w.past_switch().empty()) {
+      // K5.d's switch guard (D11): trunk's writer takes these draws past the switch, a form N1
+      // carries in M3b; until then a frame production writes is refused by name, never described
+      // in the plain form. A frame production refuses for another reason (an unresolved plot, a
+      // transform that is not finite) has that refusal, checked above on the plain form, whose
+      // draws sit where the re-based form's do. M3b's carry removes this refusal.
+      std::string nodes;
+      for (std::uint32_t i : w.past_switch()) nodes += (nodes.empty() ? "" : ", ") + std::to_string(i);
+      own.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+              "frame " + std::to_string(frame) + ": the overlay draw of node " + nodes +
+                  " is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b");
+      refused_past_switch = true;
+      ++s.counts.refused_past_switch;
+    }
+    if (d && !own.has_errors()) out = std::move(d);
   }
   if (ir::self_check() && refused_past_switch) {
     // The guard's refusal: trunk writes the frame, and its writer counts draws past the switch.
