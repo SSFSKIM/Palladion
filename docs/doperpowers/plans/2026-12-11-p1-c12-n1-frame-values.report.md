@@ -672,7 +672,16 @@ Figures (untimed counts, `palladion-cpu`, at `b68893795`; the self-check off for
 
 - **The windowed variant** (ZIndex tweened over frames 8 to 12 of 24): movers are placed only on frames 8 to 12 (1 a step). Every other frame places 0, visits 3 (24 at 8 steps) at both sizes, and hashes 1 group a step.
 - **715 movers, one in each of 715 parents:** 1,431 visits a step, 9,782 comparisons (13.7 a mover: a search of 13 siblings and the sort of the insertions), and 1 group a step once the order holds. Under one parent: 1,431 visits and 10,148 to 12,642 comparisons.
-- **The worst case** (`root_rank`: a root square crossing every equation once) is counted: it rehashes every group on the one frame it crosses. Its time at 10,000 and 100,000 draws is a measured run that waits for C12's word.
+- **The worst case** (`root_rank`: a root square crossing every equation once, at frame 12) rehashes every group on the one frame it crosses. It was measured on C12's word with `pld-scene cost --steps 1` at `b68893795`, untimed steady clock, one thread, one round, the self-check off.
+  - Host: `palladion-cpu`, 64 vCPUs. The load was 15.67 at the start (18:35:08Z) and 13.08 at the end, with no N2 or N3 run beside it.
+  - Draw counts are from the runs' own output.
+
+| draws | the crossing frame (frame 12) | of which the list hash | every frame after the first (mean, 24 frames) | production's snapshot (+ key) | worker bytes |
+|---|---|---|---|---|---|
+| 10,012 | 0.085 ms | 0.076 ms (20 of 20 groups) | 0.011 ms | 7.4 (8.7) ms | 6,433 |
+| 100,004 | 0.97 ms | 0.91 ms (196 of 196) | 0.072 ms | 110 (126) ms | 12,065 |
+
+  - So a reorder costs about one full list-hash rewrite, paid on the frame where the order changes. That is C's threshold: about 9 ns a draw for each frame that reorders a long list. NEON was not measured.
 - **The packages for the closing pass:** `DISABLED_WriteSparsePackages` writes `rank`, `rank_window`, `ranks` and `root_rank` at 715 and 7,143 copies, for `pld-scene verify --all-modes` under the self-check.
 
 ### Item 2: the leaf of four records, isolated (`4c5682387`)
