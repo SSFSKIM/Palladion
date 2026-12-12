@@ -621,17 +621,40 @@ class Compiler(PresenceMixin):
                 manim = {"introduces": f"Manim puts {n} on screen when the play ends",
                          "places": f"Manim places {n} in the paint order when the play ends",
                          "removes": f"Manim keeps {n} on screen to the play's end"}[what]
-                self._refuse_short(a, child, differs, manim)
+                self._refuse_short(a, child, differs, manim, at_end=True)
 
-    def _refuse_short(self, a, child, differs: str, manim: str) -> None:
+    def _refuse_short(self, a, child, differs: str, manim: str, at_end: bool = False) -> None:
         """The guard's refusal (section 4's message): what differs, the lengths, what Manim
-        does, the cost of the remedy, and the one remedy."""
+        does, and the one remedy (`_short_remedy`)."""
         name, R = type(a).__name__, self._run_time(child)
         raise NotImplementedError(
             f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
             f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}. "
-            f"Taking the remedy changes {name}'s length, so its frames move. "
-            f"Give `{name}` its play's run time, `run_time={R!r}`.")
+            + self._short_remedy(a, child, at_end))
+
+    def _short_remedy(self, a, child, at_end: bool) -> str:
+        """The guard's one remedy, its text in this one place. A leaf or a group, and every
+        G1 and G2 refusal: the play's run time, which changes the item's length. A `Succession`
+        refused for its end (G3): a `Wait` appended, so that it ends with its play and its
+        members keep their lengths, printed only where the `Succession` it makes takes the
+        play's frames by the arithmetic the compile uses (its timings as the constructor sums
+        them, `_count` over their float); else the property alone, as the folded finish
+        states it."""
+        name, R, N = type(a).__name__, self._run_time(child), self.frames(child)
+        g = played(a)
+        if not (at_end and isinstance(g, Succession)):
+            return (f"Taking the remedy changes {name}'s length, so its frames move. "
+                    f"Give `{name}` its play's run time, `run_time={R!r}`.")
+        from .composition import _exact
+
+        own = _exact(g.run_time) == g.max_end_time  # no run time of its own: a Wait lengthens it
+        if own:
+            start = sum((_exact(m.run_time) for m in g.animations), Fraction(0)) * _exact(g.lag_ratio)
+            w = float(Fraction(R) - start)
+            if w > 0 and self._count(float(max(g.max_end_time, start + _exact(w)))) == N:
+                return f"Append `Wait({w!r})` to the Succession, so that it ends with its play."
+        return (f"End the Succession with its play: give it a last member, a Wait, that makes its run time "
+                f"take the play's {N} frames.")
 
     def _f1_of(self, during):
         """The F1 clock of the animation being compiled where `during` is its own interval

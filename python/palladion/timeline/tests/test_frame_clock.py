@@ -5,6 +5,7 @@ and the guard. Each refusal's remedy is applied as worded and built."""
 from __future__ import annotations
 
 import re
+from fractions import Fraction
 
 import numpy as np
 
@@ -882,17 +883,53 @@ def test_g3_a_short_replacement_is_refused_and_the_remedy_builds() -> None:
                                 "ReplacementTransform's end", "Manim puts Circle on screen when the play ends"))
 
 
-def test_g3_reads_a_short_successions_members() -> None:
-    """The remedy as worded: the Succession given its play's run time (its members scaled)."""
-    for kw in ({}, {"run_time": 1.0}):
-        x = P.Square()
-        s = _short(P.Succession(P.FadeIn(P.Dot(), run_time=0.2),
-                                P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back), **kw), mobjects=(x,))
-        if kw:
-            s.to_wire()
-            continue
-        _refused(s, _guard_text("Succession", 0.4, "Square would leave the screen at Succession's end, still drawn",
-                                "Manim keeps Square on screen to the play's end"))
+def _short_succession(play: float, members):
+    """A Succession beside an Indicate of `play` s, in one play at the root."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    z, x = P.Triangle(), P.Square()
+    s.add(z, x)
+    succ = P.Succession(*members(x))
+    s.timeline = TL.Sequential(TL.Parallel(succ, P.Indicate(z, run_time=play)))
+    return s, succ
+
+
+def _fade_pair(a, b):
+    return lambda x: (P.FadeIn(P.Dot(), run_time=a), P.FadeOut(x, run_time=b, rate_func=P.there_and_back))
+
+
+def _succession_text(R_leaf, play, N, end: str) -> str:
+    return (r"Succession at .*test_frame_clock\.py:\d+" + re.escape(
+        f" under Manim's frame clock (Scene(frame_clock=\"manim\")): Square would leave the screen at Succession's "
+        f"end, still drawn. Succession lasts {R_leaf!r} s and its play {play!r} s ({N} frames); Manim keeps Square on "
+        f"screen to the play's end. {end}"))
+
+
+def test_g3_on_a_successions_member_is_remedied_by_a_wait_appended(monkeypatch) -> None:
+    """C3's ruling: a Succession refused for its end takes a Wait appended (its members keep
+    their lengths); the remedy as worded builds, and its members' windows are, by hand,
+    frames 0-6, 6-12 and the Wait's 12-30."""
+    s, _ = _short_succession(1.0, _fade_pair(0.2, 0.2))
+    _refused(s, _succession_text(0.4, 1.0, 30, "Append `Wait(0.6)` to the Succession, so that it ends with its play."))
+    s, succ = _short_succession(1.0, lambda x: (*_fade_pair(0.2, 0.2)(x), TL.Wait(0.6)))
+    c = _compiler(monkeypatch, s)
+    n, bounds, _, _ = c._f1_bounds(succ, None)
+    assert (n, list(bounds)) == (30, [0, 6, 12, 30])
+
+
+def test_g3_on_a_succession_whose_wait_would_not_land_states_the_property(monkeypatch) -> None:
+    """Where the Wait the arithmetic gives would make the Succession take another count of
+    frames (here 0.5 s after members of 0.1 and 1/6 s in a play of 23/30 s: their sum floats
+    to 0.7666666666666666 s, 23 frames, where the play takes 24), no length is printed."""
+    s, succ = _short_succession(23 / 30, _fade_pair(3 / 30, 5 / 30))
+    c = _compiler(monkeypatch, s, refused="End the Succession with its play")
+    assert c._count(float(succ.max_end_time + Fraction(0.5))) == 23 and c.frames(c.root_child(succ)) == 24
+    _refused(s, _succession_text(float(succ.max_end_time), 23 / 30, 24,
+                                 "End the Succession with its play: give it a last member, a Wait, that makes its "
+                                 "run time take the play's 24 frames."))
+    # its plainest instance: the next float above 0.5 s
+    s, succ = _short_succession(23 / 30, lambda x: (*_fade_pair(3 / 30, 5 / 30)(x), TL.Wait(0.5000000000000001)))
+    c = _compiler(monkeypatch, s)
+    assert c._own_frames(succ) == c.frames(c.root_child(succ)) == 24
 
 
 def test_a_short_item_whose_end_changes_nothing_builds() -> None:
