@@ -14,6 +14,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <random>
+#include <stdexcept>
 #include <vector>
 
 namespace {
@@ -76,6 +77,26 @@ float div_rn(float a, float b) {
   return pack_f32(sign, uint32_t(Q64), ea - eb - int(sh), hc, r != 0u);
 }
 int g_steps_max = 0;
+// The inner quotient step's contract (exact.slang): both mantissas in [2^23, 2^24). Checked in every build (not
+// assert(), which the release preset compiles out).
+struct ContractBroken : std::logic_error {
+  using std::logic_error::logic_error;
+};
+// Q = floor(ma 2^sh / mb) and its remainder, from the native quotient t (exact.slang div_rn_fast's inner step)
+void quotient_step(uint32_t ma, uint32_t mb, uint32_t sh, float t, uint32_t& q_out, int32_t& r_out) {
+  if (ma < 0x800000u || ma > 0xFFFFFFu || mb < 0x800000u || mb > 0xFFFFFFu)
+    throw ContractBroken("quotient_step: a mantissa outside [2^23, 2^24)");
+  uint32_t q = uint32_t(std::floor(t * (sh == 23u ? 8388608.0f : 16777216.0f)));
+  int32_t r = int32_t((ma << sh) - q * mb);
+  int steps = 0;
+  for (uint32_t i = 0; i < 4u; ++i)
+    if (r < 0) { q -= 1u; r += int32_t(mb); ++steps; }
+  for (uint32_t i = 0; i < 4u; ++i)
+    if (r >= int32_t(mb)) { q += 1u; r -= int32_t(mb); ++steps; }
+  if (steps > g_steps_max) g_steps_max = steps;
+  q_out = q;
+  r_out = r;
+}
 uint64_t n_cases = 0, n_bad = 0, n_tested = 0;
 // the native quotient's stand-in: `pick` indexes the model values for (ma, mb) (spec interval, then nextafter skews)
 std::vector<float> natives(uint32_t ma, uint32_t mb) {
@@ -112,14 +133,9 @@ float div_rn_fast(float a, float b, int pick) {
   if (pick >= int(nv.size())) return div_rn(a, b);  // fewer model values for this pair: nothing to test
   ++n_tested;
   float t = nv[size_t(pick)];
-  uint32_t q = uint32_t(std::floor(t * (sh == 23u ? 8388608.0f : 16777216.0f)));
-  int32_t r = int32_t((ma << sh) - q * mb);
-  int steps = 0;
-  for (uint32_t i = 0; i < 4u; ++i)
-    if (r < 0) { q -= 1u; r += int32_t(mb); ++steps; }
-  for (uint32_t i = 0; i < 4u; ++i)
-    if (r >= int32_t(mb)) { q += 1u; r -= int32_t(mb); ++steps; }
-  if (steps > g_steps_max) g_steps_max = steps;
+  uint32_t q;
+  int32_t r;
+  quotient_step(ma, mb, sh, t, q, r);
   const uint32_t r2 = uint32_t(r) * 2u;
   int hc = r2 > mb ? 1 : (r2 == mb ? 0 : -1);
   return pack_f32(sign, q, ea - eb - int(sh), hc, r != 0);
@@ -137,8 +153,24 @@ void one(float a, float b) {
 
 }  // namespace
 
-int main(int argc, char** argv) {
+int run(int argc, char** argv) {
   const uint64_t N = argc > 1 ? std::strtoull(argv[1], nullptr, 10) : 20000000ull;
+  // the guard bites: a directed call of the inner step outside its contract must be refused
+  for (auto [ma, mb] : {std::pair<uint32_t, uint32_t>{0x400000u, 0x800000u}, {0x800000u, 0x1000000u}, {0u, 0xC00000u}}) {
+    uint32_t q;
+    int32_t r;
+    bool refused = false;
+    try {
+      quotient_step(ma, mb, 23u, float(ma) / float(mb), q, r);
+    } catch (const ContractBroken&) {
+      refused = true;
+    }
+    if (!refused) {
+      std::printf("FAIL: the inner step accepted ma=%#x mb=%#x, outside its contract\n", ma, mb);
+      return 1;
+    }
+  }
+  std::printf("the guard refuses 3 directed out-of-range calls\n");
   // edge values, every pair
   std::vector<float> edge = {0.f, -0.f, INFINITY, -INFINITY, NAN, 1.f, -1.f, 2.f, 0.5f, 3.f, 7.f,
                              asfloat(1u), asfloat(0x007fffffu), asfloat(0x00800000u), asfloat(0x00400000u),
@@ -169,8 +201,18 @@ int main(int argc, char** argv) {
     const float a = asfloat(uint32_t(rng())), b = asfloat(uint32_t(rng()));
     one(a, b);
   }
+  // every case above reached the inner step through unpack_f32 (a ContractBroken there ends the run with an error)
   std::printf("%llu cases, %llu (case, native quotient) pairs through the estimate, %llu mismatches; most correction "
               "steps %d\n", (unsigned long long)(n_cases / 12), (unsigned long long)n_tested, (unsigned long long)n_bad,
               g_steps_max);
   return n_bad ? 1 : 0;
+}
+
+int main(int argc, char** argv) {
+  try {
+    return run(argc, argv);
+  } catch (const ContractBroken& e) {
+    std::printf("FAIL: %s (a path reached the inner step outside its contract)\n", e.what());
+    return 1;
+  }
 }

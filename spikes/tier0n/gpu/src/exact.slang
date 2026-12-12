@@ -59,7 +59,12 @@ float div_rn(float a, float b) {
 }
 
 // div_rn's result, bit for bit, without its 64-bit division (Apple GPUs and NVIDIA have no hardware 64-bit integer
-// divide: it is a software loop). Only the quotient of the mantissas changes how it is found:
+// divide: it is a software loop). Only the quotient of the mantissas changes how it is found.
+// CONTRACT of the inner quotient step (part of the function's definition for every executor that uses it): it is
+// valid only for mantissas ma, mb both in [2^23, 2^24), which unpack_f32 guarantees for finite nonzero operands
+// (the specials return before it). Outside that range the error bound below does not hold and the result may be
+// wrong. tools/fastdiv_check.cpp guards the step with a check that fails on any other input, and shows the guard
+// fires on a directed out-of-range call.
 //   - The operands of the quotient are always the mantissas ma, mb in [2^23, 2^24), whatever a and b are (exponents
 //     and subnormals are unpacked as in div_rn), so one bound covers every caller. Q = floor(N / mb), N = ma 2^sh,
 //     sh = 23 (ma >= mb) or 24 (ma < mb), so Q is in [2^23, 2^24) and t = ma / mb is in [1, 2) or [0.5, 1).
