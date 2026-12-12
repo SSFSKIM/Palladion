@@ -74,6 +74,24 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                     (unsigned long long)in.admissionsWaited, (unsigned long long)made, (unsigned long long)released,
                     (unsigned long long)(r1.pressureFrees - r0.pressureFrees),
                     holds ? double(h1.ns - h0.ns) / 1e3 / double(holds) : 0.0, double(h1.maxNs) / 1e3);
+        // The device's lock by role (us/frame waited: admitting, record, the rest of recording, submitting,
+        // delivering, reclaiming) and the submitters' lock, from the timed arm; its longest single hold from an
+        // instrumented arm of the same frames after it (holds timed: a clock read at each hold, so not the timed arm).
+        const auto waited = [&](testkit::Role role) { return double(in.lockWaitNs[size_t(role)]) * per; };
+        testkit::resetInstruments();
+        testkit::timeLockHolds(true);
+        L.run({A}, frames, depth);
+        testkit::timeLockHolds(false);
+        ASSERT_FALSE(L.failed) << L.why;
+        const testkit::Instruments held = testkit::instruments();
+        std::printf("[gpu-battery] %s: depth %u: device lock waited us/frame: admitting %.2f, record %.2f, recording %.2f, "
+                    "submitting %.2f, delivering %.2f, reclaiming %.2f; submitters' lock %.2f; longest hold %.1f us "
+                    "(instrumented arm)\n",
+                    testkit::executor().c_str(), depth, waited(testkit::Role::Admitting), double(in.recordLockWaitNs) * per,
+                    waited(testkit::Role::Recording), waited(testkit::Role::Submitting), waited(testkit::Role::Delivering),
+                    waited(testkit::Role::Reclaiming), double(in.submitLockWaitNs) * per, double(held.lockHoldMaxNs) / 1e3);
+        EXPECT_FALSE(in.holdsTimed) << "the timed arm read a clock at every hold";
+        EXPECT_GT(held.lockHoldMaxNs, 0u) << "the instrumented arm timed no hold";
         EXPECT_EQ(c.onFramePath(), 0u) << "depth " << depth << ": " << c.describe();
         EXPECT_EQ(r1.pressureFrees, r0.pressureFrees) << "depth " << depth;
         EXPECT_EQ(in.submits, frames) << "depth " << depth;
