@@ -21,3 +21,19 @@ needs = ["build"]
 run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
 timeout = 30
 
+
+[[job]]
+# On demand (no group: `tools/gate run graph-cost --host mac,l4`): what the rules this plan questions cost on each GPU
+# (Sizes/GraphCost.*: the contraction pin, rounding in the kernel against the store's conversion and the target's own
+# pack, the 80-byte parameter block, a separate package kernel against its specialised form; GraphCostWarm.*: warming
+# a class's pipelines), WITHOUT validation, through run_graph_check.sh in cost mode: the host's GPU executor alone, one
+# process holding the cost lock (flock(2), inherited, taken without waiting) and named in the battery's pid file;
+# failing by name unless each family the binary lists completed with every test OK. Until N2 has one shared primitive
+# in both runners, a cost run is serialised by C12's writer's word per run: the battery takes no flock and checks its
+# pid file before writing it. Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly
+# shared; each line states the validation the device reports.
+name = "graph-cost"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'cpp/graph/check/run_graph_check.sh cost build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 20

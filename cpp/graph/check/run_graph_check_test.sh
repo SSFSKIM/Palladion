@@ -12,19 +12,46 @@ n=0
 fail() { echo "FAIL: $*" >&2; exit 1; }
 pass() { n=$((n + 1)); }
 
-# The binary stand-in lists nine GraphCheck tests and opens nothing.
+# The binary stand-in. Listing (no device): nine GraphCheck tests, or for the cost filter the two cost families (eight
+# and one test; STUB_LIST=nowarm drops the second). A cost run: a line of what it was handed and whether it holds the
+# cost lock and is the process the battery's pid file names, then gtest's lines as STUB_COST asks: ok, skipall,
+# skipone, linger (a child left running, its pid in $TMPDIR/linger), steal (the pid file rewritten to pid 1), sigterm
+# and sigkill (the process kills itself after its first lines).
 cat > "$tmp/bin" <<'R'
 #!/usr/bin/env bash
-[ "${1-}" = --gtest_list_tests ] || { echo "the binary ran outside the battery: $*" >&2; exit 3; }
-echo "GraphCheck."
-for t in A B C D E F G H I; do echo "  $t"; done
+case "${1-}" in
+  --gtest_list_tests)
+    if [ -z "${2-}" ]; then echo "GraphCheck."; for t in A B C D E F G H I; do echo "  $t"; done; exit 0; fi
+    echo "Sizes/GraphCost."; for t in A B C D; do for i in 0 1; do echo "  $t/$i  # GetParam() = (1920, 1080)"; done; done
+    [ "${STUB_LIST-}" = nowarm ] || { echo "GraphCostWarm."; echo "  W"; }
+    exit 0 ;;
+  --gtest_filter=*) ;;
+  *) echo "the binary ran outside the battery: $*" >&2; exit 3 ;;
+esac
+lockfile="$TMPDIR/palladion-graph-cost-$(id -u).lock"
+exec 8>>"$lockfile"
+if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else flock -n 8 && held=no || held=yes; fi
+exec 8>&-
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
+echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
+case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
+for t in A/0 A/1 B/0 B/1 C/0 C/1 D/0 D/1; do
+  case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = C/1 ] && r=" SKIPPED " || r="       OK " ;; *) r="       OK " ;; esac
+  echo "[$r] Sizes/GraphCost.$t (3 ms)"
+done
+[ "${STUB_COST:-ok}" = skipall ] && echo "[  SKIPPED ] GraphCostWarm.W (0 ms)" || echo "[       OK ] GraphCostWarm.W (1 ms)"
+case "${STUB_COST:-ok}" in
+  linger) sleep 30 >/dev/null 2>&1 & echo $! > "$TMPDIR/linger" ;;
+  steal) echo 1 > "$TMPDIR/palladion-gpu-battery-$(id -u).pid" ;;
+esac
+exit "${STUB_RC:-0}"
 R
 # The battery stand-in: a section per executor in STUB_SECTIONS ("metal:9:9", executor:completed:passed), each as
 # run_battery.sh and gtest print it, after a line of what it was handed. Under sharding (GTEST_TOTAL_SHARDS) a section
 # completes a third of its tests, as gtest would. Headers and lines carry an absolute path and assignments.
 cat > "$tmp/runner" <<'R'
 #!/usr/bin/env bash
-echo "handed executors=${PALLADION_BATTERY_EXECUTORS-unset} filter=${GTEST_FILTER-unset} novalidation=${PALLADION_GPU_NO_VALIDATION-unset} apionly=${PALLADION_GPU_API_VALIDATION_ONLY-unset} hang=${PALLADION_GPU_HANG_TESTS-unset} vkdriver=${VK_DRIVER_FILES-unset} lavapipe=${PALLADION_LAVAPIPE_ICD:+set} gtest=$(compgen -e | grep '^GTEST_' | grep -v '^GTEST_FILTER$' | tr '\n' ,)"
+echo "handed executors=${PALLADION_BATTERY_EXECUTORS-unset} filter=${GTEST_FILTER-unset} novalidation=${PALLADION_GPU_NO_VALIDATION-unset} apionly=${PALLADION_GPU_API_VALIDATION_ONLY-unset} hang=${PALLADION_GPU_HANG_TESTS-unset} vkdriver=${VK_DRIVER_FILES-unset} lavapipe=${PALLADION_LAVAPIPE_ICD##*/} gtest=$(compgen -e | grep '^GTEST_' | grep -v '^GTEST_FILTER$' | tr '\n' ,)"
 for s in ${STUB_SECTIONS:-}; do
   IFS=: read -r e c p <<<"$s"
   [ -n "${GTEST_TOTAL_SHARDS-}" ] && { c=$((c / 3)); p=$((p / 3)); }
@@ -56,11 +83,15 @@ clean=(env -u PALLADION_GATE_HOST -u PALLADION_GRAPH_COST -u PALLADION_GPU_NO_VA
        -u MTL_DEBUG_LAYER PLD_RUN_BATTERY="$tmp/runner")
 for v in $(compgen -e); do case "$v" in GTEST_*) clean+=(-u "$v") ;; esac; done
 check() { rm -rf "$tmp/out"; "${clean[@]}" "$@" bash "$script" check "$tmp/bin" "$tmp/out" 2>&1; }
+cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1; }
 
-# 1. graph-check is N3's only job, and linux is not one of its hosts until the lock defines the extra.
-[ "$(grep -c '^name = ' "$jobs")" = 1 ] && grep -q '^name = "graph-check"' "$jobs" || fail "n3.toml's jobs"
-hosts="$(awk '/^name = "graph-check"/{f=1} f&&/^hosts/{print; exit}' "$jobs")"
-[ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "graph-check's hosts: $hosts"; pass
+# 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
+#    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
+[ "$(grep '^name = ' "$jobs" | tr '\n' ' ')" = 'name = "graph-check" name = "graph-cost" ' ] || fail "n3.toml's jobs"
+for j in graph-check graph-cost; do
+  hosts="$(awk -v j="name = \"$j\"" '$0==j{f=1} f&&/^hosts/{print; exit}' "$jobs")"
+  [ "$hosts" = 'hosts = ["mac", "l4"]' ] || fail "$j's hosts: $hosts"
+done; pass
 
 # 2. The test's own environment holds the gate's role (its unit jobs on linux): an unset-role run still takes the
 #    non-linux branch, since every run starts cleared.
@@ -73,8 +104,16 @@ unset PALLADION_GATE_HOST
 o="$(STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac PLD_BOOTSTRAP="$tmp/lacks")" || fail "mac: $o"
 [[ "$o" == *"executors=unset filter=GraphCheck.*"* ]] || fail "mac: $o"; pass
 o="$(STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4 PLD_BOOTSTRAP="$tmp/lacks")" || fail "l4 without the extra: $o"; pass
-o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/has")" || fail "linux with the extra: $o"
-[[ "$o" == *"executors=lavapipe"*"lavapipe=set"* ]] || fail "linux: $o"; pass
+#    linux takes lavapipe's driver from the environment tools/env gives, and fails by name without it.
+touch "$tmp/given-lvp.json"
+o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/has" PALLADION_LAVAPIPE_ICD="$tmp/given-lvp.json")" \
+  || fail "linux with the extra: $o"
+[[ "$o" == *"executors=lavapipe"*"lavapipe=given-lvp.json"* ]] || fail "linux: $o"; pass
+if o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/has")"; then fail "linux without the ICD passed: $o"; fi
+[[ "$o" == *"needs the cpu-vulkan extra's lavapipe driver in PALLADION_LAVAPIPE_ICD"* && "$o" != *handed* ]] || fail "linux without the ICD: $o"; pass
+if o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/has" PALLADION_LAVAPIPE_ICD="$tmp/none.json")"; then
+  fail "linux with an ICD naming no file passed: $o"; fi
+[[ "$o" == *"names no file"* && "$o" != *handed* ]] || fail "linux with a missing ICD: $o"; pass
 if o="$(STUB_SECTIONS="lavapipe:9:9" check PALLADION_GATE_HOST=linux PLD_BOOTSTRAP="$tmp/lacks")"; then fail "linux without the extra passed: $o"; fi
 [[ "$o" == *"cpu-vulkan"* && "$o" != *handed* ]] || fail "linux without the extra: $o"; pass
 
@@ -90,7 +129,8 @@ o="$(STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4 PALLADION_GRAPH_COS
 o="$(STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4 GTEST_TOTAL_SHARDS=3 GTEST_SHARD_INDEX=0)" \
   || fail "inherited sharding reached the run: $o"; pass
 if o="$(STUB_SECTIONS="metal:9:9 kosmickrisp:3:3" check PALLADION_GATE_HOST=mac)"; then fail "a partial run passed: $o"; fi
-[[ "$o" == *"executor kosmickrisp completed 3 and passed 3 of the 9 GraphCheck tests"* ]] || fail "a partial run: $o"; pass
+[[ "$o" == *"executor kosmickrisp completed 3 and passed 3 of the 9 GraphCheck tests; its artifacts are in the artifacts directory's kosmickrisp/ on this host"* ]] \
+  || fail "a partial run: $o"; pass
 #    A run announced but never completed (a crash after "Running") fails by name.
 if o="$(STUB_SECTIONS="vulkan:none:0" check PALLADION_GATE_HOST=l4)"; then fail "an uncompleted run passed: $o"; fi
 [[ "$o" == *"executor vulkan completed none and passed 0 of the 9"* ]] || fail "an uncompleted run: $o"; pass
@@ -108,9 +148,10 @@ printf '#!/usr/bin/env bash\n' > "$tmp/empty"; chmod +x "$tmp/empty"
 if o="$("${clean[@]}" bash "$script" check "$tmp/empty" "$tmp/out" 2>&1)"; then fail "an empty listing passed: $o"; fi
 [[ "$o" == *"lists no GraphCheck test"* && "$o" != *handed* ]] || fail "an empty listing: $o"; pass
 
-# 5. The mode is an argument, and only check exists.
+# 5. The mode is an argument.
 if o="$("${clean[@]}" bash "$script" "$tmp/bin" "$tmp/out" 2>&1)"; then fail "no mode passed: $o"; fi; pass
-if o="$("${clean[@]}" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1)"; then fail "cost mode passed: $o"; fi; pass
+if o="$("${clean[@]}" bash "$script" timed "$tmp/bin" "$tmp/out" 2>&1)"; then fail "an unknown mode passed: $o"; fi
+[[ "$o" == "usage: run_graph_check.sh check|cost <graph-check binary> <out>" ]] || fail "the usage line: $o"; pass
 
 # 6. No absolute path and no NAME=value passes into what is printed or written, in passing and failing runs; each
 #    executor's header becomes its name and its validation mode.
@@ -126,5 +167,75 @@ log="$(cat "$tmp/out/graph-check.log")"
 ! grep -Eq '[A-Z][A-Z0-9_]+=' <<<"$o$log" || fail "an assignment passed in a failing run: $o"; pass
 o="$("${clean[@]}" bash "$script" check "$tmp/nothing" "$tmp/out" 2>&1 || true)"
 [[ "$o" != *"$tmp"* ]] || fail "a line named a path: $o"; pass
+
+# 7. Cost: the host's GPU executor, without validation, the cost switch read, every inherited switch cleared; the GPU
+#    process holds the cost lock and is what the battery's pid file names, and the file goes when it is done.
+if [ "$(uname -s)" = Darwin ]; then gpu=metal; else gpu=vulkan; fi
+lockfile="$tmp/palladion-graph-cost-$(id -u).lock"
+pidfile="$tmp/palladion-gpu-battery-$(id -u).pid"
+o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADION_GPU_EXECUTOR=lavapipe MTL_DEBUG_LAYER=1 \
+     PALLADION_GPU_NO_VALIDATION=0 VK_INSTANCE_LAYERS=VK_LAYER_KHRONOS_validation VK_LOADER_LAYERS_ENABLE='*validation')" \
+  || fail "cost: $o"
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=Sizes/GraphCost.*:GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset gtest= lockheld=yes pidfile=self"* ]] \
+  || fail "cost: $o"
+[ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
+#    A held cost lock refuses the run by name, without waiting and before the binary starts.
+holder() { if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 9; else flock -n 9; fi; }
+( exec 9>>"$lockfile"; holder; exec sleep 30 ) & h=$!
+for _ in $(seq 50); do o="$(cost 2>&1 || true)"; [[ "$o" == *"holds the GPU cost lock"* ]] && break; sleep 0.1; done
+[[ "$o" == *"another cost run holds the GPU cost lock"* && "$o" != *"cost executor"* ]] || fail "a held lock: $o"
+kill "$h"; wait "$h" 2>/dev/null || true; pass
+#    The lock is the GPU process's, inherited: a child it leaves running still holds it after the script has gone.
+o="$(STUB_COST=linger cost)" || fail "linger: $o"
+if o="$(cost)"; then fail "a run behind a lingering child of the GPU process started: $o"; fi
+[[ "$o" == *"holds the GPU cost lock"* ]] || fail "a lingering child: $o"
+kill "$(cat "$tmp/linger")"; sleep 0.2
+o="$(cost)" || fail "the lock was not free once the child went: $o"; pass
+#    A live pid in the battery's pid file refuses the run; a dead one is replaced; one another owner wrote is left.
+sleep 30 & live=$!
+echo "$live" > "$pidfile"
+if o="$(cost)"; then fail "a cost run behind a live battery started: $o"; fi
+[[ "$o" == *"(pid $live) holds the GPU"* && "$o" != *"cost executor"* ]] || fail "a live battery: $o"
+[ "$(cat "$pidfile")" = "$live" ] || fail "a refused run touched the battery's pid file"
+kill "$live"; wait "$live" 2>/dev/null || true
+o="$(cost)" || fail "a dead battery's pid was not replaced: $o"
+[[ "$o" == *pidfile=self* && ! -e "$pidfile" ]] || fail "a dead battery's pid: $o"
+o="$(STUB_COST=steal cost)" || fail "steal: $o"
+[ "$(cat "$pidfile")" = 1 ] || fail "a pid file another owner wrote was removed"; rm -f "$pidfile"; pass
+
+# 8. Cost fails by name unless every listed family completed with each test OK: all skipped, one skipped, a family
+#    the binary does not list, the binary's own failure, and the linux role.
+if o="$(STUB_COST=skipall cost)"; then fail "an all-skipped cost run passed: $o"; fi
+[[ "$o" == *"family Sizes/GraphCost completed 0 of its 8 tests"* && "$o" == *"family GraphCostWarm completed 0 of its 1 tests"* ]] \
+  || fail "all skipped: $o"; pass
+if o="$(STUB_COST=skipone cost)"; then fail "a cost run with a skip passed: $o"; fi
+[[ "$o" == *"family Sizes/GraphCost completed 7 of its 8 tests"* && "$o" != *"family GraphCostWarm"* ]] || fail "one skipped: $o"; pass
+if o="$(STUB_LIST=nowarm cost)"; then fail "a listing without GraphCostWarm passed: $o"; fi
+[[ "$o" == *"lists no GraphCostWarm test"* && "$o" != *"cost executor"* ]] || fail "a missing family: $o"; pass
+if o="$(STUB_RC=1 cost)"; then fail "the binary's failure passed: $o"; fi
+[ ! -e "$pidfile" ] || fail "a failed run left the battery's pid file"; pass
+if o="$(cost PALLADION_GATE_HOST=linux)"; then fail "a cost run on linux passed: $o"; fi
+[[ "$o" != *"cost executor"* ]] || fail "linux ran the binary: $o"; pass
+#    A pid that cannot be published keeps the binary from starting, and the failure names no path.
+mkdir "$pidfile"
+if o="$(cost)"; then fail "a run whose pid could not be published passed: $o"; fi
+[[ "$o" == *"the GPU process could not publish its pid; not started"* && "$o" != *"cost executor"* && "$o" != *"$tmp"* ]] \
+  || fail "an unpublished pid: $o"
+rmdir "$pidfile"; pass
+#    A GPU process killed by a signal fails the run, and neither the shell's report nor anything else carries a path or
+#    an assignment, in the output or the log.
+for sig in sigterm sigkill; do
+  if o="$(STUB_COST=$sig cost)"; then fail "a run killed by $sig passed: $o"; fi
+  log="$(cat "$tmp/out/graph-cost.log")"
+  [[ "$o" == *"cost executor"* && "$o$log" != *SENTINEL* && "$o$log" != *"$tmp"* && "$o$log" != *"$here"* ]] \
+    || fail "$sig: a path passed: $o"
+  ! grep -Eq '[A-Z][A-Z0-9_]+=' <<<"$o$log" || fail "$sig: an assignment passed: $o"
+  [ ! -e "$pidfile" ] || fail "$sig: the pid file was left"
+done; pass
+#    What it prints and writes carries no path and no assignment.
+o="$(cost)" || fail "cost: $o"
+log="$(cat "$tmp/out/graph-cost.log")"
+[[ "$o" != *SENTINEL* && "$log" != *SENTINEL* && "$o" != *"$tmp"* && "$log" != *"$tmp"* ]] || fail "a path passed: $o"
+! grep -Eq '[A-Z][A-Z0-9_]+=' <<<"$o$log" || fail "an assignment passed: $o"; pass
 
 echo "run_graph_check.sh: $n cases pass"
