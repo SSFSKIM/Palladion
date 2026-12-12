@@ -404,15 +404,14 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
-    // When the device ended a submission, on the steady clock (ns), where the backend knows it (Metal's commit
-    // feedback; a running trace device): called before backendFinished, so that the delivering thread's account
-    // (Instruments) counts from the end, not from when the completion thread got to it.
-    virtual void noteEnded(Serial, uint64_t hostEndNs) = 0;
     // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
     // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
-    // and end in nanoseconds where the device timed it (0: unknown).
+    // and end in nanoseconds where the device timed it (0: unknown). `hostEndNs`: when the device ended it, on the
+    // steady clock, where the backend knows (Metal's commit feedback; a running trace device; 0: unknown), so that the
+    // delivering thread's account (Instruments) counts from the end, not from when the completion thread got to it. One
+    // call per completion, so a completion takes the device's lock once.
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
-                                 uint64_t gpuEndNs = 0) = 0;
+                                 uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
     // The device is lost: every outstanding submission fails (Vulkan's lost device).
     virtual void backendLost(const std::string& what) = 0;
     // A backend or validation error: counted against the submission this thread is making, else the recording whose

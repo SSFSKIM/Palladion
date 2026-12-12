@@ -163,13 +163,13 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     static constexpr const char* kInjectedLoss = "the trace device was lost (testing: LoseDevice)";
     // Under the lock: whether `serial` was armed to fail (and no longer is).
     bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
-    void finish(Serial serial, bool failed, const std::string& what) {
+    void finish(Serial serial, bool failed, const std::string& what, uint64_t hostEndNs = 0) {
         std::string verdict = what;
         if (failed && verdict.empty()) {
             std::lock_guard<std::mutex> l(m);
             verdict = lost ? lostWhat : "the trace device failed it (armed)";
         }
-        core->backendFinished(serial, failed, verdict);
+        core->backendFinished(serial, failed, verdict, 0, 0, hostEndNs);
     }
 
     void run() {
@@ -198,8 +198,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             uint64_t ended = 0;
             if (auto it = madeAt.find(next); it != madeAt.end()) ended = it->second + uint64_t(latencyUs) * 1000, madeAt.erase(it);
             l.unlock();
-            if (ended) core->noteEnded(next, ended);
-            finish(next, failed, {});
+            finish(next, failed, {}, ended);
             l.lock();
         }
     }

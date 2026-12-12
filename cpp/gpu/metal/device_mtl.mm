@@ -1625,9 +1625,8 @@ void MtlBackend::complete() {
             settleBrackets();
         }
         // The feedback's host times are seconds of the host clock steady_clock reads (mach absolute time).
-        if (c.end > 0) core->noteEnded(serial, uint64_t(c.end * 1e9));
         core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
-                              submissionTiming ? uint64_t(c.end * 1e9) : 0);
+                              submissionTiming ? uint64_t(c.end * 1e9) : 0, c.end > 0 ? uint64_t(c.end * 1e9) : 0);
         Flight done;
         {
             std::lock_guard<std::mutex> l(m);

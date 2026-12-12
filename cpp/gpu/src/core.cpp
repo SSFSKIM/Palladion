@@ -72,22 +72,26 @@ void timedHook(F&& f) noexcept {
 
 // The layer's own locks (the device's, a recording's pins and bump state, the submitters'), counted per thread as they
 // are held, so a test can tell that a callback runs with none (layerLocksHeld). The backends' leaf locks, held only
-// around their own maps, are not among them.
+// around their own maps, are not among them. One word: the low half counts every layer lock, the high half a
+// recording's leaves (pin and bump) apart, so raise can tell them from the submitters' lock at no further cost.
 thread_local uint32_t tlLayerLocks = 0;
-template <class M>
+constexpr uint32_t kLeafShift = 16;
+template <class M, bool RecordingLeaf = false>
 class Counted {
+    static constexpr uint32_t kStep = 1u | (RecordingLeaf ? 1u << kLeafShift : 0u);
+
 public:
     void lock() {
         m_.lock();
-        ++tlLayerLocks;
+        tlLayerLocks += kStep;
     }
     bool try_lock() {
         if (!m_.try_lock()) return false;
-        ++tlLayerLocks;
+        tlLayerLocks += kStep;
         return true;
     }
     void unlock() {
-        --tlLayerLocks;
+        tlLayerLocks -= kStep;
         m_.unlock();
     }
 
@@ -95,19 +99,21 @@ private:
     M m_;
 };
 using LayerMutex = Counted<std::recursive_mutex>;
-using LeafMutex = Counted<std::mutex>;
+using LeafMutex = Counted<std::mutex, true>;  // a recording's pin and bump locks
+using SubmitMutex = Counted<std::mutex>;      // the submitters' lock
 
-uint32_t layerLocksHeld() { return tlLayerLocks; }
+uint32_t layerLocksHeld() { return tlLayerLocks & ((1u << kLeafShift) - 1); }
+[[maybe_unused]] uint32_t recordingLeavesHeld() { return tlLayerLocks >> kLeafShift; }
 
 // The submitters' lock as submit, flushUploads and a transfer-queue commit take it: uncontended, one try; else the
 // wait is timed (Instruments::submitLockWaits).
-std::unique_lock<LeafMutex> submitters(LeafMutex& m) {
-    if (m.try_lock()) return std::unique_lock<LeafMutex>(m, std::adopt_lock);
+std::unique_lock<SubmitMutex> submitters(SubmitMutex& m) {
+    if (m.try_lock()) return std::unique_lock<SubmitMutex>(m, std::adopt_lock);
     const uint64_t t0 = nowNs();
     m.lock();
     inst.submitLockWaits.fetch_add(1, std::memory_order_relaxed);
     inst.submitLockWaitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
-    return std::unique_lock<LeafMutex>(m, std::adopt_lock);
+    return std::unique_lock<SubmitMutex>(m, std::adopt_lock);
 }
 
 // A lock as the device's entry points take it: uncontended, one try; else the wait is timed and counted by the
@@ -304,6 +310,7 @@ public:
         pending_.clear();
     }
     bool closing() const { return closing_; }  // under the lock
+    bool nothingDeferred() const { return pending_.empty(); }  // under the lock
     // Not held: destroys what was discarded, and what that destruction discards in turn, outside the lock.
     void destroyDiscarded() {
         for (;;) {
@@ -389,6 +396,18 @@ public:
         m_.unlock(taken_);
     }
     void runTaken() { runAll(taken_); }  // unlocked
+    // The two waits the threading model allows on the device's lock (wait(serial) and the reclaim thread's) go through
+    // here: a hold that waits has nothing deferred, run already or never made (asserted in builds with assertions).
+    template <class Cv, class... A>
+    auto waitOn(Cv& cv, A&&... a) {
+        assert(owns_ && taken_.empty() && m_.nothingDeferred() && "a hold waited with callbacks deferred");
+        return cv.wait(*this, std::forward<A>(a)...);
+    }
+    template <class Cv, class T>
+    auto waitUntil(Cv& cv, const T& due) {
+        assert(owns_ && taken_.empty() && m_.nothingDeferred() && "a hold waited with callbacks deferred");
+        return cv.wait_until(*this, due);
+    }
     DeviceUniqueLock(const DeviceUniqueLock&) = delete;
     DeviceUniqueLock& operator=(const DeviceUniqueLock&) = delete;
 
@@ -953,7 +972,7 @@ struct SubmissionState {
     bool finished = false, failed = false;
     uint64_t gpuStartNs = 0, gpuEndNs = 0;
     uint64_t finishedAtNs = 0;  // when its end reached the core (steady clock): Instruments
-    uint64_t endedAtNs = 0;     // when the device ended it, where the backend knows (Core::noteEnded)
+    uint64_t endedAtNs = 0;     // when the device ended it, where the backend knows (Core::backendFinished)
     uint32_t errors = 0;
     std::string what;
     struct Seg {
@@ -1003,11 +1022,8 @@ public:
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
-    void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs) override;
-    void noteEnded(Serial serial, uint64_t hostEndNs) override {
-        DeviceLock l(m_);
-        if (auto it = subs_.find(serial); it != subs_.end()) it->second->endedAtNs = hostEndNs;
-    }
+    void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs,
+                         uint64_t hostEndNs) override;
     void backendLost(const std::string& what) override;
     void raise(const std::string& what) override;
     std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label) override;
@@ -1148,7 +1164,7 @@ public:
     void pump();
     // The backend's queue submission of `rec`, outside the device's lock, with submitM_ held (NX3).
     void handToBackend(const std::shared_ptr<SubmissionRec>& rec);
-    LeafMutex submitM_;  // submitters only: serials reach the backend in order; never held by a recording thread
+    SubmitMutex submitM_;  // submitters only: serials reach the backend in order; never held by a recording thread
 
     // Recursive: an object's destructor takes it, and the last reference to an object may be dropped by a call that
     // already holds it.
@@ -1681,7 +1697,7 @@ bool StagedImpl::commit() {
         // At once, on the transfer queue: a submission of its own, made here.
         std::shared_ptr<SubmissionRec> rec;
         Deferred d;
-        std::unique_lock<LeafMutex> order = submitters(dev_->submitM_);
+        std::unique_lock<SubmitMutex> order = submitters(dev_->submitM_);
         {
             DeviceLockInto l(dev_->m_, d);
             range_->state_ = RangeState::Uploading;
@@ -2853,10 +2869,10 @@ void DeviceImpl::reclaimLoop() {
                 l.lock();
                 continue;
             }
-            reclaimCv_.wait_until(l, due);
+            l.waitUntil(reclaimCv_, due);
             continue;
         }
-        reclaimCv_.wait(l);
+        l.waitOn(reclaimCv_);
     }
 }
 
@@ -3503,7 +3519,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     Deferred d;
     Serial serial = 0;
     std::shared_ptr<SubmissionRec> rec;
-    std::unique_lock<LeafMutex> order = submitters(submitM_);
+    std::unique_lock<SubmitMutex> order = submitters(submitM_);
     {
         DeviceLockInto l(m_, d);  // what it defers runs after the submitters' lock goes
         bool refused = false;
@@ -3875,7 +3891,7 @@ Completion DeviceImpl::wait(Serial serial) {
     l.unlock();  // what this hold deferred runs before it waits
     l.runTaken();
     l.lock();
-    cv_.wait(l, [&] { return delivered_ >= serial; });
+    l.waitOn(cv_, [&] { return delivered_ >= serial; });
     const Completion c = answer(serial);
     if (c.outcome != Outcome::Completed)
         throw SubmissionFailed(serial, c.outcome, "submission " + std::to_string(serial) + " " + outcomeName(c.outcome) +
@@ -4016,7 +4032,7 @@ Serial DeviceImpl::flushUploads() {
     std::shared_ptr<SubmissionRec> rec;
     Deferred d;
     {
-        std::unique_lock<LeafMutex> order = submitters(submitM_);
+        std::unique_lock<SubmitMutex> order = submitters(submitM_);
         {
             DeviceLockInto l(m_, d);
             if (!queuedUploads_.empty()) {
@@ -4176,7 +4192,7 @@ std::span<std::byte> DeviceImpl::slotBytes(Recording& rec, uint32_t slot) {
 }
 
 void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& what, uint64_t gpuStartNs,
-                                 uint64_t gpuEndNs) {
+                                 uint64_t gpuEndNs, uint64_t hostEndNs) {
     RoleScope role_(Role::Delivering);
     {
         DeviceLock l(m_);
@@ -4185,6 +4201,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         it->second->finished = true;
         it->second->gpuStartNs = gpuStartNs, it->second->gpuEndNs = gpuEndNs;
         it->second->finishedAtNs = nowNs();
+        it->second->endedAtNs = hostEndNs;
         if (failed) it->second->failed = true;
         if (failed || !what.empty()) countAgainst(*it->second, what);
     }
@@ -4207,6 +4224,9 @@ void DeviceImpl::backendLost(const std::string& what) {
 }
 
 void DeviceImpl::raise(const std::string& what) {
+    // Recording's fourth entry to the device's lock (the threading model): an error's path, taken with no recording leaf
+    // held. The submitters' lock may be held: a backend's submit raises under it.
+    assert(recordingLeavesHeld() == 0 && "an error was raised under a recording's pin or bump lock");
     DeviceLock l(m_);
     if (tlSubmitting) {  // inside the backend's submission of it, on this thread
         auto it = subs_.find(tlSubmitting);
