@@ -696,7 +696,9 @@ enum class SyncMode : uint8_t {
     MutationOwnWriteMasksOtherQueue,
 };
 
-// What the backend recorded to synchronise (Device::syncCounters), by kind. Counted when recorded.
+// What the backend recorded to synchronise (Device::syncCounters), by kind. Counted when recorded. A submission that
+// runs nothing (writeBuffer: a refused upload) holds, on Vulkan, one full barrier in place of its work, counted in
+// none of these (so fullBarriers stays the oracle's).
 struct SyncCounters {
     uint64_t passes = 0;                 // passes and copies recorded
     uint64_t barriers = 0;               // barriers recorded before passes, copies and uploads (on Vulkan one
@@ -710,6 +712,19 @@ struct SyncCounters {
     uint64_t hostBarriers = 0;           // GPU writes made visible to mapRead at the end of a submission
     uint64_t queueWaits = 0;             // submissions that wait for the other queue
     uint64_t stagingChunks = 0;          // upload staging chunks allocated (pooled: flat once frames repeat)
+    uint64_t stagingChunksFreed = 0;     // of those, released while the device lives
+    // Not a count of events: the bytes of the staging chunks the device holds now. Its bound (C1 K2.h; the policy and
+    // its constants are src/staging.h): after each collection (every beginCommands, and every upload that needs a new
+    // chunk) the pool holds only the chunks the pending uploads use, the chunks submissions still in flight read, the
+    // chunks at least one of the last 64 submissions (on either queue) read, and at most four other chunks of the
+    // smallest size, 4 MiB (the floor, 16 MiB). A chunk is released only once every submission that read it has
+    // completed. A device that makes no call gives nothing back until its next call or its destruction, and what it
+    // then holds is what its last 64 submissions read, not the most it ever held. A new chunk is the upload's size
+    // rounded up to one of eight sizes per doubling (at least 4 MiB), and an upload reuses a free chunk only of at most
+    // twice that size, so a frame that grows slowly adds chunks in the log of its growth, and memory follows uploads
+    // that shrink. On Metal a released chunk leaves this count at once, while its memory stays in the device's residency
+    // set until the set's next commit (at the latest the next submit).
+    uint64_t stagingBytesHeld = 0;
     uint64_t stagedSubmissions = 0;      // submissions whose uploads were staged and copied ahead of the encoder's
                                          // work (on Metal, writes with nothing in flight go in place instead)
 };
@@ -779,7 +794,21 @@ public:
     // Uploads, ordered after every submission made before the call and before the next one; the caller's memory may
     // be reused on return. writeTexture fills one mip of one layer of a single-sample kTexCopyDst texture (the texture,
     // or a view of that mip and layer) from rows of bytesPerRow; a texture the open encoder already uses cannot be its
-    // target (an error: the upload would land before that use).
+    // target (an error: the upload would land before that use). An upload is copied into the device's staging memory
+    // (SyncCounters::stagingBytesHeld), except on Metal with nothing in flight and nothing queued, where it is written in
+    // place. When the staging memory it needs cannot be allocated, the pool first releases its idle chunks and tries
+    // once more; failing that the upload is refused: nothing is queued, and the error is counted (errorCount,
+    // DeviceOptions::onError, naming the target and the size). A refused upload fails the device's next submit call
+    // (C1 K2.i), whichever encoder it consumes, however much later it comes: the one recording at the refusal, else the
+    // next begun (one encoder records at a time). Every submission that call makes (on Vulkan a copy-queue encoder's
+    // two: its uploads' on the main queue and its own, which waits for them) runs nothing on the GPU: not its work, not
+    // the uploads queued for it, which do not land. Each completes in order and fails as a submission the GPU reported
+    // does (SubmitOutcome::Failed: wait throws, notifyCompleted's outcome, failedBetween, mapRead refuses what it would
+    // have written; one more error counted, naming the refusal), so nothing that read the refused upload's target
+    // runs, and an owner of what is uploaded once and reused (SubmitOutcome) learns of it through failedBetween. Nothing
+    // the failed submission would have written may be used, its uploads included; on Metal an upload written in place
+    // before the refusal has already landed. What it used is released as if it had completed (staging memory,
+    // timestamps unwritten), and the device stays usable: later uploads and submissions proceed.
     virtual void writeBuffer(Buffer*, uint64_t offset, const void* data, uint64_t size) = 0;
     virtual void writeTexture(Texture*, const void* data, uint32_t bytesPerRow) = 0;
 

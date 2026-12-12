@@ -128,10 +128,13 @@ class Prepass {
   /// The same for a KernelGeometry (its grid and leaves).
   std::string check(const Surface& surface, const schema::KernelGeometry& geometry) const;
 
-  /// Records the evaluation and fix-up passes over the grid for every step of `leaves`
-  /// (KernelGeometry.params' encoding: leaf_count values, or leaf_count x steps). A grid
-  /// or job of a size abi.h refuses records nothing and returns Outputs with no buffer
-  /// and the reason in Outputs::error. A
+  /// Records three passes over the grid for every step of `leaves` (KernelGeometry.params'
+  /// encoding: leaf_count values, or leaf_count x steps): evaluation, fix-up and flags. For a
+  /// surface's grid (one with cells) it also records the seam's two dispatches, the decision
+  /// in the fix-up pass and the copy in the flags pass, which weld each range that closes on
+  /// itself (abi.h; not under PrepassOptions::bench.no_seam); a curve's grid has none. A job
+  /// of no samples records no pass. A grid or job of a size abi.h refuses records nothing and
+  /// returns Outputs with no buffer and the reason in Outputs::error. A
   /// surface is recorded at most once per submission: its uploads land before the next
   /// submission, so a second recording into the same encoder would overwrite the first's.
   Outputs record(rhi::CommandEncoder& encoder, Surface& surface, const Grid& grid, std::span<const float> leaves);

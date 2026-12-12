@@ -59,6 +59,7 @@
 #include <mach/mach_time.h>
 
 #include "../common.h"
+#include "../staging.h"
 #include "palladion/rhi/metal/native.h"
 #include "test_hooks.h"
 
@@ -72,6 +73,7 @@
 #include <chrono>
 #include <thread>
 #include <condition_variable>
+#include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -81,6 +83,7 @@
 #include <memory>
 #include <mutex>
 #include <new>
+#include <optional>
 #include <set>
 #include <string>
 #include <vector>
@@ -126,7 +129,6 @@ void noteFeedbackDelay(std::chrono::steady_clock::duration d) {
 constexpr NSUInteger kVertexSlotBase = 20;  // argument-table buffer slots 0..3 hold bind groups, 20.. vertex buffers
 static_assert(kVertexSlotBase + kMaxVertexBuffers <= 31);
 constexpr uint64_t kBindArenaBytes = 4ull << 20;
-constexpr uint64_t kStagingChunk = 4ull << 20;
 // The device's timestamp heaps (the file's header comment), filled in turn, and the bounds writeTimestamp keeps
 // (Caps::maxTimestampsPerSubmission, Caps::maxTimestampsInFlight; why they are this low: rhi.h at writeTimestamp).
 // A heap is reused only once none of its entries is in flight, and a live heap after the current one means more
@@ -441,7 +443,8 @@ public:
     bool oracle() const { return sync == SyncMode::Oracle; }
     mutable std::mutex countersMutex;
     SyncCounters counters;
-    void tally(void (*fn)(SyncCounters&)) {
+    template <class F>
+    void tally(F&& fn) {
         std::lock_guard lock(countersMutex);
         fn(counters);
     }
@@ -566,6 +569,7 @@ public:
         SubmitSerial serial;
         id<MTL4CommandAllocator> allocator, uploadAllocator;
         std::vector<uint32_t> timestamps;  // MtlEnc::timestamps
+        bool ranNothing = false;           // a submission that runs nothing (refusedUpload): its timestamps unwritten
     };
     std::deque<Pending> pending;
     std::vector<id<MTL4CommandAllocator>> freeAllocators;
@@ -603,14 +607,10 @@ public:
     };
     void addUpload(Upload, const Use&, SyncState&);
     std::vector<Upload> uploads;
-    struct Chunk {
-        id<MTLBuffer> buffer;
-        uint64_t used = 0;
-        SubmitSerial serial = 0;
-    };
-    std::vector<Chunk> chunks;
-    std::deque<Chunk> busyChunks;
-    std::vector<Chunk> freeChunks;
+    using StagingChunk = StagingPool<id<MTLBuffer>>::Chunk;
+    StagingPool<id<MTLBuffer>> staging;  // the upload staging pool (src/staging.h)
+    bool allocStaging(StagingChunk&, uint64_t request);
+    void releaseStaging(StagingChunk&);
 
     struct Garbage {
         SubmitSerial serial;
@@ -869,6 +869,33 @@ public:
         feedback->cv.notify_all();
     }
     Errors& errorSink() override { return errors; }
+    // A refused upload (C1 K2.i; rhi.h, writeBuffer): the next submit commits nothing and its submission fails. Its
+    // message.
+    std::optional<std::string> refusedUpload;
+    void refuseUpload(const char* fmt, ...) __attribute__((format(printf, 2, 3))) {
+        char text[512];
+        va_list ap;
+        va_start(ap, fmt);
+        std::vsnprintf(text, sizeof text, fmt, ap);
+        va_end(ap);
+        errors.report("%s", text);
+        if (!refusedUpload) refusedUpload = text;
+    }
+    // A submission that runs nothing: failed, its outcome known at once (no commit, so no feedback to wait for).
+    void failNothingRun(SubmitSerial s) {
+        const std::string message = "submission " + std::to_string(s) + ": runs nothing: an upload it would have " +
+                                    "carried was refused (" + *refusedUpload + ")";
+        errors.report("metal: %s", message.c_str());
+        SubmitSerial through;
+        {
+            std::lock_guard lock(feedback->mutex);
+            feedback->failed.emplace(s, message);
+            feedback->report(s);
+            through = feedback->through;
+        }
+        if (through) feedback->raise(through);
+        feedback->cv.notify_all();
+    }
     std::vector<Buffer*> uploadReadbacks;  // readback buffers the queued uploads write (SyncState::uploadedBy)
     std::vector<Buffer*> uploadWholes;     // of those, the ones an upload writes all of (noteReadbackWrite)
     std::set<SubmitSerial> lostSignals;  // testing::loseCompletionSignal: submit signals no event for these
@@ -987,6 +1014,7 @@ public:
         delete x;
     }
 
+    // Copies an upload into the staging pool: the chunk and offset, or nil (the upload is refused).
     std::pair<id<MTLBuffer>, uint64_t> stage(const void* data, uint64_t size);
     void writeBuffer(Buffer*, uint64_t, const void*, uint64_t) override;
     void writeTexture(Texture*, const void*, uint32_t) override;
@@ -1709,29 +1737,46 @@ ComputePipeline* MtlDev::createComputePipeline(const ComputePipelineDesc& d) {
 // Uploads and submission
 // ---------------------------------------------------------------------------------------------------------------------
 
+bool MtlDev::allocStaging(StagingChunk& c, uint64_t request) {
+    if (stagingAllocationFails()) return false;  // testing::failStagingAllocations
+    if (c.size > device.maxBufferLength) c.size = request;  // the rounding, not the request, is over
+    if (c.size > device.maxBufferLength) return false;
+    id<MTLBuffer> b = [device newBufferWithLength:c.size options:MTLResourceStorageModeShared];
+    if (!b) return false;
+    b.label = @"rhi upload staging";
+    track(b);
+    c.native = b;
+    c.mapped = static_cast<uint8_t*>(b.contents);
+    c.bytes = b.allocatedSize;
+    tally([&](SyncCounters& k) { ++k.stagingChunks, k.stagingBytesHeld += c.bytes; });
+    return true;
+}
+
+void MtlDev::releaseStaging(StagingChunk& c) {
+    [residency removeAllocation:c.native];
+    residencyDirty = true;
+    c.native = nil;
+    tally([&](SyncCounters& k) { ++k.stagingChunksFreed, k.stagingBytesHeld -= c.bytes; });
+}
+
 std::pair<id<MTLBuffer>, uint64_t> MtlDev::stage(const void* data, uint64_t size) {
     const uint64_t aligned = (size + 15) & ~uint64_t(15);
-    if (chunks.empty() || chunks.back().used + aligned > chunks.back().buffer.length) {
-        collect();
-        Chunk c;
-        auto it = std::find_if(freeChunks.begin(), freeChunks.end(), [&](const Chunk& f) { return f.buffer.length >= aligned; });
-        if (it != freeChunks.end()) {
-            c = *it;
-            freeChunks.erase(it);
-        } else {
-            c.buffer = [device newBufferWithLength:std::max(kStagingChunk, aligned) options:MTLResourceStorageModeShared];
-            c.buffer.label = @"rhi upload staging";
-            track(c.buffer);
-            tally([](SyncCounters& k) { ++k.stagingChunks; });
-        }
-        c.used = 0;
-        chunks.push_back(c);
-    }
-    Chunk& c = chunks.back();
-    const uint64_t offset = c.used;
-    std::memcpy(static_cast<uint8_t*>(c.buffer.contents) + offset, data, size);
-    c.used += aligned;
-    return {c.buffer, offset};
+    if (!staging.fits(aligned)) collect();
+    const auto slice = staging.take(
+        aligned,
+        [&](StagingChunk& c, uint64_t request, bool retry) {
+            // The chunks just released leave the residency set only when it is committed: commit it before trying
+            // again, so their memory can back the new chunk. Every chunk removed was read only by completed work.
+            if (retry && residencyDirty) {
+                [residency commit];
+                residencyDirty = false;
+            }
+            return allocStaging(c, request);
+        },
+        [&](StagingChunk& c) { releaseStaging(c); });
+    if (!slice.chunk) return {nil, 0};
+    std::memcpy(slice.chunk->mapped + slice.offset, data, size);
+    return {slice.chunk->native, slice.offset};
 }
 
 void MtlDev::addUpload(Upload u, const Use& use, SyncState& st) {
@@ -1759,8 +1804,13 @@ void MtlDev::writeBuffer(Buffer* b, uint64_t offset, const void* data, uint64_t 
         if (offset == 0 && size == b->desc.size) x->sync.writtenBy = x->sync.uploadedBy = x->sync.coveredFrom = 0;
         return;
     }
-    auto [staging, stagingOffset] = stage(data, size);
-    addUpload({staging, stagingOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
+    auto [chunk, chunkOffset] = stage(data, size);
+    if (!chunk) {
+        refuseUpload("writeBuffer: buffer '%s': the upload of %llu bytes is refused, its staging memory not allocated",
+                     b->desc.label, (unsigned long long)size);
+        return;
+    }
+    addUpload({chunk, chunkOffset, x->buf, nil, 0, 0, offset, size, 0, 0, 0, {}}, uploadUse(b), x->sync);
     if ((b->desc.usage & kBufReadback) && std::find(uploadReadbacks.begin(), uploadReadbacks.end(), b) == uploadReadbacks.end())
         uploadReadbacks.push_back(b);
     if ((b->desc.usage & kBufReadback) && offset == 0 && size == b->desc.size) uploadWholes.push_back(b);
@@ -1777,8 +1827,13 @@ void MtlDev::writeTexture(Texture* t, const void* data, uint32_t bytesPerRow) {
         return;
     }
     const uint64_t size = uint64_t(bytesPerRow) * t->desc.height;
-    auto [staging, stagingOffset] = stage(data, size);
-    addUpload({staging, stagingOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
+    auto [chunk, chunkOffset] = stage(data, size);
+    if (!chunk) {
+        refuseUpload("writeTexture: texture '%s': the upload of %llu bytes is refused, its staging memory not "
+                     "allocated", t->desc.label, (unsigned long long)size);
+        return;
+    }
+    addUpload({chunk, chunkOffset, nil, x->tex, v->baseMip, v->baseLayer, 0, size, bytesPerRow, t->desc.width,
                t->desc.height, {}},
               uploadUse(t), x->sync);
 }
@@ -1824,7 +1879,10 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     // Tracked for the bracket check (settleBrackets): a submission with timestamps, and any other while one with
     // timestamps is not settled. Its last command buffer gets GPU work of its own, so every commit's feedback carries
     // GPU times.
-    const bool track = !e->ended.empty() || unsettled > 0;
+    // An upload refused since the last submit (C1 K2.i): this submission commits nothing (neither the uploads nor the
+    // encoder's command buffers) and fails; the queue still signals its serial after the work before it.
+    const bool nothingRun = refusedUpload.has_value();
+    const bool track = !nothingRun && (!e->ended.empty() || unsettled > 0);
     if (track) {
         id<MTL4ComputeCommandEncoder> ce = [e->cmd computeCommandEncoder];
         ce.label = @"rhi timestamp tail";
@@ -1837,7 +1895,18 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     id<MTL4CommandBuffer> cmds[2];  // the next commit's: the uploads' and one of the encoder's
     NSUInteger count = 0;
     id<MTL4CommandAllocator> uploadAllocator = nil;
-    if (!uploads.empty()) {
+    if (!uploads.empty() && nothingRun) {
+        uploads.clear();
+        for (Buffer* b : uploadReadbacks) {  // they would have ridden this one
+            static_cast<MtlBuf*>(b)->sync.uploadedBy = serial;
+            noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(uploadWholes, b) != uploadWholes.end());
+        }
+        uploadReadbacks.clear();
+        uploadWholes.clear();
+        uploadBatch = 0;
+        uploadSync = {};
+        staging.submitted(serial);
+    } else if (!uploads.empty()) {
         if (!freeAllocators.empty()) {
             uploadAllocator = freeAllocators.back();
             freeAllocators.pop_back();
@@ -1917,11 +1986,7 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
         uploadSync = {};
         cmds[count++] = uc;
         freeCommandBuffers.push_back(uc);
-        for (Chunk& c : chunks) {
-            c.serial = serial;
-            busyChunks.push_back(c);
-        }
-        chunks.clear();
+        staging.submitted(serial);
     }
     if (residencyDirty) {
         [residency commit];
@@ -2004,26 +2069,31 @@ SubmitSerial MtlDev::submit(CommandEncoder* ce) {
     };
     // Each command buffer a timestamp ended: nothing after it starts before its sample is written (header comment;
     // writeTimestamp made the event).
-    for (id<MTL4CommandBuffer> c : e->ended) {
-        cmds[count++] = c;
+    if (nothingRun) {
+        failNothingRun(serial);  // its command buffers are let go uncommitted
+    } else {
+        for (id<MTL4CommandBuffer> c : e->ended) {
+            cmds[count++] = c;
+            commit();
+            [queue signalEvent:tsEvent value:++tsEventValue];
+            [queue waitForEvent:tsEvent value:tsEventValue];
+            freeCommandBuffers.push_back(c);
+        }
+        cmds[count++] = e->cmd;
         commit();
-        [queue signalEvent:tsEvent value:++tsEventValue];
-        [queue waitForEvent:tsEvent value:tsEventValue];
-        freeCommandBuffers.push_back(c);
     }
-    cmds[count++] = e->cmd;
-    commit();
     for (Buffer* b : e->readbackWrites) {
         static_cast<MtlBuf*>(b)->sync.writtenBy = serial;
         noteReadbackWrite(static_cast<MtlBuf*>(b)->sync, serial, std::ranges::find(e->readbackWholes, b) != e->readbackWholes.end());
     }
     if (!lostSignals.erase(serial)) [queue signalEvent:event value:serial];
     committed.store(serial);
-    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps)});
+    pending.push_back({serial, e->allocator, uploadAllocator, std::move(e->timestamps), nothingRun});
     for (MtlTex* t : e->handedOff) t->sync.heldFrom = serial;
     if (e->tableSettle) e->tableSettle->serial = serial;
     for (MtlTex* t : e->takenBack) t->sync.reacquiring = false;
-    freeCommandBuffers.push_back(e->cmd);  // reusable once committed
+    if (!nothingRun) freeCommandBuffers.push_back(e->cmd);  // reusable once committed
+    refusedUpload.reset();
     open = nullptr;
     delete e;
     if (oracle()) settle(serial);  // one frame in flight
@@ -2069,7 +2139,9 @@ void MtlDev::collect() {
     const SubmitSerial done = event.signaledValue;
     while (!pending.empty() && pending.front().serial <= done) {
         Pending& p = pending.front();
-        if (!p.timestamps.empty()) {
+        if (p.ranNothing) {
+            for (uint32_t t : p.timestamps) --tsHeaps[t / kHeapEntries].live;  // never written, never read
+        } else if (!p.timestamps.empty()) {
             std::vector<uint64_t> ns(p.timestamps.size());
             const NSUInteger entry = [device sizeOfCounterHeapEntry:MTL4CounterHeapTypeTimestamp];
             size_t missing = 0;
@@ -2106,10 +2178,7 @@ void MtlDev::collect() {
         if (p.uploadAllocator) freeAllocators.push_back(p.uploadAllocator);
         pending.pop_front();
     }
-    while (!busyChunks.empty() && busyChunks.front().serial <= done) {
-        freeChunks.push_back(busyChunks.front());
-        busyChunks.pop_front();
-    }
+    staging.collect(done, lastSerial, [&](StagingChunk& c) { releaseStaging(c); });
     while (!pendingRanges.empty() && pendingRanges.front().first <= done) {
         freeBindRange(pendingRanges.front().second.first, pendingRanges.front().second.second);
         pendingRanges.pop_front();

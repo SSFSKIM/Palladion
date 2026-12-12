@@ -73,3 +73,8 @@ fix = "Narrow the curve's parameter range, or plot a smoother function (an oscil
 severity = "error"
 summary = "A parametric surface's position reaches a sampled function, which only the CPU evaluates, while the surface's position is evaluated on the GPU."
 fix = "Express the surface's position without the sampled function (trace the function itself), or sample the surface into a mesh at build."
+
+[BUILD_INTERNAL]
+severity = "error"
+summary = "A build stage caught a defect of the engine; the scene is not at fault. The message names the stage and what it caught (for the step bake, the clip and the frame)."
+fix = "Report the message with the script."

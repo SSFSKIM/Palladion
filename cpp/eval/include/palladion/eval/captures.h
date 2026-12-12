@@ -139,8 +139,11 @@ class ClipGraph {
     schema::ClipContent kind = schema::ClipContent::NONE;
     bool from_current = false;  // starts from the current value: has a Start
     std::int32_t pred = -1;     // that value's clip, or -1 for the base value
-    /// The reads of its own expressions (Composition.reads indices, sorted).
+    /// The reads of its own expressions (Composition.reads indices, sorted). A StepClip's
+    /// (C3 AD13) live reads are none: at render its value is its bake, as a Spring's is, and
+    /// only the step stage takes its step's live reads (`step_live`; step_bake.h).
     std::vector<std::uint32_t> live, captured;
+    std::vector<std::uint32_t> step_live;
     bool captures() const { return !captured.empty() || kind == schema::ClipContent::WarpClip; }
   };
   struct Track {
@@ -164,11 +167,14 @@ class ClipGraph {
 
   /// Which clips a computation at `at` leaves out (the header): every clip that
   /// starts then, zero-length steps included when `steps` is set (state 1), else
-  /// those of positive length (state 2); and the reading clip, when `self`.
+  /// those of positive length (state 2); and the reading clip, when `self`. With
+  /// `shows`, none: state 3 at `at`, what a frame shows (a read the step stage takes
+  /// at a frame; no computation of the header reads it).
   struct Leave {
     std::int64_t at = 0;
     bool steps = false;
     bool self = false;
+    bool shows = false;
   };
   /// The part of one state a set of reads takes: the steps to run (positions in
   /// `steps().order`, ascending), found through what is in force in that state (a
@@ -192,6 +198,20 @@ class ClipGraph {
     std::vector<Memo> needs;
   };
   Plan plan(const Memo& m) const;
+
+  /// The walk of a set of live reads in the state `leave` names, `reader` reading them
+  /// (for the step stage, step_bake.h: the steps a read of a step clip's step waits for).
+  std::shared_ptr<const Walk> walk_of(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader) const {
+    return walk(std::move(reads), -1, leave, reader);
+  }
+  /// The StepClips (C3 AD13) advancing at instant `leave.at` (running from before it, or
+  /// ending there) that what `reads` take in that state can depend on: through the steps
+  /// they wait for, the clips those select by their spans, and the starts, ends and
+  /// captures taken at that instant, transitively, over every operand of every expression on
+  /// the way. From the package alone: nothing is evaluated. Appended to `out` as (track,
+  /// clip), sorted and unique.
+  void steps_reached(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
+                     std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
 
   /// EXPR_READ_CYCLE for computations that need one another, AMBIGUOUS_PREDECESSOR
   /// for a tie a state exposes (the header); true when there is neither.

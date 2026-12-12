@@ -9,7 +9,7 @@ pld_shader_library(pld_rhi_battery_shaders NAMESPACE palladion::rhi::battery
 add_executable(pld_rhi_battery
   battery_main.cpp smoke_test.cpp basics_test.cpp portability_test.cpp negative_test.cpp hazard_test.cpp inflight_test.cpp
   resources_test.cpp cache_test.cpp variants_test.cpp variants_vk.cpp
-  handoff_test.cpp differential_test.cpp timing_test.cpp failure_test.cpp mutant_program.cpp ../sync_model.cpp)
+  handoff_test.cpp differential_test.cpp timing_test.cpp failure_test.cpp staging_test.cpp refused_test.cpp mutant_program.cpp ../sync_model.cpp)
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(variants_vk.cpp handoff_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
 if(APPLE)

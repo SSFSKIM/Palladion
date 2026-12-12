@@ -1,0 +1,8 @@
+C1 target on top, source listed: list ['b', 'o'] paints ['b', 'o']
+C2 target new, source in a listed group: list ['g', 'q'] paints ['t', 'r', 'q']
+C3 target on top, source in a listed group: list ['g', 'q'] paints ['t', 'r', 'q']
+C4 target in a later listed group: list ['h', 'j'] paints ['q', 't', 'r']
+C5 target in an earlier listed group: list ['j', 'h'] paints ['r', 't', 'q']
+C6 target listed after the source: list ['b', 'o'] paints ['b', 'o']
+C7 target listed before the source: list ['b', 'o'] paints ['b', 'o']
+C8 target a member of the source's group: list ['g'] paints ['t', 'r']

@@ -1,0 +1,45 @@
+population: 4575 scenes, 1021 files, 330 videos, the 407 play-count scenes left out (61 scenes ended in an error)
+plays with an updater on the scene at begin: 34479; of them a family changed member count across begin: 654
+  with an animation whose begin writes its family (authored start): 20729; and a live updater (candidates): 20554
+candidates recorded: 20554 plays; 2476 scenes, 609 files, 292 videos; structural among them: 577
+outcomes: {'same': 20529, 'differs': 25}
+differs after dt 0: 25 plays; 22 scenes, 16 files, 11 videos
+  persists (frame 1 or the end): 0 plays; 0 scenes, 0 files, 0 videos
+  one frame: 25 plays; 22 scenes, 16 files, 11 videos
+  structural among them (S could not put back new members): 0
+  by animation class (a play counts under each class whose swap alone differs):
+    Create: 16 plays; 15 scenes, 9 files, 7 videos; persists 0
+    FadeIn: 5 plays; 5 scenes, 5 files, 2 videos; persists 0
+    Write: 4 plays; 2 scenes, 2 files, 2 videos; persists 0
+  updaters whose holder or state differs: {'dt / one frame': 3, 'no dt / one frame': 20}
+  plays with a dt updater differing: 3 plays; 3 scenes, 3 files, 2 videos; persists 0
+  plays with a no-dt updater differing: 16 plays; 13 scenes, 13 files, 9 videos; persists 0
+reach bound (C3's): plays with a dt updater reaching an authored family: 1868 plays; 208 scenes, 117 files, 48 videos; no-dt: 368 plays; 76 scenes, 41 files, 35 videos
+  differing plays outside the reach bound: 20
+rider errors in the parent (play left uncounted): 0 []
+cost: 20554 candidates, 1710.3 s in children, 83 ms per candidate; parent rider seconds 1754.1
+reach bound by animation class (upper bound; plays where a live updater can reach the leaf's mobject or its target):
+  _MethodAnimation: mobject/dt 943 plays; 225 scenes, 140 files, 68 videos; mobject/no dt 2431 plays; 739 scenes, 335 files, 208 videos; target/dt 728 plays; 138 scenes, 87 files, 31 videos; target/no dt 112 plays; 38 scenes, 20 files, 13 videos
+  FadeIn: mobject/dt 1041 plays; 193 scenes, 107 files, 45 videos; mobject/no dt 208 plays; 54 scenes, 26 files, 21 videos; target/dt 1041 plays; 193 scenes, 107 files, 45 videos; target/no dt 208 plays; 54 scenes, 26 files, 21 videos
+  FadeOut: mobject/dt 424 plays; 155 scenes, 95 files, 34 videos; mobject/no dt 42 plays; 25 scenes, 23 files, 17 videos; target/dt 415 plays; 147 scenes, 90 files, 30 videos; target/no dt 34 plays; 17 scenes, 15 files, 10 videos
+  Write: mobject/dt 423 plays; 156 scenes, 90 files, 36 videos; mobject/no dt 70 plays; 33 scenes, 15 files, 11 videos
+  Create: mobject/dt 362 plays; 123 scenes, 77 files, 34 videos; mobject/no dt 53 plays; 30 scenes, 20 files, 15 videos
+  replaced_source: mobject/dt 251 plays; 31 scenes, 29 files, 14 videos; mobject/no dt 32 plays; 3 scenes, 3 files, 1 videos
+  Indicate: mobject/dt 227 plays; 113 scenes, 69 files, 33 videos; mobject/no dt 179 plays; 89 scenes, 60 files, 50 videos; target/dt 219 plays; 105 scenes, 63 files, 31 videos; target/no dt 80 plays; 30 scenes, 12 files, 9 videos
+  ShowPassingFlash: mobject/dt 136 plays; 68 scenes, 50 files, 28 videos; mobject/no dt 37 plays; 18 scenes, 7 files, 5 videos
+  Transform: mobject/dt 100 plays; 35 scenes, 30 files, 16 videos; mobject/no dt 9 plays; 7 scenes, 6 files, 3 videos; target/dt 99 plays; 34 scenes, 29 files, 15 videos; target/no dt 5 plays; 5 scenes, 5 files, 2 videos
+  GrowArrow: mobject/dt 66 plays; 40 scenes, 27 files, 16 videos; mobject/no dt 7 plays; 6 scenes, 6 files, 3 videos; target/dt 66 plays; 40 scenes, 27 files, 16 videos; target/no dt 7 plays; 6 scenes, 6 files, 3 videos
+  ReplacementTransform: mobject/dt 48 plays; 30 scenes, 28 files, 13 videos; mobject/no dt 5 plays; 5 scenes, 5 files, 2 videos; target/dt 49 plays; 31 scenes, 29 files, 14 videos; target/no dt 3 plays; 3 scenes, 3 files, 1 videos
+  GrowFromCenter: mobject/dt 41 plays; 28 scenes, 12 files, 9 videos; mobject/no dt 4 plays; 4 scenes, 4 files, 2 videos; target/dt 41 plays; 28 scenes, 12 files, 9 videos; target/no dt 4 plays; 4 scenes, 4 files, 2 videos
+  TransformFromCopy: mobject/dt 10 plays; 9 scenes, 8 files, 6 videos; mobject/no dt 1 plays; 1 scenes, 1 files, 1 videos; target/dt 10 plays; 9 scenes, 8 files, 6 videos; target/no dt 23 plays; 17 scenes, 15 files, 12 videos
+  ChangeDecimalToValue: mobject/no dt 13 plays; 5 scenes, 4 files, 4 videos
+  UpdateFromAlphaFunc: mobject/dt 9 plays; 7 scenes, 7 files, 3 videos; mobject/no dt 4 plays; 4 scenes, 4 files, 2 videos
+  GrowFromEdge: mobject/dt 5 plays; 2 scenes, 2 files, 2 videos; mobject/no dt 6 plays; 4 scenes, 2 files, 1 videos; target/dt 5 plays; 2 scenes, 2 files, 2 videos; target/no dt 6 plays; 4 scenes, 2 files, 1 videos
+  DrawBorderThenFill: mobject/dt 4 plays; 4 scenes, 3 files, 1 videos
+  Rotate: mobject/dt 1 plays; 1 scenes, 1 files, 1 videos; mobject/no dt 3 plays; 2 scenes, 2 files, 2 videos; target/dt 1 plays; 1 scenes, 1 files, 1 videos
+  MoveAlongPath: mobject/dt 2 plays; 1 scenes, 1 files, 1 videos; mobject/no dt 2 plays; 2 scenes, 1 files, 1 videos
+  FadeTransform: mobject/dt 2 plays; 2 scenes, 2 files, 2 videos; target/dt 2 plays; 2 scenes, 2 files, 2 videos
+  GrowFromPoint: mobject/dt 1 plays; 1 scenes, 1 files, 1 videos; target/dt 1 plays; 1 scenes, 1 files, 1 videos
+  UpdateFromFunc: mobject/no dt 1 plays; 1 scenes, 1 files, 1 videos
+  Wiggle: mobject/dt 1 plays; 1 scenes, 1 files, 1 videos
+  Restore: mobject/no dt 1 plays; 1 scenes, 1 files, 1 videos; target/no dt 1 plays; 1 scenes, 1 files, 1 videos

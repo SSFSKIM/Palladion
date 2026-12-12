@@ -1,0 +1,98 @@
+# (c), under the release's skipping play
+population: 1021 files (all unique files that define a construct; chosen by syntax only in that), 4983 scenes; failed to import 4 Counter({'FileNotFoundError': 2, 'ModuleNotFoundError': 1, 'ValueError': 1}); scenes raised 163 Counter({'ValueError': 79, 'ClearanceError': 56, 'KeyError': 12, 'CoherenceError': 6, 'QuantityError': 6, 'AttributeError': 2, 'AssertionError': 1, 'NotImplementedError': 1})
+play-count check against the census (full loop): 407 scenes differ and are left out; 0 scenes not in the census
+   differs: ('alg1-slope-as-rate', 'scenes.py', 'S12_NegativeZero') census 34 skip 33
+   differs: ('amc10-u1c02-make-it-smaller', 'scenes.py', 'S10_Greedy') census 39 skip 38
+   differs: ('amc10-u1c02-make-it-smaller', 'scenes.py', 'S11_CheckTheBlocks') census 40 skip 39
+   differs: ('amc10-u2c01-choosing-unknowns', 'scenes.py', 'S10_QuizCombine') census 21 skip 20
+   differs: ('amc10-u2c01-choosing-unknowns', 'scenes.py', 'S14_SeqCases') census 36 skip 35
+   differs: ('amc10-u2c02-rates-ratios', 'scenes.py', 'S13_ShipSolve') census 47 skip 46
+   differs: ('amc10-u2c04-factor-first', 'repair/scenes.py', 'S08_CubesFactor') census 24 skip 23
+   differs: ('amc10-u2c04-factor-first', 'scenes.py', 'S08_CubesFactor') census 24 skip 23
+   differs: ('amc10-u2c07-recursion-telescoping', 'scenes.py', 'S08_FactorialSolve') census 42 skip 41
+   differs: ('amc10-u2c07-recursion-telescoping', 'scenes.py', 'S11_FunctionWhy') census 30 skip 29
+   differs: ('amc10-u2c08-functions-graphs', 'scenes.py', 'S08_FlatFloor') census 39 skip 38
+   differs: ('amc10-u2c09-which-idea-algebra', 'scenes.py', 'S20_P6Solve') census 19 skip 20
+   differs: ('amc10-u3c02-complement', 'scenes.py', 'S07_DiceCount') census 33 skip 32
+   differs: ('amc10-u3c02-complement', 'scenes.py', 'S13_HundredSolve') census 23 skip 24
+   differs: ('amc10-u3c03-overcounting', 'scenes.py', 'S06_CoursesSolve') census 36 skip 35
+   differs: ('amc10-u3c05-counting-two-ways', 'scenes.py', 'S03_MagicNumbers') census 40 skip 41
+   differs: ('amc10-u3c05-counting-two-ways', 'scenes.py', 'S11_TowerCount') census 30 skip 29
+   differs: ('amc10-u3c05-counting-two-ways', 'scenes.py', 'S13_UpnoPair') census 41 skip 40
+   differs: ('amc10-u4c04-which-idea-counting', 'scenes.py', 'S08_LinesValues') census 44 skip 43
+   differs: ('amc10-u4c04-which-idea-counting', 'scenes.py', 'S14_DieSolve') census 53 skip 52
+   differs: ('amc10-u5c01-prime-factorization', 'scenes.py', 'S05_SquaresCubes') census 30 skip 29
+   differs: ('amc10-u5c01-prime-factorization', 'scenes.py', 'S11_SquareDivisorSolve') census 37 skip 36
+   differs: ('amc10-u5c02-divisibility-gcd', 'scenes.py', 'S02_NineTest') census 34 skip 33
+   differs: ('amc10-u5c03-parity', 'repair/scenes.py', 'S08_PolySolve') census 37 skip 38
+   differs: ('amc10-u5c03-parity', 'scenes.py', 'S08_PolySolve') census 37 skip 38
+   differs: ('amc10-u6c02-right-triangles', 'scenes.py', 'S02_SpecialTriangles') census 35 skip 34
+   differs: ('amc10-u6c04-area', 'scenes.py', 'S05_SplitBase') census 22 skip 21
+   differs: ('amc10-u6c06-tangents', 'scenes.py', 'S09_Pose2021') census 9 skip 8
+   differs: ('amc10-u6c07-coordinates', 'repair/scenes.py', 'S02_DartSolve') census 37 skip 36
+   differs: ('amc10-u6c07-coordinates', 'repair/scenes.py', 'S08_TriangleArea') census 38 skip 37
+   differs: ('amc10-u6c07-coordinates', 'repair/scenes.py', 'S10_ShoelaceLaces') census 35 skip 34
+   differs: ('amc10-u6c07-coordinates', 'scenes.py', 'S02_DartSolve') census 37 skip 36
+   differs: ('amc10-u6c07-coordinates', 'scenes.py', 'S08_TriangleArea') census 38 skip 37
+   differs: ('amc10-u6c07-coordinates', 'scenes.py', 'S10_ShoelaceLaces') census 35 skip 34
+   differs: ('amc10-u6c08-moves-shapes', 'scenes.py', 'S06_Trapezoid') census 29 skip 28
+   differs: ('amc10-u6c08-moves-shapes', 'scenes.py', 'S16_Recap') census 19 skip 18
+   differs: ('amc10-u7c02-sixteen-to-twenty', 'scenes.py', 'S18_P20Rectangle') census 37 skip 38
+   differs: ('ap1-u1c01-vectors-1d-motion', 'repair/scenes.py', 'S02_ScalarsVectors') census 27 skip 26
+   differs: ('ap1-u1c01-vectors-1d-motion', 'repair/scenes.py', 'S04_AddingAlongLine') census 36 skip 35
+   differs: ('ap1-u1c01-vectors-1d-motion', 'scenes.py', 'S02_ScalarsVectors') census 27 skip 26
+counted: 4576 scenes, 128752 plays
+
+## denominator: Transform begins (isinstance of the release's Transform), by class and whether the family changed
+  FadeIn: 52533 begins; changed 0 (stays) + 0 (replaced); unchanged 52533 + 0
+  FadeOut: 37690 begins; changed 0 (stays) + 0 (replaced); unchanged 37690 + 0
+  _MethodAnimation: 30609 begins; changed 11 (stays) + 0 (replaced); unchanged 30598 + 0
+  Indicate: 13705 begins; changed 0 (stays) + 0 (replaced); unchanged 13705 + 0
+  ReplacementTransform: 5067 begins; changed 0 (stays) + 1634 (replaced); unchanged 0 + 3433
+  Transform: 4214 begins; changed 546 (stays) + 0 (replaced); unchanged 3668 + 0
+  GrowArrow: 3931 begins; changed 0 (stays) + 0 (replaced); unchanged 3931 + 0
+  GrowFromCenter: 2935 begins; changed 0 (stays) + 0 (replaced); unchanged 2935 + 0
+  TransformFromCopy: 2025 begins; changed 909 (stays) + 0 (replaced); unchanged 1116 + 0
+  GrowFromEdge: 1580 begins; changed 0 (stays) + 0 (replaced); unchanged 1580 + 0
+  Rotate: 388 begins; changed 0 (stays) + 0 (replaced); unchanged 388 + 0
+  GrowFromPoint: 106 begins; changed 0 (stays) + 0 (replaced); unchanged 106 + 0
+  Pulse: 64 begins; changed 0 (stays) + 0 (replaced); unchanged 64 + 0
+  MoveToTarget: 55 begins; changed 0 (stays) + 0 (replaced); unchanged 55 + 0
+  ApplyFunction: 49 begins; changed 0 (stays) + 0 (replaced); unchanged 49 + 0
+  ApplyMatrix: 20 begins; changed 0 (stays) + 0 (replaced); unchanged 20 + 0
+  Restore: 12 begins; changed 0 (stays) + 0 (replaced); unchanged 12 + 0
+  Swap: 6 begins; changed 0 (stays) + 0 (replaced); unchanged 6 + 0
+  ApplyPointwiseFunction: 3 begins; changed 0 (stays) + 0 (replaced); unchanged 3 + 0
+  CyclicReplace: 2 begins; changed 0 (stays) + 0 (replaced); unchanged 2 + 0
+  all: 154994 begins, 3100 changed a family (stays 1466, replaced 1634)
+  of the changed: padding copies gained in 3100, a member pushed under a new group in 919
+
+## narrow: a later Scene.replace of a strict member of a family an earlier alignment changed: 10 edits, 3 scenes, 3 files
+   by kind: {'replace': 10}  by the transform's class: {'TransformFromCopy': 10}
+   parent list changed by the alignment itself: 0
+   e.g. linalg-u2c02-complete-solution/source/scenes.py:193 S03_Solvability: replace of a MathTexPart (play 5, ['ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:188 (play 3)
+   e.g. linalg-u2c02-complete-solution/source/scenes.py:193 S03_Solvability: replace of a MathTexPart (play 5, ['ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:188 (play 3)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. linalg-u3c03-gram-schmidt/source/scenes.py:1108 S09_LeastSquaresQR: replace of a MathTexPart (play 8, ['FadeOut', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:1098 (play 4)
+   e.g. amc10-u2c07-recursion-telescoping/source/scenes.py:136 S02_FirstTerms: replace of a MathTex (play 23, ['ReplacementTransform']) through TransformFromCopy at scenes.py:93 (play 2)
+
+## wide: every later list edit through such a family: 587 edits, 44 scenes, 32 files
+   by kind: {'TransformMatchingShapes': 10, 'TransformMatchingTex': 21, 'replace': 10, 'remove': 546}  by the transform's class: {'TransformFromCopy': 475, 'Transform': 106, '_MethodAnimation': 6}
+   parent list changed by the alignment itself: 224
+   e.g. calcab-u2c01-defining-derivative/source/scenes.py:1241 S08_Worked: TransformMatchingShapes of a MathTex (play 14, between plays) through TransformFromCopy at scenes.py:1230 (play 10)
+   e.g. amc10-u5c05-digits-bases/source/scenes.py:1049 S11_Repeating: TransformMatchingTex of a MathTex (play 17, between plays) through TransformFromCopy at scenes.py:1044 (play 16)
+   e.g. pilot-spec2-opus-u5c02-torque-rotational-inertia/source/scenes.py:651 S04_Formalize: TransformMatchingTex of a MathTex (play 21, between plays) through TransformFromCopy at scenes.py:616 (play 7)
+   e.g. hostval-u1c01-moles-mass-spectra/source/scenes.py:236 S02_CountingByWeighing: TransformMatchingShapes of a MathTexPart (play 17, between plays) through TransformFromCopy at scenes.py:194 (play 9)
+   e.g. hostval-u1c01-moles-mass-spectra/source/scenes.py:414 S04_WhyTheMole: TransformMatchingTex of a MathTex (play 17, between plays) through TransformFromCopy at scenes.py:413 (play 17)
+   e.g. linalg-u2c02-complete-solution/source/scenes.py:193 S03_Solvability: replace of a MathTexPart (play 5, ['ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:188 (play 3)
+   e.g. linalg-u2c02-complete-solution/source/scenes.py:193 S03_Solvability: replace of a MathTexPart (play 5, ['ReplacementTransform', 'ReplacementTransform', 'ReplacementTransform']) through TransformFromCopy at scenes.py:188 (play 3)
+   e.g. pilot-spec2-astra-u5c02-torque-rotational-inertia/source/scenes_last.py:72 S17_TheCancellation: TransformMatchingTex of a VGroup (play 15, between plays) through TransformFromCopy at scenes_last.py:60 (play 9)
+   e.g. pilot-spec2-astra-u5c02-torque-rotational-inertia/source/scenes_last.py:72 S17_TheCancellation: TransformMatchingTex of a VGroup (play 15, between plays) through TransformFromCopy at scenes_last.py:65 (play 13)
+   e.g. pilot-spec2-astra-u5c02-torque-rotational-inertia/source/scenes_last.py:157 S18_ParallelAxisTheorem: TransformMatchingTex of a MathTex (play 14, between plays) through TransformFromCopy at scenes_last.py:150 (play 10)
+   e.g. amc10-u5c04-remainders-cycles/source/scenes.py:1147 S13_BaseSetup: TransformMatchingShapes of a MathTex (play 5, between plays) through TransformFromCopy at scenes.py:1143 (play 4)
+   e.g. linalg-u5c02-markov/source/scenes.py:214 S02_MatrixForm: TransformMatchingTex of a MathTex (play 28, between plays) through TransformFromCopy at scenes.py:211 (play 28)

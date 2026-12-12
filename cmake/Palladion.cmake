@@ -21,6 +21,10 @@ set(CMAKE_OBJCXX_STANDARD 23)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
+# Contraction off: no a * b + c is fused into one rounding, so each operation rounds once,
+# as IEEE 754 gives it, on every host. The step clip's cross-host statement (C3 AD13: a step
+# of correctly rounded operations bakes the same bytes on the gate's Linux and Mac hosts)
+# depends on it.
 add_compile_options(
   "$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-ffp-contract=off;-fno-fast-math>")
 

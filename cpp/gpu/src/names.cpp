@@ -1,0 +1,120 @@
+// The interface's free functions: names, device classes, reservations (device_class.h, gpu.h).
+#include "palladion/gpu/device_class.h"
+#include "palladion/gpu/gpu.h"
+
+#include "core.h"
+
+#include <algorithm>
+
+namespace palladion::gpu {
+
+const char* className(DeviceClass c) {
+    switch (c) {
+        case DeviceClass::AppleTile: return "apple_tile";
+        case DeviceClass::VulkanCore: return "vulkan_core";
+    }
+    return "unknown";
+}
+
+std::optional<DeviceClass> classNamed(const std::string& name) {
+    if (name == "apple_tile") return DeviceClass::AppleTile;
+    if (name == "vulkan_core") return DeviceClass::VulkanCore;
+    return std::nullopt;
+}
+
+const char* backendName(Backend b) {
+    switch (b) {
+        case Backend::Metal: return "metal";
+        case Backend::Vulkan: return "vulkan";
+    }
+    return "unknown";
+}
+
+std::string DeviceFacts::fingerprint() const { return std::string(backendName(backend)) + "|" + adapter + "|" + driver; }
+
+std::optional<DeviceClass> classOf(const DeviceFacts& f) {
+    if (f.backend == Backend::Metal) {
+        if (f.appleGpu && f.appleFamily >= 7) return DeviceClass::AppleTile;
+        return std::nullopt;
+    }
+    constexpr uint32_t kVulkan13 = (1u << 22) | (3u << 12);  // VK_MAKE_API_VERSION(0, 1, 3, 0), vulkan_core.h
+    if (f.apiVersion >= kVulkan13 && f.requiredFeatures) return DeviceClass::VulkanCore;
+    return std::nullopt;
+}
+
+const char* mutationName(Mutation m) {
+    switch (m) {
+        case Mutation::None: return "none";
+        case Mutation::InList: return "in-list";
+        case Mutation::EarlierList: return "earlier-list";
+        case Mutation::Product: return "product";
+        case Mutation::Carried: return "carried";
+        case Mutation::Upload: return "upload";
+        case Mutation::TransferWait: return "transfer-wait";
+        case Mutation::CompletionAsVisibility: return "completion-as-visibility";
+    }
+    return "unknown";
+}
+
+const char* outcomeName(Outcome o) {
+    switch (o) {
+        case Outcome::Completed: return "completed";
+        case Outcome::Failed: return "failed";
+        case Outcome::Invalidated: return "invalidated";
+    }
+    return "unknown";
+}
+
+uint64_t textureBytes(const TextureDesc& t) {
+    uint64_t texel = 4;
+    switch (t.format) {
+        case Format::Undefined: texel = 0; break;
+        case Format::R8Unorm: texel = 1; break;
+        case Format::RG8Unorm:
+        case Format::R16Unorm:
+        case Format::R16Float: texel = 2; break;
+        case Format::RG16Unorm:
+        case Format::RG16Float:
+        case Format::RGBA8Unorm:
+        case Format::BGRA8Unorm:
+        case Format::R32Uint:
+        case Format::R32Float:
+        case Format::Depth32Float: texel = 4; break;
+        case Format::RGBA16Float:
+        case Format::RG32Float: texel = 8; break;
+        case Format::RGBA32Float: texel = 16; break;
+    }
+    uint64_t bytes = 0, w = t.width, h = t.height;
+    for (uint32_t l = 0; l < std::max(1u, t.levels); ++l) {
+        bytes += w * h * texel;
+        w = std::max<uint64_t>(1, w / 2), h = std::max<uint64_t>(1, h / 2);
+    }
+    return bytes * std::max(1u, t.layers) * std::max(1u, t.samples);
+}
+
+uint64_t slotBytes(const SlotDecl& s, DeviceClass c) {
+    if (s.kind == SlotKind::Bytes) return s.bytes;
+    if ((s.texture.usage & kTexTransient) && c == DeviceClass::AppleTile) return 0;
+    return textureBytes(s.texture);
+}
+
+Reservation needOf(const PassGraph& g, DeviceClass c) {
+    Reservation r;
+    for (const SlotDecl& s : g.slots) {
+        if (s.own != Ownership::FrameLocal || s.carried) continue;  // a carried slot is memory the frame already holds
+        const uint64_t b0 = slotBytes(s, c);
+        const uint64_t b = b0 ? detail::alignUp(b0) : 0;  // as a frame places it
+        if (s.kind == SlotKind::Texture) r.textures += b;
+        else if (s.memory == Memory::Stream) r.stream += b;
+        else if (s.memory == Memory::Readback) r.readback += b;
+        else r.scratch += b;
+    }
+    return r;
+}
+
+std::unique_ptr<Device> Device::create(const DeviceOptions&, std::string* error) {
+    if (error) *error = "no Metal or Vulkan backend is built yet (C12 N2 M2)";
+    return nullptr;
+}
+
+}  // namespace palladion::gpu

@@ -1,0 +1,31 @@
+own_bound              wait: [0.0, 0.0, 0.0]
+                       play: [0.0, 0.333, 0.667, 1.0, 1.333, 1.667, 2.0, 2.333, 2.667]
+                       wait: [3.0, 3.0, 3.0]  count=0
+own_state              wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.1, 0.133, 0.167, 0.2, 0.233, 0.267, 0.3, 0.333]
+                       wait: [0.067, 0.1, 0.133]  count=0
+arg_state              wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.1, 0.133, 0.167, 0.2, 0.233, 0.267, 0.3, 0.333]
+                       wait: [0.067, 0.1, 0.133]  count=0
+parent_bound/whole     wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.1, 0.133, 0.167, 0.2, 0.233, 0.267, 0.3, 0.333]
+                       wait: [0.067, 0.1, 0.133]  count=0
+parent_bound/child     wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.1, 0.133, 0.167, 0.2, 0.233, 0.267, 0.3, 0.333]
+                       wait: [0.067, 0.1, 0.133]  count=0
+parent_bound/child n   wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.067, 0.067, 0.067, 0.067, 0.067, 0.067, 0.067, 0.067]
+                       wait: [0.067, 0.1, 0.133]  count=0
+scene_follow           RAISED TypeError: cannot pickle '_thread.lock' object
+closure_follow         wait: [0.0, 0.0, 0.0]
+                       play: [0.0, 0.333, 0.667, 1.0, 1.333, 1.667, 2.0, 2.333, 2.667]
+                       wait: [3.0, 3.0, 3.0]  count=0
+scene_push             RAISED TypeError: cannot pickle '_thread.lock' object
+closure_push           wait: [0.0, 0.033, 0.067]
+                       play: [0.067, 0.167, 0.267, 0.367, 0.467, 0.567, 0.667, 0.767, 0.867]
+                       wait: [0.867, 0.9, 0.933]  count=39
+attr_label             wait: [0.0, 0.0, 0.0]
+                       play: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]
+                       wait: [3.0, 3.0, 3.0]  count=0
+remove by fresh bound method leaves 0 updaters;  r.f is r.f: False  r.f == r.f: True
+copy's bound __self__ is the copy: True

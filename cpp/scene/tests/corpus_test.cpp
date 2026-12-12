@@ -1,0 +1,415 @@
+// N1's corpus (the plan's D9): a named fixture for each branch of the two mirrors (the record
+// writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
+// evaluator in every mode of `--all-modes` (corpus.h expect_same).
+#include <cmath>
+#include <numbers>
+
+#include "corpus.h"
+#include "hand_glyphs.h"
+#include "view_group_scene.h"
+
+namespace palladion::scene::test {
+namespace {
+
+using V = S::PathVerb;
+
+TEST(SceneCorpus, FillAndStroke) {
+  Package s;
+  Spans span{s, {}};
+  const auto a = s.path(0, unit_square(), S::FillRule::EvenOdd);
+  styled(s, a);
+  s.tween(a, P::FillOpacity, span(5, 10), constant({1}), constant({0}));     // a fill that stops showing
+  s.tween(a, P::StrokeWidth, span(10, 10), constant({0.05}), constant({0}));  // a stroke that does
+  s.tween(a, P::FillColor, span(0, 8), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
+  const auto b = s.path(0, unit_square());
+  styled(s, b, 0.08, 0);  // stroke only
+  s.tween(b, P::Translation, span(3, 6), constant({0, 0, 0}), constant({1, 0.5, 0}));
+  s.tween(b, P::Opacity, span(12, 4), constant({1}), constant({0.25}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("fill-and-stroke", *built);
+}
+
+TEST(SceneCorpus, TrimAndDashIdentityAtOneShutterStepOnly) {
+  // TrimEnd from 1 (the identity: the resource by its hash) to 0.5 over a span starting at frame
+  // 10, so frame 10's first shutter step draws the resource and its later ones its cut: the frame
+  // goes out inline at every step (Impl::ops_on_resources).
+  Package s;
+  Spans span{s, {}};
+  const auto r = s.path(0, eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo, V::Close},
+                                                 {0, 0, 1.5, 0.25, 1.7, 1, 0.4, 1.3, -0.3, 0.9}));
+  styled(s, r);
+  s.tween(r, P::TrimEnd, span(10, 10), constant({1}), constant({0.5}));
+  S::PathResourceT res;
+  res.data = std::make_unique<S::ResourceRef>(
+      s.ref(eval::test::path_data({V::MoveTo, V::LineTo, V::QuadTo}, {-2, -1, 0, -1.5, 1, -1.6, 2, 0.5})));
+  S::Path2DT p;
+  p.source.Set(std::move(res));
+  p.dash = std::make_unique<S::DashT>();
+  p.dash->count = 7;
+  p.dash->ratio = 0.4;
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto dashed = s.add(std::move(k), 0, "DashedLine");
+  styled(s, dashed, 0.03, 0);
+  s.tween(dashed, P::DashOffset, span(4, 8), constant({0}), constant({0.5}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("trim-and-dash", *built);
+}
+
+TEST(SceneCorpus, AGlyphThatChooses) {
+  // One Glyph whose items 1 and 2 are its alternates (C3 AD9), its Choice stepping with time past
+  // its choices (the empty choice), and a box read of it.
+  Package s;
+  auto outlines = std::vector<std::vector<std::uint8_t>>{
+      unit_square(), eval::test::path_data({V::MoveTo, V::LineTo, V::CubicTo}, {-1, -1, 0, 1, 0.5, 1.5, 1, 0.5, 1, -1}),
+      eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close}, {-1, -1, 1, -1, 0, 1})};
+  std::vector<std::array<double, 6>> placements = {{0.5, 0, 0, 0.5, -2, 0}, {0.5, 0, 0, 0.5, 0, 0}, {0.5, 0, 0, 0.5, 2, 0}};
+  HandEquation h = hand_equation(s, outlines, placements, false);
+  S::GlyphT g;
+  g.source_start = 0;
+  g.source_end = 1;
+  g.alternates = {S::GlyphAlt(1, 2, 0, 0xFFFFFFFFu), S::GlyphAlt(2, 3, 0, 0xFFFFFFFFu)};  // the item unbound: the build binds it
+  S::NodeKindUnion gu;
+  gu.Set(std::move(g));
+  const auto glyph = s.add(std::move(gu), h.node, "Glyph");
+  s.pkg->composition->nodes[glyph]->key = "g0";
+  styled(s, glyph);
+  h.glyphs = {glyph};
+  s.base(glyph, P::Choice, expr({floor(s.b.time() * 15.0).id}));
+  const auto dot = s.path(0, unit_square());
+  styled(s, dot);
+  s.base(dot, P::Translation, expr({read(s, glyph, C::PointsBox, 3).id, s.b.constant(1).id, s.b.constant(0).id}));
+  s.t().root = s.frames(24);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  expect_same("glyph-choice", *built);
+}
+
+TEST(SceneCorpus, UnderAZoomingViewGroup) {
+  // view_group_scene.h's content (a moving path, a trimmed and dashed path, a curve cut to the
+  // view, a moving warp, a morph with its style, glyphs, a box read in the group's frame) under a
+  // view group that zooms and pans: every overlay draw carries its scene map; and a lattice.
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  ViewContent c = view_content(s, view, view);
+  s.tween(view, P::Scale, c.a, constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+  s.tween(view, P::Translation, c.b, constant({0, 0, 0}), constant({-1.5, 0.75, 0}));
+  S::LatticeLinesT l;
+  l.origin = std::make_unique<S::Vec2>(0, 0);
+  l.step = std::make_unique<S::Vec2>(1, 1);
+  l.x_first = -7;
+  l.x_last = 7;
+  l.y_first = -3;
+  l.y_last = 3;
+  l.domain_min = std::make_unique<S::Vec2>(-64.0 / 9, -4);
+  l.domain_max = std::make_unique<S::Vec2>(64.0 / 9, 4);
+  l.follows_view = true;
+  l.ratios = {2, 5};
+  S::Path2DT p;
+  p.source.Set(std::move(l));
+  S::NodeKindUnion k;
+  k.Set(std::move(p));
+  const auto lattice = s.add(std::move(k), view, "LatticeLines");
+  s.base(lattice, P::StrokeWidth, constant({0.02}));
+  s.base(lattice, P::StrokeOpacity, constant({0.8}));
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+  ASSERT_TRUE(built);
+  expect_same("view-group", *built);
+}
+
+TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
+  // The same content under a view group that never moves: its constant draws are made at open.
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+  ViewContent c = view_content(s, view, view, false);
+  auto built = build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); });
+  ASSERT_TRUE(built);
+  expect_same("still-view-group", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  EXPECT_GT(o->counts().resident_draws, 0u);
+}
+
+TEST(SceneCorpus, AFixedWarp) {
+  Package s;
+  Spans span{s, {}};
+  const auto at = s.group();
+  s.tween(at, P::Translation, span(2, 6), constant({0, 0, 0}), constant({1, 0, 0}));
+  const auto w = s.path(at, unit_square());
+  styled(s, w);
+  const E x = s.b.param(1), y = s.b.param(2);
+  S::WarpClipT warp;
+  warp.map = std::make_unique<S::ExprRefT>();
+  const E wx = x + y * y * 0.2, wy = y;
+  warp.map->outputs = {wx.id, wy.id};
+  S::ClipContentUnion u;
+  u.Set(std::move(warp));
+  s.clip(w, P::Geometry, span(6, 8), std::move(u));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("fixed-warp", *built);
+}
+
+TEST(SceneCorpus, CurvesAndExprPaths) {
+  // A constant curve, one reading time, one reading a tracker that moves late, a long one cut to
+  // the view under a moving parent, and an ExprPath whose points read time.
+  Package s;
+  Spans span{s, {}};
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  s.tween(t, P::Value, span(14, 6), from_current(), constant({1.5, 0}));
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, x * x * 0.5, -1, 1), 0.03, 0);
+  styled(s, s.curve(0, x, sin(x * 3.0 + s.b.time() * 2.0), -2, 2), 0.03, 0);
+  styled(s, s.curve(0, x, read(s, t, C::Property, 0, P::Value) * x * x, 0, 2), 0.03, 0);
+  const auto mover = s.group();
+  s.tween(mover, P::Translation, span(0, 10), constant({0, 0, 0}), constant({3, 1, 0}));
+  styled(s, s.curve(mover, x * 40.0, sin(x * 9.0), -1, 1), 0.04, 0);
+  const E zero = s.b.constant(0), one = s.b.constant(1);
+  const auto ep = s.expr_path(0, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                              {zero, zero, cos(s.b.time()), zero, one, sin(s.b.time())});
+  styled(s, ep);
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("curves", *built);
+}
+
+TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {
+  Package s;
+  Spans span{s, {}};
+  const auto cam = s.camera();
+  s.base(cam, P::Translation, constant({0, -6, 1}));
+  const auto card = s.group(0, S::Embedding::PlanarInWorld);
+  s.tween(card, P::Translation, span(2, 10), constant({0, 4, 1}), constant({1, 4, 2}));
+  const auto label = s.path(card, unit_square());
+  styled(s, label);
+  const auto changing = s.path(card, unit_square());
+  styled(s, changing);
+  s.tween(changing, P::FillColor, span(14, 4), constant({0.2, 0.4, 0.8}), constant({0.8, 0.4, 0.2}));
+  s.path(0, unit_square());
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("card", *built);
+}
+
+/// A mesh, a kernel surface reading time, a tracker and a runtime input, lights and an
+/// environment, and a camera of `projection` that moves.
+std::unique_ptr<Built> three_d(Package& s, S::Projection projection) {
+  Spans span{s, {}};
+  const auto cam = s.camera(0, projection);
+  s.tween(cam, P::Translation, span(3, 10), constant({0, -5, 0}), constant({1, -4, 0.5}));
+  if (projection == S::Projection::Orthographic) s.base(cam, P::OrthoHeight, constant({6}));
+  const auto sun = s.light();
+  s.tween(sun, P::Rotation, span(0, 12), constant({1, 0, 0, 0}), constant({0.92388, 0.38268, 0, 0}));
+  const auto env = s.light(0, S::LightKind::Environment);
+  s.base(env, P::Illuminance, constant({0.3}));
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  s.tween(t, P::Value, span(16, 4), from_current(), constant({2, 0}));
+  const auto mesh = s.mesh(0);
+  s.tween(mesh, P::Opacity, span(6, 6), constant({1}), constant({0.5}));
+  const E u = s.b.param(0), v = s.b.param(1);
+  const E k = read(s, t, C::Property, 0, P::Value) + s.slider("lift");
+  s.surface(0, u, v, (u * u + v * v) * k * sin(s.b.time()));
+  const auto unlit = s.mesh(0);
+  s.pkg->composition->nodes[unlit]->domain = S::RadiometricDomain::DisplayReferred;
+  span.finish(24);
+  return build(s);
+}
+
+TEST(SceneCorpus, MeshKernelLightsAndAPerspectiveCamera) {
+  Package s;
+  auto built = three_d(s, S::Projection::Perspective);
+  ASSERT_TRUE(built);
+  expect_same("3d-perspective", *built);
+  expect_same("3d-perspective-input", *built, {0.7});
+}
+
+TEST(SceneCorpus, AnOrthographicCamera) {
+  Package s;
+  auto built = three_d(s, S::Projection::Orthographic);
+  ASSERT_TRUE(built);
+  expect_same("3d-orthographic", *built);
+}
+
+TEST(SceneCorpus, LayoutPosesAndTravels) {
+  Package s;
+  const auto row = s.group();
+  const auto sq = s.path(row, unit_square());
+  styled(s, sq);
+  const auto moved = s.path(0, unit_square());
+  styled(s, moved);
+  s.t().root = s.frames(24);
+  auto built = build(s, [&](ir::PackageBuild& pb) {
+    for (auto [frame, x] : {std::pair{0, 1.0}, std::pair{8, 2.5}, std::pair{15, -1.0}}) {
+      auto box = std::make_unique<S::LayoutBoxT>();
+      box->node = sq;
+      box->frame = frame;
+      box->origin = std::make_unique<S::Vec2>(x, 0);
+      box->min = std::make_unique<S::Vec2>(x - 0.5, -0.5);
+      box->max = std::make_unique<S::Vec2>(x + 0.5, 0.5);
+      pb.object().baked->layout.push_back(std::move(box));
+    }
+    auto travel = std::make_unique<S::LayoutTravelT>();
+    travel->node = moved;
+    travel->start = 4;
+    travel->end = 12;
+    travel->until = 12;
+    travel->from = std::make_unique<S::Vec2>(0, 0);
+    travel->to = std::make_unique<S::Vec2>(2, 1);
+    pb.object().baked->layout_travel.push_back(std::move(travel));
+  });
+  ASSERT_TRUE(built);
+  expect_same("layout", *built);
+}
+
+TEST(SceneCorpus, AnimatedPaintOrderWithNaN) {
+  // ZIndex and PaintRank tweened across siblings, each NaN over a span (NaN sorts as 0).
+  Package s;
+  Spans span{s, {}};
+  std::vector<std::uint32_t> nodes;
+  for (int k = 0; k < 4; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({0.3 * k, 0.2 * k, 0}));
+    nodes.push_back(n);
+  }
+  s.tween(nodes[0], P::ZIndex, span(2, 8), constant({0}), constant({3}));
+  s.tween(nodes[1], P::PaintRank, span(6, 8), constant({2}), constant({-1}));
+  const E nan = s.b.constant(0.0) / s.b.constant(0.0);
+  s.base(nodes[2], P::ZIndex, expr({select(lt(s.b.time(), s.b.constant(0.2)), nan, s.b.constant(1.0)).id}));
+  s.base(nodes[3], P::PaintRank, expr({select(lt(s.b.time(), s.b.constant(0.1)), s.b.constant(0.5), nan).id}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("paint-order", *built);
+}
+
+TEST(SceneCorpus, VisibilityAndInheritedOpacity) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Opacity, span(2, 10), constant({1}), constant({0}));
+  const auto child = s.path(parent, unit_square());
+  styled(s, child);
+  const auto blinker = s.path(0, unit_square());
+  styled(s, blinker);
+  s.base(blinker, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+  const auto hidden = s.group();
+  s.tween(hidden, P::Visible, span(12, 1), constant({1}), constant({0}));
+  styled(s, s.path(hidden, unit_square()));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("visibility", *built);
+}
+
+TEST(SceneCorpus, ASpringZeroLengthStepsAndAReleasedClip) {
+  Package s;
+  Spans span{s, {}};
+  const auto a = s.path(0, unit_square());
+  styled(s, a);
+  s.spring(a, P::Translation, span(2, 12), constant({2, 1, 0}), 80, 6);
+  // Two zero-length steps at frame 8's instant, the second reading what the first left.
+  const auto b = s.path(0, unit_square());
+  styled(s, b);
+  const auto at = span(8, 0);
+  s.tween(b, P::Translation, at, from_current(), constant({1, 0, 0}));
+  s.tween(b, P::Scale, at, from_current(), constant({0.5, 0.5, 1}));
+  // A clip released at its end: the property is what it would be without it.
+  const auto c = s.path(0, unit_square());
+  styled(s, c);
+  s.tween(c, P::FillColor, span(4, 6), constant({1, 0, 0}), constant({0, 1, 0}));
+  s.track(c, P::FillColor).clips.back()->release = true;
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("spring-steps-release", *built);
+}
+
+TEST(SceneCorpus, RuntimeInputs) {
+  Package s;
+  const auto a = s.path(0, unit_square());
+  styled(s, a);
+  const E lift = s.slider("lift");
+  s.base(a, P::Translation, expr({(lift * 2.0).id, sin(s.b.time()).id, s.b.constant(0).id}));
+  s.t().root = s.frames(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("inputs-default", *built);
+  expect_same("inputs-set", *built, {0.35});
+}
+
+TEST(SceneCorpus, RefusedFrames) {
+  // A plot no sampling resolves (an oscillation past the budget: PLOT_UNRESOLVED), shown from frame
+  // 5 on (its opacity tweened in over that frame; its sampling is constant, so it is made once),
+  // and a scale past float32's range from frame 9 (a transform that is not finite: SNAPSHOT_INVALID).
+  // Every mode refuses the same frames with the same messages.
+  Package s;
+  Spans span{s, {}};
+  const double f = std::ldexp(std::numbers::pi, 20);
+  const E t = s.b.param(0);
+  const auto plot = s.curve(0, t, sin(t * f), 0, 1);
+  styled(s, plot, 0.02, 0);
+  s.tween(plot, P::Opacity, span(5, 1), constant({0}), constant({1}));
+  const auto big = s.path(0, unit_square());
+  styled(s, big);
+  s.tween(big, P::Scale, span(9, 1), constant({1, 1, 1}), constant({1e200, 1, 1}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const auto results = expect_same("refused", *built);
+  ASSERT_FALSE(results.empty());
+  EXPECT_GT(results[0].refused_both, 0u);
+}
+
+TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
+  // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
+  // every frame that draws it is refused with the snapshot's message at each shutter step's time;
+  // alone (the whole overlay resident), and beside a node that moves (its records resident).
+  // And on an in-world card, where Tier 1 names the frame's first instant (Realizer's scenes_[0]).
+  for (int variant = 0; variant < 3; ++variant) {
+    const bool moving = variant == 1, on_card = variant == 2;
+    Package s;
+    const double f = std::ldexp(std::numbers::pi, 20);
+    const E t = s.b.param(0);
+    std::uint32_t parent = 0;
+    if (on_card) {
+      s.base(s.camera(), P::Translation, constant({0, -6, 1}));
+      parent = s.group(0, S::Embedding::PlanarInWorld);
+    }
+    styled(s, s.curve(parent, t, sin(t * f), 0, 1), 0.02, 0);
+    if (moving) {
+      const auto m = s.path(0, unit_square());
+      styled(s, m);
+      s.tween(m, P::Translation, s.frames(4), constant({0, 0, 0}), constant({1, 0, 0}));
+    }
+    s.t().root = s.frames(6);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results =
+        expect_same(on_card ? "unresolved-on-a-card" : moving ? "unresolved-beside-a-move" : "unresolved-alone", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_EQ(results[0].refused_both, results[0].frames);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    EXPECT_EQ(o->counts().varying_nodes, moving ? 1u : 0u);  // the plot is resident: it draws nothing, flagged
+    EXPECT_EQ(o->counts().overlay_resident, !moving);
+    if (on_card) EXPECT_EQ(o->counts().varying_steps, 0u);  // the resident scene serves every frame
+  }
+}
+
+}  // namespace
+}  // namespace palladion::scene::test
