@@ -1,0 +1,543 @@
+#include "palladion/graph/graph.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <set>
+
+#include "palladion/graph/key.h"
+#include "palladion/scene/encoder.h"
+
+namespace palladion::graph {
+
+// ---- Inputs and errors --------------------------------------------------------------------------------------------
+
+Input Input::frame(const SceneFrames& scene, std::int64_t frame, std::int32_t offset, std::string place,
+                   const std::function<OtherProduct(std::int64_t)>& product_of) {
+  const std::int64_t at = frame + offset;
+  return Input::frame(offset, std::move(place), scene.holds(at) ? std::optional(product_of(at)) : std::nullopt);
+}
+
+std::string GraphError::to_string() const {
+  std::string s = rule + ": ";
+  if (node) s += "node " + std::to_string(*node) + " (" + kind + (place.empty() ? "" : " at " + place) + ")";
+  if (!port.empty()) s += ", port '" + port + "'";
+  return s + ": " + message;
+}
+
+std::vector<std::string> BuildResult::rules() const {
+  std::set<std::string> s;
+  for (const GraphError& e : errors) s.insert(e.rule);
+  return {s.begin(), s.end()};
+}
+
+// ---- Hashing ------------------------------------------------------------------------------------------------------
+
+namespace {
+
+void encode_value(scene::Encoder& e, const ParamDecl& d, const Value& v) {
+  switch (d.type) {
+    case ParamType::F32:
+      for (std::size_t k = 0; k < d.count; ++k) e.f32(v.f[k]);
+      break;
+    case ParamType::U32:
+    case ParamType::Enum:
+      e.u32(v.u);
+      break;
+    case ParamType::I32:
+      e.u32(std::uint32_t(v.i));
+      break;
+    case ParamType::Bool:
+      e.u8(std::uint8_t(v.u));
+      break;
+    case ParamType::Hash:
+      e.hash(v.hash);
+      break;
+  }
+}
+
+void encode_element(scene::Encoder& e, const PortDecl& port, const Input& in, const std::vector<Node>& nodes) {
+  if (port.other_frames) e.u32(std::uint32_t(in.offset));
+  std::optional<ir::Hash> h;
+  if (in.from == Input::From::Node) h = nodes[in.node.index].hash;
+  if (in.from == Input::From::OtherFrame && in.product) h = in.product->hash;
+  e.present(h.has_value());
+  if (h) e.hash(*h);
+}
+
+ir::Hash hash_node(const Node& n, const std::vector<Node>& nodes, std::vector<std::uint8_t>* tap) {
+  scene::Encoder e(kNodeDomain, tap);
+  e.u64(n.kind->id.size()).raw(n.kind->id.data(), n.kind->id.size());
+  e.u64(n.params.size());
+  for (std::size_t k = 0; k < n.params.size(); ++k) encode_value(e, n.kind->params[k], n.params[k]);
+  e.u64(n.inputs.size());
+  for (std::size_t p = 0; p < n.inputs.size(); ++p) {
+    const PortDecl& port = n.kind->inputs[p];
+    if (port.list) e.u64(n.inputs[p].size());
+    for (const Input& in : n.inputs[p]) encode_element(e, port, in, nodes);
+  }
+  return e.done();
+}
+
+// ---- The rules ------------------------------------------------------------------------------------------------
+
+int coarseness(Structure s) { return int(s); }  // PerSample 0 < PerPixelPerStep 1 < PerPixel 2
+
+bool stage_holds(Stage s, const ProductType& t) {
+  switch (s) {
+    case Stage::Data: return t.domain == Domain::Data;
+    case Stage::Sample: return t.domain == Domain::SceneLinear && t.structure == Structure::PerSample;
+    case Stage::Scene: return t.domain == Domain::BackdropTriple;
+    case Stage::Layer: return t.domain == Domain::SrgbEncoded;
+    case Stage::Frame: return t.domain == Domain::DisplayLinear && t.structure == Structure::PerPixel;
+    case Stage::Output: return t.domain == Domain::SrgbEncoded && t.structure == Structure::PerPixel;
+  }
+  return false;
+}
+
+/// Whether a conversion turns `in` into `out` (T2's directions).
+bool converts(Conversion c, Domain in, Domain out) {
+  switch (c) {
+    case Conversion::None: return in == out;
+    case Conversion::Ingest: return false;  // reads data only
+    case Conversion::View3d: return in == Domain::SceneLinear && out == Domain::BackdropTriple;
+    case Conversion::Composite:
+      return (in == Domain::BackdropTriple || in == Domain::SrgbEncoded) && out == Domain::DisplayLinear;
+    case Conversion::OutputEncode: return in == Domain::DisplayLinear && out == Domain::SrgbEncoded;
+    case Conversion::RenderToTexture:
+      return (in == Domain::SrgbEncoded || in == Domain::DisplayLinear) && out == Domain::Data;
+  }
+  return false;
+}
+
+/// The output domains a conversion writes, whatever it reads.
+bool writes(Conversion c, Domain out) {
+  switch (c) {
+    case Conversion::None: return true;
+    case Conversion::Ingest: return out == Domain::SceneLinear || out == Domain::DisplayLinear;
+    case Conversion::View3d: return out == Domain::BackdropTriple;
+    case Conversion::Composite: return out == Domain::DisplayLinear;
+    case Conversion::OutputEncode: return out == Domain::SrgbEncoded;
+    case Conversion::RenderToTexture: return out == Domain::Data;
+  }
+  return false;
+}
+
+/// The stage a conversion writes.
+bool conversion_stage(Conversion c, Stage s) {
+  switch (c) {
+    case Conversion::None: return true;
+    case Conversion::Ingest: return s == Stage::Sample || s == Stage::Frame;
+    case Conversion::View3d: return s == Stage::Scene;
+    case Conversion::Composite: return s == Stage::Frame;
+    case Conversion::OutputEncode: return s == Stage::Output;
+    case Conversion::RenderToTexture: return s == Stage::Data;
+  }
+  return false;
+}
+
+bool type_matches_port(const ProductType& t, const PortDecl& p) {
+  return t.domain == p.domain && t.structure == p.structure && t.coverage == p.coverage &&
+         (!p.raster || t.raster == *p.raster);
+}
+
+ProductType port_type(const PortDecl& p) {
+  ProductType t;
+  t.domain = p.domain;
+  t.structure = p.structure;
+  t.coverage = p.coverage;
+  if (p.raster) t.raster = *p.raster;
+  return t;
+}
+
+class Checker {
+ public:
+  Checker(std::vector<GraphError>& out, std::uint32_t index, const NodeKind& k, std::string place)
+      : out_(out), index_(index), kind_(k), place_(std::move(place)) {}
+  void error(std::string rule, std::string port, std::string message) {
+    out_.push_back({std::move(rule), index_, kind_.id, place_, std::move(port), std::move(message)});
+  }
+
+ private:
+  std::vector<GraphError>& out_;
+  std::uint32_t index_;
+  const NodeKind& kind_;
+  std::string place_;
+};
+
+}  // namespace
+
+std::vector<std::uint8_t> Graph::preimage(std::uint32_t node) const {
+  std::vector<std::uint8_t> out;
+  hash_node(nodes_[node], nodes_, &out);
+  return out;
+}
+
+// ---- Building -------------------------------------------------------------------------------------------------
+
+NodeRef GraphBuilder::add(std::string_view kind, Params params, std::vector<std::vector<Input>> inputs,
+                          std::string place) {
+  added_.push_back({std::string(kind), std::move(params), std::move(inputs), std::move(place)});
+  return {std::uint32_t(added_.size() - 1)};
+}
+
+BuildResult GraphBuilder::build() const {
+  BuildResult result;
+  std::vector<GraphError>& errors = result.errors;
+  const auto wiring = [&](std::optional<std::uint32_t> at, const std::string& port, std::string m) {
+    GraphError e{"wiring", at, {}, {}, port, std::move(m)};
+    if (at) {
+      e.kind = added_[*at].kind;
+      e.place = added_[*at].place;
+    }
+    errors.push_back(std::move(e));
+  };
+
+  // Wiring: every node names a registered kind and matches its declaration; inputs read earlier nodes.
+  std::vector<const NodeKind*> kinds(added_.size(), nullptr);
+  std::map<std::string, std::uint32_t> places;
+  for (std::uint32_t i = 0; i < added_.size(); ++i) {
+    const Added& a = added_[i];
+    const NodeKind* k = registry_->kind(a.kind);
+    if (!k) {
+      wiring(i, {}, "kind '" + a.kind + "' is not registered");
+      continue;
+    }
+    kinds[i] = k;
+    if (!a.place.empty() && !places.emplace(a.place, i).second)
+      wiring(i, {}, "place '" + a.place + "' is taken by node " + std::to_string(places[a.place]));
+    if (a.params.size() != k->params.size())
+      wiring(i, {}, std::to_string(a.params.size()) + " parameters for " + std::to_string(k->params.size()) + " declared");
+    else
+      for (std::size_t p = 0; p < a.params.size(); ++p) {
+        const ParamDecl& d = k->params[p];
+        const Value& v = a.params[p];
+        if (v.type != d.type || (d.type == ParamType::F32 && v.count != d.count))
+          wiring(i, {}, "parameter '" + d.name + "' does not have its declared type");
+      }
+    if (a.inputs.size() != k->inputs.size()) {
+      wiring(i, {}, std::to_string(a.inputs.size()) + " ports for " + std::to_string(k->inputs.size()) + " declared");
+      continue;
+    }
+    for (std::size_t p = 0; p < a.inputs.size(); ++p) {
+      const PortDecl& port = k->inputs[p];
+      if (!port.list && a.inputs[p].size() != 1) wiring(i, port.name, "a single port given " + std::to_string(a.inputs[p].size()) + " elements");
+      for (const Input& in : a.inputs[p]) {
+        if (in.from == Input::From::Absent && !port.optional) wiring(i, port.name, "absent, and the port is not optional");
+        if (in.from == Input::From::Node && in.node.index >= i)
+          wiring(i, port.name, "reads node " + std::to_string(in.node.index) + ", which is not added before it");
+        if (in.from == Input::From::Node && port.other_frames)
+          wiring(i, port.name, "a port that reads other frames given a node of this frame");
+        if (in.from == Input::From::OtherFrame && !port.other_frames)
+          wiring(i, port.name, "a port of this frame given another frame's product");
+        if (in.from == Input::From::OtherFrame && in.offset == 0)
+          wiring(i, port.name, "another frame's product at offset 0, which is this frame");
+        if (in.from == Input::From::OtherFrame && in.place.empty())
+          wiring(i, port.name, "another frame's product with no place");
+        if (in.from == Input::From::OtherFrame && !in.product && !port.optional)
+          wiring(i, port.name, "absent outside the scene's frames, and the port is not optional");
+      }
+    }
+  }
+  if (!picture_ || picture_->index >= added_.size()) wiring(std::nullopt, {}, "no picture node");
+  for (const Root& r : roots_)
+    if (r.node >= added_.size()) wiring(std::nullopt, {}, "a root on node " + std::to_string(r.node) + ", which is not added");
+  if (!errors.empty()) return result;
+
+  // T10, over the nodes as added: an edge to an earlier node, or to the node of this frame at another frame's place.
+  {
+    std::vector<std::vector<std::uint32_t>> edges(added_.size());
+    for (std::uint32_t i = 0; i < added_.size(); ++i)
+      for (const auto& port : added_[i].inputs)
+        for (const Input& in : port) {
+          if (in.from == Input::From::Node) edges[i].push_back(in.node.index);
+          if (in.from == Input::From::OtherFrame)
+            if (auto it = places.find(in.place); it != places.end()) edges[i].push_back(it->second);
+        }
+    std::vector<std::uint8_t> state(added_.size(), 0);  // 0 unvisited, 1 on the path, 2 done
+    std::set<std::uint32_t> reported;
+    std::function<bool(std::uint32_t, std::vector<std::uint32_t>&)> visit = [&](std::uint32_t n,
+                                                                                std::vector<std::uint32_t>& path) {
+      state[n] = 1;
+      path.push_back(n);
+      for (std::uint32_t m : edges[n]) {
+        if (state[m] == 1) {
+          std::string cycle;
+          bool in = false;
+          for (std::uint32_t x : path) {
+            in |= x == m;
+            if (in) cycle += std::to_string(x) + " (" + added_[x].kind + ") reads ";
+          }
+          cycle += std::to_string(m);
+          if (reported.insert(m).second) {
+            GraphError e{"T10", m, added_[m].kind, added_[m].place, {}, "reached from itself: " + cycle};
+            errors.push_back(std::move(e));
+          }
+        } else if (state[m] == 0) {
+          visit(m, path);
+        }
+      }
+      path.pop_back();
+      state[n] = 2;
+      return true;
+    };
+    for (std::uint32_t i = 0; i < added_.size(); ++i)
+      if (state[i] == 0) {
+        std::vector<std::uint32_t> path;
+        visit(i, path);
+      }
+  }
+
+  // Per node, in order: the parameters (T12), the type, the rules on its inputs and output, the identity (T9).
+  Graph g;
+  std::vector<std::uint32_t> alias(added_.size());  // added index -> the added node it became
+  std::vector<ProductType> types(added_.size());
+  std::vector<bool> present(added_.size(), true);
+  for (std::uint32_t i = 0; i < added_.size(); ++i) {
+    const Added& a = added_[i];
+    const NodeKind& k = *kinds[i];
+    Checker c(errors, i, k, a.place);
+    alias[i] = i;
+
+    // A kind's functions of its parameters (reach, identity) are not run over a parameter T12 refuses.
+    bool params_ok = true;
+    for (std::size_t p = 0; p < a.params.size(); ++p) {
+      const ParamDecl& d = k.params[p];
+      const Value& v = a.params[p];
+      bool ok = true;
+      if (d.type == ParamType::F32)
+        for (std::size_t f = 0; f < d.count; ++f) ok &= std::isfinite(v.f[f]);
+      if (!ok) c.error("T12", {}, "parameter '" + d.name + "' is not finite");
+      if (d.type == ParamType::Bool && v.u > 1) {
+        ok = false;
+        c.error("T12", {}, "parameter '" + d.name + "' holds " + std::to_string(v.u) + ", which is no bool");
+      }
+      if (d.type == ParamType::Enum && std::find(d.values.begin(), d.values.end(), v.u) == d.values.end()) {
+        ok = false;
+        c.error("T12", {}, "parameter '" + d.name + "' holds " + std::to_string(v.u) + ", which is not a listed value");
+      }
+      params_ok &= ok;
+    }
+
+    // The producers' types, through what each producer became.
+    std::vector<std::vector<std::optional<ProductType>>> in_types(a.inputs.size());
+    for (std::size_t p = 0; p < a.inputs.size(); ++p)
+      for (const Input& in : a.inputs[p]) {
+        std::optional<ProductType> t;
+        if (in.from == Input::From::Node) t = types[alias[in.node.index]];
+        if (in.from == Input::From::OtherFrame && in.product) t = in.product->type;
+        in_types[p].push_back(t);
+      }
+    TypeArgs args{&k, in_types, a.params};
+    const ProductType out = k.output(args);
+    types[i] = out;
+
+    // T1: each edge's producer type is the port's.
+    for (std::size_t p = 0; p < a.inputs.size(); ++p)
+      for (const auto& t : in_types[p])
+        if (t && !type_matches_port(*t, k.inputs[p]))
+          c.error("T1", k.inputs[p].name,
+                  "reads " + to_string(*t) + ", and the port is " + to_string(port_type(k.inputs[p])));
+
+    // T2 to T5 compare the declared ports with the output, so a mis-fed edge is T1's alone.
+    for (const PortDecl& port : k.inputs) {
+      if (port.domain == Domain::Data) continue;
+      if (!converts(k.conversion, port.domain, out.domain))
+        c.error("T2", port.name,
+                std::string(k.conversion == Conversion::None ? "a kind that converts nothing" : "this conversion") +
+                    " turns " + name(port.domain) + " into " + name(out.domain));
+      if (coarseness(out.structure) > coarseness(port.structure)) {
+        const bool own_resolve = k.conversion == Conversion::View3d;
+        const bool composite = k.conversion == Conversion::Composite && out.domain == Domain::DisplayLinear;
+        if (!own_resolve && !composite)
+          c.error("T3", port.name, std::string("reduces ") + name(port.structure) + " to " + name(out.structure));
+      }
+      if (port.coverage != Coverage::None && out.coverage != port.coverage &&
+          k.conversion != Conversion::Composite && k.conversion != Conversion::RenderToTexture)
+        c.error("T4", port.name, std::string("coverage ") + name(port.coverage) + " becomes " + name(out.coverage));
+      if (k.conversion == Conversion::None && port.domain == out.domain && !stage_holds(k.stage, port_type(port)))
+        c.error("T5", port.name, std::string("reads ") + to_string(port_type(port)) + " at stage " + name(k.stage));
+    }
+    if (!writes(k.conversion, out.domain))
+      c.error("T2", {}, std::string("this conversion writes ") + name(out.domain));
+    if (!stage_holds(k.stage, out))
+      c.error("T5", {}, "writes " + to_string(out) + " at stage " + name(k.stage));
+    if (!conversion_stage(k.conversion, k.stage)) c.error("T5", {}, std::string("a conversion at stage ") + name(k.stage));
+    if (k.stage == Stage::Scene && k.conversion == Conversion::None && k.scene_form == SceneForm::None)
+      c.error("T5", {}, "a stage 3 kind that is neither spreading, radiance nor their sum");
+
+    // T6: every image input shares the node's raster. A rendered image reaches another raster only through a
+    // render-to-texture kind, whose product is Data (T2), read on a port declared resampled; on a Data port not so
+    // declared, a render-to-texture product is held to the node's raster, and any other Data product is read by
+    // coordinates the kernel chooses, at whatever raster it has.
+    for (std::size_t p = 0; p < a.inputs.size(); ++p) {
+      const PortDecl& port = k.inputs[p];
+      for (std::size_t e = 0; e < a.inputs[p].size(); ++e) {
+        const Input& in = a.inputs[p][e];
+        if (!in_types[p][e]) continue;
+        if (port.resampled) {
+          const bool rtt = in.from == Input::From::Node &&
+                           kinds[alias[in.node.index]]->conversion == Conversion::RenderToTexture;
+          if (!rtt) c.error("T6", port.name, "a resampled port with no render-to-texture kind on the edge");
+          continue;
+        }
+        const Raster& r = in_types[p][e]->raster;
+        if (port.domain == Domain::Data) {
+          const bool rtt = in.from == Input::From::Node &&
+                           kinds[alias[in.node.index]]->conversion == Conversion::RenderToTexture;
+          if (rtt && (r.view != out.raster.view || !(r.grid == out.raster.grid)))
+            c.error("T6", port.name, "reads a rendered image at " + to_string(r) +
+                                         " on a port not declared resampled; the node's raster is " +
+                                         to_string(out.raster));
+          continue;
+        }
+        if (r.view != out.raster.view || !(r.grid == out.raster.grid))
+          c.error("T6", port.name, "reads " + to_string(r) + ", and the node's raster is " + to_string(out.raster));
+      }
+    }
+
+    // T7: an overlay's sample pattern is that of the 3D view it is composited with.
+    for (std::size_t p = 0; p < a.inputs.size(); ++p)
+      for (const auto& o : in_types[p]) {
+        if (!o || o->coverage != Coverage::Overlay) continue;
+        for (std::size_t q = 0; q < a.inputs.size(); ++q)
+          for (const auto& v : in_types[q])
+            if (v && v->coverage == Coverage::TripleW && v->raster.pattern != o->raster.pattern)
+              c.error("T7", k.inputs[p].name,
+                      "an overlay of " + to_string(o->raster) + " composited with a 3D view of " + to_string(v->raster));
+      }
+
+    // T11: a node that moves or spreads pixels says what it does to ids.
+    const std::uint32_t reach = k.reach && params_ok ? k.reach(a.params) : 0;
+    if (reach != 0 && !k.entity)
+      c.error("T11", {}, "a reach of " + std::to_string(reach) + " pixels and no entity rule");
+
+    // T9: at its identity the node is absent and its consumers read its identity input, which must be there to read
+    // and of the output's type.
+    if (params_ok && k.identity && k.identity->holds(a.params)) {
+      const std::size_t p = k.identity->input;
+      const Input& in = a.inputs[p][0];
+      if (in.from != Input::From::Node)
+        c.error("T9", k.inputs[p].name, "at its identity, with no node of this frame on its identity input to read");
+      else if (!(types[alias[in.node.index]] == out))
+        c.error("T9", k.inputs[p].name,
+                "at its identity, and its identity input is " + to_string(types[alias[in.node.index]]) +
+                    ", not the output's " + to_string(out));
+      else {
+        alias[i] = alias[in.node.index];
+        present[i] = false;
+      }
+    }
+  }
+
+  // T8: an Output root is an output-encode node with no other above it, and nothing reads an encode.
+  {
+    std::vector<std::vector<std::uint32_t>> consumers(added_.size());
+    for (std::uint32_t i = 0; i < added_.size(); ++i)
+      if (present[i])
+        for (const auto& port : added_[i].inputs)
+          for (const Input& in : port)
+            if (in.from == Input::From::Node) consumers[alias[in.node.index]].push_back(i);
+    for (std::uint32_t i = 0; i < added_.size(); ++i)
+      if (present[i] && kinds[i]->conversion == Conversion::OutputEncode)
+        for (std::uint32_t c : consumers[i])
+          errors.push_back({"T8", c, added_[c].kind, added_[c].place, {},
+                            "reads node " + std::to_string(i) + " (" + added_[i].kind + "), an output encode"});
+    for (const Root& r : roots_) {
+      if (r.kind != RootKind::Output) continue;
+      const std::uint32_t n = alias[r.node];
+      if (kinds[n]->conversion != Conversion::OutputEncode) {
+        errors.push_back({"T8", n, added_[n].kind, added_[n].place, {}, "an output root on a node that is no output encode"});
+        continue;
+      }
+      // Output encodes upstream of the root's encode: the walk over inputs from it.
+      std::set<std::uint32_t> seen;
+      std::vector<std::uint32_t> stack{n};
+      std::size_t encodes = 0;
+      while (!stack.empty()) {
+        const std::uint32_t x = stack.back();
+        stack.pop_back();
+        if (!seen.insert(x).second) continue;
+        if (kinds[x]->conversion == Conversion::OutputEncode) ++encodes;
+        for (const auto& port : added_[x].inputs)
+          for (const Input& in : port)
+            if (in.from == Input::From::Node) stack.push_back(alias[in.node.index]);
+      }
+      if (encodes != 1)
+        errors.push_back({"T8", n, added_[n].kind, added_[n].place, {},
+                          "an output root over " + std::to_string(encodes) + " output encodes"});
+    }
+    const std::uint32_t pic = alias[picture_->index];
+    if (kinds[pic]->conversion == Conversion::OutputEncode)
+      errors.push_back({"T8", pic, added_[pic].kind, added_[pic].place, {}, "the picture node is an output encode"});
+  }
+  if (!errors.empty()) return result;
+
+  // The graph: present nodes in order, inputs through aliases, each hashed; a node equal to an earlier one is that one.
+  std::vector<std::uint32_t> index(added_.size(), 0);  // added node -> graph node, for present nodes
+  std::map<ir::Hash, std::uint32_t> by_hash;
+  std::vector<std::uint32_t> first_added;  // graph node -> the first added node it is, for errors
+  for (std::uint32_t i = 0; i < added_.size(); ++i) {
+    if (!present[i]) continue;
+    const Added& a = added_[i];
+    Node n;
+    n.kind = kinds[i];
+    n.params = a.params;
+    n.type = types[i];
+    n.reach = n.kind->reach ? n.kind->reach(a.params) : 0;  // every parameter passed T12
+    n.place = a.place;
+    for (const auto& port : a.inputs) {
+      std::vector<Input> resolved;
+      for (Input in : port) {
+        if (in.from == Input::From::Node) in.node.index = index[alias[in.node.index]];
+        resolved.push_back(std::move(in));
+      }
+      n.inputs.push_back(std::move(resolved));
+    }
+    n.hash = hash_node(n, g.nodes_, nullptr);
+    if (auto it = by_hash.find(n.hash); it != by_hash.end()) {
+      index[i] = it->second;
+      continue;
+    }
+    index[i] = std::uint32_t(g.nodes_.size());
+    first_added.push_back(i);
+    by_hash.emplace(n.hash, index[i]);
+    g.nodes_.push_back(std::move(n));
+  }
+  g.alias_.resize(added_.size());
+  for (std::uint32_t i = 0; i < added_.size(); ++i) g.alias_[i] = index[alias[i]];
+  g.picture_ = g.alias_[picture_->index];
+  for (const Root& r : roots_) {
+    const Root mapped{r.kind, g.alias_[r.node]};
+    if (std::find(g.roots_.begin(), g.roots_.end(), mapped) == g.roots_.end()) g.roots_.push_back(mapped);
+  }
+  // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
+  // picture is display-linear per pixel, an output root's encode reads the picture itself, a cache write is of the
+  // picture, and an ids root is on a node with an ids port. Checked on the built graph (identities removed, equal nodes
+  // merged), once T1 to T12 hold.
+  {
+    const Node& pic = g.nodes_[g.picture_];
+    const auto refuse = [&](const Node& n, std::string m) {
+      errors.push_back({"roots", first_added[std::uint32_t(&n - g.nodes_.data())], n.kind->id, n.place, {}, std::move(m)});
+    };
+    if (pic.type.domain != Domain::DisplayLinear || pic.type.structure != Structure::PerPixel)
+      refuse(pic, "the picture node writes " + to_string(pic.type) + ", not a display-linear picture per pixel");
+    for (const Root& r : g.roots_) {
+      const Node& n = g.nodes_[r.node];
+      if (r.kind == RootKind::CacheWrite && r.node != g.picture_) refuse(n, "a cache write on a node that is not the picture");
+      if (r.kind == RootKind::Ids && !n.kind->ids) refuse(n, "an ids root on a node with no ids port");
+      if (r.kind != RootKind::Output) continue;
+      for (const auto& port : n.inputs)
+        for (const Input& in : port)
+          if (in.from == Input::From::Node && in.node.index != g.picture_)
+            refuse(n, "an output encode that reads node " + std::to_string(first_added[in.node.index]) + " (" +
+                          g.nodes_[in.node.index].kind->id + "), not the picture (node " +
+                          std::to_string(first_added[g.picture_]) + ")");
+    }
+  }
+  if (!errors.empty()) return result;
+  result.graph = std::move(g);
+  return result;
+}
+
+}  // namespace palladion::graph

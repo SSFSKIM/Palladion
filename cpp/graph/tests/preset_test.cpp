@@ -1,0 +1,455 @@
+// Resolution by device class into ClassPreset (preset.h; the plan's M1, "The preset"), over made-up facts.
+#include <gtest/gtest.h>
+
+#include <functional>
+#include <set>
+#include <tuple>
+
+#include "palladion/graph/preset.h"
+#include "palladion/graph/today.h"
+#include "test_kinds.h"
+
+namespace palladion::graph::test {
+namespace {
+
+namespace S = palladion::schema;
+using gpu::DeviceClass;
+constexpr DeviceClass kApple = DeviceClass::AppleTile, kVulkan = DeviceClass::VulkanCore;
+
+Need need(std::string name, std::function<bool(const gpu::DeviceFacts&)> holds) { return {std::move(name), std::move(holds)}; }
+const Need kSubgroup32 = need("a subgroup of 32", [](const gpu::DeviceFacts& f) { return f.subgroupSize == 32; });
+const Need kMsaa4 = need("4x multisampling", [](const gpu::DeviceFacts& f) { return (f.sampleCounts & 4) != 0; });
+const Need kNever = need("a feature no device has", [](const gpu::DeviceFacts&) { return false; });
+
+gpu::DeviceFacts facts(DeviceClass c) {
+  gpu::DeviceFacts f;
+  f.backend = c == kApple ? gpu::Backend::Metal : gpu::Backend::Vulkan;
+  f.subgroupSize = 32;
+  f.sampleCounts = 1 | 4;
+  f.unifiedMemory = c == kApple;
+  f.limits.maxSlotBytes = std::uint64_t(1) << 30;
+  f.limits.maxDispatch[0] = 65535;
+  return f;
+}
+
+/// t.blur: group "portable" (one member on both classes, needing a subgroup of 32, and one on apple_tile needing
+/// nothing); "tile" (apple_tile only); "never" (both classes, a need no device has); "wide" (vulkan_core only, 4x).
+/// t.grade: one implementation on both classes.
+Registry registry() {
+  Registry r;
+  register_test_kinds(r);
+  register_graph_tuning(r);
+  std::string e;
+  EXPECT_TRUE(r.add_implementation({"t.blur", "cs", {kApple, kVulkan}, {kSubgroup32}, "portable"}, &e)) << e;
+  EXPECT_TRUE(r.add_implementation({"t.blur", "cs_apple", {kApple}, {}, "portable"}, &e)) << e;
+  EXPECT_TRUE(r.add_implementation({"t.blur", "tile", {kApple}, {}, ""}, &e)) << e;
+  EXPECT_TRUE(r.add_implementation({"t.blur", "never", {kApple, kVulkan}, {kNever}, ""}, &e)) << e;
+  EXPECT_TRUE(r.add_implementation({"t.blur", "wide", {kVulkan}, {kMsaa4}, ""}, &e)) << e;
+  EXPECT_TRUE(r.add_implementation({"t.grade", "cs", {kApple, kVulkan}, {}, ""}, &e)) << e;
+  EXPECT_TRUE(r.prefer("t.blur", kApple, {"tile", "portable"}, &e)) << e;
+  EXPECT_TRUE(r.prefer("t.blur", kVulkan, {"portable"}, &e)) << e;
+  EXPECT_TRUE(r.prefer("t.grade", kApple, {"cs"}, &e)) << e;
+  EXPECT_TRUE(r.prefer("t.grade", kVulkan, {"cs"}, &e)) << e;
+  return r;
+}
+
+S::PresetT preset(const Registry& r) { return *builtin_preset("preview", r); }
+
+/// Replaces the line of `kind` on `c`.
+void line(S::PresetT& p, std::string kind, DeviceClass c, std::vector<std::string> groups) {
+  std::erase_if(p.class_preferences, [&](const auto& l) { return l->node == kind && l->device_class == schema_class(c); });
+  auto l = std::make_unique<S::ClassPreferenceT>();
+  l->node = std::move(kind);
+  l->device_class = schema_class(c);
+  l->implementations = std::move(groups);
+  p.class_preferences.push_back(std::move(l));
+}
+
+std::optional<ResolvedPreset> resolve(const S::PresetT& p, const Registry& r, DeviceClass c, std::string* error,
+                                      gpu::DeviceFacts f) {
+  return resolve_preset(p, r, c, f, error);
+}
+std::optional<ResolvedPreset> resolve(const S::PresetT& p, const Registry& r, DeviceClass c, std::string* error = nullptr) {
+  return resolve_preset(p, r, c, facts(c), error);
+}
+
+TEST(Resolution, TheFirstGroupWithAMemberOnTheClassWins) {
+  const Registry r = registry();
+  std::string e;
+  auto apple = resolve(preset(r), r, kApple, &e);
+  ASSERT_TRUE(apple) << e;
+  EXPECT_EQ(apple->group("t.blur"), "tile");
+  EXPECT_EQ(apple->table.device_class, S::DeviceClass::apple_tile);
+  auto vulkan = resolve(preset(r), r, kVulkan, &e);
+  ASSERT_TRUE(vulkan) << e;
+  EXPECT_EQ(vulkan->group("t.blur"), "portable");
+  // A line whose first group has no member on the class: the next is taken ("first within the class's guarantees").
+  S::PresetT p = preset(r);
+  line(p, "t.blur", kVulkan, {"tile", "wide", "portable"});
+  vulkan = resolve(p, r, kVulkan, &e);
+  ASSERT_TRUE(vulkan) << e;
+  EXPECT_EQ(vulkan->group("t.blur"), "wide");
+  // Sorted by kind, one per kind the class implements.
+  ASSERT_EQ(vulkan->table.implementations.size(), 2u);
+  EXPECT_EQ(vulkan->table.implementations[0]->node, "t.blur");
+  EXPECT_EQ(vulkan->table.implementations[1]->node, "t.grade");
+}
+
+TEST(Resolution, AGroupNoneOfWhoseMembersNeedsHoldFailsByNameAndALaterEntryIsNotTaken) {
+  const Registry r = registry();
+  S::PresetT p = preset(r);
+  line(p, "t.blur", kVulkan, {"never", "portable"});
+  std::string e;
+  EXPECT_FALSE(resolve(p, r, kVulkan, &e));
+  EXPECT_NE(e.find("t.blur"), std::string::npos) << e;
+  EXPECT_NE(e.find("'never' needs a feature no device has"), std::string::npos) << e;
+  // And a group whose members all fail, each named with its need.
+  gpu::DeviceFacts f = facts(kVulkan);
+  f.subgroupSize = 64;
+  e.clear();
+  EXPECT_FALSE(resolve(preset(r), r, kVulkan, &e, f));
+  EXPECT_NE(e.find("'cs' needs a subgroup of 32"), std::string::npos) << e;
+}
+
+TEST(Resolution, AGroupResolvesWhenOneMembersNeedsHold) {
+  const Registry r = registry();
+  S::PresetT p = preset(r);
+  line(p, "t.blur", kApple, {"portable"});
+  gpu::DeviceFacts f = facts(kApple);
+  f.subgroupSize = 64;  // cs's need fails; cs_apple needs nothing
+  std::string e;
+  auto out = resolve(p, r, kApple, &e, f);
+  ASSERT_TRUE(out) << e;
+  EXPECT_EQ(out->group("t.blur"), "portable");
+  ASSERT_EQ(out->runnable[0].first, "t.blur");
+  EXPECT_EQ(out->runnable[0].second, (std::vector<std::string>{"cs_apple"}));
+  out = resolve(p, r, kApple, &e, facts(kApple));
+  ASSERT_TRUE(out) << e;
+  EXPECT_EQ(out->runnable[0].second, (std::vector<std::string>{"cs", "cs_apple"}));
+}
+
+TEST(Resolution, LinesThatNameWhatTheRegistryDoesNotHoldFail) {
+  const Registry r = registry();
+  std::string e;
+  {
+    S::PresetT p = preset(r);
+    std::erase_if(p.class_preferences, [](const auto& l) { return l->node == "t.grade" && l->device_class == S::DeviceClass::vulkan_core; });
+    EXPECT_FALSE(resolve(p, r, kVulkan, &e));
+    EXPECT_NE(e.find("no vulkan_core line for kind 't.grade'"), std::string::npos) << e;
+    EXPECT_TRUE(resolve(p, r, kApple, &e)) << e << " (the other class's line is there)";
+  }
+  {
+    S::PresetT p = preset(r);
+    line(p, "t.blur", kVulkan, {"portable", "nonesuch"});
+    EXPECT_FALSE(resolve(p, r, kVulkan, &e));
+    EXPECT_NE(e.find("nonesuch"), std::string::npos) << e;
+  }
+  {
+    S::PresetT p = preset(r);
+    line(p, "t.nothing", kVulkan, {"x"});
+    EXPECT_FALSE(resolve(p, r, kVulkan, &e));
+    EXPECT_NE(e.find("t.nothing"), std::string::npos) << e;
+  }
+  {
+    S::PresetT p = preset(r);
+    p.class_preferences.push_back(std::make_unique<S::ClassPreferenceT>(*p.class_preferences[0]));
+    EXPECT_FALSE(resolve(p, r, kApple, &e));
+    EXPECT_NE(e.find("two lines"), std::string::npos) << e;
+  }
+  {
+    S::PresetT p = preset(r);
+    p.settings.reset();
+    EXPECT_FALSE(resolve(p, r, kApple, &e));
+  }
+}
+
+TEST(Resolution, TuningTakesThePresetsValueElseTheFactsAndRefusesANameWithNoSweep) {
+  const Registry r = registry();
+  S::PresetT p = preset(r);
+  auto entry = std::make_unique<S::TuningEntryT>();
+  entry->name = "lists_per_frame";
+  entry->value = 3;
+  p.tuning->entries.push_back(std::move(entry));
+  std::string e;
+  auto apple = resolve(p, r, kApple, &e);
+  ASSERT_TRUE(apple) << e;
+  EXPECT_EQ(apple->tuning("lists_per_frame"), 3u);
+  EXPECT_EQ(apple->tuning("target_memory"), 1u) << "unified memory: the target in readback memory";
+  EXPECT_EQ(apple->tuning("slot_bytes_limit"), std::uint64_t(1) << 30);
+  EXPECT_EQ(apple->tuning("unfused"), 0u);
+  EXPECT_EQ(apple->tuning("capacities"), 1u);
+  EXPECT_EQ(apple->table.tuning->frames_in_flight, 3u);
+  EXPECT_EQ(apple->table.tuning->entries.size(), r.tuning_fields().size());
+  auto vulkan = resolve(p, r, kVulkan, &e);
+  ASSERT_TRUE(vulkan) << e;
+  EXPECT_EQ(vulkan->tuning("target_memory"), 0u);
+
+  S::PresetT unknown = preset(r);
+  auto bad = std::make_unique<S::TuningEntryT>();
+  bad->name = "faster";
+  unknown.tuning->entries.push_back(std::move(bad));
+  EXPECT_FALSE(resolve(unknown, r, kApple, &e));
+  EXPECT_NE(e.find("'faster' is no field the registry holds a sweep for"), std::string::npos) << e;
+
+  S::PresetT twice = preset(r);
+  for (int k = 0; k < 2; ++k) {
+    auto x = std::make_unique<S::TuningEntryT>();
+    x->name = "timed";
+    twice.tuning->entries.push_back(std::move(x));
+  }
+  EXPECT_FALSE(resolve(twice, r, kApple, &e));
+
+  Registry fields;
+  EXPECT_FALSE(fields.add_tuning({"x", [](const gpu::DeviceFacts&) { return std::uint64_t(0); }, {}}, &e))
+      << "a field with no sweep";
+  register_graph_tuning(fields);
+  for (const char* name : {"unfused", "no_reuse", "timed", "lists_per_frame", "slot_bytes_limit", "dispatch_limit",
+                           "target_memory", "capacities"}) {
+    const TuningField* f = fields.tuning(name);
+    ASSERT_TRUE(f) << name;
+    EXPECT_GE(f->sweep.size(), 2u) << name;
+  }
+}
+
+TEST(PresetKey, ChangesWithEverySettingTheClassAndAGroupAndNotWithTheNameOrTuning) {
+  const Registry r = registry();
+  std::string e;
+  const auto key = [&](const S::PresetT& p, DeviceClass c = kApple) {
+    auto out = resolve(p, r, c, &e);
+    EXPECT_TRUE(out) << e;
+    return out ? out->key : ir::Hash{};
+  };
+  const S::PresetT base = preset(r);
+  const ir::Hash k0 = key(base);
+  EXPECT_EQ(resolve(base, r, kApple)->key,
+            ir::canonical_hash(*flatbuffers::GetRoot<S::ClassPreset>(resolve(base, r, kApple)->buffer.data())));
+
+  using Edit = std::function<void(S::PresetT&)>;
+  const std::vector<std::pair<std::string, Edit>> semantic = {
+      {"output_width", [](auto& p) { p.settings->output_width = 3840; }},
+      {"output_height", [](auto& p) { p.settings->output_height = 2160; }},
+      {"samples_3d", [](auto& p) { p.settings->samples_3d = 1; }},
+      {"shutter_steps", [](auto& p) { p.settings->shutter_steps = 8; }},
+      {"view_transform", [](auto& p) { p.settings->view_transform = "ACES 2.1"; }},
+      {"output_transform", [](auto& p) { p.settings->output_transform = "Rec.709"; }},
+      {"expr_evaluator", [](auto& p) { p.settings->expr_evaluator = S::ExprEvaluator::Kernel; }},
+      {"tier0_mode", [](auto& p) { p.settings->tier0_mode = S::Tier0Mode::Analytic; }},
+      {"a group", [](auto& p) { line(p, "t.blur", kApple, {"portable"}); }},
+  };
+  std::set<ir::Hash> keys{k0};
+  for (const auto& [what, edit] : semantic) {
+    S::PresetT p = preset(r);
+    edit(p);
+    EXPECT_TRUE(keys.insert(key(p)).second) << what << " does not change the key";
+  }
+  EXPECT_TRUE(keys.insert(key(base, kVulkan)).second) << "the class does not change the key";
+
+  const std::vector<std::pair<std::string, Edit>> neutral = {
+      {"name", [](auto& p) { p.name = "master-1080p"; }},
+      {"frames_in_flight", [](auto& p) { p.tuning->frames_in_flight = 1; }},
+      {"copy_queue", [](auto& p) { p.tuning->copy_queue = false; }},
+      {"worker_threads", [](auto& p) { p.tuning->worker_threads = 28; }},
+  };
+  for (const auto& [what, edit] : neutral) {
+    S::PresetT p = preset(r);
+    edit(p);
+    EXPECT_EQ(key(p), k0) << what;
+  }
+  for (const TuningField* f : r.tuning_fields())
+    for (std::uint64_t v : f->sweep) {
+      S::PresetT p = preset(r);
+      auto x = std::make_unique<S::TuningEntryT>();
+      x->name = f->name;
+      x->value = v;
+      p.tuning->entries.push_back(std::move(x));
+      EXPECT_EQ(key(p), k0) << f->name << " = " << v;
+    }
+}
+
+TEST(Resolution, ALineForNoDeviceClassIsRefusedByName) {
+  const Registry r = registry();
+  for (const S::DeviceClass bad : {S::DeviceClass::unset, S::DeviceClass(7)}) {
+    S::PresetT p = preset(r);
+    auto l = std::make_unique<S::ClassPreferenceT>(*p.class_preferences[0]);
+    l->device_class = bad;
+    p.class_preferences.push_back(std::move(l));
+    std::string e;
+    EXPECT_FALSE(resolve(p, r, kApple, &e)) << unsigned(bad);
+    EXPECT_NE(e.find("no device class"), std::string::npos) << e;
+  }
+}
+
+TEST(Resolution, ADeviceClassTheSchemaDoesNotNameIsRefusedByName) {
+  const Registry r = registry();
+  // 0 would resolve as `unset`, 7 as a class nobody claims, 0x10001 would be truncated to apple_tile.
+  for (const std::uint32_t v : {0u, 7u, 0x10001u}) {
+    const auto c = static_cast<DeviceClass>(v);
+    std::string e;
+    EXPECT_FALSE(resolve_preset(preset(r), r, c, facts(kApple), &e)) << v;
+    EXPECT_NE(e.find("resolved for class " + std::to_string(v) + ", which is no device class"), std::string::npos) << e;
+  }
+  EXPECT_TRUE(named_class(kApple) && named_class(kVulkan));
+}
+
+TEST(Registry, RefusesAnImplementationOrALineOnAClassTheSchemaDoesNotName) {
+  Registry r = registry();
+  std::string e;
+  for (const std::uint32_t v : {0u, 7u, 0x10001u}) {
+    const auto c = static_cast<DeviceClass>(v);
+    EXPECT_FALSE(r.add_implementation({"t.grade", "odd" + std::to_string(v), {kApple, c}, {}, ""}, &e)) << v;
+    EXPECT_NE(e.find("which is no device class"), std::string::npos) << e;
+    EXPECT_FALSE(r.prefer("t.temporal", c, {"x"}, &e)) << v;
+    EXPECT_NE(e.find("which is no device class"), std::string::npos) << e;
+  }
+  // Nothing was stored: every built-in still resolves.
+  for (const std::string& name : builtin_preset_names())
+    for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(resolve(*builtin_preset(name, r), r, c, &e)) << name << ": " << e;
+}
+
+TEST(DeviceClasses, TheSchemasAndTheLayersAgreeInEveryValueAndName) {
+  // Every class the schema names (but `unset`) is the layer's class of the same id and name, and back.
+  std::size_t named = 0;
+  for (const S::DeviceClass c : S::EnumValuesDeviceClass()) {
+    if (c == S::DeviceClass::unset) {
+      EXPECT_FALSE(gpu_class(c));
+      continue;
+    }
+    const auto g = gpu_class(c);
+    ASSERT_TRUE(g) << S::EnumNameDeviceClass(c) << " has no class in the layer";
+    EXPECT_EQ(std::uint32_t(*g), std::uint32_t(c));
+    EXPECT_STREQ(gpu::className(*g), S::EnumNameDeviceClass(c));
+    EXPECT_EQ(schema_class(*g), c);
+    ++named;
+  }
+  // Every class the layer names is one the schema names (a class appended to either side alone fails here).
+  std::size_t layer = 0;
+  for (std::uint32_t v = 0; v < 1024; ++v) {
+    const auto g = static_cast<gpu::DeviceClass>(v);
+    if (std::string(gpu::className(g)) == "unknown") continue;
+    ++layer;
+    const S::DeviceClass c = schema_class(g);
+    EXPECT_STREQ(S::EnumNameDeviceClass(c), gpu::className(g)) << v;
+    EXPECT_EQ(gpu_class(c), std::optional<gpu::DeviceClass>(g)) << v;
+    EXPECT_EQ(gpu::classNamed(S::EnumNameDeviceClass(c)), std::optional<gpu::DeviceClass>(g)) << v;
+  }
+  EXPECT_EQ(named, layer);
+  EXPECT_EQ(named, 2u);
+}
+
+/// A resolved preset's table, packed as it would be stored, after `edit`.
+std::vector<std::uint8_t> packed(const ResolvedPreset& p, const std::function<void(S::ClassPresetT&)>& edit) {
+  S::ClassPresetT t;
+  flatbuffers::GetRoot<S::ClassPreset>(p.buffer.data())->UnPackTo(&t);
+  edit(t);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ClassPreset::Pack(fbb, &t));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+TEST(AdmitClassPreset, AResolvedPresetIsAdmittedWithItsKey) {
+  const Registry r = registry();
+  for (DeviceClass c : {kApple, kVulkan}) {
+    const auto p = resolve(preset(r), r, c);
+    ASSERT_TRUE(p);
+    std::string e;
+    const auto in = admit_class_preset(p->buffer, &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->key, p->key);
+    EXPECT_EQ(in->group("t.blur"), p->group("t.blur"));
+  }
+}
+
+TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(p);
+  ASSERT_EQ(p->table.implementations.size(), 2u);
+  using Edit = std::function<void(S::ClassPresetT&)>;
+  const std::vector<std::tuple<std::string, Edit, std::string>> cases = {
+      {"unsorted", [](auto& t) { std::swap(t.implementations[0], t.implementations[1]); }, "is out of order after 't.grade'"},
+      {"a kind twice",
+       [](auto& t) { t.implementations[1]->node = t.implementations[0]->node; }, "'t.blur' is held twice"},
+      {"an empty node", [](auto& t) { t.implementations[0]->node.clear(); }, "has an empty node"},
+      {"an empty group", [](auto& t) { t.implementations[1]->group.clear(); }, "'t.grade' has an empty group"},
+      {"class unset", [](auto& t) { t.device_class = S::DeviceClass::unset; }, "(unset) is no device class"},
+      {"class 7", [](auto& t) { t.device_class = S::DeviceClass(7); }, "device_class: 7, not a member of DeviceClass"},
+      {"no settings", [](auto& t) { t.settings.reset(); }, "has no settings"},
+      {"a tier0_mode no member names", [](auto& t) { t.settings->tier0_mode = S::Tier0Mode(9); }, "tier0_mode"},
+      {"an expr_evaluator no member names", [](auto& t) { t.settings->expr_evaluator = S::ExprEvaluator(9); },
+       "expr_evaluator"},
+  };
+  for (const auto& [what, edit, message] : cases) {
+    std::string e;
+    EXPECT_FALSE(admit_class_preset(packed(*p, edit), &e)) << what;
+    EXPECT_NE(e.find(message), std::string::npos) << what << ": " << e;
+  }
+  const std::uint8_t garbage[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  std::string e;
+  EXPECT_FALSE(admit_class_preset(garbage, &e));
+}
+
+TEST(AdmitClassPreset, ReturnsAFreshPackingNeverTheCallersBytes) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kApple);
+  ASSERT_TRUE(p);
+  // The same table with trailing bytes, and laid out by another builder (defaults forced): one key, one stored form.
+  std::vector<std::uint8_t> trailing = p->buffer;
+  trailing.resize(trailing.size() + 16, 0xAB);
+  S::ClassPresetT t;
+  flatbuffers::GetRoot<S::ClassPreset>(p->buffer.data())->UnPackTo(&t);
+  flatbuffers::FlatBufferBuilder forced;
+  forced.ForceDefaults(true);
+  forced.Finish(S::ClassPreset::Pack(forced, &t));
+  const std::vector<std::uint8_t> other(forced.GetBufferPointer(), forced.GetBufferPointer() + forced.GetSize());
+  ASSERT_NE(other, p->buffer);
+  for (const std::vector<std::uint8_t>* input : {static_cast<const std::vector<std::uint8_t>*>(&trailing), &other}) {
+    std::string e;
+    const auto in = admit_class_preset(*input, &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->buffer, p->buffer);
+    EXPECT_EQ(in->key, p->key);
+  }
+}
+
+TEST(AdmitClassPreset, ATableWithNoTuningIsAdmittedWithTheSameKeyAndNoTuningValues) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kApple);
+  ASSERT_TRUE(p);
+  std::string e;
+  const auto in = admit_class_preset(packed(*p, [](auto& t) { t.tuning.reset(); }), &e);
+  ASSERT_TRUE(in) << e;
+  EXPECT_EQ(in->key, p->key);
+  EXPECT_FALSE(in->table.tuning);
+  EXPECT_FALSE(in->tuning("lists_per_frame"));
+  EXPECT_TRUE(p->tuning("lists_per_frame"));
+}
+
+TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {
+  const Registry r = registry();
+  auto shared = builtin_preset("shared", r);
+  ASSERT_TRUE(shared);
+  std::string e;
+  for (DeviceClass c : {kApple, kVulkan}) {
+    auto out = resolve(*shared, r, c, &e);
+    ASSERT_TRUE(out) << e;
+    // "portable" is the first with a member on both classes; "never" needs what no device has.
+    EXPECT_EQ(out->group("t.blur"), "portable");
+    EXPECT_EQ(out->group("t.grade"), "cs");
+  }
+  EXPECT_EQ(builtin_preset_names(), (std::vector<std::string>{"preview", "master-1080p", "master-4k", "shared"}));
+  EXPECT_FALSE(builtin_preset("nonesuch", r));
+}
+
+TEST(Registry, RefusesWhatItCannotHold) {
+  Registry r = registry();
+  std::string e;
+  EXPECT_FALSE(r.add_implementation({"t.nothing", "x", {kApple}, {}, ""}, &e));
+  EXPECT_FALSE(r.add_implementation({"t.blur", "tile", {kApple}, {}, ""}, &e)) << "a taken id";
+  EXPECT_FALSE(r.add_implementation({"t.blur", "y", {}, {}, ""}, &e)) << "no class";
+  EXPECT_FALSE(r.prefer("t.blur", kApple, {"tile"}, &e)) << "a second line";
+  EXPECT_FALSE(r.prefer("t.fill", kVulkan, {"tile"}, &e)) << "a group with no member";
+  EXPECT_FALSE(r.prefer("t.temporal", kVulkan, {}, &e)) << "an empty line";
+}
+
+}  // namespace
+}  // namespace palladion::graph::test
