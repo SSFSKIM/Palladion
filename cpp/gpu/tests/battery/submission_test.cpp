@@ -119,8 +119,10 @@ TEST(Hooks, AFailedSubmissionIsFailedAndCounted) {
 
 // Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording), on a device:
 // a render pass is open on a later segment's texture when the device fails the earlier segment and the failure is
-// delivered. The pass's remaining draw and its end record nothing more and touch nothing freed (the sanitize build and
-// validation watch it), the list does not end as one that will run, and only the armed failure is counted.
+// delivered. The pass opens and draws before the failing submission is made, so it is open whenever the failure lands,
+// whatever the scheduling. The pass's remaining draw and its end record nothing more and touch nothing freed (the
+// sanitize build and validation watch it), the list does not end as one that will run, and only the armed failure is
+// counted.
 TEST(Hooks, AStoppedRecordingFreesNothingUnderAPassStillOpen) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
@@ -144,15 +146,15 @@ TEST(Hooks, AStoppedRecordingFreesNothingUnderAPassStillOpen) {
     e0->dispatch(write.get(), &wp, sizeof wp, n / 64);
     e0->end();
     ASSERT_TRUE(r->list(0)->end());
-    if (!testkit::armNext(*d, testkit::Hook::FailSubmission)) GTEST_SKIP() << "no failure hook on this backend";
-    const SegmentRef ref{r, 0};
-    const Serial s0 = d->submit({&ref, 1});
-    ASSERT_NE(s0, 0u);
     Attachment a;
     PassEncoder* e1 = r->list(1)->render(1, {&a, 1});
     ASSERT_TRUE(e1);
     DrawPush dp{0, 7, 0};
     e1->draw(draw.get(), &dp, sizeof dp, 3);
+    if (!testkit::armNext(*d, testkit::Hook::FailSubmission)) GTEST_SKIP() << "no failure hook on this backend";
+    const SegmentRef ref{r, 0};
+    const Serial s0 = d->submit({&ref, 1});
+    ASSERT_NE(s0, 0u);
     EXPECT_THROW(d->wait(s0), SubmissionFailed);
     EXPECT_EQ(r->state(), RecordingState::Refused) << r->refusal();
     e1->draw(draw.get(), &dp, sizeof dp, 3);  // records nothing more
