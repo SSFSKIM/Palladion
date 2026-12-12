@@ -3,6 +3,7 @@
 
 #include <functional>
 #include <set>
+#include <tuple>
 
 #include "palladion/graph/preset.h"
 #include "palladion/graph/today.h"
@@ -56,10 +57,10 @@ S::PresetT preset(const Registry& r) { return *builtin_preset("preview", r); }
 
 /// Replaces the line of `kind` on `c`.
 void line(S::PresetT& p, std::string kind, DeviceClass c, std::vector<std::string> groups) {
-  std::erase_if(p.class_preferences, [&](const auto& l) { return l->node == kind && l->device_class == std::uint16_t(c); });
+  std::erase_if(p.class_preferences, [&](const auto& l) { return l->node == kind && l->device_class == schema_class(c); });
   auto l = std::make_unique<S::ClassPreferenceT>();
   l->node = std::move(kind);
-  l->device_class = std::uint16_t(c);
+  l->device_class = schema_class(c);
   l->implementations = std::move(groups);
   p.class_preferences.push_back(std::move(l));
 }
@@ -78,7 +79,7 @@ TEST(Resolution, TheFirstGroupWithAMemberOnTheClassWins) {
   auto apple = resolve(preset(r), r, kApple, &e);
   ASSERT_TRUE(apple) << e;
   EXPECT_EQ(apple->group("t.blur"), "tile");
-  EXPECT_EQ(apple->table.device_class, std::uint16_t(kApple));
+  EXPECT_EQ(apple->table.device_class, S::DeviceClass::apple_tile);
   auto vulkan = resolve(preset(r), r, kVulkan, &e);
   ASSERT_TRUE(vulkan) << e;
   EXPECT_EQ(vulkan->group("t.blur"), "portable");
@@ -132,7 +133,7 @@ TEST(Resolution, LinesThatNameWhatTheRegistryDoesNotHoldFail) {
   std::string e;
   {
     S::PresetT p = preset(r);
-    std::erase_if(p.class_preferences, [](const auto& l) { return l->node == "t.grade" && l->device_class == 2; });
+    std::erase_if(p.class_preferences, [](const auto& l) { return l->node == "t.grade" && l->device_class == S::DeviceClass::vulkan_core; });
     EXPECT_FALSE(resolve(p, r, kVulkan, &e));
     EXPECT_NE(e.find("no vulkan_core line for kind 't.grade'"), std::string::npos) << e;
     EXPECT_TRUE(resolve(p, r, kApple, &e)) << e << " (the other class's line is there)";
@@ -263,6 +264,98 @@ TEST(PresetKey, ChangesWithEverySettingTheClassAndAGroupAndNotWithTheNameOrTunin
       p.tuning->entries.push_back(std::move(x));
       EXPECT_EQ(key(p), k0) << f->name << " = " << v;
     }
+}
+
+TEST(Resolution, ALineForNoDeviceClassIsRefusedByName) {
+  const Registry r = registry();
+  for (const S::DeviceClass bad : {S::DeviceClass::unset, S::DeviceClass(7)}) {
+    S::PresetT p = preset(r);
+    auto l = std::make_unique<S::ClassPreferenceT>(*p.class_preferences[0]);
+    l->device_class = bad;
+    p.class_preferences.push_back(std::move(l));
+    std::string e;
+    EXPECT_FALSE(resolve(p, r, kApple, &e)) << unsigned(bad);
+    EXPECT_NE(e.find("no device class"), std::string::npos) << e;
+  }
+}
+
+TEST(DeviceClasses, TheSchemasAndTheLayersAgreeInEveryValueAndName) {
+  // Every class the schema names (but `unset`) is the layer's class of the same id and name, and back.
+  std::size_t named = 0;
+  for (const S::DeviceClass c : S::EnumValuesDeviceClass()) {
+    if (c == S::DeviceClass::unset) {
+      EXPECT_FALSE(gpu_class(c));
+      continue;
+    }
+    const auto g = gpu_class(c);
+    ASSERT_TRUE(g) << S::EnumNameDeviceClass(c) << " has no class in the layer";
+    EXPECT_EQ(std::uint32_t(*g), std::uint32_t(c));
+    EXPECT_STREQ(gpu::className(*g), S::EnumNameDeviceClass(c));
+    EXPECT_EQ(schema_class(*g), c);
+    ++named;
+  }
+  // Every class the layer names is one the schema names (a class appended to either side alone fails here).
+  std::size_t layer = 0;
+  for (std::uint32_t v = 0; v < 1024; ++v) {
+    const auto g = static_cast<gpu::DeviceClass>(v);
+    if (std::string(gpu::className(g)) == "unknown") continue;
+    ++layer;
+    const S::DeviceClass c = schema_class(g);
+    EXPECT_STREQ(S::EnumNameDeviceClass(c), gpu::className(g)) << v;
+    EXPECT_EQ(gpu_class(c), std::optional<gpu::DeviceClass>(g)) << v;
+    EXPECT_EQ(gpu::classNamed(S::EnumNameDeviceClass(c)), std::optional<gpu::DeviceClass>(g)) << v;
+  }
+  EXPECT_EQ(named, layer);
+  EXPECT_EQ(named, 2u);
+}
+
+/// A resolved preset's table, packed as it would be stored, after `edit`.
+std::vector<std::uint8_t> packed(const ResolvedPreset& p, const std::function<void(S::ClassPresetT&)>& edit) {
+  S::ClassPresetT t;
+  flatbuffers::GetRoot<S::ClassPreset>(p.buffer.data())->UnPackTo(&t);
+  edit(t);
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::ClassPreset::Pack(fbb, &t));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+TEST(AdmitClassPreset, AResolvedPresetIsAdmittedWithItsKey) {
+  const Registry r = registry();
+  for (DeviceClass c : {kApple, kVulkan}) {
+    const auto p = resolve(preset(r), r, c);
+    ASSERT_TRUE(p);
+    std::string e;
+    const auto in = admit_class_preset(p->buffer, &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->key, p->key);
+    EXPECT_EQ(in->group("t.blur"), p->group("t.blur"));
+  }
+}
+
+TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kVulkan);
+  ASSERT_TRUE(p);
+  ASSERT_EQ(p->table.implementations.size(), 2u);
+  using Edit = std::function<void(S::ClassPresetT&)>;
+  const std::vector<std::tuple<std::string, Edit, std::string>> cases = {
+      {"unsorted", [](auto& t) { std::swap(t.implementations[0], t.implementations[1]); }, "is out of order after 't.grade'"},
+      {"a kind twice",
+       [](auto& t) { t.implementations[1]->node = t.implementations[0]->node; }, "'t.blur' is held twice"},
+      {"an empty node", [](auto& t) { t.implementations[0]->node.clear(); }, "has an empty node"},
+      {"an empty group", [](auto& t) { t.implementations[1]->group.clear(); }, "'t.grade' has an empty group"},
+      {"class unset", [](auto& t) { t.device_class = S::DeviceClass::unset; }, "(unset) is no device class"},
+      {"class 7", [](auto& t) { t.device_class = S::DeviceClass(7); }, "class 7 () is no device class"},
+      {"no settings", [](auto& t) { t.settings.reset(); }, "has no settings"},
+  };
+  for (const auto& [what, edit, message] : cases) {
+    std::string e;
+    EXPECT_FALSE(admit_class_preset(packed(*p, edit), &e)) << what;
+    EXPECT_NE(e.find(message), std::string::npos) << what << ": " << e;
+  }
+  const std::uint8_t garbage[8] = {1, 2, 3, 4, 5, 6, 7, 8};
+  std::string e;
+  EXPECT_FALSE(admit_class_preset(garbage, &e));
 }
 
 TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {

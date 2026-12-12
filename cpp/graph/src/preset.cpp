@@ -16,9 +16,22 @@ std::optional<ResolvedPreset> fail(std::string* error, std::string m) {
   return std::nullopt;
 }
 
-std::string class_name(std::uint16_t c) { return gpu::className(gpu::DeviceClass(c)); }
+std::string class_name(schema::DeviceClass c) {
+  const auto g = gpu_class(c);
+  return g ? gpu::className(*g) : "class " + std::to_string(unsigned(c)) + " (" + schema::EnumNameDeviceClass(c) + ")";
+}
 
 }  // namespace
+
+schema::DeviceClass schema_class(gpu::DeviceClass c) { return schema::DeviceClass(std::uint16_t(c)); }
+
+std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c) {
+  switch (c) {
+    case schema::DeviceClass::apple_tile: return gpu::DeviceClass::AppleTile;
+    case schema::DeviceClass::vulkan_core: return gpu::DeviceClass::VulkanCore;
+    default: return std::nullopt;
+  }
+}
 
 std::vector<std::string> builtin_preset_names() { return {"preview", "master-1080p", "master-4k", "shared"}; }
 
@@ -74,7 +87,7 @@ std::optional<schema::PresetT> builtin_preset(std::string_view name, const Regis
         for (gpu::DeviceClass c : kClasses) {
           auto line = std::make_unique<schema::ClassPreferenceT>();
           line->node = kind;
-          line->device_class = std::uint16_t(c);
+          line->device_class = schema_class(c);
           line->implementations = {*pick};
           p.class_preferences.push_back(std::move(line));
         }
@@ -105,18 +118,45 @@ std::optional<std::uint64_t> ResolvedPreset::tuning(std::string_view name) const
   return std::nullopt;
 }
 
+std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> buffer, std::string* error) {
+  flatbuffers::Verifier verifier(buffer.data(), buffer.size());
+  if (!verifier.VerifyBuffer<schema::ClassPreset>(nullptr)) return fail(error, "not a ClassPreset buffer");
+  ResolvedPreset out;
+  flatbuffers::GetRoot<schema::ClassPreset>(buffer.data())->UnPackTo(&out.table);
+  const schema::ClassPresetT& t = out.table;
+  const std::string name = "class preset '" + t.name + "'";
+  if (!t.settings) return fail(error, name + " has no settings");
+  if (!gpu_class(t.device_class)) return fail(error, name + ": " + class_name(t.device_class) + " is no device class");
+  for (std::size_t k = 0; k < t.implementations.size(); ++k) {
+    const schema::ResolvedImplementationT& i = *t.implementations[k];
+    if (i.node.empty()) return fail(error, name + ": implementation " + std::to_string(k) + " has an empty node");
+    if (i.group.empty()) return fail(error, name + ": kind '" + i.node + "' has an empty group");
+    if (k > 0 && !(t.implementations[k - 1]->node < i.node))
+      return fail(error, name + ": kind '" + i.node + "' " +
+                             (t.implementations[k - 1]->node == i.node ? "is held twice"
+                                                                        : "is out of order after '" +
+                                                                              t.implementations[k - 1]->node + "'"));
+  }
+  out.buffer.assign(buffer.begin(), buffer.end());
+  out.key = ir::canonical_hash(*flatbuffers::GetRoot<schema::ClassPreset>(out.buffer.data()));
+  return out;
+}
+
 std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error) {
   const std::string name = "preset '" + preset.name + "'";
-  const std::uint16_t cls = std::uint16_t(device_class);
+  const schema::DeviceClass cls = schema_class(device_class);
   const std::string on = gpu::className(device_class);
   if (!preset.settings) return fail(error, name + " has no settings");
 
   // Every line names what the registry holds, once per (kind, class).
   std::map<std::string, const schema::ClassPreferenceT*> lines;  // this class's, by kind
-  std::set<std::pair<std::string, std::uint16_t>> seen;
+  std::set<std::pair<std::string, schema::DeviceClass>> seen;
   for (const auto& line : preset.class_preferences) {
+    if (!gpu_class(line->device_class))
+      return fail(error, name + ": kind '" + line->node + "' has a line for " + class_name(line->device_class) +
+                             ", which is no device class");
     if (!seen.insert({line->node, line->device_class}).second)
       return fail(error, name + ": kind '" + line->node + "' has two lines for " + class_name(line->device_class));
     if (!registry.kind(line->node)) return fail(error, name + ": a line for kind '" + line->node + "', which is not registered");

@@ -1,5 +1,7 @@
 #include "palladion/graph/registry.h"
 
+#include "palladion/graph/preset.h"
+
 #include <algorithm>
 #include <set>
 
@@ -48,11 +50,11 @@ bool Registry::prefer(std::string_view kind_id, gpu::DeviceClass c, std::initial
   if (!kind(k)) return fail(error, "a line for kind '" + k + "', which is not registered");
   if (groups.size() == 0) return fail(error, "an empty line for kind '" + k + "' on " + class_name(c));
   for (const auto& line : preferences_)
-    if (line.node == k && line.device_class == std::uint16_t(c))
+    if (line.node == k && line.device_class == schema_class(c))
       return fail(error, "kind '" + k + "' has a line for " + class_name(c) + " already");
   schema::ClassPreferenceT line;
   line.node = k;
-  line.device_class = std::uint16_t(c);
+  line.device_class = schema_class(c);
   for (std::string_view g : groups) {
     bool on_class = false;
     for (const Implementation* m : members(k, g)) on_class |= m->runs_on(c);

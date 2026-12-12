@@ -361,6 +361,16 @@ class Tier0Mode(object):
     Analytic = 2
 
 
+# A device class on the new path (C12 N3, NX8; cpp/gpu's DeviceClass, which cpp/graph maps to this one and tests
+# against it). Ids are stable and never reused; a class is appended with a schema version. `unset` (0) is no class:
+# it is named only because flatc refuses a field whose default is no member of its enum, and resolution and cpp/graph's
+# check of a ClassPreset refuse it by name, so a table that leaves the field absent is refused.
+class DeviceClass(object):
+    unset = 0
+    apple_tile = 1
+    vulkan_core = 2
+
+
 # A 256-bit engine hash (BLAKE3-256): resource addresses, keys.
 class Hash256(object):
     __slots__ = ['_tab']
@@ -9881,8 +9891,8 @@ def TuningEntryEnd(builder):
 
 
 
-# One line of a preset on the new path (C12 N3, NX8): for a node kind and a device class (cpp/gpu's
-# DeviceClass: 1 apple_tile, 2 vulkan_core), identity-group ids in order of preference.
+# One line of a preset on the new path (C12 N3, NX8): for a node kind and a device class, identity-group ids in
+# order of preference.
 class ClassPreference(object):
     __slots__ = ['_tab']
 
