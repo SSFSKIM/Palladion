@@ -473,13 +473,15 @@ def readings(build=None) -> dict:
 
 
 if __name__ == "__main__":  # rewrites the committed lists from this checkout: `--engine PLD_IR` builds every case too
+    import os
     import subprocess
     import sys
     import tempfile
 
     build = None
     if "--engine" in sys.argv:
-        exe = sys.argv[sys.argv.index("--engine") + 1]
+        exe = str(Path(sys.argv[sys.argv.index("--engine") + 1]).resolve())
+        os.environ["PALLADION_PLD_IR"] = exe  # one pld-ir solves and builds
         tmp = Path(tempfile.mkdtemp())
 
         def build(wire: bytes) -> bool:
