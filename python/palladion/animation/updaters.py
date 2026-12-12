@@ -89,10 +89,9 @@ animation that plays on it, and the animation's copies may run them):
   a handle from the argument kept for a later frame); an animation that writes a
   property the step advances from its own old value (Manim adds the two). And under any
   animation: an updater on a morph's source across its play, or on a
-  `ReplacementTransform`'s source after it; two plays that both hold the object's
-  updaters over times that overlap and are not set to start together (the compile places
-  no hold over such a pair, so the updater would step through it; the solve route places
-  it); an updater that writes what an animation writes while nothing holds its own
+  `ReplacementTransform`'s source after it; plays that all hold the object's updaters,
+  not proved apart and not set to start together (the compile places no hold over such a
+  group, so the updater would step through it; the solve route places it); an updater that writes what an animation writes while nothing holds its own
   updaters (which of the two a frame shows is not decided here).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
@@ -2019,7 +2018,7 @@ def emit(compiler, handles) -> None:
         ivs = _between(clock, pw.start, pw.end, gaps)
         _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
-            _check_writers(compiler, clock, pw, w, a, b, gaps, upd)
+            _check_writers(compiler, clock, pw, w, a, b, gaps, upd, ivs)
             pieces.setdefault((id(w.node), w.prop), []).append(_Piece(w, a, b, pw.rank, pw.fns))
     updaters = {}
     for (_, prop), ps in pieces.items():
@@ -2680,7 +2679,8 @@ def _held_through(compiler, clock: _Clock, at, node, prop: str, written: set):
     return compiler.held(node, prop, at=at)
 
 
-def _check_writers(compiler, clock: _Clock, pw: _Planned, w: Write, a: _Pt, b: _Pt, gaps: list, upd: str) -> None:
+def _check_writers(compiler, clock: _Clock, pw: _Planned, w: Write, a: _Pt, b: _Pt, gaps: list, upd: str,
+                   ivs: list) -> None:
     """An animation that writes what a piece steps, beside it: Manim adds an increment to
     it, and an absolute write of an updater overrides it. Where nothing holds the
     carrier's updaters, which of the two a frame shows is AD7's ordering, which this head
@@ -2697,7 +2697,14 @@ def _check_writers(compiler, clock: _Clock, pw: _Planned, w: Write, a: _Pt, b: _
                     f"the two. Play {_play(other)} on {w.handle!r} before {upd} is attached.")
             _live_rule(compiler, other, w.node, w.prop, upd)
         fn = w.origin if w.origin is not None else pw.fns[0]
-        r = _root_child(clock, other)
+        # after the last root child holding a play that writes the property in the window,
+        # so that the remedy, applied once, meets none of them
+        r = None
+        for o in compiler.writers(w.node, w.prop):
+            if any(_meets(clock, o, a2, b2, gaps) for a2, b2 in ivs):
+                c = _root_child(clock, o)
+                if r is None or clock.le(_Pt(r, "end"), _Pt(c, "end")):
+                    r = c
         raise WAITING["beside"](
             f"{upd}, attached to {h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} while {_play(other)} at "
             f"{_where(other.site)} animates it, and nothing holds {h!r}'s updaters there: which of the two the frame "
@@ -2709,28 +2716,62 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
     """A suspension the clip should be split around that no span `_gaps` took covers: V3's
     `suspension_spans` gives a cluster of leaves the tree does not order against one
     another no span where their starts are not proved equal, and the write would step
-    through it. Refused where two such leaves overlap; a leaf of a fixed length that rounds
-    to no frames is no suspension (`brief`)."""
-    from palladion.core import timing as T
-
+    through it. Refused for each group of such leaves not proved apart: where every start
+    is known and they overlap, naming each that starts after the earliest; else saying only
+    that their overlap is not known. A leaf of a fixed length that rounds to no frames is no
+    suspension (`_brief`), whatever its place."""
     taken = {id(x) for *_, items in gaps for x in items}
-
-    def brief(g, giv) -> bool:
-        a, b = clock.time(_Pt(g, "start", giv)), clock.time(_Pt(g, "end", giv))
-        return a is not None and b is not None and int(compiler.core.frame_offset(T.to_flicks(float(b - a)))) == 0
-
-    left = [(g, giv) for g, giv in pw.splits if id(g) not in taken and not brief(g, giv)]
-    for i, (g, giv) in enumerate(left):
-        for k, kiv in left[i + 1:]:
-            if clock.disjoint(k, kiv, _Pt(g, "start", giv), _Pt(g, "end", giv)):
-                continue
-            ta, tb = clock.time(_Pt(g, "start", giv)), clock.time(_Pt(k, "start", kiv))
-            first, later = (k, g) if ta is not None and tb is not None and tb < ta else (g, k)
+    left = [(g, giv) for g, giv in pw.splits if id(g) not in taken and not _brief(compiler, g)]
+    apart = lambda x, y: clock.disjoint(x[0], x[1], _Pt(y[0], "start", y[1]), _Pt(y[0], "end", y[1]))  # noqa: E731
+    seen: set = set()
+    for i, x in enumerate(left):
+        if id(x[0]) in seen:
+            continue
+        group, stack = [x], [x]
+        seen.add(id(x[0]))
+        while stack:
+            y = stack.pop()
+            for z in left:
+                if id(z[0]) not in seen and not apart(y, z):
+                    seen.add(id(z[0]))
+                    group.append(z)
+                    stack.append(z)
+        if len(group) < 2:
+            continue
+        group.sort(key=lambda y: left.index(y))
+        named = [f"{_play(g)} at {_where(g.site)}" for g, _ in group]
+        head = f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, runs while {_and(named)}"
+        starts = [clock.time(_Pt(g, "start", giv)) for g, giv in group]
+        if all(t is not None for t in starts):
+            t0 = min(starts)
+            first = group[starts.index(t0)][0]
+            later = [f"{_play(g)} at {_where(g.site)}" for (g, _), t in zip(group, starts) if t != t0]
             raise UpdaterRefused(
-                f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, runs while {_play(g)} at {_where(g.site)} and "
-                f"{_play(k)} at {_where(k.site)} both hold {pw.h!r}'s updaters, over times that overlap, and the "
-                f"two are not set to start together, so this build places no hold over them. Start the "
-                f"{_play(later)} at {_where(later.site)} where the {_play(first)} at {_where(first.site)} starts.")
+                f"{head} {'both' if len(group) == 2 else 'all'} hold {pw.h!r}'s updaters, over times that overlap, "
+                f"and they are not set to start together, so this build places no hold over them. Start the "
+                f"{_and(later, the=True)} where the {_play(first)} at {_where(first.site)} starts.")
+        raise UpdaterRefused(
+            f"{head} {'both' if len(group) == 2 else 'all'} hold {pw.h!r}'s updaters, and this build cannot tell "
+            f"whether their times overlap, so it places no hold over them. Put the {_and(named, the=True)} in one "
+            "Sequential, in the order they play.")
+
+
+def _brief(compiler, item) -> bool:
+    """Whether `item` is of a fixed length that rounds to no frames: no suspension (the
+    compile's `beat`), told by its own length, not by its place."""
+    from palladion.core import timing as T
+    from palladion.timeline.animation import played
+
+    kind = getattr(played(item), "length", None)
+    if not (isinstance(kind, tuple) and kind and kind[0] == "fixed"):
+        return False
+    return int(compiler.core.frame_offset(T.to_flicks(kind[1]))) == 0
+
+
+def _and(names: list, the: bool = False) -> str:
+    """`names` joined as a list in prose; with `the`, each after the first takes "the"."""
+    names = [n if i == 0 or not the else f"the {n}" for i, n in enumerate(names)]
+    return names[0] if len(names) == 1 else f"{', '.join(names[:-1])} and {names[-1]}"
 
 
 def _composed(clock: _Clock, ps: list) -> list:
