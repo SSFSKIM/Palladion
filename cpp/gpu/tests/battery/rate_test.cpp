@@ -7,6 +7,7 @@
 // point, 64 by default); on a trace device it shows the harness and the zeros, and its fps means nothing.
 #include "steady.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <string>
@@ -155,6 +156,15 @@ TEST(PipelinedRate, ALaterSubmissionsDeliveryHeldBehindAnEarlierSlowHookIsMeasur
                 testkit::executor().c_str(), kHoldMs, (unsigned long long)in.delayedBehindEarlier,
                 (unsigned long long)in.delivered, double(in.heldBehindEarlierMaxNs) / 1e6,
                 double(in.finishToDeliveryMaxNs) / 1e6);
+    // Metal keeps the observer's stamp beside its own end time: how late a wait-only observer's wake is, the order of
+    // the lateness Vulkan's observer (whose stamp is the end time there) cannot measure.
+    if (auto late = testkit::observerLateness(*d); !late.empty()) {
+        std::sort(late.begin(), late.end());
+        std::printf("[gpu-battery] %s: the observer's stamp less the device's end, %zu submissions: median %.3f ms, "
+                    "max %.3f ms, min %.3f ms\n",
+                    testkit::executor().c_str(), late.size(), double(late[late.size() / 2]) / 1e6,
+                    double(late.back()) / 1e6, double(late.front()) / 1e6);
+    }
     EXPECT_GE(in.hookMaxNs, uint64_t(kHoldMs) * 1000000);
     // The hold is measured from the host time the device ended each submission, which every backend reports on this
     // arm (Vulkan through its observer, whose stamp is its wake time: late by the wake latency, so the hold it shows

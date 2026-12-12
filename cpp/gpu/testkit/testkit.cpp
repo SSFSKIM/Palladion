@@ -227,6 +227,7 @@ std::string validationTag(const Device& d) {
 }
 
 void observeDeviceEnds(Device& d) { detail::backendOf(d).observeDeviceEnds(); }
+std::vector<int64_t> observerLateness(Device& d) { return detail::backendOf(d).observerLateness(); }
 
 bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;

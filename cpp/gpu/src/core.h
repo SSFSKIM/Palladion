@@ -356,6 +356,9 @@ public:
     // hostEndNs) from an observer that is not the delivering thread, so the time is right while a hook runs. A backend
     // that reports it always (Metal's commit feedback, a running trace device) does nothing here.
     virtual void observeDeviceEnds() {}
+    // Metal: the observer's stamp less the backend's own end time, per submission both timed (ns, signed; the last
+    // 65,536): how late a wait-only observer's wake is, the figure Vulkan's observer cannot measure. Empty elsewhere.
+    virtual std::vector<int64_t> observerLateness() const { return {}; }
     virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
