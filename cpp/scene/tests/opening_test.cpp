@@ -313,6 +313,39 @@ TEST(SceneOpening, AWorkersStateCountsTheReadTablesItsViewHolds) {
   EXPECT_GE(bytes[1], bytes[0] + 2048 * (sizeof(double) + 1)) << bytes[0] << " and " << bytes[1] << " bytes";
 }
 
+/// A worker's state counts the geometry its kept records hold, each allocation once, and none a
+/// memo holds (counts() gives the memos'): with the memos off, a time-varying plot's narrowed path
+/// and its evaluated path are the worker's alone; with them on, the memos hold both.
+TEST(SceneOpening, AWorkersStateCountsTheGeometryItsKeptRecordsHold) {
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 40.0 + s.b.time() * 2.0), -6, 6), 0.03, 0);
+  s.t().root = s.frames(4);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  std::size_t bytes[2] = {}, narrowed = 0;
+  for (int memos = 0; memos < 2; ++memos) {
+    WorkerOptions options;
+    if (!memos) options.memo_entries = 0;
+    Worker w(o, options);
+    const auto desc = w.describe(1, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    bytes[memos] = w.state_bytes();
+    if (memos) continue;
+    std::set<const Path32*> seen;
+    for (const auto& step : desc->overlay)
+      for (const Draw2* x2 : step->draws)
+        if (const Path32* p = x2->geometry.path.get(); p && seen.insert(p).second)
+          narrowed += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+  }
+  ASSERT_GT(narrowed, 0u);
+  EXPECT_GE(bytes[0], bytes[1] + narrowed) << "memos off " << bytes[0] << ", on " << bytes[1] << ", narrowed "
+                                           << narrowed << " bytes";
+}
+
 /// The cache's key resolves omitted runtime inputs from the package: the defaults given
 /// explicitly and left implicit are one scene, created once.
 TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {

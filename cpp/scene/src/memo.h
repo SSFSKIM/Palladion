@@ -65,6 +65,11 @@ class Memo {
     held_ = 0;
   }
 
+  /// Calls f with each value it holds (a worker's accounting: what it holds is counted here).
+  template <class F>
+  void each(F&& f) const {
+    for (const auto& [key, e] : map_) f(e.value);
+  }
   MemoCounts counts() const {
     MemoCounts c = counts_;
     c.entries = map_.size();
