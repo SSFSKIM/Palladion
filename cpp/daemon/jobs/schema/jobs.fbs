@@ -1,5 +1,5 @@
 // The payloads of palladiond's jobs that K9 registers (C1 FD14; Y8 extended): build, render,
-// sheet, keys, lint, dump, blobs, pick, encode and frame.
+// sheet, keys, lint, dump, blobs, pick, encode, frame and solve.
 //
 // The frame cache (C1 FD6, FD14; cpp/render/delegate/frame_cache.h): a request with `cache`
 // set (the default) serves each frame whose render key has a verified entry under
@@ -323,4 +323,23 @@ table FrameReply {
   typeset_calls: ulong;
   backend_errors: uint;
   job_seconds: double;   // the whole job in the daemon
+}
+
+// solve: the timing solve alone of the wire container (resource 0), as `pld-ir solve` gives
+// it: the wire verified as the build's first step verifies it, then eval::solve_timing on its
+// Timing and cues; no other stage runs. Replay::Yes: it writes nothing.
+table SolveRequest {
+  jobs_schema: string;
+}
+// One timing interval's solved bounds, [start, end) in frames on the scene's grid.
+struct SolvedFrames {
+  start: long;
+  end: long;
+}
+table SolveReply {
+  outcome: Outcome;            // the solve's own diagnostics when not ok
+  intervals: [SolvedFrames];   // parallel to the wire's Timing.intervals
+  frames: long;                // the root interval's end
+  rate_num: long;              // the frame rate solved on, num/den
+  rate_den: long;
 }
