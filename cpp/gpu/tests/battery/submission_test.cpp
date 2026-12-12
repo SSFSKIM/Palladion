@@ -222,8 +222,54 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
 // once the first timestamp is written (a Timestamp pass orders the queue: pass_graph.h), so the pair holds the whole
 // kernel: at least about its time alone. Without that order the kernel starts beside the long pass and the pair
 // holds only its tail.
+// Submission timing is opt-in (DeviceOptions::submissionTiming; the plan's residue 37): off, a Completed submission's
+// interval is zero and the device records no timing work of its own for it (on Vulkan no timestamp write, query or
+// command buffer); on, where the device has timestamps, the interval is read.
+TEST(Timestamps, ASubmissionsIntervalIsOptIn) {
+    for (bool timing : {false, true}) {
+        DeviceOptions o = testkit::options();
+        o.submissionTiming = timing;
+        PLD_GPU_OPEN(d, o);
+        Kernels k(*d);
+        auto write = k.compute(shaders::basics(), "csWrite");
+        ASSERT_TRUE(write);
+        Builder b;
+        const uint32_t s = b.scratch(64 * 4);
+        b.compute({{s, W, kStageCompute}});
+        const PassGraph g = b.build();
+        for (int i = 0; i < 3; ++i) {
+            auto f = testkit::admit(*d, g);
+            ASSERT_TRUE(f);
+            auto r = d->record(f, g);
+            PassEncoder* e = r->list(0)->compute(0);
+            ASSERT_TRUE(e);
+            WritePush w;
+            w.dst = e->address(0), w.n = 64, w.iters = 1;
+            e->dispatch(write.get(), &w, sizeof w, 1);
+            e->end();
+            ASSERT_TRUE(r->list(0)->end());
+            const SegmentRef ref{r, 0};
+            const Completion c = d->wait(d->submit({&ref, 1}));
+            ASSERT_EQ(c.outcome, Outcome::Completed);
+            if (!timing) {
+                EXPECT_EQ(c.gpuStartNs, 0u);
+                EXPECT_EQ(c.gpuEndNs, 0u);
+            } else if (d->facts().timestamps) {
+                EXPECT_GT(c.gpuEndNs, c.gpuStartNs) << "timing on: the interval is read";
+            }
+            f->release();
+        }
+        if (!timing) EXPECT_EQ(testkit::submissionTimingWork(*d), 0u) << "timing off recorded timing work";
+        else if (d->facts().timestamps && d->facts().backend == Backend::Vulkan)
+            EXPECT_EQ(testkit::submissionTimingWork(*d), 3u);
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
+}
+
 TEST(Timestamps, BracketTheWorkBetweenThem) {
-    PLD_GPU_OPEN(d, testkit::options());
+    DeviceOptions o = testkit::options();
+    o.submissionTiming = true;  // the submission's interval and the kernel's alone are read
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);

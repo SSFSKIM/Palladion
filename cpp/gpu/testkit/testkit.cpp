@@ -203,6 +203,8 @@ CacheStats pipelineCacheStats(Device& d) {
 
 std::vector<std::pair<double, double>> commitTimes(Device& d, Serial s) { return detail::backendOf(d).commitTimes(s); }
 
+uint64_t submissionTimingWork(Device& d) { return detail::backendOf(d).submissionTimingWork(); }
+
 const VulkanObjects* vulkanObjects(Device& d) {
     static thread_local VulkanObjects v;
     const auto* h = static_cast<const detail::VulkanHandles*>(detail::backendOf(d).nativeHandles());

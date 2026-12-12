@@ -199,6 +199,8 @@ public:
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
     // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
+    // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
+    virtual uint64_t submissionTimingWork() const { return 0; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).

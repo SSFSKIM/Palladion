@@ -328,6 +328,7 @@ public:
     id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
+    bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
     ValidationState validationRead;
     double nsPerTick = 1.0;
 
@@ -410,6 +411,7 @@ private:
 // ---------------------------------------------------------------------------------------------------------------------
 
 bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
+    submissionTiming = opt.submissionTiming;
     Pool pool;
     auto fail = [&](const std::string& why) {
         if (error) *error = why;
@@ -1487,7 +1489,8 @@ void MtlBackend::complete() {
             if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
             settleBrackets();
         }
-        core->backendFinished(serial, failed, what, uint64_t(c.start * 1e9), uint64_t(c.end * 1e9));
+        core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
+                              submissionTiming ? uint64_t(c.end * 1e9) : 0);
         Flight done;
         {
             std::lock_guard<std::mutex> l(m);

@@ -122,6 +122,11 @@ struct DeviceOptions {
     // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
     // opens only with both on.
     bool validation = false;
+    // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
+    // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
+    // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
+    // a rate is measured with it off (the plan's residue 37).
+    bool submissionTiming = false;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -152,7 +157,8 @@ struct Completion {
     //    every submission outstanding when it is seen, and the next one if none is.
     uint32_t errors = 0;
     std::string what;  // the first error or the fault, as text that names no machine
-    uint64_t gpuStartNs = 0, gpuEndNs = 0;  // Completed, on a device with timestamps; else zero
+    // Completed, on a device with timestamps made with DeviceOptions::submissionTiming on; else zero.
+    uint64_t gpuStartNs = 0, gpuEndNs = 0;
 };
 
 // Thrown by Device::wait for a serial that did not complete.

@@ -2441,7 +2441,8 @@ void DeviceImpl::pump() {
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;
-        if (worst == Outcome::Completed && facts_.timestamps) c.gpuStartNs = s.gpuStartNs, c.gpuEndNs = s.gpuEndNs;
+        if (worst == Outcome::Completed && facts_.timestamps && opts_.submissionTiming)
+            c.gpuStartNs = s.gpuStartNs, c.gpuEndNs = s.gpuEndNs;
         for (const auto& sg : s.segs) {  // and its recordings' errors, which it delivered
             const SegState& st = sg.rec->segs[sg.seg];
             c.errors += st.errors;

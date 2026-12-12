@@ -93,6 +93,9 @@ CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from
 // Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
 // commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
 std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
+// The submissions the device has recorded timing work of their own for (Vulkan: a submission's two timestamp writes,
+// their query set and command buffers; DeviceOptions::submissionTiming). Zero elsewhere.
+uint64_t submissionTimingWork(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

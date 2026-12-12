@@ -408,6 +408,7 @@ public:
     std::string manifest() const override { return manifest_; }
     ValidationState validationState() const override { return validationRead; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    uint64_t submissionTimingWork() const override { return timingWork.load(); }
     const void* nativeHandles() const override { return &handles_; }
 
     // Shared with the lists.
@@ -447,6 +448,8 @@ public:
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     double tsPeriod = 1.0;
     bool validation = false;
+    bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
 private:
@@ -523,6 +526,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     for (auto& l : layers) haveValidation |= std::strcmp(l.layerName, "VK_LAYER_KHRONOS_validation") == 0;
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
+    submissionTiming = opt.submissionTiming;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -1642,9 +1646,11 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
     }
-    // Its GPU interval (Completion::gpuStartNs, gpuEndNs): a timestamp before everything and one after.
+    // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
+    // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
     CmdSet timingSet;
-    if (facts_.timestamps) {
+    if (facts_.timestamps && submissionTiming) {
+        ++timingWork;
         timingSet = takeSet();
         if (!timingSet.queries) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};

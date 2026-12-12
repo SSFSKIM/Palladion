@@ -595,7 +595,9 @@ TEST(Bump, TheCheckFailsEachSeededFault) {
 // Requests of several sizes on many threads, one a thread, against pools too small for all: the unguarded and the
 // guarded add hold to the check every round; the take-back form beside them is recorded.
 TEST(Bump, MixedSizesNeverShareAWord) {
-    PLD_GPU_OPEN(d, testkit::options());
+    DeviceOptions o = testkit::options();
+    o.submissionTiming = true;  // each round's submission interval is printed
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto bump = k.compute(shaders::forms(), "csBump");
     ASSERT_TRUE(bump);

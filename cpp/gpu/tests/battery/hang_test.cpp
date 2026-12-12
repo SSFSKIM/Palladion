@@ -58,6 +58,7 @@ struct LongLoad {
         DeviceOptions o = testkit::options();
         if (o.backend != Backend::Metal) GTEST_SKIP() << "Metal's queued wait";
         o.validation = false;
+        o.submissionTiming = true;  // timeOne reads a submission's interval
         std::string why;
         d = testkit::open(o, &why);
         if (!d) {
