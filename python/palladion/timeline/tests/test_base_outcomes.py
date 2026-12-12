@@ -52,6 +52,32 @@ def test_with_the_solver_hidden_every_case_compiles_as_at_the_base(monkeypatch, 
     _compare(monkeypatch, windows=True)
 
 
+def test_in_every_case_the_timing_wire_carries_the_table_to_wire_writes(monkeypatch, needs_solver) -> None:
+    """Main's condition on `Scene.timing_wire` (one account, not two): at the end of every
+    case's compile, where the compile writes the scene's wire, the timing wire of the same
+    core carries the same timing table, root, cues and frame rate, field by field
+    (`timing_record`). Every case that reaches its wire is compared; a case refused before
+    it has no wire to compare against."""
+    from palladion.core.tests.test_timing_reads import timing_record
+    from palladion.timeline import compile as C
+
+    compared, differ = [], []
+    real = C.Compiler.check_solve
+
+    def check(self, wire):
+        whole, alone = timing_record(wire), timing_record(self.core.timing_wire())
+        compared.append(None)
+        if whole != alone:
+            differ.append((len(compared), whole, alone))
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    monkeypatch.chdir(ROOT)
+    got = B.outcomes(B.sources())
+    built = sum(o.startswith("sha256:") for o in got.values())
+    assert len(compared) >= built > 0 and differ == [], differ[:1]
+
+
 def test_a_refusal_is_recorded_by_its_code_and_its_message() -> None:
     """Two refusals of one class with different messages are different outcomes."""
     a = B.outcome("one", {"source": "raise NotImplementedError('the first reason')\n", "leaves": []})

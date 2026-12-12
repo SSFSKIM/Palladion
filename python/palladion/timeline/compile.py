@@ -210,11 +210,10 @@ class Compiler(PresenceMixin):
             return
         self.__dict__["_asked_solve"] = True
         try:
-            got = self._read_solve(lambda: _timing_wire(self.core))
+            got = self._read_solve(self.core.timing_wire)
         except solve.SolveRefused as e:
             if self.for_build and e.code == "PACKAGE_INVALID":  # a solver that cannot read the wire answers nothing
                 raise solve.NoSolverAnswered(solve.why_missing(refused=e.code)) from e
-            self.__dict__["_solve_refused"] = e.code
             raise
         if got is not None:
             self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
@@ -229,15 +228,15 @@ class Compiler(PresenceMixin):
         asked), "refused" (the solver answered with a refusal, `solve.SolveRefused`, which
         the compile raises), or "none" (no `Parallel` asked an order, or the compile has not
         reached step 3)."""
+        if "_solve_refused" in self.__dict__:  # any read of the solve, step 3's, a later one or the end check's
+            return "refused"
         if self.model_frames() is not None:
             return "solved"
-        if "_solve_refused" in self.__dict__:
-            return "refused"
         return "windows" if self.__dict__.get("_asked_solve") else "none"
 
     def _interval_indices(self) -> dict:
         """`id(item) -> its interval's index in the core's table`, for every item with one."""
-        index = {id(iv): i for i, iv in enumerate(self.core._intervals)}
+        index = {id(iv): i for i, iv in enumerate(self.core.intervals())}
         return {k: index[id(iv)] for k, iv in self.intervals.items() if id(iv) in index}
 
     def _read_solve(self, wire):
@@ -252,13 +251,17 @@ class Compiler(PresenceMixin):
         except solve.SolverMissing:
             self.__dict__["_solver_missing"] = True
             return None
-        n = len(self.core._intervals)
+        except solve.SolveRefused as e:  # on every path that reads the solve: `order_route` is "refused"
+            self.__dict__["_solve_refused"] = e.code
+            raise
+        ivs = self.core.intervals()
+        n = len(ivs)
         if len(got.intervals) != n:
             raise RuntimeError(f"internal: the solve gave {len(got.intervals)} intervals for a table of {n}")
         self.__dict__["_solved"] = got
-        self.__dict__["_solved_ivs"] = list(self.core._intervals)  # what was read, by index (the transaction
-        # rolls the core's table back)
-        self.__dict__["_solved_index"] = {id(iv): i for i, iv in enumerate(self.core._intervals)}
+        self.__dict__["_solved_ivs"] = list(ivs)  # what was read, by index (the transaction rolls the
+        # core's table back)
+        self.__dict__["_solved_index"] = {id(iv): i for i, iv in enumerate(ivs)}
         return got
 
     def model_frames(self) -> dict | None:
@@ -276,7 +279,7 @@ class Compiler(PresenceMixin):
             if self.__dict__.get("_compiled"):
                 raise RuntimeError("internal: the solve is read after the compile rolled its table back (ask "
                                    "solved_frame while compiling)")
-            got = self._read_solve(lambda: _timing_wire(self.core))
+            got = self._read_solve(self.core.timing_wire)
         if got is None and need:
             raise solve.SolverMissing("solved_frame reads the build's solve, and no pld-ir is found: build the "
                                       "release preset, or set PALLADION_PLD_IR")
@@ -342,7 +345,11 @@ class Compiler(PresenceMixin):
         got = self.__dict__.get("_solved")
         if got is None:
             return
-        after = solve.solved_frames(wire)
+        try:
+            after = solve.solved_frames(wire)
+        except solve.SolveRefused as e:  # the final table refused: `order_route` says so
+            self.__dict__["_solve_refused"] = e.code
+            raise
         for i, before in enumerate(got.intervals):
             now = after.intervals[i] if i < len(after.intervals) else None
             if now == before:
@@ -2077,19 +2084,6 @@ class Compiler(PresenceMixin):
             self.current = a
             a._write_clips(self, iv)
         self.current = None
-
-
-def _timing_wire(core) -> bytes:
-    """The wire of the core's timing table as it stands, alone: its frame rate, intervals,
-    groups, constraints, cues and root, in a scene of no nodes, which is everything the
-    solve reads (the solve page's B9). Mid-compile the core's own wire cannot be written
-    (what its nodes read is attached at the end, `trackers`), and the solve reads none of it."""
-    from palladion.core import Scene as CoreScene
-
-    t = CoreScene(fps=core.frame_rate)
-    t.timeline, t._intervals, t._grouped = core.timeline, core._intervals, core._grouped
-    t._constraints, t._cues = core._constraints, core._cues
-    return t.to_wire()
 
 
 def _seconds(x) -> str:

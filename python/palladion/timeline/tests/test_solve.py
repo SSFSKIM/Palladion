@@ -15,6 +15,8 @@ import pytest
 import palladion as P
 from palladion import timeline as TL
 from palladion.core import timing as T
+from palladion.ir import container
+from palladion.ir import schema_fb as fb
 from palladion.mobject.handle import Mobject
 from palladion.timeline import compile as C
 from palladion.timeline import listpresence as LP
@@ -148,12 +150,12 @@ def test_on_the_windows_route_the_pinned_begin_has_no_proven_order(windows_route
 # -- B2: declarations never change default-clock timing -------------------------------------
 def _authored_timing(monkeypatch, scene) -> bytes:
     """The timing table the compile has written at `pins()` (before any derived span), as the
-    wire carries it (`compile._timing_wire`)."""
+    wire carries it (`Scene.timing_wire`)."""
     got: list = []
     real = C.Compiler._solve_now
 
     def solve_now(self):
-        got.append(C._timing_wire(self.core))
+        got.append(self.core.timing_wire())
         return real(self)
 
     monkeypatch.setattr(C.Compiler, "_solve_now", solve_now)
@@ -244,45 +246,78 @@ def test_b3_the_end_check_asks_nothing_where_no_solve_was_read(monkeypatch, need
 _DERIVED = ("placement", "presence", "suspension")
 
 
-def _table_wire(core, keep) -> bytes:
-    """The timing-only wire (`compile._timing_wire`) of `core`'s table with only the intervals
-    `keep` holds (by id) and the constraints between them."""
-    from palladion.core import Scene as CoreScene
-
-    t = CoreScene(fps=core.frame_rate)
-    t.timeline, t._grouped, t._cues = core.timeline, core._grouped, core._cues
-    t._intervals = [iv for iv in core._intervals if id(iv) in keep]
-    t._constraints = [c for c in core._constraints
-                      if all(p.kind not in (1, 2) or id(p.target) in keep for p in (c.a, c.b))]
-    return t.to_wire()
+_START, _END = fb.TimeAnchorKind.IntervalStart, fb.TimeAnchorKind.IntervalEnd
 
 
-def _derived_ok(core, iv) -> bool:
-    """B4's shape check of one derived row (`_DERIVED`): tied only to the anchor B3 allows
+def _table(core) -> dict:
+    """The core's timing table as the wire carries it (`Scene.timing_wire`), decoded: every
+    field of every interval and constraint, the root, the cues and the frame rate."""
+    pkg = fb.ScenePackage.GetRootAs(container.read(core.timing_wire()).ir, 0)
+    comp, t = pkg.Composition(), pkg.Composition().Timing()
+
+    def prov(x):
+        p = x.Provenance()
+        return None if p is None else (p.File(), p.Line())
+
+    ivs = [{"min": x.Min(), "preferred": x.Preferred(), "max": x.Max(), "weight": x.Weight(), "group": x.Group(),
+            "children": tuple(x.ChildrenAsNumpy().tolist()) if x.ChildrenLength() else (), "node": x.Node(),
+            "label": (x.Label() or b"").decode(), "site": prov(x)}
+           for x in (t.Intervals(i) for i in range(t.IntervalsLength()))]
+    cons = [{"a": (c.A().Kind(), c.A().Index()), "b": (c.B().Kind(), c.B().Index()), "lo": c.Lo(), "hi": c.Hi(),
+             "label": c.Label(), "site": prov(c)} for c in (t.Constraints(i) for i in range(t.ConstraintsLength()))]
+    cues = tuple((c.Name(), c.Time()) for c in (comp.Cues(i) for i in range(comp.CuesLength())))
+    return {"rate": (pkg.FrameRate().Num(), pkg.FrameRate().Den()), "root": t.Root(), "intervals": ivs,
+            "constraints": cons, "cues": cues}
+
+
+def _on_interval(p) -> bool:
+    return p[0] in (_START, _END)
+
+
+def _derived_ok(table: dict, k: int) -> bool:
+    """B4's shape check of derived row `k` (`_DERIVED`): tied only to the anchor B3 allows
     for its kind, at no cost. A placement or presence step: one equality from an earlier
     interval's edge to its start. A suspension span: its start equal to one leaf's start,
     its end at least each other leaf's end, weight 0. Its length costs nothing (weight 0, or
     a fixed length)."""
-    if iv.children or id(iv) in core._grouped or not (iv.weight == 0 or iv.min == iv.max):
+    ivs = table["intervals"]
+    iv = ivs[k]
+    grouped = {c for x in ivs for c in x["children"]}
+    if iv["children"] or k in grouped or not (iv["weight"] == 0 or iv["min"] == iv["max"]):
         return False
-    mine = [c for c in core._constraints if any(p.kind in (1, 2) and p.target is iv for p in (c.a, c.b))]
+    mine = [c for c in table["constraints"] if any(_on_interval(p) and p[1] == k for p in (c["a"], c["b"]))]
 
     def old(p) -> bool:
-        return p.kind in (1, 2) and p.target is not iv and p.target.label not in _DERIVED
+        return _on_interval(p) and p[1] != k and ivs[p[1]]["label"] not in _DERIVED
 
-    if iv.label in ("placement", "presence"):
-        return len(mine) == 1 and mine[0].b.kind == 1 and mine[0].b.target is iv and old(mine[0].a) \
-            and (mine[0].lo, mine[0].hi) == (0, 0)
-    starts = [c for c in mine if c.b.kind == 1 and c.b.target is iv]
-    ends = [c for c in mine if c.b.kind == 2 and c.b.target is iv]
-    return iv.weight == 0 and len(starts) == 1 and len(starts) + len(ends) == len(mine) \
-        and old(starts[0].a) and starts[0].a.kind == 1 and (starts[0].lo, starts[0].hi) == (0, 0) \
-        and all(old(c.a) and c.a.kind == 2 and c.lo == 0 for c in ends)
+    if iv["label"] in ("placement", "presence"):
+        return len(mine) == 1 and mine[0]["b"] == (_START, k) and old(mine[0]["a"]) \
+            and (mine[0]["lo"], mine[0]["hi"]) == (0, 0)
+    starts = [c for c in mine if c["b"] == (_START, k)]
+    ends = [c for c in mine if c["b"] == (_END, k)]
+    return iv["weight"] == 0 and len(starts) == 1 and len(starts) + len(ends) == len(mine) \
+        and old(starts[0]["a"]) and starts[0]["a"][0] == _START and (starts[0]["lo"], starts[0]["hi"]) == (0, 0) \
+        and all(old(c["a"]) and c["a"][0] == _END and c["lo"] == 0 for c in ends)
 
 
-def _b4_table(monkeypatch, scene, verdicts=None) -> bytes:
+def _kept(table: dict, keep: list) -> dict:
+    """`table` with only the intervals `keep` names (indices, in order) and the constraints
+    between them, renumbered."""
+    new = {k: i for i, k in enumerate(keep)}
+
+    def anchor(p):
+        return (p[0], new[p[1]]) if _on_interval(p) else p
+
+    ivs = [{**table["intervals"][k], "children": tuple(new[c] for c in table["intervals"][k]["children"])}
+           for k in keep]
+    cons = [{**c, "a": anchor(c["a"]), "b": anchor(c["b"])} for c in table["constraints"]
+            if all(not _on_interval(p) or p[1] in new for p in (c["a"], c["b"]))]
+    return {**table, "root": new[table["root"]], "intervals": ivs, "constraints": cons}
+
+
+def _b4_table(monkeypatch, scene, verdicts=None) -> dict:
     """The final timing table of `scene` compiled on the model's arm (`arms.MODEL`), with the
-    derived rows that pass the shape check removed, as a timing-only wire. `verdicts`, given,
+    derived rows that pass the shape check removed, decoded (`_table`). `verdicts`, given,
     stands in for `listpresence.verdicts`."""
     from .arms import MODEL
 
@@ -290,9 +325,10 @@ def _b4_table(monkeypatch, scene, verdicts=None) -> bytes:
     real = C.Compiler.check_solve
 
     def check(self, wire):
-        core = self.core
-        keep = {id(iv) for iv in core._intervals if not (iv.label in _DERIVED and _derived_ok(core, iv))}
-        got["wire"] = _table_wire(core, keep)
+        table = _table(self.core)
+        keep = [k for k, iv in enumerate(table["intervals"])
+                if not (iv["label"] in _DERIVED and _derived_ok(table, k))]
+        got["table"] = _kept(table, keep)
         return real(self, wire)
 
     monkeypatch.setattr(C.Compiler, "check_solve", check)
@@ -302,7 +338,7 @@ def _b4_table(monkeypatch, scene, verdicts=None) -> bytes:
         scene._to_wire(MODEL)
     finally:
         monkeypatch.setattr(C.Compiler, "check_solve", real)
-    return got["wire"]
+    return got["table"]
 
 
 def _b4_decided():
@@ -341,7 +377,7 @@ def test_b4_a_forced_verdict_leaves_the_timing_table_byte_for_byte(monkeypatch, 
     """Main's condition 2: each scene compiled on the model's arm as the model answers it and
     with its verdict forced (a stop, where the model decides) by a hook on
     `listpresence.verdicts`; the core's timing tables (intervals, groups, constraints, cues,
-    weights, root and grid, as the wire carries them) are the same bytes once the derived
+    weights, root and grid, as the wire carries them) are the same, field by field, once the derived
     rows B3 names (placement and presence steps, suspension spans) are removed, each after
     its shape check (a row that fails it is compared, not removed)."""
     make = {"decided": _b4_decided, "only_the_solve": _b4_only_the_solve,
