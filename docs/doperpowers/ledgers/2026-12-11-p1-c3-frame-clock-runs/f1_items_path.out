@@ -1,0 +1,3 @@
+at dff0de59a (c3/frame-clock-p1)
+observer play appended: False: built; _f1_items []; ran: []
+observer play appended: True: built; _f1_items [('AnimationBuilder', 'f1_items_path.py:34')]; ran: ['_f1_resolve', '_f1_later_writers']

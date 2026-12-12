@@ -1,0 +1,61 @@
+# A MODEL of the build time added at bake if every updater of a bake scene runs in Python (V10 for C3, 2026-12-12).
+# Not a run: per-call cost assumed, not measured (V5's estimate, 10-50 us per updater per frame; traced cost zero).
+# Data: the decisive pass's record (decisive.record and decisive-scenes.json in 2026-12-12-p1-c3-v10-decisive-runs), core group: 557 of 557
+# scenes, 184 files, 95 videos. Frames and attachments are counted by the release (30 fps).
+# attachments = distinct (updater, object) pairs the release called, an updater first met on a play's copy included;
+# release calls = every updater call the release makes, on play copies and at boundaries included: the builder makes each
+#   of them, so this is the model's count of Python calls at build;
+# attachment-frames = the frames each attachment was attached for (calls on the scene's own objects, one per frame), beside;
+# attachments x frames = the bound if every attachment ran on every frame.
+
+## Per scene
+  frames                                 median      1,223.0  p90      1,881.2  max      3,315.0  total      714,567.0
+  updater attachments                    median         15.0  p90         40.0  max        380.0  total       10,872.0
+  attachment-frames                      median      2,843.0  p90      8,876.8  max     31,444.0  total    2,313,527.0
+  attachments x frames (bound)           median     17,424.0  p90     51,264.0  max  1,242,980.0  total   15,026,328.0
+  release updater calls                  median      4,920.0  p90     13,927.8  max     42,742.0  total    3,655,249.0
+
+## Modelled added build time per scene, seconds: release calls x cost (the model)
+  at 10 us: median 0.049 s  p90 0.139 s  max 0.43 s  total 36.6 s; scenes above 1 s: 0 of 557 (0.0%)
+  at 30 us: median 0.148 s  p90 0.418 s  max 1.28 s  total 109.7 s; scenes above 1 s: 1 of 557 (0.2%)
+  at 50 us: median 0.246 s  p90 0.696 s  max 2.14 s  total 182.8 s; scenes above 1 s: 21 of 557 (3.8%)
+## Beside it: attachment-frames x cost, and the bound attachments x frames x cost
+  at 10 us: attachment-frames: median 0.028 s, p90 0.089 s, max 0.31 s, total 23.1 s, above 1 s 0 (0.0%);  bound: median 0.174 s, p90 0.513 s, max 12.43 s, above 1 s 21 (3.8%)
+  at 30 us: attachment-frames: median 0.085 s, p90 0.266 s, max 0.94 s, total 69.4 s, above 1 s 0 (0.0%);  bound: median 0.523 s, p90 1.538 s, max 37.29 s, above 1 s 131 (23.5%)
+  at 50 us: attachment-frames: median 0.142 s, p90 0.444 s, max 1.57 s, total 115.7 s, above 1 s 7 (1.3%);  bound: median 0.871 s, p90 2.563 s, max 62.15 s, above 1 s 245 (44.0%)
+
+## The ten largest scenes by release calls, with the model at 30 us
+  pilot-r1a-u3c01-kinetic-energy-work-k1 scenes.py S10_Payoff: release calls 42,742 -> 1.28 s; 72 attachments, 1453 frames, attachment-frames 27,799
+  pilot-r1a-u3c01-kinetic-energy-work-k1 scenes.py S05_AngleSweep: release calls 32,985 -> 0.99 s; 24 attachments, 1804 frames, attachment-frames 23,807
+  regress-g2-w3-eval921-kjdll9 scene.py OctreeScene: release calls 32,204 -> 0.97 s; 380 attachments, 3271 frames, attachment-frames 31,444
+  regress-pin-e3a922fd-eval23-wqm4jl scenes.py S06_SimilarTriangles: release calls 31,940 -> 0.96 s; 23 attachments, 1507 frames, attachment-frames 9,036
+  pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S13_WhereItGoes: release calls 31,769 -> 0.95 s; 34 attachments, 1471 frames, attachment-frames 7,216
+  ap1-u2c03-second-law scenes.py S02_Law: release calls 30,846 -> 0.93 s; 40 attachments, 2503 frames, attachment-frames 20,382
+  ap1-u2c03-second-law repair/scenes.py S02_Law: release calls 30,846 -> 0.93 s; 40 attachments, 2503 frames, attachment-frames 20,382
+  regress-c414-04b306b4-eval75-es6jwg scene.py HeatSpeedsReaction: release calls 30,334 -> 0.91 s; 14 attachments, 3315 frames, attachment-frames 29,569
+  pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S09_AreaUnderGraph: release calls 26,387 -> 0.79 s; 67 attachments, 1942 frames, attachment-frames 7,675
+  pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_Isotherms: release calls 26,085 -> 0.78 s; 84 attachments, 1672 frames, attachment-frames 21,857
+
+## The ten largest scenes by attachments x frames (and their attachment-frames), with the model at 30 us
+  regress-g2-w3-eval921-kjdll9 scene.py OctreeScene: 380 attachments x 3271 frames = 1,242,980; attachment-frames 31,444 -> 0.94 s (bound 37.29 s); release calls 32,204 -> 0.97 s
+  pilot-spot55e-u3c01-kinetic-energy-work-k1 scenes.py S10_Payoff: 109 attachments x 1438 frames = 156,742; attachment-frames 12,677 -> 0.38 s (bound 4.70 s); release calls 20,314 -> 0.61 s
+  pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_Isotherms: 84 attachments x 1672 frames = 140,448; attachment-frames 21,857 -> 0.66 s (bound 4.21 s); release calls 26,085 -> 0.78 s
+  ap1-u2c05-friction-springs scenes.py S08_DirectionOfKinetic: 68 attachments x 2032 frames = 138,176; attachment-frames 8,819 -> 0.26 s (bound 4.15 s); release calls 14,088 -> 0.42 s
+  ap1-u2c05-friction-springs patch/2026-11-03-t195/scenes.py S08_DirectionOfKinetic: 68 attachments x 2032 frames = 138,176; attachment-frames 8,819 -> 0.26 s (bound 4.15 s); release calls 14,088 -> 0.42 s
+  ap1-u2c05-friction-springs repair/scenes.py S08_DirectionOfKinetic: 68 attachments x 2032 frames = 138,176; attachment-frames 8,819 -> 0.26 s (bound 4.15 s); release calls 14,088 -> 0.42 s
+  c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 S07_FairValue.py S07_FairValue: 66 attachments x 2060 frames = 135,960; attachment-frames 14,127 -> 0.42 s (bound 4.08 s); release calls 19,115 -> 0.57 s
+  pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S09_AreaUnderGraph: 67 attachments x 1942 frames = 130,114; attachment-frames 7,675 -> 0.23 s (bound 3.90 s); release calls 26,387 -> 0.79 s
+  pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S02_OneMolecule: 36 attachments x 3253 frames = 117,108; attachment-frames 3,210 -> 0.10 s (bound 3.51 s); release calls 22,420 -> 0.67 s
+  ap1-u2c05-friction-springs scenes.py S06_KineticModel: 53 attachments x 2203 frames = 116,759; attachment-frames 10,932 -> 0.33 s (bound 3.50 s); release calls 19,264 -> 0.58 s
+
+## The ten largest by attachment-frames, at 30 us
+  regress-g2-w3-eval921-kjdll9 scene.py OctreeScene: attachment-frames 31,444 -> 0.94 s; 380 attachments, 3271 frames
+  regress-c414-04b306b4-eval75-es6jwg scene.py HeatSpeedsReaction: attachment-frames 29,569 -> 0.89 s; 14 attachments, 3315 frames
+  pilot-r1a-u3c01-kinetic-energy-work-k1 scenes.py S10_Payoff: attachment-frames 27,799 -> 0.83 s; 72 attachments, 1453 frames
+  pilot-r1a-u3c01-kinetic-energy-work-k1 scenes.py S05_AngleSweep: attachment-frames 23,807 -> 0.71 s; 24 attachments, 1804 frames
+  pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S11_Isotherms: attachment-frames 21,857 -> 0.66 s; 84 attachments, 1672 frames
+  ap1-u2c03-second-law scenes.py S02_Law: attachment-frames 20,382 -> 0.61 s; 40 attachments, 2503 frames
+  ap1-u2c03-second-law repair/scenes.py S02_Law: attachment-frames 20,382 -> 0.61 s; 40 attachments, 2503 frames
+  pilot-holdb-u3c01-kinetic-energy-work-k1 scenes.py S08_WorkEnergyTheorem: attachment-frames 18,670 -> 0.56 s; 38 attachments, 1628 frames
+  pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 scenes.py S05_AbsoluteZero: attachment-frames 17,401 -> 0.52 s; 50 attachments, 2041 frames
+  apchem-u7c05-le-chatelier-q-vs-k scenes.py S06_Squeeze: attachment-frames 16,126 -> 0.48 s; 44 attachments, 1887 frames

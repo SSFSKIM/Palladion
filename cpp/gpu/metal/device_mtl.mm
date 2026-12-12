@@ -1,0 +1,1548 @@
+// The Metal 4 backend of the GPU layer (gpu.h): MTL4CommandQueue and its family only, on an Apple GPU of family Apple7
+// or later (apple_tile). Written from the macOS SDK's Metal headers (MTL4*.h); carried from cpp/rhi's Metal backend
+// (src/metal/device_mtl.mm, rewritten, since cpp/gpu links nothing of cpp/rhi) and ported from spike B's
+// (c516caa7f:spikes/gpulayer/src/metal).
+//
+// How the layer's nouns meet Metal 4:
+//  * Memory. Every byte allocation is one MTLBuffer in shared storage (unified memory: mapped, and the CPU reads GPU
+//    writes after completion, MTLStorageModeShared in MTLResource.h; the checker's M6). An arena of MemKind::Textures
+//    is a placement heap (MTLHeapTypePlacement, MTLHeap.h) in private storage, and a frame's texture is placed in it
+//    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
+//    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
+//    to the queue (a Metal 4 command buffer makes nothing resident), committed by the next submit after a change.
+//    Freed allocations are kept by kind and size for the next request of the same.
+//  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
+//    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
+//    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
+//    table serves a list; under the debug layer every encoder gets a fresh one with nothing bound, so that the layer
+//    can see a binding a pass leaves unset (cpp/rhi's finding). A texture's handle is its gpuResourceID; a resident
+//    texture's table index is its entry in the device's table of resource ids.
+//  * Recording. A list is MTL4CommandBuffers recorded from one MTL4CommandAllocator of its own, both returned once its
+//    submission completed (an allocator's memory is reusable only then: MTL4CommandAllocator.h). The derivation says
+//    where encoders begin (Command::BeginEncoder): consecutive compute passes, copies and fills share one compute
+//    encoder (Metal 4 has no blit encoder: copies and fills are MTL4ComputeCommandEncoder's); a render or native pass is
+//    an encoder of its own. Its barriers are encoded as lowered: Consumer as barrierAfterQueueStages:beforeStages:,
+//    Encoder as barrierAfterEncoderStages:beforeEncoderStages:, each with device visibility when the source writes
+//    (MTL4VisibilityOptionDevice; the checker's M4) and its destination masked to the encoder's own stages.
+//  * Stages. The layer's copy stage is Blit and Dispatch: a fill whose four bytes differ is a dispatch of the device's
+//    32-bit fill kernel (fillBuffer:range:value: writes one byte value, MTL4ComputeCommandEncoder.h), so the fill's
+//    dependencies cover both. Indirect arguments are read by the command that consumes them: Dispatch and Vertex.
+//  * Timestamps (cpp/rhi's scheme, carried): a timestamp the command buffer writes does not wait for the encoders before
+//    it, so a Timestamp pass records an encoder of its own (a queue barrier after every writer stage, a one-thread
+//    dispatch it holds back, a precise timestamp after it) and ends its command buffer; submit commits that piece alone
+//    and puts a queue event signal and wait after it (MTL4CommandQueue.h: the signal follows all GPU work before it,
+//    the wait holds back all GPU work after it), so nothing recorded after the timestamp starts before it is written.
+//    A queued wait times out (about 4 s) and then releases that work silently, so each timestamp is checked against
+//    the GPU times in the commit feedback before it is given out (src/brackets.h): refused when its bracket broke,
+//    kTimestampNotYet while the check waits for later submissions.
+//  * Submission and completion. One submission is the head (the upload batch, its producer barrier) and its lists'
+//    command buffers, committed in order (one commit per timestamp piece, plus the rest), then a signal of the queue's
+//    MTLSharedEvent with the serial. A completion thread waits for each serial in order, then for the commit feedback
+//    of every commit of it (MTL4CommitFeedback: its error and GPU interval), up to kFeedbackBound; a feedback that does
+//    not arrive within it fails the submission (cpp/rhi K2.g). A watchdog thread aborts when nothing moves with work
+//    outstanding (kStallBound).
+//  * Autorelease pools: every entry point that reaches Metal drains a pool of its own (cpp/rhi's finding: Metal and the
+//    driver autorelease objects on the recording thread, and with no pool they are never released).
+#import <Foundation/Foundation.h>
+#import <Metal/Metal.h>
+
+#include "../src/backends.h"
+#include "../src/brackets.h"
+#include "../src/watchdog.h"
+
+#include <mach/mach_time.h>
+
+#include <algorithm>
+#include <atomic>
+#include <cctype>
+#include <condition_variable>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <deque>
+#include <map>
+#include <mutex>
+#include <set>
+#include <sstream>
+#include <thread>
+#include <unordered_map>
+#include <utility>
+#include <vector>
+
+extern "C" void* objc_autoreleasePoolPush(void);
+extern "C" void objc_autoreleasePoolPop(void*);
+
+namespace palladion::gpu::detail {
+namespace {
+
+struct Pool {
+    void* token = objc_autoreleasePoolPush();
+    Pool() = default;
+    Pool(const Pool&) = delete;
+    Pool& operator=(const Pool&) = delete;
+    ~Pool() { objc_autoreleasePoolPop(token); }
+};
+
+// How long the completion thread waits for a completed submission's commit feedback before it fails the submission
+// (cpp/rhi's bound, carried with its measurement: the longest wait seen was 184.5 ms at a load average near 200).
+constexpr std::chrono::seconds kFeedbackBound{10};
+static_assert(kStallBound > kFeedbackBound);
+
+constexpr uint32_t kTimestampHeaps = 4, kHeapEntries = 256;
+
+// Host time in seconds, the clock of MTL4CommitFeedback's GPUStartTime and GPUEndTime.
+double hostSeconds() {
+    static const double secondsPerTick = [] {
+        mach_timebase_info_data_t tb{};
+        mach_timebase_info(&tb);
+        return double(tb.numer) / double(tb.denom) * 1e-9;
+    }();
+    return double(mach_absolute_time()) * secondsPerTick;
+}
+constexpr uint32_t kTimestampsInFlight = (kTimestampHeaps - 1) * kHeapEntries;
+constexpr uint64_t kPushChunk = 64u << 10;
+constexpr uint32_t kTableSlots = 31;     // the argument table's buffer indices
+constexpr uint32_t kResourceTable = 1u << 16;  // entries of the table of resource ids
+
+constexpr MTLStages kWriterStages = MTLStageVertex | MTLStageFragment | MTLStageTile | MTLStageDispatch | MTLStageBlit;
+constexpr MTLStages kComputeStages = MTLStageDispatch | MTLStageBlit;
+constexpr MTLStages kRenderStages = MTLStageVertex | MTLStageFragment | MTLStageTile;
+
+MTLStages mtlStages(uint32_t s) {
+    MTLStages m = 0;
+    if (s & kStageCompute) m |= MTLStageDispatch;
+    if (s & kStageVertex) m |= MTLStageVertex;
+    if (s & (kStageFragment | kStageColorTarget | kStageDepthTarget)) m |= MTLStageFragment;
+    if (s & kStageCopy) m |= MTLStageBlit | MTLStageDispatch;
+    if (s & kStageIndirect) m |= MTLStageDispatch | MTLStageVertex;
+    if (s & kStageTile) m |= MTLStageTile;
+    return m;
+}
+
+MTLPixelFormat toMtl(Format f) {
+    switch (f) {
+        case Format::R8Unorm: return MTLPixelFormatR8Unorm;
+        case Format::RG8Unorm: return MTLPixelFormatRG8Unorm;
+        case Format::RGBA8Unorm: return MTLPixelFormatRGBA8Unorm;
+        case Format::BGRA8Unorm: return MTLPixelFormatBGRA8Unorm;
+        case Format::R16Unorm: return MTLPixelFormatR16Unorm;
+        case Format::RG16Unorm: return MTLPixelFormatRG16Unorm;
+        case Format::R16Float: return MTLPixelFormatR16Float;
+        case Format::RG16Float: return MTLPixelFormatRG16Float;
+        case Format::RGBA16Float: return MTLPixelFormatRGBA16Float;
+        case Format::R32Uint: return MTLPixelFormatR32Uint;
+        case Format::R32Float: return MTLPixelFormatR32Float;
+        case Format::RG32Float: return MTLPixelFormatRG32Float;
+        case Format::RGBA32Float: return MTLPixelFormatRGBA32Float;
+        case Format::Depth32Float: return MTLPixelFormatDepth32Float;
+        case Format::Undefined: break;
+    }
+    return MTLPixelFormatInvalid;
+}
+uint64_t texelBytes(Format f) {
+    TextureDesc one;
+    one.format = f, one.width = one.height = 1;
+    return textureBytes(one);
+}
+
+MTLTextureDescriptor* textureDescriptor(const TextureDesc& d, MTLStorageMode storage) {
+    MTLTextureDescriptor* td = [MTLTextureDescriptor new];
+    const bool array = d.layers > 1, ms = d.samples > 1;
+    td.textureType = ms ? (array ? MTLTextureType2DMultisampleArray : MTLTextureType2DMultisample)
+                        : (array ? MTLTextureType2DArray : MTLTextureType2D);
+    td.pixelFormat = toMtl(d.format);
+    td.width = std::max(1u, d.width);
+    td.height = std::max(1u, d.height);
+    td.arrayLength = std::max(1u, d.layers);
+    td.mipmapLevelCount = std::max(1u, d.levels);
+    td.sampleCount = std::max(1u, d.samples);
+    td.storageMode = storage;
+    td.hazardTrackingMode = MTLHazardTrackingModeUntracked;
+    MTLTextureUsage u = 0;
+    if (d.usage & kTexSampled) u |= MTLTextureUsageShaderRead;
+    if (d.usage & kTexStorage) u |= MTLTextureUsageShaderRead | MTLTextureUsageShaderWrite;
+    if (d.usage & (kTexColorTarget | kTexDepthTarget)) u |= MTLTextureUsageRenderTarget;
+    td.usage = u ? u : MTLTextureUsageShaderRead;
+    return td;
+}
+
+NSString* str(const std::string& s) { return [[NSString alloc] initWithUTF8String:s.c_str()]; }
+std::string jsonEscape(const std::string& s) {
+    std::string o;
+    for (char ch : s) {
+        if (ch == '"' || ch == '\\') o += '\\', o += ch;
+        else if (uint8_t(ch) < 0x20) o += ' ';
+        else o += ch;
+    }
+    return o;
+}
+
+template <class T>
+uint64_t toId(T obj) {
+    return uint64_t(reinterpret_cast<uintptr_t>((__bridge void*)obj));
+}
+id<MTLBuffer> bufferOf(uint64_t x) { return (__bridge id<MTLBuffer>)reinterpret_cast<void*>(uintptr_t(x)); }
+
+// The 32-bit fill for values whose four bytes differ, pushed like any dispatch (spike B's, ported).
+constexpr const char* kFill32Msl = R"msl(#include <metal_stdlib>
+using namespace metal;
+struct PldFill { device uint* dst; uint count; uint value; };
+[[kernel]] void pld_gpu_fill32(uint i [[thread_position_in_grid]], constant PldFill* p [[buffer(0)]]) {
+    if (i < p->count) p->dst[i] = p->value;
+}
+[[kernel]] void pld_gpu_timestamp_wait() {}
+)msl";
+
+class MtlBackend;
+
+struct MtlMem {
+    id<MTLBuffer> buffer;  // or
+    id<MTLHeap> heap;      // an arena of MemKind::Textures
+    MemKind kind = MemKind::Scratch;
+    uint64_t size = 0;
+};
+struct MtlTex {
+    id<MTLTexture> texture;
+    TextureDesc desc;
+    bool resident = false;  // in the residency set on its own (not placed in a heap, not memoryless)
+};
+
+class MtlPipe final : public Pipeline {
+public:
+    const std::string& label() const override { return label_; }
+    const ShaderModule& module() const override { return *module_; }
+    uint32_t groupThreads() const override {
+        return compute ? uint32_t(threads.width * threads.height * threads.depth) : 0;
+    }
+    std::shared_ptr<const ShaderModule> module_;
+    std::string label_;
+    id<MTLComputePipelineState> compute;
+    id<MTLRenderPipelineState> render;
+    id<MTLDepthStencilState> depth;
+    MTLSize threads = {1, 1, 1};
+    uint32_t slots = 0;  // the buffer indices its entry points take
+};
+
+struct Piece {
+    id<MTL4CommandBuffer> cmd;
+    bool timestamp = false;  // a Timestamp pass ended it: later work waits for it (the file's header comment)
+    bool empty = false;      // nothing encoded in it: not committed (a commit's GPU times are of work it holds)
+    bool committed = false;  // submit committed it: only then is it reused (an empty one never is)
+};
+
+class MtlList final : public NativeList {
+public:
+    MtlList(MtlBackend& b);
+    ~MtlList() override;
+    void open(const PassOpen&) override;
+    void dispatch(Pipeline&, const void*, uint32_t, uint32_t, uint32_t, uint32_t) override;
+    void dispatchIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void draw(Pipeline&, const void*, uint32_t, uint32_t, uint32_t) override;
+    void drawIndirect(Pipeline&, const void*, uint32_t, const SlotView&, uint64_t) override;
+    void* native() override { return nativeOpen ? (__bridge void*)encoder : nullptr; }
+    void close() override { nativeOpen = false; }
+    void end() override;
+
+    void beginEncoder(Encoder kind, const PassOpen&);
+    void endEncoder();
+    void barrier(const Barrier&);
+    void bindPush(const void* push, uint32_t bytes, uint32_t slots);
+    id<MTL4ComputeCommandEncoder> computeEncoder();
+    void writeTimestamp(uint32_t pass);
+    void fill(const SlotView& dst, uint64_t offset, uint64_t size, uint32_t value);
+
+    MtlBackend& b;
+    id<MTL4CommandAllocator> allocator;
+    id<MTL4CommandBuffer> cmd;
+    std::vector<Piece> pieces;  // ended, in order (the last is `cmd` once end() has run)
+    id<MTL4CommandEncoder> encoder;
+    Encoder kind = Encoder::None;
+    id<MTL4ArgumentTable> table;
+    std::vector<id<MTLBuffer>> chunks;
+    uint64_t chunkUsed = kPushChunk;
+    bool nativeOpen = false, ended = false;
+    bool encoded = false;    // an encoder was opened in `cmd`
+    std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
+};
+
+class MtlBackend final : public BackendImpl {
+public:
+    ~MtlBackend() override;
+    bool init(const DeviceOptions&, std::string* error);
+
+    DeviceFacts facts() const override { return facts_; }
+    bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
+    bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
+    void free(const Allocation&) override;
+    TextureFootprint footprint(const TextureDesc&) override;
+    uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
+    void unplaceTexture(uint64_t) override;
+    TableIndex tableEntry(const Allocation&) override;
+    void releaseTableEntry(TableIndex) override;
+    std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
+    void submit(const std::shared_ptr<const SubmissionRec>&) override;
+    void drain(Serial) override;
+    std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
+    std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) override;
+    uint64_t textureHandle(uint64_t texture, bool storage) override;
+    uint64_t timestamp(Serial, uint32_t pass) override;
+    void shutdown() override;
+    bool armNext(Hook h) override {
+        std::lock_guard<std::mutex> l(m);
+        if (h == Hook::FailSubmission) armFail = true;
+        else if (h == Hook::LoseCompletionSignal) armLose = true;
+        else armDrop = true;
+        return true;
+    }
+    uint64_t fullBarriers() const override { return full.load(); }
+    uint64_t bufferAddress(uint64_t buffer) override { return buffer ? bufferOf(buffer).gpuAddress : 0; }
+    std::string manifest() const override { return manifest_; }
+    ValidationState validationState() const override { return validationRead; }
+    uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
+    CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
+        std::lock_guard<std::mutex> l(m);
+        auto it = recentTimes.find(s);
+        return it == recentTimes.end() ? std::vector<std::pair<double, double>>{} : it->second;
+    }
+
+    // Shared with the lists.
+    id<MTLTexture> tex(uint64_t texture) {
+        std::lock_guard<std::mutex> l(m);
+        auto it = textures.find(texture);
+        return it == textures.end() ? nil : it->second.texture;
+    }
+    id<MTL4CommandAllocator> takeAllocator();
+    id<MTL4CommandBuffer> takeCommandBuffer();
+    id<MTL4ArgumentTable> takeTable(bool render);
+    id<MTLBuffer> takeChunk();
+    void giveBack(id<MTL4CommandAllocator>, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&);
+    uint32_t takeTimestamp();
+    void giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries);  // (pass, entry)
+    void countBarrier(const Dep& d) {
+        if (d == kFullDep) full.fetch_add(1);
+    }
+
+    id<MTLDevice> device;
+    id<MTL4CommandQueue> queue;
+    id<MTL4Compiler> compiler;
+    id<MTLComputePipelineState> fill32, tsWait;
+    id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
+    id<MTLEvent> tsEvent;
+    bool apiValidation = false;
+    bool submissionTiming = false;  // DeviceOptions::submissionTiming: off, no interval is read from the feedback
+    uint64_t commandBuffersRecycledUncommitted() const override {
+        std::lock_guard<std::mutex> l(m);
+        return recycledUncommitted;
+    }
+    ValidationState validationRead;
+    double nsPerTick = 1.0;
+
+private:
+    void complete();
+    void watch();
+    id<MTLLibrary> library(const ShaderModule&, std::string& error);
+
+    struct Feedback {
+        std::mutex m;
+        std::condition_variable cv;
+        struct Commits {
+            uint32_t left = 0;
+            bool dropped = false;
+            std::string error;
+            double start = 0, end = 0;  // host seconds
+            std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
+        };
+        std::map<Serial, Commits> pending;
+        uint64_t commitsIn = 0;
+    };
+    std::shared_ptr<Feedback> feedback = std::make_shared<Feedback>();
+
+    DeviceFacts facts_;
+    std::string manifest_;
+    mutable std::mutex m;
+    id<MTLResidencySet> residency;
+    bool residencyDirty = false;
+    id<MTLSharedEvent> event;
+    id<MTL4Archive> archive;
+    id<MTL4PipelineDataSetSerializer> serializer;
+    MTL4CompilerTaskOptions* taskOptions;
+    std::string cachePath;
+    std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
+    std::map<std::string, id<MTLLibrary>> libraries;  // by module id
+    uint64_t nextId = 0;
+    std::unordered_map<uint64_t, MtlMem> mems;
+    std::multimap<std::pair<int, uint64_t>, MtlMem> spare;
+    uint64_t spareBytes = 0;
+    std::unordered_map<uint64_t, MtlTex> textures;
+    id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
+    std::vector<TableIndex> freeEntries;
+    TableIndex nextEntry = 0;
+    std::vector<id<MTL4CommandAllocator>> freeAllocators;
+    std::vector<id<MTL4CommandBuffer>> freeCommandBuffers;
+    uint64_t recycledUncommitted = 0;  // under m
+    std::vector<id<MTL4ArgumentTable>> freeTables[2];
+    std::vector<id<MTLBuffer>> freeChunks;
+    uint32_t tsCurrent = 0, tsUsed[kTimestampHeaps] = {}, tsLive[kTimestampHeaps] = {};
+    uint64_t tsEventValue = 0;
+    struct Flight {
+        Serial serial = 0;
+        std::shared_ptr<const SubmissionRec> rec;
+        id<MTL4CommandAllocator> headAllocator;
+        std::vector<Piece> head;
+        bool fail = false;
+    };
+    std::deque<Flight> flights;
+    std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
+    // value in ns, commit index) until it is settled; kept without timestamps only while an older one is unsettled.
+    struct Tracked {
+        brackets::Submission sub;
+        std::vector<uint32_t> passes;
+        std::vector<uint64_t> values;
+        bool settled = false;
+    };
+    std::map<Serial, Tracked> tracked;
+    std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
+    void settleBrackets();  // under m
+    bool armFail = false, armLose = false, armDrop = false;
+    Serial lastSubmitted = 0;
+    std::atomic<Serial> doneSerial{0};
+    std::condition_variable cv;
+    bool stopping = false;
+    std::thread completer, watchdog;
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Opening
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
+    submissionTiming = opt.submissionTiming;
+    Pool pool;
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    device = MTLCreateSystemDefaultDevice();
+    if (!device) return fail("no Metal device in this session");
+    if (![device supportsFamily:MTLGPUFamilyMetal4]) return fail(std::string(device.name.UTF8String) + " lacks Metal 4");
+    auto envOn = [](const char* v) {
+        const char* x = std::getenv(v);
+        return x && std::strcmp(x, "1") == 0;
+    };
+    apiValidation = envOn("MTL_DEBUG_LAYER");
+    {
+        // Validation as this process has it: any value but "0" counts (Metal reads these when the process starts), and
+        // the device's class is recorded beside them (the debug layer wraps the device).
+        auto envSet = [](const char* v) -> std::string {
+            const char* x = std::getenv(v);
+            return x ? x : "";
+        };
+        const std::string layer = envSet("MTL_DEBUG_LAYER"), shader = envSet("MTL_SHADER_VALIDATION");
+        const std::string cls = NSStringFromClass([device class]).UTF8String;
+        // The debug layer wraps the device in a class of its own ("...Debug..."): that counts as well as the
+        // environment, whichever shows it.
+        validationRead.api = (!layer.empty() && layer != "0") || cls.find("Debug") != std::string::npos;
+        validationRead.shader = !shader.empty() && shader != "0";
+        validationRead.detail = "MTL_DEBUG_LAYER=" + (layer.empty() ? std::string("(unset)") : layer) +
+                                "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
+                                "; device class " + cls;
+    }
+    if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
+        return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "
+                    "process (Metal reads them when the process starts)");
+    NSError* err = nil;
+    queue = [device newMTL4CommandQueue];
+    MTL4CompilerDescriptor* cd = [MTL4CompilerDescriptor new];
+    // Shader validation instruments every pipeline, and an archive of instrumented binaries does not load again: the
+    // cache is off under it (cpp/rhi's finding).
+    if (!opt.pipelineCache.empty() && !envOn("MTL_SHADER_VALIDATION")) {
+        std::string key = std::string(device.name.UTF8String) + "-" +
+                          NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
+        for (char& c : key)
+            if (!std::isalnum(static_cast<unsigned char>(c))) c = '-';
+        cachePath = opt.pipelineCache + "/metal-" + key + ".mtl4archive";
+        NSURL* url = [NSURL fileURLWithPath:str(cachePath)];
+        if ([NSFileManager.defaultManager fileExistsAtPath:url.path]) {
+            archive = [device newArchiveWithURL:url error:&err];
+            err = nil;
+            if (archive) {
+                taskOptions = [MTL4CompilerTaskOptions new];
+                taskOptions.lookupArchives = @[ archive ];
+            }
+        }
+        MTL4PipelineDataSetSerializerDescriptor* sd = [MTL4PipelineDataSetSerializerDescriptor new];
+        sd.configuration = MTL4PipelineDataSetSerializerConfigurationCaptureBinaries;
+        serializer = [device newPipelineDataSetSerializerWithDescriptor:sd];
+        cd.pipelineDataSetSerializer = serializer;
+    }
+    compiler = [device newCompilerWithDescriptor:cd error:&err];
+    residency = [device newResidencySetWithDescriptor:[MTLResidencySetDescriptor new] error:&err];
+    if (!queue || !compiler || !residency)
+        return fail(std::string("queue, compiler or residency set: ") +
+                    (err ? err.localizedDescription.UTF8String : "failed"));
+    [queue addResidencySet:residency];
+    event = [device newSharedEvent];
+    tsEvent = [device newEvent];
+    resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
+    [residency addAllocation:resourceTable];
+    residencyDirty = true;
+    id<MTLLibrary> lib = [device newLibraryWithSource:@(kFill32Msl) options:nil error:&err];
+    if (lib) {
+        id<MTLFunction> f = [lib newFunctionWithName:@"pld_gpu_fill32"];
+        id<MTLFunction> w = [lib newFunctionWithName:@"pld_gpu_timestamp_wait"];
+        fill32 = f ? [device newComputePipelineStateWithFunction:f error:&err] : nil;
+        tsWait = w ? [device newComputePipelineStateWithFunction:w error:&err] : nil;
+    }
+    if (!fill32 || !tsWait)
+        return fail(std::string("the layer's own kernels: ") + (err ? err.localizedDescription.UTF8String : "failed"));
+    const uint64_t freq = [device queryTimestampFrequency];
+    nsPerTick = freq ? 1e9 / double(freq) : 1.0;
+
+    DeviceFacts& F = facts_;
+    F.backend = Backend::Metal;
+    F.adapter = device.name.UTF8String;
+    F.driver = std::string("macOS ") + NSProcessInfo.processInfo.operatingSystemVersionString.UTF8String;
+    F.apiVersion = 4;
+    F.appleGpu = true;
+    for (uint32_t fam = 7; fam <= 10; ++fam)
+        if ([device supportsFamily:MTLGPUFamily(int(MTLGPUFamilyApple1) + int(fam) - 1)]) F.appleFamily = fam;
+    F.requiredFeatures = true;
+    F.executor = Executor::Hardware;
+    F.unifiedMemory = device.hasUnifiedMemory;
+    F.deviceLocalMapped = true;
+    F.deviceLocalMappedBytes = device.recommendedMaxWorkingSetSize;
+    F.subgroupSize = 32;  // a SIMD group on every Apple GPU
+    F.sampleCounts = 1u | ([device supportsTextureSampleCount:2] ? 2u : 0u) |
+                     ([device supportsTextureSampleCount:4] ? 4u : 0u) | ([device supportsTextureSampleCount:8] ? 8u : 0u);
+    F.encoderInterop = kInteropVideoToolbox;
+    F.timestamps = freq != 0;
+    F.limits.maxSlotBytes = device.maxBufferLength;
+    // Metal has no query for it: Apple's feature set tables give 16384 px for Apple7 to Apple9 (cpp/rhi's reading).
+    F.limits.maxTextureExtent = 16384;
+    for (auto& d : F.limits.maxDispatch) d = kMetalMaxDispatch;  // device_class.h: none tighter confirmed
+    F.limits.timestampsPerSubmission = F.timestamps ? kHeapEntries : 0;
+    F.limits.timestampsInFlight = F.timestamps ? kTimestampsInFlight : 0;
+    F.limits.memoryBudget = device.recommendedMaxWorkingSetSize;
+    {
+        std::ostringstream o;
+        o << "{\"backend\":\"metal\",\"adapter\":\"" << jsonEscape(F.adapter) << "\",\"driver\":\"" << jsonEscape(F.driver)
+          << "\",\"appleFamily\":" << F.appleFamily << ",\"families\":{";
+        bool first = true;
+        for (uint32_t fam = 1; fam <= 10; ++fam) {
+            o << (first ? "" : ",") << "\"Apple" << fam
+              << "\":" << ([device supportsFamily:MTLGPUFamily(int(MTLGPUFamilyApple1) + int(fam) - 1)] ? "true" : "false");
+            first = false;
+        }
+        o << ",\"Metal4\":true},\"unifiedMemory\":" << (F.unifiedMemory ? "true" : "false")
+          << ",\"recommendedMaxWorkingSetSize\":" << device.recommendedMaxWorkingSetSize
+          << ",\"maxBufferLength\":" << device.maxBufferLength << ",\"timestampFrequency\":" << freq
+          << ",\"sampleCounts\":" << F.sampleCounts << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
+          << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
+          << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
+          << jsonEscape(validationRead.detail) << "\"}"
+          << ",\"class\":\"" << (F.appleFamily >= 7 ? "apple_tile" : "none") << "\"}";
+        manifest_ = o.str();
+    }
+    completer = std::thread([this] { complete(); });
+    watchdog = std::thread([this] { watch(); });
+    return true;
+}
+
+MtlBackend::~MtlBackend() {
+    shutdown();
+    @autoreleasepool {
+        if (serializer && !cachePath.empty()) {
+            // Written beside, then moved over the old archive: a reader never sees half of one. Only an error's code is
+            // printed: its description can name the file.
+            NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];
+            NSError* err = nil;
+            const bool written = [serializer serializeAsArchiveAndFlushToURL:[NSURL fileURLWithPath:tmp] error:&err];
+            if (!written || std::rename(tmp.UTF8String, cachePath.c_str()) != 0) {
+                std::remove(tmp.UTF8String);
+                std::fprintf(stderr, "[gpu][metal] pipeline cache not saved (error %ld)\n",
+                             written ? long(errno) : err ? long(err.code) : 0L);
+            }
+        }
+        // Released inside this pool: their deallocation autoreleases.
+        mems.clear();
+        spare.clear();
+        textures.clear();
+        libraries.clear();
+        freeAllocators.clear();
+        freeCommandBuffers.clear();
+        freeTables[0].clear();
+        freeTables[1].clear();
+        freeChunks.clear();
+        for (auto& h : tsHeaps) h = nil;
+        archive = nil, serializer = nil, taskOptions = nil;
+        fill32 = nil, tsWait = nil, tsEvent = nil, event = nil, resourceTable = nil;
+        residency = nil, compiler = nil, queue = nil, device = nil;
+    }
+}
+
+void MtlBackend::shutdown() {
+    {
+        std::unique_lock<std::mutex> l(m);
+        if (stopping) return;
+        cv.wait(l, [&] { return flights.empty(); });
+        stopping = true;
+    }
+    cv.notify_all();
+    if (completer.joinable()) completer.join();
+    if (watchdog.joinable()) watchdog.join();
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Memory
+// ---------------------------------------------------------------------------------------------------------------------
+
+bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
+    Pool pool;
+    std::lock_guard<std::mutex> l(m);
+    const uint64_t size = std::max<uint64_t>(bytes, 256);
+    MtlMem mem;
+    auto it = spare.find({int(kind), size});
+    if (it != spare.end()) {
+        mem = it->second;
+        spare.erase(it);
+        spareBytes -= size;
+    } else if (kind == MemKind::Textures) {
+        MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
+        hd.type = MTLHeapTypePlacement;
+        hd.storageMode = MTLStorageModePrivate;
+        hd.hazardTrackingMode = MTLHazardTrackingModeUntracked;
+        hd.size = size;
+        mem.heap = [device newHeapWithDescriptor:hd];
+        if (!mem.heap) return false;
+        [residency addAllocation:mem.heap];
+        residencyDirty = true;
+    } else {
+        mem.buffer = [device newBufferWithLength:size
+                                         options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+        if (!mem.buffer) return false;
+        [residency addAllocation:mem.buffer];
+        residencyDirty = true;
+    }
+    mem.kind = kind, mem.size = size;
+    out.id = ++nextId;
+    if (mem.buffer) {
+        out.buffer = toId(mem.buffer);
+        out.address = mem.buffer.gpuAddress;
+        out.cpu = static_cast<std::byte*>(mem.buffer.contents);
+    }
+    out.bytes = bytes;
+    mems[out.id] = mem;
+    return true;
+}
+
+bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
+    Pool pool;
+    if (toMtl(d.format) == MTLPixelFormatInvalid) return false;
+    id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
+    if (!t) return false;
+    std::lock_guard<std::mutex> l(m);
+    [residency addAllocation:t];
+    residencyDirty = true;
+    out.id = ++nextId;
+    out.texture = out.id;
+    out.buffer = toId(t);
+    out.bytes = textureBytes(d);
+    textures[out.id] = {t, d, true};
+    return true;
+}
+
+void MtlBackend::free(const Allocation& a) {
+    Pool pool;
+    std::lock_guard<std::mutex> l(m);
+    if (a.texture) {
+        auto t = textures.find(a.texture);
+        if (t == textures.end()) return;
+        if (t->second.resident) [residency removeAllocation:t->second.texture], residencyDirty = true;
+        textures.erase(t);
+        return;
+    }
+    auto it = mems.find(a.id);
+    if (it == mems.end()) return;
+    MtlMem mem = it->second;
+    mems.erase(it);
+    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
+    if (spareBytes + mem.size <= kSpareBound) {
+        spareBytes += mem.size;
+        spare.emplace(std::make_pair(int(mem.kind), mem.size), mem);
+    } else {
+        if (mem.buffer) [residency removeAllocation:mem.buffer];
+        if (mem.heap) [residency removeAllocation:mem.heap];
+        residencyDirty = true;
+    }
+}
+
+TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
+    Pool pool;
+    const MTLSizeAndAlign sa = [device heapTextureSizeAndAlignWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
+    return {sa.size, std::max<uint64_t>(1, sa.align)};
+}
+
+uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc& d) {
+    Pool pool;
+    if (toMtl(d.format) == MTLPixelFormatInvalid) return 0;
+    std::lock_guard<std::mutex> l(m);
+    id<MTLTexture> t;
+    if (!arena.id) {
+        // A transient texture: tile memory only (MTLStorageModeMemoryless), nothing to make resident.
+        t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeMemoryless)];
+    } else {
+        auto it = mems.find(arena.id);
+        if (it == mems.end() || !it->second.heap) return 0;
+        t = [it->second.heap newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate) offset:offset];
+    }
+    if (!t) return 0;
+    const uint64_t id = ++nextId;
+    textures[id] = {t, d, false};
+    return id;
+}
+
+void MtlBackend::unplaceTexture(uint64_t id) {
+    Pool pool;
+    std::lock_guard<std::mutex> l(m);
+    textures.erase(id);
+}
+
+TableIndex MtlBackend::tableEntry(const Allocation& a) {
+    std::lock_guard<std::mutex> l(m);
+    auto t = textures.find(a.texture);
+    if (t == textures.end()) return kNoTableIndex;
+    TableIndex i;
+    if (!freeEntries.empty()) {
+        i = freeEntries.back();
+        freeEntries.pop_back();
+    } else if (nextEntry < kResourceTable) {
+        i = nextEntry++;
+    } else {
+        return kNoTableIndex;
+    }
+    static_cast<uint64_t*>(resourceTable.contents)[i] = t->second.texture.gpuResourceID._impl;
+    return i;
+}
+
+void MtlBackend::releaseTableEntry(TableIndex i) {
+    std::lock_guard<std::mutex> l(m);
+    if (i < nextEntry) freeEntries.push_back(i);
+}
+
+uint64_t MtlBackend::textureHandle(uint64_t texture, bool) {
+    // DescriptorHandle<T> is the texture's MTLResourceID on Metal (Slang 2026.23.1's Metal target).
+    id<MTLTexture> t = tex(texture);
+    return t ? t.gpuResourceID._impl : 0;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Pipelines
+// ---------------------------------------------------------------------------------------------------------------------
+
+id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) {
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = libraries.find(mod.id);
+        if (it != libraries.end()) return it->second;
+    }
+    if (mod.msl.empty()) {
+        error = "module '" + mod.id + "' has no Metal Shading Language";
+        return nil;
+    }
+    MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
+    ld.source = [[NSString alloc] initWithBytes:mod.msl.data() length:mod.msl.size() encoding:NSUTF8StringEncoding];
+    MTLCompileOptions* co = [MTLCompileOptions new];
+    co.mathMode = MTLMathModeSafe;  // results must not depend on reassociation
+    co.preserveInvariance = YES;
+    ld.options = co;
+    ld.name = str(mod.id);
+    NSError* err = nil;
+    id<MTLLibrary> lib = [compiler newLibraryWithDescriptor:ld error:&err];
+    if (!lib) {
+        error = "module '" + mod.id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nil;
+    }
+    std::lock_guard<std::mutex> l(m);
+    libraries[mod.id] = lib;
+    return lib;
+}
+
+uint32_t entrySlots(const ShaderEntry& e) { return e.pushMask ? e.pushMask : 1u << e.pushIndex; }
+
+std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc& d, std::string& error) {
+    Pool pool;
+    const ShaderModule& mod = *d.module;
+    auto e = std::find_if(mod.entries.begin(), mod.entries.end(),
+                          [&](const ShaderEntry& x) { return x.name == d.entry && x.stage == EntryStage::Compute; });
+    if (e == mod.entries.end()) {
+        error = "compute pipeline '" + d.label + "': module '" + mod.id + "' has no compute entry '" + d.entry + "'";
+        return nullptr;
+    }
+    id<MTLLibrary> lib = library(mod, error);
+    if (!lib) {
+        error = "compute pipeline '" + d.label + "': " + error;
+        return nullptr;
+    }
+    MTL4LibraryFunctionDescriptor* fd = [MTL4LibraryFunctionDescriptor new];
+    fd.library = lib;
+    fd.name = str(d.entry);
+    MTL4ComputePipelineDescriptor* pd = [MTL4ComputePipelineDescriptor new];
+    pd.label = str(d.label);
+    pd.computeFunctionDescriptor = fd;
+    NSError* err = nil;
+    if (serializer) ++([archive newComputePipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    id<MTLComputePipelineState> s = [compiler newComputePipelineStateWithDescriptor:pd
+                                                               compilerTaskOptions:taskOptions
+                                                                             error:&err];
+    if (!s) {
+        error = "compute pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    auto p = std::make_shared<MtlPipe>();
+    p->module_ = d.module, p->label_ = d.label, p->compute = s;
+    p->threads = MTLSizeMake(e->threads[0], e->threads[1], e->threads[2]);
+    p->slots = entrySlots(*e);
+    return p;
+}
+
+std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d, std::string& error) {
+    Pool pool;
+    const ShaderModule& mod = *d.module;
+    auto find = [&](const std::string& n, EntryStage s) {
+        return std::find_if(mod.entries.begin(), mod.entries.end(),
+                            [&](const ShaderEntry& x) { return x.name == n && x.stage == s; });
+    };
+    auto ve = find(d.vertex, EntryStage::Vertex), fe = find(d.fragment, EntryStage::Fragment);
+    if (ve == mod.entries.end() || (!d.fragment.empty() && fe == mod.entries.end())) {
+        error = "render pipeline '" + d.label + "': module '" + mod.id + "' lacks its entry points";
+        return nullptr;
+    }
+    id<MTLLibrary> lib = library(mod, error);
+    if (!lib) {
+        error = "render pipeline '" + d.label + "': " + error;
+        return nullptr;
+    }
+    MTL4RenderPipelineDescriptor* pd = [MTL4RenderPipelineDescriptor new];
+    pd.label = str(d.label);
+    MTL4LibraryFunctionDescriptor* vf = [MTL4LibraryFunctionDescriptor new];
+    vf.library = lib, vf.name = str(d.vertex);
+    pd.vertexFunctionDescriptor = vf;
+    if (!d.fragment.empty()) {
+        MTL4LibraryFunctionDescriptor* ff = [MTL4LibraryFunctionDescriptor new];
+        ff.library = lib, ff.name = str(d.fragment);
+        pd.fragmentFunctionDescriptor = ff;
+    }
+    pd.rasterSampleCount = std::max(1u, d.samples);
+    pd.inputPrimitiveTopology = MTLPrimitiveTopologyClassTriangle;
+    static const MTLBlendFactor bf[] = {MTLBlendFactorZero, MTLBlendFactorOne, MTLBlendFactorSourceAlpha,
+                                        MTLBlendFactorOneMinusSourceAlpha};
+    for (size_t i = 0; i < d.colors.size(); ++i) {
+        const ColorTargetDesc& c = d.colors[i];
+        MTL4RenderPipelineColorAttachmentDescriptor* a = pd.colorAttachments[i];
+        a.pixelFormat = toMtl(c.format);
+        a.blendingState = c.blend ? MTL4BlendStateEnabled : MTL4BlendStateDisabled;
+        a.sourceRGBBlendFactor = a.sourceAlphaBlendFactor = bf[size_t(c.src)];
+        a.destinationRGBBlendFactor = a.destinationAlphaBlendFactor = bf[size_t(c.dst)];
+        a.rgbBlendOperation = a.alphaBlendOperation = MTLBlendOperationAdd;
+        MTLColorWriteMask wm = MTLColorWriteMaskNone;
+        if (c.writeMask & 1) wm |= MTLColorWriteMaskRed;
+        if (c.writeMask & 2) wm |= MTLColorWriteMaskGreen;
+        if (c.writeMask & 4) wm |= MTLColorWriteMaskBlue;
+        if (c.writeMask & 8) wm |= MTLColorWriteMaskAlpha;
+        a.writeMask = wm;
+    }
+    NSError* err = nil;
+    if (serializer) ++([archive newRenderPipelineStateWithDescriptor:pd error:nil] ? cacheHits : cacheMisses);
+    id<MTLRenderPipelineState> s = [compiler newRenderPipelineStateWithDescriptor:pd
+                                                             compilerTaskOptions:taskOptions
+                                                                           error:&err];
+    if (!s) {
+        error = "render pipeline '" + d.label + "' rejected: " + (err ? err.localizedDescription.UTF8String : "unknown");
+        return nullptr;
+    }
+    static const MTLCompareFunction cmp[] = {MTLCompareFunctionAlways, MTLCompareFunctionLess,
+                                             MTLCompareFunctionLessEqual, MTLCompareFunctionGreater,
+                                             MTLCompareFunctionGreaterEqual, MTLCompareFunctionEqual};
+    MTLDepthStencilDescriptor* dd = [MTLDepthStencilDescriptor new];
+    if (d.depth != Format::Undefined) {
+        dd.depthCompareFunction = cmp[size_t(d.depthCompare)];
+        dd.depthWriteEnabled = d.depthWrite;
+    }
+    auto p = std::make_shared<MtlPipe>();
+    p->module_ = d.module, p->label_ = d.label, p->render = s;
+    p->depth = [device newDepthStencilStateWithDescriptor:dd];
+    p->slots = entrySlots(*ve) | (fe != mod.entries.end() ? entrySlots(*fe) : 0u);
+    return p;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Recording
+// ---------------------------------------------------------------------------------------------------------------------
+
+id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
+    std::lock_guard<std::mutex> l(m);
+    if (freeAllocators.empty()) return [device newCommandAllocator];
+    id<MTL4CommandAllocator> a = freeAllocators.back();
+    freeAllocators.pop_back();
+    [a reset];
+    return a;
+}
+id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
+    std::lock_guard<std::mutex> l(m);
+    if (freeCommandBuffers.empty()) return [device newCommandBuffer];
+    id<MTL4CommandBuffer> c = freeCommandBuffers.back();
+    freeCommandBuffers.pop_back();
+    return c;
+}
+id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
+    if (!apiValidation) {
+        std::lock_guard<std::mutex> l(m);
+        auto& f = freeTables[render ? 1 : 0];
+        if (!f.empty()) {
+            id<MTL4ArgumentTable> t = f.back();
+            f.pop_back();
+            return t;
+        }
+    }
+    MTL4ArgumentTableDescriptor* ad = [MTL4ArgumentTableDescriptor new];
+    ad.maxBufferBindCount = kTableSlots;
+    ad.initializeBindings = YES;
+    NSError* err = nil;
+    id<MTL4ArgumentTable> t = [device newArgumentTableWithDescriptor:ad error:&err];
+    if (!t) core->raise(std::string("metal: no argument table: ") + (err ? err.localizedDescription.UTF8String : "failed"));
+    return t;
+}
+id<MTLBuffer> MtlBackend::takeChunk() {
+    std::lock_guard<std::mutex> l(m);
+    if (!freeChunks.empty()) {
+        id<MTLBuffer> c = freeChunks.back();
+        freeChunks.pop_back();
+        return c;
+    }
+    id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
+                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
+    if (c) [residency addAllocation:c], residencyDirty = true;
+    return c;
+}
+void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
+                          std::vector<id<MTLBuffer>>& chunks) {
+    std::lock_guard<std::mutex> l(m);
+    if (a) freeAllocators.push_back(a);
+    for (Piece& p : pieces) {
+        recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
+        freeCommandBuffers.push_back(p.cmd);
+    }
+    if (t && !apiValidation) freeTables[0].push_back(t);  // a list's table serves either kind of encoder
+    for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
+}
+
+void MtlBackend::giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries) {
+    std::lock_guard<std::mutex> l(m);
+    for (auto [pass, e] : entries) --tsLive[e / kHeapEntries];
+}
+
+uint32_t MtlBackend::takeTimestamp() {
+    std::lock_guard<std::mutex> l(m);
+    uint32_t live = 0;
+    for (uint32_t x : tsLive) live += x;
+    if (live >= kTimestampsInFlight) return ~0u;
+    if (tsHeaps[tsCurrent] && tsUsed[tsCurrent] == kHeapEntries) {
+        const uint32_t next = (tsCurrent + 1) % kTimestampHeaps;
+        if (tsLive[next]) return ~0u;  // still read by a submission in flight (the bound above keeps this rare)
+        tsCurrent = next;
+        if (tsHeaps[next]) [tsHeaps[next] invalidateCounterRange:NSMakeRange(0, kHeapEntries)];
+        tsUsed[next] = 0;
+    }
+    if (!tsHeaps[tsCurrent]) {
+        MTL4CounterHeapDescriptor* hd = [MTL4CounterHeapDescriptor new];
+        hd.type = MTL4CounterHeapTypeTimestamp;
+        hd.count = kHeapEntries;
+        NSError* err = nil;
+        tsHeaps[tsCurrent] = [device newCounterHeapWithDescriptor:hd error:&err];
+        if (!tsHeaps[tsCurrent]) return ~0u;
+        [tsHeaps[tsCurrent] invalidateCounterRange:NSMakeRange(0, kHeapEntries)];
+    }
+    ++tsLive[tsCurrent];
+    return tsCurrent * kHeapEntries + tsUsed[tsCurrent]++;
+}
+
+MtlList::MtlList(MtlBackend& backend) : b(backend) {
+    Pool pool;
+    allocator = b.takeAllocator();
+    cmd = b.takeCommandBuffer();
+    [cmd beginCommandBufferWithAllocator:allocator];
+    if (!b.apiValidation) table = b.takeTable(false);
+}
+
+MtlList::~MtlList() {
+    Pool pool;
+    if (!ended) {
+        endEncoder();
+        [cmd endCommandBuffer];
+        pieces.push_back({cmd, false});
+    }
+    // A command buffer never committed (a list refused or dropped, or a submitted list's empty piece, which submit
+    // skips) is not given back: it is released here, before its allocator goes back, as cpp/rhi reuses a command buffer
+    // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
+    // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
+    // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
+    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
+    b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
+    // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
+    if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
+}
+
+void MtlList::endEncoder() {
+    if (encoder) [encoder endEncoding];
+    encoder = nil;
+    kind = Encoder::None;
+    nativeOpen = false;
+}
+
+void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
+    endEncoder();
+    encoded = true;
+    if (b.apiValidation) table = b.takeTable(k == Encoder::Render);  // a fresh one: nothing left bound by another pass
+    if (k == Encoder::Render) {
+        MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
+        uint32_t color = 0, w = 0, h = 0;
+        for (const AttachmentView& a : po.attachments) {
+            id<MTLTexture> t = b.tex(a.slot.texture);
+            if (!t) continue;
+            MTLRenderPassAttachmentDescriptor* x = a.depth ? (MTLRenderPassAttachmentDescriptor*)pd.depthAttachment
+                                                           : (MTLRenderPassAttachmentDescriptor*)pd.colorAttachments[color++];
+            x.texture = t;
+            x.level = a.att.level;
+            x.slice = a.att.layer;
+            x.loadAction = a.att.load ? MTLLoadActionLoad
+                           : (a.att.discard && !a.poisonClear) ? MTLLoadActionDontCare
+                                                               : MTLLoadActionClear;
+            x.storeAction = a.att.store && t.storageMode != MTLStorageModeMemoryless ? MTLStoreActionStore
+                                                                                      : MTLStoreActionDontCare;
+            const TextureDesc& d = a.slot.desc;
+            if (a.depth) {
+                pd.depthAttachment.clearDepth =
+                    a.poisonClear ? double(a.poisonPattern & 0xFFFFu) / 65535.0 : double(a.att.clearDepth);
+            } else {
+                MTLClearColor c = MTLClearColorMake(a.att.clear[0], a.att.clear[1], a.att.clear[2], a.att.clear[3]);
+                if (a.poisonClear) {
+                    // The pattern as the target's clear value (Vulkan's poisonClear, the same values).
+                    const uint32_t p = a.poisonPattern;
+                    if (d.format == Format::R32Uint) {
+                        c = MTLClearColorMake(double(p), double(p), double(p), double(p));
+                    } else if (d.format == Format::R32Float || d.format == Format::RG32Float ||
+                               d.format == Format::RGBA32Float) {
+                        float v;
+                        std::memcpy(&v, &p, 4);
+                        if (v != v) v = 0.5f;
+                        c = MTLClearColorMake(v, v, v, v);
+                    } else {
+                        c = MTLClearColorMake((p & 0xFF) / 255.0, ((p >> 8) & 0xFF) / 255.0, ((p >> 16) & 0xFF) / 255.0,
+                                              ((p >> 24) & 0xFF) / 255.0);
+                    }
+                }
+                pd.colorAttachments[color - 1].clearColor = c;
+            }
+            w = std::max(1u, d.width >> a.att.level), h = std::max(1u, d.height >> a.att.level);
+        }
+        id<MTL4RenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:pd];
+        encoder = re;
+        [re setViewport:MTLViewport{0, 0, double(w), double(h), 0, 1}];
+        MTLScissorRect sc{0, 0, w, h};
+        if (po.area.width) sc = {po.area.x, po.area.y, po.area.width, po.area.height};
+        [re setScissorRect:sc];
+        [re setCullMode:MTLCullModeNone];
+        [re setFrontFacingWinding:MTLWindingCounterClockwise];
+        if (table) [re setArgumentTable:table atStages:MTLRenderStageVertex | MTLRenderStageFragment];
+    } else {
+        id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+        encoder = ce;
+        if (table) [ce setArgumentTable:table];
+    }
+    kind = k;
+}
+
+void MtlList::barrier(const Barrier& br) {
+    if (!encoder) return;
+    const MTLStages own = kind == Encoder::Render ? kRenderStages : kComputeStages;
+    const MTL4VisibilityOptions vis = (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
+    MTLStages before = mtlStages(br.dep.dstStages) & own;
+    if (!before) before = own;
+    b.countBarrier(br.dep);
+    if (br.kind == Barrier::Consumer) {
+        const MTLStages after = br.dep == kFullDep ? kWriterStages : mtlStages(br.dep.srcStages);
+        if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
+    } else if (br.kind == Barrier::Encoder) {
+        MTLStages after = mtlStages(br.dep.srcStages) & own;
+        if (!after) after = own;
+        [encoder barrierAfterEncoderStages:after beforeEncoderStages:before visibilityOptions:vis];
+    }
+}
+
+id<MTL4ComputeCommandEncoder> MtlList::computeEncoder() {
+    if (kind != Encoder::Compute) {
+        // Not expected: the derivation opens a compute encoder ahead of every copy and fill.
+        PassOpen none;
+        beginEncoder(Encoder::Compute, none);
+    }
+    return (id<MTL4ComputeCommandEncoder>)encoder;
+}
+
+void MtlList::bindPush(const void* push, uint32_t bytes, uint32_t slots) {
+    if (!bytes || !push || !table) return;
+    uint64_t off = (chunkUsed + 15) & ~uint64_t(15);  // a pushed block's alignment in the constant address space
+    // Room for a whole pushed block after it: every buffer index an entry takes is bound here, and Metal's validation
+    // checks each against the largest block the entry's module declares.
+    if (chunks.empty() || off + kPushBytes > kPushChunk) {
+        id<MTLBuffer> c = b.takeChunk();
+        if (!c) {
+            b.core->raise("metal: no memory for pushed data");
+            return;
+        }
+        chunks.push_back(c);
+        off = 0;
+    }
+    id<MTLBuffer> c = chunks.back();
+    std::memcpy(static_cast<std::byte*>(c.contents) + off, push, bytes);
+    chunkUsed = off + bytes;
+    for (uint32_t s = slots; s; s &= s - 1) [table setAddress:c.gpuAddress + off atIndex:NSUInteger(__builtin_ctz(s))];
+}
+
+void MtlList::fill(const SlotView& dst, uint64_t offset, uint64_t size, uint32_t value) {
+    id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+    const uint8_t b0 = uint8_t(value);
+    if (value == uint32_t(b0) * 0x01010101u) {
+        [ce fillBuffer:bufferOf(dst.buffer) range:NSMakeRange(dst.offset + offset, size) value:b0];
+        return;
+    }
+    struct {
+        uint64_t dst;
+        uint32_t count, value;
+    } push{bufferOf(dst.buffer).gpuAddress + dst.offset + offset, uint32_t(size / 4), value};
+    [ce setComputePipelineState:b.fill32];
+    bindPush(&push, sizeof push, 1u);
+    [ce dispatchThreadgroups:MTLSizeMake((push.count + 63) / 64, 1, 1) threadsPerThreadgroup:MTLSizeMake(64, 1, 1)];
+}
+
+void MtlList::writeTimestamp(uint32_t pass) {
+    endEncoder();
+    if (!b.facts().timestamps) return;
+    const uint32_t entry = b.takeTimestamp();
+    if (entry == ~0u) {
+        b.core->raise("metal: a Timestamp pass beyond the timestamps in flight (DeviceLimits::timestampsInFlight)");
+        return;
+    }
+    id<MTL4ComputeCommandEncoder> ce = [cmd computeCommandEncoder];
+    [ce barrierAfterQueueStages:kWriterStages beforeStages:MTLStageDispatch visibilityOptions:MTL4VisibilityOptionNone];
+    [ce setComputePipelineState:b.tsWait];
+    [ce dispatchThreads:MTLSizeMake(1, 1, 1) threadsPerThreadgroup:MTLSizeMake(1, 1, 1)];
+    [ce writeTimestampWithGranularity:MTL4TimestampGranularityPrecise
+                             intoHeap:b.tsHeaps[entry / kHeapEntries]
+                              atIndex:entry % kHeapEntries];
+    [ce endEncoding];
+    [cmd endCommandBuffer];
+    pieces.push_back({cmd, true});
+    cmd = b.takeCommandBuffer();
+    [cmd beginCommandBufferWithAllocator:allocator];
+    encoded = false;
+    timestamps.push_back({pass, entry});
+}
+
+void MtlList::open(const PassOpen& po) {
+    Pool pool;
+    for (const Command& c : po.lowered) {
+        if (c.kind == Command::BeginEncoder) beginEncoder(c.encoder, po);
+        else if (c.kind == Command::Barrier) barrier(c.barrier);
+    }
+    switch (po.kind) {
+        case PassKind::Compute:
+        case PassKind::Render: break;
+        case PassKind::Native: nativeOpen = encoder != nil; break;
+        case PassKind::Copy: {
+            id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+            const SlotView &s = po.src, &d = po.dst;
+            if (!s.isTexture() && !d.isTexture()) {
+                [ce copyFromBuffer:bufferOf(s.buffer)
+                         sourceOffset:s.offset + po.srcOffset
+                             toBuffer:bufferOf(d.buffer)
+                    destinationOffset:d.offset + po.dstOffset
+                                 size:po.size];
+                break;
+            }
+            const SlotView& tv = s.isTexture() ? s : d;
+            id<MTLTexture> t = b.tex(tv.texture);
+            if (!t) break;
+            const uint32_t w = std::max(1u, tv.desc.width >> po.level), h = std::max(1u, tv.desc.height >> po.level);
+            const uint64_t row = po.bytesPerRow ? po.bytesPerRow : w * texelBytes(tv.desc.format);
+            if (s.isTexture()) {
+                [ce copyFromTexture:t
+                             sourceSlice:0
+                             sourceLevel:po.level
+                            sourceOrigin:MTLOriginMake(0, 0, 0)
+                              sourceSize:MTLSizeMake(w, h, 1)
+                                toBuffer:bufferOf(d.buffer)
+                       destinationOffset:d.offset + po.dstOffset
+                  destinationBytesPerRow:row
+                destinationBytesPerImage:row * h];
+            } else {
+                [ce copyFromBuffer:bufferOf(s.buffer)
+                           sourceOffset:s.offset + po.srcOffset
+                      sourceBytesPerRow:row
+                    sourceBytesPerImage:row * h
+                             sourceSize:MTLSizeMake(w, h, 1)
+                              toTexture:t
+                       destinationSlice:0
+                       destinationLevel:po.level
+                      destinationOrigin:MTLOriginMake(0, 0, 0)];
+            }
+            break;
+        }
+        case PassKind::Fill: fill(po.dst, po.dstOffset, po.size, po.value); break;
+        case PassKind::HandOff: break;  // encoder surfaces are M5's
+        case PassKind::Timestamp: writeTimestamp(po.pass); break;
+    }
+}
+
+void MtlList::dispatch(Pipeline& p, const void* push, uint32_t bytes, uint32_t x, uint32_t y, uint32_t z) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+    [ce setComputePipelineState:mp.compute];
+    bindPush(push, bytes, mp.slots);
+    [ce dispatchThreadgroups:MTLSizeMake(x, y, z) threadsPerThreadgroup:mp.threads];
+}
+void MtlList::dispatchIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    id<MTL4ComputeCommandEncoder> ce = computeEncoder();
+    [ce setComputePipelineState:mp.compute];
+    bindPush(push, bytes, mp.slots);
+    [ce dispatchThreadgroupsWithIndirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset
+                         threadsPerThreadgroup:mp.threads];
+}
+void MtlList::draw(Pipeline& p, const void* push, uint32_t bytes, uint32_t vertices, uint32_t instances) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    if (kind != Encoder::Render) return;
+    id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
+    [re setRenderPipelineState:mp.render];
+    [re setDepthStencilState:mp.depth];
+    bindPush(push, bytes, mp.slots);
+    [re drawPrimitives:MTLPrimitiveTypeTriangle vertexStart:0 vertexCount:vertices instanceCount:instances];
+}
+void MtlList::drawIndirect(Pipeline& p, const void* push, uint32_t bytes, const SlotView& a, uint64_t offset) {
+    Pool pool;
+    auto& mp = static_cast<MtlPipe&>(p);
+    if (kind != Encoder::Render) return;
+    id<MTL4RenderCommandEncoder> re = (id<MTL4RenderCommandEncoder>)encoder;
+    [re setRenderPipelineState:mp.render];
+    [re setDepthStencilState:mp.depth];
+    bindPush(push, bytes, mp.slots);
+    [re drawPrimitives:MTLPrimitiveTypeTriangle indirectBuffer:bufferOf(a.buffer).gpuAddress + a.offset + offset];
+}
+
+void MtlList::end() {
+    Pool pool;
+    endEncoder();
+    [cmd endCommandBuffer];
+    pieces.push_back({cmd, false, !encoded});
+    cmd = nil;
+    ended = true;
+}
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Submission and completion
+// ---------------------------------------------------------------------------------------------------------------------
+
+void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
+    Pool pool;
+    Flight f;
+    f.serial = rec->serial;
+    f.rec = rec;
+    // The head: the upload batch, on a compute encoder of its own, and the producer barrier after it.
+    bool hasHead = false;
+    for (const Command& c : rec->head) hasHead |= c.kind == Command::Upload || c.kind == Command::Barrier;
+    if (hasHead) {
+        f.headAllocator = takeAllocator();
+        id<MTL4CommandBuffer> hc = takeCommandBuffer();
+        [hc beginCommandBufferWithAllocator:f.headAllocator];
+        id<MTL4ComputeCommandEncoder> ce = [hc computeCommandEncoder];
+        for (const Command& c : rec->head) {
+            if (c.kind == Command::Barrier) {
+                countBarrier(c.barrier.dep);
+                const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
+                const MTLStages before = mtlStages(c.barrier.dep.dstStages);
+                if (c.barrier.kind == Barrier::Producer)
+                    [ce barrierAfterStages:after beforeQueueStages:before visibilityOptions:MTL4VisibilityOptionDevice];
+                else if (c.barrier.kind == Barrier::Consumer)
+                    [ce barrierAfterQueueStages:after
+                                   beforeStages:before & kComputeStages
+                              visibilityOptions:MTL4VisibilityOptionDevice];
+            } else if (c.kind == Command::Upload) {
+                const UploadRec& u = rec->uploads[c.pass];
+                if (u.texture) {
+                    id<MTLTexture> t = tex(u.target.texture);
+                    if (!t) continue;
+                    const uint32_t w = std::max(1u, u.desc.width), h = std::max(1u, u.desc.height);
+                    const uint64_t row = w * texelBytes(u.desc.format);
+                    for (uint32_t layer = 0; layer < std::max(1u, u.desc.layers); ++layer)
+                        [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                                   sourceOffset:row * h * layer
+                              sourceBytesPerRow:row
+                            sourceBytesPerImage:row * h
+                                     sourceSize:MTLSizeMake(w, h, 1)
+                                      toTexture:t
+                               destinationSlice:layer
+                               destinationLevel:0
+                              destinationOrigin:MTLOriginMake(0, 0, 0)];
+                } else {
+                    [ce copyFromBuffer:bufferOf(u.staging.buffer)
+                             sourceOffset:0
+                                 toBuffer:bufferOf(u.target.buffer)
+                        destinationOffset:u.offset
+                                     size:u.bytes];
+                }
+            }
+        }
+        [ce endEncoding];
+        [hc endCommandBuffer];
+        f.head.push_back({hc, false});
+    }
+    // The commits: runs of command buffers, each ending at a piece a timestamp ended.
+    std::vector<std::vector<id<MTL4CommandBuffer>>> commits(1);
+    std::vector<bool> afterTimestamp(1, false);
+    Tracked t;  // the bracket check's record: which commit each timestamp ends
+    for (Piece& p : f.head) commits.back().push_back(p.cmd), p.committed = true;
+    for (const SegmentRec& s : rec->segments)
+        for (const auto& n : s.native) {
+            if (!n) continue;
+            MtlList& list = static_cast<MtlList&>(*n);
+            size_t stamp = 0;
+            for (Piece& p : list.pieces) {
+                if (!p.empty) commits.back().push_back(p.cmd), p.committed = true;
+                if (p.timestamp) {
+                    t.passes.push_back(list.timestamps[stamp++].first);
+                    t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
+                    afterTimestamp.back() = true;
+                    commits.emplace_back();
+                    afterTimestamp.push_back(false);
+                }
+            }
+        }
+    if (commits.back().empty()) commits.pop_back(), afterTimestamp.pop_back();
+    bool lose, drop;
+    {
+        std::lock_guard<std::mutex> l(m);
+        f.fail = std::exchange(armFail, false);
+        lose = std::exchange(armLose, false);
+        drop = std::exchange(armDrop, false);
+        if (residencyDirty) [residency commit], residencyDirty = false;
+        t.sub.serial = rec->serial;
+        t.sub.committedAt = hostSeconds();
+        t.sub.doneAtCommit = doneSerial.load();
+        tracked[rec->serial] = std::move(t);
+    }
+    {
+        std::lock_guard<std::mutex> l(feedback->m);
+        auto& c = feedback->pending[rec->serial];
+        c.left = uint32_t(commits.size());
+        c.dropped = drop;
+        c.times.assign(commits.size(), {0.0, 0.0});
+    }
+    const Serial serial = rec->serial;
+    const bool timing = submissionTiming;
+    for (size_t i = 0; i < commits.size(); ++i) {
+        std::shared_ptr<Feedback> fb = feedback;
+        MTL4CommitOptions* opts = [MTL4CommitOptions new];
+        [opts addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
+          @autoreleasepool {  // on Metal's thread, which has none: r.error is autoreleased
+              std::lock_guard<std::mutex> l(fb->m);
+              auto it = fb->pending.find(serial);
+              if (it == fb->pending.end() || it->second.dropped) return;
+              if (NSError* e = r.error; e && it->second.error.empty()) it->second.error = e.localizedDescription.UTF8String;
+              if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
+              if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
+                  if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
+                      it->second.start = r.GPUStartTime;
+                  it->second.end = std::max(it->second.end, r.GPUEndTime);
+              }
+              if (it->second.left) --it->second.left;
+              ++fb->commitsIn;
+              fb->cv.notify_all();
+          }
+        }];
+        [queue commit:commits[i].data() count:commits[i].size() options:opts];
+        if (afterTimestamp[i]) {
+            // Nothing after the timestamp starts before its sample is written (the file's header comment).
+            std::lock_guard<std::mutex> l(m);
+            [queue signalEvent:tsEvent value:++tsEventValue];
+            [queue waitForEvent:tsEvent value:tsEventValue];
+        }
+    }
+    if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
+    {
+        std::lock_guard<std::mutex> l(m);
+        lastSubmitted = serial;
+        flights.push_back(std::move(f));
+    }
+    cv.notify_all();
+}
+
+void MtlBackend::drain(Serial serial) {
+    std::unique_lock<std::mutex> l(m);
+    cv.wait(l, [&] { return doneSerial.load() >= serial || stopping; });
+}
+
+uint64_t MtlBackend::timestamp(Serial serial, uint32_t pass) {
+    std::lock_guard<std::mutex> l(m);
+    if (auto it = stampsDone.find({serial, pass}); it != stampsDone.end()) return it->second;
+    auto t = tracked.find(serial);
+    return t != tracked.end() && !t->second.settled ? kTimestampNotYet : 0;
+}
+
+// Settles every completed submission with timestamps whose check can be made, oldest first, then lets go of what no
+// unsettled one needs (src/brackets.h).
+void MtlBackend::settleBrackets() {
+    Serial oldestOpen = ~Serial(0);
+    for (auto it = tracked.begin(); it != tracked.end(); ++it) {
+        Tracked& t = it->second;
+        if (t.settled || t.passes.empty()) continue;
+        if (!t.sub.complete) {
+            oldestOpen = std::min(oldestOpen, it->first);
+            continue;
+        }
+        std::vector<const brackets::Submission*> later;
+        for (auto x = std::next(it); x != tracked.end(); ++x)
+            if (brackets::concerns(t.sub, x->second.sub)) later.push_back(&x->second.sub);
+        const auto refused = brackets::refused(t.sub, later);
+        if (!refused) {
+            oldestOpen = std::min(oldestOpen, it->first);
+            continue;
+        }
+        for (size_t i = 0; i < t.passes.size(); ++i)
+            if (!(*refused)[i] && t.values[i]) stampsDone[{it->first, t.passes[i]}] = t.values[i];
+        t.settled = true;
+    }
+    for (auto it = tracked.begin(); it != tracked.end() && it->first < oldestOpen;)
+        it = it->second.sub.complete && (it->second.settled || it->second.passes.empty()) ? tracked.erase(it)
+                                                                                           : std::next(it);
+    while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
+}
+
+void MtlBackend::complete() {
+    for (;;) {
+        Pool pool;
+        Flight* f = nullptr;
+        {
+            std::unique_lock<std::mutex> l(m);
+            cv.wait(l, [&] { return stopping || !flights.empty(); });
+            if (flights.empty()) return;
+            f = &flights.front();
+        }
+        const Serial serial = f->serial;
+        while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
+        }
+        // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
+        Feedback::Commits c;
+        bool late = false;
+        {
+            std::unique_lock<std::mutex> l(feedback->m);
+            auto& p = feedback->pending[serial];
+            late = !feedback->cv.wait_for(l, kFeedbackBound, [&] { return p.left == 0 && !p.dropped; });
+            c = p;
+            feedback->pending.erase(serial);
+        }
+        std::string what;
+        bool failed = f->fail;
+        if (failed) what = "the device failed the submission (testing::failSubmission)";
+        if (!c.error.empty()) failed = true, what = "metal command buffer: " + c.error;
+        if (late) {
+            failed = true;
+            what = "submission " + std::to_string(serial) + ": its commit feedback did not arrive within " +
+                   std::to_string(kFeedbackBound.count()) + " s, so its outcome is unknown";
+        }
+        // Its timestamps, read before the core reads them at delivery.
+        std::vector<std::pair<uint32_t, uint32_t>> entries;
+        for (const SegmentRec& s : f->rec->segments)
+            for (const auto& n : s.native)
+                if (n) entries.insert(entries.end(), static_cast<MtlList&>(*n).timestamps.begin(),
+                                      static_cast<MtlList&>(*n).timestamps.end());
+        {
+            // Read, then given out only once their brackets are checked (settleBrackets): none for a failed one.
+            std::lock_guard<std::mutex> l(m);
+            Tracked& t = tracked[serial];
+            std::map<uint32_t, uint64_t> byPass;
+            size_t unwritten = 0;
+            for (auto [pass, e] : entries) {
+                NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
+                uint64_t v = 0;
+                if (d.length >= sizeof(MTL4TimestampHeapEntry))
+                    v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
+                unwritten += v == 0;  // an invalidated entry reads 0: never written (cpp/rhi's rule, carried)
+                byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
+            }
+            // A submission whose timestamps were not all written publishes none of them, and the device reports it
+            // (an error counted against the submission, which still completes): a bracket check that holds says
+            // nothing about an entry Metal never wrote.
+            if (unwritten && !failed) {
+                what = std::to_string(unwritten) + " of the " + std::to_string(entries.size()) +
+                       " timestamps of submission " + std::to_string(serial) + " were not written";
+                for (auto& [pass, v] : byPass) v = 0;
+            }
+            t.values.clear();
+            for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
+            t.sub.times = c.times;
+            t.sub.complete = true;
+            recentTimes[serial] = c.times;
+            while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
+            if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
+            settleBrackets();
+        }
+        core->backendFinished(serial, failed, what, submissionTiming ? uint64_t(c.start * 1e9) : 0,
+                              submissionTiming ? uint64_t(c.end * 1e9) : 0);
+        Flight done;
+        {
+            std::lock_guard<std::mutex> l(m);
+            done = std::move(flights.front());
+            flights.pop_front();
+            doneSerial = serial;
+        }
+        std::vector<id<MTLBuffer>> none;
+        giveBack(done.headAllocator, done.head, nil, none);
+        done.rec.reset();  // its lists: their allocators, command buffers, tables and chunks go back
+        cv.notify_all();
+    }
+}
+
+void MtlBackend::watch() {
+    StallClock stall;
+    std::unique_lock<std::mutex> l(m);
+    while (!cv.wait_for(l, std::chrono::milliseconds(250), [&] { return stopping; })) {
+        const Serial done = doneSerial.load(), sub = lastSubmitted;
+        uint64_t commits;
+        {
+            std::lock_guard<std::mutex> fl(feedback->m);
+            commits = feedback->commitsIn;
+        }
+        if (stall.observe(done + commits, done < sub, StallClock::Clock::now()))
+            stallAbort("[gpu][metal] watchdog: submission %llu is outstanding with no progress observed for %.1f s "
+                       "(completed through %llu, last submitted %llu; bound %lld s): aborting (crash-only)\n",
+                       (unsigned long long)(done + 1), std::chrono::duration<double>(stall.stalled()).count(),
+                       (unsigned long long)done, (unsigned long long)sub, (long long)kStallBound.count());
+    }
+}
+
+}  // namespace
+
+std::unique_ptr<BackendImpl> makeMetalBackend(const DeviceOptions& opt, std::string* error) {
+    @autoreleasepool {
+        auto b = std::make_unique<MtlBackend>();
+        if (!b->init(opt, error)) return nullptr;
+        return b;
+    }
+}
+
+}  // namespace palladion::gpu::detail

@@ -29,12 +29,29 @@ timeout = 90
 # would skip for want of pld-ir, palladiond or pld-typeset-corpus fails instead: every host where
 # `unit` runs has all three from `needs = ["build"]` (the release build, the Rust crate's binary
 # included). They are on pytest alone, so ctest and ci-workflow --check never depend on them.
-# pytest runs whether ctest passed or not (the SDK's failures are reported in the same pass, as
-# c3-sdk's were beside unit's), and the job fails if either did.
+# pytest runs whether ctest passed or not, and the job fails if either did.
+#
+# On a machine of 8 or more CPUs ctest runs beside pytest: its wall time is mostly one long test
+# (pld_daemon_python) with the other cores idle. On fewer (the hosted runner's 4) it runs first,
+# alone, as its time bounds were set: pld_eval_lattice_lines_test takes about 460 of its 600 s
+# there alone, and ran past the bound beside pytest. Either way its output is kept among the
+# node's artifacts (so a job that times out keeps it) and printed after pytest's. pytest runs on
+# pytest-xdist's workers (-n auto: one per CPU, or the machine's test_workers in ci/hosts.toml),
+# each with a daemon runtime directory of its own (the root conftest.py).
 name = "unit"
 hosts = ["mac", "linux"]
 needs = ["build"]
-run = "c=0; ctest --preset release -LE gpu || c=$?; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q && tools/gate ci-workflow --check && exit $c"
+run = '''l="$PALLADION_ARTIFACTS/ctest.log"; ct=""; c=0
+if [ "$(getconf _NPROCESSORS_ONLN 2>/dev/null || echo 1)" -ge 8 ]; then
+  ctest --preset release -LE gpu > "$l" 2>&1 & ct=$!
+else
+  ctest --preset release -LE gpu > "$l" 2>&1 || c=$?
+fi
+p=0; PALLADION_REQUIRE_PLD_IR=1 PALLADION_REQUIRE_TYPESET_TOOL=1 python3 -m pytest -q -n auto || p=$?
+if [ -n "$ct" ]; then wait "$ct" || c=$?; fi
+echo "--- ctest:"; cat "$l"
+w=0; test "$p" != 0 || tools/gate ci-workflow --check || w=$?
+exit $(( p ? p : c ? c : w ))'''
 groups = ["premerge"]
 
 [[job]]

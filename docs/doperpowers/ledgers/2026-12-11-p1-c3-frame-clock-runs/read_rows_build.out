@@ -1,0 +1,32 @@
+FadeIn target_position [exact]: matches
+FadeIn target_position [manim]: matches
+FadeOut target_position [exact]: matches
+FadeOut target_position [manim]: matches
+GrowFromPoint [exact]: matches
+GrowFromPoint [manim]: matches
+builder next_to [exact]: matches
+builder next_to [manim]: matches
+builder move_to [exact]: matches
+builder move_to [manim]: matches
+builder align_to [exact]: matches
+builder align_to [manim]: matches
+FocusOn [exact]: matches
+FocusOn [manim]: matches
+MoveAlongPath [exact]: matches
+MoveAlongPath [manim]: matches
+TransformFromCopy source [exact]: matches
+TransformFromCopy source [manim]: matches
+FadeOut target_position beside a move [exact]: matches
+FadeOut target_position beside a move [manim]: matches
+GrowFromPoint beside a move [exact]: differs on 1: built [(-0.8, -1.0, 1.0), (-0.02289, 0.98855, 1.0)], release [(-1.01145, -0.98855, 1.0), (-0.8, -1.0, 1.0)]; 2: built [(-0.6, -1.0, 1.0), (-0.08257, 0.95871, 1.0)], release [(-1.04129, -0.95871, 1.0), (-0.6, -1.0, 1.0)]; 3: built [(-0.4, -1.0, 1.0), (-0.22807, 0.88596, 1.0)], release [(-1.11404, -0.88596, 1.0), (-0.4, -1.0, 1.0)]; 4: built [(-0.53161, 0.73419, 1.0), (-0.2, -1.0, 1.0)], release [(-1.26581, -0.73419, 1.0), (-0.2, -1.0, 1.0)]; and 5 more
+GrowFromPoint beside a move [manim]: differs on 1: built [(-0.8, -1.0, 1.0), (-0.02289, 0.98855, 1.0)], release [(-1.01145, -0.98855, 1.0), (-0.8, -1.0, 1.0)]; 2: built [(-0.6, -1.0, 1.0), (-0.08257, 0.95871, 1.0)], release [(-1.04129, -0.95871, 1.0), (-0.6, -1.0, 1.0)]; 3: built [(-0.4, -1.0, 1.0), (-0.22807, 0.88596, 1.0)], release [(-1.11404, -0.88596, 1.0), (-0.4, -1.0, 1.0)]; 4: built [(-0.53161, 0.73419, 1.0), (-0.2, -1.0, 1.0)], release [(-1.26581, -0.73419, 1.0), (-0.2, -1.0, 1.0)]; and 5 more
+builder next_to beside a move [exact]: matches
+builder next_to beside a move [manim]: matches
+builder move_to beside a move [exact]: matches
+builder move_to beside a move [manim]: matches
+FocusOn beside a move [exact]: matches
+FocusOn beside a move [manim]: matches
+TransformFromCopy source beside a move [exact]: differs on 0: built [(-1.0, -1.0, 1.0), (0.0, 1.0, 1.0)], release [(-1.0, -1.0, 1.0), (-1.0, -1.0, 1.0)]; 1: built [(-0.8, -1.0, 1.0), (-0.02289, 0.98855, 1.0)], release [(-1.01145, -0.98855, 1.0), (-0.8, -1.0, 1.0)]; 2: built [(-0.6, -1.0, 1.0), (-0.08257, 0.95871, 1.0)], release [(-1.04129, -0.95871, 1.0), (-0.6, -1.0, 1.0)]; 3: built [(-0.4, -1.0, 1.0), (-0.22807, 0.88596, 1.0)], release [(-1.11404, -0.88596, 1.0), (-0.4, -1.0, 1.0)]; and 6 more
+TransformFromCopy source beside a move [manim]: differs on 0: built [(-1.0, -1.0, 1.0), (0.0, 1.0, 1.0)], release [(-1.0, -1.0, 1.0), (-1.0, -1.0, 1.0)]; 1: built [(-0.8, -1.0, 1.0), (-0.02289, 0.98855, 1.0)], release [(-1.01145, -0.98855, 1.0), (-0.8, -1.0, 1.0)]; 2: built [(-0.6, -1.0, 1.0), (-0.08257, 0.95871, 1.0)], release [(-1.04129, -0.95871, 1.0), (-0.6, -1.0, 1.0)]; 3: built [(-0.4, -1.0, 1.0), (-0.22807, 0.88596, 1.0)], release [(-1.11404, -0.88596, 1.0), (-0.4, -1.0, 1.0)]; and 6 more
+MoveAlongPath beside Create(path) [exact]: refused: NotImplementedError: MoveAlongPath walks the whole of its path, and this path's visible range changes while the object moves along it: Manim walks the part of the path drawn so far, so the object trails the drawn end. Move along a copy of the path (`MoveAlongPath(mob, path.copy())`), which Manim walks whole as well (Create beside it)
+MoveAlongPath beside Create(path) [manim]: refused: NotImplementedError: MoveAlongPath walks the whole of its path, and this path's visible range changes while the object moves along it: Manim walks the part of the path drawn so far, so the object trails the drawn end. Move along a copy of the path (`MoveAlongPath(mob, path.copy())`), which Manim walks whole as well (Create beside it)
