@@ -117,6 +117,13 @@ std::string emptyCapture(const Captures& c) {
         if (c[i].empty()) return "capture " + std::to_string(i) + " is empty";
     return {};
 }
+// So would captures that hold only zeros (memory nothing wrote, on both devices).
+bool allZero(const Captures& c) {
+    for (const auto& x : c)
+        for (uint8_t b : x)
+            if (b) return false;
+    return true;
+}
 }  // namespace
 
 ::testing::AssertionResult derivedEqualsOracle(const Case& run, DeviceOptions base) {
@@ -131,9 +138,13 @@ std::string emptyCapture(const Captures& c) {
         if (auto r = noErrors(*d); !r) return r;
         if (const std::string e = emptyCapture(out[i]); !e.empty())
             return ::testing::AssertionFailure() << (i == 0 ? "Derived: " : "Oracle: ") << e;
+        if (allZero(out[i]))
+            return ::testing::AssertionFailure() << (i == 0 ? "Derived" : "Oracle") << ": no captured byte is nonzero";
         if (i == 0 && fullBarriers(*d) != 0)
             return ::testing::AssertionFailure() << "the Derived device recorded " << fullBarriers(*d)
                                                  << " full dependencies";
+        if (i == 1 && fullBarriers(*d) == 0)
+            return ::testing::AssertionFailure() << "the Oracle device recorded no full dependency: it ran as Derived";
     }
     if (const std::string diff = difference(out[0], out[1]); !diff.empty())
         return ::testing::AssertionFailure() << "Derived and Oracle differ: " << diff;

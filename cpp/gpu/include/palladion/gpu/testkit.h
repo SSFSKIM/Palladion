@@ -65,7 +65,8 @@ using Captures = std::vector<std::vector<uint8_t>>;
 // A case: records and submits its work on the device it is given, waits, and returns what it read back.
 using Case = std::function<Captures(Device&)>;
 // The case run on a device under Derived and on one under Oracle (each with `base`'s other options), compared
-// capture by capture; each device ends with zero errors, and the Derived one recorded no full dependency.
+// capture by capture; each device ends with zero errors, the Derived one recorded no full dependency and the Oracle one
+// some, and on each the case captured something, with a nonzero byte (else the comparison would be vacuous).
 ::testing::AssertionResult derivedEqualsOracle(const Case&, DeviceOptions base = options());
 // The case run twice under the poison mode with two patterns. Equal when nothing read what it did not write and no
 // pass leaned on a discarded target; `equal` says which.

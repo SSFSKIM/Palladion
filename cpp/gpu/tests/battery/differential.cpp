@@ -408,15 +408,19 @@ std::vector<Captures> runPacks(Device& d, const std::vector<GenGraph>& graphs, c
         d.wait(inFlight.front());
         inFlight.pop_front();
     }
+    bool short_ = false;
     for (size_t i = 0; i < graphs.size(); ++i) {
         out[i] = live[i].captured->get();
         // A capture never readable would make Derived equal Oracle vacuously: each must hold its slot's bytes.
         for (size_t c = 0; c < out[i].size(); ++c)
-            if (out[i][c].size() != graphs[i].g.slots[graphs[i].captures[c]].bytes)
+            if (out[i][c].size() != graphs[i].g.slots[graphs[i].captures[c]].bytes) {
                 ADD_FAILURE() << "graph " << i << ", capture " << c << ": " << out[i][c].size() << " bytes, the slot has "
                               << graphs[i].g.slots[graphs[i].captures[c]].bytes;
+                short_ = true;
+            }
         live[i].frame->release();
     }
+    if (short_) return {};  // as every other failure: callers stop at their size check
     return out;
 }
 

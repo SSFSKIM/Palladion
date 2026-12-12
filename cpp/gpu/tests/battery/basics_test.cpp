@@ -429,13 +429,21 @@ BumpRound bumpRound(Device& d, Pipeline& bump, uint32_t threads, uint32_t capaci
     r.gpuNs = done.gpuEndNs - done.gpuStartNs;
     return r;
 }
-// What is wrong with a round, or empty.
-std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity) {
+// What is wrong with a round, or empty. `rule`: the round ran the rule's form (bumpTake), which must also have filled
+// the pool to within one request of its capacity. Requests are 1 to 5 words, and one of size s is refused only when the
+// cursor has passed capacity - s >= capacity - 5, so at a refusal the cursor is at least capacity - 4; the cursor
+// never falls; and the demand far exceeds the capacity, so some request was refused (had none been, the words handed
+// out would be the whole demand). So the final cursor is at least capacity - 4, and an allocator that refuses
+// everything fails here.
+std::string bumpProblems(const BumpRound& r, uint32_t threads, uint32_t capacity, bool rule) {
     uint64_t demand = 0;
     for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
     if (r.demand != demand)
         return "the demand read back is " + std::to_string(r.demand) + ", not " + std::to_string(demand);
     if (r.claimed > capacity) return "the words handed out (" + std::to_string(r.claimed) + ") passed the capacity";
+    if (rule && r.claimed + 4 < capacity)
+        return "the words handed out (" + std::to_string(r.claimed) + ") stop short of the capacity (" +
+               std::to_string(capacity) + ") by more than a request less one";
     std::vector<uint32_t> count(threads + 1, 0), first(threads + 1, ~0u), last(threads + 1, 0);
     uint64_t held = 0;
     for (uint32_t i = 0; i < r.pool.size(); ++i) {
@@ -506,6 +514,36 @@ TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheRule) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// The check the stress below relies on, given rounds made up on the CPU (no device): a right one passes, and each
+// seeded fault fails it. The take-back form's rounds below are recorded and not asserted, since whether its race
+// shows depends on scheduling; the control that shows that form wrong is the scripted case above.
+TEST(Bump, TheCheckFailsEachSeededFault) {
+    constexpr uint32_t threads = 64, capacity = 100;
+    uint64_t demand = 0;
+    for (uint32_t i = 0; i < threads; ++i) demand += i % 5 + 1;
+    // Right: threads in order until the next does not fit (threads 0 to 33 fill all 100 words).
+    BumpRound good;
+    good.demand = demand, good.hi = 1, good.pool.assign(capacity, 0);
+    uint32_t at = 0;
+    for (uint32_t t = 0; t < threads && at + t % 5 + 1 <= capacity; ++t)
+        for (uint32_t k = 0; k < t % 5 + 1; ++k) good.pool[at++] = t + 1;
+    good.claimed = at;
+    ASSERT_EQ(bumpProblems(good, threads, capacity, true), "");
+    BumpRound refuseAll = good;
+    refuseAll.claimed = 0, refuseAll.pool.assign(capacity, 0);
+    EXPECT_NE(bumpProblems(refuseAll, threads, capacity, true), "") << "an allocator that refuses everything";
+    EXPECT_EQ(bumpProblems(refuseAll, threads, capacity, false), "") << "the take-back form is not held to the fill";
+    BumpRound shared = good;
+    shared.pool[1] = shared.pool[0];  // thread 1's first word taken by thread 0
+    EXPECT_NE(bumpProblems(shared, threads, capacity, true), "") << "a word handed out twice";
+    BumpRound demandWrong = good;
+    demandWrong.demand -= 1;
+    EXPECT_NE(bumpProblems(demandWrong, threads, capacity, true), "") << "a demand short by one";
+    BumpRound over = good;
+    over.claimed = capacity + 1;
+    EXPECT_NE(bumpProblems(over, threads, capacity, true), "") << "a cursor past the capacity";
+}
+
 TEST(Bump, ExactDemandDisjointRangesWithCarry) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
@@ -518,11 +556,11 @@ TEST(Bump, ExactDemandDisjointRangesWithCarry) {
     for (uint32_t round = 0; round < rounds; ++round) {
         const uint32_t capacity = 20000 + round * 9001;  // well below the demand (about 196,600 words)
         const BumpRound r = bumpRound(*d, *bump, threads, capacity, false);
-        ASSERT_EQ(bumpProblems(r, threads, capacity), "") << "round " << round;
+        ASSERT_EQ(bumpProblems(r, threads, capacity, true), "") << "round " << round;
         EXPECT_EQ(r.hi, 1u) << "the demand did not carry into its high word";
         const BumpRound t = bumpRound(*d, *bump, threads, capacity, true);
         ruleNs += r.gpuNs, takeBackNs += t.gpuNs;
-        const std::string tb = bumpProblems(t, threads, capacity);
+        const std::string tb = bumpProblems(t, threads, capacity, false);
         if (!tb.empty()) ++takeBackWrong, example = tb;
     }
     std::printf("[gpu-battery] %s: the take-back form failed the bump check in %u of %u rounds%s%s\n",

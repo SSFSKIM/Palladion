@@ -1,7 +1,7 @@
 // The negative controls (the plan's M2): a device made with one part of the derivation removed (gpu.h, Mutation;
 // only under PALLADION_GPU_MUTATIONS=1, which only run_battery.sh sets) changes a result where the hole can show on
-// this GPU. In-list and earlier-list dependencies are expected to show on every GPU; the upload dependency is run and
-// its result recorded; the product, carried-slot, transfer-wait and completion-as-visibility holes have no GPU case in
+// this GPU, each against an unmutated baseline. One of the in-list and earlier-list dependencies must change a
+// fixed-seed graph of the generator (KosmicKrisp: recorded only); the upload dependency is run and its result recorded; the product, carried-slot, transfer-wait and completion-as-visibility holes have no GPU case in
 // M2 (one queue, no graph across graphs on a GPU) and stand on the checker's witnesses (tests/symcheck_test.cpp).
 //
 // The hang rule: every kernel run here carries the mutation-safe mark, and on an Apple GPU no indirect argument the GPU
@@ -67,95 +67,150 @@ bool writerThenReaderRight(const Captures& c, uint32_t n, uint32_t iters) {
     return true;
 }
 
-// Fixed seeds of the generator, heavier than the differential's own, on the mutated device against Oracle's results.
-// The number of seeds whose captures differ.
+// Fixed seeds of the generator, heavier than the differential's own. The unmutated Derived device must equal Oracle on
+// every seed (else a difference on the mutated one says nothing about the mutation); then the number of seeds whose
+// captures on the mutated device differ from Oracle's.
 uint32_t generatorShows(Mutation m, uint32_t seeds) {
     GenOptions go;
     go.width = 64, go.maxIters = 64, go.gpuArgs = !testkit::appleGpu();
     std::vector<GenGraph> graphs;
     for (uint32_t s = 0; s < seeds; ++s) graphs.push_back(generate(1000 + s, go));
     PackOptions po;
-    DeviceOptions oo = testkit::options();
-    oo.sync = SyncMode::Oracle;
-    auto oracle = testkit::open(oo);
-    if (!oracle) return 0;
-    const auto want = runPacks(*oracle, graphs, po);
-    EXPECT_TRUE(testkit::noErrors(*oracle));
-    oracle.reset();
-    DeviceOptions mo = testkit::options();
-    mo.mutation = m;
-    mo.validation = false;  // a mutated device's hazards are what it is for; the zero-error rule is the others'
-    auto mutated = testkit::open(mo);
-    if (!mutated) return 0;
-    const auto got = runPacks(*mutated, graphs, po);
+    auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
+        DeviceOptions o = testkit::options();
+        o.sync = sync, o.mutation = mm;
+        if (mm != Mutation::None) o.validation = false;  // its hazards are what it is for
+        auto d = testkit::open(o);
+        if (!d) {
+            ADD_FAILURE() << "no device";
+            return {};
+        }
+        auto out = runPacks(*d, graphs, po);
+        if (mm == Mutation::None) EXPECT_TRUE(testkit::noErrors(*d));
+        return out;
+    };
+    const auto want = run(SyncMode::Oracle, Mutation::None);
+    const auto derived = run(SyncMode::Derived, Mutation::None);
+    if (want.size() != graphs.size() || derived.size() != graphs.size()) {
+        ADD_FAILURE() << "the generator's seeds did not all run";
+        return 0;
+    }
+    for (size_t i = 0; i < graphs.size(); ++i)
+        if (const std::string diff = testkit::difference(want[i], derived[i]); !diff.empty()) {
+            ADD_FAILURE() << "seed " << 1000 + i << ": unmutated Derived differs from Oracle: " << diff;
+            return 0;
+        }
+    const auto got = run(SyncMode::Derived, m);
     uint32_t differ = 0;
-    for (size_t i = 0; i < graphs.size() && i < got.size() && i < want.size(); ++i)
+    for (size_t i = 0; i < graphs.size() && i < got.size(); ++i)
         differ += !testkit::difference(want[i], got[i]).empty();
     return differ;
 }
 
-void expectShows(Mutation m, bool twoLists) {
-    if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
-    constexpr uint32_t n = 1u << 16, iters = 4000;
-    DeviceOptions o = testkit::options();
-    o.mutation = m;
-    o.validation = false;
-    PLD_GPU_OPEN(d, o);
-    uint32_t wrong = 0, runs = 8;
-    for (uint32_t i = 0; i < runs; ++i) wrong += !writerThenReaderRight(writerThenReader(*d, twoLists, n, iters), n, iters);
-    d.reset();
-    const uint32_t seeds = wrong ? 0 : envOr("PALLADION_MUTATION_SEEDS", 16);
-    const uint32_t differ = seeds ? generatorShows(m, seeds) : 0;
-    std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair wrong in %u of %u runs; %u of %u generator seeds "
-                "differ from Oracle\n",
-                testkit::executor().c_str(), mutationName(m), wrong, runs, differ, seeds);
-    EXPECT_GT(wrong + differ, 0u) << "the mutation '" << mutationName(m) << "' changed no result on " << testkit::executor();
+// The writer-reader pair on `d`, `runs` times: how many captures differ from `baseline` (each must be full-size).
+uint32_t pairDiffers(Device& d, bool twoLists, uint32_t n, uint32_t iters, uint32_t runs, const Captures& baseline) {
+    uint32_t differ = 0;
+    for (uint32_t i = 0; i < runs; ++i) {
+        const Captures c = writerThenReader(d, twoLists, n, iters);
+        if (c.size() != 1 || c[0].size() != n * 4u) {
+            ADD_FAILURE() << "run " << i << ": no full capture";
+            continue;
+        }
+        differ += !testkit::difference(baseline, c).empty();
+    }
+    return differ;
 }
 
-TEST(Mutations, InListShows) { expectShows(Mutation::InList, false); }
-TEST(Mutations, EarlierListShows) { expectShows(Mutation::EarlierList, true); }
-
-// The upload dependency dropped: a kernel reads a range whose staged copy is at the head of the same submission.
-// Recorded, not required: whether it can show depends on the copy and the kernel overlapping on this GPU.
-TEST(Mutations, UploadIsRecorded) {
-    PLD_GPU_MUTATED(d, Mutation::Upload);
-    Kernels k(*d);
-    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd");
-    ASSERT_TRUE(scaleAdd);
-    constexpr uint32_t n = 1u << 22;  // 16 MiB: a copy long enough to be running when the kernel starts
-    uint32_t wrong = 0, runs = 4;
-    for (uint32_t run = 0; run < runs; ++run) {
-        auto range = d->allocate(d->residentBudget(), n * 4, "upload control");
-        ASSERT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+// Each mutation: the writer-reader pair, against its unmutated baseline (every run right and full-size first), then
+// the generator's fixed seeds against Oracle. The plan: each mutation that can show on a GPU changes at least one
+// fixed-seed graph on the mini's Metal and on the L4; so one of InList and EarlierList must change one there. On
+// KosmicKrisp the counts are recorded and not required. A mutation that changes nothing on an executor is reported
+// here, and the checker's witness (tests/symcheck_test.cpp) stands for it.
+TEST(Mutations, InListAndEarlierListShow) {
+    if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
+    constexpr uint32_t n = 1u << 16, iters = 4000, runs = 8;
+    const uint32_t seeds = envOr("PALLADION_MUTATION_SEEDS", 16);
+    uint32_t generatorDiffer = 0;
+    for (const auto& [m, twoLists] : {std::pair{Mutation::InList, false}, std::pair{Mutation::EarlierList, true}}) {
+        Captures baseline;
         {
-            auto st = d->stage(range);
-            ASSERT_EQ(st->bytes().size(), n * 4u);
+            PLD_GPU_OPEN(d, testkit::options());
+            uint32_t right = 0;
+            for (uint32_t i = 0; i < runs; ++i) {
+                const Captures c = writerThenReader(*d, twoLists, n, iters);
+                if (c.size() == 1 && c[0].size() == n * 4u && writerThenReaderRight(c, n, iters)) right++, baseline = c;
+            }
+            ASSERT_EQ(right, runs) << "the unmutated pair (" << mutationName(m) << "'s form) was not right every run";
+            EXPECT_TRUE(testkit::noErrors(*d));
+        }
+        uint32_t pair = 0;
+        {
+            DeviceOptions o = testkit::options();
+            o.mutation = m;
+            o.validation = false;
+            PLD_GPU_OPEN(d, o);
+            pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
+        }
+        const uint32_t differ = generatorShows(m, seeds);
+        generatorDiffer += differ;
+        std::printf("[gpu-battery] %s, mutation %s: the writer-reader pair differs from its baseline in %u of %u runs; "
+                    "%u of %u generator seeds differ from Oracle\n",
+                    testkit::executor().c_str(), mutationName(m), pair, runs, differ, seeds);
+        RecordProperty(std::string(mutationName(m)) + "_pair_differs", int(pair));
+        RecordProperty(std::string(mutationName(m)) + "_seeds_differ", int(differ));
+    }
+    if (testkit::executor() == "kosmickrisp") return;  // recorded, not required (the pre-flight)
+    EXPECT_GT(generatorDiffer, 0u) << "neither InList nor EarlierList changed a fixed-seed graph on "
+                                   << testkit::executor();
+}
+
+// The upload dependency dropped: a kernel reads a range whose staged copy is at the head of the same submission. The
+// same runs on an unmutated device first must all read the range right. The mutated runs are recorded and not
+// required: whether the copy and the kernel overlap depends on the GPU (on Metal the head is an encoder of its own,
+// and its producer barrier is what the mutation drops), so a mutated run that reads right says nothing either way;
+// the checker's witness stands for the upload dependency.
+// Runs on `d`: how many read the range wrong. Each capture must be full-size.
+uint32_t uploadWrong(Device& d, uint32_t runs) {
+    Kernels k(d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd");
+    if (!scaleAdd) return runs;
+    constexpr uint32_t n = 1u << 22;  // 16 MiB: a copy long enough to be running when the kernel starts
+    uint32_t wrong = 0;
+    for (uint32_t run = 0; run < runs; ++run) {
+        auto range = d.allocate(d.residentBudget(), n * 4, "upload control");
+        EXPECT_EQ(range->state(), RangeState::Allocated) << range->refusal();
+        if (range->state() != RangeState::Allocated) return runs;
+        {
+            auto st = d.stage(range);
+            EXPECT_EQ(st->bytes().size(), n * 4u);
+            if (st->bytes().size() != n * 4u) return runs;
             auto* w = reinterpret_cast<uint32_t*>(st->bytes().data());
             for (uint32_t i = 0; i < n; ++i) w[i] = i ^ (run << 24);
-            ASSERT_TRUE(st->commit());
+            if (!st->commit()) return runs;
         }
         Builder b;
         const uint32_t out = b.readback(n * 4);
         b.compute({{out, W, kStageCompute}});
         const PassGraph g = b.build();
-        auto f = testkit::admit(*d, g);
-        ASSERT_TRUE(f);
-        auto r = d->record(f, g);
+        auto f = testkit::admit(d, g);
+        if (!f) return runs;
+        auto r = d.record(f, g);
         auto captured = Captured::on(r, {out});  // readable in the hook, not once the recording is done
         const Pin pin = r->pin(range);
-        ASSERT_TRUE(pin.ok());
+        EXPECT_TRUE(pin.ok());
         List* l = r->list(0);
         PassEncoder* e = l->compute(0);
-        ASSERT_TRUE(e);
+        if (!pin.ok() || !e) return runs;
         WritePush w;
         w.src = pin.address, w.dst = e->address(0), w.n = n, w.scale = 1, w.salt = 0;
         e->dispatch(scaleAdd.get(), &w, sizeof w, n / 64);
         e->end();
-        ASSERT_TRUE(l->end());
+        EXPECT_TRUE(l->end());
         const SegmentRef ref{r, 0};
-        d->wait(d->submit({&ref, 1}));
+        d.wait(d.submit({&ref, 1}));
         const auto got = captured->get()[0];
-        ASSERT_EQ(got.size(), n * 4u);
+        EXPECT_EQ(got.size(), n * 4u);
+        if (got.size() != n * 4u) return runs;
         const auto* v = reinterpret_cast<const uint32_t*>(got.data());
         for (uint32_t i = 0; i < n; ++i)
             if (v[i] != (i ^ (run << 24))) {
@@ -165,7 +220,20 @@ TEST(Mutations, UploadIsRecorded) {
         f->release();
         range->retire();
     }
-    std::printf("[gpu-battery] %s, mutation upload: a kernel read the range wrong in %u of %u runs\n",
+    return wrong;
+}
+
+TEST(Mutations, UploadIsRecorded) {
+    if (!mutationsAllowed()) GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
+    constexpr uint32_t runs = 4;
+    {
+        PLD_GPU_OPEN(d, testkit::options());
+        ASSERT_EQ(uploadWrong(*d, runs), 0u) << "the unmutated device read the uploaded range wrong";
+        EXPECT_TRUE(testkit::noErrors(*d));
+    }
+    PLD_GPU_MUTATED(d, Mutation::Upload);
+    const uint32_t wrong = uploadWrong(*d, runs);
+    std::printf("[gpu-battery] %s, mutation upload: a kernel read the range wrong in %u of %u runs (recorded only)\n",
                 testkit::executor().c_str(), wrong, runs);
     RecordProperty("upload_wrong_runs", int(wrong));
 }

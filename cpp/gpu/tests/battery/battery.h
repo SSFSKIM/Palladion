@@ -198,9 +198,11 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
     Captures out = captured->get();
     // A capture never readable would make every comparison of it pass: each must hold its slot's bytes.
     for (size_t i = 0; i < slots.size(); ++i)
-        if (out[i].size() != g.slots[slots[i]].bytes)
+        if (out[i].size() != g.slots[slots[i]].bytes) {
             ADD_FAILURE() << "capture of slot " << slots[i] << ": " << out[i].size() << " bytes, the slot has "
                           << g.slots[slots[i]].bytes;
+            return {};  // as every other failure: callers stop at their size check
+        }
     return out;
 }
 
