@@ -22,6 +22,8 @@ namespace palladion::graph {
 /// that names no class of the layer (`unset`, or one the layer lacks) maps to none.
 schema::DeviceClass schema_class(gpu::DeviceClass c);
 std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c);
+/// Whether the schema names the layer's class `c` (so that schema_class does not truncate it or map it to `unset`).
+bool named_class(gpu::DeviceClass c);
 
 /// The built-in presets keep the present path's four names and settings ("preview", "master-1080p", "master-4k",
 /// "shared"; cpp/rhi's builtinPreset, which a test compares with these). Their lines are the registry's, except
@@ -44,10 +46,13 @@ struct ResolvedPreset {
 };
 
 /// The one way a ClassPreset that did not come from resolve_preset enters (read back from a store, a file or the wire):
-/// it verifies the buffer (root ClassPreset) and refuses, by name, a table without settings, a device class that is
+/// it verifies the buffer (root ClassPreset) and refuses, by name, an enum value or union member the schema does not
+/// list (with its path), a table without settings, a device class that is
 /// `unset` or that the layer does not name, an implementation with an empty node or group, and implementations that are
 /// not sorted by node or hold a node twice, so that one resolved preset has one encoding and one key. On success the
-/// table, its buffer and its key, as resolve_preset gives them (with no runnable members, which only resolution knows).
+/// table, its buffer packed afresh from the table (never the caller's bytes) and its key, as resolve_preset gives them,
+/// with two differences only resolution can fill: no runnable members, and the tuning as stored, which may be absent
+/// (resolution always fills it; `tuning()` then answers none). Tuning is outside the key either way.
 std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> buffer, std::string* error = nullptr);
 
 /// Resolves `preset` for a device of class `device_class` with `facts`. For each kind implemented on the class it takes
@@ -56,7 +61,7 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
 /// need, never looking at a later entry of the line. It fails too, with the reason in `error`, when the settings are
 /// missing, a line's class is `unset` or names no class of the layer, a kind has no line for the class, a (kind, class)
 /// has two lines, a line names a kind or group the registry
-/// does not hold, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
+/// does not hold, `device_class` is no class the schema names, or the tuning names a field the registry holds no sweep for or names one twice. Each tuning field
 /// takes the preset's value, else the default the facts give.
 std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, const Registry& registry,
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,

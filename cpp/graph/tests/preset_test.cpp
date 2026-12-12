@@ -279,6 +279,33 @@ TEST(Resolution, ALineForNoDeviceClassIsRefusedByName) {
   }
 }
 
+TEST(Resolution, ADeviceClassTheSchemaDoesNotNameIsRefusedByName) {
+  const Registry r = registry();
+  // 0 would resolve as `unset`, 7 as a class nobody claims, 0x10001 would be truncated to apple_tile.
+  for (const std::uint32_t v : {0u, 7u, 0x10001u}) {
+    const auto c = static_cast<DeviceClass>(v);
+    std::string e;
+    EXPECT_FALSE(resolve_preset(preset(r), r, c, facts(kApple), &e)) << v;
+    EXPECT_NE(e.find("resolved for class " + std::to_string(v) + ", which is no device class"), std::string::npos) << e;
+  }
+  EXPECT_TRUE(named_class(kApple) && named_class(kVulkan));
+}
+
+TEST(Registry, RefusesAnImplementationOrALineOnAClassTheSchemaDoesNotName) {
+  Registry r = registry();
+  std::string e;
+  for (const std::uint32_t v : {0u, 7u, 0x10001u}) {
+    const auto c = static_cast<DeviceClass>(v);
+    EXPECT_FALSE(r.add_implementation({"t.grade", "odd" + std::to_string(v), {kApple, c}, {}, ""}, &e)) << v;
+    EXPECT_NE(e.find("which is no device class"), std::string::npos) << e;
+    EXPECT_FALSE(r.prefer("t.temporal", c, {"x"}, &e)) << v;
+    EXPECT_NE(e.find("which is no device class"), std::string::npos) << e;
+  }
+  // Nothing was stored: every built-in still resolves.
+  for (const std::string& name : builtin_preset_names())
+    for (DeviceClass c : {kApple, kVulkan}) EXPECT_TRUE(resolve(*builtin_preset(name, r), r, c, &e)) << name << ": " << e;
+}
+
 TEST(DeviceClasses, TheSchemasAndTheLayersAgreeInEveryValueAndName) {
   // Every class the schema names (but `unset`) is the layer's class of the same id and name, and back.
   std::size_t named = 0;
@@ -345,8 +372,11 @@ TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
       {"an empty node", [](auto& t) { t.implementations[0]->node.clear(); }, "has an empty node"},
       {"an empty group", [](auto& t) { t.implementations[1]->group.clear(); }, "'t.grade' has an empty group"},
       {"class unset", [](auto& t) { t.device_class = S::DeviceClass::unset; }, "(unset) is no device class"},
-      {"class 7", [](auto& t) { t.device_class = S::DeviceClass(7); }, "class 7 () is no device class"},
+      {"class 7", [](auto& t) { t.device_class = S::DeviceClass(7); }, "device_class: 7, not a member of DeviceClass"},
       {"no settings", [](auto& t) { t.settings.reset(); }, "has no settings"},
+      {"a tier0_mode no member names", [](auto& t) { t.settings->tier0_mode = S::Tier0Mode(9); }, "tier0_mode"},
+      {"an expr_evaluator no member names", [](auto& t) { t.settings->expr_evaluator = S::ExprEvaluator(9); },
+       "expr_evaluator"},
   };
   for (const auto& [what, edit, message] : cases) {
     std::string e;
@@ -356,6 +386,42 @@ TEST(AdmitClassPreset, RefusesWhatResolutionCouldNotHaveMadeByName) {
   const std::uint8_t garbage[8] = {1, 2, 3, 4, 5, 6, 7, 8};
   std::string e;
   EXPECT_FALSE(admit_class_preset(garbage, &e));
+}
+
+TEST(AdmitClassPreset, ReturnsAFreshPackingNeverTheCallersBytes) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kApple);
+  ASSERT_TRUE(p);
+  // The same table with trailing bytes, and laid out by another builder (defaults forced): one key, one stored form.
+  std::vector<std::uint8_t> trailing = p->buffer;
+  trailing.resize(trailing.size() + 16, 0xAB);
+  S::ClassPresetT t;
+  flatbuffers::GetRoot<S::ClassPreset>(p->buffer.data())->UnPackTo(&t);
+  flatbuffers::FlatBufferBuilder forced;
+  forced.ForceDefaults(true);
+  forced.Finish(S::ClassPreset::Pack(forced, &t));
+  const std::vector<std::uint8_t> other(forced.GetBufferPointer(), forced.GetBufferPointer() + forced.GetSize());
+  ASSERT_NE(other, p->buffer);
+  for (const std::vector<std::uint8_t>* input : {static_cast<const std::vector<std::uint8_t>*>(&trailing), &other}) {
+    std::string e;
+    const auto in = admit_class_preset(*input, &e);
+    ASSERT_TRUE(in) << e;
+    EXPECT_EQ(in->buffer, p->buffer);
+    EXPECT_EQ(in->key, p->key);
+  }
+}
+
+TEST(AdmitClassPreset, ATableWithNoTuningIsAdmittedWithTheSameKeyAndNoTuningValues) {
+  const Registry r = registry();
+  const auto p = resolve(preset(r), r, kApple);
+  ASSERT_TRUE(p);
+  std::string e;
+  const auto in = admit_class_preset(packed(*p, [](auto& t) { t.tuning.reset(); }), &e);
+  ASSERT_TRUE(in) << e;
+  EXPECT_EQ(in->key, p->key);
+  EXPECT_FALSE(in->table.tuning);
+  EXPECT_FALSE(in->tuning("lists_per_frame"));
+  EXPECT_TRUE(p->tuning("lists_per_frame"));
 }
 
 TEST(Builtins, SharedPinsEachKindToOneGroupOnEveryClassThatNeedsNothing) {

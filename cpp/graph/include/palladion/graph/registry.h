@@ -58,8 +58,9 @@ struct TuningField {
 class Registry {
  public:
   /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
-  /// taken; an implementation of a kind not registered, with an empty or taken id, or with no class; a line for a kind
-  /// or class that already has one, that is empty, or that names a group with no member registered for the class; a
+  /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, or on a class the
+  /// schema does not name (named_class); a line on a class the schema does not name, for a kind or class that already
+  /// has one, that is empty, or that names a group with no member registered for the class; a
   /// tuning field with an empty or taken name, no default or no sweep.
   bool add_kind(NodeKind k, std::string* error = nullptr);
   bool add_implementation(Implementation i, std::string* error = nullptr);

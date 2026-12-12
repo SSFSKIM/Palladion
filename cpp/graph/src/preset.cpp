@@ -1,5 +1,7 @@
 #include "palladion/graph/preset.h"
 
+#include "palladion/ir/reflect.h"
+
 #include <algorithm>
 #include <map>
 #include <memory>
@@ -24,6 +26,8 @@ std::string class_name(schema::DeviceClass c) {
 }  // namespace
 
 schema::DeviceClass schema_class(gpu::DeviceClass c) { return schema::DeviceClass(std::uint16_t(c)); }
+
+bool named_class(gpu::DeviceClass c) { return gpu_class(schema_class(c)) == std::optional(c); }
 
 std::optional<gpu::DeviceClass> gpu_class(schema::DeviceClass c) {
   switch (c) {
@@ -121,8 +125,14 @@ std::optional<std::uint64_t> ResolvedPreset::tuning(std::string_view name) const
 std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> buffer, std::string* error) {
   flatbuffers::Verifier verifier(buffer.data(), buffer.size());
   if (!verifier.VerifyBuffer<schema::ClassPreset>(nullptr)) return fail(error, "not a ClassPreset buffer");
+  const schema::ClassPreset& root = *flatbuffers::GetRoot<schema::ClassPreset>(buffer.data());
+  // Verification checks no enum's range: a value no member names (a tier0_mode of 9) is refused here, with its path.
+  if (const std::string at = ir::first_invalid_enum_or_union(ir::object_of<schema::ClassPreset>(),
+                                                             reinterpret_cast<const flatbuffers::Table&>(root));
+      !at.empty())
+    return fail(error, "class preset: " + at);
   ResolvedPreset out;
-  flatbuffers::GetRoot<schema::ClassPreset>(buffer.data())->UnPackTo(&out.table);
+  root.UnPackTo(&out.table);
   const schema::ClassPresetT& t = out.table;
   const std::string name = "class preset '" + t.name + "'";
   if (!t.settings) return fail(error, name + " has no settings");
@@ -137,7 +147,11 @@ std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> b
                                                                         : "is out of order after '" +
                                                                               t.implementations[k - 1]->node + "'"));
   }
-  out.buffer.assign(buffer.begin(), buffer.end());
+  // The table packed afresh, as resolution packs it, so that one key has one stored form (no trailing bytes or
+  // another vtable layout carried from the input).
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(schema::ClassPreset::Pack(fbb, &out.table));
+  out.buffer.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   out.key = ir::canonical_hash(*flatbuffers::GetRoot<schema::ClassPreset>(out.buffer.data()));
   return out;
 }
@@ -146,6 +160,9 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
                                              gpu::DeviceClass device_class, const gpu::DeviceFacts& facts,
                                              std::string* error) {
   const std::string name = "preset '" + preset.name + "'";
+  if (!named_class(device_class))
+    return fail(error, name + ": resolved for class " + std::to_string(std::uint32_t(device_class)) +
+                           ", which is no device class");
   const schema::DeviceClass cls = schema_class(device_class);
   const std::string on = gpu::className(device_class);
   if (!preset.settings) return fail(error, name + " has no settings");

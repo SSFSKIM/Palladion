@@ -34,6 +34,10 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   if (!kind(i.kind)) return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "', which is not registered");
   if (i.id.empty()) return fail(error, "an implementation of kind '" + i.kind + "' with an empty id");
   if (i.classes.empty()) return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' runs on no class");
+  for (gpu::DeviceClass c : i.classes)
+    if (!named_class(c))
+      return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' runs on class " +
+                             std::to_string(std::uint32_t(c)) + ", which is no device class");
   for (const Implementation& x : implementations_)
     if (x.kind == i.kind && x.id == i.id)
       return fail(error, "implementation '" + i.id + "' of kind '" + i.kind + "' is registered already");
@@ -48,6 +52,9 @@ bool Registry::prefer(std::string_view kind_id, gpu::DeviceClass c, std::initial
                       std::string* error) {
   const std::string k(kind_id);
   if (!kind(k)) return fail(error, "a line for kind '" + k + "', which is not registered");
+  if (!named_class(c))
+    return fail(error, "a line for kind '" + k + "' on class " + std::to_string(std::uint32_t(c)) +
+                           ", which is no device class");
   if (groups.size() == 0) return fail(error, "an empty line for kind '" + k + "' on " + class_name(c));
   for (const auto& line : preferences_)
     if (line.node == k && line.device_class == schema_class(c))
