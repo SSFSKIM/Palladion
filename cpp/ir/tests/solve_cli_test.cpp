@@ -1,20 +1,26 @@
 // `pld-ir solve <wire>` (C3 V3 B9), run as the process the SDK's compile runs: on a wire the
 // build accepts, its intervals and frame count are what the full build's solve stage writes into
-// `baked.solved`; it answers on a wire the build refuses after the solve (validation); and it
-// exits 1, naming the code, on a timing the solve refuses or a wire the build's first stage refuses.
+// `baked.solved`. It runs the timing solve alone, so it answers on a wire the build refuses in a
+// stage it skips: validation (which the build runs before the solve) or the narration-overlap
+// check (which solve_stage runs after the solve). It exits 1 with the build's own diagnostics on a
+// timing the solve refuses or a wire the build's first stage refuses.
 #include <gtest/gtest.h>
 #include <fcntl.h>
 #include <spawn.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
-#include <atomic>
+#include <array>
+#include <cerrno>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
+#include "palladion/eval/timing.h"
 #include "palladion/ir/build.h"
 #include "palladion/ir/container.h"
 #include "scene_build.h"
@@ -41,10 +47,12 @@ std::string slurp(const fs::path& p) {
 
 /// Runs `pld-ir solve` on `bytes` written to a file of its own.
 Solved solve(const std::vector<std::uint8_t>& bytes) {
-  static std::atomic<int> serial{0};
-  const fs::path dir =
-      fs::temp_directory_path() / ("pld_ir_solve_" + std::to_string(::getpid()) + "_" + std::to_string(serial++));
-  fs::create_directories(dir);
+  // A directory this run creates (mkdtemp), so the remove_all below removes only its own; a
+  // failure throws, which stops the test.
+  std::string templ = (fs::temp_directory_path() / "pld_ir_solve_XXXXXX").string();
+  if (::mkdtemp(templ.data()) == nullptr)
+    throw std::runtime_error("mkdtemp " + templ + ": " + std::strerror(errno));
+  const fs::path dir = templ;
   const fs::path in = dir / "scene.wire", out = dir / "out", err = dir / "err";
   std::ofstream(in, std::ios::binary).write(reinterpret_cast<const char*>(bytes.data()), std::streamsize(bytes.size()));
   posix_spawn_file_actions_t actions;
@@ -157,10 +165,67 @@ TEST(SolveCliRefusals, ATimingConflictIsReportedAndExitsOne) {
   const auto a = p.fixed(kFlicksPerSecond, "intro"), b = p.fixed(kFlicksPerSecond, "proof");
   p.t().root = p.seq({a, b}, "chapter");
   p.constrain(et::start(a), et::end(b), et::kUnboundedLo, 3 * kFlicksPerSecond / 2, "tight", 42);
-  const Solved r = solve(p.wire());
+  const std::vector<std::uint8_t> wire = p.wire();
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(wire, d));
+  EXPECT_TRUE(d.contains("TIMING_CONFLICT")) << et::messages(d);
+  std::string reported;  // as the tool reports them: one JSON line per diagnostic
+  for (const ir::Diagnostic& x : d.items()) reported += x.to_json() + "\n";
+  const Solved r = solve(wire);
   EXPECT_EQ(r.status, 1);
   EXPECT_EQ(r.out, "");
-  EXPECT_NE(r.err.find("TIMING_CONFLICT"), std::string::npos) << r.err;
+  EXPECT_EQ(r.err, reported);
+  EXPECT_NE(r.err.find("\"line\":42"), std::string::npos) << r.err;
+}
+
+TEST(SolveCliRefusals, OverlappingNarrationsSolve) {
+  // Two valid narration clips on the branches of one Parallel: validation accepts them, the build's
+  // solve_stage refuses their overlap after solving (NARRATION_OVERLAP); the tool, which runs the
+  // solve alone, gives the solved intervals.
+  constexpr std::int64_t kF = kFlicksPerSecond / 30;
+  et::Package p(30);
+  for (const std::uint8_t fill : {0x11, 0x22}) {
+    std::array<std::uint8_t, 32> digest;
+    digest.fill(fill);
+    auto blob = std::make_unique<S::BlobT>();
+    blob->digest = std::make_unique<S::BlobDigest>(S::BlobHashAlgorithm::Sha256,
+                                                   flatbuffers::span<const std::uint8_t, 32>(digest));
+    blob->size = 10;
+    blob->role = "narration";
+    p.pkg->blobs.push_back(std::move(blob));
+  }
+  const auto a = p.frames(30, "first"), b = p.frames(20, "second");
+  p.t().root = p.par({a, b});
+  for (const auto [blob, interval, frames] : {std::array<std::uint32_t, 3>{0, a, 30}, {1, b, 20}}) {
+    auto c = std::make_unique<S::NarrationClipT>();
+    c->blob = blob;
+    c->interval = interval;
+    c->duration = frames * kF;
+    c->key = "voice " + std::to_string(blob);
+    p.pkg->composition->narrations.push_back(std::move(c));
+  }
+  const std::vector<std::uint8_t> wire = p.wire();
+  ir::Diagnostics d;
+  EXPECT_FALSE(ir::build_package(wire, d));
+  EXPECT_TRUE(d.contains("NARRATION_OVERLAP")) << et::messages(d);
+
+  // The solve itself on the same package, for the line the tool owes.
+  ir::Diagnostics sd;
+  const auto c = ir::parse_container(wire, ir::Verify::Structure, sd);
+  ASSERT_TRUE(c) << et::messages(sd);
+  const auto solved = palladion::eval::solve_timing(*c->package(), sd);
+  ASSERT_TRUE(solved) << et::messages(sd);
+  std::string line = "{\"intervals\":[";
+  for (std::size_t i = 0; i < solved->intervals.size(); ++i)
+    line += (i ? ",[" : "[") + std::to_string(solved->intervals[i].start()) + "," +
+            std::to_string(solved->intervals[i].end()) + "]";
+  line += "],\"frames\":" + std::to_string(solved->duration) + "}\n";
+  EXPECT_EQ(line, "{\"intervals\":[[0,30],[0,20],[0,30]],\"frames\":30}\n");
+
+  const Solved r = solve(wire);
+  EXPECT_EQ(r.status, 0) << r.err;
+  EXPECT_EQ(r.out, line);
+  EXPECT_EQ(r.err, "");
 }
 
 TEST(SolveCliRefusals, AWireTheBuildsFirstStageRefusesExitsOne) {
