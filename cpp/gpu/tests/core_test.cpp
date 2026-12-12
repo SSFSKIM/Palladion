@@ -1166,6 +1166,15 @@ TEST(Record, AReplacedHooksTargetIsDestroyedOutsideTheDevicesLock) {
     };
     std::atomic<int> destroyed{0}, underLock{0};
     auto probe = [&] { return std::make_shared<Probe>(&destroyed, &underLock); };
+    // A capture held by value, each copy's destruction seen: no copy of a hook is destroyed under a lock either.
+    struct Copied {
+        std::atomic<int>* underLock;
+        explicit Copied(std::atomic<int>* u) : underLock(u) {}
+        Copied(const Copied& o) : underLock(o.underLock) {}
+        ~Copied() {
+            if (detail::layerLocksHeld()) ++*underLock;
+        }
+    };
     {
         Fixture f;
         Builder b;
@@ -1175,7 +1184,7 @@ TEST(Record, AReplacedHooksTargetIsDestroyedOutsideTheDevicesLock) {
         r->onSegment([p = probe()](SegmentEvent&) {});
         r->onSegment([p = probe()](SegmentEvent&) {});  // the first goes here
         r->onDone([p = probe()](const Completion&) {});
-        r->onDone([p = probe()](const Completion&) {});  // the first goes here
+        r->onDone([p = probe(), c = Copied(&underLock)](const Completion&) {});  // the first goes here
         EXPECT_EQ(destroyed.load(), 2);
         // A hook that replaces itself while it runs: its target's last copy goes when the pump is done with it.
         bool ran = false;
@@ -1188,7 +1197,7 @@ TEST(Record, AReplacedHooksTargetIsDestroyedOutsideTheDevicesLock) {
         ASSERT_NE(s, 0u);
         f.t->complete(s);
         EXPECT_TRUE(ran);
-        EXPECT_EQ(destroyed.load(), 4) << "the self-replacing hook has gone";
+        EXPECT_EQ(destroyed.load(), 5) << "the self-replacing hook, and the done hook once called, have gone";
         r.reset();
     }
     EXPECT_EQ(destroyed.load(), 5) << "every hook has gone";

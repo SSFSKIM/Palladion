@@ -1855,8 +1855,9 @@ void RecordingImpl::maybeDone(Deferred& d) {
     doneCompletion = c;
     dev->live_.erase(id_);
     if (doneHook) {
-        auto fn = std::move(doneHook);
-        d.push_back([fn, c] { fn(c); });
+        // Moved, never copied, into the deferred call: no copy of its captures is destroyed here, under the lock.
+        d.push_back([fn = std::move(doneHook), c] { fn(c); });
+        doneHook = nullptr;
     }
     dev->cv_.notify_all();
 }
