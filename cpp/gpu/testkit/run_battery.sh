@@ -6,6 +6,8 @@
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
 # the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
 # cases alone instead (gpu-hang): Metal without validation, macOS only. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
+# PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
+# job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
 #
 # It refuses to start while an earlier battery process of its own is alive: on an Apple GPU a process the watchdog
 # aborted can stay in its exiting state, holding the GPU, for many minutes, and nothing should queue work behind it.
@@ -32,6 +34,18 @@ if [ -f "$lock" ]; then
   fi
 fi
 
+only="${PALLADION_BATTERY_EXECUTORS:-}"
+for e in ${only//,/ }; do
+  case "$e" in metal|kosmickrisp|vulkan|lavapipe) ;;
+    *) echo "run_battery.sh: PALLADION_BATTERY_EXECUTORS names '$e', not an executor" >&2; exit 2 ;; esac
+done
+# want <executor>: whether this run includes it.
+want() { [ -z "$only" ] || [[ ",$only," == *",$1,"* ]]; }
+if want lavapipe && [ -n "$only" ] && [ -z "${PALLADION_LAVAPIPE_ICD:-}" ]; then
+  echo "run_battery.sh: lavapipe is asked for and PALLADION_LAVAPIPE_ICD is not set" >&2
+  exit 2
+fi
+
 export PALLADION_REQUIRE_GPU=1 PALLADION_GPU_MUTATIONS=1 PALLADION_GPU_ARTIFACTS="$out"
 rc=0
 # run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs.
@@ -56,25 +70,29 @@ if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
 fi
 
 if [ "$(uname -s)" = Darwin ]; then
-  # Metal reads its validation switches when the process starts.
-  run metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert -- "$@"
-  # The pipeline cache is off under shader validation (an archive of instrumented pipelines does not load again), so
-  # its case runs again under the debug layer alone (C1 FD2's exception). Not when a GTEST_FILTER picks the cases.
-  if [ -z "${GTEST_FILTER:-}" ]; then
-    run metal MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_GPU_API_VALIDATION_ONLY=1 \
-      -- --gtest_filter='PipelineCache.*:Facts.*' "$@"
-  fi
-  if [ -z "${GTEST_FILTER:-}" ]; then
-    run metal PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+  if want metal; then
+    # Metal reads its validation switches when the process starts.
+    run metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert -- "$@"
+    # The pipeline cache is off under shader validation (an archive of instrumented pipelines does not load again),
+    # so its case runs again under the debug layer alone (C1 FD2's exception). Not when a GTEST_FILTER picks the cases.
+    if [ -z "${GTEST_FILTER:-}" ]; then
+      run metal MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_GPU_API_VALIDATION_ONLY=1 \
+        -- --gtest_filter='PipelineCache.*:Facts.*' "$@"
+    fi
+    if [ -z "${GTEST_FILTER:-}" ]; then
+      run metal PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+    fi
   fi
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver.
-  if [ -n "${PALLADION_KOSMICKRISP_ICD:-}" ]; then
-    run kosmickrisp VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" -- "$@"
-  else
-    echo "run_battery.sh: PALLADION_KOSMICKRISP_ICD is not set: the pre-flight cannot run" >&2
-    rc=1
+  if want kosmickrisp; then
+    if [ -n "${PALLADION_KOSMICKRISP_ICD:-}" ]; then
+      run kosmickrisp VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD" -- "$@"
+    else
+      echo "run_battery.sh: PALLADION_KOSMICKRISP_ICD is not set: the pre-flight cannot run" >&2
+      rc=1
+    fi
   fi
-else
+elif want vulkan; then
   run vulkan -- "$@"
   if [ -z "${GTEST_FILTER:-}" ]; then
     run vulkan PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
@@ -84,7 +102,7 @@ fi
 # PALLADION_LAVAPIPE_LIBRARY_PATH, when set, for a driver installed under a prefix): the battery under validation, no
 # cost run (a CPU driver's times say nothing of a GPU's). A driver that does not open fails every case naming it (the
 # executor requires an adapter named llvmpipe). Not in the gate's job until C1's install provides the driver.
-if [ -n "${PALLADION_LAVAPIPE_ICD:-}" ]; then
+if want lavapipe && [ -n "${PALLADION_LAVAPIPE_ICD:-}" ]; then
   if [ ! -f "$PALLADION_LAVAPIPE_ICD" ]; then
     echo "run_battery.sh: PALLADION_LAVAPIPE_ICD names no file ($PALLADION_LAVAPIPE_ICD): lavapipe cannot run" >&2
     rc=1
