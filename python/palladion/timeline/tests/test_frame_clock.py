@@ -15,11 +15,17 @@ from palladion import timeline as TL
 from palladion.mobject.handle import Mobject
 
 
-def _compiler(monkeypatch, scene):
-    """The compiler of `scene`'s build, as the emitter's planning hook sees it."""
+def _compiler(monkeypatch, scene, refused: str | None = None):
+    """The compiler of `scene`'s build, as the emitter's planning hook sees it; with
+    `refused`, the build is refused by the frame-clock guard with that text in its message
+    (the compiler is still returned: the declarations and bounds are made before the guard)."""
     got: list = []
     monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda compiler, _reached: got.append(compiler)))
-    scene.to_wire()
+    if refused is None:
+        scene.to_wire()
+    else:
+        with pytest.raises(NotImplementedError, match=re.escape(refused)):
+            scene.to_wire()
     return got[-1]
 
 
@@ -362,7 +368,8 @@ def test_child_bound_of_a_parallel_branchs_begin(monkeypatch, clock) -> None:
     par = TL.Parallel(fade_in, P.FadeIn(z, run_time=1))
     s.timeline = TL.Sequential(w0, par, w1)
     sy = _declared_from_lists(y)
-    c = _compiler(monkeypatch, s)
+    # under the option the short FadeIn writes y, which steps over the child: the guard's G2
+    c = _compiler(monkeypatch, s, refused=None if clock == "exact" else "updater to the play's end")
     assert sy == [("begin", None)]
     assert c.child_bound(c.on_lists(y).spans[0].on) == "begin"
     assert [c.static(w) for w in (w0, w1)] == [True, False]
@@ -379,7 +386,8 @@ def test_child_bound_of_a_shorter_branchs_end_covers_the_child(monkeypatch) -> N
         fade_out = P.FadeOut(x, run_time=0.5)
         s.timeline = TL.Sequential(w0, TL.Parallel(fade_out, P.Indicate(z, run_time=1)), w1)
         sx = _declared_from_lists(x)
-        c = _compiler(monkeypatch, s)
+        # under the option the short FadeOut suspends x, which steps over the child: the guard's G2
+        c = _compiler(monkeypatch, s, refused=None if clock == "exact" else "updater to the play's end")
         assert sx == [("begin", None)], clock
         assert [c.static(w) for w in (w0, w1)] == [False, True], clock
 
@@ -763,4 +771,131 @@ def test_members_that_take_no_frame_and_fold_name_the_frame_and_the_property_to_
         "finish at one frame in member order, and ReplacementTransform is not a value of its progress, so its finish "
         "cannot be folded with the others into one step. Give ReplacementTransform a window of its own: its whole "
         "run time on frames of the play, from a frame on."))
+    # Why "at least one frame" is not the remedy: Succession(FadeIn(1), FadeIn(0.005),
+    # ReplacementTransform(1/30), FadeIn(1/30), FadeIn(1)) gives the swap a frame, and its window
+    # then starts inside one (the 0.005 s member before it), so it is refused as not own.
     _succession("manim", _fade(1), _swap(1), _fade(0), _fade(1)).to_wire()
+
+
+# -- part 1's guard (G1-G3): a short item whose end would differ from Manim's play end ------
+
+def _short(item, *beside, mobjects=()):
+    """`item` beside a 1 s Indicate in one play (a Parallel at the root, 30 frames)."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    z = P.Triangle()
+    s.add(z, *mobjects)
+    s.timeline = TL.Sequential(TL.Parallel(item, P.Indicate(z, run_time=1), *beside))
+    return s
+
+
+def _guard_text(name: str, R_leaf: float, differs: str, manim: str) -> str:
+    return (re.escape(f"{name} at ") + r".*test_frame_clock\.py:\d+" + re.escape(
+        f" under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. {name} lasts {R_leaf!r} s and its "
+        f"play 1.0 s (30 frames); {manim}. Taking the remedy changes {name}'s length, so its frames move. Give "
+        f"`{name}` its play's run time, `run_time=1.0`."))
+
+
+def _followed_pair():
+    a, b = P.Square(), P.Circle().shift(2 * P.RIGHT)
+    a.always.next_to(b, P.UP)
+    return a, b
+
+
+def test_g1_a_short_item_on_an_object_that_follows_is_refused_and_the_remedy_builds() -> None:
+    for r, ok in ((0.5, False), (1.0, True)):
+        a, b = _followed_pair()
+        s = _short(P.Indicate(a, run_time=r), mobjects=(a, b))
+        if ok:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("Indicate", 0.5, "what Square follows and Indicate does not write would follow "
+                                "again from Indicate's end, while what it writes holds",
+                                "Manim keeps Square, rebuilt by always_redraw or written through a captured "
+                                "name, frozen until the play ends"))
+
+
+def test_g1_holds_under_the_default_clock() -> None:
+    a, b = _followed_pair()
+    s = TL.Scene(fps=30)
+    z = P.Triangle()
+    s.add(z, a, b)
+    s.timeline = TL.Sequential(TL.Parallel(P.Indicate(a, run_time=0.5), P.Indicate(z, run_time=1)))
+    s.to_wire()
+
+
+def test_g2_a_step_declared_over_the_child_on_what_a_short_item_writes_is_refused(monkeypatch) -> None:
+    for r in (0.5, 1.0):
+        c = P.Circle()
+        _declared_from_lists(c)
+        s = _short(P.Indicate(c, run_time=r), mobjects=(c,))
+        if r == 1.0:
+            _compiler(monkeypatch, s)
+            continue
+        _refused(s, _guard_text("Indicate", 0.5, "Circle's step would part from Manim's at Indicate's end",
+                                "Manim runs Circle's updater to the play's end"))
+
+
+def test_g2_a_property_declared_stepped_below_what_a_short_item_writes_is_refused(monkeypatch) -> None:
+    """`stepped` on a member of the written group's family (G2: the node or below it)."""
+    for r in (0.5, 1.0):
+        dot = P.Dot()
+        group = P.VGroup(dot, P.Square())
+        s = _short(P.Indicate(group, run_time=r), mobjects=(group,))
+        monkeypatch.setattr(Mobject, "_plan_updaters",
+                            staticmethod(lambda compiler, _reached, n=dot.node: compiler.stepped(n, "opacity")))
+        if r == 1.0:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("Indicate", 0.5, "Dot's step would part from Manim's at Indicate's end",
+                                "Manim runs Dot's updater to the play's end"))
+
+
+def test_g3_a_short_remover_still_drawn_at_its_end_is_refused() -> None:
+    """`FadeOut` under `there_and_back` ends where it began, fully drawn: the plain-class mark
+    would be unsound (section 4)."""
+    for r in (0.5, 1.0):
+        x = P.Square()
+        s = _short(P.FadeOut(x, run_time=r, rate_func=P.there_and_back), mobjects=(x,))
+        if r == 1.0:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("FadeOut", 0.5, "Square would leave the screen at FadeOut's end, still drawn",
+                                "Manim keeps Square on screen to the play's end"))
+
+
+def test_g3_a_short_fade_out_that_ends_invisible_builds() -> None:
+    x = P.Square()
+    assert P.FadeOut(x)._ends_invisible() and not P.FadeOut(x, rate_func=P.there_and_back)._ends_invisible()
+    assert not P.FadeOut(x, reverse_rate_function=True)._ends_invisible()
+    assert not P.FadeIn(x)._ends_invisible()
+    _short(P.FadeOut(x, run_time=0.5), mobjects=(x,)).to_wire()
+
+
+def test_g3_a_short_replacement_is_refused_and_the_remedy_builds() -> None:
+    for r in (0.5, 1.0):
+        a = P.Square()
+        s = _short(P.ReplacementTransform(a, P.Circle(), run_time=r), mobjects=(a,))
+        if r == 1.0:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("ReplacementTransform", 0.5, "Circle would come on screen at "
+                                "ReplacementTransform's end", "Manim puts Circle on screen when the play ends"))
+
+
+def test_g3_reads_a_short_successions_members() -> None:
+    """The remedy as worded: the Succession given its play's run time (its members scaled)."""
+    for kw in ({}, {"run_time": 1.0}):
+        x = P.Square()
+        s = _short(P.Succession(P.FadeIn(P.Dot(), run_time=0.2),
+                                P.FadeOut(x, run_time=0.2, rate_func=P.there_and_back), **kw), mobjects=(x,))
+        if kw:
+            s.to_wire()
+            continue
+        _refused(s, _guard_text("Succession", 0.4, "Square would leave the screen at Succession's end, still drawn",
+                                "Manim keeps Square on screen to the play's end"))
+
+
+def test_a_short_item_whose_end_changes_nothing_builds() -> None:
+    """Every other short item builds (F1's clamp, accepted by ShortMemberInAPlay)."""
+    x = P.Square()
+    _short(P.Indicate(x, run_time=0.5), P.FadeIn(P.Dot(), run_time=0.25), mobjects=(x,)).to_wire()

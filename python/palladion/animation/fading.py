@@ -118,6 +118,17 @@ class FadeOut(_Fade):
         super().__init__(*mobjects, shift=shift, target_position=target_position, scale=scale, fade_in=False,
                          remover=True, **kwargs)
 
+    def _ends_invisible(self) -> bool:
+        """Its subjects end at opacity 0 by construction, where its rate function ends at 1
+        (`rate_func(1) == 1` as a number) and it is not reversed: then it draws nothing at
+        its end (the frame-clock guard's G3 exemption)."""
+        if self.reverse_rate_function:
+            return False
+        try:
+            return float(self.rate_func(1.0)) == 1.0
+        except (TypeError, ValueError):
+            return False
+
 
 def _painted(members: list, what: str) -> list:
     """The members a lagged fade staggers: those whose node carries no other member's.

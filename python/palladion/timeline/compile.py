@@ -350,6 +350,8 @@ class Compiler(PresenceMixin):
         self.presence_trackers: list = []
         self._walk_presence(root, None)
         self.presence()
+        if self.frame_clock == "manim":
+            self._guard()  # once the declarations and `stepped` are closed (G2)
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
@@ -560,6 +562,76 @@ class Compiler(PresenceMixin):
             if gc is not None:
                 old = self.member_clock[mid]
                 self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
+
+    def _guard(self) -> None:
+        """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
+        play's item whose own interval ends before its root child's (a leaf, a lagged group,
+        a `Succession`, each on a branch of the child) is refused where what is drawn
+        between its end and the child's would differ from Manim's: Manim keeps the play's
+        animations suspended and on screen until the play ends, and this build acts at the
+        item's own end (part 2 moves that end to the child's).
+
+        - G1: a node it suspends or writes has a property that follows an expression (Manim
+          keeps it frozen to the play's end; here it would follow again from the item's end,
+          half frozen).
+        - G2: a node it suspends or writes, or one below either, has a step declared over
+          the child (`declare_steps`) or a property declared stepped (`stepped`).
+        - G3: it introduces or places something at its end, or removes something it does
+          not leave invisible (`Animation._ends_invisible`).
+
+        A `Succession`'s member is not refused for its own window: Manim's hand-off
+        finishes it (`Succession.next_animation`, `Animation.finish`), which resumes its
+        updating there, as its own interval ends; its clean-up is the `Succession`'s.
+        Each refusal states the facts and one remedy, the play's run time."""
+        from .presence import _subtree
+
+        f = self.core.frame
+        items = [(a, self.fixed_flicks[id(iv)] // f) for a, iv in self._f1_items] + \
+            list(self.__dict__.get("_f1_successions", ()))
+        stepped = self.__dict__.get("_stepped", set())
+        for a, own in items:
+            child = self.root_child(a)
+            if not self._positive(child) or own >= self.frames(child):
+                continue
+            nodes: dict[int, Node] = {id(n): n for n in self.suspended(a)}
+            mine = {id(x) for x in _played_leaves(a)}
+            for (nid, _prop), ws in self.leaf_writers.items():
+                if any(id(w) in mine for w in ws) and nid in self.touched:
+                    nodes.setdefault(nid, self.touched[nid][0])
+            for n in list(nodes.values()):
+                if any(p != "z_index" for p in _followed(n)):
+                    self._refuse_short(
+                        a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
+                                  f"again from {type(a).__name__}'s end, while what it writes holds",
+                        f"Manim keeps {_name(n)}, rebuilt by always_redraw or written through a captured name, "
+                        "frozen until the play ends")
+            below = {id(m): m for n in nodes.values() for m in _subtree(n)}
+            for n in below.values():
+                if self._declared_over(n, child) or any(nid == id(n) for nid, _ in stepped):
+                    self._refuse_short(a, child, f"{_name(n)}'s step would part from Manim's at "
+                                                 f"{type(a).__name__}'s end",
+                                       f"Manim runs {_name(n)}'s updater to the play's end")
+            ends = _end_presence(a)
+            if ends is not None:
+                what, h = ends
+                n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
+                differs = {"introduces": f"{n} would come on screen at {type(a).__name__}'s end",
+                           "places": f"{n} would take its paint order at {type(a).__name__}'s end",
+                           "removes": f"{n} would leave the screen at {type(a).__name__}'s end, still drawn"}[what]
+                manim = {"introduces": f"Manim puts {n} on screen when the play ends",
+                         "places": f"Manim places {n} in the paint order when the play ends",
+                         "removes": f"Manim keeps {n} on screen to the play's end"}[what]
+                self._refuse_short(a, child, differs, manim)
+
+    def _refuse_short(self, a, child, differs: str, manim: str) -> None:
+        """The guard's refusal (section 4's message): what differs, the lengths, what Manim
+        does, the cost of the remedy, and the one remedy."""
+        name, R = type(a).__name__, self._run_time(child)
+        raise NotImplementedError(
+            f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
+            f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}. "
+            f"Taking the remedy changes {name}'s length, so its frames move. "
+            f"Give `{name}` its play's run time, `run_time={R!r}`.")
 
     def _f1_of(self, during):
         """The F1 clock of the animation being compiled where `during` is its own interval
@@ -855,6 +927,8 @@ class Compiler(PresenceMixin):
         ctx = self.__dict__.get("_succession_ctx", {}).get(id(g)) if manim else None
         if manim:
             N, bounds, c, shift = self._f1_bounds(g, ctx)
+            if ctx is None and self._on_play(g):
+                self.__dict__.setdefault("_f1_successions", []).append((g, N))
         else:
             N, bounds = g.clock(f)
         exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time) and \
@@ -2524,6 +2598,35 @@ def _rate_traces(a: Item) -> None:
                 "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
                 "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
                 f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _played_leaves(item) -> list:
+    """`item` and, through its groups, every member as it plays."""
+    out, stack = [], [item]
+    while stack:
+        x = played(stack.pop(0))
+        out.append(x)
+        if isinstance(x, (AnimationGroup, Succession)):
+            stack[:0] = list(x.animations)
+    return out
+
+
+def _end_presence(item):
+    """What `item` does at its end that can change a frame (the guard's G3), as `(what,
+    handle)`, or None: an introduction or a placement at its end, or a removal of what its
+    animation does not leave invisible (`_ends_invisible`); a group's members each as it
+    plays (the group's clean-up runs them at its end)."""
+    for x in _played_leaves(item):
+        if isinstance(x, (AnimationGroup, Succession)):
+            continue
+        for h, _ in x.introduces_at_end():
+            return "introduces", h
+        for h, _ in x.places_at_end():
+            return "places", h
+        gone = list(x.removes())
+        if gone and not x._ends_invisible():
+            return "removes", gone[0]
+    return None
 
 
 def _line(item) -> str:

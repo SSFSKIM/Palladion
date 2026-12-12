@@ -345,6 +345,14 @@ class Animation(Item):
         """The handles this animation takes off screen at its end."""
         return ()
 
+    def _ends_invisible(self) -> bool:
+        """Whether this animation draws nothing of what it removes at its end, by
+        construction and under this instance's rate function (the frame-clock guard's G3
+        exemption: a remover invisible at its end may leave before its play does). False
+        by default; a fade-out class overrides it where its rate function ends at 1 and
+        is not reversed."""
+        return False
+
     def replaces(self):
         """`(handle, source)` pairs: at this animation's start `source` goes off screen and
         `handle` comes on in its paint slot (a morph node, which draws its source from then
