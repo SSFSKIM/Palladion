@@ -801,15 +801,38 @@ def test_a_native_class_whose_group_member_is_not_its_subject_is_a_stop() -> Non
     """The rows census's hand runs (class E): in `AnimationGroup(_FromCopy(a, b), t.animate)`
     Manim's group gathers `b` (what the member animates), where the model's base `Animation`
     of the subject would gather `a`, and the lists part ([b, a] against Manim's [a, b]). A
-    native class whose `_grouped_mobjects` names other than its subjects stops; one that
-    keeps the base's is decided."""
+    native class whose `_grouped_mobjects` names other than its subject stops; one in a
+    group that keeps the base's grouping (`_Glow`) is decided."""
     s = TL.Scene(fps=30)
     a, b, t = P.Square(), P.Circle(), P.Triangle()
     s.add(a, b, t)
     s.timeline = TL.Sequential(P.AnimationGroup(_FromCopy(a, b, run_time=1), t.animate(run_time=1).shift([1, 0, 0])))
-    assert _verdicts_of(s).stop == ("_FromCopy groups other than its subjects (`_grouped_mobjects`), which the model "
+    assert _verdicts_of(s).stop == ("_FromCopy groups other than its subject (`_grouped_mobjects`), which the model "
                                     "plays as Manim's base Animation does not")
-    assert LP._unported(_FromCopy(a, a)) is None
+    kept = TL.Scene(fps=30)
+    a, b, t = P.Square(), P.Circle(), P.Triangle()
+    kept.add(a, b, t)
+    kept.timeline = TL.Sequential(P.AnimationGroup(_Glow(a, run_time=1), t.animate(run_time=1).shift([1, 0, 0])))
+    assert _verdicts_of(kept).stop is None
+
+
+class _Two(TL.Animation):
+    """A native class of two subjects that brings both on, by its declaration."""
+
+    def introduces(self):
+        return list(self.mobjects)
+
+
+def test_a_native_class_of_several_subjects_is_a_stop() -> None:
+    """The model plays a native class as Manim's base `Animation` of one subject (`animation_of`:
+    its `mobject`), which would put only the first of `_Two(a, b)`'s subjects on the lists
+    where its declarations bring both on: a stop, by its text."""
+    s = TL.Scene(fps=30)
+    a, b, c = P.Square(), P.Circle(), P.Triangle()
+    s.add(c)
+    s.timeline = TL.Sequential(_Two(a, b, run_time=1), P.Indicate(c, run_time=1))
+    assert _verdicts_of(s).stop == "_Two has several subjects, which the model plays as Manim's base Animation of one " \
+                                   "does not"
 
 
 def test_a_camera_move_and_a_hold_are_no_native_classes() -> None:

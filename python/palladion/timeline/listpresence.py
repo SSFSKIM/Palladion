@@ -627,10 +627,14 @@ def _unported(item) -> str | None:
         row = SL.Animation
     if row is None:
         return f"{name} is not a class the model plays (no recorded case plays it)"
-    if native and [id(h) for h in it._grouped_mobjects()] != [id(h) for h in getattr(it, "mobjects", ())]:
-        # a group holding it gathers what it names, where Manim's base `Animation` gathers its subject
-        return f"{name} groups other than its subjects (`_grouped_mobjects`), which the model plays as Manim's base " \
-               "Animation does not"
+    if native:  # what is proved: Manim's base `Animation` of one subject, grouped as the base groups it
+        subject = getattr(it, "mobject", None)
+        if len(getattr(it, "mobjects", ())) > 1:
+            return f"{name} has several subjects, which the model plays as Manim's base Animation of one does not"
+        if [id(h) for h in it._grouped_mobjects()] != ([id(subject)] if subject is not None else []):
+            # a group holding it gathers what it names, where Manim's base `Animation` gathers its subject
+            return f"{name} groups other than its subject (`_grouped_mobjects`), which the model plays as Manim's " \
+                   "base Animation does not"
     for decl in DECLARATIONS if not native else ():  # a native class's declarations are what it does
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
