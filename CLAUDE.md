@@ -7,7 +7,7 @@ Automated AI-studio 2D/3D/math/generative-media animation engine: agents write d
 - `docs/doperpowers/specs/` — composite living specs (root 5-phase architecture and active phase cuts).
 - `docs/doperpowers/plans/` — standalone execution plans for leaf children of composite specs.
 - `docs/doperpowers/ledgers/` — execution ledgers and spike findings.
-- `cpp/` — the engine in C++23: `ir/`, `eval/` (IR, evaluation, keys), `curve/` (2D geometry), `rhi/` (RHI with Vulkan and Metal 4 backends), `render/{tier0,tier1,frame,expr,delegate}/`, `media/`, `daemon/{core,ipc,jobs,lint,cli}/`. Each directory builds a library and its tests.
+- `cpp/` — the engine in C++23: `ir/`, `eval/` (IR, evaluation, keys), `scene/` (frame values: the resident scene, a frame's description and its hashes), `curve/` (2D geometry), `rhi/` (RHI with Vulkan and Metal 4 backends), `gpu/` (the GPU layer that replaces the RHI: pass graph, derivation, backends as they land), `render/{tier0,tier1,frame,expr,delegate}/`, `media/`, `daemon/{core,ipc,jobs,lint,cli}/`. Each directory builds a library and its tests.
 - `rust/palladion_typeset/` — the typesetting and layout library the daemon links. `shaders/` — single-source Slang. `tools/shaders/` — the shader toolchain.
 - `python/palladion/` — the authoring SDK; `python/palladion_materializer/` — the materializer (its own package and tests).
 - `tests/reference/` — the reference harness; `tests/deps/`, `tests/gpu/` — probes of the dependency install and the GPU. `examples/` — real scenes (`examples/SUPPORTED` is what the gate runs). `perf/` — workloads and the performance record.
