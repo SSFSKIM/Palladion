@@ -1957,6 +1957,21 @@ def test_a_replaced_source_in_a_succession_nested_in_a_lagged_group_is_timed_by_
                                           RemoveUpdater(e, f), Wait(0.5))).to_wire()
 
 
+def test_a_carriers_write_of_another_object_is_split_around_its_frozen_group(suspending, steps, pld_ir, tmp_path):
+    """Frozen copies (a member of `AnimationGroup`): every clip of the carrier's updater is
+    split around the group's span, its captured write of another object included, read
+    through V3's `suspension_spans` for the carrier (`prop` None); that object holds through
+    the group and resumes from where it stood."""
+    e, inc = dot("e"), dot("inc", (0.0, -1.0, 0.0))
+    e.add_updater(lambda m, dt: inc.shift(C.RIGHT * dt))
+    s = scene(e, inc, timeline=Sequential(Wait(0.5), AnimationGroup(Indicate(e)), Wait(0.5)))
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    # frames: wait 0-5, the group 5-15, wait 15-20 (fps 10)
+    assert len(on(steps, inc.node)) == 2
+    assert [x(ev, "inc", k) for k in (5, 10, 15)] == pytest.approx([0.5] * 3, abs=1e-12)
+    assert x(ev, "inc", 20) == pytest.approx(1.0, abs=1e-12)
+
+
 def test_an_updater_that_refuses_a_step_of_twice_the_period_builds(suspending):
     """The probe that tells a timed write (twice the frame period) runs only on a write of
     the carrier's family: an updater that refuses so large a step, writing another object,
