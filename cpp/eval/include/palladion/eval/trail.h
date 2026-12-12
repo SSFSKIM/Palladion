@@ -23,7 +23,8 @@
 // another node takes the drawn window's box, head point included (NodeGeometry::window_bounds),
 // filled only for a trail some box read of the package names: from a prefix table of the
 // points' boxes made at creation when `keep` is 0 (O(1) a frame), else by a scan of the
-// window (O(keep)).
+// window (O(keep)). A read through a transform that mixes x and y takes the window's points
+// instead (reads.cpp), O(the window's samples) a read.
 #pragma once
 #include <array>
 #include <cstdint>
