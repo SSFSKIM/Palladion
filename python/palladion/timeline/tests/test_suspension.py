@@ -410,3 +410,161 @@ def test_suspenders_are_found_by_node_not_by_scanning_every_leaf(monkeypatch) ->
 
     small, large = work(100), work(400)
     assert large <= 5 * small  # linear in the fades, not quadratic
+
+
+class _Asks(Fade):
+    """A fade that asks, from its plan, who suspends `ask`'s node (`Compiler.suspenders`),
+    and records in `_WRITTEN` the interval its own clips are written over."""
+
+    def __init__(self, mob, ask, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.ask, self.got = ask, None
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        self.got = compiler.suspenders(self.ask.node, "opacity")
+        self.compiler = compiler
+
+    def emit(self, compiler, interval) -> None:
+        _WRITTEN[id(self)] = interval
+        super().emit(compiler, interval)
+
+
+_WRITTEN: dict = {}
+
+
+class _Logged(Fade):
+    def emit(self, compiler, interval) -> None:
+        _WRITTEN[id(self)] = interval
+        super().emit(compiler, interval)
+
+
+def test_suspenders_names_each_suspending_item_with_the_interval_its_clips_are_written_over() -> None:
+    a, b = square(), square(at=(2.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    probe = _Asks(a, a, run_time=0.5)
+    beside, other = _Logged(a), _Logged(b)
+    not_suspending = _Unsuspending(a, (1.0, 0.0, 0.0))
+    play = TL.Parallel(beside, not_suspending)
+    s.timeline = TL.Sequential(probe, play, other)
+    _WRITTEN.clear()
+    s.to_wire()
+    assert [x for x, _ in probe.got] == [probe, beside]  # not `other` (b's), not the unsuspending writer
+    for item, span in probe.got:  # under the default clock: the animation's own interval, as an anchor pair
+        assert span is _WRITTEN[id(item)]
+    assert probe.got[1][1] is not probe.compiler.intervals[id(play)]  # the member's own, not its play's
+    assert probe.compiler.suspenders(b.node) == [(other, _WRITTEN[id(other)])]
+
+
+def test_suspenders_gives_a_succession_member_its_own_window_not_the_successions() -> None:
+    from palladion.rate import smooth
+
+    a = square()
+    s = TL.Scene(fps=30)
+    s.add(a)
+    first, second = Fade(a, run_time=0.5), Fade(a, run_time=0.5)
+    probe = _Asks(a, a, run_time=0.5)
+    s.timeline = TL.Sequential(probe, TL.Succession(first, second, rate_func=smooth))
+    s.to_wire()
+    members = {id(m): iv for *_, m, iv in probe.compiler.remapped}
+    assert set(members) == {id(first), id(second)}  # a rate function other than linear remaps them
+    spans = dict((id(x), iv) for x, iv in probe.got)
+    assert spans[id(first)] is members[id(first)] and spans[id(second)] is members[id(second)]
+
+
+class _OwnTrim(Animation):
+    """Suspends updating, and writes its subject's `trim_end` through the compiler on its
+    own interval (`_write_clips`): in a lagged group, a member placed at its lag."""
+
+    def _write_clips(self, compiler, interval) -> None:
+        compiler.tween(self.mobject.node, "trim_end", to=(0.2,), during=interval)
+
+
+def test_suspenders_gives_a_lagged_groups_member_as_its_group_over_the_groups_own_span() -> None:
+    """A member of a lagged group that writes clips of its own is placed on an interval of
+    its own, but what suspends its node is the group, over the group's leaf interval: in
+    Manim the group suspends its members' objects from its own begin to its own finish
+    (`AnimationGroup.begin`, `finish`), which is the span `freeze_unwritten` holds."""
+    a, b = square(), square(at=(2.0, 0.0))
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    member = _OwnTrim(a)
+    group = TL.LaggedStart(member, Fade(b), lag_ratio=0.5)
+    probe = _Asks(b, a, run_time=0.5)
+    s.timeline = TL.Sequential(probe, group)
+    s.to_wire()
+    c = probe.compiler
+    assert any(m is member for m, _ in c.member_clips)  # placed on its own interval
+    leaf = dict((id(x), iv) for x, iv in c.leaves)[id(group)]
+    assert [(x, iv) for x, iv in probe.got] == [(group, leaf)]  # the group, over its leaf interval
+    assert all(x is not member for x, _ in probe.got) and leaf is not c.intervals[id(member)]
+
+
+def _two_followed():
+    """`a` with its trim's start and end both following a tracker, and `b` beside it."""
+    from palladion.mobject import ValueTracker
+
+    a, b = square(), square(at=(2.0, 0.0))
+    t = ValueTracker(0.7)
+    a.node.trim_start = t.value * 0.1
+    a.node.trim_end = t.value
+    return a, b
+
+
+class _Steps(Fade):
+    """A fade of `b` that declares, from its plan, `a`'s `prop` stepped (`Compiler.stepped`),
+    as the updater emitter does."""
+
+    def __init__(self, mob, a, prop, **kwargs):
+        super().__init__(mob, **kwargs)
+        self.a, self.prop = a, prop
+
+    def _plan(self, compiler) -> None:
+        super()._plan(compiler)
+        compiler.stepped(self.a.node, self.prop)
+
+
+def _holds(s, a) -> dict:
+    model = Model(s.to_wire())
+    i = Played(s).order.index(a.node)
+    return {name: [c.release for c in model.clips(i, prop)] for name, prop in
+            (("trim_start", P.TrimStart), ("trim_end", P.TrimEnd))}
+
+
+def test_without_stepped_the_freeze_holds_each_followed_property_under_a_suspending_leaf() -> None:
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(b), Fade(a))
+    assert _holds(s, a) == {"trim_start": [True], "trim_end": [True]}  # one released hold each, as on trunk
+
+
+def test_a_stepped_property_gets_no_hold_and_the_nodes_other_followed_properties_keep_theirs() -> None:
+    from palladion.mobject import ValueTracker
+
+    a, b = _two_followed()
+    b.node.trim_end = ValueTracker(0.6).value  # the same property, followed, on another node
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(_Steps(b, a, "trim_end"), Fade(a))
+    assert _holds(s, a) == {"trim_start": [True], "trim_end": []}  # the emitter's split is trim_end's freeze
+    assert _holds(s, b)["trim_end"] == [True]  # declared per node: b's, which the fade of b suspends, is held
+
+
+def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) -> None:
+    from palladion.timeline import compile as Cm
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    s.timeline = TL.Sequential(Fade(a))
+    orig = Cm.Compiler.never_on_screen
+
+    def late(self):  # the first pass after freeze_unwritten
+        self.stepped(a.node, "trim_end")
+        return orig(self)
+
+    monkeypatch.setattr(Cm.Compiler, "never_on_screen", late)
+    with pytest.raises(RuntimeError, match="declared stepped after freeze_unwritten planned its holds"):
+        s.to_wire()
