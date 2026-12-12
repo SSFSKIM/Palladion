@@ -266,7 +266,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   // one edge, or wholly in a finite box, is decided here as cut_line decides it (an outcode of 0
   // in a finite box is a finite image in it, so neither end is far or extreme); any other segment
   // is passed to cut_line, so the loop's common case is no call.
-  const bool box_finite = finite(half[0], half[1]);
+  const int box_bit = finite(half[0], half[1]) ? 0 : 16;  // folded into the outcodes' test: one branch
   int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
     const double x1 = pts[2 * i], y1 = pts[2 * i + 1];
@@ -282,7 +282,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     // Each segment decided alone: a segment not drawn ends the run, and the next starts after it.
     const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
     std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code)
-    if (!(code0 | code) && box_finite) {
+    if (!(code0 | code | box_bit)) {
       if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
         c = LineCut{{x0, y0}, {x1, y1}, false, false};
     } else if (!(code0 & code)) {
