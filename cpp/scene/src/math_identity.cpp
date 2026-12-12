@@ -26,11 +26,14 @@ constexpr std::string_view kLibrary[] = {"sin",  "cos",  "__sincos_stret", "tan"
                                          "atan", "atan2", "sinh",          "cosh", "tanh", "exp",
                                          "expm1", "log",  "pow",           "hypot"};
 
-/// The executable bytes of the image whose base is `base`, as [start, size) ranges.
+/// The bytes of the image whose base is `base` that loading does not write, as [start, size) ranges:
+/// its code and its constants and tables (a library update that changes only a table moves the
+/// identity), and nothing relocated or written at run time (which would move it per process).
 std::vector<std::pair<const std::uint8_t*, std::size_t>> code_of(const void* base) {
   std::vector<std::pair<const std::uint8_t*, std::size_t>> out;
 #if defined(__APPLE__)
-  // The image's __TEXT segment, from its Mach-O header (in the shared cache too: mapped as it is).
+  // The image's __TEXT segment, from its Mach-O header (in the shared cache too: mapped as it is):
+  // its code and its read-only data (__const, __cstring), which Mach-O keeps there.
   const auto* header = static_cast<const mach_header_64*>(base);
   if (header->magic != MH_MAGIC_64) return out;
   const auto* at = reinterpret_cast<const std::uint8_t*>(header + 1);
@@ -44,7 +47,9 @@ std::vector<std::pair<const std::uint8_t*, std::size_t>> code_of(const void* bas
     at += command->cmdsize;
   }
 #else
-  // The image's executable loadable segments, from its program headers.
+  // The image's loadable segments that are not writable, from its program headers: code (R+X) and
+  // read-only data (R: .rodata, the tables). A writable segment, RELRO's included, holds
+  // addresses relocated at load and is left out.
   struct Find {
     const void* base;
     std::vector<std::pair<const std::uint8_t*, std::size_t>>* out;
@@ -59,7 +64,7 @@ std::vector<std::pair<const std::uint8_t*, std::size_t>> code_of(const void* bas
           if (start <= f->base && f->base < start + ph.p_memsz) {
             for (int j = 0; j < info->dlpi_phnum; ++j) {
               const ElfW(Phdr)& x = info->dlpi_phdr[j];
-              if (x.p_type == PT_LOAD && (x.p_flags & PF_X))
+              if (x.p_type == PT_LOAD && !(x.p_flags & PF_W))
                 f->out->emplace_back(reinterpret_cast<const std::uint8_t*>(info->dlpi_addr + x.p_vaddr),
                                      std::size_t(x.p_memsz));
             }
@@ -73,8 +78,8 @@ std::vector<std::pair<const std::uint8_t*, std::size_t>> code_of(const void* bas
   return out;
 }
 
-ir::Hash identity() {
-  // Every image defining one of the library-defined functions, once each, in the list's order.
+/// Every image defining one of the library-defined functions, once each, in the list's order.
+std::vector<const void*> images_of_library() {
   std::vector<const void*> images;
   for (std::string_view name : kLibrary) {
     const std::string c(name);
@@ -86,7 +91,12 @@ ir::Hash identity() {
     for (const void* b : images) seen = seen || b == info.dli_fbase;
     if (!seen) images.push_back(info.dli_fbase);
   }
-  Encoder h("palladion.scene.math-library.v1");
+  return images;
+}
+
+ir::Hash identity() {
+  const std::vector<const void*> images = images_of_library();
+  Encoder h("palladion.scene.math-library.v2");
   h.count(images);
   for (const void* base : images) {
     const auto code = code_of(base);
@@ -101,6 +111,13 @@ ir::Hash identity() {
 const ir::Hash& math_library_identity() {
   static const ir::Hash id = identity();
   return id;
+}
+
+std::vector<std::span<const std::uint8_t>> math_library_ranges() {
+  std::vector<std::span<const std::uint8_t>> out;
+  for (const void* base : images_of_library())
+    for (const auto& [start, size] : code_of(base)) out.emplace_back(start, size);
+  return out;
 }
 
 std::span<const std::string_view> math_functions_exact() { return kExact; }
