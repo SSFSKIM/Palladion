@@ -6,6 +6,7 @@
 #include <gtest/gtest.h>
 
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdint>
@@ -754,3 +755,95 @@ TEST(StepTrail, ATrailLessPackageWritesNoTrailsField) {
 }  // namespace
 }  // namespace palladion::eval::test
 
+// -- lift 1: a constant resource's spline made once (path_ops.cpp) -------------------------------
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using V = S::PathVerb;
+
+/// A path resource of `n` cubics (a wavy line), trimmed by a moving TrimEnd: Manim's Create on an
+/// outline. With `mode` an arc-length trim, with `dash` Manim's dashes over it.
+struct TrimmedResource {
+  Package s;
+  std::uint32_t node = 0;
+  TrimmedResource(std::uint32_t n, S::TrimMode mode, bool dash, std::int64_t frames) {
+    std::vector<V> verbs{V::MoveTo};
+    std::vector<double> points{0, 0};
+    for (std::uint32_t k = 0; k < n; ++k) {
+      const double x = 0.01 * k, w = (k % 2 ? 0.02 : -0.02);
+      verbs.push_back(V::CubicTo);
+      points.insert(points.end(), {x + 0.003, w, x + 0.007, -w, x + 0.01, 0.001 * (k % 7)});
+    }
+    S::PathResourceT r;
+    r.data = std::make_unique<S::ResourceRef>(s.ref(path_data(verbs, points)));
+    S::Path2DT p;
+    p.source.Set(std::move(r));
+    p.trim_mode = mode;
+    if (dash) {
+      p.dash = std::make_unique<S::DashT>();
+      p.dash->count = 40;
+      p.dash->ratio = 0.5;
+    }
+    S::NodeKindUnion k;
+    k.Set(std::move(p));
+    node = s.add(std::move(k), 0, "VMobject");
+    s.base(node, P::StrokeOpacity, constant({1}));
+    s.base(node, P::StrokeWidth, constant({0.02}));
+    const std::uint32_t iv = s.frames(frames);
+    s.t().root = s.seq({iv, s.frames(2)});
+    s.tween(node, P::TrimEnd, iv, constant({0}), constant({1}));
+  }
+};
+
+TEST(PathOpsLift, ASourcesSplineMadeOnceWritesTheSameBytes) {
+  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+    for (const bool dash : {false, true}) {
+      TrimmedResource f(300, mode, dash, 12);
+      auto built = build(f.s);
+      ASSERT_TRUE(built);
+      auto on = evaluator(*built), off = evaluator(*built);
+      ASSERT_TRUE(on && off);
+      for (std::int64_t frame = 0; frame < 14; ++frame)
+        for (std::uint32_t steps : {1u, 3u}) {
+          set_source_spline_reuse(true);
+          const auto a = snapshot_of(*on, frame, steps);
+          set_source_spline_reuse(false);
+          const auto b = snapshot_of(*off, frame, steps);
+          set_source_spline_reuse(true);
+          EXPECT_EQ(a, b) << int(mode) << " " << dash << " frame " << frame;
+        }
+    }
+}
+
+/// The cost row (lift 1's before and after): a resource of 3,600 cubics revealed over 600 frames,
+/// each frame's geometry evaluated, with the spline made once and made at every frame. Printed,
+/// not asserted: a timing.
+TEST(PathOpsLift, CostOfATrimmedResourcePerFrame) {
+  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength}) {
+    TrimmedResource f(3600, mode, false, 600);
+    auto built = build(f.s);
+    ASSERT_TRUE(built);
+    auto e = evaluator(*built);
+    ASSERT_TRUE(e);
+    double ns[2] = {};
+    for (int reuse = 1; reuse >= 0; --reuse) {
+      set_source_spline_reuse(reuse != 0);
+      const auto t0 = std::chrono::steady_clock::now();
+      std::size_t sink = 0;
+      for (std::int64_t frame = 1; frame < 600; ++frame) {
+        const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+        sink += sc.nodes[f.node].geometry.path ? sc.nodes[f.node].geometry.path->verbs.size() : 0;
+      }
+      ns[reuse] = double(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()) / 599;
+      EXPECT_GT(sink, 0u);
+    }
+    set_source_spline_reuse(true);
+    std::printf("lift 1, %s trim of 3600 cubics: %.0f ns a frame made once, %.0f ns made every frame (%.2fx)\n",
+                mode == S::TrimMode::Proportion ? "proportion" : "arc-length", ns[1], ns[0], ns[0] / ns[1]);
+  }
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

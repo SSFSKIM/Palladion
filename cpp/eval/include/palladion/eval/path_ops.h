@@ -66,6 +66,10 @@ bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);
+/// Whether apply_path_ops makes a source's spline (and its arc lengths) once per source object
+/// and keeps it with the last source (on by default; C3 V7's lift 1), or at every call, as
+/// before it. The same bytes either way; for tests, which compare and time the two.
+void set_source_spline_reuse(bool on);
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);
 
