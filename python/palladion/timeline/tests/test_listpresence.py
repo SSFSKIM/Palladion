@@ -157,19 +157,23 @@ def test_a_class_written_outside_the_sdk_is_a_stop_whatever_it_overrides() -> No
 
 
 def test_an_sdk_class_no_recorded_case_plays_is_a_stop() -> None:
-    """`Create` is the SDK's, and no recorded case plays it: a reading of its begin and
-    clean-up is no way onto the table."""
+    """`Homotopy` is the SDK's counterpart of Manim's, and no recorded case plays it: a
+    reading of its begin and clean-up is no way onto the table."""
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(P.Create(P.Square()))
-    assert (_stop_of(s) or "").startswith("Create is not a class the model plays")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.Homotopy(lambda x, y, z, t: (x, y, z), a))
+    assert (_stop_of(s) or "").startswith("Homotopy is not a class the model plays")
 
 
 def test_a_class_on_the_table_played_as_another_model_class_is_a_stop() -> None:
-    """The recorded cases play `Write` reversed only (Manim's `ReversedWrite`); a `Write`
-    the model would play as its base Animation is a play no recorded case covers."""
+    """The recorded cases play `Unwrite` reversed only (Manim's `ReversedWrite`); an
+    `Unwrite` the model would play as its base Animation is a play no recorded case covers."""
     s = TL.Scene(fps=30)
-    s.timeline = TL.Sequential(P.Write(P.Square()))
-    assert (_stop_of(s) or "").startswith("Write is played here as the model's Animation")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.Unwrite(a, reverse=False))
+    assert (_stop_of(s) or "").startswith("Unwrite is played here as the model's Animation")
 
 
 def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists(tmp_path, remove_class) -> None:
@@ -585,13 +589,21 @@ def test_a_call_between_plays_is_passed_over_with_no_stop_and_no_boundary() -> N
         [(st.kind, type(st.item).__name__) for st in plain.steps]
 
 
-def test_a_class_outside_the_sdk_that_claims_no_play_is_a_stop() -> None:
+def test_a_class_outside_the_sdk_that_claims_no_play_is_played_as_a_native_class() -> None:
+    """An author's class cannot claim to be no play (`scenelist._no_play` is the SDK's
+    alone): Manim has no counterpart of it, so the model plays it as a native class, Manim's
+    base `Animation` of its subject (here none: Manim's empty `Mobject`), a play of its own."""
     Outside = type("Outside", (_Between,), {"__module__": "authors"})
     s = TL.Scene(fps=30)
     a = P.Square()
     s.add(a)
     s.timeline = TL.Sequential(Outside(), P.FadeOut(a))
-    assert (_stop_of(s) or "").startswith("Outside is not a class the model plays")
+    from palladion.timeline import scenelist as SL
+
+    assert not SL._no_play(Outside()) and LP._native(Outside())
+    got = _verdicts_of(s)
+    assert got.stop is None, got.stop
+    assert [(st.kind, type(st.item).__name__) for st in got.steps][:2] == [("begin", "Outside"), ("end", "Outside")]
 
 
 def test_a_layout_call_is_a_stop() -> None:
@@ -721,3 +733,53 @@ def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it
     v = _verdicts_of(s)
     assert (v.stop or "").startswith("the model stops:"), v.stop
     assert v.fact.startswith("an edit through a list Manim's alignment padded"), v.fact
+
+
+def test_an_animate_beside_a_fade_in_a_parallel_of_fixed_lengths_is_ordered_by_its_windows() -> None:
+    """`vertex_form`'s shape: a tracker's `.animate` of 1.3 s beside a `FadeIn` of 0.6 s in a
+    plain `Parallel`. Every length is fixed and nothing is anchored, so the windows order the
+    two plays' events (`.animate` is a window kind: a begin and an end, no set-ups between),
+    and the model decides the scene rather than stopping on two edits with no proven order."""
+    s = TL.Scene(fps=30)
+    h, x = P.ValueTracker(0.0), P.Square()
+    s.timeline = TL.Sequential(TL.Parallel(h.animate(run_time=1.3).set_value(2.0), P.FadeIn(x, run_time=0.6)))
+    assert _stop_of(s) is None
+
+
+class _Glow(TL.Animation):
+    """A native class (no Manim counterpart) that brings its subject on, by its declaration."""
+
+    def __init__(self, mobject, **kw):
+        super().__init__(mobject, **kw)
+
+    def introduces(self):
+        return [self.mobject]
+
+
+class _Spill(TL.Animation):
+    """A native class that declares on what is not its subject."""
+
+    def __init__(self, mobject, other, **kw):
+        super().__init__(mobject, **kw)
+        self.other = other
+
+    def introduces(self):
+        return [self.other]
+
+
+def test_a_native_class_plays_as_manims_base_animation_by_its_declarations() -> None:
+    """A class Manim has no counterpart of has no Manim run to record: the model plays it as
+    Manim's base `Animation` with the flags its declarations give (`animation.manim_flags`),
+    where they pass the base `Animation`'s checks. `_Glow` brings its subject on: decided,
+    with the subject drawn after its play's begin. A class with a Manim counterpart off the
+    table still stops (`Homotopy`), and a native one that declares more than its subject
+    does (`_Spill`)."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(b)
+    s.timeline = TL.Sequential(_Glow(a, run_time=1), P.FadeOut(b, run_time=1))
+    v = _verdicts_of(s)
+    assert v.stop is None, v.stop
+    assert LP._unported(_Spill(P.Square(), P.Circle())) == "_Spill introduces what is not its subject"
+    homotopy = P.Homotopy(lambda x, y, z, t: (x, y, z), P.Square())
+    assert LP._unported(homotopy) == "Homotopy is not a class the model plays (no recorded case plays it)"

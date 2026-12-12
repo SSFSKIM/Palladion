@@ -21,7 +21,12 @@ presence's tree logic, `presence.py`, as before the model ran):
 - an item the model does not port, or one that declares to presence what the model does
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
-  as), or one on it played as another model class; a declaration (`introduces`, `removes`,
+  as), or one on it played as another model class. One named exception to the table
+  (C3's ruling, 2026-12-12): a class Manim has no counterpart of (`_native`: a native
+  `SpringTo`, an example's or a test's own `Animation`) has no Manim run to record, and
+  what it does to the lists is what it declares, so it plays as Manim's base `Animation`
+  with the flags its declarations give (`animation.manim_flags`), where they pass the
+  base `Animation`'s checks below, its declarations its own; a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
   Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
@@ -552,9 +557,14 @@ def table() -> dict:
     global _TABLE
     if _TABLE is None:
         from palladion.animation.add import Add
-        from palladion.animation.creation import ShowSubmobjectsOneByOne, Unwrite, Write
+        from palladion.animation.creation import (Create, DrawBorderThenFill, ShowSubmobjectsOneByOne, Uncreate,
+                                                  Unwrite, Write)
         from palladion.animation.fading import FadeIn, FadeOut
-        from palladion.animation.indication import Indicate
+        from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint
+        from palladion.animation.indication import Indicate, ShowPassingFlash, Wiggle
+        from palladion.animation.movement import MoveAlongPath
+        from palladion.animation.pointwise import ApplyMatrix
+        from palladion.animation.rotation import Rotate
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
@@ -570,7 +580,14 @@ def table() -> dict:
             FadeTransform: SL.FadeTransform, FadeTransformPieces: SL.FadeTransformPieces,
             TransformMatchingShapes: SL.TransformMatchingShapes,
             ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
-            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
+            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: (SL.ReversedWrite, SL.Animation),
+            Unwrite: SL.ReversedWrite,
+            # the rows head's: Manim's base `Animation` with each class's flags (a `Transform`
+            # subclass among them aligns its subject with a copy of itself, which pads nothing)
+            Create: SL.Animation, Uncreate: SL.Animation, DrawBorderThenFill: SL.Animation,
+            ShowPassingFlash: SL.Animation, GrowArrow: SL.Animation, GrowFromCenter: SL.Animation,
+            GrowFromEdge: SL.Animation, GrowFromPoint: SL.Animation, Rotate: SL.Animation, Wiggle: SL.Animation,
+            MoveAlongPath: SL.Animation, ApplyMatrix: SL.Animation,
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
             AnimationBuilder: SL.Animation, Add: (SL.Add, SL.SceneAdd),
         }
@@ -601,9 +618,12 @@ def _unported(item) -> str | None:
     if list(getattr(it, "_structural", list)()):
         return f"{name} poses a member of a layout container, which the model does not follow"
     row = table().get(type(it))
+    native = row is None and _native(it)
+    if native:  # no Manim run to record: Manim's base `Animation` with the flags its declarations give
+        row = SL.Animation
     if row is None:
         return f"{name} is not a class the model plays (no recorded case plays it)"
-    for decl in DECLARATIONS:
+    for decl in DECLARATIONS if not native else ():  # a native class's declarations are what it does
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
             return f"{name} declares its own {decl}"
@@ -639,6 +659,30 @@ def _unported(item) -> str | None:
         if list(getattr(it, decl)()):
             return f"{name} declares {decl}, which the model plays as Manim's base Animation does not"
     return None
+
+
+_MANIM_CLASSES: frozenset | None = None
+
+
+def _native(item) -> bool:
+    """Whether `item` (as played) is of a class Manim has no counterpart of: an SDK
+    `Animation`, not a group, with no class in its MRO that a Manim animation's name reaches
+    in the coverage table (`compat.table`: the Manim name, or the counterpart it names)."""
+    global _MANIM_CLASSES
+    import palladion
+
+    from palladion.compat.table import ROWS
+
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    if not isinstance(item, Animation) or isinstance(item, AnimationGroup):
+        return False
+    if _MANIM_CLASSES is None:
+        named = {n for r in ROWS if r.section == "animations" for n in (r.name, r.counterpart)}
+        _MANIM_CLASSES = frozenset(c for c in (getattr(palladion, n, None) for n in named)
+                                   if isinstance(c, type) and issubclass(c, Animation) and c is not Animation)
+    return not any(c in _MANIM_CLASSES for c in type(item).__mro__)
 
 
 def _holds_succession(group) -> bool:
