@@ -7,7 +7,11 @@ every family read made inside a compile, with its caller and whether an item was
 the outermost (the reads a wrapped read makes itself are its own). Its key: the read's kind,
 its caller (`file:line:function`, the first frame outside the recorder), the item in context
 (the nearest frame up the stack whose `self` is a timeline `Item`: `Class.method`, else
-None) and the compiler's phase (the nearest `Compiler` method). At exit the counts go to
+None) and the compiler's phase (the nearest `Compiler` method) and whether the handle may be substituted there (`_sub`:
+"meets" where the read's subjects' authored families meet an owner, a source or a target
+of a write in the compile's owners' table, "apart" where they meet none, "none" where the
+table holds no write, "early" before the table is made: a proxy over the whole compile,
+not the item's own moment). At exit the counts go to
 `$LENS_AUDIT_DIR/reads.<pid>.json`. As a pytest plugin (`-p
 palladion.timeline.tests.lens_audit.record`) it installs itself at configure. Not collected
 by the suite; it changes no read's answer."""
@@ -29,16 +33,45 @@ def _context(frame) -> tuple:
     from palladion.timeline.animation import Item
     from palladion.timeline.compile import Compiler
 
-    item = phase = None
+    item = phase = compiler = None
     f = frame
-    while f is not None and (item is None or phase is None):
-        me = f.f_locals.get("self")
+    while f is not None and (item is None or compiler is None):
+        loc = f.f_locals
+        me = loc.get("self")
         if item is None and isinstance(me, Item):
             item = f"{type(me).__name__}.{f.f_code.co_name}"
-        if phase is None and isinstance(me, Compiler):
-            phase = f.f_code.co_name
+        if compiler is None and isinstance(me, Compiler):
+            phase, compiler = f.f_code.co_name, me
+        elif compiler is None and f.f_code.co_name == "wire" and isinstance(loc.get("compiler"), Compiler):
+            phase, compiler = "wire", loc["compiler"]
         f = f.f_back
-    return item, phase
+    return item, phase, compiler
+
+
+_WRITTEN: dict = {}  # id(compiler) -> (compiler, ids of every owner, source and target its table's writes name)
+
+
+def _sub(compiler, subjects) -> str:
+    if compiler is None or "owners" not in compiler.__dict__:
+        return "early"
+    got = _WRITTEN.get(id(compiler))
+    if got is None or got[0] is not compiler:
+        ids = set()
+        for e in getattr(compiler.owners, "edges", ()):
+            ids.update(id(x) for x in (e.owner, e.source, e.target) if x is not None)
+        got = _WRITTEN[id(compiler)] = (compiler, ids)
+    if not got[1]:
+        return "none"
+    seen, stack = set(), list(subjects)
+    while stack:
+        m = stack.pop()
+        if id(m) in seen:
+            continue
+        seen.add(id(m))
+        if id(m) in got[1]:
+            return "meets"
+        stack.extend(getattr(m, "__dict__", {}).get("_submobjects", ()) or ())
+    return "apart"
 
 
 def _caller(frame) -> str:
@@ -52,17 +85,26 @@ def _caller(frame) -> str:
     return f"{path[cut:] if cut >= 0 else path}:{f.f_lineno}:{f.f_code.co_name}"
 
 
-def _record(kind: str) -> None:
+def _record(kind: str, subjects=()) -> None:
     if not _STATE["compiling"] or _STATE["inside"]:
         return
-    frame = sys._getframe(2)
-    item, phase = _context(frame)
-    _COUNTS[(kind, _caller(frame), item, phase)] += 1
+    _STATE["inside"] += 1
+    try:
+        frame = sys._getframe(2)
+        item, phase, compiler = _context(frame)
+        _COUNTS[(kind, _caller(frame), item, phase, _sub(compiler, subjects))] += 1
+    finally:
+        _STATE["inside"] -= 1
+
+
+def _subjects(args) -> list:
+    first = args[0] if args else None
+    return list(first) if isinstance(first, (list, tuple)) else [first] if first is not None else []
 
 
 def _wrap(fn, kind: str):
     def wrapped(*args, **kwargs):
-        _record(kind)
+        _record(kind, _subjects(args))
         _STATE["inside"] += 1
         try:
             return fn(*args, **kwargs)
@@ -73,13 +115,40 @@ def _wrap(fn, kind: str):
     return wrapped
 
 
+def _classes() -> list:
+    """Every class the SDK's modules define, each module imported first (tests' aside)."""
+    import importlib
+    import inspect
+    import pkgutil
+
+    import palladion
+
+    for m in pkgutil.walk_packages(palladion.__path__, "palladion."):
+        if ".tests" not in m.name:
+            try:
+                importlib.import_module(m.name)
+            except Exception:  # noqa: BLE001 - a module that needs what this host lacks holds no read the run makes
+                pass
+    out = []
+    for name, mod in list(sys.modules.items()):
+        if name.startswith("palladion.") and ".tests" not in name and mod is not None:
+            out += [c for _, c in inspect.getmembers(mod, inspect.isclass) if c.__module__ == name]
+    return out
+
+
 def install() -> None:
     from palladion.mobject import handle as H
     from palladion.mobject import membership as MS
     from palladion.timeline import compile as C
 
-    def get(self):
-        _record("_submobjects")
+    for cls in _classes():  # every class's own member-list property (a selection's, a view's, a styled run's)
+        for name in ("_submobjects", "submobjects"):
+            prop = cls.__dict__.get(name)
+            if isinstance(prop, property):
+                setattr(cls, name, property(_wrap(prop.fget, f"{cls.__name__}.{name}"), prop.fset, prop.fdel))
+
+    def get(self):  # the base's member list is an instance attribute (`Mobject.__init__`)
+        _record("_submobjects", [self])
         return self.__dict__["_submobjects"]
 
     def put(self, value):
@@ -95,15 +164,6 @@ def install() -> None:
                                  ("members_now", MS.members_now, "members_now")):
             if getattr(mod, name, None) is real:
                 setattr(mod, name, _wrap(real, kind))
-    seen = set()
-    stack = [H.Mobject]
-    while stack:
-        cls = stack.pop()
-        stack.extend(cls.__subclasses__())
-        prop = cls.__dict__.get("submobjects")
-        if isinstance(prop, property) and id(prop) not in seen:
-            seen.add(id(prop))
-            setattr(cls, "submobjects", property(_wrap(prop.fget, f"{cls.__name__}.submobjects"), prop.fset))
     real_wire = C.wire
 
     def wire(*args, **kwargs):
@@ -123,7 +183,8 @@ def install() -> None:
 def dump() -> None:
     out = Path(os.environ.get("LENS_AUDIT_DIR", "."))
     out.mkdir(parents=True, exist_ok=True)
-    rows = [{"kind": k, "caller": c, "item": i, "phase": p, "n": n} for (k, c, i, p), n in _COUNTS.items()]
+    rows = [{"kind": k, "caller": c, "item": i, "phase": p, "sub": s, "n": n}
+            for (k, c, i, p, s), n in _COUNTS.items()]
     (out / f"reads.{os.getpid()}.json").write_text(json.dumps(rows))
 
 
