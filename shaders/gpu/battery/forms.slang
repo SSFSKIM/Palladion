@@ -119,14 +119,16 @@ void csBumpScript(uint3 t : SV_DispatchThreadID) {
 //   form 3: the floor form. One fetch-and-add per request on a counter that only grows; a request is handed out iff
 //           old + words <= capacity, and the overshoot is never handed out. The counter is the demand (below 2^32: see
 //           the report on the bound), so the 64-bit demand is not counted beside it.
-// `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each.
+// `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each; 2: `loops` one-word requests
+// each, in a loop (request k of thread i writes i * loops + k + 1), the cell that gives the take-back reference its
+// best chance to fail where the others do not.
 struct CostPush {
     BumpCounter* counter;
     uint* pool;
     uint n;
     uint form;
     uint mix;
-    uint pad;
+    uint loops;
 };
 [[vk::push_constant]] ConstantBuffer<CostPush> gCost;
 
@@ -163,23 +165,34 @@ uint floorTake(BumpCounter* c, uint words) {
     return old <= c->capacity && words <= c->capacity - old ? old : 0xFFFFFFFFu;
 }
 
+uint costTake(uint words) {
+    if (gCost.form == 0) return bumpTake(gCost.counter, words);
+    if (gCost.form == 1) return takeBackForm(gCost.counter, words);
+    if (gCost.form == 2) return waveTake(gCost.counter, words);
+    return floorTake(gCost.counter, words);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csBumpCost(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gCost.n) return;  // n is a multiple of 64: every lane of a wave is active
+    if (gCost.mix == 2) {
+        for (uint k = 0; k < gCost.loops; ++k) {
+            const uint at = costTake(1u);
+            if (!bumpRefused(at)) gCost.pool[at] = t.x * gCost.loops + k + 1u;
+        }
+        return;
+    }
     const uint words = gCost.mix == 0 ? t.x % 5u + 1u : 1u;
-    uint at;
-    if (gCost.form == 0) at = bumpTake(gCost.counter, words);
-    else if (gCost.form == 1) at = takeBackForm(gCost.counter, words);
-    else if (gCost.form == 2) at = waveTake(gCost.counter, words);
-    else at = floorTake(gCost.counter, words);
+    const uint at = costTake(words);
     if (bumpRefused(at)) return;
     for (uint k = 0; k < words; ++k) gCost.pool[at + k] = t.x + 1u;
 }
 
-// The scripted order (csBumpScript's: A 10, B 5, C 3, D 4 words, from 2 of 10 words handed out) against each arm of
-// the cost measurement, one thread: the rule's form, the floor form and wave aggregation (one lane: each request its
-// own wave's range). Four first words each (kRefused: refused).
+// A sequential value check, not a control for a race: csBumpScript's requests (A 10, B 5, C 3, D 4 words, from 2 of
+// 10 handed out) replayed one after another in one thread on each arm of the cost measurement (the rule's form, the
+// floor form, wave aggregation with one lane). The exact positions and demand per arm; the take-back form would pass
+// it too.
 struct ArmsPush {
     BumpCounter* counters;  // three, each from claimed 2, capacity 10, demand 0
     uint* out;
@@ -195,4 +208,40 @@ void csBumpScriptArms(uint3 t : SV_DispatchThreadID) {
         gArms.out[4 + i] = floorTake(gArms.counters + 1, sizes[i]);
         gArms.out[8 + i] = waveTake(gArms.counters + 2, sizes[i]);
     }
+}
+
+// A control for the CAS arm: a losing interleaving of two requests on the rule's form, split into the read and the
+// compare-and-swap and replayed in one thread. X (5 words) reads the cursor (2); Y (3 words) claims [2, 5); X's
+// compare-and-swap from its stale 2 is rejected (it sees 5) and its retry claims [5, 10). The same order with the swap
+// replaced by a plain store of the stale value (the "blind" form, which nothing ships) hands X [2, 7), over Y's words.
+struct CasScriptPush {
+    BumpCounter* cas;    // claimed 2, capacity 10
+    BumpCounter* blind;  // the same
+    uint* out;           // X's read, Y's first word, what X's swap saw, X's first word, the cursor; then the blind form's
+};
+[[vk::push_constant]] ConstantBuffer<CasScriptPush> gCas;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csBumpCasScript(uint3 t : SV_DispatchThreadID) {
+    BumpCounter* c = gCas.cas;
+    uint xOld;
+    InterlockedAdd(c->claimed, 0u, xOld);  // X reads
+    const uint y = claimWhole(c, 3u);      // Y claims whole
+    uint seen;
+    InterlockedCompareExchange(c->claimed, xOld, xOld + 5u, seen);  // X's stale swap
+    const uint x = seen == xOld ? xOld : claimWhole(c, 5u);         // rejected: X retries from the cursor
+    gCas.out[0] = xOld;
+    gCas.out[1] = y;
+    gCas.out[2] = seen;
+    gCas.out[3] = x;
+    gCas.out[4] = c->claimed;
+    BumpCounter* b = gCas.blind;
+    const uint bxOld = b->claimed;  // X reads
+    const uint by = b->claimed;     // Y reads and stores
+    b->claimed = by + 3u;
+    b->claimed = bxOld + 5u;        // X stores from its stale read
+    gCas.out[5] = by;
+    gCas.out[6] = bxOld;
+    gCas.out[7] = b->claimed;
 }

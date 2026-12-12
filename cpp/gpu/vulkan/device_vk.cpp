@@ -40,6 +40,8 @@
 
 #include <vulkan/vulkan.h>
 
+#include <fnmatch.h>
+
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
@@ -577,17 +579,34 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) return fail("no Vulkan instance");
     {
         // What validation the instance has: the layers it was created with, and any the loader adds from the
-        // environment (it enables those without the application naming them).
+        // environment (it enables those without the application naming them). The loader exposes no query of an
+        // instance's enabled layers, so the environment is read as the loader reads it: VK_INSTANCE_LAYERS is a list
+        // of names, VK_LOADER_LAYERS_ENABLE a list of globs ("*", "VK_LAYER_KHRONOS_*", "*validation"), each matched
+        // against the Khronos layer's name. A layer an implicit-layer manifest enables is not read.
         std::string layers;
         for (const char* l : ilayers) layers += std::string(layers.empty() ? "" : ",") + l;
-        const char* injected[] = {"VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE"};
         bool fromEnv = false;
         std::string env;
-        for (const char* name : injected)
-            if (const char* v = std::getenv(name); v && *v) {
-                env += std::string(env.empty() ? "" : "; ") + name + "=" + v;
-                fromEnv |= std::strstr(v, "validation") != nullptr;
+        const auto names = [](const std::string& v) {
+            std::vector<std::string> out;
+            size_t a = 0;
+            while (a <= v.size()) {
+                const size_t b = v.find_first_of(",:;", a);
+                out.push_back(v.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                if (b == std::string::npos) break;
+                a = b + 1;
             }
+            return out;
+        };
+        if (const char* v = std::getenv("VK_INSTANCE_LAYERS"); v && *v) {
+            env += std::string("VK_INSTANCE_LAYERS=") + v;
+            for (const std::string& n : names(v)) fromEnv |= n == "VK_LAYER_KHRONOS_validation";
+        }
+        if (const char* v = std::getenv("VK_LOADER_LAYERS_ENABLE"); v && *v) {
+            env += std::string(env.empty() ? "" : "; ") + "VK_LOADER_LAYERS_ENABLE=" + v;
+            for (const std::string& n : names(v))
+                fromEnv |= !n.empty() && fnmatch(n.c_str(), "VK_LAYER_KHRONOS_validation", 0) == 0;
+        }
         validationRead.api = validation || fromEnv;
         validationRead.detail = "instance layers [" + layers + "]" + (env.empty() ? "" : "; " + env);
     }

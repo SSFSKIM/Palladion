@@ -32,6 +32,13 @@ TEST(Facts, ClassFactsAndManifest) {
     EXPECT_GT(f.subgroupSize, 0u);
     const std::string m = testkit::manifest(*d);
     EXPECT_NE(m.find(className(d->deviceClass())), std::string::npos) << m;
+    // The positive control on the backend's own read of its validation (design section 17): asked for and set up, it
+    // must be read as on.
+    if (testkit::options().validation) {
+        EXPECT_TRUE(d->validationState().api) << testkit::validationTag(*d);
+        if (f.backend == Backend::Metal) EXPECT_TRUE(d->validationState().shader) << testkit::validationTag(*d);
+    }
+    EXPECT_NE(m.find("\"validation\":{"), std::string::npos) << m;
     if (f.backend == Backend::Vulkan) {
         EXPECT_NE(m.find("\"shaderDrawParameters\":true"), std::string::npos) << "a vulkan_core feature (residue 13)";
         // A device without timestamps names why, so the cases that need them skip by the manifest, not silently.
@@ -529,11 +536,12 @@ TEST(Bump, AScriptedInterleavingOverlapsTheTakeBackFormAndNotTheRule) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// The scripted order against each arm of the cost measurement (forms.slang, csBumpScriptArms; one thread): no arm hands
-// out a word twice, and each counter read back is the exact demand. The rule's form and wave aggregation refuse A and
-// D and give B [2, 7) and C [7, 10); the floor form refuses all four, since A's add carries its counter past the
-// capacity and the overshoot is never handed out (what it wastes, at most a request less one word, is A's 9).
-TEST(Bump, TheScriptedOrderAgainstEachArm) {
+// A sequential value check, not a control for a race (forms.slang, csBumpScriptArms): the scripted requests replayed
+// one after another in one thread on each arm, so it cannot fail on a race, and the take-back form would pass it too.
+// It pins each arm's exact positions and demand: the rule's form and wave aggregation refuse A and D and give B [2, 7)
+// and C [7, 10); the floor form refuses all four, since A's add carries its counter past the capacity and the overshoot
+// is never handed out (what it wastes, at most a request less one word, is A's 9).
+TEST(Bump, EachArmsValuesInSequence) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
     auto script = k.compute(shaders::forms(), "csBumpScriptArms");
@@ -573,6 +581,50 @@ TEST(Bump, TheScriptedOrderAgainstEachArm) {
     EXPECT_EQ(c[6] - 2, 22u) << "the floor form: its counter is the demand (from 2)";
     EXPECT_EQ(c[8], 22u) << "wave aggregation: the demand";
     EXPECT_EQ(c[10], 10u) << "wave aggregation: the cursor";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A control for the CAS arm (forms.slang, csBumpCasScript): a losing interleaving replayed in one thread, its read and
+// its compare-and-swap apart. X's swap from a stale cursor is rejected, so no word goes twice; the same order with a
+// plain store in place of the swap hands X words Y holds, which the overlap check reports. Wave aggregation and the
+// single add need no such control: each range comes from one atomic's return, so disjointness is structural.
+TEST(Bump, TheCasRejectsAStaleAttempt) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto script = k.compute(shaders::forms(), "csBumpCasScript");
+    ASSERT_TRUE(script);
+    Builder b;
+    const uint32_t init = b.stream(32), counters = b.scratch(32), out = b.readback(32);
+    b.copy(init, counters);
+    b.compute({{counters, RW, kStageCompute}, {out, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto got = runGraph(
+        *d, g,
+        [&](List& l, uint32_t p, Frame&) {
+            if (p == 0) return l.copy(p, 0, 0, 32);
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            const uint64_t push[3] = {e->address(0), e->address(0) + 16, e->address(1)};
+            e->dispatch(script.get(), push, sizeof push, 1);
+            e->end();
+            return true;
+        },
+        {out}, {},
+        [&](Frame& f) {
+            const uint32_t c[8] = {0, 0, 2, 10, 0, 0, 2, 10};
+            std::memcpy(f.stream(g.slots[init].key, 32).data(), c, 32);
+        });
+    ASSERT_EQ(got.size(), 1u);
+    const auto v = words(got[0]);
+    EXPECT_EQ(v[0], 2u) << "X read the cursor at 2";
+    EXPECT_EQ(v[1], 2u) << "Y claimed [2, 5)";
+    EXPECT_EQ(v[2], 5u) << "X's swap from its stale 2 saw 5: rejected";
+    EXPECT_EQ(v[3], 5u) << "X's retry claimed [5, 10)";
+    EXPECT_EQ(v[4], 10u);
+    const uint32_t sizes[2] = {3, 5};
+    const uint32_t cas[2] = {v[1], v[3]}, blind[2] = {v[5], v[6]};
+    EXPECT_EQ(overlap(cas, sizes, 2), "") << "the CAS form";
+    EXPECT_EQ(overlap(blind, sizes, 2), "[2, 5) and [2, 7)") << "the blind form (the check's control)";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -639,14 +691,15 @@ TEST(Bump, ExactDemandDisjointRangesWithCarry) {
 
 struct CostPush {
     uint64_t counter = 0, pool = 0;
-    uint32_t n = 0, form = 0, mix = 0, pad = 0;
+    uint32_t n = 0, form = 0, mix = 0, loops = 0;
 };
 const char* const kCostForm[] = {"the rule's form (bumpTake)", "the take-back form (reference)", "wave aggregation",
                                  "the floor form"};
 
 // One round of csBumpCost: the dispatch alone timed by a Timestamp pair, then the counter and the pool read back.
 // The floor form's counter is the demand; its words held are counted from the pool.
-BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity, uint32_t form, uint32_t mix) {
+BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity, uint32_t form, uint32_t mix,
+                    uint32_t loops = 0) {
     Builder b;
     const uint32_t init = b.stream(16), counter = b.scratch(16), pool = b.scratch(uint64_t(capacity) * 4),
                    rc = b.readback(16), rp = b.readback(uint64_t(capacity) * 4);
@@ -670,7 +723,7 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
             if (q == 2 || q == 4) return l.timestamp(q);
             PassEncoder* e = l.compute(q);
             if (!e) return false;
-            CostPush cp{e->address(0), e->address(1), threads, form, mix, 0};
+            CostPush cp{e->address(0), e->address(1), threads, form, mix, loops};
             e->dispatch(&p, &cp, sizeof cp, threads / 64);
             e->end();
             return true;
@@ -696,9 +749,12 @@ BumpRound costRound(Device& d, Pipeline& p, uint32_t threads, uint32_t capacity,
 }
 
 // The three forms' cost without validation (the script's cost run: PALLADION_GPU_COST=1, PALLADION_GPU_NO_VALIDATION=1),
-// at the battery's mix (1 to 5 words a request) and at one word a request (the common case), with a capacity that
-// holds the whole demand and with one that holds an eighth of it. Each form is checked as it runs (the take-back form
-// is a reference and is not); the figures are [gpu-battery] lines: the median GPU time of the dispatch over the rounds.
+// indicative and untimed (not under tools/measure; the GPU possibly shared). Cells: the battery's mix (1 to 5 words a
+// request) and one 1-word request per thread, each with a capacity that holds the whole demand and one that holds an
+// eighth of it; and the loop cell, 16 one-word requests per thread on 2^16 threads against an eighth. In each cell the
+// take-back reference runs beside the arms and the rounds it fails the check are printed: a cell where it never fails
+// has no power to show a race, and says so (a capacity that holds the whole demand never takes back, so those cells
+// have none by construction). Each arm is checked every round; the figures are the median GPU time of the dispatch.
 TEST(BumpCost, ThreeFormsWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
@@ -711,30 +767,55 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
     Kernels k(*d);
     auto p = k.compute(shaders::forms(), "csBumpCost");
     ASSERT_TRUE(p);
-    constexpr uint32_t threads = 1u << 20, rounds = 5;
-    for (uint32_t mix : {0u, 1u}) {
+    constexpr uint32_t rounds = 5;
+    struct Cell {
+        uint32_t threads, mix, loops;
+        bool fits;
+        const char* what;
+    };
+    const Cell cells[] = {
+        {1u << 20, 0, 0, true, "2^20 requests of 1 to 5 words, capacity the whole demand"},
+        {1u << 20, 0, 0, false, "2^20 requests of 1 to 5 words, capacity an eighth"},
+        {1u << 20, 1, 0, true, "2^20 requests of 1 word, capacity the whole demand"},
+        {1u << 20, 1, 0, false, "2^20 requests of 1 word, capacity an eighth"},
+        {1u << 16, 2, 16, false, "2^16 threads of 16 one-word requests in a loop, capacity an eighth"},
+    };
+    for (const Cell& cell : cells) {
+        // The check sees each request as a thread of its own in the loop cell (its words carry request ids).
+        const uint32_t requests = cell.mix == 2 ? cell.threads * cell.loops : cell.threads;
+        const uint32_t checkMix = cell.mix == 2 ? 1 : cell.mix;
         uint64_t demand = 0;
-        for (uint32_t i = 0; i < threads; ++i) demand += bumpWords(i, mix);
-        for (bool fits : {true, false}) {
-            const uint32_t capacity = uint32_t(fits ? demand : demand / 8);
-            for (uint32_t form = 0; form < 4; ++form) {
-                std::vector<uint64_t> ns;
-                for (uint32_t round = 0; round < rounds; ++round) {
-                    const BumpRound r = costRound(*d, *p, threads, capacity, form, mix);
-                    if (form != 1)
-                        ASSERT_EQ(bumpProblems(r, threads, capacity, true, mix), "")
-                            << kCostForm[form] << ", mix " << mix << (fits ? ", fits" : ", an eighth") << ", round " << round;
-                    ASSERT_GT(r.gpuNs, 0u) << "no timestamp pair";
-                    ns.push_back(r.gpuNs);
+        for (uint32_t i = 0; i < requests; ++i) demand += bumpWords(i, checkMix);
+        const uint32_t capacity = uint32_t(cell.fits ? demand : demand / 8);
+        uint32_t takeBackFailed = 0;
+        std::string example;
+        for (uint32_t form = 0; form < 4; ++form) {
+            std::vector<uint64_t> ns;
+            for (uint32_t round = 0; round < rounds; ++round) {
+                const BumpRound r = costRound(*d, *p, cell.threads, capacity, form, cell.mix, cell.loops);
+                const std::string problem = bumpProblems(r, requests, capacity, form != 1, checkMix);
+                if (form == 1) {
+                    if (!problem.empty()) ++takeBackFailed, example = problem;
+                } else {
+                    ASSERT_EQ(problem, "") << kCostForm[form] << ", " << cell.what << ", round " << round;
                 }
-                std::sort(ns.begin(), ns.end());
-                std::printf("[gpu-battery] %s: %s; bump cost, %u requests of %s, capacity %s: %s %.3f ms (median of %u; "
-                            "%.3f to %.3f)\n",
-                            testkit::executor().c_str(), testkit::validationTag(*d).c_str(), threads, mix == 0 ? "1 to 5 words" : "1 word",
-                            fits ? "the whole demand" : "an eighth of it", kCostForm[form], ns[rounds / 2] / 1e6, rounds,
-                            ns.front() / 1e6, ns.back() / 1e6);
+                ASSERT_GT(r.gpuNs, 0u) << "no timestamp pair";
+                ns.push_back(r.gpuNs);
             }
+            std::sort(ns.begin(), ns.end());
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: %s %.3f ms (median of %u; %.3f to %.3f)\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what, kCostForm[form],
+                        ns[rounds / 2] / 1e6, rounds, ns.front() / 1e6, ns.back() / 1e6);
         }
+        if (takeBackFailed)
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference failed the check in %u of %u "
+                        "rounds (e.g. %s)\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what, takeBackFailed,
+                        rounds, example.c_str());
+        else
+            std::printf("[gpu-battery] %s: %s; bump cost, %s: the take-back reference never failed the check: no power\n",
+                        testkit::executor().c_str(), testkit::validationTag(*d).c_str(), cell.what);
+        RecordProperty(std::string("take_back_failed: ") + cell.what, int(takeBackFailed));
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }

@@ -82,7 +82,10 @@ std::string manifest(Device& d) {
 void writeManifest(Device& d) {
     const std::string dir = artifacts();
     if (dir.empty()) return;
-    std::ofstream(dir + "/manifest.json") << manifest(d) << "\n";
+    // Named by the run's kind, as the device reports its validation, so one executor's runs do not overwrite each other.
+    const ValidationState v = d.validationState();
+    const char* kind = v.shader ? "shader-validation" : v.api ? "api-validation" : "no-validation";
+    std::ofstream(dir + "/manifest-" + kind + ".json") << manifest(d) << "\n";
 }
 
 std::shared_ptr<Frame> admit(Device& d, const PassGraph& g) {

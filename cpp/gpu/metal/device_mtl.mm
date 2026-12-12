@@ -429,11 +429,14 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
             return x ? x : "";
         };
         const std::string layer = envSet("MTL_DEBUG_LAYER"), shader = envSet("MTL_SHADER_VALIDATION");
-        validationRead.api = !layer.empty() && layer != "0";
+        const std::string cls = NSStringFromClass([device class]).UTF8String;
+        // The debug layer wraps the device in a class of its own ("...Debug..."): that counts as well as the
+        // environment, whichever shows it.
+        validationRead.api = (!layer.empty() && layer != "0") || cls.find("Debug") != std::string::npos;
         validationRead.shader = !shader.empty() && shader != "0";
         validationRead.detail = "MTL_DEBUG_LAYER=" + (layer.empty() ? std::string("(unset)") : layer) +
                                 "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
-                                "; device class " + NSStringFromClass([device class]).UTF8String;
+                                "; device class " + cls;
     }
     if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
         return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "

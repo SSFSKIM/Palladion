@@ -52,7 +52,8 @@ bool required();
 // The directory the script gives for artifacts (PALLADION_GPU_ARTIFACTS/<executor>, created), or empty.
 std::string artifacts();
 // The capability manifest of the device (JSON: the backend's facts, features and limits, and its class), written to
-// artifacts()/manifest.json when there is a directory.
+// artifacts()/manifest-<kind>.json when there is a directory, <kind> the run's validation as the device reports it
+// (shader-validation, api-validation, no-validation).
 std::string manifest(Device&);
 void writeManifest(Device&);
 
