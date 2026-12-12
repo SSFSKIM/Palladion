@@ -1,0 +1,9 @@
+stop None
+('begin', 'start', ['AnimationBuilder'], ['s_', 'tri', 'b1'])
+('end', 'end', ['AnimationBuilder'], ['s_', 'tri', 'b1'])
+('begin', 'start', ['AnimationBuilder'], ['s_', 'tri', 'b1'])
+('end', 'end', ['AnimationBuilder'], ['s_', 'tri', 'b1'])
+('begin', 'start', ['TransformMatchingShapes'], ['b1', 's_', 'tri'])
+('end', 'end', ['TransformMatchingShapes'], ['b0', 'b1'])
+('begin', 'start', ['Wait'], ['b0', 'b1'])
+('end', 'end', ['Wait'], ['b0', 'b1'])

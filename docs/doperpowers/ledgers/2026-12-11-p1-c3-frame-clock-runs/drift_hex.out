@@ -1,0 +1,30 @@
+manim 0.20.1 fps 30; frames 18026; child frames [15, 15, 15, 6000, 3002, 8979]; child starts [0, 15, 30, 45, 6045, 9047]
+sha256 dt  146103f23ab09c8a6a40703a058df01828cba20a46ac1f633d6ecd5cefe69be7
+sha256 acc 8cae57c63be5097ee5d188c5a46dc8f14dbd85440a79711106226050fa37856d
+spot     0 child 0 dt 0x0.0p+0 acc 0x0.0p+0
+spot     1 child 0 dt 0x1.1111111111111p-5 acc 0x1.1111111111111p-5
+spot    14 child 0 dt 0x1.1111111111110p-5 acc 0x1.ddddddddddddep-2
+spot    15 child 1 dt 0x0.0p+0 acc 0x1.ddddddddddddep-2
+spot    16 child 1 dt 0x1.1111111111111p-5 acc 0x1.0000000000000p-1
+spot    29 child 1 dt 0x1.1111111111110p-5 acc 0x1.ddddddddddddep-1
+spot    30 child 2 dt 0x0.0p+0 acc 0x1.ddddddddddddep-1
+spot    31 child 2 dt 0x1.1111111111111p-5 acc 0x1.eeeeeeeeeeeefp-1
+spot    44 child 2 dt 0x1.1111111111110p-5 acc 0x1.6666666666666p+0
+spot    45 child 3 dt 0x0.0p+0 acc 0x1.6666666666666p+0
+spot    46 child 3 dt 0x1.1111111111111p-5 acc 0x1.6eeeeeeeeeeefp+0
+spot  6044 child 3 dt 0x1.1111111111000p-5 acc 0x1.92bbbbbbbbbb3p+7
+spot  6045 child 4 dt 0x0.0p+0 acc 0x1.92bbbbbbbbbb3p+7
+spot  6046 child 4 dt 0x1.1111111111111p-5 acc 0x1.92cccccccccc4p+7
+spot  9046 child 4 dt 0x1.1111111111000p-5 acc 0x1.2d6666666650cp+8
+spot  9047 child 5 dt 0x0.0p+0 acc 0x1.2d6666666650cp+8
+spot  9048 child 5 dt 0x1.1111111111111p-5 acc 0x1.2d6eeeeeeed95p+8
+spot 18025 child 5 dt 0x1.1111111110000p-5 acc 0x1.2c55555554fc4p+9
+np.arange rule (t_q = fl(q T)) equal to Manim's dt and acc, bit for bit, at 18026 of 18026 frames
+whole seconds reached: manim 600, constant period 600; seconds whose first frame with acc >= n differs: 313; first [(1, 32, 33), (2, 64, 63), (17, 514, 513), (18, 544, 543)] (n, manim's frame, constant's)
+sha256 manim fired frames e66cc8c023f0b3cb67aca0dd317415fa7a14f50481a51ac309b6317d729166aa
+0 0 0x0.0p+0 0x0.0p+0
+1 0 0x1.1111111111111p-5 0x1.1111111111111p-5
+2 0 0x1.1111111111111p-5 0x1.1111111111111p-4
+3 0 0x1.1111111111112p-5 0x1.999999999999ap-4
+4 0 0x1.1111111111110p-5 0x1.1111111111111p-3
+5 0 0x1.1111111111110p-5 0x1.5555555555555p-3

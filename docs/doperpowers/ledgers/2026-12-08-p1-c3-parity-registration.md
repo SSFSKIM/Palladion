@@ -154,3 +154,210 @@ Registered before any Palladion frame of the scene exists, on the C3 session's r
 - **Left out, and why.** The diamonds, the parabola, the axes and the text are not registered. During the zoom they run off the frame, and an ink cut by the frame's edge reads the edge, not the shape, so it carries nothing about the camera. Windowing them to what stays inside would register choices made with Manim's frames in view.
 - **Translation.** The scene is translated by the registered rules, and two departures are declared. `scene_checks` (`guard_fades`, `assert_scene_clear`) draws nothing and is a no-op. `cue` and `hold` become waits to the same times, taken from the unit's `audio/durations.json`, so a frame's absolute index is the same instant on both sides. If the translated scene does not build, or differs before the stretch for a reason outside the camera, the comparison is cut to the stretch: the scene's state at call 18's end is authored directly, declared as such, and the reason goes to the owning lane.
 - **Registration file.** `registration.json`, SHA-256 `c09c8e7dcfdd04eabc52d8197dcc8634257ca24677b9d81df2aeb8a9a37e466a`. It holds, per registered frame, its call, offset, absolute index and the index of the release's PNG (the release writes a still wait once, so the two differ), and per quantity its colour, window and Manim's reading. It is made by `register.py` (`6148adb7…c78361a`) from the release's frames and the timeline written by `timeline.py` (`d3aa2cf0…37e7e0`). The scripts and the file are local, under `~/.local/share/palladion-c3/v10/camera/s14/`, until the comparison's head commits them unchanged.
+
+## The owner set's census of updaters, list edits and waits (`V10`, 2026-12-11)
+
+Counts over the owner's reference set, measured to size rulings and ports. Nothing in this section is registered for comparison with Palladion. The scripts, and the summaries they printed, are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-v10-census-runs/`. Each script's head says how it is run. The records are not committed; each is named here by line count and SHA-256, so that a rerun can be compared with them.
+
+**Conditions, common to every pass.**
+- Manim CE 0.20.1 in the pinned venv (`tests/parity/README.md`).
+- The reference set is read at `~/.local/share/palladion-manim-ref/` and never copied.
+- `drive.py` runs each unit, one unique file of a video that defines a `construct`, in a seeded order, in the owner-set driver's sandbox, on a shadow copy of its video's scripts (`tests/parity/registration/owner_set.py`, `shadow` and `attend`, as in the owner set above).
+- Budgets per unit: 300 s of processor time and 900 s by the clock for a skipped pass; 1,800 s and 3,600 s for a full loop. No unit reached either bound.
+- Hosts: palladion-cpu, 8 wide, in `~/c1/<checkout>/`. Small reruns on a macOS host, at most 3 wide.
+- Two plays are used:
+  - The release's skipping play: one step per play at t = run_time, the renderer's clock advanced by each play's exact run time.
+  - The full loop: every frame at 30 fps through `Scene.play_internal` and `update_to_time`, with only the raster stubbed, and the clock advanced by whole frames.
+- Every figure below names the play it was taken under.
+
+**Equivalence of the committed scripts.** Each script was cut to the path-free form committed here and rerun on a few units. Its output equals what the version that made the records gave (`equivalence.out`):
+- `instrument.py` (full loop), `lists.py` (skipping) and `waits.py` each match their records on 3 units, line for line. `lists.py` also matches on the narrow scene `S03_Solvability`, with its aligned and hit lines.
+- `track.py` matches on 1 pick.
+- Of the summarisers, all but `summ2.py` print byte-identical output. `summ2.py` lost its superseded Transform-subject section; `morph.py` replaces it.
+
+### The census of live updaters on copies (full loop)
+
+- **Records.**
+  - First pass: `merged1.jsonl`, 46,556 lines, `fcc9cd05ad8f7c0f27171a8a854ad6626cd3e1c6bf4fbac3b776829f4e24a579`. That is the full loop on palladion-cpu, with its 72 scenes in 13 files replaced by `mac72.jsonl`, 949 lines, `b18b0dcc13a929530cb39b0226005375e9a21974486d4509fd1ec3a5d869250c` (`pick-mac.json`). On Linux, a font-cache miss there trips the owner's frame check, which ends the process (`os._exit`), so those scenes were run on macOS.
+  - Narrowed rerun: `run2.jsonl`, 44,788 lines, `a4da81775e8a8ae8122cc96c86a9db54da4378d98524633982d0f28b300cd2ae`. It follows every subject of a Transform-family animation, not only its first.
+- **Population.**
+  - First pass: 1,021 units, every unique file that defines a `construct`, in 333 videos; 5,115 scenes; 146,156 plays. 4 files failed to import: 2 FileNotFoundError, 1 ModuleNotFoundError, 1 ValueError. 33 scenes raised: 18 ClearanceError, 12 KeyError, 2 AttributeError, 1 NotImplementedError.
+  - Narrowed rerun: the 752 files that hold a live updater at some frame of the first pass, in 310 videos; 4,615 scenes (4,543 on palladion-cpu and the 72 on macOS); 131,288 plays.
+  - `prefilter.py` (`pick-census.json`) bounds the census statically: 1,020 of the 1,021 files lie in a video whose scripts name a way to attach an updater.
+- **Figures** (`summ2.out`): 10,897 animation leaves have a live updater on a copy, in 6,870 plays, 2,437 scenes and 640 files.
+  - Follows (a copy changes at 2 or more frames, with no dt updater among the changing copies): 766 leaves in 359 scenes and 161 files.
+  - Steps (the same, with a dt updater): 452 leaves in 215 scenes and 104 files.
+  - Cancelled (the target changes at its first update only): 294 leaves in 187 scenes and 106 files.
+  - `track.py` follows 11 leaves of these frame by frame against the frozen model (`track.jsonl`, 22 lines, `86bd8f57f56eeda97b433f161143ba7424350f87eeb11ea141d08c9ad0fd5041`).
+- **Transform subjects that carry a live updater later** (narrowed rerun; `morph.out`):
+  - Non-replacing `Transform` (12), `TransformFromCopy` (8) and `MoveToTarget` (3): 23 objects, none with dt.
+  - 5 objects, in 3 scenes, had the updater attached before the play: ap2-u10c01 `scenes.py:480` and `:484`, ap2-u11c04 `scenes.py:1367`, `S10_ThreeBins.py:130` and `:173`. The other 18 were given it after.
+  - `.animate`: 231 objects.
+
+### Later list edits through families an alignment changed (skipping play)
+
+- **Record.** `lists.jsonl`, 11,013 lines, `fdbf3b0e07103985ddaba25a0e8c2b13809c3ce8f3be1b6876b4f0486d43674b`. The summary is `lists_summary.out`.
+- **Population.** 1,021 units and 4,983 scenes. That is the first pass's 5,115 less two groups of scenes the skipping play does not reach:
+  - the 72 scenes Linux fonts stop;
+  - 60 scenes in 10 files where the owner's frame checks end the process (`os._exit(1)`) under the skipping play before those scenes run.
+  The same 4 files failed to import, and 163 scenes raised.
+- **Play-count check.** Each scene's plays are compared with the census's full loop. 407 scenes differ and are left out, which leaves 4,576 scenes and 128,752 plays.
+  - 285 differ by one play and raised in neither loop.
+  - 6 differ by one play and raised: 5 under the skipping play only, 1 in both.
+  - 96 raised under the skipping play only, with larger differences.
+  - 20 raised in neither and differ by 2 or more plays: scenes that loop on the clock.
+  - Cause: the owner's `cue` and `hold` wait until `self.renderer.time` reaches a time. The skipping play advances that clock by exact run times and the full loop by whole frames, so a cue whose target falls within a frame gains or drops a wait. All 140 videos with a differing scene read the renderer's clock; so do 322 of the 330 videos that hold a scene (the 333 less 3 whose only file fails to import: two FileNotFoundError, one ModuleNotFoundError).
+  - The left-out scenes hold no hit. Leaving them out moves the denominator only.
+- **Denominator.** 154,994 begins of the release's `Transform` family, counted by `isinstance`.
+  - 3,100 changed a family: 1,466 whose object stays (`Transform` 546, `TransformFromCopy` 909, `.animate` 11) and 1,634 replaced (`ReplacementTransform`). Every one of them gained padding copies; in 919 a member was also pushed under a new group.
+  - Unchanged: FadeIn 52,533; FadeOut 37,690; `.animate` 30,598; Indicate 13,705; Transform 3,668; ReplacementTransform 3,433; TransformFromCopy 1,116; the Grow family 8,552; nine smaller classes 599.
+  - 151,894 + 3,100 = 154,994.
+- **Narrow figure:** a later `Scene.replace` of a strict member of such a family. 10 edits in 3 scenes, 3 files and 3 videos, all through `TransformFromCopy`; in none did the alignment change the parent's own list.
+  - linalg-u2c02-complete-solution `scenes.py:193` `S03_Solvability`: 2 edits, through `:188`.
+  - linalg-u3c03-gram-schmidt `scenes.py:1108` `S09_LeastSquaresQR`: 7, through `:1098`.
+  - amc10-u2c07-recursion-telescoping `scenes.py:136` `S02_FirstTerms`: 1, through `:93`.
+  - Check 2: the three scenes rerun in the full loop give the same plays, begins and 11 hits (`check2.out`; `check2.jsonl`, 27 lines, `98cde8348f8b13239e5d8f1155a3c360782b5a59258bfdb9846ee9bed0e1959d`).
+- **Wide figure:** every later list edit through such a family. 587 edits in 44 scenes, 32 files and 28 videos (37 scenes if each `repair/` copy is counted once).
+  - By edit: `Scene.remove` 546 (in 19 scenes), `TransformMatchingTex` 21, `TransformMatchingShapes` 10, `Scene.replace` 10, `ShowSubmobjectsOneByOne` 0.
+  - By the transform's class: `TransformFromCopy` 475, `Transform` 106, `.animate` 6.
+  - In 224 removes, the alignment had also changed the parent's list.
+  - By what the SDK has today, per scene: 40 reach the edit only through classes on trunk (39 through `TransformFromCopy`, 1 through `.animate`). 3 reach it only through a plain `Transform`, and 1 through both `Transform` and `TransformFromCopy`.
+- **The 546 removes, rerun in the full loop.** `removes_summary.out`; `removes.jsonl`, 1,224 lines, `e91cc277f5e16ca635030bf3eb416946f6451ae104967232ec1893437db8c2a2`, on palladion-cpu, equal to the macOS run apart from the call serial. 19 scenes in 13 files; none raised.
+  - Of a changed family's strict members:
+    - 378 are held on the scene's list by the owner itself, which the release splits;
+    - 77 are inside another list member that holds the owner, which it splits;
+    - 70 are not in the scene at all, so the remove does nothing (all in ap2-u12c03 `scenes.py:707` `S06_Coil`);
+    - 21 stand on the list in their own right, so nothing is split.
+    378 + 77 + 70 + 21 = 546.
+  - Removals of the owner itself, which the skipping pass did not record: 20. 14 were on the list, 4 inside a group on the list, and 2 not in the scene.
+  - The 455 splits: 161 of the removed members are padding copies. They come in 24 remove calls. 12 calls remove every remaining member at once, so the holder leaves the list whole; for example apchem-u4c01 `scenes.py:1225` `S07_CompleteIonic` removes 110 in one call.
+  - The other 12 calls each remove one member and put 29 members on the list in its place (counted once per call; it is the same per object). 8 of them are padding copies, in `S09_SameEvent` (apchem-u4c01 `scenes.py:1374`) and `S03_FirstPayoff` (calcab-u6c07 `scenes.py:307`), each counted twice with its `repair/` copy. None of the 29 has points of its own. The instrument did not read the points inside their families.
+  - 426 removes are between plays. 29 are inside a play, in FadeOut's clean-up.
+
+### Lone waits, and updaters off the scene's list (skipping play)
+
+- **Record.** `waits.jsonl`, 71,598 lines, `fbd3c87eb2749e7abe7157074d45093719ad9fe3d1445d9b0d178ca879d8708b`. The summaries are `waits_summary.out` and `waits_split.out`.
+- **Population.** The list pass's: 1,021 units and 4,983 scenes, with the same failures. The same 407 scenes are left out; they hold 4,172 waits and 874 off-scene cases, which are not counted.
+- **Counted.** 48,809 lone waits in 4,505 scenes.
+  - By the call line's text, 1,792 are a literal `.wait(<number>)` or `.wait()`, and 47,017 are computed: the owner's helpers (`cue`, `hold`, `at`, `c`, `until`, `finish`, `outro` and the like) or an expression on `renderer.time`.
+  - Manim's verdict: 38,893 static and 9,916 non-static. 198 waits give `frozen_frame` themselves.
+- **D**, whether the wait's two frame counts differ (`int(d * fps)` against `len(np.arange(0, d, 1 / fps))`): 44,284 waits at 30 fps (44,085 computed, 199 literal) and 47,024 at 15 fps.
+  - For a computed wait, D is approximate. Its duration was taken from the skipping play's clock, which can differ from a render's by a fraction of a frame. D holds for nearly any duration that is not a whole number of frames.
+- **A**, a holder of a dt updater (attached through `add_updater`) off the scene's family at the wait: 975 waits. 320 of them are non-static for another reason.
+- **Static while A holds:** 655 waits in 246 scenes, 121 files and 84 videos. None gives `frozen_frame`, has another reason to update, or has a dt holder on the scene; the release makes each one static only because its holder is off the list. 12 are literal and 643 computed.
+  - By the holder's phase: after it left for good 352 (124 scenes); before its first entry 225 (136 scenes); never on the scene 59 (5 scenes); left for good and never on 18 (2 scenes); before entry and left for good 1. 352 + 225 + 59 + 18 + 1 = 655.
+  - With D at 30 fps: 605 waits, all computed. After it left 337, before entry 190, never on 59, the two mixes 18 and 1.
+  - Limits of the split: it joins each wait's play index to its scene's dt-holder spans by count, not by object identity. Its "never on" is the remainder, which also takes a holder whose updater set changed while it was off.
+- **Non-static only because of a suspended time-based updater:** 0.
+- **Updaters off the scene's list** (an object off the scene's family across a play while holding an updater; its entry line is the first play at which it is in the family):
+  - first entry with dt: 674 objects in 298 scenes, 138 files and 96 videos;
+  - first entry without dt: 6,037 objects in 1,645 scenes;
+  - return with dt: 0;
+  - return without dt: 62 objects in 33 scenes;
+  - leaving for good with dt: 387 objects in 164 scenes;
+  - leaving for good without dt: 3,558 objects in 1,023 scenes.
+  - The rows without dt are upper bounds: the instrument does not tell a counter from an absolute follower (`always_redraw`, `next_to`), whose first frame back writes Manim's value.
+  - An object that holds an updater but is never on the scene is not recorded.
+
+### `.animate` leaves that share a target (skipping play)
+
+- **Record.** `leaves.jsonl`, 23,608 lines, `a9324ed261808405e13e48370993fa222442764934dcf05255553ff0547a24bc`, written by `leaves.py` through `drive.py`'s `leaves` mode. The summary is `leaves_summary.out`. `leaves.py` and `leaves_summary.py` are committed as they ran.
+- **Population.** As in the list pass: 1,021 units in 333 videos, 4,983 scenes, 4 import failures, 163 scenes raised, 23 units exiting with status 1. The same 407 scenes are left out; they hold 1,672 plays with a `.animate` leaf. Counted: 4,576 scenes and 128,752 plays, of which 14,910 hold a `.animate` leaf.
+- **The shared target.** Each `.animate` builder replaces its mobject's one `target` when it is written, and `MoveToTarget` captures it only when the builder is built. So two builders on one object, built together (in one `play` or one group constructor), hold the later one's target.
+- **Figures.** Plays with two or more `.animate` leaves on one mobject: 11 plays in 10 scenes, 9 files, 8 videos.
+  - 8 plays share one target object, in 7 scenes (6 counting the `repair/` copy once), 6 files and 5 videos. 7 stand at the play's top level and 1 inside a `Succession`.
+  - 6 of the 8 have different builder calls, and Manim keeps only the later builder's call:
+    - osc-fr `scenes.py:763` `S10_FR2_SeriesIdea` (19 objects) and `:946` `S12_FR2_Parallel` (37), set_stroke then set_fill, so the stroke change is lost;
+    - ranal-u1c01-counting-infinity `scenes.py:1262` and `repair/scenes.py:1269` `S12_Payoff` (10 each), the same pattern;
+    - geminival-u1c01-moles-mass-spectra `scenes.py:716` `S06_MassSpectrometer`: 32 dots, each with two `set_opacity` builders of different values inside a `Succession`;
+    - amc10-u4c02-step-by-step `scenes.py:127` `S02_Journey`: one edge given set_color twice, where the later call is the scene's intent.
+  - 2 have identical calls, in amc10-u5c07-whole-numbers `scenes.py:1297` `S16_SequenceSearch` (set_color twice with one colour). Identical calls lose nothing only for absolute verbs: with an incremental verb (`shift`, `scale`, `rotate`, ...) the shared target applies the step once. None of the identical pairs here uses one.
+  - 3 plays hold separate targets, because each builder was built before the next was written:
+    - regress-g2-w5-eval929-7r0hu2 `S05_Training.py:212`;
+    - linalg-u2c05-graphs `scenes.py:285` `S03_Potentials`;
+    - c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd `S07_Inventory.py:124`.
+  - The left-out scenes hold 6 more plays with a shared target.
+- **The wider case.** Members after the first of a `Succession` or a lagged group that are `.animate` leaves, of any object: 149 plays in 91 scenes, 67 files and 47 videos; 1,315 leaves, 102 in a `Succession` and 1,213 in a lagged group. Such a member's target is a snapshot of its object when its builder was written. The pass did not record whether anything moved the object before the member began.
+- **What Palladion gives** (`V3`'s runs on trunk at 77085238, the engine's values read with `pld-ir evaluate`), and `C3`'s ruling of 2026-12-11. A chain is a change read when its animation starts, not a target copy (`AD5`; `python/palladion/mobject/animate.py` lists the named differences).
+  - Two chains of one play that set different properties both apply. `Parallel(a.animate.shift(RIGHT), a.animate.set_color(RED))` ends at (1, 0) and red in either order; `set_stroke(opacity=0.3)` beside `set_fill(opacity=0.5)` ends with both. So the four set_stroke then set_fill plays (osc-fr, ranal) dim the stroke, where Manim does not.
+  - Chains one after the other each start from the one before. Two `set_opacity` chains go to the first value and then to the second: the geminival play ends as Manim's does, by another path.
+  - Two chains that set the same property over the same frames are refused at build by the engine's `PROPERTY_CONFLICT`, identical calls included: the amc10-u4c02 play and the two amc10-u5c07 plays, as written. Manim plays the later value.
+  - Ruled: the shared target is not reproduced and gets no refusal of the SDK's own. It is a named difference of `.animate`.
+
+### `Scene.remove` by where its subject stands (skipping play)
+
+- **Record.** `rmpass.jsonl`, 82,845 lines, `43f4313493891f66e2afe83182836c50621a84c0684aade436554ade02cb080e`, written by `removes.py` through `drive.py`'s `removes` mode, 8 wide on palladion-cpu. `rm2.jsonl`, 582 lines, `2ea42d299187ba0599517d6466ee5bf01574789604d9b678d90e35affed54ba4`, is the rerun of two scenes on a macOS host. The summary is `removes_pass_summary.out`, printed over `rmpass.jsonl` with those two scenes' lines replaced by `rm2.jsonl`'s.
+- **The instrument fix.** As first run, the test of whether a member is drawn asked a `ValueTracker` for its fill opacity. That raised in two scenes, c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd `S07_Inventory.py` `S07_Inventory` and amc10-u7c01-first-fifteen `scenes.py` `S15_Recap`, and cut their records short.
+  - The committed `removes.py` counts only vector mobjects with points as drawn.
+  - The two scenes were rerun with it on a macOS host and completed with the census's play counts (24 and 27).
+  - Every other scene's record is the same under either test: the old test raised on the non-vector mobjects with points it met, and it raised only in those two scenes, so elsewhere it read vector mobjects only, which both tests treat alike.
+- **Population.** As in the list pass: 1,021 units in 333 videos, 4,983 scenes, 4 import failures, 163 scenes raised, 23 units exiting with status 1. The same 407 scenes are left out; they hold 8,212 remove subjects.
+- **Counted.** 4,576 scenes; 67,872 remove subjects in 54,267 calls, 12,071 between plays and 55,801 inside a play.
+- **Between plays,** by where the subject stands when the call is made:
+  - **An entry of the lists itself,** removed whole: 6,687 subjects in 2,906 calls; 1,303 scenes, 467 files, 256 videos.
+  - **Inside a listed entry, which the release splits:** 4,294 subjects in 253 calls; 177 scenes, 109 files, 82 videos.
+    - Counted once per call, the splits leave 194 entries on the lists in place of their holders, 191 of them drawn. The holders are mostly VGroup, MathTex, Tex, Matrix, Group and DashedLine.
+    - Examples: linalg-u4c01-determinants `scenes.py:1427` `S13_Inverse` (227 subjects); `scenes.py:1093` `S10_TwoByTwo` (182); apchem-u4c01-evidence-equations-particulate `scenes.py:1225` `S07_CompleteIonic` (127).
+  - **Off the lists, with no member of its family on them,** so there is nothing to do: 852 subjects in 167 calls; 108 scenes, 73 files, 60 videos.
+  - **Off the lists while a member of its family is on them,** so the release removes nothing: 238 subjects in 174 calls; 126 scenes, 81 files, 58 videos. By class, the six the summary prints: VGroup 195, MathTex 15, Matrix 10, Lewis 8, Axes 3, Encounter 2 (233 of the 238).
+    - Examples: linalg-u4c01-determinants `scenes.py:1427` `S13_Inverse` (7); apchem-u4c01-evidence-equations-particulate `scenes.py:762` `S04_Receipt` (6, and 6 in its `repair/` copy).
+    - **Of those, with such a member drawn** (a vector member with points whose fill or stroke opacity is above 0): 209 subjects in 149 calls; 106 scenes, 71 files, 50 videos. The examples are the same.
+  - 6,687 + 4,294 + 852 + 238 = 12,071, the between-play subjects.
+- **Inside a play,** in the removers' clean-up: 49,671 listed entries; 5,142 inside a listed entry, which the release splits; 957 off the lists with no member of their family on them (a remover cleaning up an object already gone from the lists); 31 off the lists while a member is on them. 49,671 + 5,142 + 957 + 31 = 55,801.
+- **What Palladion does, and `C3`'s ruling of 2026-12-11.** Neither change named here is on trunk at this writing.
+  - Before the timeline: trunk's `Scene.remove` takes the subject's whole family off the drawn list. `V3`'s table head makes it take off by identity at the top level, as the release does; over the 27 recorded cases that call `self.remove` before their first play, the drawn list, the pinned release and the SDK's own copy of the release's lists then agree in all 27 (7 differ on trunk).
+  - On the timeline: `V5`'s `Remove` item, as first built, takes the subject's whole family off. That differs from the release in the 238 subjects above, and on screen in the 209 with a member drawn.
+  - Ruled: where the scene-list model decides at the item, `Remove` takes off only what the lists hold, the subject itself an entry or inside a listed entry, and a subject the lists do not hold takes nothing off. Past a model stop it takes the family off, a named difference for that case alone.
+
+**Not measured.** Whether the padding copies a split puts on the list draw anything (the points inside their families). The 407 left-out scenes' list edits, waits and off-scene cases, which would need the full loop.
+
+## The scene-list model's rows head: its census, and the tree's paint order against Manim (`V3`, 2026-12-11)
+
+The rows head is the branch `c3/v3-model-table` (`.animate`, `Add` and `Remove` on the model's table; `Scene.remove` and `bring_to_back` before the timeline by identity). It is not on trunk at this writing: the figures are the branch's, at 807d9ee4a, and the tests named are trunk's. What it shows about trunk is the tree's side of the 17: in 13 of the 14 paint-order compiles and in 2 of the 3 presence compiles, what trunk draws today is not what the pinned Manim draws. Stage A computes the model's verdicts and does not read them, so these stand until the stage that reads the lists. Nothing here is registered for comparison with Palladion.
+
+The census compiles every default compile of the suite a second time on the model's arm. It compared the rows head at 807d9ee4a with 8033b20a compile by compile, on palladion-cpu. 502 compiles that stopped before are now decided: 493 had stopped on `AnimationBuilder` and 9 on `Add`. None went the other way. Decided compiles went from 7,622 to 8,130: the 502, plus 6 from the head's 8 new tests, which add 16 compiles. 106 compiles changed their stop text to the next thing the model does not play or to an order stop (`stops.py`, which states its normalisation; the classes are in `stops.out`). At ebf194ade, before the `Scene.remove` change, the figures were the same 502 and the same 17 below, with 8,126 decided; no census compile moved between the two.
+
+`pld-ir` read the 502 at each model step's frame:
+- 101 do not build on either side (K9.b glyph binding).
+- 384 draw the same on both sides.
+- 17 compiles, in 13 tests, draw differently: 14 in paint order and 3 in presence.
+
+Each of the 17 scenes was run in the pinned Manim 0.20.1 (`v3_new_diffs.py`, output `v3_new_diffs.out`). Manim agrees with the model in 16 and with the tree in 1. The runs are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-v3-rows-census-runs/`.
+
+**Paint order follows Manim's list in three cases, and the tree does not follow it in any of the three.** Manim's camera paints `scene.mobjects` in family order, each member at its last entry, so the list's order is the paint order. A play of something already on the scene changes nothing: `add_mobjects_from_animations` skips what is in the scene's family. The list moves in three ways:
+
+- **(A) A play introduces a group that is new to the scene while its members are on.** Manim's `Scene.add` of the group takes the members out of their slots and appends them in the group's order. Instances:
+  - `VGroup(t, r).animate` in test_owners `test_every_owner_remedy_builds_a_package[moved_after]`, `test_a_later_use_of_an_owner_manim_wrote_into_is_refused_with_the_facts[moved_after]` and `test_a_remedied_move_moves_what_manims_owner_holds` (two compiles);
+  - a `LaggedStart`'s group in test_transform_fade `test_a_fade_delayed_in_a_lagged_group_is_refused_and_one_first_in_it_builds` and test_transform_kin `test_a_lagged_morph_into_a_target_faded_in_before_builds_and_a_fade_beside_it_is_refused`;
+  - a `Succession`'s group in test_composition `test_a_member_a_stopped_succession_never_reaches_begins_only_at_its_end` and `test_a_stopped_succession_suspends_each_member_over_its_own_window` (two compiles);
+  - an `AnimationGroup`'s group in test_timeline `test_an_animation_of_a_handle_that_draws_and_holds_nothing_records_nothing`;
+  - `FadeOut(VGroup(r))` in test_owners `test_three_branches_ordered_draw_manims_picture`.
+
+  The tree today: an introduction of a node already on screen places nothing (presence.py's "Paint order"), so the members keep their slots. The docstring gives this as Manim's `_setup_scene`, but Manim adds the group itself, which is not in the scene.
+- **(B) `self.add` between plays appends what it adds, and moves it if it is already on.** Instances: test_owners `test_a_row_that_names_no_owner_manim_wrote_into_builds_to_the_same_bytes[7]` (two compiles) and `test_three_branches_ordered_draw_manims_picture`.
+
+  The tree today: the SDK writes it as a lone `Add` of no length, an introduction that places nothing for what is already on. Only `scene.add` before the timeline "still moves what it adds again to the top".
+- **(C) `Scene.replace`, the clean-up of a `ReplacementTransform`.** It puts the target in the source's slot and takes the target out of every list it searched before that slot. Instances: test_transform_kin (at the replacement's end), test_owners `test_three_branches_ordered_draw_manims_picture` (after its replacement), and the `[7]` compiles together with (B).
+
+  The tree today: a replacement's handle takes its source's rank. A pinned-Manim run of eight shapes with no (A) or (B) before the replace separates (C) (`cases.py`, `manim_c.py`/`manim_c.out`; the SDK side read from the wire without the engine at 0c669544d, `sdk_c.py`/`sdk_c.out`). The run used: a target faded in on top or new; a source listed or inside a listed group; a target listed before or after the source; a target inside a listed group searched before or after the source's; a target that is a member of the source's own group. In seven of the shapes the tree's rule gives Manim's picture. It differs in one: a target also held in a listed group that Manim's search reaches only after the source's slot. `Scene.replace` takes the target out only of the lists it visits before it finds the source, so Manim keeps that later entry too and paints the target there. With `add(h(p, q), j(t, r))` then `ReplacementTransform(p, t)`, Manim paints q, t, r, the tree t, q, r, and the model q, t, r. The three census instances are not that shape, which is a reading of the hand runs, not a separate run:
+  - In test_transform_kin the target is on the top-level list.
+  - In the `[7]` compiles the source's slot is top-level.
+  - In `three_branches` Manim's search takes `t` out of `j` before it reaches `p` in `h`.
+
+  So each differs because (A) or (B) had already moved the source's slot in Manim and not in the tree.
+
+**Naming.** Before this head none of the three was named as a difference anywhere on trunk: not in the timeline's or presence's docstrings, not on the coverage page (`2026-12-05-p1-c3-coverage.md`, `p1-c3-coverage/`), and not in the parity registration ledger. The coverage page's `layers` row says paint order is "by `z_index`, then by the order in which nodes were introduced". The head names A, B and C in `presence.py`'s "Paint order" until presence reads the lists (A and B at 50108f968, C at 187816b44 once the run above had separated it).
+
+**Presence.** All three cases side with the model.
+- test_transform_morph `test_the_target_is_read_where_it_stands_at_the_morphs_end` and test_transform_follow `test_both_named_differences_in_one_case`: Manim draws `b` from the start of the play that moves it beside the morph, because that play adds `b`, which was not on. The tree brings `b` on at the morph's end. The first test's docstring names this as a difference, which is to be decided against Manim, not kept by default.
+- test_timeline `…draws_and_holds_nothing…`: the model matches Manim's list, but the object has no points, so nothing differs on screen.
+
+**The tree is right in one case.** test_transform_matching `test_a_mapped_target_piece_moved_before_is_refused_and_one_moved_back_builds`, at frame 2. The model's own list is Manim's, `[b1, s_, tri]` (`sdk_tms3.out`), but its wire draws the SDK stand-in `t.morph`, the morph of `s_` into `b0` (`sdk_tms2.out`), above `tri` instead of in `s_`'s slot. A reviewer traced it to machinery that predates the head: the `after` map given to `_model_order` is empty for that TransformMatchingShapes, so `t.morph` has no source slot and takes the "else on top" fallback (`presence.py:613-614`). Why `after` stays empty was not pinned down.
+
+**Read, not run.**
+- In test_transform_fade's compile, Manim's `FadeTransform` puts its target copy under `o`, inside the `LaggedStart`'s group, while both sides draw `f.target.0` on top: the tree because `FadeTransform.places` (`morph/fade.py`) puts the copies at the front, as for a lone play; the model because its copy is a `Made` with no node, which takes the same fallback. At frame 0 the copy is transparent. This was read from the code; frames 1–44, while the copy fades in, were not run and the census does not read them.
+- Why `_model_order`'s `after` map is empty for test_transform_matching's TransformMatchingShapes.
+
+**`Scene.remove` before the timeline.** The same head made `Scene.remove` before the timeline take its subjects off by identity at the top level, as Manim's does (`extract_families=False`). Pruning inside an owner still goes by family. Of the 27 recorded cases that call `self.remove` before their first play:
+- At the head, all 27 agree three ways: the SDK's drawn list, its `_manim` list, and the pinned Manim's `scene.mobjects` after the same calls (`remove_check.py`, `remove_manim.py`; inputs `remove_prefixes.out`, outputs `remove_head.out`, `remove_manim.out`).
+- At 495fb07a1, 7 differed (`remove_base.out`). Five of them are the wires that moved, gen0204, own0010, own0160, own0734 and own0765, each now drawing what Manim's list holds. The other two, gen0064 and gen0279, are refused either way, by refusals that come later in the script.
