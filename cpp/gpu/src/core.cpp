@@ -61,6 +61,7 @@ template <class F, class... A>
 void callOut(F& f, A&... a) noexcept {
     f(a...);
 }
+static_assert(noexcept(runAll(std::declval<Deferred&>())), "a callback's throw terminates at the throw");
 
 // The device's lock, and the callbacks a hold of it defers: a budget's room waiters, whatever credit made room for them
 // (a completion, a list's end, a drop, a resize, a destructor), and what a destructor made, since a destructor may run
@@ -712,6 +713,7 @@ public:
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t budgetUnderruns_ = 0;  // credits past what a budget had charged (BudgetImpl::credit), under the lock
+    size_t recordingsAlive_ = 0;    // recordings made and not yet destroyed (a closing device's check), under the lock
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
     ValidationState validationState() const override { return backend_->validationState(); }
 
@@ -1477,6 +1479,7 @@ RecordingImpl::~RecordingImpl() {
         if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
         else maybeDone(d);
         releaseHeld(d);
+        --dev->recordingsAlive_;
     }
     dev->m_.settle(d);
 }
@@ -1995,42 +1998,38 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / 8), nullptr);
 }
 
-// A closing device runs no callback, and destroys what its callers handed it while the core is whole:
-//  1. Under the lock, closing is set first: from here no callback runs (what a credit or a destructor defers is kept,
-//     never run), and a completion arriving late delivers nothing (backendFinished, backendLost and the pump return).
-//  2. Still under the lock, every container that can own a caller's capture or handle is detached from the core: the
-//     budgets' room waiters (into the discarded callbacks), the pending callbacks (likewise), the submissions with
-//     their completion callbacks, recordings and uploads, and the queued and in-flight uploads.
-//  3. The backend shuts down: every submission it was given has ended, so no memory the detached submissions hold is
-//     in use, and its completion thread calls in no more.
-//  4. Outside the lock, in this order, with the core's members and the backend's allocations whole: the submissions'
-//     completion callbacks, then the submissions (their recordings, frames and products), then the uploads (staging
-//     freed, then their ranges), then the discarded callbacks, repeatedly until none is left. What these free
-//     credits budgets, which now wakes no one.
+// Closed by its owner after wait(mark()) has returned, with no call into it in flight and no recording left (gpu.h,
+// Device): an undelivered submission or a recording still alive is fatal, by name. Then, on this one thread:
+//  1. Under the lock, closing is set: from here no room waiter is called and nothing deferred runs; what a credit or
+//     a destructor defers is kept and destroyed outside the lock.
+//  2. Still under the lock, the room waiters (into what is kept) and the queued uploads are detached, and the uploads'
+//     staging is freed.
+//  3. Outside the lock, the uploads go (their ranges' last handles credit the resident budget, which wakes no one),
+//     then what was kept, repeatedly until none is left: a capture owning a last handle credits from its destruction,
+//     never inside a list being iterated.
+//  4. The backend shuts down, and the staging of uploads still in flight is freed.
 DeviceImpl::~DeviceImpl() {
-    std::map<Serial, std::unique_ptr<SubmissionState>> subs;
     std::vector<Upload> queued;
-    std::map<Serial, std::vector<Upload>> inFlight;
     {
         DeviceLock l(m_);
+        const char* what = nullptr;
+        size_t n = 0;
+        if (!subs_.empty()) what = "submissions not yet delivered (wait for Device::mark() first)", n = subs_.size();
+        else if (recordingsAlive_) what = "recordings still alive (let every recording go first)", n = recordingsAlive_;
+        if (what) {
+            std::fprintf(stderr, "palladion gpu: a device closed with %zu %s\n", n, what);
+            std::abort();
+        }
         m_.close();
         for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
-        subs.swap(subs_);
         queued.swap(queuedUploads_);
-        inFlight.swap(uploadsInFlight_);
-    }
-    backend_->shutdown();
-    for (auto& [serial, s] : subs) s->waiters.clear();
-    subs.clear();
-    {
-        DeviceLock l(m_);
         for (Upload& u : queued) freeAlloc(u.staging);
-        for (auto& [serial, a] : inFlight)
-            for (Upload& u : a) freeAlloc(u.staging);
     }
     queued.clear();
-    inFlight.clear();
     m_.destroyDiscarded();
+    backend_->shutdown();
+    for (auto& [serial, a] : uploadsInFlight_)
+        for (Upload& u : a) freeAlloc(u.staging);
 }
 
 Serial DeviceImpl::finished() const {
@@ -2119,6 +2118,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     {
         DeviceLock l(m_);
         r->dev = this;
+        ++recordingsAlive_;
         r->id_ = ++recordingIds_;
         r->frame = std::static_pointer_cast<FrameImpl>(frameIn);
         r->graph = std::make_shared<const PassGraph>(graph);
@@ -2666,7 +2666,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 
 void DeviceImpl::pump() {
     DeviceUniqueLock l(m_);
-    if (delivering_ || m_.closing()) return;
+    if (delivering_) return;
     delivering_ = true;
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
@@ -2705,7 +2705,7 @@ void DeviceImpl::pump() {
                     if (r->copyFailed) o = Outcome::Invalidated;
             }
             st.outcome = o;
-            if (o != Outcome::Completed && worst == Outcome::Completed) worst = o;
+            if (o == Outcome::Failed || (o == Outcome::Invalidated && worst == Outcome::Completed)) worst = o;
             SegmentEventImpl ev;
             ev.seg = seg;
             ev.c.serial = serial, ev.c.outcome = o, ev.c.errors = s.errors + st.errors;
@@ -2724,7 +2724,7 @@ void DeviceImpl::pump() {
                 rec->poisoned = true;  // its later segments are Invalidated
                 if (ev.rejected && o == Outcome::Completed) {
                     st.outcome = Outcome::Failed;
-                    if (worst == Outcome::Completed) worst = Outcome::Failed;  // its submission's too (gpu.h, Outcome)
+                    worst = Outcome::Failed;  // its submission's too, over Invalidated (gpu.h, Outcome)
                 }
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
@@ -2995,7 +2995,6 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
                                  uint64_t gpuEndNs) {
     {
         DeviceLock l(m_);
-        if (m_.closing()) return;  // a closing device delivers nothing
         auto it = subs_.find(serial);
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
@@ -3009,7 +3008,6 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
 void DeviceImpl::backendLost(const std::string& what) {
     {
         DeviceLock l(m_);
-        if (m_.closing()) return;
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;

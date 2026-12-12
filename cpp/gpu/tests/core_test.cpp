@@ -32,6 +32,9 @@ constexpr uint64_t KiB = 1024;
 struct Fixture {
     std::unique_ptr<TraceDevice> t;
     ~Fixture() {
+        // What a case leaves undelivered, deliberately or at a failed assertion, completes cleanly here, so the device
+        // closes as the contract asks (gpu.h, Device). The case's recordings went before (declared after this).
+        t->completeAll();
         EXPECT_EQ(t->badFrees(), 0u) << "the core freed an allocation that was not alive";
         EXPECT_EQ(t->lifetimeViolations(), 0u) << t->lastLifetimeViolation();
         EXPECT_EQ(detail::budgetUnderruns(t->device()), 0u) << "a budget was credited past what it had charged";
@@ -1173,34 +1176,77 @@ TEST(Device, AClosingDeviceDestroysWhatItsWaitersOwnAndCallsNone) {
     }
 }
 
-// A closing device delivers nothing, and destroys an undelivered submission's completion callback, here the owner of a
-// frame's last handle and of a recording of it still recording, while the core is whole.
-TEST(Device, AClosingDeviceDestroysAnUndeliveredCompletionsCallback) {
-    bool called = false;  // outlives the device
+// A device closed with a submission not yet delivered, or with a recording still alive, ends the process by name (the
+// close's contract, gpu.h, Device), in every build.
+void closeWithASubmissionUndelivered() {
     auto t = TraceDevice::create(DeviceClass::VulkanCore);
     Device& d = t->device();
     Builder b;
     b.compute({{b.scratch(), W, kStageCompute}});
     const PassGraph g = b.build();
-    auto f1 = d.admit(d.frameBudget(), d.need(g)).frame;
-    auto r = d.record(f1, g);
-    ASSERT_TRUE(Fixture::recordAll(*r, g));
-    Serial s = 0;
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
     {
+        auto r = d.record(frame, g);
+        Fixture::recordAll(*r, g);
         const SegmentRef ref{r, 0};
-        s = d.submit({&ref, 1});
+        d.submit({&ref, 1});
     }
-    ASSERT_NE(s, 0u);
-    Reservation small;
-    small.scratch = 1 * KiB;
-    auto f2 = d.admit(d.frameBudget(), small).frame;
-    ASSERT_TRUE(f2);
-    auto r2 = d.record(f2, g);
-    ASSERT_EQ(r2->state(), RecordingState::Recording);
-    d.onComplete(s, [f2, r2, &called](const Completion&) { called = true; });
-    f2.reset(), r2.reset(), r.reset(), f1->release(), f1.reset();
+    frame.reset();
     t.reset();
-    EXPECT_FALSE(called);
+}
+void closeWithARecordingAlive() {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = d.record(d.admit(d.frameBudget(), d.need(g)).frame, g);
+    t.reset();
+}
+TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");
+    EXPECT_DEATH(closeWithARecordingAlive(), "closed with 1 recordings still alive");
+}
+
+// A submission's outcome is the worst of its segments' after their hooks, Failed over Invalidated: here one segment
+// Invalidated (it reads a product whose producer failed) and one rejected in its hook, in either order.
+TEST(Submit, ASubmissionIsFailedWhenAnySegmentFailsAndAnotherIsInvalidated) {
+    for (bool rejectedFirst : {false, true}) {
+        SCOPED_TRACE(rejectedFirst ? "the rejected segment first" : "the invalidated segment first");
+        Fixture f;
+        auto frame = f.admit(16 * KiB);
+        auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "p"}}, "p");
+        Builder producer;
+        producer.compute({{producer.product(true, 256), W, kStageCompute}});
+        auto rp = f.record(frame, producer.build(), Bindings{{{p, 0, nullptr, 0}}});
+        Builder reader;
+        const uint32_t x = reader.product(false, 256);
+        reader.compute({{x, R, kStageCompute}, {reader.scratch(), W, kStageCompute}});
+        auto ri = f.record(frame, reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
+        Builder plain;
+        plain.compute({{plain.scratch(), W, kStageCompute}});
+        auto rr = f.record(frame, plain.build());
+        rr->onSegment([](SegmentEvent& e) { e.reject("not wanted"); });
+        const Serial s1 = f.submit(rp, 0);
+        ASSERT_NE(s1, 0u);
+        const std::array<SegmentRef, 2> both = rejectedFirst ? std::array<SegmentRef, 2>{{{rr, 0}, {ri, 0}}}
+                                                             : std::array<SegmentRef, 2>{{{ri, 0}, {rr, 0}}};
+        const Serial s2 = f.d().submit(both);
+        ASSERT_NE(s2, 0u);
+        Outcome seen = Outcome::Completed;
+        f.d().onComplete(s2, [&](const Completion& c) { seen = c.outcome; });
+        ASSERT_TRUE(f.t->complete(s1, true, "a fault"));
+        ASSERT_TRUE(f.t->complete(s2));
+        EXPECT_EQ(seen, Outcome::Failed);
+        Outcome thrown = Outcome::Completed;
+        try {
+            f.d().wait(s2);
+        } catch (const SubmissionFailed& e) {
+            thrown = e.outcome;
+        }
+        EXPECT_EQ(thrown, Outcome::Failed);
+    }
 }
 
 // Segment 0 and then segment 1 of a one-segment recording in one batch: the second is refused before it is read.

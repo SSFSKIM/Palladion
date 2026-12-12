@@ -137,7 +137,8 @@ enum class Outcome : uint8_t {
     Completed,
     // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission
     // carrying several frames' segments is Failed when any one of them is; a frame's own outcome is read from its
-    // segments, not from the submission.
+    // segments, not from the submission. A submission's outcome is the worst of its segments' after their hooks:
+    // Failed over Invalidated over Completed.
     Failed,
     Invalidated,  // it read a product, an upload or a carried slot whose last writer failed, was rejected or was
                   // invalidated; or an earlier segment of its own recording failed or was rejected
@@ -768,6 +769,10 @@ struct SegmentRef {
 
 class Device {
 public:
+    // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
+    // and no recording left (every handle let go). A submission not yet delivered, or a recording still alive, is fatal
+    // at the close, by name, in every build; a call still in flight on another thread is the caller's error, which no
+    // check sees. The close calls no room waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
@@ -811,7 +816,8 @@ public:
     // GPU work. What a readback and a close need.
     virtual Serial mark() = 0;
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
-    // produces frames calls it.
+    // produces frames calls it. wait(mark()) always returns, a lost device's included: every submission outstanding
+    // on a lost device is delivered as Failed.
     virtual Completion wait(Serial) = 0;
     // The last serial known finished (every one up to it has).
     virtual Serial finished() const = 0;
