@@ -1,0 +1,7 @@
+at 3ddd11889 (c3/v1-remover-restore)
+clock exact
+refused: builtins.NotImplementedError
+code: None
+text:
+a group with intervals of its own inside a Succession that rescales or remaps time, or whose members are not whole frames, is left to Manim's frame sampling, which V5 registers: write the Succession as a Sequential, or give it a linear rate and its members' run time
+raised at: timeline/compile.py:472 in succession
