@@ -48,7 +48,8 @@ Diagnostics validate_snapshot(const schema::FrameSnapshot& snapshot, std::uint32
 
 /// The same over a serialized snapshot (root FrameSnapshot), which `Full` verifies
 /// as a FlatBuffer first: a buffer that does not verify is one SNAPSHOT_INVALID
-/// error; `Producer` only a buffer large enough to exceed the verifier's table limit.
+/// error; `Producer` only a buffer large enough to exceed the verifier's table limit
+/// (verifier.h), which no FlatBuffer is.
 Diagnostics validate_snapshot(std::span<const std::uint8_t> buffer, std::uint32_t shutter_steps,
                               SnapshotChecks checks = SnapshotChecks::Full);
 

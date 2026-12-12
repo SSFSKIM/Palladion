@@ -5,10 +5,13 @@
 #include <initializer_list>
 #include <utility>
 #include <memory>
+#include <optional>
 #include <string>
 #include <vector>
 
+#include "palladion/ir/keys.h"
 #include "palladion/ir/snapshot.h"
+#include "palladion/ir/verifier.h"
 
 namespace palladion::ir {
 namespace {
@@ -542,6 +545,40 @@ TEST(ValidateSnapshot, RefusesZeroStepsAndUnverifiedBuffers) {
   const Diagnostics d = validate_snapshot(junk, 4);
   ASSERT_EQ(d.items().size(), 1u);
   EXPECT_TRUE(d.contains("SNAPSHOT_INVALID"));
+}
+
+TEST(ValidateSnapshot, AFrameOfMoreTablesThanFlatBuffersDefaultAdmitsValidatesAndHasAKey) {
+  // FlatBuffers' default verifier admits 1,000,000 tables; a frame of a third of a million filled
+  // draws at one shutter step holds more. The smallest such frame: Shape{}'s 21 tables and
+  // filled overlay draws of 3 tables each (Draw2D, PathGeometry, SolidPaint), to 1,000,002.
+  constexpr std::uint32_t kDefaultMaxTables = 1'000'000, kShapeTables = 21;
+  constexpr std::uint32_t extra = (kDefaultMaxTables - kShapeTables) / 3 + 1;
+  constexpr std::uint32_t tables = kShapeTables + 3 * extra;
+  S::FrameSnapshotT f = snapshot(Shape{});
+  auto& draws = f.overlay->steps[0]->draws;
+  draws.reserve(draws.size() + extra);
+  for (std::uint32_t i = 0; i < extra; ++i) draws.push_back(draw2d(1));
+  const std::vector<std::uint8_t> buffer = pack(f);
+  auto admits = [&](flatbuffers::uoffset_t max_tables) {
+    flatbuffers::Verifier::Options o = verifier_options();
+    o.max_tables = max_tables;
+    flatbuffers::Verifier v(buffer.data(), buffer.size(), o);
+    return v.VerifyBuffer<S::FrameSnapshot>(nullptr);
+  };
+  ASSERT_GT(tables, kDefaultMaxTables);
+  ASSERT_TRUE(admits(tables) && !admits(tables - 1)) << "the frame holds " << tables << " tables";
+  flatbuffers::Verifier by_default(buffer.data(), buffer.size());
+  EXPECT_FALSE(by_default.VerifyBuffer<S::FrameSnapshot>(nullptr));  // what refused it before
+
+  for (const SnapshotChecks checks : {SnapshotChecks::Full, SnapshotChecks::Producer}) {
+    const Diagnostics d = validate_snapshot(buffer, 1, checks);
+    std::string messages;
+    for (const Diagnostic& x : d.items()) messages += x.message + "\n";
+    EXPECT_TRUE(d.items().empty()) << messages;
+  }
+  const std::optional<Hash> key = frame_key(buffer);
+  ASSERT_TRUE(key);
+  EXPECT_EQ(*key, frame_key(*flatbuffers::GetRoot<S::FrameSnapshot>(buffer.data())));
 }
 
 }  // namespace
