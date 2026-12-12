@@ -182,6 +182,27 @@ def test_a_model_stop_after_the_remove_leaves_its_answer():
     assert got == {"f": [True] * 10}
 
 
+@pytest.mark.xfail(strict=True, raises=AssertionError,
+                   reason="the scene-list model stops before the timeline for a class off its table anywhere in "
+                          "the scene (Create), so Remove takes its subjects as given: waits for V3 to make per-item "
+                          "stops positional")
+def test_a_class_off_the_models_table_after_the_remove_leaves_its_answer():
+    """`f` alone, `Remove(VGroup(f))`, then a `Create`: Manim's `self.remove` does nothing,
+    so `f` stays drawn."""
+    from palladion import Circle, Create
+
+    f = _keyed("f")
+    got = _drawn([f], Remove(VGroup(f), key="r"), "f", after=(Create(Circle()),))
+    assert got == {"f": [True] * 10}
+
+
+def test_removing_a_listed_groups_member_takes_it_off_and_leaves_the_rest_drawn():
+    a, b = _keyed("a"), _keyed("b")
+    r = Remove(a, key="r")
+    assert _drawn([VGroup(a, b)], r, "a", "b") == {"a": UP_TO_THE_REMOVE, "b": [True] * 10}
+    assert r.removes() == (a,)
+
+
 def test_a_morph_asks_what_a_remove_takes_off_in_its_compile(monkeypatch):
     """A morph's plan may ask an earlier `Remove` before that item's own plan: it asks in its
     compile (`_removes_in`), not the item's answer as given."""
