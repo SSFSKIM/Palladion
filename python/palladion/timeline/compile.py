@@ -411,7 +411,7 @@ class Compiler(PresenceMixin):
                     "it the run_time that ends it there.")
             if isinstance(it, Sequential) and id(it) not in flat:
                 parent = self.places[id(it)].parent
-                items = ", ".join(type(played(c)).__name__ for c in it.items)
+                items = ", ".join(_as_member(c) for c in it.items)
                 raise NotImplementedError(
                     f"the Sequential at {_line(it)} sits below a {type(parent).__name__} (at {_line(parent)}): its "
                     "later items begin after its root child does, and under " + clock + " every animation of a "
@@ -2625,6 +2625,22 @@ def _rate_traces(a: Item) -> None:
                 "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
                 "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
                 f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _as_member(item) -> str:
+    """How an item of a Sequential is written as a member of the Succession F2's remedy
+    names: a Parallel as an AnimationGroup, a Sequential as a Succession, of their items in
+    turn; an `.animate` by its subject; an animation by its class."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    if isinstance(item, Parallel):
+        return f"AnimationGroup({', '.join(_as_member(c) for c in item.items)})"
+    if isinstance(item, Sequential):
+        return f"Succession({', '.join(_as_member(c) for c in item.items)})"
+    if isinstance(item, AnimationBuilder):
+        subject = item.mobjects[0] if item.mobjects else None
+        return f"{type(subject).__name__}.animate" if subject is not None else ".animate"
+    return type(played(item)).__name__
 
 
 def _fps_text(fps) -> str:

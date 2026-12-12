@@ -541,6 +541,23 @@ def test_f2_a_sequential_below_a_parallel_is_refused_and_its_succession_builds()
     _manim(TL.Parallel(P.Succession(P.FadeIn(d), P.FadeIn(e)), P.FadeIn(f, run_time=2))).to_wire()
 
 
+def test_f2_the_succession_remedy_writes_a_nested_parallel_as_an_animation_group() -> None:
+    """Review finding 6: the remedy names what builds (a Parallel inside is an AnimationGroup
+    there, an `.animate` its subject's), and the remedy as worded builds."""
+    def scene(fixed: bool):
+        a, b, c, d = P.Dot(), P.Square(), P.Circle(), P.Triangle()
+        inner = (P.AnimationGroup(P.FadeIn(a), P.FadeIn(b)) if fixed else TL.Parallel(P.FadeIn(a), P.FadeIn(b)),
+                 c.animate.shift(P.RIGHT))
+        first = P.Succession(*inner) if fixed else TL.Sequential(*inner)
+        return _manim(TL.Parallel(first, P.FadeIn(d, run_time=3)), mobjects=(c,))
+
+    _refused(scene(False), r"the Sequential at .*test_frame_clock\.py:\d+ sits below a Parallel \(at .*\): "
+             + re.escape(f"its later items begin after its root child does, and under {CLOCK} every animation of a "
+                         "root child runs on Manim's progress from the child's start. Write it as "
+                         "`Succession(AnimationGroup(FadeIn, FadeIn), Circle.animate)`."))
+    scene(True).to_wire()
+
+
 def test_f2_a_sequential_reached_only_through_sequentials_is_flattened_not_refused(monkeypatch) -> None:
     d, e = P.Dot(), P.Square()
     a, b = P.FadeIn(d, run_time=0.52), P.FadeIn(e, run_time=0.52)
