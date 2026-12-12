@@ -91,6 +91,11 @@ struct Kept {
   std::vector<Piece> pieces;
   std::size_t length = 0;  // the list's draws
   std::vector<ir::Hash> groups;
+  // By group: its leaves (of four records, D18) when the group held a record written again when
+  // it was last hashed, else empty. A group that holds a varying node's record keeps its 16 KiB of
+  // leaves, so a record written again in place remakes its own leaf and not the group's 512;
+  // other groups keep none (keeping every leaf would follow the list's length, D6).
+  std::vector<std::vector<ir::Hash>> leaves;
   bool has_list = false;
   // Each mover's place among its parent's constant children (OpenedScene::Impl::movers), from
   // its rank at this scene's instant: placed again only when its rank's step ran in an advance.
@@ -188,6 +193,9 @@ class Writer {
   /// slots, a varying node's by reference to its kept block.
   std::shared_ptr<const OverlayStep> overlay_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
+  /// Scene k's overlay header (D18): the view group's world transform as a 2D affine and its
+  /// inherited stroke scale; none without a view group.
+  std::optional<OverlayHeader> header(std::size_t k);
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;

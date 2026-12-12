@@ -359,7 +359,8 @@ std::size_t Worker::state_bytes() const {
   auto once = [&](const void* p) { return p && counted.insert(p).second; };
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
-  std::size_t out = sizeof(State) + s_->scenes.capacity() * sizeof(State::StepScene);
+  std::size_t out = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() +
+                    s_->scenes.capacity() * sizeof(State::StepScene);
   const EvaluatedScene& shell = s_->resident_view.shell;
   out += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
          shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
@@ -367,7 +368,9 @@ std::size_t Worker::state_bytes() const {
     std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() +
                     k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
                     k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
-                    k.movers.capacity() * sizeof(detail::Kept::Placed);
+                    k.movers.capacity() * sizeof(detail::Kept::Placed) +
+                    k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
+    for (const std::vector<ir::Hash>& l : k.leaves) b += l.capacity() * sizeof(ir::Hash);
     for (const detail::Kept::Node& n : k.nodes) {
       if (!n.block || !once(n.block.get())) continue;
       b += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);

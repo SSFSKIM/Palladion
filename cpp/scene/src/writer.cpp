@@ -820,45 +820,79 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   }
   if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
   const auto t1 = std::chrono::steady_clock::now();
-  // L2 over the list's leaves of four (form A, D18): the groups over the stretch between the
-  // common prefix and suffix of this list's pieces and the previous instant's (or from the prefix
-  // on, when the length changed), and those holding a record written again; every group the
-  // first time. A group is kGroupRecords records by position.
+  // L2 over the list's leaves of four (form A, D18). Hashed again: the groups over the stretch
+  // between the common prefix and suffix of this list's pieces and the previous instant's (or from
+  // the prefix on, when the length changed), whole; and the groups holding a record written again,
+  // whole the first time and then by the leaves of the records written, from the leaves the group
+  // keeps (Kept::leaves); every group the first time. A group is kGroupRecords records by position.
   constexpr std::size_t kGroupRecords = kLeafGroup * kLeafRecords;
   const std::size_t n = list.size(), leaves = leaf4_count(n), groups = leaf_groups(leaves);
   counts.overlay_groups += groups;
-  std::vector<std::pair<std::size_t, std::size_t>> stale;  // [first group, last group]
-  if (!kept.has_list) {
-    if (groups) stale.emplace_back(0, groups - 1);
-  } else {
+  std::vector<char> whole(groups, kept.has_list ? 0 : 1);  // by group: every leaf made again
+  if (kept.has_list) {
     const std::size_t prefix = common(kept.pieces, pieces, false);
     if (prefix < n || kept.length != n) {
       const std::size_t end = kept.length == n ? n - common(kept.pieces, pieces, true) : n;
-      if (end > prefix) stale.emplace_back(prefix / kGroupRecords, (end - 1) / kGroupRecords);
-      else if (groups && kept.length != n) stale.emplace_back(groups - 1, groups - 1);  // a shorter last group
+      if (end > prefix)
+        std::fill(whole.begin() + std::ptrdiff_t(prefix / kGroupRecords),
+                  whole.begin() + std::ptrdiff_t((end - 1) / kGroupRecords + 1), 1);
+      else if (groups && kept.length != n)
+        whole[groups - 1] = 1;  // a shorter last group
     }
-    for (const auto& [at, count] : written) stale.emplace_back(at / kGroupRecords, (at + count - 1) / kGroupRecords);
-    std::sort(stale.begin(), stale.end());
   }
-  // The stale groups' leaves, made at once (the many-input routine's batches span groups).
-  std::vector<std::size_t> rehash;  // stale groups, ascending, once each
-  std::vector<std::size_t> at;      // their leaves, in order
-  std::size_t done = 0;             // groups below this one are taken already
-  for (const auto& [g0, g1] : stale)
-    for (std::size_t g = std::max(done, g0); g <= g1; ++g, done = g) {
-      rehash.push_back(g);
+  kept.groups.resize(groups);
+  kept.leaves.resize(groups);
+  std::vector<char> holds(groups, 0);  // by group: holds a record written again
+  std::vector<char> stale(groups, 0);
+  for (const auto& [at, count] : written)
+    for (std::size_t g = at / kGroupRecords; g <= (at + count - 1) / kGroupRecords; ++g) holds[g] = 1;
+  for (std::size_t g = 0; g < groups; ++g) {
+    if (holds[g] && kept.leaves[g].empty()) whole[g] = 1;
+    stale[g] = whole[g] || holds[g];
+  }
+  // The leaves to make, ascending, at once (the many-input routine's batches span groups): a whole
+  // group's every leaf, and in another group the leaves of its records written again (`written`
+  // is in list order).
+  std::vector<std::size_t> part;
+  for (const auto& [r, count] : written)
+    for (std::size_t l = r / kLeafRecords; l <= (r + count - 1) / kLeafRecords; ++l)
+      if (!whole[l / kLeafGroup] && (part.empty() || part.back() != l)) part.push_back(l);
+  std::vector<std::size_t> at;
+  for (std::size_t g = 0, y = 0; g < groups; ++g)
+    if (whole[g]) {
       for (std::size_t l = g * kLeafGroup; l < std::min(leaves, (g + 1) * kLeafGroup); ++l) at.push_back(l);
+    } else {
+      for (; y < part.size() && part[y] / kLeafGroup == g; ++y) at.push_back(part[y]);
     }
   std::vector<Hash> made(at.size());
   const RecordEncoder encode = [&list](std::size_t r, std::uint8_t* out) { return encode_draw2(*list[r], out); };
   Leaf4Hasher local;
   (ctx_.leaves ? *ctx_.leaves : local).hash(n, at, encode, made.data());
-  kept.groups.resize(groups);
-  std::size_t from = 0;  // the first of a group's leaves in `made`
-  for (std::size_t g : rehash) {
-    const std::size_t count = std::min(leaves, (g + 1) * kLeafGroup) - g * kLeafGroup;
-    kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t x) -> const Hash& { return made[from + x]; });
-    from += count;
+  counts.overlay_leaves_hashed += at.size();
+  // Each group's leaves: kept ones updated in place, a whole group's from `made` (kept when the
+  // group holds a record written again, dropped otherwise).
+  std::size_t x = 0;  // into `at` and `made`, in order
+  for (std::size_t g = 0; g < groups; ++g) {
+    if (!stale[g]) continue;
+    const std::size_t first = g * kLeafGroup, count = std::min(leaves, first + kLeafGroup) - first;
+    std::vector<Hash>& keep = kept.leaves[g];
+    if (whole[g]) {
+      if (holds[g]) {
+        keep.assign(made.begin() + std::ptrdiff_t(x), made.begin() + std::ptrdiff_t(x + count));
+        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+      } else {
+        keep.clear();
+        keep.shrink_to_fit();
+        kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return made[x + y]; });
+      }
+      x += count;
+    } else {
+      while (x < at.size() && at[x] < first + count) {
+        keep[at[x] - first] = made[x];
+        ++x;
+      }
+      kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t y) -> const Hash& { return keep[y]; });
+    }
     ++counts.overlay_groups_hashed;
   }
   kept.pieces = std::move(pieces);
@@ -868,15 +902,21 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   if (ctx_.check && hash != overlay_list_hash(list)) {
     std::fprintf(stderr,
                  "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's list hash differs from the one "
-                 "made from scratch (a group not hashed again)\n",
+                 "made from scratch (a group or a leaf not hashed again)\n",
                  static_cast<long long>(ctx_.frame), ctx_.steps, k);
     std::abort();
   }
-  auto out = make_overlay_step(std::move(list), std::move(blocks), std::nullopt, hash);
+  auto out = make_overlay_step(std::move(list), std::move(blocks), header(k), hash);
   const auto t2 = std::chrono::steady_clock::now();
   counts.overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
   counts.overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
   return out;
+}
+
+std::optional<OverlayHeader> Writer::header(std::size_t k) {
+  if (e_.view_group == eval::kWorldFrame) return std::nullopt;
+  const EvaluatedNode& g = node(*scenes_[k], e_.view_group);
+  return OverlayHeader{eval::affine2(g.world), g.stroke_scale};
 }
 
 std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
@@ -889,12 +929,16 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
       for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
     switched_.insert(switched_.end(), r.switched.begin(), r.switched.end());
     finite_ = finite_ && r.finite;
-    steps.push_back(std::shared_ptr<const OverlayStep>(ctx_.resident_pin, &r.step));
+    std::shared_ptr<const OverlayStep> list(ctx_.resident_pin, &r.step);
+    if (e_.view_group == eval::kWorldFrame)
+      steps.push_back(std::move(list));
+    else  // the list holds still; the camera is the header's, per step
+      for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(with_header(list, header(k)));
   } else {
     for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(overlay_step(k));
-    if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& s) { return s->hash == steps[0]->hash; }))
-      steps.resize(1);
   }
+  if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& s) { return s->hash == steps[0]->hash; }))
+    steps.resize(1);
   // A held frame's one scene stands for every shutter step: the curves its draws read unresolved
   // are so at each step's time, as the reference path names them.
   const std::size_t last = unresolved_.size();

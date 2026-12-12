@@ -167,6 +167,13 @@ void Leaf4Hasher::hash(std::size_t records, std::span<const std::size_t> leaves,
   for (std::size_t blocks = 1; blocks <= kChunkBytes / 64; ++blocks) flush(blocks, true, out);
 }
 
+std::size_t Leaf4Hasher::bytes() const {
+  std::size_t b = sizeof(*this) + scratch_.capacity() + ptrs_.capacity() * sizeof(const std::uint8_t*) +
+                  many_out_.capacity();
+  for (const Bucket& k : buckets_) b += k.bytes.capacity() + k.at.capacity() * sizeof(std::size_t);
+  return b;
+}
+
 void Leaf4Hasher::hash_all(std::size_t records, const RecordEncoder& encode, Hash* out) {
   std::vector<std::size_t> all(leaf4_count(records));
   for (std::size_t l = 0; l < all.size(); ++l) all[l] = l;

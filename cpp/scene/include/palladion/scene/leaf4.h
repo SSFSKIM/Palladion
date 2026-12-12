@@ -84,6 +84,8 @@ class Leaf4Hasher {
   void hash_all(std::size_t records, const RecordEncoder& encode, Hash* out);
 
   const Leaf4Counts& counts() const { return counts_; }
+  /// The bytes its buffers hold (its accumulators keep their capacity across calls).
+  std::size_t bytes() const;
   /// The routine's SIMD width (blake3_simd_degree), the flush unit.
   std::size_t degree() const { return degree_; }
 

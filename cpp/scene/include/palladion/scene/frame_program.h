@@ -171,6 +171,7 @@ struct WorkerCounts {
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
   std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
+  std::uint64_t overlay_leaves_hashed = 0;  // leaves of four records made (D18): a whole group's, or a record's written again
   /// The overlay steps' paint walks (D6): the items they visited (a run of resident nodes, a node,
   /// a visibility check, a mover's insertion), never one per visible resident draw; the movers (a
   /// node whose ZIndex or PaintRank can vary) placed among their siblings from their scene's rank;

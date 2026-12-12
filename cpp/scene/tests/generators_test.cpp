@@ -470,12 +470,16 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
     EXPECT_EQ(step.list, overlay_list_hash(step.draws)) << "frame " << f;
     EXPECT_EQ(step.hash, overlay_step_hash(step.header, step.list)) << "frame " << f;
     const std::uint64_t hashed = w.counts().overlay_groups_hashed - before.overlay_groups_hashed;
+    const std::uint64_t leaves = w.counts().overlay_leaves_hashed - before.overlay_leaves_hashed;
     const std::size_t size = step.draws.size();
     ASSERT_GT(size, 4096u);
     if (f > 0 && size == previous) {
       // The coloured path's group, and the blinker's while it shows (its paint step reads time, so
       // its records are written again in every frame).
       EXPECT_EQ(hashed, size == 4202 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      // Each of those groups keeps its leaves (Kept::leaves): only the leaf of each record
+      // written again is made, not its group's 512.
+      EXPECT_EQ(leaves, size == 4202 ? 2u : 1u) << "frame " << f << ": the same pieces";
       ++in_place;
     } else {
       // The blinker's records are draws 2200 and 2201, in the second group (of 2,048 records).
@@ -488,6 +492,69 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
   EXPECT_GT(in_place, 0u);
   EXPECT_GT(shifted, 0u) << "the blinker never entered or left";
   expect_same("draw-enters-the-middle", *b);
+}
+
+/// D18: an overlay step carries a header exactly when the composition has a view group: the
+/// group's world transform as a 2D affine and its inherited stroke scale, binary64, per shutter
+/// step. A still camera over a list that holds still (the resident overlay) and a panned one (a
+/// varying list) both carry it, and the panned header follows the tween's ends.
+TEST(SceneGenerators, AnOverlayStepCarriesTheViewGroupsTransformAndStrokeScale) {
+  for (bool pan : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto outer = s.group();
+    s.base(outer, P::StrokeScale, constant({0.75}));
+    const auto view = s.group(outer);
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+    s.base(view, P::StrokeScale, constant({0.5}));
+    if (pan)
+      s.tween(view, P::Translation, span(0, 12), constant({2, -1, 0}), constant({-3, 0.25, 0}));
+    else
+      s.base(view, P::Translation, constant({2, -1, 0}));
+    for (int k = 0; k < 3; ++k) {
+      const auto n = s.path(view, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k - 1.0, 0, 0}));
+    }
+    span.finish(12);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    for (std::int64_t f : {0, 11}) {
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << messages(d);
+      ASSERT_EQ(desc->overlay.size(), 1u);
+      const OverlayStep& step = *desc->overlay[0];
+      ASSERT_TRUE(step.header) << "frame " << f << (pan ? ", panned" : ", still");
+      const double tx = pan && f == 11 ? -3 : 2, ty = pan && f == 11 ? 0.25 : -1;
+      if (!pan || f == 0) {
+        EXPECT_EQ(step.header->transform, (Affine2d{1.5, 0, 0, 1.5, tx, ty})) << "frame " << f;
+      } else {  // the tween's last frame is at most one frame short of its end
+        EXPECT_NE(step.header->transform[4], 2.0);
+      }
+      EXPECT_EQ(step.header->stroke_scale, 0.75 * 0.5) << "frame " << f;
+      EXPECT_EQ(step.hash, overlay_step_hash(step.header, step.list));
+    }
+    expect_same(pan ? "header-panned" : "header-still", *b);
+  }
+  // No view group: no header.
+  Package s;
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  s.t().root = s.frames(4);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto desc = w.describe(0, 1, d);
+  ASSERT_TRUE(desc) << messages(d);
+  EXPECT_FALSE(desc->overlay[0]->header);
 }
 
 TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {

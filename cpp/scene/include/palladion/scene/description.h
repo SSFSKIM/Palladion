@@ -195,13 +195,13 @@ struct OverlayHeader {
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
-/// view group, and its draws in resolved paint order. The draws live in record blocks the step
-/// holds (`blocks`), which may be shared with other steps and frames. `list` is the draws' list
-/// hash and `hash` the step's (over the header and `list`), so steps that differ only by the
-/// camera have equal lists.
+/// view group, and its draws in resolved paint order. The draws, and the order that lists them,
+/// live in blocks the step holds (`blocks`), which may be shared with other steps and frames: steps
+/// that differ only by the camera share one order. `list` is the draws' list hash and `hash` the
+/// step's (over the header and `list`), so steps that differ only by the camera have equal lists.
 struct OverlayStep {
   std::optional<OverlayHeader> header;
-  std::vector<const Draw2*> draws;
+  std::span<const Draw2* const> draws;
   std::vector<std::shared_ptr<const void>> blocks;
   Hash list;
   Hash hash;
@@ -279,6 +279,11 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header, const Hash& list);
+
+/// `step`'s draws and list under `header`, the order shared and not copied (a camera move over a
+/// list that holds still).
+std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
+                                               std::optional<OverlayHeader> header);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

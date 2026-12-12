@@ -649,7 +649,7 @@ int record_form(const Args& a) {
   constexpr std::size_t G[] = {128, 256, 512};
   std::uint64_t sink = 0;
   std::vector<std::uint8_t> buf;
-  const auto group_hash = [&](const std::vector<const scene::Draw2*>& draws, std::size_t g, std::size_t size,
+  const auto group_hash = [&](std::span<const scene::Draw2* const> draws, std::size_t g, std::size_t size,
                               bool v2) {
     buf.clear();
     for (std::size_t i = g * size; i < std::min(draws.size(), (g + 1) * size); ++i) encode_draw2(*draws[i], buf, v2);

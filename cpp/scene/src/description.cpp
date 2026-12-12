@@ -29,12 +29,25 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
                                                      std::vector<std::shared_ptr<const void>> blocks,
                                                      std::optional<OverlayHeader> header, const Hash& list) {
+  auto order = std::make_shared<const std::vector<const Draw2*>>(std::move(draws));
   auto s = std::make_shared<OverlayStep>();
   s->header = header;
-  s->draws = std::move(draws);
+  s->draws = *order;
   s->blocks = std::move(blocks);
+  s->blocks.push_back(std::move(order));
   s->list = list;
   s->hash = overlay_step_hash(s->header, s->list);
+  return s;
+}
+
+std::shared_ptr<const OverlayStep> with_header(std::shared_ptr<const OverlayStep> step,
+                                               std::optional<OverlayHeader> header) {
+  auto s = std::make_shared<OverlayStep>();
+  s->header = header;
+  s->draws = step->draws;
+  s->list = step->list;
+  s->hash = overlay_step_hash(s->header, s->list);
+  s->blocks.push_back(std::move(step));
   return s;
 }
 
