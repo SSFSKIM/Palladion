@@ -517,7 +517,9 @@ struct RenderArea {
 //    its add when that value plus n is within the capacity. The pool overflowed when the use counter passed the
 //    capacity (at or below it, nothing was refused and it is the length used); its demand is the use counter plus the
 //    demand counter. Sound while the use counter cannot wrap: capacity + threads x largest request < 2^32, the threads
-//    being every thread that can request from the pool in the recording, checked as each dispatch is recorded.
+//    being every thread that can request from the pool in the recording, checked as each dispatch is recorded. The
+//    load is counted per recording, from a header the graph's own fill or copy wrote whole before the pool's pass: a
+//    pool bumped across recordings must be guarded, and an unguarded header in a carried slot is refused by name.
 //  - Guarded (any stage; a rasterised one's invocations are the rasteriser's, and no recording call knows them): the
 //    kernel reads the use counter first, by an atomic load (device scope, relaxed), and, when it is at or beyond the
 //    capacity, makes no add; otherwise it makes the one add, granted when the counter before it is at most
@@ -596,13 +598,15 @@ public:
     // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
     // request, a pool declared again with another capacity or form (kernels sharing a pool may differ in BumpDemand);
     // for a guarded pool, capacity + kBumpInFlight x largest request reaching 2^32; for an unguarded one, a use at any
-    // stage but kStageCompute alone, a Native pass (whose dispatches the layer cannot count), or a header no earlier
-    // pass of the graph writes with a Write use (a carried slot's: its use counter is what an earlier graph left, and
-    // the load is counted per recording, not carried across them). An unguarded pool's every dispatch that follows adds
-    // its threads (a direct one's groups x its entry's threads per group; an indirect one's maxThreads) times the
-    // largest request to the pool's load, summed over every dispatch and pass of the recording that declares it, and is
-    // refused unless capacity + load < 2^32. A pool reset and filled again inside one recording counts as one fill; its
-    // second fill can take a header of its own (another offset).
+    // stage but kStageCompute alone, a Native pass (whose dispatches the layer cannot count), or a header in a carried
+    // slot (a pool bumped across recordings bumps by the guarded form). An unguarded header that no fill or copy of an
+    // earlier pass of the graph writes whole (its 16 bytes) refuses the recording at the submit of the pool's segment,
+    // when every earlier pass is recorded (a kernel's Write shows no byte range, and a slot's contents are undefined
+    // at its first use otherwise). An unguarded pool's every dispatch that follows adds its threads (a direct one's
+    // groups x its entry's threads per group; an indirect one's maxThreads) times the largest request to the pool's
+    // load, summed over every dispatch and pass of the recording that declares it, and is refused unless capacity +
+    // load < 2^32. A pool reset and filled again inside one recording counts as one fill; its second fill can take a
+    // header of its own (another offset).
     virtual void bump(const BumpPool&) = 0;
     // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
     // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device.

@@ -387,7 +387,6 @@ public:
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call, const uint32_t* groups = nullptr);
     // The bump helper's check at a dispatch; `groups` null for an indirect one.
     bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);
-    bool writtenBefore(const RecordingImpl&, uint32_t slot) const;
     SlotView view(uint32_t use) const;  // under the lock
 
     ListImpl* list = nullptr;
@@ -504,6 +503,30 @@ public:
         uint64_t load = 0;  // unguarded: threads x largest request, saturating
     };
     std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
+    // The byte ranges fills and copies have written, by slot (an unguarded pool's header is written whole by one of
+    // them before the pool's pass), and the unguarded headers no recorded one covered yet, judged at submit.
+    struct ByteWrite {
+        uint32_t pass;
+        uint64_t begin, end;
+    };
+    std::map<uint32_t, std::vector<ByteWrite>> byteWrites;
+    struct OpenHeader {
+        uint32_t pass, slot;
+        uint64_t offset;
+    };
+    std::vector<OpenHeader> openHeaders;
+    // Whether a fill or copy recorded in a pass before `pass` wrote the 16 bytes at `offset` of `slot`.
+    bool headerWritten(uint32_t pass, uint32_t slot, uint64_t offset) const {
+        auto it = byteWrites.find(slot);
+        if (it == byteWrites.end()) return false;
+        for (const ByteWrite& w : it->second)
+            if (w.pass < pass && w.begin <= offset && offset + sizeof(BumpCounterWords) <= w.end) return true;
+        return false;
+    }
+    std::string headerUnwritten(const OpenHeader& h) const {
+        return "bump: pass " + passName(h.pass) + ": the unguarded pool in slot " + slotName(h.slot) + " at offset " +
+               std::to_string(h.offset) + ": no earlier fill or copy of the graph writes its header's 16 bytes";
+    }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1367,20 +1390,6 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     return ok;
 }
 
-// Whether a pass of the graph before this one has a Write use of `slot`: the slot's contents, an unguarded pool's
-// header among them, are this graph's own from there (a frame-local slot's first use is a Write, so only a carried
-// slot can fail this).
-bool PassImpl::writtenBefore(const RecordingImpl& r, uint32_t slot) const {
-    for (uint32_t p = 0; p < pass; ++p) {
-        const PassDecl& pd = r.graph->passes[p];
-        for (uint32_t i = 0; i < pd.useCount; ++i) {
-            const UseDecl& u = r.graph->uses[pd.firstUse + i];
-            if (u.slot == slot && u.access == Access::Write) return true;
-        }
-    }
-    return false;
-}
-
 // The bump helper's declarations (gpu.h, the bump helper). Checked here what a declaration alone shows, a guarded
 // pool's whole check among it; an unguarded pool's load at each dispatch (bumpLoad).
 void PassImpl::bump(const BumpPool& b) {
@@ -1405,9 +1414,10 @@ void PassImpl::bump(const BumpPool& b) {
         else if (!guarded && u->stages != kStageCompute)
             why = "an unguarded pool whose use is not at kStageCompute alone: a rasterised stage's invocations are the "
                   "rasteriser's and no recording call knows them, so it bumps by the guarded form";
-        else if (!guarded && !writtenBefore(r, u->slot))
-            why = "an unguarded pool whose header no earlier pass of the graph writes (a Write use): its use counter "
-                  "comes from an earlier graph, whose load this recording cannot count";
+        else if (!guarded && r.graph->slots[u->slot].carried)
+            why = "an unguarded pool in carried slot " + r.slotName(u->slot) + ": its use counter is what an earlier "
+                  "recording left, whose load this one cannot count; a pool bumped across recordings bumps by the "
+                  "guarded form (or takes a fresh header in a slot that is not carried)";
         else if (guarded && (uint64_t(1) << 32) - b.capacity <= kBumpInFlight * b.maxRequest)
             why = "a guarded pool of capacity " + std::to_string(b.capacity) + " whose largest request (" +
                   std::to_string(b.maxRequest) + ") x the invocations in flight (kBumpInFlight, 2^24) reaches 2^32 "
@@ -1423,6 +1433,9 @@ void PassImpl::bump(const BumpPool& b) {
             r.refuse("bump: pass " + r.passName(pass) + ": " + why, d);
         } else if (!guarded) {
             pools.push_back(b);  // its dispatches are counted (bumpLoad)
+            // Its header written whole before it: by a fill or copy already recorded, else judged at submit, when
+            // every earlier pass is (an earlier list may be recorded after this one).
+            if (!r.headerWritten(pass, u->slot, b.offset)) r.openHeaders.push_back({pass, u->slot, b.offset});
         }
     }
     runAll(d);
@@ -1678,6 +1691,7 @@ bool ListImpl::copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint6
         if (s.kind == SlotKind::Bytes && t.kind == SlotKind::Bytes) {
             if (!size || size % 4 || srcOffset % 4 || dstOffset % 4) return "a copy's offsets and size are multiples of 4";
             if (srcOffset + size > s.bytes || dstOffset + size > t.bytes) return "a copy reaches past its slots";
+            rec->byteWrites[g.uses[pd.firstUse + uint32_t(dst)].slot].push_back({pass, dstOffset, dstOffset + size});
             return {};
         }
         const SlotDecl& tex = s.kind == SlotKind::Texture ? s : t;
@@ -1709,6 +1723,7 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
         const SlotDecl& sd = g.slots[g.uses[pd.firstUse].slot];
         if (sd.kind != SlotKind::Bytes) return "a fill writes a byte slot";
         if (!size || offset + size > sd.bytes) return "a fill reaches past its slot";
+        rec->byteWrites[g.uses[pd.firstUse].slot].push_back({pass, offset, offset + size});
         return {};
     }, [&](PassOpen& po) {
         po.dst = enc.view(0);
@@ -2233,6 +2248,12 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
             else if (r->segs[ref.segment].listsEnded != g.segments[ref.segment].listCount)
                 why = "segment " + std::to_string(ref.segment) + " has lists not ended";
+            // An unguarded pool's header no fill or copy had covered when it was declared: every earlier pass is
+            // recorded now (this segment's lists have ended, and every earlier segment was submitted).
+            for (const RecordingImpl::OpenHeader& h : r->openHeaders)
+                if (why.empty() && r->derived->segmentOfList[r->derived->listOfPass[h.pass]] == ref.segment &&
+                    !r->headerWritten(h.pass, h.slot, h.offset))
+                    why = r->headerUnwritten(h);
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotFacts& f = r->derived->slots[s];
                 if (!std::binary_search(f.segments.begin(), f.segments.end(), ref.segment)) continue;

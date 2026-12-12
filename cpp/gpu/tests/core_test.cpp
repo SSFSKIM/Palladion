@@ -581,10 +581,13 @@ TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
               "");
 }
 
-// An unguarded pool's load is counted per recording, from a header the graph writes: a carried slot's header, which
-// an earlier graph left, is refused unless an earlier pass of this graph writes the slot. A guarded pool's check does
-// not rest on a load, so it may live in a carried slot as it is.
-TEST(Recording, AnUnguardedBumpPoolInACarriedSlotNeedsAWriteFirst) {
+// An unguarded pool's load is counted per recording, from a header the graph writes whole: a pool bumped across
+// recordings bumps by the guarded form, so an unguarded pool in a carried slot is refused by name, with that way out,
+// whatever writes it; in any other slot an earlier fill or copy of the graph writes the header's 16 bytes, checked
+// once every earlier pass is recorded (at the latest, when the pool's segment is submitted). A guarded pool's check
+// rests on no load, so it may live in a carried slot as it is.
+TEST(Recording, AnUnguardedPoolsHeaderIsWrittenWholeByAnEarlierFillOrCopyAndNeverCarried) {
+    // Carried: refused even when a covering fill precedes it; the guarded form accepted either way.
     Builder first;
     const uint32_t k = first.scratch(64, 9);
     first.slot(k).kept = true;
@@ -600,23 +603,64 @@ TEST(Recording, AnUnguardedBumpPoolInACarriedSlotNeedsAWriteFirst) {
             b.slot(c).carried = true;
             if (write) b.fill(c);
             const uint32_t pass = b.compute({{c, RW, kStageCompute}});
-            const PassGraph g = b.build();
-            auto r = f.d().record(frame, g);
+            auto r = f.d().record(frame, b.build());
             ASSERT_EQ(r->refusal(), "");
             if (write) ASSERT_TRUE(r->list(0)->fill(0, 0, 64, 0));
             PassEncoder* e = r->list(0)->compute(pass);
             ASSERT_TRUE(e);
             e->bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = form});
             e->end();
-            if (form == BumpForm::Unguarded && !write)
-                EXPECT_NE(r->refusal().find("bump: pass 0: an unguarded pool whose header no earlier pass of the graph "
-                                            "writes"),
+            if (form == BumpForm::Unguarded) {
+                const std::string why = r->refusal();
+                EXPECT_NE(why.find("bump: pass " + std::to_string(pass) + ": an unguarded pool in carried slot"),
                           std::string::npos)
-                    << r->refusal();
-            else
-                EXPECT_EQ(r->refusal(), "") << (write ? "written first" : "guarded");
+                    << why;
+                EXPECT_NE(why.find("the guarded form"), std::string::npos) << "names the way out: " << why;
+            } else {
+                EXPECT_EQ(r->refusal(), "") << (write ? "written first" : "guarded, not written");
+            }
             r->drop();
         }
+    // Not carried: the fill before the bump covers its header or not; in its own list, recorded after the bump's, it
+    // is judged at submit. Pass 0 fills the 64-byte slot from `from` for `bytes`; pass 1 bumps the header at 0 (list
+    // 1 when `lists`).
+    struct Case {
+        uint64_t from, bytes;
+        bool lists;
+        bool ok;
+    };
+    for (const Case c : {Case{16, 48, false, false}, Case{0, 64, false, true}, Case{0, 16, false, true},
+                         Case{4, 16, false, false}, Case{16, 48, true, false}, Case{0, 64, true, true}}) {
+        Fixture f;
+        Builder b;
+        const uint32_t pool = b.scratch(64);
+        b.fill(pool);
+        b.compute({{pool, RW, kStageCompute}});
+        if (c.lists) b.lists({1});
+        auto r = f.d().record(f.admit(), b.build());
+        auto bump = [&] {
+            PassEncoder* e = r->list(c.lists ? 1 : 0)->compute(1);
+            ASSERT_TRUE(e);
+            e->bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+            e->end();
+        };
+        if (c.lists) bump();  // before the fill is recorded
+        ASSERT_TRUE(r->list(0)->fill(0, c.from, c.bytes, 0));
+        if (!c.lists) bump();
+        for (uint32_t l = 0; l < (c.lists ? 2u : 1u); ++l) ASSERT_TRUE(r->list(l)->end()) << r->refusal();
+        const Serial s = f.submitAll(r);
+        const std::string at = "fill " + std::to_string(c.from) + "+" + std::to_string(c.bytes) +
+                               (c.lists ? ", in an earlier list" : "");
+        if (c.ok) {
+            EXPECT_NE(s, 0u) << at << ": " << r->refusal();
+        } else {
+            EXPECT_EQ(s, 0u) << at;
+            EXPECT_NE(r->refusal().find("pass 1: the unguarded pool in slot 0 at offset 0: no earlier fill or copy of "
+                                        "the graph writes its header's 16 bytes"),
+                      std::string::npos)
+                << at << ": " << r->refusal();
+        }
+    }
 }
 
 TEST(Recording, AnUnguardedBumpPoolIsRefusedInANativePass) {
