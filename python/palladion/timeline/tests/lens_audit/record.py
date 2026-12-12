@@ -22,6 +22,7 @@ import collections
 import json
 import os
 import sys
+import weakref
 from pathlib import Path
 
 _COUNTS: collections.Counter = collections.Counter()
@@ -36,6 +37,12 @@ def _context(frame) -> tuple:
     item = phase = compiler = None
     f = frame
     while f is not None and (item is None or compiler is None):
+        code = f.f_code
+        # a frame's `f_locals` is cached on the frame and holds what it names: read it only
+        # where a method's `self` or `wire`'s `compiler` is wanted, never a test's own frame
+        if not ((code.co_argcount and code.co_varnames[0] == "self") or code.co_name == "wire"):
+            f = f.f_back
+            continue
         loc = f.f_locals
         me = loc.get("self")
         if item is None and isinstance(me, Item):
@@ -48,18 +55,18 @@ def _context(frame) -> tuple:
     return item, phase, compiler
 
 
-_WRITTEN: dict = {}  # id(compiler) -> (compiler, ids of every owner, source and target its table's writes name)
+_WRITTEN: dict = {}  # id(compiler) -> (a weak reference to it, ids of every owner, source and target its table's writes name)
 
 
 def _sub(compiler, subjects) -> str:
     if compiler is None or "owners" not in compiler.__dict__:
         return "early"
     got = _WRITTEN.get(id(compiler))
-    if got is None or got[0] is not compiler:
+    if got is None or got[0]() is not compiler:
         ids = set()
         for e in getattr(compiler.owners, "edges", ()):
             ids.update(id(x) for x in (e.owner, e.source, e.target) if x is not None)
-        got = _WRITTEN[id(compiler)] = (compiler, ids)
+        got = _WRITTEN[id(compiler)] = (weakref.ref(compiler), ids)
     if not got[1]:
         return "none"
     seen, stack = set(), list(subjects)
