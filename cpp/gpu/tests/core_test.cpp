@@ -177,6 +177,57 @@ TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArgu
     EXPECT_EQ(vk.d().record(fv, b.build())->state(), RecordingState::Recording);
 }
 
+// A Native pass records commands no module mark covers, so on a mutated Apple device it is refused unless its
+// recording call declares them mutation-safe; elsewhere, and on an unmutated device, it is taken either way.
+TEST(Device, AMutatedAppleDeviceRefusesANativePassNotDeclaredMutationSafe) {
+    setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+    DeviceOptions o;
+    o.mutation = Mutation::InList;
+    Fixture apple(DeviceClass::AppleTile, o), vk(DeviceClass::VulkanCore, o);
+    unsetenv("PALLADION_GPU_MUTATIONS");
+    Fixture plain(DeviceClass::AppleTile);
+    Builder b;
+    const uint32_t s = b.scratch();
+    b.pass(PassKind::Native, {{s, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto run = [&](Fixture& f, NativeSafety safety) {
+        auto r = f.d().record(f.admit(), g);
+        PassEncoder* e = r->list(0)->native(0, safety);
+        if (e) e->end();
+        return std::pair{e != nullptr, r->refusal()};
+    };
+    const auto [undeclared, why] = run(apple, NativeSafety::Undeclared);
+    EXPECT_FALSE(undeclared);
+    EXPECT_NE(why.find("not declared mutation-safe"), std::string::npos) << why;
+    EXPECT_EQ(apple.d().errorCount(), 1u);
+    EXPECT_TRUE(run(apple, NativeSafety::MutationSafe).first);
+    EXPECT_TRUE(run(vk, NativeSafety::Undeclared).first);
+    EXPECT_TRUE(run(plain, NativeSafety::Undeclared).first);
+}
+
+// A timestamp whose bracket's check waits (Metal, past the queued wait's hold) reads kTimestampNotYet, and is asked
+// again: it then reads its value, or none once the check refused it.
+TEST(Device, ATimestampNotYetCheckedIsAskedAgain) {
+    for (bool refused : {false, true}) {
+        Fixture f;
+        Builder b;
+        b.timestamp();
+        const PassGraph g = b.build();
+        auto r = f.d().record(f.admit(), g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->end());
+        const SegmentRef ref{r, 0};
+        const Serial s = f.d().submit({&ref, 1});
+        EXPECT_FALSE(r->timestamp(0)) << "before its segment completed";
+        f.t->timestampChecks(true);
+        f.t->complete(s);
+        EXPECT_EQ(r->timestamp(0), kTimestampNotYet);
+        EXPECT_EQ(r->timestamp(0), kTimestampNotYet) << "still waiting";
+        f.t->timestampChecks(false, refused);
+        if (refused) EXPECT_FALSE(r->timestamp(0));
+        else EXPECT_EQ(r->timestamp(0), (s << 20) + 1);
+    }
+}
+
 // ---- Validation and the four binding checks -------------------------------------------------------------------------
 
 TEST(Record, RefusesAGraphThatBreaksARuleNamingIt) {

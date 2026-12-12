@@ -23,3 +23,18 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 90
+
+[[job]]
+# On demand, on the Phase 1 writer's word only (no group: `tools/gate run gpu-hang --host mac`; never in gpu-battery):
+# Metal's queued wait times out after about 4 s and releases the work behind it, so a command buffer is kept busy for
+# over 5 s with a timestamp after it, inside a submission and at its end, and the layer must refuse that timestamp
+# when work after it started early and give it out otherwise (src/brackets.h; cpp/gpu/tests/battery/hang_test.cpp).
+# Without validation. How it ends with nobody touching the mini: the long work finishes on its own after about 5.5 s;
+# if the GPU stops making progress instead, the layer's watchdog aborts its own process (20 s without progress), the
+# script's pid lock refuses a later battery while that process is still exiting, and the job's timeout bounds the rest.
+# Run again on any change to the timestamp chain and on an OS change on the mini.
+name = "gpu-hang"
+hosts = ["mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_HANG_TESTS=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 10

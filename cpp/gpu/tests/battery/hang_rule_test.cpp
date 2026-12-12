@@ -1,6 +1,7 @@
 // The hang rule, kept by the device (gpu.h, Mutation; the plan's residue 29): a device made with a mutation on an Apple
-// GPU (Metal, and KosmicKrisp) refuses a pipeline from a module without the mutation-safe mark, and a pass with a use
-// at kStageIndirect of anything but a Stream slot (its recording is Refused at record). Elsewhere both are made.
+// GPU (Metal, and KosmicKrisp) refuses a pipeline from a module without the mutation-safe mark, a Native pass its
+// recording call does not declare mutation-safe, and a pass with a use at kStageIndirect of anything but a Stream slot
+// (its recording is Refused at record). Elsewhere all are made.
 // Nothing here is submitted.
 #include "battery.h"
 
@@ -49,6 +50,39 @@ TEST(HangRule, AMutatedDeviceOnAnAppleGpuRefusesUnmarkedModulesAndGpuWrittenArgu
                 ASSERT_TRUE(e) << r->refusal();
                 e->end();
             }
+        }
+        r->drop();
+        f->release();
+    }
+}
+
+// A Native pass's commands are the caller's, which no module mark covers: on a mutated device on an Apple GPU it is
+// refused unless its recording call declares it mutation-safe. Opened and ended with nothing recorded in it.
+TEST(HangRule, AMutatedDeviceOnAnAppleGpuRefusesANativePassNotDeclaredMutationSafe) {
+    const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
+    if (!v || std::string(v) != "1") GTEST_SKIP() << "mutations need PALLADION_GPU_MUTATIONS=1 (run_battery.sh)";
+    DeviceOptions o = testkit::options();
+    o.mutation = Mutation::InList;
+    PLD_GPU_OPEN(d, o);
+    const bool apple = d->facts().appleGpu;
+    for (NativeSafety safety : {NativeSafety::Undeclared, NativeSafety::MutationSafe}) {
+        Builder b;
+        const uint32_t s = b.scratch(256);
+        b.pass(PassKind::Native, {{s, W, kStageCompute}});
+        const PassGraph g = b.build();
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        const uint64_t before = d->errorCount();
+        PassEncoder* e = r->list(0)->native(0, safety);
+        const bool refused = apple && safety == NativeSafety::Undeclared;
+        EXPECT_EQ(e == nullptr, refused) << "a Native pass " << (refused ? "not declared" : "declared")
+                                         << " mutation-safe on a mutated device, appleGpu " << apple << ": "
+                                         << r->refusal();
+        EXPECT_EQ(d->errorCount() - before, refused ? 1u : 0u);
+        if (e) {
+            EXPECT_TRUE(e->native()) << "the backend's encoder";
+            e->end();
         }
         r->drop();
         f->release();

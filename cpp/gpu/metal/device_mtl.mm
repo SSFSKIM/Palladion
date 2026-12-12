@@ -32,6 +32,9 @@
 //    dispatch it holds back, a precise timestamp after it) and ends its command buffer; submit commits that piece alone
 //    and puts a queue event signal and wait after it (MTL4CommandQueue.h: the signal follows all GPU work before it,
 //    the wait holds back all GPU work after it), so nothing recorded after the timestamp starts before it is written.
+//    A queued wait times out (about 4 s) and then releases that work silently, so each timestamp is checked against
+//    the GPU times in the commit feedback before it is given out (src/brackets.h): refused when its bracket broke,
+//    kTimestampNotYet while the check waits for later submissions.
 //  * Submission and completion. One submission is the head (the upload batch, its producer barrier) and its lists'
 //    command buffers, committed in order (one commit per timestamp piece, plus the rest), then a signal of the queue's
 //    MTLSharedEvent with the serial. A completion thread waits for each serial in order, then for the commit feedback
@@ -44,7 +47,10 @@
 #import <Metal/Metal.h>
 
 #include "../src/backends.h"
+#include "../src/brackets.h"
 #include "../src/watchdog.h"
+
+#include <mach/mach_time.h>
 
 #include <algorithm>
 #include <atomic>
@@ -83,6 +89,16 @@ constexpr std::chrono::seconds kFeedbackBound{10};
 static_assert(kStallBound > kFeedbackBound);
 
 constexpr uint32_t kTimestampHeaps = 4, kHeapEntries = 256;
+
+// Host time in seconds, the clock of MTL4CommitFeedback's GPUStartTime and GPUEndTime.
+double hostSeconds() {
+    static const double secondsPerTick = [] {
+        mach_timebase_info_data_t tb{};
+        mach_timebase_info(&tb);
+        return double(tb.numer) / double(tb.denom) * 1e-9;
+    }();
+    return double(mach_absolute_time()) * secondsPerTick;
+}
 constexpr uint32_t kTimestampsInFlight = (kTimestampHeaps - 1) * kHeapEntries;
 constexpr uint64_t kPushChunk = 64u << 10;
 constexpr uint32_t kTableSlots = 31;     // the argument table's buffer indices
@@ -207,6 +223,7 @@ public:
 struct Piece {
     id<MTL4CommandBuffer> cmd;
     bool timestamp = false;  // a Timestamp pass ended it: later work waits for it (the file's header comment)
+    bool empty = false;      // nothing encoded in it: not committed (a commit's GPU times are of work it holds)
 };
 
 class MtlList final : public NativeList {
@@ -240,6 +257,7 @@ public:
     std::vector<id<MTLBuffer>> chunks;
     uint64_t chunkUsed = kPushChunk;
     bool nativeOpen = false, ended = false;
+    bool encoded = false;  // an encoder was opened in `cmd`
     std::vector<std::pair<uint32_t, uint32_t>> timestamps;  // (pass, entry)
 };
 
@@ -277,6 +295,11 @@ public:
     std::string manifest() const override { return manifest_; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
+    std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
+        std::lock_guard<std::mutex> l(m);
+        auto it = recentTimes.find(s);
+        return it == recentTimes.end() ? std::vector<std::pair<double, double>>{} : it->second;
+    }
 
     // Shared with the lists.
     id<MTLTexture> tex(uint64_t texture) {
@@ -290,6 +313,7 @@ public:
     id<MTLBuffer> takeChunk();
     void giveBack(id<MTL4CommandAllocator>, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&);
     uint32_t takeTimestamp();
+    void giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries);  // (pass, entry)
     void countBarrier(const Dep& d) {
         if (d == kFullDep) full.fetch_add(1);
     }
@@ -316,6 +340,7 @@ private:
             bool dropped = false;
             std::string error;
             double start = 0, end = 0;  // host seconds
+            std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
         };
         std::map<Serial, Commits> pending;
         uint64_t commitsIn = 0;
@@ -357,6 +382,17 @@ private:
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
+    // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
+    // value in ns, commit index) until it is settled; kept without timestamps only while an older one is unsettled.
+    struct Tracked {
+        brackets::Submission sub;
+        std::vector<uint32_t> passes;
+        std::vector<uint64_t> values;
+        bool settled = false;
+    };
+    std::map<Serial, Tracked> tracked;
+    std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
+    void settleBrackets();  // under m
     bool armFail = false, armLose = false, armDrop = false;
     Serial lastSubmitted = 0;
     std::atomic<Serial> doneSerial{0};
@@ -866,6 +902,11 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
     for (id<MTLBuffer> c : chunks) freeChunks.push_back(c);
 }
 
+void MtlBackend::giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries) {
+    std::lock_guard<std::mutex> l(m);
+    for (auto [pass, e] : entries) --tsLive[e / kHeapEntries];
+}
+
 uint32_t MtlBackend::takeTimestamp() {
     std::lock_guard<std::mutex> l(m);
     uint32_t live = 0;
@@ -907,6 +948,9 @@ MtlList::~MtlList() {
         pieces.push_back({cmd, false});
     }
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
+    // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
+    if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
 }
 
 void MtlList::endEncoder() {
@@ -918,6 +962,7 @@ void MtlList::endEncoder() {
 
 void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
     endEncoder();
+    encoded = true;
     if (b.apiValidation) table = b.takeTable(k == Encoder::Render);  // a fresh one: nothing left bound by another pass
     if (k == Encoder::Render) {
         MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
@@ -1060,6 +1105,7 @@ void MtlList::writeTimestamp(uint32_t pass) {
     pieces.push_back({cmd, true});
     cmd = b.takeCommandBuffer();
     [cmd beginCommandBufferWithAllocator:allocator];
+    encoded = false;
     timestamps.push_back({pass, entry});
 }
 
@@ -1160,7 +1206,7 @@ void MtlList::end() {
     Pool pool;
     endEncoder();
     [cmd endCommandBuffer];
-    pieces.push_back({cmd, false});
+    pieces.push_back({cmd, false, !encoded});
     cmd = nil;
     ended = true;
 }
@@ -1226,13 +1272,18 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     // The commits: runs of command buffers, each ending at a piece a timestamp ended.
     std::vector<std::vector<id<MTL4CommandBuffer>>> commits(1);
     std::vector<bool> afterTimestamp(1, false);
+    Tracked t;  // the bracket check's record: which commit each timestamp ends
     for (const Piece& p : f.head) commits.back().push_back(p.cmd);
     for (const SegmentRec& s : rec->segments)
         for (const auto& n : s.native) {
             if (!n) continue;
-            for (const Piece& p : static_cast<MtlList&>(*n).pieces) {
-                commits.back().push_back(p.cmd);
+            const MtlList& list = static_cast<MtlList&>(*n);
+            size_t stamp = 0;
+            for (const Piece& p : list.pieces) {
+                if (!p.empty) commits.back().push_back(p.cmd);
                 if (p.timestamp) {
+                    t.passes.push_back(list.timestamps[stamp++].first);
+                    t.sub.stampCommits.push_back(uint32_t(commits.size() - 1));
                     afterTimestamp.back() = true;
                     commits.emplace_back();
                     afterTimestamp.push_back(false);
@@ -1247,12 +1298,17 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
         if (residencyDirty) [residency commit], residencyDirty = false;
+        t.sub.serial = rec->serial;
+        t.sub.committedAt = hostSeconds();
+        t.sub.doneAtCommit = doneSerial.load();
+        tracked[rec->serial] = std::move(t);
     }
     {
         std::lock_guard<std::mutex> l(feedback->m);
         auto& c = feedback->pending[rec->serial];
         c.left = uint32_t(commits.size());
         c.dropped = drop;
+        c.times.assign(commits.size(), {0.0, 0.0});
     }
     const Serial serial = rec->serial;
     for (size_t i = 0; i < commits.size(); ++i) {
@@ -1264,6 +1320,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
               auto it = fb->pending.find(serial);
               if (it == fb->pending.end() || it->second.dropped) return;
               if (NSError* e = r.error; e && it->second.error.empty()) it->second.error = e.localizedDescription.UTF8String;
+              if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
               if (r.GPUStartTime > 0 && (it->second.start == 0 || r.GPUStartTime < it->second.start))
                   it->second.start = r.GPUStartTime;
               it->second.end = std::max(it->second.end, r.GPUEndTime);
@@ -1296,8 +1353,38 @@ void MtlBackend::drain(Serial serial) {
 
 uint64_t MtlBackend::timestamp(Serial serial, uint32_t pass) {
     std::lock_guard<std::mutex> l(m);
-    auto it = stampsDone.find({serial, pass});
-    return it == stampsDone.end() ? 0 : it->second;
+    if (auto it = stampsDone.find({serial, pass}); it != stampsDone.end()) return it->second;
+    auto t = tracked.find(serial);
+    return t != tracked.end() && !t->second.settled ? kTimestampNotYet : 0;
+}
+
+// Settles every completed submission with timestamps whose check can be made, oldest first, then lets go of what no
+// unsettled one needs (src/brackets.h).
+void MtlBackend::settleBrackets() {
+    Serial oldestOpen = ~Serial(0);
+    for (auto it = tracked.begin(); it != tracked.end(); ++it) {
+        Tracked& t = it->second;
+        if (t.settled || t.passes.empty()) continue;
+        if (!t.sub.complete) {
+            oldestOpen = std::min(oldestOpen, it->first);
+            continue;
+        }
+        std::vector<const brackets::Submission*> later;
+        for (auto x = std::next(it); x != tracked.end(); ++x)
+            if (brackets::concerns(t.sub, x->second.sub)) later.push_back(&x->second.sub);
+        const auto refused = brackets::refused(t.sub, later);
+        if (!refused) {
+            oldestOpen = std::min(oldestOpen, it->first);
+            continue;
+        }
+        for (size_t i = 0; i < t.passes.size(); ++i)
+            if (!(*refused)[i] && t.values[i]) stampsDone[{it->first, t.passes[i]}] = t.values[i];
+        t.settled = true;
+    }
+    for (auto it = tracked.begin(); it != tracked.end() && it->first < oldestOpen;)
+        it = it->second.sub.complete && (it->second.settled || it->second.passes.empty()) ? tracked.erase(it)
+                                                                                           : std::next(it);
+    while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
 }
 
 void MtlBackend::complete() {
@@ -1339,16 +1426,25 @@ void MtlBackend::complete() {
                 if (n) entries.insert(entries.end(), static_cast<MtlList&>(*n).timestamps.begin(),
                                       static_cast<MtlList&>(*n).timestamps.end());
         {
+            // Read, then given out only once their brackets are checked (settleBrackets): none for a failed one.
             std::lock_guard<std::mutex> l(m);
+            Tracked& t = tracked[serial];
+            std::map<uint32_t, uint64_t> byPass;
             for (auto [pass, e] : entries) {
                 NSData* d = [tsHeaps[e / kHeapEntries] resolveCounterRange:NSMakeRange(e % kHeapEntries, 1)];
                 uint64_t v = 0;
                 if (d.length >= sizeof(MTL4TimestampHeapEntry))
                     v = static_cast<const MTL4TimestampHeapEntry*>(d.bytes)->timestamp;
-                if (v && !failed) stampsDone[{serial, pass}] = uint64_t(double(v) * nsPerTick);
-                --tsLive[e / kHeapEntries];
+                byPass[pass] = v && !failed ? uint64_t(double(v) * nsPerTick) : 0;
             }
-            while (stampsDone.size() > 4096) stampsDone.erase(stampsDone.begin());
+            t.values.clear();
+            for (uint32_t pass : t.passes) t.values.push_back(byPass.count(pass) ? byPass[pass] : 0);
+            t.sub.times = c.times;
+            t.sub.complete = true;
+            recentTimes[serial] = c.times;
+            while (recentTimes.size() > 64) recentTimes.erase(recentTimes.begin());
+            if (failed) t.passes.clear(), t.values.clear(), t.settled = true;  // none; its times still count for others
+            settleBrackets();
         }
         core->backendFinished(serial, failed, what, uint64_t(c.start * 1e9), uint64_t(c.end * 1e9));
         Flight done;

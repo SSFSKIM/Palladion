@@ -393,7 +393,7 @@ class ListImpl final : public List {
 public:
     PassEncoder* compute(uint32_t pass) override;
     PassEncoder* render(uint32_t pass, std::span<const Attachment>, RenderArea) override;
-    PassEncoder* native(uint32_t pass) override;
+    PassEncoder* native(uint32_t pass, NativeSafety) override;
     bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level,
               uint32_t bytesPerRow) override;
     bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) override;
@@ -485,7 +485,8 @@ public:
     uint32_t pendingErrors = 0;
     std::string pendingWhat;
     uint32_t submittedCount = 0, settledCount = 0;
-    std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none)
+    mutable std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none; kTimestampNotYet: ask again)
+    std::vector<Serial> timestampSerial;  // per pass, the submission that wrote it
     Serial lastSerial = 0;
 };
 
@@ -1241,6 +1242,8 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
 std::optional<uint64_t> RecordingImpl::timestamp(uint32_t pass) const {
     std::lock_guard<std::recursive_mutex> l(dev->m_);
     if (pass >= timestamps.size() || !timestamps[pass]) return std::nullopt;
+    if (timestamps[pass] == kTimestampNotYet) timestamps[pass] = dev->backend_->timestamp(timestampSerial[pass], pass);
+    if (!timestamps[pass]) return std::nullopt;
     return timestamps[pass];
 }
 
@@ -1505,7 +1508,19 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
     return ok ? &enc : nullptr;
 }
 
-PassEncoder* ListImpl::native(uint32_t pass) { return open(pass, PassKind::Native, "native") ? &enc : nullptr; }
+PassEncoder* ListImpl::native(uint32_t pass, NativeSafety safety) {
+    // The hang rule, kept by the device: under a mutation on an Apple GPU, a Native pass runs only what its recording
+    // call declares mutation-safe (its commands are the caller's, which no module mark covers).
+    const DeviceImpl& dev = *rec->dev;
+    const bool refuse = dev.opts_.mutation != Mutation::None && dev.facts_.appleGpu && safety != NativeSafety::MutationSafe;
+    return open(pass, PassKind::Native, "native", [refuse]() -> std::string {
+               return refuse ? "a Native pass not declared mutation-safe (NativeSafety), on a device that runs a "
+                               "mutation on an Apple GPU"
+                             : std::string();
+           })
+               ? &enc
+               : nullptr;
+}
 
 namespace {
 uint64_t texelBytes(Format f) {
@@ -1728,6 +1743,7 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
             r->ledger->serial.assign(g.segments.size(), 0);
             r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
             r->timestamps.assign(g.passes.size(), 0);
+            r->timestampSerial.assign(g.passes.size(), 0);
             for (uint32_t i = 0; i < g.lists.size(); ++i) {
                 auto li = std::make_unique<ListImpl>();
                 li->rec = r.get(), li->index = i, li->enc.list = li.get();
@@ -2301,7 +2317,8 @@ void DeviceImpl::pump() {
                     const PassGraph& g = *rec->graph;
                     for (uint32_t li = g.segments[seg].firstList; li < g.segments[seg].firstList + g.segments[seg].listCount; ++li)
                         for (uint32_t p = g.lists[li].firstPass; p < g.lists[li].firstPass + g.lists[li].passCount; ++p)
-                            if (g.passes[p].kind == PassKind::Timestamp) rec->timestamps[p] = backend_->timestamp(serial, p);
+                            if (g.passes[p].kind == PassKind::Timestamp)
+                                rec->timestamps[p] = backend_->timestamp(serial, p), rec->timestampSerial[p] = serial;
                 }
             }
             ++rec->settledCount;

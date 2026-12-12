@@ -82,6 +82,9 @@ struct CacheStats {
     uint64_t hits = 0, misses = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
+// Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
+// commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
+std::vector<std::pair<double, double>> commitTimes(Device&, Serial);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

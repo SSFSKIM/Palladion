@@ -77,8 +77,9 @@ enum class SyncMode : uint8_t { Derived, Oracle };
 
 // Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
 // script). Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
-// a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark and a pass with a
-// use at kStageIndirect of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
+// a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark, a Native pass its
+// recording call does not declare mutation-safe (List::native, NativeSafety), and a pass with a use at kStageIndirect
+// of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
 // on an Apple GPU only if no loop bound, index, address or table index of a reachable kernel depends on data another
 // pass writes).
 enum class Mutation : uint8_t {
@@ -514,6 +515,15 @@ public:
     virtual void end() = 0;
 };
 
+// Recording::timestamp's answer while its bracket's check waits for later submissions to complete.
+inline constexpr uint64_t kTimestampNotYet = ~uint64_t(0);
+
+// What the recording call of a Native pass declares about the commands it records (the hang rule; Mutation, above).
+// MutationSafe: no loop bound, index, address or table index of anything it runs depends on memory the GPU wrote, as
+// the `mutation-safe` mark declares of a module. A record-time argument, not part of the graph: the pass's declaration
+// is the same either way.
+enum class NativeSafety : uint8_t { Undeclared, MutationSafe };
+
 // One command list of a recording, recorded by one thread. Passes are opened in graph order; opening a pass out of
 // order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
 // recording Refused). Level, layer and area are arguments of recording and no part of the graph, whose use names the
@@ -523,7 +533,8 @@ public:
     virtual ~List() = default;
     virtual PassEncoder* compute(uint32_t pass) = 0;
     virtual PassEncoder* render(uint32_t pass, std::span<const Attachment>, RenderArea = {}) = 0;
-    virtual PassEncoder* native(uint32_t pass) = 0;
+    // Refused on a device made with a mutation on an Apple GPU unless declared MutationSafe.
+    virtual PassEncoder* native(uint32_t pass, NativeSafety = NativeSafety::Undeclared) = 0;
     // A Copy pass: `size` bytes from its Read use at srcOffset to its Write use at dstOffset (texture copies: the whole
     // level `level`, rows of `bytesPerRow`).
     virtual bool copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint64_t size, uint32_t level = 0,
@@ -601,7 +612,12 @@ public:
     // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
     // reads it to give its verdict. Empty otherwise.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
-    // A Timestamp pass's value, once the segment that wrote it has Completed (none on a device whose facts say so).
+    // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
+    // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the
+    // queued wait that orders it timed out, and work after it started before it was written: the commit feedback's GPU
+    // times show it). kTimestampNotYet while that check waits for submissions committed before this one completed
+    // (on Metal, when the GPU took more than 2 s from the submission's first commit to its last timestamp): ask again
+    // once they have completed.
     virtual std::optional<uint64_t> timestamp(uint32_t pass) const = 0;
     // Abandons the recording before its last segment is submitted: nothing more of it is submitted, and what it had not
     // submitted never had a serial. Its pins, slots and surfaces, and its hold on the frame's stream regions, are

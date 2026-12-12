@@ -196,6 +196,8 @@ public:
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
+    // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
+    virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
@@ -204,7 +206,8 @@ public:
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
     // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
     virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
-    // A Timestamp pass's value, once its submission completed.
+    // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
+    // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;

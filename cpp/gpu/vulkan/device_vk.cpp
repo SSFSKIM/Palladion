@@ -1500,17 +1500,31 @@ void VkList::open(const PassOpen& po) {
             break;
         case PassKind::HandOff: break;  // encoder surfaces are M5's: the timeline already orders an outside reader
         case PassKind::Timestamp: {
-            if (!b.facts().timestamps || queries >= kQueriesPerList) break;
-            if (!set.queries) {
-                VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
-                qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
-                qi.queryCount = kQueriesPerList;
-                vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
+            if (b.facts().timestamps && queries < kQueriesPerList) {
+                if (!set.queries) {
+                    VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
+                    qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
+                    qi.queryCount = kQueriesPerList;
+                    vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
+                }
+                if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
+                // A timestamp at ALL_COMMANDS is written once every command before it has completed
+                // (vkCmdWriteTimestamp2).
+                vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
+                timestamps.push_back({po.pass, queries++});
             }
-            if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
-            // A timestamp at ALL_COMMANDS is written once every command before it has completed (vkCmdWriteTimestamp2).
-            vkCmdWriteTimestamp2(cb, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, set.queries, queries);
-            timestamps.push_back({po.pass, queries++});
+            // A Timestamp pass orders the queue (pass_graph.h, PassKind::Timestamp): the timestamp waits for every
+            // earlier command, but a later one may start before it is written, and an independent pass after it would
+            // run partly outside the pair. Every later command waits for the earlier ones here. This is the pass's own
+            // execution order, not a dependency the derivation made, so it is recorded here and not by recordBarrier:
+            // fullBarriers() counts only the derivation's, and stays 0 under Derived.
+            VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+            di.memoryBarrierCount = 1;
+            di.pMemoryBarriers = &mb;
+            vkCmdPipelineBarrier2(cb, &di);
             break;
         }
     }

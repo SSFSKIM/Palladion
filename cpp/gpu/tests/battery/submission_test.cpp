@@ -218,50 +218,89 @@ TEST(Hooks, ALostCompletionSignalEndsInTheWatchdog) {
 // Timestamps bracket the work between them: the interval between a Timestamp pass before a kernel and one after it
 // holds the kernel's GPU time (measured alone, from its completion's interval), and the completion carries its GPU
 // interval. A device whose facts say it has none (KosmicKrisp, whose timestamps do not bracket) gives none.
+// A long pass, then a timestamp, a kernel independent of the long pass, and a timestamp. The kernel may start only
+// once the first timestamp is written (a Timestamp pass orders the queue: pass_graph.h), so the pair holds the whole
+// kernel: at least about its time alone. Without that order the kernel starts beside the long pass and the pair
+// holds only its tail.
 TEST(Timestamps, BracketTheWorkBetweenThem) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    constexpr uint32_t n = 1u << 18, iters = 20000;
+    constexpr uint32_t n = 1u << 18, iters = 20000, longIters = 80000;
     Builder b;
-    const uint32_t S = b.scratch(n * 4);
-    b.timestamp();
-    b.compute({{S, W, kStageCompute}});
-    b.timestamp();
+    const uint32_t L = b.scratch(n * 4), S = b.scratch(n * 4);
+    b.compute({{L, W, kStageCompute}});  // 0: the long pass
+    b.timestamp();                       // 1
+    b.compute({{S, W, kStageCompute}});  // 2: the kernel, independent of 0
+    b.timestamp();                       // 3
     const PassGraph g = b.build();
     auto f = testkit::admit(*d, g);
     ASSERT_TRUE(f);
     auto r = d->record(f, g);
     List* l = r->list(0);
-    ASSERT_TRUE(l->timestamp(0));
-    PassEncoder* e = l->compute(1);
-    ASSERT_TRUE(e);
-    WritePush w;
-    w.dst = e->address(0), w.n = n, w.iters = iters;
-    e->dispatch(write.get(), &w, sizeof w, n / 64);
-    e->end();
-    ASSERT_TRUE(l->timestamp(2));
+    for (uint32_t p : {0u, 2u}) {
+        PassEncoder* e = l->compute(p);
+        ASSERT_TRUE(e);
+        WritePush w;
+        w.dst = e->address(0), w.n = n, w.iters = p == 0 ? longIters : iters;
+        e->dispatch(write.get(), &w, sizeof w, n / 64);
+        e->end();
+        if (p == 0) ASSERT_TRUE(l->timestamp(1));
+    }
+    ASSERT_TRUE(l->timestamp(3));
     ASSERT_TRUE(l->end());
     const SegmentRef ref{r, 0};
     const Completion c = d->wait(d->submit({&ref, 1}));
-    const auto t0 = r->timestamp(0), t2 = r->timestamp(2);
+    const auto t1 = r->timestamp(1), t3 = r->timestamp(3);
     if (!d->facts().timestamps) {
-        EXPECT_FALSE(t0 || t2) << "a device without timestamps gave one";
+        EXPECT_FALSE(t1 || t3) << "a device without timestamps gave one";
         f->release();
         GTEST_SKIP() << testkit::executor() << " reports no timestamps";
     }
-    ASSERT_TRUE(t0 && t2);
+    ASSERT_TRUE(t1 && t3);
     EXPECT_GT(c.gpuEndNs, c.gpuStartNs);
     std::vector<Busy> keep;
     const Completion alone = d->wait(submitBusy(*d, *write, n, iters, keep, nullptr));
-    const double between = double(*t2 - *t0) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6;
-    std::printf("[gpu-battery] %s: %.3f ms between the timestamps; the kernel alone %.3f ms\n",
-                testkit::executor().c_str(), between, kernel);
-    EXPECT_GT(*t2, *t0);
-    EXPECT_GE(between, 0.5 * kernel) << "the timestamps did not bracket the kernel";
+    const double between = double(*t3 - *t1) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6,
+                 whole = double(c.gpuEndNs - c.gpuStartNs) / 1e6;
+    std::printf("[gpu-battery] %s: %.3f ms between the timestamps; the kernel alone %.3f ms; the submission %.3f ms\n",
+                testkit::executor().c_str(), between, kernel, whole);
+    EXPECT_GT(*t3, *t1);
+    EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
     f->release();
     for (Busy& x : keep) x.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A list that holds timestamps and is never submitted (its recording dropped) gives its entries back: more such lists
+// than the timestamps in flight, then a submitted pair still reads. Shows on Metal, whose entries are the device's.
+TEST(Timestamps, AListNeverSubmittedGivesItsEntriesBack) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << " reports no timestamps";
+    Builder b;
+    b.timestamp();
+    b.timestamp();
+    const PassGraph g = b.build();
+    const uint32_t lists = d->facts().limits.timestampsInFlight / 2 + 16;
+    for (uint32_t i = 0; i < lists; ++i) {
+        auto f = testkit::admit(*d, g);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, g);
+        ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << "list " << i << ": " << r->refusal();
+        ASSERT_TRUE(r->list(0)->end());
+        r->drop();
+        f->release();
+    }
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    ASSERT_TRUE(r->list(0)->timestamp(0) && r->list(0)->timestamp(1)) << r->refusal();
+    ASSERT_TRUE(r->list(0)->end());
+    const SegmentRef ref{r, 0};
+    d->wait(d->submit({&ref, 1}));
+    EXPECT_TRUE(r->timestamp(0) && r->timestamp(1));
+    f->release();
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

@@ -158,7 +158,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
     }
-    uint64_t timestamp(Serial serial, uint32_t pass) override { return (serial << 20) + pass + 1; }
+    uint64_t timestamp(Serial serial, uint32_t pass) override {
+        std::lock_guard<std::mutex> l(m);
+        if (timestampsRefused) return 0;
+        return timestampsHeld ? kTimestampNotYet : (serial << 20) + pass + 1;
+    }
+    bool timestampsHeld = false, timestampsRefused = false;
 };
 
 TraceDevice::~TraceDevice() = default;
@@ -253,6 +258,11 @@ uint64_t TraceDevice::liveAllocations() const {
 uint64_t TraceDevice::badFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->badFrees;
+}
+
+void TraceDevice::timestampChecks(bool held, bool refused) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->timestampsHeld = held, backend_->timestampsRefused = refused;
 }
 
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {

@@ -3,12 +3,15 @@
 # executor, each under its validation, its artifacts (the capability manifest, logs) under <out>/<executor>/. Run from
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
-# GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz).
+# GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). PALLADION_GPU_HANG_TESTS=1 runs the GpuHang
+# cases alone instead (gpu-hang): Metal without validation, macOS only.
 #
 # It refuses to start while an earlier battery process of its own is alive: on an Apple GPU a process the watchdog
 # aborted can stay in its exiting state, holding the GPU, for many minutes, and nothing should queue work behind it.
-# It sets PALLADION_GPU_MUTATIONS=1, so the battery may make the devices its negative controls need; every kernel those
-# run carries the mutation-safe mark, and a mutated device on an Apple GPU refuses the rest itself (the hang rule).
+# It sets PALLADION_GPU_MUTATIONS=1, so the battery may make the devices its negative controls need. On an Apple GPU a
+# mutated device runs only what keeps the hang rule and refuses the rest itself: pipelines from modules with the
+# mutation-safe mark, Native passes whose recording call declares them mutation-safe (NativeSafety), and indirect
+# arguments only from Stream slots.
 set -euo pipefail
 bin="${1:?usage: run_battery.sh <binary> <out> [gtest arguments...]}"
 out="${2:?usage: run_battery.sh <binary> <out> [gtest arguments...]}"
@@ -44,6 +47,12 @@ run() {
   wait "$pid" || rc=1
   rm -f "$lock"
 }
+
+if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
+  [ "$(uname -s)" = Darwin ] || { echo "run_battery.sh: the GpuHang cases are Metal's (macOS only)" >&2; exit 2; }
+  run metal -- --gtest_filter='GpuHang.*' "$@"
+  exit "$rc"
+fi
 
 if [ "$(uname -s)" = Darwin ]; then
   # Metal reads its validation switches when the process starts.
