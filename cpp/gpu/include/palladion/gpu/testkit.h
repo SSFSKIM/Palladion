@@ -99,6 +99,32 @@ struct FramePool {
     uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
 };
 FramePool framePool(Device&);
+// Driver calls by the calling thread's role (the plan's NX3 Budget, "A steady frame frees nothing and creates
+// nothing"): made (a driver object created or device memory allocated), released (destroyed or freed) and residency
+// (Metal's set changed or committed), process-wide since the last reset. On a trace device, the core's calls into it.
+enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting, Delivering, Reclaiming };
+inline constexpr size_t kRoles = 7;
+struct DriverCounts {
+    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
+    // Made, released and residency on a frame's path (recording, committing, submitting, delivering) and admitting.
+    uint64_t onFramePath() const;
+    std::string describe() const;  // every nonzero count, by role
+};
+DriverCounts driverCounts();
+void resetDriverCounts();
+// The reclaim step (gpu.h, "Release"): its runs, the frees it made to relieve pressure (zero in a steady loop) and at
+// idle, the retire list, the images kept placed, the staging pool, and the frames in flight now.
+struct Reclaim {
+    uint64_t runs = 0, pressureFrees = 0, idleFrees = 0, retired = 0, keptImages = 0;
+    uint64_t stagingBytes = 0, stagingIdleBytes = 0, stagingMade = 0, stagingReused = 0;
+    uint32_t framesInFlight = 0;
+};
+Reclaim reclaim(Device&);
+// Metal's residency set: its commits, timed (wall clock), and the allocations they added and removed. Zero elsewhere.
+struct Residency {
+    uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
+};
+Residency residency(Device&);
 // The CPU's view of a frame-local, product or surface slot of a recording while it binds it (mapped memory; empty
 // otherwise): where a case looks at memory no submission of its own reads back (the poison a refused pass never
 // replaced).

@@ -24,16 +24,15 @@ inline uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
 
 // The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
 // per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
-// device. C1 K2.h's rule as built for the present path's staging pool, carried to frame memory.
+// device. Only the reclaim step frees them (core.cpp).
 namespace framepool {
 // A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
 // kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
 // same chunks and a steady loop makes none.
 inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
 inline constexpr uint64_t kSizesPerDoubling = 8;
-// A chunk no frame has taken for this many completed submissions is freed (marks are not submissions), but for the
-// floor: the most recently used idle chunks up to this many bytes stay.
-inline constexpr uint64_t kIdleSubmissions = 64;
+// At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
+// bytes, the most recently used staying.
 inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
 // The size of the chunk a part of `bytes` takes.
 inline uint64_t chunkSize(uint64_t bytes) {
@@ -69,6 +68,60 @@ struct CompletionStats {
     uint64_t capacity = 0;      // the window's slots, made once
     uint64_t failuresHeld = 0;  // failures retained (at most kFailures)
     Serial forgotten = 0;       // a serial at or below it, and past the window, is SerialForgotten
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Thread roles and driver calls (the plan's NX3 Budget, "A steady frame frees nothing and creates nothing")
+// ---------------------------------------------------------------------------------------------------------------------
+
+// What a thread is doing when it calls the backend: set by the device's entry points for the call's length (nested
+// calls take the inner role), Other outside them. Recording, Committing, Submitting and Delivering are a frame's path:
+// no thread in one of them frees device memory or destroys a driver object while a frame is in flight, and in a steady
+// loop none of them (nor Admitting) makes one.
+enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting, Delivering, Reclaiming };
+inline constexpr size_t kRoles = 7;
+Role role();
+class RoleScope {
+public:
+    explicit RoleScope(Role r);
+    ~RoleScope();
+    RoleScope(const RoleScope&) = delete;
+    RoleScope& operator=(const RoleScope&) = delete;
+
+private:
+    Role prev_;
+};
+inline bool framePath(Role r) {
+    return r == Role::Recording || r == Role::Committing || r == Role::Submitting || r == Role::Delivering;
+}
+
+// Every backend call that makes a driver object or allocates device memory (Made), destroys one or frees memory
+// (Released), or changes or commits Metal's residency set (Residency), counted by the calling thread's role,
+// process-wide (the trace device counts the core's calls into it: it has no driver).
+enum class DriverOp : uint8_t { Made, Released, Residency };
+void countDriver(DriverOp, uint64_t n = 1);
+struct DriverCounts {
+    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
+};
+DriverCounts driverCounts();
+void resetDriverCounts();
+const char* roleName(Role);
+
+// The reclaim step's account (core.cpp, reclaim): its runs, the frees it made to relieve pressure (zero in a steady
+// loop), what waits for it, and the staging pool.
+struct ReclaimStats {
+    uint64_t runs = 0, pressureFrees = 0, idleFrees = 0;
+    uint64_t retired = 0;                                 // objects on the retire list
+    uint64_t keptImages = 0;                              // images kept placed in idle or lent chunks
+    uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
+    uint64_t stagingMade = 0, stagingReused = 0;
+    uint32_t framesInFlight = 0;
+};
+
+// Metal's residency set, for M3's first mini run: each commit timed (wall clock), with the allocations it added and
+// removed. Zero elsewhere.
+struct ResidencyStats {
+    uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -220,11 +273,13 @@ public:
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
     }
+    // Called only by the core's reclaim step (or at shutdown), for memory nothing in flight uses: the backend keeps
+    // nothing back (the core's pools are the only ones).
     virtual void free(const Allocation&) = 0;
-    // The device refused an allocation and the core has freed its idle chunks: give back what the backend keeps of its
-    // own (its spare memory) and make the frees take effect (Metal: commit the residency set, which a freed buffer
-    // leaves only then), so that the one retry can use the memory. Everything freed was used only by completed work.
+    // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
+    // freed buffer leaves only then). Only the reclaim step calls it.
     virtual void reclaim() {}
+    virtual ResidencyStats residencyStats() const { return {}; }
     // A texture placed in an arena of MemKind::Textures: its size and alignment there.
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
@@ -233,6 +288,10 @@ public:
         return (arena.id << 32) + offset + 1;
     }
     virtual void unplaceTexture(uint64_t) {}
+    // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
+    // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
+    // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
+    virtual void reuseTexture(uint64_t) {}
     // The table entry of a resident texture (TableIndex: the Vulkan descriptor index; on Metal an entry of the layer's
     // table of resource ids), released when the texture's memory is.
     virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
@@ -319,6 +378,7 @@ public:
     // The frame pool of the frame budget's root.
     virtual FramePoolStats framePool() const = 0;
     virtual CompletionStats completions() const = 0;
+    virtual ReclaimStats reclaimStats() const = 0;
     // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
     // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk.
     enum class ParkPoint : uint8_t { Submission, Growth };

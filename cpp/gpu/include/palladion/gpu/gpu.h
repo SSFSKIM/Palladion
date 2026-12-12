@@ -124,6 +124,12 @@ struct DeviceOptions {
     // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
     // opens only with both on.
     bool validation = false;
+    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object while
+    // the device has frames. With reclaimThread, it runs on a thread of the device's own: once no frame has been in
+    // flight (nor any submission outstanding) for reclaimIdleMs, and at once when an admission or an allocation waits
+    // for memory it could free. Without, only when the owner calls Device::reclaim().
+    bool reclaimThread = true;
+    uint32_t reclaimIdleMs = 250;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -331,16 +337,28 @@ public:
 // set) before admit returns, so that what can fail for memory fails there. A frame's memory returns to the frame pool
 // when the frame is released and its last recording is done.
 //
-// Release (the frame pool; C1 K2.h's rule, carried; tests/core_test.cpp FramePool.*, the battery's Budget.*). A frame
-// holds its memory in chunks: one per kind its reservation names, and one per growth that needs a new arena, never more
-// than its reservation. A chunk is made at the part's size, rounded above 1 MiB to one of eight sizes per doubling (at
-// most 12.5% over: frames whose estimates differ slightly take the same chunks), and the budget charges the chunk, so
-// a frame's reserved() may exceed what it asked for and the frame may use the rest. The pool keeps a finished frame's
-// chunks for the next frame of the same kind and size; it never holds more than its root budget's limit (idle chunks
-// are freed before a new chunk would pass it); a steady loop of frames makes and frees nothing; and a chunk no frame
-// has taken for 64 completed submissions is freed, down to a floor of 16 MiB of idle chunks. Any memory the device
-// refuses (a frame's chunk, a resident range or its staging, a product, a surface) is tried once more after every idle
-// chunk is freed and the backend has given back its spare memory, so nothing is refused while idle memory sits unused.
+// Release (the frame pool, the staging pool and the reclaim step; tests/core_test.cpp FramePool.*, the battery's
+// Budget.* and SteadyFrame.*). A frame holds its memory in chunks: one per kind its reservation names, and one per
+// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size, rounded above
+// 1 MiB to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take the same
+// chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for and the frame may
+// use the rest. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
+// more than its root budget's limit, counting a chunk whether a frame holds it or it sits idle. A frame's textures stay
+// placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
+// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged
+// copies take their memory from a staging pool at Device::stage and return it when the copy completes.
+//
+// A steady frame frees nothing and creates nothing: while a frame is in flight, no thread that records, commits,
+// submits or delivers frees device memory or destroys a driver object, and a frame of a shape and sizes the device has
+// served makes none. Everything let go on such a thread goes to a retire list. Only the reclaim step frees: on the
+// device's reclaim thread, once no frame has been in flight for DeviceOptions::reclaimIdleMs (an idle point, judged by
+// time, never by a count of submissions), it frees what is retired and trims the pools to a floor of 16 MiB of idle
+// memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow it.
+// At the bound an admission takes an idle chunk of its kind that is larger, else it waits for room as for any budget.
+// A refusal (by the pool's bound or by the device: a frame's chunk, a resident range or its staging, a product, a
+// surface) frees nothing on the refused thread: it marks pressure, the reclaim step frees idle chunks and staging,
+// each such free counted, and the room it makes wakes every waiter. A device with no reclaim thread makes progress by
+// Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
 // This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
 //
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
@@ -722,6 +740,14 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+
+    // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
+    // pools' floors is freed when no frame is in flight; when an admission or an allocation waits for memory, the idle
+    // chunks and staging memory too, each such free counted as relieving pressure. For an owner whose device has no
+    // reclaim thread (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its
+    // frames is in flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook),
+    // it is refused: false, and an error counted.
+    virtual bool reclaim() = 0;
 
     // Every error counted against any submission or recording since the device opened.
     virtual uint64_t errorCount() const = 0;

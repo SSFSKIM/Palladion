@@ -85,6 +85,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::map<uint64_t, Mem> live;
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
     uint64_t nextId = 0, made = 0;
+    uint64_t nextTexture = 0, texturesLive = 0, texturesMade = 0, texturesReused = 0;
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
@@ -162,6 +163,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
         mem.size = size;
         ++made;
+        detail::countDriver(detail::DriverOp::Made);
         out.id = id;
         out.buffer = id;
         out.address = id << 32;
@@ -173,6 +175,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
 
     void free(const detail::Allocation& a) override {
         std::lock_guard<std::mutex> l(m);
+        detail::countDriver(detail::DriverOp::Released);
         auto it = live.find(a.id);
         if (it == live.end()) {
             ++badFrees;
@@ -218,6 +221,23 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (!allocate(kind, textureBytes(d), out)) return false;
         out.texture = (out.id << 32) | 1;
         return true;
+    }
+    // A texture slot's object: made and destroyed as a driver's would be, so the core's calls are counted. Its id is
+    // unique (several kept images may sit at one place in a chunk).
+    uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
+        std::lock_guard<std::mutex> l(m);
+        detail::countDriver(detail::DriverOp::Made);
+        ++texturesLive, ++texturesMade;
+        return (uint64_t(1) << 62) | ++nextTexture;
+    }
+    void unplaceTexture(uint64_t) override {
+        std::lock_guard<std::mutex> l(m);
+        detail::countDriver(detail::DriverOp::Released);
+        --texturesLive;
+    }
+    void reuseTexture(uint64_t) override {
+        std::lock_guard<std::mutex> l(m);
+        ++texturesReused;
     }
     uint64_t textureHandle(uint64_t texture, bool storage) override {
         return texture | (storage ? uint64_t(1) << 63 : 0);
@@ -349,6 +369,11 @@ uint64_t TraceDevice::liveBytes() const {
 TraceDevice::FramePool TraceDevice::framePool() const {
     const detail::FramePoolStats s = backend_->core->framePool();
     return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+}
+
+TraceDevice::Textures TraceDevice::textures() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return {backend_->texturesLive, backend_->texturesMade, backend_->texturesReused};
 }
 
 uint64_t TraceDevice::allocationsMade() const {

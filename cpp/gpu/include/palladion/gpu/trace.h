@@ -90,6 +90,12 @@ public:
         uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
     };
     FramePool framePool() const;
+    // Texture objects of frame slots: alive now, made since the device opened, and kept ones bound again (each told
+    // that its contents are dead: BackendImpl::reuseTexture).
+    struct Textures {
+        uint64_t live = 0, made = 0, reused = 0;
+    };
+    Textures textures() const;
 
 private:
     struct Backend;

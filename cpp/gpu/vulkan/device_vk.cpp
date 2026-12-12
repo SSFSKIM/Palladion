@@ -9,8 +9,8 @@
 //    Memory type by kind: frame scratch, resident ranges and products prefer device-local memory the host can map (the
 //    L4's resizable BAR covers its whole device memory; unified drivers map all of it), stream memory the same, readback
 //    memory host-visible, host-coherent and preferably cached (HOST_COHERENT: no flush or invalidate; the checker's V7
-//    takes it as given), staging host-visible and coherent. Freed allocations other than frame memory are kept by kind
-//    and size and given to the next request of the same; frame memory is recycled by the core's frame pool.
+//    takes it as given), staging host-visible and coherent. The backend keeps nothing back: the core's pools recycle
+//    memory (the frame pool, the staging pool), and only its reclaim step frees.
 //  * Textures. Optimal tiling, always in VK_IMAGE_LAYOUT_GENERAL (residue 12): an image is created in UNDEFINED and
 //    moved to GENERAL by an image barrier at the head of the first submission after its creation (its contents are dead
 //    then: rule 3), and never changes layout again. A frame's texture is placed in its texture arena
@@ -372,7 +372,7 @@ public:
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
-    void reclaim() override;
+    void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
@@ -462,8 +462,6 @@ private:
     mutable std::mutex m, setsM, tableM, viewsM;
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
-    std::multimap<std::pair<int, uint64_t>, VkBuf> spare;  // freed, by (kind, size): recycled
-    uint64_t spareBytes = 0;
     std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
     // Images created since the last submission, with their aspect: moved to GENERAL at its head.
     std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
@@ -913,7 +911,6 @@ VkBackend::~VkBackend() {
     }
     for (auto& [id, t] : textures) destroyTexture(*t);
     for (auto& [id, b] : buffers) destroyBuffer(b);
-    for (auto& [k, b] : spare) destroyBuffer(b);
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
     vkDestroyPipelineLayout(dev, layout, nullptr);
@@ -964,6 +961,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
+        countDriver(DriverOp::Made);
         return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -971,6 +969,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    countDriver(DriverOp::Made);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
     uint32_t type = ~0u;
@@ -991,6 +990,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     mai.pNext = &fi;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = type;
+    countDriver(DriverOp::Made);
     if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -1005,6 +1005,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
 }
 
 void VkBackend::destroyBuffer(VkBuf& b) {
+    countDriver(DriverOp::Released, uint64_t(b.map != nullptr) + (b.buffer != VK_NULL_HANDLE) + (b.memory != VK_NULL_HANDLE));
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
@@ -1013,19 +1014,7 @@ void VkBackend::destroyBuffer(VkBuf& b) {
 
 bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     VkBuf b;
-    const uint64_t size = std::max<uint64_t>(bytes, 256);
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> l(m);
-        auto it = spare.find({int(kind), size});
-        if (it != spare.end()) {
-            b = it->second;
-            spareBytes -= size;
-            spare.erase(it);
-            found = true;
-        }
-    }
-    if (!found && !makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
+    if (!makeBuffer(kind, bytes, b)) return false;  // the driver's calls, outside the lock
     out.id = ++nextId;
     out.buffer = reinterpret_cast<uint64_t>(b.buffer);
     out.address = b.address;
@@ -1049,33 +1038,24 @@ void VkBackend::free(const Allocation& a) {
         destroyTexture(*t);
         return;
     }
-    std::unique_lock<std::mutex> l(m);
-    auto it = buffers.find(a.id);
-    if (it == buffers.end()) return;
-    VkBuf b = it->second;
-    buffers.erase(it);
-    // Kept for the next request of its kind and size, up to a bound. Frame memory is not: the core's frame pool keeps
-    // it under its own bound (core.h, framepool), and what it frees goes back to the device.
-    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    const bool frameMemory = b.kind == MemKind::Scratch || b.kind == MemKind::Stream || b.kind == MemKind::Readback ||
-                             b.kind == MemKind::Textures;
-    if (!frameMemory && spareBytes + b.size <= kSpareBound) {
-        spareBytes += b.size;
-        spare.emplace(std::make_pair(int(b.kind), b.size), b);
-    } else {
-        l.unlock();
-        destroyBuffer(b);
-    }
-}
-
-void VkBackend::reclaim() {
-    std::multimap<std::pair<int, uint64_t>, VkBuf> gone;
+    VkBuf b;
     {
         std::lock_guard<std::mutex> l(m);
-        gone.swap(spare);
-        spareBytes = 0;
+        auto it = buffers.find(a.id);
+        if (it == buffers.end()) return;
+        b = it->second;
+        buffers.erase(it);
     }
-    for (auto& [k, b] : gone) destroyBuffer(b);
+    destroyBuffer(b);
+}
+
+// A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
+// to GENERAL at the head of the next submission, as for a new image; NX4 rule 3).
+void VkBackend::reuseTexture(uint64_t id) {
+    VkTex* t = tex(id);
+    if (!t || !t->image) return;
+    std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(t->desc.format)});
 }
 
 // A staged copy's command buffer, recorded at commit (NX3); its set goes back once the submission carrying it has ended
@@ -1144,6 +1124,7 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
+    countDriver(DriverOp::Made);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
         vkBindImageMemory(dev, t.image, mem, offset);
@@ -1153,6 +1134,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
+        countDriver(DriverOp::Made);
         if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
             vkDestroyImage(dev, t.image, nullptr);
             t.image = VK_NULL_HANDLE;
@@ -1165,6 +1147,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     vi.format = ci.format;
     vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
+    countDriver(DriverOp::Made);
     vkCreateImageView(dev, &vi, nullptr, &t.view);
     {
         std::lock_guard<std::mutex> l(tableM);
@@ -1184,6 +1167,8 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
 void VkBackend::destroyTexture(VkTex& t) {
+    countDriver(DriverOp::Released, t.attachViews.size() + (t.view != VK_NULL_HANDLE) + (t.image != VK_NULL_HANDLE) +
+                                        (t.own != VK_NULL_HANDLE));
     for (auto& [k, v] : t.attachViews) vkDestroyImageView(dev, v, nullptr);
     if (t.view) vkDestroyImageView(dev, t.view, nullptr);
     {
@@ -1271,6 +1256,7 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
         vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
         vi.format = toVk(t.desc.format);
         vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
+        countDriver(DriverOp::Made);
         vkCreateImageView(dev, &vi, nullptr, &v);
     }
     return v;
@@ -1434,6 +1420,7 @@ CmdSet VkBackend::takeSet() {
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         pci.queueFamilyIndex = family;
+        countDriver(DriverOp::Made, 2);  // the pool and its command buffer
         vkCreateCommandPool(dev, &pci, nullptr, &s.pool);
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool = s.pool;
@@ -1589,6 +1576,7 @@ void VkList::open(const PassOpen& po) {
                 VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                 qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
                 qi.queryCount = kQueriesPerList;
+                countDriver(DriverOp::Made);
                 vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
             }
             if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
@@ -1664,6 +1652,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
             qi.queryCount = kQueriesPerList;
+            countDriver(DriverOp::Made);
             vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
         }
         vkCmdResetQueryPool(timingSet.cb, timingSet.queries, 0, 2);

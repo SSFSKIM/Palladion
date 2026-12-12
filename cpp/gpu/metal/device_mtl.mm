@@ -9,8 +9,10 @@
 //    is a placement heap (MTLHeapTypePlacement, MTLHeap.h) in private storage, and a frame's texture is placed in it
 //    (newTextureWithDescriptor:offset:, its size and alignment from heapTextureSizeAndAlignWithDescriptor:). A
 //    transient texture is memoryless (tile memory). Every buffer, heap and texture joins one MTLResidencySet attached
-//    to the queue (a Metal 4 command buffer makes nothing resident), committed by the next submit after a change.
-//    Freed allocations are kept by kind and size for the next request of the same.
+//    to the queue (a Metal 4 command buffer makes nothing resident), committed at once when it is made (an admitted
+//    frame's memory is resident before admit returns). Its removals and their commit happen only in the core's reclaim
+//    step (free, then reclaim), never on a frame's path; each commit is timed (residencyStats). The backend keeps
+//    nothing back: the core's pools recycle memory.
 //  * Binding. A pushed block is copied into shared memory the list holds and its address set in the list's
 //    MTL4ArgumentTable at every buffer index its entry point takes (ShaderEntry::pushMask: Slang gives an entry every
 //    pushed block of its module). Metal snapshots the table at each dispatch and draw (MTL4ArgumentTable.h), so one
@@ -48,6 +50,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cctype>
 #include <condition_variable>
 #include <cstdio>
@@ -253,6 +256,10 @@ public:
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     void free(const Allocation&) override;
     void reclaim() override;
+    ResidencyStats residencyStats() const override {
+        std::lock_guard<std::mutex> rl(resM);
+        return resStats;
+    }
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) on compute encoder `ce`.
     void recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds, std::span<const UploadRec> ups);
@@ -333,6 +340,28 @@ private:
     mutable std::mutex m, resM;
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
+    uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
+    ResidencyStats resStats;
+    // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
+    void addResident(id<MTLAllocation> a) {
+        [residency addAllocation:a];
+        countDriver(DriverOp::Residency);
+        ++resAdded;
+        residencyDirty = true;
+        commitResidency();
+    }
+    // Under resM: the set's changes committed, timed (wall clock), with what they added and removed.
+    void commitResidency() {
+        if (!residencyDirty) return;
+        const auto t0 = std::chrono::steady_clock::now();
+        [residency commit];
+        const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+        countDriver(DriverOp::Residency);
+        ++resStats.commits, resStats.ns += ns, resStats.maxNs = std::max(resStats.maxNs, ns);
+        resStats.added += resAdded, resStats.removed += resRemoved;
+        resAdded = resRemoved = 0;
+        residencyDirty = false;
+    }
     id<MTLSharedEvent> event;
     id<MTL4Archive> archive;
     id<MTL4PipelineDataSetSerializer> serializer;
@@ -342,8 +371,6 @@ private:
     std::map<std::string, id<MTLLibrary>> libraries;  // by module id
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, MtlMem> mems;
-    std::multimap<std::pair<int, uint64_t>, MtlMem> spare;
-    uint64_t spareBytes = 0;
     std::unordered_map<uint64_t, std::unique_ptr<MtlTex>> textures;  // by texture id (its address)
     id<MTLBuffer> resourceTable;  // the table of resource ids (TableIndex)
     std::vector<TableIndex> freeEntries;
@@ -426,8 +453,10 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
     event = [device newSharedEvent];
     tsEvent = [device newEvent];
     resourceTable = [device newBufferWithLength:kResourceTable * 8 options:MTLResourceStorageModeShared];
-    [residency addAllocation:resourceTable];
-    residencyDirty = true;
+    {
+        std::lock_guard<std::mutex> rl(resM);
+        addResident(resourceTable);
+    }
     id<MTLLibrary> lib = [device newLibraryWithSource:@(kFill32Msl) options:nil error:&err];
     if (lib) {
         id<MTLFunction> f = [lib newFunctionWithName:@"pld_gpu_fill32"];
@@ -504,7 +533,6 @@ MtlBackend::~MtlBackend() {
         }
         // Released inside this pool: their deallocation autoreleases.
         mems.clear();
-        spare.clear();
         textures.clear();
         libraries.clear();
         freeAllocators.clear();
@@ -539,20 +567,9 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     Pool pool;
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     MtlMem mem;
-    bool found = false;
-    {
-        std::lock_guard<std::mutex> l(m);
-        auto it = spare.find({int(kind), size});
-        if (it != spare.end()) {
-            mem = it->second;
-            spare.erase(it);
-            spareBytes -= size;
-            found = true;
-        }
-    }
     // Made outside `m`; joins the residency set under resM.
-    if (found) {
-    } else if (kind == MemKind::Textures) {
+    countDriver(DriverOp::Made);
+    if (kind == MemKind::Textures) {
         MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
         hd.type = MTLHeapTypePlacement;
         hd.storageMode = MTLStorageModePrivate;
@@ -561,15 +578,13 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
         mem.heap = [device newHeapWithDescriptor:hd];
         if (!mem.heap) return false;
         std::lock_guard<std::mutex> rl(resM);
-        [residency addAllocation:mem.heap];
-        residencyDirty = true;
+        addResident(mem.heap);
     } else {
         mem.buffer = [device newBufferWithLength:size
                                          options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
         if (!mem.buffer) return false;
         std::lock_guard<std::mutex> rl(resM);
-        [residency addAllocation:mem.buffer];
-        residencyDirty = true;
+        addResident(mem.buffer);
     }
     mem.kind = kind, mem.size = size;
     out.id = ++nextId;
@@ -587,12 +602,12 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
 bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return false;
+    countDriver(DriverOp::Made);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
     {
         std::lock_guard<std::mutex> rl(resM);
-        [residency addAllocation:t];
-        residencyDirty = true;
+        addResident(t);
     }
     auto x = std::make_unique<MtlTex>(MtlTex{t, d, true});
     out.id = ++nextId;
@@ -615,53 +630,40 @@ void MtlBackend::free(const Allocation& a) {
             t = std::move(it->second);
             textures.erase(it);
         }
+        countDriver(DriverOp::Released);
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
+            countDriver(DriverOp::Residency);
+            ++resRemoved;
             residencyDirty = true;
         }
         return;
     }
     MtlMem mem;
-    std::unique_lock<std::mutex> l(m);
-    auto it = mems.find(a.id);
-    if (it == mems.end()) return;
-    mem = it->second;
-    mems.erase(it);
-    // Kept for the next request of its kind and size, up to a bound. Frame memory is not: the core's frame pool keeps
-    // it under its own bound (core.h, framepool), and what it frees goes back to the device.
-    constexpr uint64_t kSpareBound = uint64_t(2) << 30;
-    const bool frameMemory = mem.kind == MemKind::Scratch || mem.kind == MemKind::Stream ||
-                             mem.kind == MemKind::Readback || mem.kind == MemKind::Textures;
-    if (!frameMemory && spareBytes + mem.size <= kSpareBound) {
-        spareBytes += mem.size;
-        spare.emplace(std::make_pair(int(mem.kind), mem.size), mem);
-        return;
+    {
+        std::lock_guard<std::mutex> l(m);
+        auto it = mems.find(a.id);
+        if (it == mems.end()) return;
+        mem = it->second;
+        mems.erase(it);
     }
-    l.unlock();
+    // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
+    countDriver(DriverOp::Released);
     std::lock_guard<std::mutex> rl(resM);
     if (mem.buffer) [residency removeAllocation:mem.buffer];
     if (mem.heap) [residency removeAllocation:mem.heap];
+    countDriver(DriverOp::Residency);
+    ++resRemoved;
     residencyDirty = true;
 }
 
+// The end of the core's reclaim step: the removals committed (the only commit that removes). Everything removed was
+// used only by completed work.
 void MtlBackend::reclaim() {
     Pool pool;
-    std::multimap<std::pair<int, uint64_t>, MtlMem> gone;
-    {
-        std::lock_guard<std::mutex> l(m);
-        gone.swap(spare);
-        spareBytes = 0;
-    }
     std::lock_guard<std::mutex> rl(resM);
-    for (auto& [k, mem] : gone) {
-        if (mem.buffer) [residency removeAllocation:mem.buffer];
-        if (mem.heap) [residency removeAllocation:mem.heap];
-        residencyDirty = true;
-    }
-    // A freed buffer leaves the residency set only when it is committed: commit it now, so that its memory can back
-    // the retry. Everything removed was used only by completed work.
-    if (residencyDirty) [residency commit], residencyDirty = false;
+    commitResidency();
 }
 
 TextureFootprint MtlBackend::footprint(const TextureDesc& d) {
@@ -674,6 +676,7 @@ uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, cons
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return 0;
     id<MTLTexture> t;
+    countDriver(DriverOp::Made);
     if (!arena.id) {
         // A transient texture: tile memory only (MTLStorageModeMemoryless), nothing to make resident.
         t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeMemoryless)];
@@ -703,6 +706,7 @@ void MtlBackend::unplaceTexture(uint64_t id) {
     if (it == textures.end()) return;
     t = std::move(it->second);
     textures.erase(it);
+    countDriver(DriverOp::Released);
 }
 
 TableIndex MtlBackend::tableEntry(const Allocation& a) {
@@ -879,7 +883,7 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
 
 id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     std::lock_guard<std::mutex> l(m);
-    if (freeAllocators.empty()) return [device newCommandAllocator];
+    if (freeAllocators.empty()) return countDriver(DriverOp::Made), [device newCommandAllocator];
     id<MTL4CommandAllocator> a = freeAllocators.back();
     freeAllocators.pop_back();
     [a reset];
@@ -887,7 +891,7 @@ id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
 }
 id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
     std::lock_guard<std::mutex> l(m);
-    if (freeCommandBuffers.empty()) return [device newCommandBuffer];
+    if (freeCommandBuffers.empty()) return countDriver(DriverOp::Made), [device newCommandBuffer];
     id<MTL4CommandBuffer> c = freeCommandBuffers.back();
     freeCommandBuffers.pop_back();
     return c;
@@ -906,6 +910,7 @@ id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     ad.maxBufferBindCount = kTableSlots;
     ad.initializeBindings = YES;
     NSError* err = nil;
+    countDriver(DriverOp::Made);
     id<MTL4ArgumentTable> t = [device newArgumentTableWithDescriptor:ad error:&err];
     if (!t) core->raise(std::string("metal: no argument table: ") + (err ? err.localizedDescription.UTF8String : "failed"));
     return t;
@@ -919,11 +924,12 @@ id<MTLBuffer> MtlBackend::takeChunk() {
             return c;
         }
     }
+    countDriver(DriverOp::Made);
     id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
                                           options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
     if (c) {
         std::lock_guard<std::mutex> rl(resM);
-        [residency addAllocation:c], residencyDirty = true;
+        addResident(c);
     }
     return c;
 }
@@ -1352,10 +1358,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         f.fail = std::exchange(armFail, false);
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
-    }
-    {
-        std::lock_guard<std::mutex> rl(resM);
-        if (residencyDirty) [residency commit], residencyDirty = false;
     }
     {
         std::lock_guard<std::mutex> l(feedback->m);

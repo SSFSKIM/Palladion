@@ -30,6 +30,7 @@ struct Fixture {
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
         if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
         if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
+        o.reclaimThread = false;  // the reclaim step runs only where a test calls Device::reclaim
         t = TraceDevice::create(c, o);
     }
     Device& d() { return t->device(); }
@@ -840,8 +841,9 @@ TEST(Budget, NeedOfIsEnoughForTheGraphWhateverItsSlotSizes) {
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
 }
 
-// The device refusing a frame's memory part-way: what was allocated is freed once. A wait while frame memory under the
-// budget may come back (whenRoom then calls); never when the budget holds none.
+// The device refusing a frame's memory part-way: what was made for it stays idle, so the admission waits, and the
+// reclaim step frees it under the pressure the refusal marked (counted), once. A wait while memory may come back
+// (whenRoom then calls); never when nothing can.
 TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhatCanComeBack) {
     Fixture f;
     Reservation r;
@@ -851,12 +853,21 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     {
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_TRUE(a.never) << "nothing under the budget can come back";
+        EXPECT_FALSE(a.never) << "the chunk made for it is idle, and the reclaim step can free it";
         EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     }
-    EXPECT_EQ(f.t->liveAllocations(), before);
-    EXPECT_EQ(f.t->badFrees(), 0u);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), before + 1) << "nothing is freed on the admitting thread";
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->liveAllocations(), before);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 1u);
+    EXPECT_EQ(f.t->badFrees(), 0u);
+    {
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_FALSE(a.frame);
+        EXPECT_TRUE(a.never) << "nothing under the budget, and nothing idle, can come back";
+    }
+    EXPECT_EQ(f.t->liveAllocations(), before);
     // With a frame held, a wait, woken when that frame's memory returns.
     f.t->refuseAllocationsAfter(~uint64_t(0));
     auto held = f.admit(4 * KiB);
@@ -1165,9 +1176,16 @@ TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
         Reservation r;
         r.scratch = scratch;
         Admission a = f.d().admit(f.d().frameBudget(), r);
+        if (!a.frame && inFlight.empty()) {
+            // At the bound with only idle chunks of other sizes: the owner of a device with no reclaim thread calls the
+            // reclaim step, which frees them (pressure), and the frame is admitted.
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_TRUE(f.d().reclaim());
+            a = f.d().admit(f.d().frameBudget(), r);
+            ASSERT_TRUE(a.frame) << "nothing in flight, nothing idle, and a frame that fits the budget waits: " << a.what;
+        }
         if (!a.frame) {
             ASSERT_FALSE(a.never) << a.what;
-            ASSERT_FALSE(inFlight.empty()) << "nothing in flight, and a frame that fits the budget waits";
             ASSERT_TRUE(f.t->complete(inFlight.front()));
             inFlight.pop_front();
         } else {
@@ -1190,36 +1208,47 @@ TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
     }
     EXPECT_GT(admitted, 300u);
     EXPECT_GT(f.t->framePool().freed, 0u) << "the bound never had to free a chunk: the case says nothing";
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, f.t->framePool().freed) << "every free relieved pressure";
     f.t->completeAll();
 }
 
-TEST(FramePool, AnIdleChunkIsFreedAfter64CompletedSubmissionsDownToTheFloor) {
+// Idle chunks are freed only by the reclaim step: never by a count of submissions, and at an idle point (no frame in
+// flight) down to the 16 MiB floor, the most recently used staying.
+TEST(FramePool, AnIdleChunkIsFreedOnlyAtAnIdlePointDownToTheFloor) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
     // Eight frames of 4 MiB at once, then none: 32 MiB idle.
-    std::vector<Serial> serials;
-    for (int i = 0; i < 8; ++i) serials.push_back(frameOf(f, 4 * MiB));
+    for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
     f.t->completeAll();
     EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
-    // Marks are not submissions: nothing ages.
-    for (int i = 0; i < 100; ++i) f.d().wait(f.d().mark());
-    EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
-    // Small frames, one completed submission each. The large chunks went idle at the completions of submissions 1 to
-    // 8 (counted from 0 to 7 before them): chunk j ages at the 64th completed submission after its own, the 56th + j
-    // small frame. The floor keeps the four most recently used aged ones (16 MiB), so the fifth to age frees the first.
-    for (uint32_t k = 1; k <= 66; ++k) {
+    // However many submissions complete after, nothing is freed (the burst's surplus is not released into the frames
+    // that follow it).
+    for (uint32_t k = 0; k < 200; ++k) {
         frameOf(f, 1 * KiB);
         f.t->completeAll();
-        const uint64_t freed = k < 60 ? 0 : std::min<uint64_t>(4, k - 59);
-        ASSERT_EQ(f.t->framePool().freed, freed) << "after " << k << " small frames";
     }
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    // With a frame in flight, the reclaim step trims nothing.
+    auto held = f.admit(4 * KiB);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    held->release();
+    held.reset();
+    // At an idle point: down to the floor, the most recently used kept.
+    ASSERT_TRUE(f.d().reclaim());
+    // Newest first while the floor holds them: the held frame's 4 KiB chunk, the small frames' 1 KiB one and three of
+    // the 4 MiB ones; the other five go.
     const auto p = f.t->framePool();
-    EXPECT_EQ(p.idleBytes, 16 * MiB + 1 * KiB) << "the floor (16 MiB of aged chunks) and the recent small one";
+    EXPECT_EQ(p.freed, 5u);
+    EXPECT_EQ(p.idleBytes, 12 * MiB + 5 * KiB);
     EXPECT_EQ(f.t->liveBytes(), p.bytes);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
 }
 
-TEST(FramePool, ADeviceRefusalFreesTheIdleChunksAndTriesOnceMore) {
+// The device refusing a frame's chunk: nothing is freed on the admitting thread; the admission waits, the reclaim
+// step frees the idle chunks under the pressure it marked (counted), and the retried admission is served.
+TEST(FramePool, ADeviceRefusalIsAWaitAndTheReclaimStepFreesTheIdleChunks) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -1228,25 +1257,33 @@ TEST(FramePool, ADeviceRefusalFreesTheIdleChunksAndTriesOnceMore) {
     EXPECT_EQ(f.t->framePool().idleBytes, 6 * MiB);
     // Memory shared with others: room for 8 MiB of the device's in all.
     f.t->capMemory(8 * MiB);
-    frameOf(f, 1 * MiB, 4 * MiB);  // neither kind's chunk is idle; the 6 MiB one goes so that these fit
-    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
-    EXPECT_EQ(f.t->framePool().freed, 1u);
-    f.t->completeAll();
-    // A frame the device cannot hold whatever is idle: what it took goes back to the device, and it waits.
     Reservation r;
-    r.scratch = 1 * MiB, r.readback = 8 * MiB;
+    r.scratch = 1 * MiB, r.readback = 4 * MiB;
     Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_FALSE(a.never);
+    EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    bool room = false;
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { room = true; });
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(room) << "the reclaim step's frees wake the waiter";
+    EXPECT_GE(detail::coreOf(f.d()).reclaimStats().pressureFrees, 1u);
+    a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(a.frame) << a.what;
+    a.frame->release();
+    // A frame the device cannot hold whatever is freed: it waits, and its chunks stay the pool's.
+    r.readback = 8 * MiB;
+    a = f.d().admit(f.d().frameBudget(), r);
     EXPECT_FALSE(a.frame);
     EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     EXPECT_EQ(f.t->liveBytes(), f.t->framePool().bytes);
 }
 
-// A frame's room is in its scratch arena and a graph binds a readback slot: the new arena is charged to the budget, so
-// that a frame's arenas are never more than its reservation; with no room for it, the slot is refused by name.
-// Every allocation the device refuses, not only a frame's chunk, is retried once after the idle chunks are freed (C1
-// K2.h's rule; gpu.h, "Release"): a resident range, its staging and a product's memory never fail while idle frame
-// memory sits in the pool.
-TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceTakeTheIdleChunksMemory) {
+// Every allocation the device refuses (a resident range, a product's memory), as a frame's chunk: refused, with
+// pressure marked; the reclaim step frees the idle chunks, and the retry is served (ruling 5: this replaces the
+// free-on-refusal on the allocating thread).
+TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceAreServedAfterTheReclaimStep) {
     DeviceOptions o;
     o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
     Fixture f(DeviceClass::VulkanCore, o);
@@ -1256,16 +1293,82 @@ TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceTakeTheIdleChunksMemo
     ASSERT_EQ(f.t->framePool().idleBytes, 9 * MiB);
     // The device holds nothing more than these.
     f.t->capMemory(f.t->liveBytes());
+    const uint64_t epoch = f.d().residentBudget().roomEpoch();
     auto range = f.d().allocate(f.d().residentBudget(), 4 * MiB, "range");
-    EXPECT_NE(range->state(), RangeState::Refused) << "refused while idle chunks sat in the pool";
-    EXPECT_EQ(f.t->framePool().idleChunks, 0u) << "every idle chunk goes, as K2.h's pool releases them all";
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u) << "nothing freed on the allocating thread";
+    bool room = false;
+    f.d().residentBudget().whenRoom(epoch, [&] { room = true; });
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(room);
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+    range = f.d().allocate(f.d().residentBudget(), 4 * MiB, "range");
+    EXPECT_NE(range->state(), RangeState::Refused);
     auto staged = f.d().stage(range);
     ASSERT_TRUE(staged);
     auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 1 * MiB, {}, "component"}}, "product");
-    EXPECT_EQ(p->state(), ProductState::Empty) << "refused while idle chunks sat in the pool";
+    EXPECT_EQ(p->state(), ProductState::Empty);
     // Nothing idle is left: a refusal now is the device's.
     auto big = f.d().allocate(f.d().residentBudget(), 32 * MiB, "too big");
     EXPECT_EQ(big->state(), RangeState::Refused);
+}
+
+// Frame-local textures stay placed between frames: a slot's image is kept where it sits in its chunk and bound again by
+// a later slot of the same place and description, told that its contents are dead (BackendImpl::reuseTexture), and two
+// shapes that alternate in one chunk cost images, not memory. A kept image is undefined at its next use: under the
+// poison mode its memory holds the pattern at binding, not what the other shape's image (sharing the range) or its own
+// last frame left there.
+TEST(FramePool, KeptImagesShareAChunkAndAreUndefinedAtTheirNextUse) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto shape = [](Format fm, uint32_t w, uint32_t h) {
+        Builder b;
+        const uint32_t t = b.texture(kTexStorage | kTexSampled, fm, w, h);
+        b.compute({{t, W, kStageCompute}});
+        return b.build();
+    };
+    const PassGraph A = shape(Format::R32Uint, 32, 32), B = shape(Format::RGBA8Unorm, 16, 48);
+    // One frame of `g` (the same reservation each time, so the same chunk): the first words of its texture at binding,
+    // then the pass's write (the trace device's GPU is the test) of `word` over all of it.
+    auto frame = [&](const PassGraph& g, uint32_t word) {
+        auto fr = f.admit(0, 0, 0, 8 * KiB);
+        auto r = f.record(fr, g);
+        std::span<std::byte> bytes = f.t->bytes(*r, 0);
+        uint32_t first = 0;
+        if (bytes.size() >= 4) std::memcpy(&first, bytes.data(), 4);
+        for (size_t i = 0; i + 4 <= bytes.size(); i += 4) std::memcpy(bytes.data() + i, &word, 4);
+        EXPECT_NE(f.submitAll(r), 0u);
+        f.t->completeAll();
+        fr->release();
+        return first;
+    };
+    EXPECT_EQ(frame(A, 0x11111111u), o.poisonPattern);
+    EXPECT_EQ(frame(B, 0x22222222u), o.poisonPattern) << "B's image shares A's range: it starts from the pattern";
+    const auto warm = f.t->textures();
+    EXPECT_EQ(warm.made, 2u);
+    EXPECT_EQ(f.t->framePool().chunks, 1u) << "both shapes' images sit in one chunk";
+    for (uint32_t i = 0; i < 8; ++i) {
+        EXPECT_EQ(frame(i % 2 ? B : A, 0x30000000u + i), o.poisonPattern)
+            << "frame " << i << ": a kept image holds what the last frame left in its range";
+    }
+    const auto after = f.t->textures();
+    EXPECT_EQ(after.made, warm.made) << "alternating shapes made images once warm";
+    EXPECT_EQ(after.reused - warm.reused, 8u) << "each kept image bound again was told its contents are dead";
+    EXPECT_EQ(after.live, 2u);
+    EXPECT_EQ(f.t->framePool().chunks, 1u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().keptImages, 2u);
+    // The chunk's images go with it, at the reclaim step, before its memory.
+    f.t->capMemory(0);
+    {
+        Reservation big;
+        big.scratch = 32 * KiB;
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), big).frame);  // refused: pressure
+    }
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->textures().live, 0u);
+    EXPECT_EQ(f.t->framePool().chunks, 0u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().keptImages, 0u);
 }
 
 TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
@@ -1711,6 +1814,9 @@ TEST(Release, NothingOutlivesTheHandlesToIt) {
         auto r3 = f.record(f.admit(), m.build(), Bindings{{{q, 0, nullptr, 0}}});
     }
     f.t->completeAll();
+    // What was let go while a frame was in flight waits on the retire list for the reclaim step (an idle point now).
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u);
+    ASSERT_TRUE(f.d().reclaim());
     // Every allocation is gone but the frame pool's idle chunks, which no frame holds.
     EXPECT_EQ(f.t->framePool().chunks, f.t->framePool().idleChunks);
     EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks);

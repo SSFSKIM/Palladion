@@ -183,6 +183,51 @@ void park(Device& d, Park p) { detail::coreOf(d).armPark(parkPoint(p)); }
 bool parked(Device& d, Park p, uint32_t ms) { return detail::coreOf(d).waitParked(parkPoint(p), ms); }
 void unpark(Device& d, Park p) { detail::coreOf(d).releasePark(parkPoint(p)); }
 
+uint64_t DriverCounts::onFramePath() const {
+    uint64_t n = 0;
+    for (Role r : {Role::Admitting, Role::Recording, Role::Committing, Role::Submitting, Role::Delivering})
+        n += made[size_t(r)] + released[size_t(r)] + residency[size_t(r)];
+    return n;
+}
+
+std::string DriverCounts::describe() const {
+    std::string out;
+    for (size_t r = 0; r < kRoles; ++r) {
+        const char* name = detail::roleName(detail::Role(r));
+        auto add = [&](const char* what, uint64_t n) {
+            if (n) out += (out.empty() ? "" : ", ") + std::string(name) + " " + what + " " + std::to_string(n);
+        };
+        add("made", made[r]);
+        add("released", released[r]);
+        add("residency", residency[r]);
+    }
+    return out.empty() ? "none" : out;
+}
+
+DriverCounts driverCounts() {
+    const detail::DriverCounts c = detail::driverCounts();
+    DriverCounts out;
+    for (size_t r = 0; r < kRoles; ++r)
+        out.made[r] = c.made[r], out.released[r] = c.released[r], out.residency[r] = c.residency[r];
+    return out;
+}
+
+void resetDriverCounts() { detail::resetDriverCounts(); }
+
+Reclaim reclaim(Device& d) {
+    const detail::ReclaimStats s = detail::coreOf(d).reclaimStats();
+    Reclaim r;
+    r.runs = s.runs, r.pressureFrees = s.pressureFrees, r.idleFrees = s.idleFrees, r.retired = s.retired;
+    r.keptImages = s.keptImages, r.stagingBytes = s.stagingBytes, r.stagingIdleBytes = s.stagingIdleBytes;
+    r.stagingMade = s.stagingMade, r.stagingReused = s.stagingReused, r.framesInFlight = s.framesInFlight;
+    return r;
+}
+
+Residency residency(Device& d) {
+    const detail::ResidencyStats s = detail::backendOf(d).residencyStats();
+    return {s.commits, s.ns, s.maxNs, s.added, s.removed};
+}
+
 FramePool framePool(Device& d) {
     const detail::FramePoolStats s = detail::coreOf(d).framePool();
     return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};

@@ -6,7 +6,9 @@
 #include "flow.h"
 
 #include <atomic>
+#include <chrono>
 #include <deque>
+#include <thread>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -125,8 +127,10 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAfterIt) {
-    PLD_GPU_OPEN(d, budgetOptions());
+TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
+    DeviceOptions o = budgetOptions();
+    o.reclaimIdleMs = 300;
+    PLD_GPU_OPEN(d, o);
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
@@ -153,33 +157,18 @@ TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAfterIt) {
     const auto after = testkit::framePool(*d);
     EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
     EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
-    // After the loop: small frames, one submission each, until 64 completed submissions have passed with no frame
-    // taking the loop's chunks; what is held falls to the floor (16 MiB of idle chunks) and the small frames' own.
-    Builder b;
-    b.compute({{b.scratch(1024), W, kStageCompute}});
-    const PassGraph small = b.build();
-    for (uint32_t i = 0; i < 70; ++i) {
-        auto f = testkit::admit(*d, small);
-        ASSERT_TRUE(f);
-        auto r = d->record(f, small);
-        d->wait(recordAndSubmit(*d, r, small, 0, *f, [&](List& l, uint32_t p, Frame&) {
-            PassEncoder* e = l.compute(p);
-            if (!e) return false;
-            WritePush w;
-            w.dst = e->address(0), w.n = 256;
-            e->dispatch(write.get(), &w, sizeof w, 4);
-            e->end();
-            return true;
-        }));
-        f->release();
-    }
+    // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
+    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions.
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (testkit::framePool(*d).idleBytes > (16ull << 20) && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     const auto end = testkit::framePool(*d);
     std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%llu made, %llu freed by frame 30); "
-                "64 submissions after it, %.1f MB in %llu chunks\n",
+                "after the idle point, %.1f MB in %llu chunks\n",
                 testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
                 (unsigned long long)warm.made, (unsigned long long)warm.freed, double(end.bytes) / 1e6,
                 (unsigned long long)end.chunks);
-    EXPECT_LE(end.idleBytes, (16ull << 20) + 4096) << "the floor and the small frames' chunk";
+    EXPECT_LE(end.idleBytes, 16ull << 20) << "the floor";
     EXPECT_EQ(end.bytes, end.idleBytes) << "no frame is held";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
