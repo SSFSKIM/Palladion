@@ -12,6 +12,8 @@
 # file per tool run, and each file's sha256 is printed so the log proves the bytes.
 set -euo pipefail
 set="${1:?usage: take.sh w3d|media|expr|fixture|sweep}"
+# A hold syncs the worktree as it is and records no commit on the host, so the caller names the commit.
+commit="${C1R_COMMIT:?name the commit the clean worktree is at}"
 # C1R_TRIAL=1: the same commands at their smallest size, to prove the script on a host before a timed hold is spent
 # on it (untimed; its figures are not rows and its output directory is named so).
 trial="${C1R_TRIAL:-}"
@@ -19,24 +21,32 @@ if [ -n "$trial" ]; then frames=24 runs=1; else frames=240 runs=7; fi  # the fix
 out="${PALLADION_ARTIFACTS:?run through tools/gate hold}/$set${trial:+-trial}"
 mkdir -p "$out"
 sum() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -c1-64; else shasum -a 256 "$1" | cut -c1-64; fi; }
-now() { date -u +%Y-%m-%dT%H:%M:%SZ; }
-load() { if [ -r /proc/loadavg ]; then cut -d' ' -f1-3 /proc/loadavg; else sysctl -n vm.loadavg | tr -d '{}'; fi; }
-# Foreign load beside a row, read before it starts and after it ends and never while it runs (a sampler would be load
-# of its own): the load average; on Linux the CPU ticks the hypervisor gave to others (steal) of all ticks, both
-# cumulative, so the row's share is the difference of the two lines; and on a machine with nvidia-smi the GPU's
-# utilisation and memory with the compute processes on it (pid, short name and MiB). A tenant on the same physical GPU
-# is not visible from inside the instance: that case is read from the row's own repetitions (the README's void rule).
-cpu() { if [ -r /proc/stat ]; then awk '/^cpu /{s=0; for(i=2;i<=NF;i++) s+=$i; print "steal " $9 " of " s; exit}' /proc/stat; else echo "steal -"; fi; }
-gpu() {
-  command -v nvidia-smi > /dev/null || { echo "gpu -"; return; }
-  echo "gpu $(nvidia-smi --query-gpu=utilization.gpu,memory.used --format=csv,noheader,nounits | tr -d ' ' | paste -sd'+' -)" \
-    "apps $(nvidia-smi --query-compute-apps=pid,used_memory --format=csv,noheader,nounits | tr -d ' ' | while IFS=, read -r pid mib; do
-      echo "$pid:$(ps -o comm= -p "$pid" 2> /dev/null || echo '?'):$mib"; done | paste -sd'+' -)"
-}
-# The markers go to the script's own output (fd 3) whatever the step's command is redirected to.
+# What else the machine was doing beside a row: one line of perf/tools/mark.sh before it starts and one after it ends
+# (the time, the seconds since boot, the load, on Linux the stolen ticks and the GPU's processes). The markers go to
+# the script's own output (fd 3) whatever the step's command is redirected to. A step's tool takes the measurement
+# lock itself, after the start marker: a row whose span is much longer than its tool's own time waited for the lock.
 exec 3>&1
-step() { echo "=== $1 start $(now) load $(load) $(cpu) $(gpu)" >&3; shift; "$@"; echo "=== end $(now) load $(load) $(cpu) $(gpu)" >&3; }
-echo "=== set $set${trial:+ (trial)} commit ${C1R_COMMIT:-$(cat .pld-sync-commit 2> /dev/null || git rev-parse HEAD)} $(uname -sm)"
+step() { echo "=== $1 start $(perf/tools/mark.sh)" >&3; shift; "$@"; echo "=== end $(perf/tools/mark.sh)" >&3; }
+# Whatever ends the script (a row that fails, the hold's time-out), the rows already taken go into the log: a hold's
+# artifacts stay on the host, so the log is the record. Each file is listed with its sha256, then each text file is
+# written whole between markers (one that is not text, or over 4 MiB, is listed only). Then the set's private
+# directory, if it made one, is removed.
+priv=
+finish() {
+  rc=$?
+  set +e
+  find "$out" -type f | sort | while read -r f; do echo "=== file ${f#"$out"/} sha256 $(sum "$f") bytes $(wc -c < "$f" | tr -d ' ')"; done
+  find "$out" -type f | sort | while read -r f; do
+    if [ "$(wc -c < "$f")" -le 4194304 ] && grep -Iq . "$f"; then
+      echo "=== begin ${f#"$out"/}"; cat "$f"; echo; echo "=== finish ${f#"$out"/}"
+    fi
+  done
+  case "$priv" in /tmp/c1r.*) rm -rf "$priv" ;; esac
+  echo "=== set $set exit $rc"
+  exit "$rc"
+}
+trap finish EXIT
+echo "=== set $set${trial:+ (trial)} commit $commit $(uname -sm)"
 case "$set" in
   w3d)
     # Run 1, by the w3d-replay job's own script (each of its rows takes the lock and notes uptime and the busiest
@@ -54,8 +64,7 @@ case "$set" in
     # A private daemon, cache and scratch, removed at the end: a timed run shares none with another session. The
     # packages are built first (the builder's typesetting starts the private daemon), then that daemon is stopped,
     # so no process of this set's own sits on the GPU beside a cost row; the cost tool renders in process.
-    priv="$(mktemp -d "${TMPDIR:-/tmp}/c1r.XXXXXX")"
-    trap 'rm -rf "$priv"' EXIT
+    priv="$(mktemp -d /tmp/c1r.XXXXXX)"  # short: the daemon's socket path is limited to 103 bytes, and macOS's TMPDIR is long
     export PALLADION_RUNTIME_DIR="$priv/rt" PALLADION_CACHE_DIR="$priv/cache"
     mkdir -m 700 "$PALLADION_RUNTIME_DIR"  # the daemon refuses a runtime directory others can reach
     for scene in foundation_seams vertex_form; do
@@ -100,11 +109,3 @@ case "$set" in
     ;;
   *) echo "take.sh: unknown set $set" >&2; exit 2 ;;
 esac
-# A hold's artifacts stay on the host, so the log carries them: each text file whole, after every row has ended,
-# between markers, with the sha256 above proving the bytes. A file that is not text, or over 4 MiB, is listed only.
-find "$out" -type f | sort | while read -r f; do echo "=== file ${f#"$out"/} sha256 $(sum "$f") bytes $(wc -c < "$f" | tr -d ' ')"; done
-find "$out" -type f | sort | while read -r f; do
-  if [ "$(wc -c < "$f")" -le 4194304 ] && grep -Iq . "$f"; then
-    echo "=== begin ${f#"$out"/}"; cat "$f"; echo; echo "=== finish ${f#"$out"/}"
-  fi
-done

@@ -16,9 +16,10 @@
 //   pld-cache-cost <package> [--preset NAME] [--size WxH] [--frames N] [--levels L,...] [--writers N,...]
 //                  [--validation] --scratch DIR
 //
-// Validation is off, as every timed run's (FD2), and the JSON says so; `--validation` turns the device's
-// validation on (on Vulkan the Khronos and synchronisation layers; on Metal it also needs the debug
-// layer from the environment), for a row to set beside one taken that way. Until C1's recomposition the
+// Validation is off, as every timed run's (FD2), and the JSON says what the device had; `--validation`
+// turns the device's validation on (on Vulkan the Khronos and synchronisation layers; on Metal it also
+// needs the debug layer from the environment, and the tool fails where it is not active), for a row to
+// set beside one taken that way. Until C1's recomposition the
 // tool made its device with the default options, which have it on: the Vulkan rows before that carry the
 // layers' cost.
 //
@@ -123,6 +124,10 @@ int main(int argc, char** argv) {
 #endif
   if (!dev) {
     std::fprintf(stderr, "pld-cache-cost: no device\n");
+    return 2;
+  }
+  if (validation && !dev->caps().validation) {  // the layer is not installed, or Metal's is not in the environment
+    std::fprintf(stderr, "pld-cache-cost: --validation asked, and the device's validation is not active\n");
     return 2;
   }
   std::string error;
@@ -303,7 +308,7 @@ int main(int argc, char** argv) {
               " \"entry_encode_ms\": %.3f, \"entry_encode_split_ms\": {\"blake3\": %.3f, \"zstd\": %.3f},"
               " \"entry_bytes\": %.0f, \"raw_bytes\": %u,\n"
               " \"hardware_threads\": %u, \"cold_rows\": [\n%s]}\n",
-              rhi::backendName(dev->caps().backend), dev->caps().adapter.c_str(), validation ? "true" : "false", w, h,
+              rhi::backendName(dev->caps().backend), dev->caps().adapter.c_str(), dev->caps().validation ? "true" : "false", w, h,
               preset.c_str(), frames.size(),
               level, gpu_only, no_cache, cold, warm, (unsigned long long)s2.rendered, (unsigned long long)s2.stored,
               (unsigned long long)s3.rendered, (unsigned long long)s3.cached, read / e, decode / e, hash / e,
