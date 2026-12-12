@@ -150,8 +150,16 @@ eval::Bounds finite_point_bounds(const eval::EvaluatedPath& p) {
 }  // namespace
 
 bool finite_draws(std::span<const Draw2> draws) {
-  for (const Draw2& d : draws)
-    if (!finite(d.transform) || (d.scene_map && !finite(*d.scene_map))) return false;
+  constexpr double kReach = 0x1p64;
+  const auto within = [](double x) { return std::fabs(x) <= kReach; };  // false for a NaN
+  for (const Draw2& d : draws) {
+    if (d.place == Place::InView) {
+      if (!std::all_of(d.placement.begin(), d.placement.end(), within)) return false;
+      if (d.stroke && !within(d.width_in_view)) return false;
+    } else if (!finite(d.transform) || (d.scene_map && !finite(*d.scene_map))) {
+      return false;
+    }
+  }
   return true;
 }
 
@@ -456,11 +464,9 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
     Draw2 d;
     d.entity = prep(i).entity;
     d.geometry = *line.geometry;
+    d.place = placement_of(i, world, scene);
     d.transform = affine2f(rebased(eval::affine2(world), q0));
-    if (to_scene) {
-      d.place = Place::Own;
-      d.scene_map = affine2f(rebased(*to_scene, q0));
-    }
+    if (to_scene) d.scene_map = affine2f(rebased(*to_scene, q0));
     const auto& c = n[P::StrokeColor];
     d.paint = PaintKind::Solid;
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a))};
@@ -475,13 +481,25 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
                    std::vector<Draw2>& out, const Scene* scene, std::size_t k) {
   if (!eval::opacity_shows(n.opacity)) return;
   if (prep(i).lattice) return lattice(n, i, out, scene, k);
+  const Place place = placement_of(i, transform, scene);
   const float opacity = f32(clamp01(n.opacity));
   const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
-  const bool strokes = eval::stroke_shows(eval::stroke_width(n), n[P::StrokeOpacity][0]);
+  const double alpha = n[P::StrokeOpacity][0];
+  // A stroke in view is decided on its width below the group (D18): its opacity shows and that
+  // width is neither zero nor NaN. Composing it with the header's stroke scale, every consumer
+  // skips it where trunk's stroke_shows on the composed width does (compose.h).
+  double below = 0;
+  bool strokes = false;
+  if (place == Place::InView) {
+    below = width_below_group(n, i, *scene);
+    strokes = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
+  } else {
+    strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
+  }
   if (!fills && !strokes) return;
   const float fill = f32(clamp01(n[P::FillOpacity][0]));
   const float width = f32(eval::stroke_width(n));
-  const float stroke = f32(clamp01(n[P::StrokeOpacity][0]));
+  const float stroke = f32(clamp01(alpha));
   if (n.geometry.path && !n.geometry.path->complete) {
     unresolved_.emplace_back(i, time);
     return;
@@ -497,21 +515,25 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
   const auto geom = geometry(n, i, k);
   if (!geom) return;
-  const Affine2 m = affine2f(eval::affine2(transform));
-  // Under the view group, by structure: the locals below it composed in double as the world
-  // transform composes them (relative), narrowed once; the identity included.
-  std::optional<Affine2> to_scene;
-  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(view_map(*scene, i, k)));
-  auto make = [&](P color, float alpha) {
+  // A draw in view: its placement in the group's coordinates, binary64 (the locals below the
+  // group composed as the world composes them, Impl::relative); the group's transform is its
+  // step's header. Otherwise its transform, narrowed once.
+  Affine2d placement{};
+  Affine2 m{};
+  if (place == Place::InView)
+    placement = eval::affine2(view_map(*scene, i, k));
+  else
+    m = affine2f(eval::affine2(transform));
+  auto make = [&](P color, float a) {
     Draw2 d;
     d.entity = prep(i).entity;
     d.geometry = *geom;
-    d.place = to_scene ? Place::Own : Place::Direct;
+    d.place = place;
     d.transform = m;
-    d.scene_map = to_scene;
+    d.placement = placement;
     const auto& c = n[color];
     d.paint = PaintKind::Solid;
-    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), alpha};
+    d.color = {f32(c[0]), f32(c[1]), f32(c[2]), a};
     d.opacity = opacity;
     return d;
   };
@@ -523,9 +545,37 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   if (strokes) {
     Draw2 d = make(P::StrokeColor, stroke);
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-    d.stroke = Stroke{width, prep(i).join, prep(i).cap, miter_of(prep(i))};
+    d.stroke = Stroke{place == Place::InView ? 0.0f : width, prep(i).join, prep(i).cap, miter_of(prep(i))};
+    if (place == Place::InView) d.width_in_view = below;
     out.push_back(std::move(d));
   }
+}
+
+Place Writer::placement_of(std::uint32_t i, const eval::Mat4& transform, const Scene* scene) const {
+  (void)transform;  // K5.d's switch reads it (item 4's carry): past it a draw in view is own
+  if (!scene || !prep(i).in_view) return Place::Direct;
+  return prep(i).lattice ? Place::Own : Place::InView;
+}
+
+double Writer::width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const {
+  std::vector<std::uint32_t> chain;
+  for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
+    chain.push_back(std::uint32_t(m));
+  double scale = 1;
+  for (auto it = chain.rbegin(); it != chain.rend(); ++it) scale *= node(sc, *it)[P::StrokeScale][0];
+  return n[P::StrokeWidth][0] * scale;
+}
+
+bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc) {
+  if (kept.above_at > kn.made_at) return false;
+  for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
+    if (const std::int32_t at = o_.place[std::size_t(m)]; at >= 0 && kept.local_at[std::size_t(at)] > kn.made_at)
+      return false;
+  // K5.d's switch reads the node's world (item 4's carry), where draws() reaches it: a node with
+  // records (their inputs held, so draws() would reach it again).
+  if (!kn.block) return true;
+  const EvaluatedNode& n = node(sc, i);
+  return !past_switch(n, i, n.world);
 }
 
 bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) {
@@ -660,7 +710,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     const std::size_t slot = std::size_t(o_.draw_slot[i]);
     Kept::Node& kn = kept.nodes[slot];
     const bool cut = drawn_inline(i);
-    if (kn.written && !kept.dirty[slot] && kn.inline_ == cut) {
+    if (kn.written && !kept.dirty[slot] && kn.inline_ == cut &&
+        (!kept.moved[slot] || still_holds(i, kept, kn, sc))) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
     } else {
       auto block = std::make_shared<std::vector<Draw2>>();
@@ -673,11 +724,13 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.finite = finite_draws(*block);
       kn.inline_ = cut;
       kn.written = true;
+      kn.made_at = kept.advance;
       kept.dirty[slot] = 0;
       counts.records_made += block->size();
       if (!block->empty()) written.emplace_back(list.size(), block->size());
       kn.block = block->empty() ? nullptr : std::move(block);
     }
+    kept.moved[slot] = 0;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     if (kn.switched) switched_.push_back(i);
     finite_ = finite_ && kn.finite;
@@ -956,6 +1009,14 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
   }
   if (std::all_of(steps.begin() + 1, steps.end(), [&](const auto& s) { return s->hash == steps[0]->hash; }))
     steps.resize(1);
+  // A header within 2^60, over draws in view within 2^64 (finite_draws), composes to finite
+  // float32 values; past that the frame's composed bytes are validated (validate_snapshot's rule).
+  constexpr double kHeaderReach = 0x1p60;
+  const auto within = [](double x) { return std::fabs(x) <= kHeaderReach; };  // false for a NaN
+  for (const auto& s : steps)
+    if (s->header && !(std::all_of(s->header->transform.begin(), s->header->transform.end(), within) &&
+                       within(s->header->stroke_scale)))
+      finite_ = false;
   // A held frame's one scene stands for every shutter step: the curves its draws read unresolved
   // are so at each step's time, as the reference path names them.
   const std::size_t last = unresolved_.size();

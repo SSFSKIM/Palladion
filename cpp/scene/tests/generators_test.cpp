@@ -557,6 +557,68 @@ TEST(SceneGenerators, AnOverlayStepCarriesTheViewGroupsTransformAndStrokeScale) 
   EXPECT_FALSE(desc->overlay[0]->header);
 }
 
+/// A 2D camera as the SDK emits one (D18): the view group zooms (frames 2 to 10) and then pans
+/// (10 to 18), its stroke scale read live from its scale (python/palladion/timeline/view.py,
+/// stroke_scale_of), over fills and strokes directly under it and under a group of their own;
+/// optionally one node in view tweens its own transform throughout. A frame where only the camera
+/// moves writes no record, and its list hash is the previous frame's: the camera is the header's.
+/// What a record in view reads rewrites it: a node tweening its own transform is written again in
+/// every frame and nothing else is; a group below the view group moving rewrites its 12 children's
+/// records (24 draws); the view group's opacity moving rewrites every record (48 draws).
+enum class Also { Nothing, OwnMove, InnerMove, GroupOpacity };
+std::unique_ptr<Built> camera(Also also, std::uint32_t& mover) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(2, 8), constant({1, 1, 1}), constant({3, 3, 1}));
+  s.tween(view, P::Translation, span(10, 8), constant({0, 0, 0}), constant({-2, 1, 0}));
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  const auto inner = s.group(view);
+  s.base(inner, P::Translation, constant({0.5, -0.25, 0}));
+  s.base(inner, P::StrokeScale, constant({0.5}));
+  for (int k = 0; k < 24; ++k) {
+    const auto n = s.path(k % 2 ? inner : view, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({(k % 6) * 0.7 - 2, (k / 6) * 0.6 - 1, 0}));
+    if (k == 5) mover = n;
+  }
+  if (also == Also::OwnMove) s.tween(mover, P::Translation, span(0, 24), constant({-1, 1, 0}), constant({1, -1, 0}));
+  if (also == Also::InnerMove) s.tween(inner, P::Translation, span(0, 24), constant({0, 0, 0}), constant({1, 1, 0}));
+  if (also == Also::GroupOpacity) s.tween(view, P::Opacity, span(0, 24), constant({1}), constant({0.5}));
+  span.finish(24);
+  return build(s);
+}
+
+TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
+  for (Also also : {Also::Nothing, Also::OwnMove, Also::InnerMove, Also::GroupOpacity}) {
+    std::uint32_t mover = 0;
+    const auto b = camera(also, mover);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ir::Hash list;
+    for (std::int64_t f = 0; f < 24; ++f) {
+      const WorkerCounts before = w.counts();
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << messages(d);
+      const OverlayStep& step = *desc->overlay[0];
+      ASSERT_TRUE(step.header);
+      for (const Draw2* x : step.draws) EXPECT_EQ(x->place, Place::InView) << "frame " << f;
+      const std::uint64_t made = w.counts().records_made - before.records_made;
+      if (f > 0) {
+        const std::uint64_t want = also == Also::OwnMove ? 2 : also == Also::InnerMove ? 24 : also == Also::Nothing ? 0 : 48;
+        EXPECT_EQ(made, want) << "frame " << f << ", case " << int(also);
+        if (also == Also::Nothing) EXPECT_EQ(step.list, list) << "frame " << f;
+      }
+      list = step.list;
+    }
+    expect_same("camera-" + std::to_string(int(also)), *b);
+  }
+}
+
 TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {
   // Resident records (the still content), a resident overlay (a package in which nothing varies),
   // and a constant path that moves: emptied again and again while four workers describe, every

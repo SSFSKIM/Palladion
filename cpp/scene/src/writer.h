@@ -68,12 +68,17 @@ struct Kept {
     bool inline_ = false;
     bool finite = true;
     bool switched = false;    // a draw past K5.d's switch (Writer::past_switch)
+    std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
     eval::Mat4 map{};
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   std::vector<char> dirty;          // by draw_slot
+  /// By draw_slot: a draw in view whose transform or paint step ran (Impl::moves_only), its
+  /// records kept unless what they read changed since made_at (Writer::still_holds).
+  std::vector<char> moved;
+  std::uint64_t above_at = 0;  // the advance of the last Opacity or Visible step on the view group or above
   std::vector<std::uint64_t> local_at;  // by owned place (D6): the advance in which a property step of the node last ran
   std::uint64_t advance = 0;            // this scene's advances, counted
   std::vector<ir::Hash> identity;   // by geometry_slot: the geometry memo's key of its current path, or zero
@@ -198,6 +203,17 @@ class Writer {
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
+  /// Whether node i's kept records, under Kept::moved, still hold at scene k (D18): no property
+  /// step on it or an ancestor below the view group, and no Opacity or Visible step on the group
+  /// or above, since they were written; and not past K5.d's switch now (until item 4's carry).
+  bool still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
+  /// Which way node i's draws place their points (D18), by structure: in view under the view
+  /// group, own for a lattice in view, direct otherwise (a card's content included). `transform`
+  /// is the node's world, which K5.d's switch reads when it enters with item 4's carry.
+  Place placement_of(std::uint32_t i, const eval::Mat4& transform, const Scene* scene) const;
+  /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
+  /// a stroke in view's width without the group's factor.
+  double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
   /// Scene k's overlay header (D18): the view group's world transform as a 2D affine and its
   /// inherited stroke scale; none without a view group.
   std::optional<OverlayHeader> header(std::size_t k);
@@ -226,7 +242,10 @@ class Writer {
   std::unordered_map<std::uint32_t, Cut> cuts_;
 };
 
-/// Whether every draw's transform and scene map is finite (validate_snapshot's rule).
+/// Whether every draw is certainly finite once composed (validate_snapshot's rule): a direct or
+/// own draw's transform and scene map finite; a draw in view's placement and width below the group
+/// finite and at most 2^64 in magnitude, so that under a header within 2^60 (Writer::overlay) its
+/// composed float32 values are finite. Where not, the frame's composed bytes are validated.
 bool finite_draws(std::span<const Draw2> draws);
 
 }  // namespace palladion::scene::detail

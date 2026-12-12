@@ -119,8 +119,8 @@ class Varies {
 };
 
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
-/// curve that is not resolved (each frame that draws it is then refused), and whether every
-/// transform and scene map of them is finite.
+/// curve that is not resolved (each frame that draws it is then refused), and whether they are
+/// finite (finite_draws).
 struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
@@ -313,6 +313,15 @@ struct OpenedScene::Impl {
   /// The draw slots of varying lattices: their records also read the view group's transform.
   std::vector<std::uint32_t> lattice_slots;
   std::int32_t view_transform = -1;  // the view group's transform step, or -1
+  /// Per node: a draw in view (D18) whose records its own transform and paint steps do not
+  /// rewrite: they mark it moved, and its writer keeps its records unless a property step ran on
+  /// it or an ancestor below the view group, or an Opacity or Visible step on the group or above,
+  /// since they were written (Kept). Not a lattice, a curve cut to the view, or a node with a
+  /// layout pose or travel on its chain below the group (each reads what moves).
+  std::vector<char> moves_only;
+  /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
+  /// view reads; their transform and stroke scale are the header's).
+  std::vector<char> above_view;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;

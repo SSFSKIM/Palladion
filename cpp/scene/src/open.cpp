@@ -252,6 +252,24 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
                              o.resident.nodes[i].geometry.path != nullptr;
   }
   o.overlay_resident = overlay_resident;
+  // D18: what a draw in view reads of the view group is its header's, so the group's transform and
+  // stroke scale, and what follows from them down the tree, rewrite none of its records.
+  o.moves_only.assign(count, 0);
+  o.above_view.assign(count, 0);
+  if (e.view_group != eval::kWorldFrame) {
+    for (std::int32_t m = std::int32_t(e.view_group); m >= 0; m = e.nodes[std::size_t(m)].parent)
+      o.above_view[std::size_t(m)] = 1;
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const eval::NodePrep& p = e.nodes[i];
+      if (!p.draws_2d() || p.embedding != schema::Embedding::Screen || !p.in_view || p.lattice || p.clipped_curve)
+        continue;
+      bool still = true;  // no layout pose or travel from the node up to just below the group
+      for (std::int32_t m = std::int32_t(i); still && m >= 0 && std::uint32_t(m) != e.view_group;
+           m = e.nodes[std::size_t(m)].parent)
+        still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
+      o.moves_only[i] = still;
+    }
+  }
   if (!overlay_resident) {
     // The paint walk (Impl::walk), segment by segment. A node whose paint step never varies keeps
     // the resident scene's visibility at every instant (nothing else writes it).

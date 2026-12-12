@@ -71,8 +71,9 @@ TEST(SceneCompose, AStrokesWidthAndPresenceAreTheComposedWidths) {
   EXPECT_FALSE(composed_draw(s, zero));
   const std::optional<Draw2> c = composed_draw(s, kHeader);
   ASSERT_TRUE(c);
-  EXPECT_EQ(c->place, Place::Direct);
+  EXPECT_EQ(c->place, Place::Own);
   EXPECT_EQ(c->transform, composed_transform(s, kHeader));
+  EXPECT_EQ(c->scene_map, scene_units_map(s));
   EXPECT_EQ(c->stroke->width, composed_width(s, kHeader));
   EXPECT_EQ(c->placement, Affine2d{});
   EXPECT_EQ(c->width_in_view, 0);

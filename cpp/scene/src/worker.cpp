@@ -235,8 +235,18 @@ struct Worker::State {
       if (const std::int32_t m = o.mover_at[i]; m >= 0) ss.kept.movers[std::size_t(m)].dirty = true;
       return;
     }
-    if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
-    if (step.kind == eval::EvalStep::Kind::Property) ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
+    if (const std::int32_t d = o.draw_slot[i]; d >= 0) {
+      // A draw in view's own transform and paint steps follow the view group's, which its records
+      // do not read (D18): moved, and kept where what they read holds (Writer::still_holds).
+      const bool moves = o.moves_only[i] && (step.kind == eval::EvalStep::Kind::Transform ||
+                                             step.kind == eval::EvalStep::Kind::Paint);
+      (moves ? ss.kept.moved : ss.kept.dirty)[std::size_t(d)] = 1;
+    }
+    if (step.kind == eval::EvalStep::Kind::Property) {
+      ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
+      if (o.above_view[i] && (step.property == P::Opacity || step.property == P::Visible))
+        ss.kept.above_at = ss.kept.advance;
+    }
     if (std::int32_t(s) == o.view_transform)
       for (std::uint32_t slot : o.lattice_slots) ss.kept.dirty[slot] = 1;
   }
@@ -296,6 +306,7 @@ struct Worker::State {
       owned_scene(ss);
       ss.kept.nodes.assign(o.draw_slots, {});
       ss.kept.dirty.assign(o.draw_slots, 1);
+      ss.kept.moved.assign(o.draw_slots, 0);
       ss.kept.identity.assign(o.geometry_slots, {});
       ss.kept.local_at.assign(o.owned.size(), 0);
       ss.kept.movers.assign(o.movers.size(), {});
@@ -366,7 +377,7 @@ std::size_t Worker::state_bytes() const {
   out += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
          shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
   auto kept_bytes = [&](const detail::Kept& k) {
-    std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() +
+    std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
                     k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
                     k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
                     k.movers.capacity() * sizeof(detail::Kept::Placed) +

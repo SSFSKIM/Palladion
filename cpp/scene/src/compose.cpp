@@ -62,8 +62,9 @@ std::optional<Draw2> composed_draw(const Draw2& d, const std::optional<OverlayHe
   if (d.place != Place::InView) return d;
   if (!composed_shows(d, header)) return std::nullopt;
   Draw2 out = d;
-  out.place = Place::Direct;
+  out.place = Place::Own;
   out.transform = composed_transform(d, header);
+  out.scene_map = scene_units_map(d);
   out.placement = {};
   if (out.stroke) out.stroke->width = composed_width(d, header);
   out.width_in_view = 0;

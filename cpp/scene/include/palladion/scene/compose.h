@@ -51,9 +51,10 @@ struct Anchored {
 };
 Anchored anchored(const Affine2d& composed, const Vec2& anchor);
 
-/// A draw as production's snapshot holds it: for a draw in view under `header`, direct with its
-/// composed transform and, for a stroke, its composed width; any other draw as it is. Nothing for
-/// a stroke that does not show after composing.
+/// A draw as production's snapshot holds it: for a draw in view under `header`, its composed
+/// transform, its scene-unit map as its scene map and, for a stroke, its composed width (an own
+/// draw's fields); any other draw as it is. Nothing for a stroke that does not show after
+/// composing.
 std::optional<Draw2> composed_draw(const Draw2& d, const std::optional<OverlayHeader>& header);
 
 }  // namespace palladion::scene
