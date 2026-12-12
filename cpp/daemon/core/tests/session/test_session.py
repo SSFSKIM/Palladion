@@ -286,6 +286,7 @@ def test_session_timeout_is_cumulative(rt):
     v = raw.recv()
     assert isinstance(v, protocol.Value)
     time.sleep(0.7)
+    raw.send(answer(1, v, writes()))  # each interval under the budget: only the sum is past it
     refused(raw, 1, "past the per-call timeout of 1.000 s")
     other = rt.client()
     assert transcript(other.call("test.session", script("call 01"), deadline=60.0, on_call=answering()).payload)
