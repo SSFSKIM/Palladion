@@ -804,6 +804,9 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     // KosmicKrisp's timestamps do not bracket the work (cpp/rhi measured it): a device of an Apple GPU reports none.
     F.timestamps = props.limits.timestampComputeAndGraphics && qf[family].timestampValidBits > 0 && !F.appleGpu;
     tsPeriod = props.limits.timestampPeriod;
+    F.shaderFloat16 = have.f12.shaderFloat16 == VK_TRUE;  // read, never enabled
+    F.roundingModeRTEFloat16 = p12.shaderRoundingModeRTEFloat16 == VK_TRUE;
+    F.denormPreserveFloat16 = p12.shaderDenormPreserveFloat16 == VK_TRUE;
     F.limits.maxSlotBytes = std::min<uint64_t>(p11.maxMemoryAllocationSize, p13.maxBufferSize);
     F.limits.maxTextureExtent = props.limits.maxImageDimension2D;
     for (int i = 0; i < 3; ++i) F.limits.maxDispatch[i] = props.limits.maxComputeWorkGroupCount[i];
@@ -851,6 +854,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"maxBufferSize\":" << p13.maxBufferSize << ",\"timestampPeriod\":" << props.limits.timestampPeriod
           << ",\"timestampValidBits\":" << qf[family].timestampValidBits << "},\"memory\":{\"deviceLocalHeap\":" << localHeap
           << ",\"deviceLocalMapped\":" << mappedLocal << ",\"budget\":" << F.limits.memoryBudget << "}"
+          << ",\"floatControls\":{\"shaderRoundingModeRTEFloat16\":" << (F.roundingModeRTEFloat16 ? "true" : "false")
+          << ",\"shaderDenormPreserveFloat16\":" << (F.denormPreserveFloat16 ? "true" : "false") << "}"
           << ",\"class\":\"" << (F.requiredFeatures && props.apiVersion >= VK_API_VERSION_1_3 ? "vulkan_core" : "none")
           << "\",\"missing\":\"" << missing << "\",\"exclusions\":{";
         // What this executor cannot do that the battery would otherwise test, each with its reason: the cases that

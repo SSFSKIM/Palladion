@@ -154,6 +154,17 @@ TEST(Device, ReportsItsClassAndFacts) {
     EXPECT_FALSE(classOf(f));
 }
 
+// The float16 facts are Vulkan's feature and float-controls properties, reported only; a trace device of either class
+// reports none of them (device_class.h).
+TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        EXPECT_FALSE(f.d().facts().shaderFloat16);
+        EXPECT_FALSE(f.d().facts().roundingModeRTEFloat16);
+        EXPECT_FALSE(f.d().facts().denormPreserveFloat16);
+    }
+}
+
 TEST(Device, APipelineCarriesItsModulesMarks) {
     Fixture f;
     auto marked = f.d().computePipeline({trace::module("k", true, true), "main", "k"});

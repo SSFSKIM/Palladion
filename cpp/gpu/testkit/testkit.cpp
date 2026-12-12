@@ -87,7 +87,10 @@ std::string manifest(Device& d) {
     // The class the device opened as, and the executor, beside the backend's own report.
     std::ostringstream o;
     o << "{\"executor\":\"" << executor() << "\",\"deviceClass\":\"" << className(d.deviceClass())
-      << "\",\"timestamps\":" << (d.facts().timestamps ? "true" : "false") << ",\"backend\":" << m << "}";
+      << "\",\"timestamps\":" << (d.facts().timestamps ? "true" : "false") << ",\"float16\":{\"shaderFloat16\":"
+      << (d.facts().shaderFloat16 ? "true" : "false") << ",\"roundingModeRTE\":"
+      << (d.facts().roundingModeRTEFloat16 ? "true" : "false") << ",\"denormPreserve\":"
+      << (d.facts().denormPreserveFloat16 ? "true" : "false") << "},\"backend\":" << m << "}";
     return o.str();
 }
 
