@@ -4,8 +4,9 @@ family member with another (the record's `pairs`, Manim's families), their class
 (`chain`: kind, lag_ratio, rate), windows and rates. A play is refused when any sharing pair is not admitted.
 A pair is admitted only as a row of compile.py's `_SUCCESSION_TURNS` under its conditions, as far as the
 record shows them: the two in turn (the earlier one ends before the later begins) under one Succession (or
-Circumscribe) that is the innermost group of both with the same chain, its lag_ratio 1, every group of the
-chain linear, the pair's classes and rates a row's, both of positive length. The record does not tell two
+Circumscribe) that is an item of the play itself (the whole chain of both), its lag_ratio 1 and its rate
+linear, the pair's classes and rates a row's, both of positive length, and a FadeOut among them ending at the
+play's end. The record does not tell two
 Successions with equal chains apart, nor show wrappers other than as chain kinds, so this is a shape match.
 Usage: python3 family_count.py <V10's suspension directory> (it holds writers.jsonl and playcount-diff.json,
 the population filter V10's writers-summary.out uses); not in the repository."""
@@ -40,9 +41,11 @@ fv = lambda ks: (f"{len(ks)} plays; {len({k[:3] for k in ks})} scenes, {len({k[:
                  f"{len({k[0] for k in ks})} videos")
 
 
-def admitted(a, b):
+def admitted(a, b, N):
     """The row a sharing pair is admitted as, or None."""
-    if not a["chain"] or a["chain"] != b["chain"] or a["chain"][-1][0] not in SUCC:
+    if len(a["chain"]) != 1 or a["chain"] != b["chain"] or a["chain"][-1][0] not in SUCC:
+        return None
+    if any(v["cls"] == "FadeOut" and abs(v["end"] - N) > 1e-6 for v in (a, b)):
         return None
     kind, lag, _ = a["chain"][-1]
     if lag != 1.0 or any(r != "linear" for _, _, r in a["chain"]):
@@ -57,6 +60,20 @@ def admitted(a, b):
 
 
 sharing, refused, refused_pairs, turns = set(), set(), C.Counter(), C.defaultdict(set)
+unpinned = C.defaultdict(set)  # a row's pair refused by its conditions: (row, why) -> plays
+
+
+def why_not(a, b, N):
+    """For a pair of a row's classes in one Succession-kind group: why the conditions fail."""
+    if a["chain"] != b["chain"] or not a["chain"] or a["chain"][-1][0] not in SUCC:
+        return "not direct members of one Succession"
+    if len(a["chain"]) != 1:
+        return f"inside {'/'.join(c[0] for c in a['chain'][:-1])}"
+    if a["chain"][-1][1] != 1.0 or a["chain"][-1][2] != "linear":
+        return "the Succession's lag or rate"
+    if any(v["cls"] == "FadeOut" and abs(v["end"] - N) > 1e-6 for v in (a, b)):
+        return "FadeOut ends before the play"
+    return "rates or lengths"
 t78 = set()
 for d in rows:
     k = key(d) + (d["play"],)
@@ -69,10 +86,13 @@ for d in rows:
         if a["transform"] and b["transform"] and isinstance(a.get("props"), list) and isinstance(b.get("props"), list) \
                 and set(a["props"]) != set(b["props"]):
             t78.add(k)
-        row = admitted(a, b)
+        row = admitted(a, b, d["duration"])
         if row is None:
             refused.add(k)
             refused_pairs[(a["cls"], b["cls"])] += 1
+            kinds = {r[2] for r in ROWS if r[:2] == (a["cls"], b["cls"])}
+            if kinds and a["chain"] and a["chain"][-1][0] in kinds:
+                unpinned[((a["cls"], b["cls"], a["chain"][-1][0]), why_not(a, b, d["duration"]))].add(k)
         else:
             turns[row].add(k)
 print("plays with a sharing pair:", fv(sharing))
@@ -83,3 +103,6 @@ print("turns admitted per row (plays with at least one; a play may be refused fo
 for row in ROWS:
     print(f"    {row}: {fv(turns[row])}, of them built {len(turns[row] - refused)}")
 print("refused pairs (earlier, later): pairs, top 12:", refused_pairs.most_common(12))
+print("a row's pair refused by its conditions (no clean pin for that schedule):")
+for (row, why), ks in sorted(unpinned.items(), key=lambda x: -len(x[1])):
+    print(f"    {row}, {why}: {fv(ks)}")

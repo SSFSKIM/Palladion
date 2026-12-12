@@ -1,11 +1,19 @@
 plays with a sharing pair: 227 plays; 147 scenes, 89 files, 69 videos
-refused under the option (any sharing pair not admitted): 112 plays; 80 scenes, 64 files, 49 videos
+refused under the option (any sharing pair not admitted): 128 plays; 86 scenes, 69 files, 54 videos
   of V10's 78: 78 refused; 0 not
-built (every sharing pair a row's turn): 115 plays; 69 scenes, 30 files, 24 videos
+built (every sharing pair a row's turn): 99 plays; 64 scenes, 26 files, 21 videos
 turns admitted per row (plays with at least one; a play may be refused for another pair):
-    ('Create', 'FadeOut', 'Circumscribe'): 88 plays; 63 scenes, 24 files, 19 videos, of them built 88
-    ('FadeIn', 'FadeOut', 'Succession'): 22 plays; 6 scenes, 6 files, 6 videos, of them built 19
-    ('MoveAlongPath', 'FadeOut', 'Succession'): 16 plays; 1 scenes, 1 files, 1 videos, of them built 16
-    ('FadeIn', 'MoveAlongPath', 'Succession'): 16 plays; 1 scenes, 1 files, 1 videos, of them built 16
-    ('_MethodAnimation', 'FadeOut', 'Succession'): 11 plays; 4 scenes, 4 files, 4 videos, of them built 8
-refused pairs (earlier, later): pairs, top 12: [(('_MethodAnimation', '_MethodAnimation'), 189), (('_MethodAnimation', 'FadeIn'), 54), (('FadeIn', '_MethodAnimation'), 50), (('FadeOut', 'FadeOut'), 34), (('_MethodAnimation', 'MoveAlongPath'), 32), (('MoveAlongPath', '_MethodAnimation'), 32), (('FadeOut', '_MethodAnimation'), 16), (('Rotate', '_MethodAnimation'), 12), (('_MethodAnimation', 'FadeOut'), 11), (('_MethodAnimation', 'Indicate'), 9), (('FadeIn', 'Indicate'), 6), (('Write', '_MethodAnimation'), 5)]
+    ('Create', 'FadeOut', 'Circumscribe'): 86 plays; 62 scenes, 24 files, 19 videos, of them built 86
+    ('FadeIn', 'FadeOut', 'Succession'): 17 plays; 2 scenes, 2 files, 2 videos, of them built 6
+    ('MoveAlongPath', 'FadeOut', 'Succession'): 16 plays; 1 scenes, 1 files, 1 videos, of them built 6
+    ('FadeIn', 'MoveAlongPath', 'Succession'): 16 plays; 1 scenes, 1 files, 1 videos, of them built 6
+    ('_MethodAnimation', 'FadeOut', 'Succession'): 8 plays; 2 scenes, 2 files, 2 videos, of them built 7
+refused pairs (earlier, later): pairs, top 12: [(('_MethodAnimation', '_MethodAnimation'), 189), (('_MethodAnimation', 'FadeIn'), 54), (('FadeIn', '_MethodAnimation'), 50), (('FadeIn', 'FadeOut'), 45), (('FadeOut', 'FadeOut'), 34), (('_MethodAnimation', 'FadeOut'), 33), (('_MethodAnimation', 'MoveAlongPath'), 32), (('MoveAlongPath', '_MethodAnimation'), 32), (('FadeOut', '_MethodAnimation'), 16), (('Rotate', '_MethodAnimation'), 12), (('MoveAlongPath', 'FadeOut'), 10), (('_MethodAnimation', 'Indicate'), 9)]
+a row's pair refused by its conditions (no clean pin for that schedule):
+    ('FadeIn', 'FadeOut', 'Succession'), FadeOut ends before the play: 10 plays; 1 scenes, 1 files, 1 videos
+    ('MoveAlongPath', 'FadeOut', 'Succession'), FadeOut ends before the play: 10 plays; 1 scenes, 1 files, 1 videos
+    ('FadeIn', 'FadeOut', 'Succession'), inside LaggedStart: 5 plays; 4 scenes, 4 files, 4 videos
+    ('Create', 'FadeOut', 'Circumscribe'), inside LaggedStart: 2 plays; 2 scenes, 1 files, 1 videos
+    ('_MethodAnimation', 'FadeOut', 'Succession'), inside LaggedStart: 2 plays; 1 scenes, 1 files, 1 videos
+    ('_MethodAnimation', 'FadeOut', 'Succession'), inside Succession/AnimationGroup: 1 plays; 1 scenes, 1 files, 1 videos
+    ('_MethodAnimation', 'FadeOut', 'Succession'), not direct members of one Succession: 1 plays; 1 scenes, 1 files, 1 videos

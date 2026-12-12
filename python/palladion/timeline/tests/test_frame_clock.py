@@ -2040,6 +2040,7 @@ def test_the_succession_turns_table_holds_the_five_rows_and_names_runs_that_exis
         ("MoveAlongPath", "FadeOut", "Succession"), ("FadeIn", "MoveAlongPath", "Succession"),
         ("AnimationBuilder", "FadeOut", "Succession")}
     assert set(_blocks()) <= set(_turns_out())
+    assert "Create->FadeOut, two Circumscribes in a LaggedStart" not in _blocks()
 
 
 @pytest.mark.parametrize("block", _blocks())
@@ -2047,6 +2048,17 @@ def test_each_row_draws_its_runs_frames(pld_ir, block) -> None:
     """Each row's run, every frame, N and visibility included, on this build's emission."""
     scene, read = _block(block)
     _compare_turns(pld_ir, scene, block, read)
+
+
+@pytest.mark.parametrize("block", ["Create->FadeOut, two Circumscribes in a LaggedStart",
+                                   "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart"])
+def test_the_rows_runs_inside_a_lagged_start_do_not_pin_them_and_are_refused(block) -> None:
+    """succession_turns.out's two LaggedStart blocks: from the first Succession's FadeOut end
+    the release keeps its object at opacity 0 to the group's end, where this build draws it again
+    (issue #2's remover restore), so no row admits a group above the Succession."""
+    scene, _ = _block(block)
+    with pytest.raises(NotImplementedError, match=r"inside which no run pins the pair\.$"):
+        scene.to_wire()
 
 
 class _Wrap(Animation):
@@ -2078,8 +2090,14 @@ _CONDITIONS = {  # case: (make the play from a square `a`, the refusal's reason,
     "lag": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), lag_ratio=0.5),
             re.escape("the Succession's lag_ratio is 0.5, not 1")),
     "nested": (lambda a: P.LaggedStart(P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15)),
-                                       rate_func=P.smooth), None),  # refused before the pass: a group with a rate
-                                                                    # around a Succession (succession())
+                                       TL.Wait(0.1), lag_ratio=0.5),
+               r"the Succession sits in the LaggedStart at .*, inside which no run pins the pair"),
+    "group rate": (lambda a: P.LaggedStart(P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15)),
+                                           rate_func=P.smooth), None),  # refused before the pass: a group with a
+                                                                        # rate around a Succession (succession())
+    "remover early": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), TL.Wait(0.2)),
+                      r"FadeOut removes its object at frame \d+, not on the play's last frame \(\d+\), where no run "
+                      r"pins the pair"),
     "wrapper": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), _Wrap(P.FadeOut(a, run_time=0.15))),
                 re.escape("a wrapper stands between the play and one of them")),
     "two receivers": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(P.VGroup(a), run_time=0.15)),

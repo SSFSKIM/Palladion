@@ -570,22 +570,22 @@ class Compiler(PresenceMixin):
     # write one object in turn are drawn only for a row here, each pinned frame for frame on this
     # build's emission by a real-Scene run of the pinned release (succession_turns.out, the block
     # named) and admitted only under the conditions that run covered: the Succession of the row's
-    # kind with lag_ratio 1 and a linear rate, every group between it and the play linear, no
-    # wrapper between the play and either member, one receiver for both, positive run times and
-    # each member's rate one the run covered. Every other pair and every other schedule is refused.
+    # kind, an item of the play itself (no group above it), with lag_ratio 1 and a linear rate; no
+    # wrapper between the play and either member; one receiver for both; positive run times; each
+    # member's rate one the run covered; and a member that removes its object finishing on the
+    # play's last frame. The runs of the same pairs inside a LaggedStart do not match this build
+    # (succession_turns.out, the two LaggedStart blocks: from the first Succession's FadeOut end
+    # the build draws its object again, issue #2's remover restore), so no row admits a group
+    # above the Succession. Every other pair and every other schedule is refused.
     # Row: (earlier class, later class, Succession kind) -> (earlier rates, later rates, the blocks).
     _SUCCESSION_TURNS = {
-        ("Create", "FadeOut", "Circumscribe"): (("smooth",), ("smooth",), (
-            "Create->FadeOut, Circumscribe alone", "Create->FadeOut, two Circumscribes in a LaggedStart")),
+        ("Create", "FadeOut", "Circumscribe"): (("smooth",), ("smooth",), ("Create->FadeOut, Circumscribe alone",)),
         ("FadeIn", "FadeOut", "Succession"): (("smooth",), ("smooth",), (
-            "FadeIn->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
-            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+            "FadeIn->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape")),
         ("MoveAlongPath", "FadeOut", "Succession"): (("linear",), ("smooth",), (
-            "MoveAlongPath->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
-            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+            "MoveAlongPath->FadeOut", "FadeIn->MoveAlongPath->FadeOut, the owner's shape")),
         ("FadeIn", "MoveAlongPath", "Succession"): (("smooth",), ("linear",), (
-            "FadeIn->MoveAlongPath", "FadeIn->MoveAlongPath->FadeOut, the owner's shape",
-            "FadeIn->MoveAlongPath->FadeOut, two in a LaggedStart")),
+            "FadeIn->MoveAlongPath", "FadeIn->MoveAlongPath->FadeOut, the owner's shape")),
         ("AnimationBuilder", "FadeOut", "Succession"): (("ease_in_quad", "smooth"), ("smooth",), (
             "builder->FadeOut, ease_in_quad", "builder->FadeOut, smooth")),
     }
@@ -726,7 +726,7 @@ class Compiler(PresenceMixin):
         def name_of(f) -> str:
             return rate_name.get(id(f), getattr(f, "__name__", repr(f)))
 
-        def turn(u, w, S) -> str | None:
+        def turn(u, w, S, N) -> str | None:
             """None where `u` then `w`, direct members of Succession `S`, are a row of
             `_SUCCESSION_TURNS` under its conditions; else what fails."""
             A, B = u["x"], w["x"]
@@ -738,9 +738,11 @@ class Compiler(PresenceMixin):
                 return "a wrapper stands between the play and one of them"
             if S.lag_ratio != 1:
                 return f"the {kind}'s lag_ratio is {S.lag_ratio!r}, not 1"
-            for g in u["chain"][:u["chain"].index(S) + 1]:
-                if g.rate_func is not RATE.linear:
-                    return f"the {type(g).__name__} at {_line(g)} has the rate {name_of(g.rate_func)}, not linear"
+            if u["chain"][0] is not S:
+                g = u["chain"][0]
+                return f"the {kind} sits in the {type(g).__name__} at {_line(g)}, inside which no run pins the pair"
+            if S.rate_func is not RATE.linear:
+                return f"the {kind} at {_line(S)} has the rate {name_of(S.rate_func)}, not linear"
             if len(A.mobjects) != 1 or len(B.mobjects) != 1 or A.mobjects[0] is not B.mobjects[0]:
                 return "they have not one receiver"
             if not (self._run_time(A) and self._run_time(B)):
@@ -748,6 +750,13 @@ class Compiler(PresenceMixin):
             if name_of(A.rate_func) not in row[0] or name_of(B.rate_func) not in row[1]:
                 return (f"their rates {name_of(A.rate_func)} and {name_of(B.rate_func)} are not the run's "
                         f"({' or '.join(row[0])}, then {' or '.join(row[1])})")
+            bounds = bounds_of.get(id(S))
+            for v in (u, w):
+                if list(v["x"].removes()):
+                    end = bounds[v["member"][1] + 1] if bounds is not None else None
+                    if end != N:
+                        return (f"{type(v['x']).__name__} removes its object at frame {end}, not on the play's last "
+                                f"frame ({N}), where no run pins the pair")
             return None
 
         for child in roots:
@@ -794,7 +803,8 @@ class Compiler(PresenceMixin):
                     if isinstance(common, Succession):
                         direct = u["member"] is not None and w["member"] is not None and \
                             u["member"][0] is common and w["member"][0] is common
-                        why = turn(u, w, common) if direct else "they are not both its direct members"
+                        why = turn(u, w, common, self.frames(child)) if direct else \
+                            "they are not both its direct members"
                         if why is None:
                             continue
                         raise NotImplementedError(
