@@ -114,7 +114,8 @@ public:
     uint64_t limit() const override { return limit_; }
     uint64_t used() const override;
     Budget* child(std::string name, uint64_t limit) override;
-    void whenRoom(std::function<void()> fn) override;
+    uint64_t roomEpoch() const override;
+    void whenRoom(uint64_t since, std::function<void()> fn) override;
 
     // Under the device's lock.
     bool fits(uint64_t bytes) const {
@@ -141,13 +142,26 @@ public:
     void credit(uint64_t bytes, Deferred& d) {
         if (!bytes) return;
         for (BudgetImpl* b = this; b; b = b->parent_) b->used_ -= std::min(bytes, b->used_);
-        root()->wakeAll(d);
+        roomCameBack(d);
+    }
+    // Room came back under the root (memory, or a surface its consumer released): the epoch moves and every waiter
+    // under the root is called.
+    void roomCameBack(Deferred& d) {
+        BudgetImpl* r = root();
+        ++r->epoch_;
+        r->wakeAll(d);
     }
     BudgetImpl* root() {
         BudgetImpl* b = this;
         while (b->parent_) b = b->parent_;
         return b;
     }
+    const BudgetImpl* root() const {
+        const BudgetImpl* b = this;
+        while (b->parent_) b = b->parent_;
+        return b;
+    }
+    uint64_t epochLocked() const { return root()->epoch_; }
     void wakeAll(Deferred& d) {
         for (auto& f : room_) d.push_back(std::move(f));
         room_.clear();
@@ -179,6 +193,7 @@ private:
     uint64_t used_ = 0;
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     std::vector<std::function<void()>> room_;
+    uint64_t epoch_ = 0;  // a root's: Budget::roomEpoch
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -677,9 +692,20 @@ Budget* BudgetImpl::child(std::string name, uint64_t limit) {
     return children_.back().get();
 }
 
-void BudgetImpl::whenRoom(std::function<void()> fn) {
+uint64_t BudgetImpl::roomEpoch() const {
     std::lock_guard<std::recursive_mutex> l(dev_->m_);
-    room_.push_back(std::move(fn));
+    return epochLocked();
+}
+
+void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
+    {
+        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        if (epochLocked() == since) {
+            room_.push_back(std::move(fn));
+            return;
+        }
+    }
+    fn();  // room came back between the refusal and this call
 }
 
 // ---- Frames ---------------------------------------------------------------------------------------------------------
@@ -1144,9 +1170,15 @@ bool SurfaceImpl::give() {
 }
 
 bool SurfaceImpl::released() {
-    std::lock_guard<std::recursive_mutex> l(dev_->m_);
-    if (state_ != SurfaceState::ConsumerHeld) return false;
-    state_ = SurfaceState::Free;
+    Deferred d;
+    {
+        std::lock_guard<std::recursive_mutex> l(dev_->m_);
+        if (state_ != SurfaceState::ConsumerHeld) return false;
+        state_ = SurfaceState::Free;
+        // An admission may wait for this surface alone: a frame budget's waiters are called.
+        dev_->frame_->roomCameBack(d);
+    }
+    runAll(d);
     return true;
 }
 
@@ -1838,6 +1870,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     std::lock_guard<std::recursive_mutex> l(m_);
     BudgetImpl* b = ours(budget);
     Admission out;
+    out.roomEpoch = b->epochLocked();
     // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
     const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
                                r.readback ? framepool::chunkSize(r.readback) : 0,

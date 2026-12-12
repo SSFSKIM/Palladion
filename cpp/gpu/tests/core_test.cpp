@@ -866,7 +866,7 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     EXPECT_FALSE(a.never);
     EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     bool room = false;
-    f.d().frameBudget().whenRoom([&] { room = true; });
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { room = true; });
     f.t->refuseAllocationsAfter(~uint64_t(0));
     held->release();
     held.reset();
@@ -891,13 +891,95 @@ TEST(Budget, ADeviceRefusalOnAnEmptyChildWaitsForASiblingsMemory) {
     EXPECT_FALSE(x.never) << "the sibling's frame will finish and free device memory";
     EXPECT_NE(x.what.find("the device refused"), std::string::npos) << x.what;
     bool room = false;
-    a->whenRoom([&] { room = true; });
+    a->whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room) << "nothing has come back yet";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    held.frame->release();  // the frame finishes here, and its credit's callbacks run before release returns
+    held.frame.reset();
+    EXPECT_TRUE(room);
+    EXPECT_TRUE(f.d().admit(*a, r).frame);
+}
+
+// The window between a refusal and the caller's whenRoom: a release that passes in it is not lost.
+TEST(Budget, AReleaseBetweenARefusalAndWhenRoomIsNotLost) {
+    Fixture f;
+    Budget& b = f.d().frameBudget();
+    Admission held = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_TRUE(held.frame);
+    Admission x = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_FALSE(x.frame);
+    ASSERT_FALSE(x.never);
+    // The only frame there is finishes before the caller registers: no later release will come.
+    held.frame->release();
+    held.frame.reset();
+    bool room = false;
+    b.whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_TRUE(room) << "the waiter sleeps on a release it missed";
+    Admission again = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    EXPECT_TRUE(again.frame);
+    // A registration with nothing missed waits for the next release.
+    Admission y = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_FALSE(y.frame);
+    bool later = false;
+    b.whenRoom(y.roomEpoch, [&] { later = true; });
+    EXPECT_FALSE(later);
+    again.frame->release();
+    EXPECT_TRUE(later);
+}
+
+// A credit under one branch of the root wakes a waiter two levels down another branch (wakeAll's recursion): a device
+// refusal on a grandchild waits for a release under the root's other child.
+TEST(Budget, AReleaseUnderOneBranchWakesAWaiterOnAGrandchildOfTheOther) {
+    Fixture f;
+    Budget* jobs = f.d().frameBudget().child("jobs", 32 * KiB);
+    Budget* job = jobs->child("job", 16 * KiB);
+    Budget* other = f.d().frameBudget().child("other", 32 * KiB);
+    Reservation r;
+    r.scratch = 4 * KiB;
+    Admission held = f.d().admit(*other, r);
+    ASSERT_TRUE(held.frame) << held.what;
+    f.t->refuseAllocationsAfter(0);
+    Admission x = f.d().admit(*job, r);
+    ASSERT_FALSE(x.frame);
+    EXPECT_FALSE(x.never) << "the other branch's frame will free device memory";
+    bool room = false;
+    job->whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room);
     f.t->refuseAllocationsAfter(~uint64_t(0));
     held.frame->release();
     held.frame.reset();
-    f.d().finished();  // a device call: deferred callbacks run
-    EXPECT_TRUE(room);
-    EXPECT_TRUE(f.d().admit(*a, r).frame);
+    EXPECT_TRUE(room) << "the grandchild's waiter was not woken";
+    EXPECT_TRUE(f.d().admit(*job, r).frame);
+}
+
+// An admission that waits only for a surface its consumer holds is woken when the consumer releases it (no memory
+// returns then: the frame that held it was credited before).
+TEST(Budget, AnAdmissionWaitingForASurfaceIsWokenWhenItsConsumerReleasesIt) {
+    Fixture f;
+    auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    auto frame = f.admit(1 * KiB, 0, 0, 0, {s});
+    Builder b;
+    const uint32_t slot = b.surface(Format::R8Unorm, 16, 16);
+    b.compute({{slot, W, kStageCompute}});
+    b.handOff({slot});
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g, Bindings{{{nullptr, 0, s, 0}}});
+    ASSERT_NE(f.submitAll(r), 0u);
+    f.t->completeAll();
+    ASSERT_TRUE(s->give());
+    frame->release();  // its memory returns now, before the next admission waits
+    frame.reset();
+    ASSERT_EQ(s->state(), SurfaceState::ConsumerHeld);
+    const Reservation next{1 * KiB, 0, 0, 0, {s}};
+    Admission x = f.d().admit(f.d().frameBudget(), next);
+    ASSERT_FALSE(x.frame);
+    ASSERT_FALSE(x.never);
+    bool room = false;
+    f.d().frameBudget().whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room);
+    EXPECT_TRUE(s->released());
+    EXPECT_TRUE(room) << "the consumer's release woke nobody";
+    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), next).frame);
 }
 
 TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
@@ -910,7 +992,7 @@ TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
     EXPECT_FALSE(a2.frame);
     EXPECT_FALSE(a2.never) << "wait";
     bool room = false;
-    b.whenRoom([&] { room = true; });
+    b.whenRoom(a2.roomEpoch, [&] { room = true; });
     auto a3 = f.d().admit(b, {1024 * KiB, 0, 0, 0, {}});
     EXPECT_TRUE(a3.never);
     a1.frame->release();

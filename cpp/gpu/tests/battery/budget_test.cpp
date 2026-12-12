@@ -79,11 +79,13 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     std::vector<Submitted> inFlight;
     std::vector<Outcome> outcomes;
     std::mutex m;
+    uint64_t refusedAt = 0;  // the refusal's epoch, for whenRoom
     for (uint32_t i = 0;; ++i) {
         Admission a = d->admit(d->frameBudget(), need);
         if (!a.frame) {
             ASSERT_FALSE(a.never) << a.what;
             ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
+            refusedAt = a.roomEpoch;
             break;
         }
         inFlight.push_back(submit4K(*d, *write, F, a.frame, i));
@@ -98,7 +100,7 @@ TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsA
     const uint64_t used = d->frameBudget().used(), limit = d->frameBudget().limit();
     // One more waits, and is admitted when memory returns.
     std::atomic<bool> room{false};
-    d->frameBudget().whenRoom([&] { room = true; });
+    d->frameBudget().whenRoom(refusedAt, [&] { room = true; });
     for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
     EXPECT_TRUE(room.load());
     Admission late = d->admit(d->frameBudget(), need);

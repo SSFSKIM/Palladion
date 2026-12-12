@@ -206,10 +206,15 @@ public:
     virtual uint64_t used() const = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
-    // `fn` is called once, on the completion thread, when memory has come back to this budget or to any budget under
-    // the same root (a sibling's release may free the device memory a refusal waited for); the caller retries, and
-    // waits again if there is still no room.
-    virtual void whenRoom(std::function<void()> fn) = 0;
+    // How many times room has come back under this budget's root: memory returned to it or to any budget under the
+    // same root (a sibling's release may free the device memory a refusal waited for), or a surface its consumer
+    // released. It only grows.
+    virtual uint64_t roomEpoch() const = 0;
+    // Waiting after a refusal. `since` is the epoch the refusal was decided at: Admission::roomEpoch, or roomEpoch()
+    // read before the attempt (a resident range's, a product's). `fn` is called once: at once, on the calling thread,
+    // when room has come back since then (so a release between the refusal and this call is never missed); else on
+    // the completion thread when room next comes back. The caller retries, and waits again if there is still none.
+    virtual void whenRoom(uint64_t since, std::function<void()> fn) = 0;
 };
 
 enum class RangeState : uint8_t {
@@ -385,6 +390,7 @@ struct Admission {
     std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;
+    uint64_t roomEpoch = 0;  // the budget's roomEpoch() when it was decided: what a wait passes to whenRoom
 };
 
 // The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
