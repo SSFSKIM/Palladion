@@ -24,9 +24,10 @@
 //    kPassNoAddress that writes a texture (frameEffectMain); and specialised, the engine's own pass compiled over the
 //    author's type, calling E.eval where it would have loaded the kernel's product, with the product's rounding applied
 //    (a fused form, whose unfused oracle is the separate form). Both pass E.eval the same seed.
-// 6. A stochastic kernel takes the wrapper's seed (every eval receives it: PackagePush.seed, the node's seed, which the
-//    engine derives from the node's hash and which both forms of a pointwise kernel pass alike) and has no other
-//    source of variation.
+// 6. A stochastic kernel takes the wrapper's seed (every eval receives it: PackagePush.seed, the node's seed) and has no
+//    other source of variation. The node's seed is the first four bytes of the node's hash, little-endian: the same in
+//    the separate and the fused form, independent of the preset, mixing in nothing else (the design's B19, stated for
+//    package kernels). A repeated kernel varies by its pass index, which the repeat block carries.
 // A package kernel may be `keep` only: the engine passes ids through it.
 module package;
 
