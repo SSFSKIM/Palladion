@@ -1,0 +1,32 @@
+# N3's jobs (C12): the frame graph and the execution plan (cpp/graph, shaders/graph; the plan
+# docs/doperpowers/plans/2026-12-11-p1-c12-n3-frame-graph.md, request 7). Its CPU tests need no job: they are ctest
+# tests without the `gpu` label and run in `unit` and `unit-sanitize`.
+
+[[job]]
+# graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
+# every tuning field's sweep, and the whole job once under the oracle and twice under the poison mode, on every
+# executor of the host, each under its backend's validation and failing on a non-zero backend error count:
+# Metal 4 and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
+# run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/).
+# On linux it runs the CPU driver (lavapipe) alone, and requires the install's cpu-vulkan extra there: the script reads
+# $PALLADION_GATE_HOST, the role the gate runs the job as, and only when it is `linux` does it run
+# `tools/bootstrap --require-extra cpu-vulkan`, which fails naming the extra and the fix on a machine without it. On
+# mac and l4 the extra is never read, so no host that lacks it and was not asked for linux fails for it.
+# Proposed for premerge once M3 has landed, after one untimed run on each host it names.
+name = "graph-check"
+hosts = ["mac", "l4", "linux"]
+needs = ["build"]
+run = 'cpp/graph/check/run_graph_check.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 30
+
+[[job]]
+# On demand (no group: `tools/gate run graph-cost --host mac,l4`, each run on the composite writer's word): what the
+# rules this plan questions cost on each GPU (GraphCost.*: the contraction pin, rounding in the kernel, the 80-byte
+# parameter block, a separate package kernel against its specialised form), WITHOUT validation. Indicative and untimed:
+# not under tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device
+# reports.
+name = "graph-cost"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_GRAPH_COST=1 cpp/graph/check/run_graph_check.sh build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+timeout = 20

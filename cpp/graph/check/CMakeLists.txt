@@ -15,3 +15,5 @@ target_compile_options(graph-check PRIVATE -Wall -Wextra ${_pld_graph_prefix_map
 target_link_libraries(graph-check PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(graph-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
 
+# The job script's choice of executors and its condition on the cpu-vulkan extra, with stand-ins (no GPU).
+add_test(NAME pld_graph_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_DIR}/run_graph_check_test.sh")
