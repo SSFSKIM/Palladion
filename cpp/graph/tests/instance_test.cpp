@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <cstdio>
 #include <atomic>
+#include <exception>
 #include <functional>
 #include <map>
 #include <set>
@@ -1411,36 +1412,63 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   };
   std::vector<Lane> lanes(kThreads);
   std::atomic<bool> go{false};
-  std::vector<std::thread> threads;
+  std::vector<std::jthread> threads;
+  // Joins the threads, then completes what they submitted, then releases their frames: on every exit, a failed
+  // assertion's or an exception's included, so the failure is reported rather than a joinable thread terminating the
+  // test, and the device closes with every submission delivered. Each step is idempotent.
+  const auto join = [&] {
+    go = true;
+    for (std::jthread& t : threads)
+      if (t.joinable()) t.join();
+  };
+  const auto settle = [&] {
+    join();
+    w.td->completeAll();
+    for (Lane& lane : lanes) {
+      for (const auto& f : lane.frames) f->release();
+      lane.frames.clear();
+    }
+  };
+  struct Settled {
+    const decltype(settle)& run;
+    ~Settled() { run(); }
+  } settled{settle};
+  threads.reserve(kThreads);
   for (int t = 0; t < kThreads; ++t)
     threads.emplace_back([&, t]() {
       while (!go) std::this_thread::yield();
       Lane& lane = lanes[std::size_t(t)];
-      FixedResolver res(w.td->device(), Answer::Keep);
-      for (int k = 0; k < kFrames && lane.error.empty(); ++k) {
-        const Canonical c = canonical(g);
-        const Lowered l = lower(c.shape, pa, *A);
-        if (!l.plan) {
-          lane.error = l.error;
-          break;
+      try {
+        FixedResolver res(w.td->device(), Answer::Keep);
+        for (int k = 0; k < kFrames && lane.error.empty(); ++k) {
+          const Canonical c = canonical(g);
+          const Lowered l = lower(c.shape, pa, *A);
+          if (!l.plan) {
+            lane.error = l.error;
+            break;
+          }
+          lane.plans.push_back(l.plan);
+          InstanceContext ctx;
+          ctx.graph = &g;
+          ctx.canonical = &c;
+          ctx.plan = l.plan.get();
+          ctx.registry = A;
+          ctx.preset = &pa;
+          ctx.resolver = &res;
+          ctx.pipelines = PA;
+          ctx.device = &w.td->device();
+          Instantiated in = instantiate(ctx);
+          if (!in.instance) {
+            lane.error = in.error;
+            break;
+          }
+          lane.instances.push_back(std::move(*in.instance));
+          lane.error = submit_all(*w.td, w.td->device(), lane.instances.back(), ctx, lane.frames, lane.recordings);
         }
-        lane.plans.push_back(l.plan);
-        InstanceContext ctx;
-        ctx.graph = &g;
-        ctx.canonical = &c;
-        ctx.plan = l.plan.get();
-        ctx.registry = A;
-        ctx.preset = &pa;
-        ctx.resolver = &res;
-        ctx.pipelines = PA;
-        ctx.device = &w.td->device();
-        Instantiated in = instantiate(ctx);
-        if (!in.instance) {
-          lane.error = in.error;
-          break;
-        }
-        lane.instances.push_back(std::move(*in.instance));
-        lane.error = submit_all(*w.td, w.td->device(), lane.instances.back(), ctx, lane.frames, lane.recordings);
+      } catch (const std::exception& x) {  // for the test's thread to report
+        lane.error = std::string("threw: ") + x.what();
+      } catch (...) {
+        lane.error = "threw";
       }
     });
   // ...while B, A with one kind and one fused form more, is built from A and warmed from A's set.
@@ -1460,7 +1488,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   std::string e;
   const std::shared_ptr<const Pipelines> PB = Pipelines::warm(*B, w.td->device(), PA.get(), &e);
   ASSERT_TRUE(PB) << e;
-  for (std::thread& t : threads) t.join();
+  join();
   for (const Lane& lane : lanes) EXPECT_EQ(lane.error, "");
 
   // What extending A cost: B shares every item of A by pointer and holds three more; only the preset lines are copied.
@@ -1484,7 +1512,7 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
   EXPECT_NE(A->content_hash(), B->content_hash());
 
   // A's frames complete as they were recorded, holding A and its set; their plans are what A gave before B existed.
-  w.td->completeAll();
+  settle();
   for (const Lane& lane : lanes) {
     EXPECT_EQ(lane.instances.size(), std::size_t(kFrames));
     for (const Instance& i : lane.instances) {
@@ -1496,7 +1524,6 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
                   }));
     }
     for (const auto& pl : lane.plans) EXPECT_EQ(*pl, *before.plan);
-    for (const auto& f : lane.frames) f->release();
   }
   const Lowered after = lower(canonical(g).shape, pa, *A);
   ASSERT_TRUE(after.plan);
