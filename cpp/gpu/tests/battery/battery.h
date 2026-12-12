@@ -51,10 +51,7 @@ struct Node {
 };
 struct BumpPush {
     uint64_t counter = 0, pool = 0;
-    uint32_t n = 0, takeBack = 0;
-};
-struct ScriptPush {
-    uint64_t takeBack = 0, rule = 0, out = 0;
+    uint32_t n = 0, form = 0;  // form: 0 the unguarded add, 1 the take-back form, 2 the guarded add (forms.slang)
 };
 struct DrawPush {
     uint64_t add = 0;

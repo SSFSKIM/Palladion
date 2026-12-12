@@ -15,13 +15,16 @@ namespace {
 
 class TracePipeline final : public Pipeline {
 public:
-    TracePipeline(std::shared_ptr<const ShaderModule> m, std::string label) : module_(std::move(m)), label_(std::move(label)) {}
+    TracePipeline(std::shared_ptr<const ShaderModule> m, std::string label, uint32_t threads = 0)
+        : module_(std::move(m)), label_(std::move(label)), threads_(threads) {}
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
+    uint32_t groupThreads() const override { return threads_; }
 
 private:
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
+    uint32_t threads_ = 0;
 };
 
 }  // namespace
@@ -145,7 +148,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
 
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string&) override {
-        return std::make_shared<TracePipeline>(d.module, d.label);
+        return std::make_shared<TracePipeline>(d.module, d.label, groupThreadsOf(*d.module, d.entry));
     }
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
         return std::make_shared<TracePipeline>(d.module, d.label);

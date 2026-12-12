@@ -412,6 +412,13 @@ struct ShaderModule {
     bool mutationSafe = false;
 };
 
+// A compute entry's threads per group, from the module's reflection; 0 when the module does not describe the entry.
+inline uint32_t groupThreadsOf(const ShaderModule& m, std::string_view entry) {
+    for (const ShaderEntry& e : m.entries)
+        if (e.name == entry && e.stage == EntryStage::Compute) return e.threads[0] * e.threads[1] * e.threads[2];
+    return 0;
+}
+
 struct ComputePipelineDesc {
     std::shared_ptr<const ShaderModule> module;
     std::string entry;
@@ -444,6 +451,9 @@ public:
     virtual const ShaderModule& module() const = 0;
     bool noContract() const { return module().noContract; }
     bool mutationSafe() const { return module().mutationSafe; }
+    // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the module
+    // does not describe.
+    virtual uint32_t groupThreads() const = 0;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -490,6 +500,64 @@ struct RenderArea {
     uint32_t x = 0, y = 0, width = 0, height = 0;  // width 0: the whole target
 };
 
+// The bump helper (shaders/gpu/palladion/gpu/bump.slang; the design's 4.6 as ruled on 2026-12-12; residues 31 and 35).
+// A pool is a slot's words handed out to requests many threads make at once, with a header the kernel bumps: a use
+// counter of one word, the capacity, and a demand counter of two words. One atomic 32-bit add per request, no loop, and
+// an increment is never taken back, so no word is handed out twice whatever the sizes and however requests interleave.
+// A refused thread makes no further request of that pool in that pass, writes nothing through the refused request, and
+// adds what it would still have asked, once, to the demand counter (an Exact kernel; a LowerBound one adds nothing).
+// Two forms, which the kernel uses and its pass declares (BumpPool::form):
+//  - Unguarded (compute stages only): a request of n words is granted the words from the use counter's value before
+//    its add when that value plus n is within the capacity. The pool overflowed when the use counter passed the
+//    capacity (at or below it, nothing was refused and it is the length used); its demand is the use counter plus the
+//    demand counter. Sound while the use counter cannot wrap: capacity + threads x largest request < 2^32, the threads
+//    being every thread that can request from the pool in the recording, checked as each dispatch is recorded.
+//  - Guarded (any stage; a rasterised one's invocations are the rasteriser's, and no recording call knows them): the
+//    kernel reads the use counter first and, when it is at or beyond the capacity, makes no add; otherwise it makes the
+//    one add, granted when the counter before it is at most capacity - n. Every refused request adds its size to the
+//    demand counter. The pool overflowed when the demand counter is non-zero, never by the use counter against the
+//    capacity, and a retry is sized by the capacity plus the demand counter (over by less than one largest request). So
+//    correctness does not rest on the use counter not wrapping: to wrap it must pass the capacity, the request that took
+//    it past was counted, and the pass is condemned. The record-time check is capacity + kBumpInFlight x largest
+//    request < 2^32, kBumpInFlight being the classes' stated bound on invocations in flight between a kernel's read and
+//    its add: an assumption, unmeasured (tests/sync_model.h, F); a wrong one condemns a frame, never accepts a wrong one.
+// A pass that fails its check is refused by name. No second form stands behind the helper.
+// A consumer's loops over a pool's contents are bounded independently of those contents, in every kernel of the layer
+// and not only under a mutation (the hang rule): by the capacity, the target's extent or a count the CPU wrote, never by
+// a link or a length read from the pool alone. A condemned pool is read by the passes that run before its judged
+// segment's hook does, and this is what makes that harmless.
+inline constexpr uint64_t kBumpInFlight = uint64_t(1) << 24;
+enum class BumpForm : uint8_t { Unguarded, Guarded };
+enum class BumpDemand : uint8_t {
+    Exact,       // a refused thread adds the rest of its demand: the demand read back is a sufficient capacity
+    LowerBound,  // the kernel cannot compute the rest: a refused thread adds nothing beyond its refused request, so the
+                 // demand read back is at most the true one, and a retry may overflow again
+};
+struct BumpPool {
+    uint32_t use = 0;         // the pass's use (index into its run of uses) holding the pool's header
+    uint64_t offset = 0;      // the header's byte offset in that use's slot; the pool is the slot and this offset
+    uint32_t capacity = 0;    // the pool's words, as its header holds them
+    uint32_t maxRequest = 0;  // the largest single request, in words
+    // An unguarded pool's indirect dispatch's maximum thread count. It reaches the kernel in the pushed block, and the
+    // kernel guards it: a thread whose index is at or beyond it returns before it touches memory (a guard `mutation-safe`
+    // attests with the rest). Unused by a direct dispatch, which gives its own thread count, and by a guarded pool.
+    uint32_t maxThreads = 0;
+    BumpForm form = BumpForm::Unguarded;
+    BumpDemand demand = BumpDemand::Exact;  // the kernel's, a static property of it: for whoever sizes the retry
+};
+// A pool's header as read back (bump.slang's BumpCounter, word for word), judged by its form.
+struct BumpCounterWords {
+    uint32_t used = 0;      // the use counter
+    uint32_t capacity = 0;  // as written
+    uint32_t restLo = 0, restHi = 0;  // the demand counter
+    uint64_t rest() const { return uint64_t(restHi) << 32 | restLo; }
+    bool overflowed(BumpForm f) const { return f == BumpForm::Guarded ? rest() != 0 : used > capacity; }
+    // The words a retry needs (exact for an Exact kernel, a lower bound for a LowerBound one; a guarded pool's over by
+    // less than one largest request).
+    uint64_t demand(BumpForm f) const { return (f == BumpForm::Guarded ? uint64_t(capacity) : uint64_t(used)) + rest(); }
+};
+static_assert(sizeof(BumpCounterWords) == 16);
+
 // One open pass. Opening a pass records the dependency derived for it.
 class PassEncoder {
 public:
@@ -509,6 +577,16 @@ public:
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
+    // Declares a pool the pass's work bumps (the bump helper, above); a refusal refuses the recording, naming the pass
+    // and the pool. Refused at once: a use that is not a ReadWrite of a Bytes slot holding the header, a zero largest
+    // request, a pool declared again with another capacity, form or demand; for a guarded pool, capacity +
+    // kBumpInFlight x largest request reaching 2^32; for an unguarded one, a use at any stage but kStageCompute alone,
+    // or a Native pass (whose dispatches the layer cannot count). An unguarded pool's every dispatch that follows adds
+    // its threads (a direct one's groups x its entry's threads per group; an indirect one's maxThreads) times the
+    // largest request to the pool's load, summed over every dispatch and pass of the recording that declares it, and is
+    // refused unless capacity + load < 2^32. A pool reset and filled again inside one recording counts as one fill; its
+    // second fill can take a header of its own (another offset).
+    virtual void bump(const BumpPool&) = 0;
     // Native passes: the backend's own encoder (Metal: an id<MTL4RenderCommandEncoder> or id<MTL4ComputeCommandEncoder>
     // opened for the pass, the dependency already encoded; Vulkan: the VkCommandBuffer). Null on the trace device.
     virtual void* native() = 0;
@@ -586,10 +664,8 @@ public:
     // earlier stays as it was. Not rejecting is a verdict too: for an overflow private to its frame the owner rejects
     // nothing, does not give the surface, and the frame's next graph carries what was kept and writes the surface again.
     // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
-    // hook of every earlier segment has returned. What an owner judges by is exact: the layer's bump helper
-    // (shaders/gpu/palladion/gpu/bump.slang, M2) never wraps and never hands out overlapping words: its use counter
-    // only grows, counted in 64 bits, a request that does not fit whole is refused, and the counter read back is the
-    // exact demand the retry is sized from.
+    // hook of every earlier segment has returned. What the owner reads to size a retry after a pool overflowed is the
+    // bump helper's counters (BumpCounterWords, judged by the pool's form, with its kernel's BumpDemand; above).
     virtual void reject(std::string why) = 0;
 };
 

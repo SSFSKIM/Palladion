@@ -13,6 +13,8 @@
 #include <atomic>
 #include <cstdlib>
 #include <cstring>
+#include <array>
+#include <map>
 #include <set>
 #include <mutex>
 #include <condition_variable>
@@ -378,15 +380,18 @@ public:
     void dispatchIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
     void draw(Pipeline*, const void*, uint32_t pushBytes, uint32_t, uint32_t) override;
     void drawIndirect(Pipeline*, const void*, uint32_t pushBytes, uint32_t use, uint64_t) override;
+    void bump(const BumpPool&) override;
     void* native() override;
     void end() override;
 
     bool check(Pipeline*, uint32_t pushBytes, int indirectUse, const char* call);
+    bool bumpLoad(Pipeline&, const uint32_t* groups, const char* call);  // the bump helper's check; groups null: indirect
     SlotView view(uint32_t use) const;  // under the lock
 
     ListImpl* list = nullptr;
     uint32_t pass = 0;
     bool open = false;
+    std::vector<BumpPool> pools;  // declared by bump() since the pass opened
 };
 
 class ListImpl final : public List {
@@ -488,6 +493,15 @@ public:
     mutable std::vector<uint64_t> timestamps;  // per pass, once its segment Completed (0: none; kTimestampNotYet: ask again)
     std::vector<Serial> timestampSerial;  // per pass, the submission that wrote it
     Serial lastSerial = 0;
+    // The bump helper's pools (PassEncoder::bump), by slot and header offset: what was declared, and the load (threads
+    // x largest request) every dispatch declaring it has added.
+    struct BumpState {
+        uint32_t capacity = 0;
+        BumpForm form = BumpForm::Unguarded;
+        BumpDemand demand = BumpDemand::Exact;
+        uint64_t load = 0;  // unguarded: threads x largest request, saturating
+    };
+    std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1347,14 +1361,108 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
     return ok;
 }
 
+// The bump helper's declarations (gpu.h, the bump helper). Checked here what a declaration alone shows, a guarded
+// pool's whole check among it; an unguarded pool's load at each dispatch (bumpLoad).
+void PassImpl::bump(const BumpPool& b) {
+    RecordingImpl& r = *list->rec;
+    Deferred d;
+    {
+        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        const PassDecl& pd = r.graph->passes[pass];
+        std::string why;
+        const bool guarded = b.form == BumpForm::Guarded;
+        const UseDecl* u = b.use < pd.useCount ? &r.graph->uses[pd.firstUse + b.use] : nullptr;
+        if (!open) why = "the pass is not open";
+        else if (!u) why = "use " + std::to_string(b.use) + " is not one of the pass's";
+        else if (r.graph->slots[u->slot].kind != SlotKind::Bytes) why = "the pool's header is not in a Bytes slot";
+        else if (u->access != Access::ReadWrite) why = "the pool's use is not ReadWrite (a kernel bumps its header)";
+        else if (b.offset % 4 || b.offset + sizeof(BumpCounterWords) > r.graph->slots[u->slot].bytes)
+            why = "the header (16 bytes at offset " + std::to_string(b.offset) + ") does not lie in its slot, aligned";
+        else if (b.maxRequest == 0) why = "a largest request of 0 words";
+        else if (!guarded && pd.kind == PassKind::Native)
+            why = "an unguarded pool in a Native pass, whose dispatches the layer cannot count";
+        else if (!guarded && u->stages != kStageCompute)
+            why = "an unguarded pool whose use is not at kStageCompute alone: a rasterised stage's invocations are the "
+                  "rasteriser's and no recording call knows them, so it bumps by the guarded form";
+        else if (guarded && (uint64_t(1) << 32) - b.capacity <= kBumpInFlight * b.maxRequest)
+            why = "a guarded pool of capacity " + std::to_string(b.capacity) + " whose largest request (" +
+                  std::to_string(b.maxRequest) + ") x the invocations in flight (kBumpInFlight, 2^24) reaches 2^32 "
+                  "with it";
+        if (why.empty()) {
+            auto [it, fresh] = r.bumpPools.try_emplace({u->slot, b.offset});
+            RecordingImpl::BumpState& st = it->second;
+            if (fresh) st.capacity = b.capacity, st.form = b.form, st.demand = b.demand;
+            else if (st.capacity != b.capacity || st.form != b.form || st.demand != b.demand)
+                why = "the pool was declared with another capacity, form or demand earlier in the recording";
+        }
+        if (!why.empty()) {
+            r.refuse("bump: pass " + r.passName(pass) + ": " + why, d);
+        } else if (!guarded) {
+            pools.push_back(b);  // its dispatches are counted (bumpLoad)
+        }
+    }
+    runAll(d);
+}
+
+// The load a dispatch adds to each unguarded pool its pass declared: its threads (a direct dispatch's groups x threads per group;
+// an indirect one's declared maximum) x the pool's largest request. Refuses the recording, naming the pass and the
+// pool, when a pool's capacity plus its load reaches 2^32: its use counter could wrap.
+bool PassImpl::bumpLoad(Pipeline& p, const uint32_t* groups, const char* call) {
+    if (pools.empty()) return true;
+    RecordingImpl& r = *list->rec;
+    Deferred d;
+    bool ok = true;
+    {
+        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+        const PassDecl& pd = r.graph->passes[pass];
+        for (const BumpPool& b : pools) {
+            const uint32_t slot = r.graph->uses[pd.firstUse + b.use].slot;
+            RecordingImpl::BumpState& st = r.bumpPools[{slot, b.offset}];
+            const std::string pool = "the pool in slot " + r.slotName(slot) + " at offset " + std::to_string(b.offset);
+            std::string why;
+            // Products saturate at 2^33, past anything the check accepts, so none overflows.
+            constexpr uint64_t kCap = uint64_t(1) << 33;
+            const auto mul = [](uint64_t a, uint64_t c) -> uint64_t { return a && c && a > kCap / c ? kCap : a * c; };
+            uint64_t threads = 0;
+            if (!groups) {
+                threads = b.maxThreads;
+                if (!threads) why = "an indirect dispatch that bumps " + pool + " declares no maximum thread count";
+            } else {
+                threads = mul(mul(mul(groups[0], groups[1]), groups[2]), p.groupThreads());
+                if (!p.groupThreads())
+                    why = "pipeline '" + p.label() + "' does not give its threads per group, so its bump of " + pool +
+                          " cannot be counted";
+            }
+            const uint64_t room = (uint64_t(1) << 32) - 1 - st.capacity;  // what the load may reach
+            if (why.empty() && threads) {
+                st.load = std::min(st.load + mul(threads, b.maxRequest), kCap);
+                if (st.load > room)
+                    why = pool + ": capacity " + std::to_string(st.capacity) + " + threads x largest request (" +
+                          std::to_string(threads) + " x " + std::to_string(b.maxRequest) +
+                          " in this dispatch, with the recording's earlier dispatches of the pool) reaches 2^32: its "
+                          "use counter could wrap";
+            }
+            if (!why.empty()) {
+                r.refuse(std::string(call) + ": pass " + r.passName(pass) + ": " + why, d);
+                ok = false;
+                break;
+            }
+        }
+    }
+    runAll(d);
+    return ok;
+}
+
 // The work of an open pass is recorded by the backend outside the device's lock: one list is used by one thread at a
 // time, and its native recording is that list's alone.
 void PassImpl::dispatch(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) {
-    if (!check(p, pushBytes, -1, "dispatch") || !list->nat) return;
+    if (!check(p, pushBytes, -1, "dispatch") || !bumpLoad(*p, std::array<uint32_t, 3>{x, y, z}.data(), "dispatch") || !list->nat)
+        return;
     if (x && y && z) list->nat->dispatch(*p, push, pushBytes, x, y, z);
 }
 void PassImpl::dispatchIndirect(Pipeline* p, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) {
-    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !list->nat) return;
+    if (!check(p, pushBytes, int(use), "dispatchIndirect") || !bumpLoad(*p, nullptr, "dispatchIndirect") || !list->nat)
+        return;
     SlotView v;
     {
         std::lock_guard<std::recursive_mutex> l(list->rec->dev->m_);
@@ -1432,6 +1540,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                 ++next;
                 ok = true;
                 enc.list = this, enc.pass = pass;
+                enc.pools.clear();
                 enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
                 tlRecording = r.id_;
                 if (nat) {

@@ -138,7 +138,7 @@ const Feature kFeatures[] = {
     PLD_F(f12, storageBuffer8BitAccess, false),
     PLD_F(f12, shaderInt8, false),
     PLD_F(f12, shaderFloat16, false),
-    PLD_F(f12, shaderBufferInt64Atomics, false),  // the bump helper's question: a 64-bit atomic add on a buffer
+    PLD_F(f12, shaderBufferInt64Atomics, false),  // read for the record: the bump helper uses 32-bit atomics only
     PLD_F(f12, vulkanMemoryModel, false),
     PLD_F(f12, vulkanMemoryModelDeviceScope, false),
     PLD_F(f12, drawIndirectCount, false),
@@ -323,16 +323,19 @@ struct VkTex {
 
 class VkPipe final : public Pipeline {
 public:
-    VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev)
-        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev) {}
+    VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev,
+           uint32_t threads = 0)
+        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev), threads_(threads) {}
     ~VkPipe() override { vkDestroyPipeline(dev_, pipe, nullptr); }
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
+    uint32_t groupThreads() const override { return threads_; }
     std::shared_ptr<const ShaderModule> module_;
     std::string label_;
     VkPipeline pipe;
     bool compute;
     VkDevice dev_;
+    uint32_t threads_ = 0;
 };
 
 // A command pool with one primary command buffer and a small timestamp pool: a list's, or a submission's glue.
@@ -1289,7 +1292,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     }
     if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
-    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev);
+    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
 }
 
 std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d, std::string& error) {

@@ -1,49 +1,66 @@
-// The bump allocator (gpu.h, SegmentEvent::reject; the plan's residue 31): a slot's words handed out to requests made
-// by many threads at once. It never wraps and never hands out overlapping words: its use counter only grows, counted
-// in 64 bits, a request that does not fit whole is refused, and the counter read back is the exact demand a retry is
-// sized from.
+// The bump allocator (gpu.h, "The bump helper"; the design's 4.6 as ruled on 2026-12-12; the plan's residues 31 and
+// 35): a pool's words handed out to requests many threads make at once, one atomic 32-bit add per request and no loop.
+// Two forms, each a kernel's to declare at record (gpu.h, BumpPool::form):
 //
-// Two counters. `demand` (two words and a carry) is the use counter: every request adds its words, fitting or not, so
-// once every request has returned it is the exact demand, and each wrap of its low word is carried by the one request
-// whose add wrapped it. `claimed` is the cursor the words are handed out from: a request takes [old, old + words) by a
-// compare-and-swap of `claimed` from old to old + words, and only when that range ends within the capacity, so
-// `claimed` only grows, never passes the capacity and never wraps, and the ranges are disjoint. Each loop of the swap
-// either claims or sees `claimed` grown, so it ends. (A fetch-and-add taken back on failure hands two requests the
-// same words when the take-back lands between two others' adds.)
+// bumpTake, the unguarded add (compute stages). A request of n words adds n to the use counter and is granted
+// [old, old + n) when old + n is within the capacity, refused otherwise. An increment is never taken back, so the
+// ranges granted are disjoint whatever the sizes and the interleaving. The demand is the use counter plus the demand
+// counter; the pool overflowed when the use counter passed the capacity. Sound while the use counter cannot wrap, which
+// the layer checks at record: capacity + threads x largest request < 2^32.
+//
+// bumpTakeGuarded, the guarded add (any stage; required at a rasterised one, whose invocations no recording call
+// knows). It reads the use counter first and, when that is at or beyond the capacity, makes no add; otherwise it makes
+// the one add, granted when the counter before it is at most capacity - n. Every refused request, either way, adds its
+// size to the demand counter. The pool overflowed when the demand counter is non-zero, and a retry is sized by the
+// capacity plus the demand counter, so correctness does not rest on the use counter not wrapping (gpu.h); the record-
+// time check takes a stated bound on invocations in flight (kBumpInFlight).
+//
+// Either way, a refused thread makes no further request of that pool in that pass, writes nothing through the refused
+// request, and calls bumpRest once with what it would still have asked (an Exact kernel) or not at all (LowerBound).
+// An indirect dispatch's kernel guards its declared maximum thread count, pushed to it, before touching memory.
 module bump;
 
 public struct BumpCounter {
-    public uint demandLo;  // words asked for, low word
-    public uint demandHi;  // and high word
-    public uint claimed;   // words handed out; at most `capacity`
-    public uint capacity;  // words the slot holds (the CPU sets it)
+    public uint used;      // the use counter
+    public uint capacity;  // words the pool holds (the CPU sets it)
+    public uint restLo;    // the demand counter, low word
+    public uint restHi;    // and high word
 };
 
 static const uint kRefused = 0xFFFFFFFFu;
 
-// Adds `words` to the demand.
-public void bumpCount(BumpCounter* c, uint words) {
+// Adds `words` to the demand counter, carrying into its high word.
+void countDemand(BumpCounter* c, uint words) {
     uint lo;
-    InterlockedAdd(c->demandLo, words, lo);
-    if (lo + words < lo) {  // this add wrapped the low word: exactly one request sees each wrap
-        uint hi;
-        InterlockedAdd(c->demandHi, 1u, hi);
-    }
+    InterlockedAdd(c->restLo, words, lo);
+    if (lo + words < lo) InterlockedAdd(c->restHi, 1u);  // this add wrapped the low word: exactly one thread sees it
 }
 
-// The first word of `words` taken for this request, or kRefused.
+// The unguarded add: the first word of `words` granted to this request, or kRefused.
 public uint bumpTake(BumpCounter* c, uint words) {
-    bumpCount(c, words);
-    const uint capacity = c->capacity;
     uint old;
-    InterlockedAdd(c->claimed, 0u, old);  // an atomic read
-    while (old <= capacity && words <= capacity - old) {
-        uint seen;
-        InterlockedCompareExchange(c->claimed, old, old + words, seen);
-        if (seen == old) return old;
-        old = seen;  // grown since: try again from there
+    InterlockedAdd(c->used, words, old);
+    const uint capacity = c->capacity;
+    return old <= capacity && words <= capacity - old ? old : kRefused;
+}
+
+// The guarded add: the first word of `words` granted to this request, or kRefused (its size then counted as demand).
+// The first read is a plain one: whatever it returns, the add's own return decides, and a value at or past the capacity
+// refuses and counts the request, which only condemns the pass.
+public uint bumpTakeGuarded(BumpCounter* c, uint words) {
+    const uint capacity = c->capacity;
+    if (c->used < capacity) {
+        uint old;
+        InterlockedAdd(c->used, words, old);
+        if (words <= capacity && old <= capacity - words) return old;
     }
+    countDemand(c, words);
     return kRefused;
+}
+
+// After a refusal, once: what this thread would still have asked of the pool past its refused request.
+public void bumpRest(BumpCounter* c, uint words) {
+    if (words != 0) countDemand(c, words);
 }
 
 public bool bumpRefused(uint taken) { return taken == kRefused; }

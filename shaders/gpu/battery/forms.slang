@@ -1,6 +1,7 @@
 // Kernels whose addresses or indices come from memory (forms.slang has no mutation-safe mark: no negative control runs
 // it, and a mutated device on an Apple GPU refuses it): every pointer form the layer's Slang allows, and the bump
-// allocator, whose writes go where a counter in GPU memory says (basics_test.cpp).
+// allocator, whose writes go where a counter in GPU memory says, and whose cost arms read counts the GPU wrote
+// (basics_test.cpp).
 import palladion.gpu.table;
 import palladion.gpu.bump;
 
@@ -33,29 +34,26 @@ void csPointers(uint3 t : SV_DispatchThreadID) {
     node.target[i] = node.value * 3u + texel;  // a pointer field read from memory, and a store through it
 }
 
-// The bump allocator: thread i asks for (i % 5) + 1 words and writes its words where it got them. `takeBack` runs the
-// form gpu.h rules out (a fetch-and-add, taken back on failure), the test's own negative control: it can hand two
-// requests the same words.
+// The bump allocator: thread i asks for (i % 5) + 1 words and writes its words where it got them, by the form `form`
+// names: 0 the unguarded add (bumpTake), 1 the take-back form gpu.h rules out (a fetch-and-add, taken back on failure;
+// the test's own negative control: it can hand two requests the same words), 2 the guarded add (bumpTakeGuarded).
 struct BumpPush {
     BumpCounter* counter;
     uint* pool;
     uint n;
-    uint takeBack;
+    uint form;
 };
 [[vk::push_constant]] ConstantBuffer<BumpPush> gBump;
 
-// The take-back form's three atomic steps, so a test can also run them in an order it chooses.
+// The take-back form's three atomic steps on the use counter, so a test can also run them in an order it chooses. It
+// counts no demand.
 uint takeBackAdd(BumpCounter* c, uint words) {
-    bumpCount(c, words);
     uint old;
-    InterlockedAdd(c->claimed, words, old);
+    InterlockedAdd(c->used, words, old);
     return old;
 }
 bool takeBackFits(BumpCounter* c, uint old, uint words) { return old <= c->capacity && words <= c->capacity - old; }
-void takeBackReturn(BumpCounter* c, uint words) {
-    uint back;
-    InterlockedAdd(c->claimed, 0u - words, back);
-}
+void takeBackReturn(BumpCounter* c, uint words) { InterlockedAdd(c->used, 0u - words); }
 
 uint takeBackForm(BumpCounter* c, uint words) {
     const uint old = takeBackAdd(c, words);
@@ -64,25 +62,33 @@ uint takeBackForm(BumpCounter* c, uint words) {
     return 0xFFFFFFFFu;
 }
 
+uint bumpByForm(BumpCounter* c, uint form, uint words) {
+    if (form == 1) return takeBackForm(c, words);
+    if (form == 2) return bumpTakeGuarded(c, words);
+    return bumpTake(c, words);
+}
+
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csBump(uint3 t : SV_DispatchThreadID) {
     if (t.x >= gBump.n) return;
     const uint words = t.x % 5u + 1u;
-    const uint at = gBump.takeBack != 0 ? takeBackForm(gBump.counter, words) : bumpTake(gBump.counter, words);
+    const uint at = bumpByForm(gBump.counter, gBump.form, words);
     if (bumpRefused(at)) return;
     for (uint k = 0; k < words; ++k) gBump.pool[at + k] = t.x + 1u;
 }
 
-
 // The interleaving that breaks the take-back form, scripted in one thread so it happens on every executor and every
 // run: with 2 of 10 words handed out, A (10 words) adds and does not fit; B (5) adds and does not fit; A takes its 10
 // back; C (3) adds and fits, taking [7, 10); B takes its 5 back; D (4) adds and fits, taking [5, 9), which overlaps C's.
-// The same four requests in the same order through bumpTake: A refused, B takes [2, 7), C [7, 10), D refused.
+// The same four requests in the same order through the unguarded add: A's add passes the capacity, so all four are
+// refused and the use counter ends at 24; and through the guarded add: A adds and is refused (counted), and B, C and D
+// find the counter past the capacity, make no add and are counted: the demand counter ends at 22, the use counter 12.
 struct ScriptPush {
-    BumpCounter* takeBack;  // both counters start at claimed 2, capacity 10
-    BumpCounter* rule;
-    uint* out;              // the four requests' first words (kRefused: refused), the take-back form's then the rule's
+    BumpCounter* takeBack;  // each counter starts at used 2, capacity 10, demand 0
+    BumpCounter* unguarded;
+    BumpCounter* guarded;
+    uint* out;  // the four requests' first words (kRefused: refused): the take-back form's, the unguarded's, the guarded's
 };
 [[vk::push_constant]] ConstantBuffer<ScriptPush> gScript;
 
@@ -100,29 +106,63 @@ void csBumpScript(uint3 t : SV_DispatchThreadID) {
     gScript.out[1] = takeBackFits(c, b, 5u) ? b : 0xFFFFFFFFu;
     gScript.out[2] = takeBackFits(c, cc, 3u) ? cc : 0xFFFFFFFFu;
     gScript.out[3] = takeBackFits(c, d, 4u) ? d : 0xFFFFFFFFu;
-    gScript.out[4] = bumpTake(gScript.rule, 10u);
-    gScript.out[5] = bumpTake(gScript.rule, 5u);
-    gScript.out[6] = bumpTake(gScript.rule, 3u);
-    gScript.out[7] = bumpTake(gScript.rule, 4u);
+    const uint sizes[4] = { 10u, 5u, 3u, 4u };
+    for (uint i = 0; i < 4; ++i) {
+        gScript.out[4 + i] = bumpTake(gScript.unguarded, sizes[i]);
+        gScript.out[8 + i] = bumpTakeGuarded(gScript.guarded, sizes[i]);
+    }
 }
 
-// The bump helper's cost under the owner's rule (BumpCost.*, run without validation): the rule's form as shipped
-// (bumpTake: a compare-and-swap loop per request) beside two candidates, none of which bump.slang ships until C12's
-// writer rules on their figures.
-//   form 0: bumpTake.
-//   form 1: the take-back form (a fetch-and-add, taken back on failure), the floor of what one atomic per request
-//           costs; it can hand out overlapping words, so it is a reference only.
-//   form 2: wave aggregation. The wave's first lane adds the wave's summed demand once and claims the wave's whole
-//           range by one compare-and-swap loop; each lane takes its offset in that range by prefix sum. A wave whose
-//           range does not fit falls back to bumpTake's loop per lane (without counting again), so a later small
-//           request still fits and the cursor ends within a request of the capacity, as under bumpTake.
-//   form 3: the floor form. One fetch-and-add per request on a counter that only grows; a request is handed out iff
-//           old + words <= capacity, and the overshoot is never handed out. The counter is the demand (below 2^32: see
-//           the report on the bound), so the 64-bit demand is not counted beside it.
+// An indirect dispatch's guard (gpu.h, BumpPool::maxThreads): thread i, below the maximum pushed to it, asks for
+// (i % 5) + 1 words by the unguarded add; a thread at or beyond it returns before it touches memory. csWriteArgs writes
+// the dispatch's group counts on the GPU, above that maximum.
+struct GuardPush {
+    BumpCounter* counter;
+    uint* pool;
+    uint maxThreads;
+    uint pad;
+};
+[[vk::push_constant]] ConstantBuffer<GuardPush> gGuard;
+
+[shader("compute")]
+[numthreads(64, 1, 1)]
+void csBumpGuard(uint3 t : SV_DispatchThreadID) {
+    if (t.x >= gGuard.maxThreads) return;  // the guard
+    const uint words = t.x % 5u + 1u;
+    const uint at = bumpTake(gGuard.counter, words);
+    if (bumpRefused(at)) return;
+    for (uint k = 0; k < words; ++k) gGuard.pool[at + k] = t.x + 1u;
+}
+
+struct ArgsPush {
+    uint* args;
+    uint x, y, z, pad;
+};
+[[vk::push_constant]] ConstantBuffer<ArgsPush> gArgsOut;
+
+[shader("compute")]
+[numthreads(1, 1, 1)]
+void csWriteArgs(uint3 t : SV_DispatchThreadID) {
+    gArgsOut.args[0] = gArgsOut.x;
+    gArgsOut.args[1] = gArgsOut.y;
+    gArgsOut.args[2] = gArgsOut.z;
+}
+
+// The bump helper's cost under the owner's rule (BumpCost.*, run without validation), and the stress of refused
+// threads' rest (Bump.ARefusedThreadsRestMakesTheDemandExact, any validation). Forms:
+//   0: the unguarded add (bumpTake), shipped for compute stages.
+//   1: the take-back form (a fetch-and-add, taken back on failure), the floor of what one atomic per request costs; it
+//      can hand out overlapping words, so it is a reference only.
+//   2: the guarded add (bumpTakeGuarded), shipped for rasterised stages; measured here on a compute dispatch, the
+//      figure the composite's writer rules the helper's one form on.
+//   3: the compare-and-swap form the ruling replaced (a loop per request claiming [old, old + n) by compare-and-swap,
+//      counting the demand in 64 bits), a reference only, kept here and in no shipped module. Not run on Metal: its
+//      command buffer timed out there at 2^20 requests.
 // `mix` 0: thread i asks for (i % 5) + 1 words (the battery's mix); 1: one word each; 2: `loops` requests per thread,
 // in a loop, of mixed sizes: request id r = i * loops + k asks for (r % 5) + 1 words and marks them r + 1 (checked as
-// mix 0 over every request). One-word requests cannot make the take-back form overlap (its first refusal finds the pool
-// full, and held words never return), so only mixed sizes give its reference a chance to fail.
+// mix 0 over every request). In every form a thread stops at its first refusal; forms 0 and 2 then add the rest of its
+// requests to the demand counter (an Exact kernel). One-word requests cannot make the take-back form overlap (its first
+// refusal finds the pool full, and held words never return), so only mixed sizes give its reference a chance to fail.
 struct CostPush {
     BumpCounter* counter;
     uint* pool;
@@ -133,56 +173,46 @@ struct CostPush {
 };
 [[vk::push_constant]] ConstantBuffer<CostPush> gCost;
 
-// bumpTake's claim without its count: [old, old + words) by compare-and-swap, or kRefused.
-uint claimWhole(BumpCounter* c, uint words) {
+// The compare-and-swap form: [old, old + words) claimed whole by compare-and-swap of the use counter, or kRefused; the
+// request counted in the demand counter (64 bits) first, as that form counted every request.
+uint casTake(BumpCounter* c, uint words) {
+    uint lo;
+    InterlockedAdd(c->restLo, words, lo);
+    if (lo + words < lo) InterlockedAdd(c->restHi, 1u);
     const uint capacity = c->capacity;
     uint old;
-    InterlockedAdd(c->claimed, 0u, old);
+    InterlockedAdd(c->used, 0u, old);
     while (old <= capacity && words <= capacity - old) {
         uint seen;
-        InterlockedCompareExchange(c->claimed, old, old + words, seen);
+        InterlockedCompareExchange(c->used, old, old + words, seen);
         if (seen == old) return old;
         old = seen;
     }
     return 0xFFFFFFFFu;
 }
 
-uint waveTake(BumpCounter* c, uint words) {
-    const uint total = WaveActiveSum(words);
-    const uint prefix = WavePrefixSum(words);
-    uint base = 0xFFFFFFFFu;
-    if (WaveIsFirstLane()) {
-        bumpCount(c, total);
-        base = claimWhole(c, total);
-    }
-    base = WaveReadLaneFirst(base);
-    if (base != 0xFFFFFFFFu) return base + prefix;
-    return claimWhole(c, words);
-}
-
-uint floorTake(BumpCounter* c, uint words) {
-    uint old;
-    InterlockedAdd(c->claimed, words, old);
-    return old <= c->capacity && words <= c->capacity - old ? old : 0xFFFFFFFFu;
-}
-
 uint costTake(uint words) {
-    if (gCost.form == 0) return bumpTake(gCost.counter, words);
-    if (gCost.form == 1) return takeBackForm(gCost.counter, words);
-    if (gCost.form == 2) return waveTake(gCost.counter, words);
-    return floorTake(gCost.counter, words);
+    if (gCost.form == 3) return casTake(gCost.counter, words);
+    return bumpByForm(gCost.counter, gCost.form, words);
 }
 
 [shader("compute")]
 [numthreads(64, 1, 1)]
 void csBumpCost(uint3 t : SV_DispatchThreadID) {
-    if (t.x >= gCost.n) return;  // n is a multiple of 64: every lane of a wave is active
+    if (t.x >= gCost.n) return;
     if (gCost.mix == 2) {
         for (uint k = 0; k < gCost.loops; ++k) {
             const uint id = t.x * gCost.loops + k;
             const uint words = id % 5u + 1u;
             const uint at = costTake(words);
-            if (bumpRefused(at)) continue;
+            if (bumpRefused(at)) {
+                if (gCost.form == 0 || gCost.form == 2) {
+                    uint rest = 0;
+                    for (uint j = k + 1; j < gCost.loops; ++j) rest += (t.x * gCost.loops + j) % 5u + 1u;
+                    bumpRest(gCost.counter, rest);
+                }
+                return;
+            }
             for (uint w = 0; w < words; ++w) gCost.pool[at + w] = id + 1u;
         }
         return;
@@ -191,61 +221,4 @@ void csBumpCost(uint3 t : SV_DispatchThreadID) {
     const uint at = costTake(words);
     if (bumpRefused(at)) return;
     for (uint k = 0; k < words; ++k) gCost.pool[at + k] = t.x + 1u;
-}
-
-// A sequential value check, not a control for a race: csBumpScript's requests (A 10, B 5, C 3, D 4 words, from 2 of
-// 10 handed out) replayed one after another in one thread on each arm of the cost measurement (the rule's form, the
-// floor form, wave aggregation with one lane). The exact positions and demand per arm; the take-back form would pass
-// it too.
-struct ArmsPush {
-    BumpCounter* counters;  // three, each from claimed 2, capacity 10, demand 0
-    uint* out;
-};
-[[vk::push_constant]] ConstantBuffer<ArmsPush> gArms;
-
-[shader("compute")]
-[numthreads(1, 1, 1)]
-void csBumpScriptArms(uint3 t : SV_DispatchThreadID) {
-    const uint sizes[4] = { 10u, 5u, 3u, 4u };
-    for (uint i = 0; i < 4; ++i) {
-        gArms.out[i] = bumpTake(gArms.counters + 0, sizes[i]);
-        gArms.out[4 + i] = floorTake(gArms.counters + 1, sizes[i]);
-        gArms.out[8 + i] = waveTake(gArms.counters + 2, sizes[i]);
-    }
-}
-
-// A control for the CAS arm: a losing interleaving of two requests on the rule's form, split into the read and the
-// compare-and-swap and replayed in one thread. X (5 words) reads the cursor (2); Y (3 words) claims [2, 5); X's
-// compare-and-swap from its stale 2 is rejected (it sees 5) and its retry claims [5, 10). The same order with the swap
-// replaced by a plain store of the stale value (the "blind" form, which nothing ships) hands X [2, 7), over Y's words.
-struct CasScriptPush {
-    BumpCounter* cas;    // claimed 2, capacity 10
-    BumpCounter* blind;  // the same
-    uint* out;           // X's read, Y's first word, what X's swap saw, X's first word, the cursor; then the blind form's
-};
-[[vk::push_constant]] ConstantBuffer<CasScriptPush> gCas;
-
-[shader("compute")]
-[numthreads(1, 1, 1)]
-void csBumpCasScript(uint3 t : SV_DispatchThreadID) {
-    BumpCounter* c = gCas.cas;
-    uint xOld;
-    InterlockedAdd(c->claimed, 0u, xOld);  // X reads
-    const uint y = claimWhole(c, 3u);      // Y claims whole
-    uint seen;
-    InterlockedCompareExchange(c->claimed, xOld, xOld + 5u, seen);  // X's stale swap
-    const uint x = seen == xOld ? xOld : claimWhole(c, 5u);         // rejected: X retries from the cursor
-    gCas.out[0] = xOld;
-    gCas.out[1] = y;
-    gCas.out[2] = seen;
-    gCas.out[3] = x;
-    gCas.out[4] = c->claimed;
-    BumpCounter* b = gCas.blind;
-    const uint bxOld = b->claimed;  // X reads
-    const uint by = b->claimed;     // Y reads and stores
-    b->claimed = by + 3u;
-    b->claimed = bxOld + 5u;        // X stores from its stale read
-    gCas.out[5] = by;
-    gCas.out[6] = bxOld;
-    gCas.out[7] = b->claimed;
 }

@@ -8,7 +8,9 @@
 
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cstdlib>
+#include <functional>
 #include <cstring>
 #include <string>
 #include <vector>
@@ -412,6 +414,150 @@ TEST(Recording, APushedBlockIsAtMost128Bytes) {
     EXPECT_EQ(r->state(), RecordingState::Recording);
     e->dispatch(pipe.get(), push, 129, 1);
     EXPECT_EQ(r->state(), RecordingState::Refused);
+}
+
+// The bump helper's record-time check (gpu.h, the bump helper; residues 31 and 35): an unguarded pool's dispatches add
+// their threads x largest request to the pool's load across the recording, and the one that takes capacity + load to
+// 2^32 is refused, naming the pass and the pool; a guarded pool's check is capacity + kBumpInFlight x largest request,
+// at its declaration. What a declaration alone shows wrong is refused at once.
+TEST(Recording, ABumpPoolWhoseCounterCouldWrapIsRefusedByName) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});  // 64 threads a group
+    ASSERT_EQ(pipe->groupThreads(), 64u);
+    Builder b;
+    const uint32_t pool = b.scratch(64), args = b.scratch(16), tex = b.texture();
+    b.fill(pool);                                                         // 0
+    b.fill(args);                                                         // 1
+    b.compute({{pool, RW, kStageCompute}, {args, R, kStageIndirect}});    // 2
+    b.compute({{pool, RW, kStageCompute}});                               // 3
+    b.render({{pool, RW, kStageFragment}, {tex, W, kStageColorTarget}});  // 4
+    b.lists({0, 3, 4});
+    const PassGraph g = b.build();
+    constexpr uint32_t kTop = 0xFFFFFFFFu;
+    // Runs `body` on pass `pass` of a fresh recording (the earlier passes recorded, the compute ones by `before`); the
+    // refusal.
+    auto run = [&](uint32_t pass, const std::function<void(PassEncoder&)>& body,
+                   const std::function<void(PassEncoder&)>& before = {}) {
+        auto r = f.d().record(f.admit(), g);
+        for (uint32_t p = 0; p <= pass && r->state() == RecordingState::Recording; ++p) {
+            List& l = *r->list(p < 3 ? 0 : p - 2);
+            if (p < 2) {
+                l.fill(p, 0, p == 0 ? 64 : 16, 0);
+                continue;
+            }
+            PassEncoder* e = p == 4 ? l.render(p, std::array{Attachment{.use = 1}}) : l.compute(p);
+            if (!e) break;
+            if (p == pass) body(*e);
+            else if (before) before(*e);
+            e->end();
+        }
+        return r->refusal();
+    };
+    const uint8_t push[16] = {};
+    // Within the bound: 4096 threads of 5 words over a capacity of 1000.
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+                  e.dispatch(pipe.get(), push, 16, 64);
+              }),
+              "");
+    // Over it: 64 threads of 5 words with 99 words of room.
+    std::string why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = kTop - 99, .maxRequest = 5});
+        e.dispatch(pipe.get(), push, 16, 1);
+    });
+    EXPECT_NE(why.find("dispatch: pass 2: the pool in slot 0 at offset 0"), std::string::npos) << why;
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    // Dispatches add up, in one pass and across passes: 2^30 threads of one word over a capacity of 2^31, twice.
+    const uint32_t half = 1u << 31, groups30 = 1u << 24;
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+                  e.dispatch(pipe.get(), push, 16, groups30);
+              }),
+              "");
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+        e.dispatch(pipe.get(), push, 16, groups30);
+        e.dispatch(pipe.get(), push, 16, groups30);
+    });
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    why = run(
+        3,
+        [&](PassEncoder& e) {
+            e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+            e.dispatch(pipe.get(), push, 16, groups30);
+        },
+        [&](PassEncoder& e) {
+            e.bump({.use = 0, .capacity = half, .maxRequest = 1});
+            e.dispatch(pipe.get(), push, 16, groups30);
+        });
+    EXPECT_NE(why.find("dispatch: pass 3: the pool in slot 0"), std::string::npos) << "named by the pass that "
+                                                                                        "passed the bound: " << why;
+    // An indirect dispatch declares its maximum, and is counted by it.
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = 1000, .maxRequest = 5});
+        e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+    });
+    EXPECT_NE(why.find("declares no maximum thread count"), std::string::npos) << why;
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .maxThreads = 1u << 20});
+                  e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+              }),
+              "");
+    why = run(2, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = kTop - 99, .maxRequest = 5, .maxThreads = 20});
+        e.dispatchIndirect(pipe.get(), push, 16, 1, 0);
+    });
+    EXPECT_NE(why.find("could wrap"), std::string::npos) << why;
+    // What a declaration alone shows wrong.
+    why = run(4, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("bump: pass 4: an unguarded pool whose use is not at kStageCompute alone"), std::string::npos)
+        << why;
+    why = run(2, [&](PassEncoder& e) { e.bump({.use = 1, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("not ReadWrite"), std::string::npos) << why;
+    why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .offset = 56, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("does not lie in its slot"), std::string::npos) << why;
+    why = run(2, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 0}); });
+    EXPECT_NE(why.find("a largest request of 0 words"), std::string::npos) << why;
+    why = run(
+        3, [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 2000, .maxRequest = 5}); },
+        [&](PassEncoder& e) { e.bump({.use = 0, .capacity = 1000, .maxRequest = 5}); });
+    EXPECT_NE(why.find("declared with another capacity"), std::string::npos) << why;
+    // A guarded pool, at a fragment stage too: capacity + 2^24 x largest request < 2^32, whatever the threads.
+    EXPECT_EQ(run(4, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 255, .form = BumpForm::Guarded});
+                  e.draw(pipe.get(), push, 16, 3, 1u << 30);
+              }),
+              "");
+    why = run(4, [&](PassEncoder& e) {
+        e.bump({.use = 0, .capacity = 1000, .maxRequest = 256, .form = BumpForm::Guarded});
+    });
+    EXPECT_NE(why.find("bump: pass 4: a guarded pool of capacity 1000"), std::string::npos) << why;
+    EXPECT_EQ(run(2, [&](PassEncoder& e) {
+                  e.bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = BumpForm::Guarded});
+                  e.dispatchIndirect(pipe.get(), push, 16, 1, 0);  // no maximum: a guarded pool counts no threads
+              }),
+              "");
+}
+
+TEST(Recording, AnUnguardedBumpPoolIsRefusedInANativePass) {
+    Fixture f;
+    Builder b;
+    const uint32_t pool = b.scratch(64);
+    b.fill(pool);
+    b.pass(PassKind::Native, {{pool, RW, kStageCompute}});
+    const PassGraph g = b.build();
+    for (BumpForm form : {BumpForm::Unguarded, BumpForm::Guarded}) {
+        auto r = f.d().record(f.admit(), g);
+        ASSERT_TRUE(r->list(0)->fill(0, 0, 64, 0));
+        PassEncoder* e = r->list(0)->native(1);
+        ASSERT_TRUE(e);
+        e->bump({.use = 0, .capacity = 1000, .maxRequest = 5, .form = form});
+        e->end();
+        if (form == BumpForm::Unguarded)
+            EXPECT_NE(r->refusal().find("an unguarded pool in a Native pass"), std::string::npos) << r->refusal();
+        else
+            EXPECT_EQ(r->refusal(), "");
+    }
 }
 
 // ---- Submission, completion, mark -----------------------------------------------------------------------------------
