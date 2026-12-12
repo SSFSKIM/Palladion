@@ -2,8 +2,12 @@
 own solve. `solved(scene, exe)` compiles the scene once with the model off (the owners'
 table and its refusal stubbed, presence by the tree), builds the wire with `pld-ir`, and
 reads each SDK item's solved interval back from the package: {id(item): (start, end)} in
-frames, or None where the compile or the build refuses. `using(frames)` sets them for the
-model (`scenelist._SOLVED`) around a compile."""
+frames, or None where no solve can be read. A package the build refuses for something other
+than its timing is built again with every clip left out (the timing table, its nodes and no
+tracks: what a timing-only entry would solve); `how[0]` says which build answered,
+`last_reason[0]` why none did. `final(scene, arm, exe)` compiles with `arm` as the model then
+stands and reads the final package's frames the same way (main's condition 1's check).
+`using(frames)` sets frames for the model (`scenelist._SOLVED`) around a compile."""
 
 from __future__ import annotations
 
@@ -13,22 +17,22 @@ import subprocess
 import tempfile
 from pathlib import Path
 
+from palladion.core import scene as CS
+
 from . import compile as C
 from . import listpresence as LP
 from . import owners as O
 from . import scenelist as SL
 
 _busy = [False]
-last_reason: list = [None]  # why the last `solved` gave None
+last_reason: list = [None]  # why the last read gave no frames
+how: list = [None]  # "whole" or "timing only": which build the last frames came from
+_TIMING_CODES = {"TIMING_CONFLICT", "GRID_INFEASIBLE"}
 
 
-def solved(scene, exe: str) -> dict | None:
-    if _busy[0]:
-        return None
-    _busy[0] = True
-    grab: dict = {}
-    real_trackers = C.Compiler.trackers
-    real_table, real_refuse = O.table, O.refuse
+@contextlib.contextmanager
+def _capture(grab: dict):
+    real_trackers, real_to_wire = C.Compiler.trackers, CS.Scene.to_wire
 
     def trackers(self):
         idx = {id(iv): i for i, iv in enumerate(self.core._intervals)}
@@ -36,33 +40,97 @@ def solved(scene, exe: str) -> dict | None:
         grab["labels"] = [iv.label for iv in self.core._intervals]
         return real_trackers(self)
 
-    C.Compiler.trackers = trackers
-    O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
-    try:
+    def to_wire(self):
+        out = real_to_wire(self)
+        held = []
+        stack = [self.root]
+        while stack:
+            n = stack.pop()
+            held.append((n, n._clips))
+            n._clips = []
+            stack.extend(n.children)
         try:
-            wire = scene._to_wire(LP.TREE_ONLY)
-        except Exception as e:  # noqa: BLE001 - refused with the model off: no solve to read
-            last_reason[0] = f"compile: {type(e).__name__}: {str(e)[:120]}"
-            return None
+            grab["stripped"] = real_to_wire(self)
+        except Exception:  # noqa: BLE001 - no timing-only wire
+            grab["stripped"] = None
+        finally:
+            for n, clips in held:
+                n._clips = clips
+        return out
+
+    C.Compiler.trackers, CS.Scene.to_wire = trackers, to_wire
+    try:
+        yield
     finally:
-        C.Compiler.trackers = real_trackers
-        O.table, O.refuse = real_table, real_refuse
-        _busy[0] = False
-    if "map" not in grab:
-        return None
+        C.Compiler.trackers, CS.Scene.to_wire = real_trackers, real_to_wire
+
+
+def _build(wire: bytes, exe: str):
     with tempfile.TemporaryDirectory(prefix="v3solve") as d:
         w, pkg = Path(d) / "s.wire", Path(d) / "s.pldn"
         w.write_bytes(wire)
         built = subprocess.run([exe, "build", str(w), "-o", str(pkg)], capture_output=True, text=True)
         if built.returncode != 0:
-            last_reason[0] = "build: " + built.stderr[:160]
-            return None
+            codes = sorted({json.loads(x)["code"] for x in built.stderr.splitlines() if x.startswith("{")})
+            return None, codes or ["?"]
         dump = json.loads(subprocess.run([exe, "dump", str(pkg)], capture_output=True, text=True, check=True).stdout)
     labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
+    return (labels, [(x["start"], x["end"]) for x in dump["baked"]["solved"]]), None
+
+
+def _frames(wire: bytes, grab: dict, exe: str) -> dict | None:
+    got, codes = _build(wire, exe)
+    how[0] = "whole"
+    if got is None and not set(codes) & _TIMING_CODES and grab.get("stripped") is not None:
+        last_reason[0] = "build: " + ",".join(codes)
+        got, codes2 = _build(grab["stripped"], exe)
+        how[0] = "timing only"
+        if got is None:
+            last_reason[0] += "; timing only: " + ",".join(codes2)
+    elif got is None:
+        last_reason[0] = "build: " + ",".join(codes)
+    if got is None:
+        how[0] = None
+        return None
+    labels, spans = got
     if labels != grab["labels"]:
         raise AssertionError("the wire's intervals are not the core's, in order")
-    spans = [(x["start"], x["end"]) for x in dump["baked"]["solved"]]
     return {k: spans[i] for k, i in grab["map"].items()}
+
+
+def solved(scene, exe: str) -> dict | None:
+    if _busy[0]:
+        return None
+    _busy[0] = True
+    grab: dict = {}
+    last_reason[0] = how[0] = None
+    real_table, real_refuse = O.table, O.refuse
+    O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
+    try:
+        with _capture(grab):
+            try:
+                wire = scene._to_wire(LP.TREE_ONLY)
+            except Exception as e:  # noqa: BLE001 - refused with the model off: no solve to read
+                last_reason[0] = f"compile: {type(e).__name__}: {str(e)[:120]}"
+                return None
+    finally:
+        O.table, O.refuse = real_table, real_refuse
+        _busy[0] = False
+    if "map" not in grab:
+        last_reason[0] = "compile: no intervals"
+        return None
+    return _frames(wire, grab, exe)
+
+
+def final(scene, arm, exe: str):
+    """`(wire, frames)` of the compile with `arm` as the model now stands; frames None where
+    no build answers. Raises what the compile raises."""
+    grab: dict = {}
+    with _capture(grab):
+        wire = scene._to_wire(arm)
+    if "map" not in grab:
+        return wire, None
+    return wire, _frames(wire, grab, exe)
 
 
 @contextlib.contextmanager
@@ -73,3 +141,45 @@ def using(frames: dict | None):
         yield
     finally:
         SL._SOLVED = before
+
+
+def measure(scene, exe: str, arm, read_stop) -> dict:
+    """One compile's record: the model's verdict today and with the solve (`read_stop()`, the
+    caller's spy on the model's arm, after each compile), and for a compile the solve decides,
+    the final package's frames against the frames the model read."""
+    import hashlib
+    import time
+
+    def side():
+        try:
+            w = scene._to_wire(arm)
+            return {"stop": read_stop(), "sha": hashlib.sha256(w).hexdigest()[:16]}
+        except Exception as e:  # noqa: BLE001
+            return {"stop": f"raised {type(e).__name__}: {str(e)[:300]}", "sha": None}
+
+    t = time.perf_counter()
+    frames = solved(scene, exe)
+    rec = {"solve_s": time.perf_counter() - t, "solved": frames is not None, "how": how[0], "why": last_reason[0]}
+    rec["today"] = side()
+    if frames is None:
+        return rec
+    with using(frames):
+        rec["proto"] = side()
+        if rec["proto"]["stop"] is None:
+            try:
+                _, after = final(scene, arm, exe)
+            except Exception as e:  # noqa: BLE001
+                rec["final"] = f"raised {type(e).__name__}: {str(e)[:200]}"
+            else:
+                rec["final_how"] = how[0]
+                if after is None:
+                    rec["final"] = "no build answered: " + str(last_reason[0])
+                else:
+                    moved = [(k, frames[k], after[k]) for k in frames if k in after and frames[k] != after[k]]
+                    rec["final"] = "same" if not moved else f"{len(moved)} intervals moved"
+                    if moved:
+                        names = {}
+                        for it in getattr(scene, "_timeline_items", lambda: [])():
+                            names[id(it)] = getattr(it, "key", None) or type(it).__name__
+                        rec["moved"] = [(names.get(k, str(k)), a, b) for k, a, b in moved[:10]]
+    return rec

@@ -46,14 +46,6 @@ def pytest_configure(config):
 
     PR.PresenceMixin.presence = presence
 
-    def side(scene):
-        grab.clear()
-        try:
-            w = real_wire(scene, A.MODEL)
-            return {"stop": grab.get("stop"), "sha": hashlib.sha256(w).hexdigest()[:16]}
-        except Exception as e:  # noqa: BLE001
-            return {"stop": f"raised {type(e).__name__}: {str(e)[:300]}", "sha": None}
-
     def wire(scene, arm=None):
         if arm is not None or _busy[0]:
             return real_wire(scene, arm)
@@ -61,15 +53,9 @@ def pytest_configure(config):
         _busy[0] = True
         rec = {"test": os.environ.get("PYTEST_CURRENT_TEST", "?").split(" ")[0]}
         try:
-            rec["today"] = side(scene)
+            grab.clear()
+            rec.update(SP.measure(scene, EXE, A.MODEL, lambda: grab.get("stop")))
             rec["native"] = grab.get("native")
-            t = time.perf_counter()
-            frames = SP.solved(scene, EXE)
-            rec["solve_s"] = time.perf_counter() - t
-            rec["solved"] = frames is not None
-            if frames is not None:
-                with SP.using(frames):
-                    rec["proto"] = side(scene)
         except Exception as e:  # noqa: BLE001
             rec["error"] = f"{type(e).__name__}: {str(e)[:300]}"
         finally:

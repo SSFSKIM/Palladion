@@ -16,16 +16,9 @@ def main(out):
         real(self)
         if getattr(self, "arm", None) is A.MODEL:
             grab["stop"] = None if self.model_verdicts is None else self.model_verdicts.stop
+        grab.setdefault("stop", None)
 
     PR.PresenceMixin.presence = spy
-
-    def side(sc):
-        grab.clear()
-        try:
-            w = sc._to_wire(A.MODEL)
-            return {"stop": grab.get("stop"), "sha": hashlib.sha256(w).hexdigest()[:16]}
-        except Exception as e:  # noqa: BLE001
-            return {"stop": f"raised {type(e).__name__}: {str(e)[:300]}", "sha": None}
 
     with open(out, "w") as f:
         for name, case in LD.cases().items():
@@ -35,13 +28,8 @@ def main(out):
             except Exception:  # noqa: BLE001 - refused on the default arm: not compiled
                 continue
             sc = LD.scene_of(case)
-            frames = SP.solved(sc, exe)
-            rec = {"case": name, "today": side(sc), "today2": side(sc), "solved": frames is not None}
-            if frames is not None:
-                with SP.using(frames):
-                    rec["proto"] = side(sc)
-            else:
-                rec["why"] = SP.last_reason[0]
+            rec = {"case": name, **SP.measure(sc, exe, A.MODEL, lambda: grab.get("stop"))}
+            grab.clear()
             f.write(json.dumps(rec) + "\n")
 
 
