@@ -6,8 +6,9 @@
 // request of another jobs schema as every job does.
 //
 // The link proof: this binary links pld_daemon_solve_job, the daemon's core and the IR's build
-// stages, and no renderer, device or frame library, so a reference to any of them from solve.cpp
-// fails this link. The last test is a tripwire on solve.cpp's #includes, not a proof.
+// stages, and not the renderer, RHI or render-frame libraries, so a reference from solve.cpp that
+// needs them fails this link (pld_eval's frame evaluation does link: keeping off it is the
+// handler's contract, held by reading). The last test is a tripwire on solve.cpp's #includes, not a proof.
 #include <gtest/gtest.h>
 
 #include <algorithm>
@@ -250,9 +251,9 @@ TEST(SolveJob, AnotherJobsSchemaOrNoWireIsRefused) {
 
 // A tripwire, not a proof: solve.cpp's #includes are exactly this list, read with comments
 // stripped, so a new include means editing the list here, where a reviewer sees it. What keeps
-// the job off the renderer, a device and the frame path is the link proof (this test target
-// links pld_daemon_solve_job alone); what keeps it to the timing solve alone is its contract,
-// held by reading the handler.
+// the job off the renderer, RHI and render-frame libraries is the link proof (this test target
+// links pld_daemon_solve_job alone); what keeps it to the timing solve alone, and off pld_eval's
+// frame evaluation, is its contract, held by reading the handler.
 TEST(SolveJob, IncludesExactlyTheTripwireList) {
   std::ifstream in(PALLADION_SOLVE_JOB_SOURCE);
   ASSERT_TRUE(in) << PALLADION_SOLVE_JOB_SOURCE;

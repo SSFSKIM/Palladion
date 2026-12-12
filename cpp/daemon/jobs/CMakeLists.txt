@@ -49,8 +49,8 @@ pld_library(pld_daemon_jobs SOURCES src/jobs.cpp src/png.cpp
 
 # The `solve` job (src/solve.cpp, C3 V3 B9, on leave in this path): the timing solve alone, which
 # touches no device, renderer or frame state. Its own object library, and a test that links it
-# alone with the IR build and the daemon core, so a reference from solve.cpp to any of them fails
-# that link. Its objects are archived into pld_daemon_jobs (an object library linked directly),
+# alone with the IR build and the daemon core, so a reference from solve.cpp that needs the
+# renderer, RHI or render-frame libraries fails that link. Its objects are archived into pld_daemon_jobs (an object library linked directly),
 # so palladiond's whole-archive link carries its registration.
 add_library(pld_daemon_solve_job OBJECT src/solve.cpp)
 target_compile_options(pld_daemon_solve_job PRIVATE -Wall -Wextra)

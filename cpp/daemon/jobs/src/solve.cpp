@@ -8,12 +8,13 @@
 // renderer and no frame state, uses none of the render path's worker threads and takes no lock
 // a frame takes. Three things hold that, each for what it shows and no more:
 //   - The link proof: its library, pld_daemon_solve_job, links only the IR build, eval and the
-//     daemon's core, and solve_job_test links it alone, so a reference into the renderer, a
-//     device or the frame path fails that link.
+//     daemon's core, and solve_job_test links it alone, so a reference that needs the renderer,
+//     RHI or render-frame libraries, which that test does not link, fails that link.
 //   - A tripwire: its #includes are the exact list solve_job_test names, so a new include means
 //     editing that list where a reviewer sees it.
 //   - The contract, held by reading this handler and by no test: it runs eval::solve_timing
-//     after the first-stage verification and no other stage, and starts no thread.
+//     after the first-stage verification and no other stage, starts no thread, and keeps off
+//     other frame APIs (pld_eval's evaluator links, and the handler does not call it).
 // It is linked into pld_daemon_jobs as objects, so palladiond's whole-archive link of that
 // library carries its registration.
 #include <cstdint>
