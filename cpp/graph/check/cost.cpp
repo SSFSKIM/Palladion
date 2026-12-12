@@ -12,11 +12,13 @@
 //             with more than 80 bytes of values does)
 //   package   the frame effect separate (its pass, then the encode reading its product), against its specialised form
 //             (the encode compiled over its type)
-//   warming   the class's whole set on a fresh device, each arm in a process of its own (the script's launches): (a)
-//             Pipelines::warm with the layer's cache off, against the pipelines the job's plans use; (b) to (d) the
+//   warming   the class's whole set on a fresh device, each arm in a process of its own (the script's launches), cold
+//             by a salt in the code (salt.h) where its name says so: Pipelines::warm with the layer's cache off; the
 //             layer's persistent cache on, in a first process with an empty directory, a second, and a fresh one after
-//             both exited (GraphCostWarmCache); the set created on 1, 4 and 8 threads (GraphCostWarmThreads); on the
-//             L4, (a) again with the driver's disk cache on. Each line: modules, pipelines, the time, the caches
+//             both exited, the three on one salt (GraphCostWarmCache); the set created on 1, 4 and 8 threads
+//             (GraphCostWarmThreads); unsalted, the shipped code as earlier processes may have compiled it; on the L4,
+//             with the driver's disk cache off and on. Each line: modules, pipelines, the time, the code and the
+//             caches; then every pipeline dispatched by the job's runs and the coverage runs, and their digest
 //   judge     no kind of part 1 is judged (no GPU-sized work before N2's M5), so there is no judge time to count here;
 //             M4's pool kind brings it
 #include <gtest/gtest.h>
@@ -43,6 +45,7 @@
 #include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 #include "pushes.h"
+#include "salt.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -152,11 +155,25 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
 std::uint32_t groups(std::uint32_t n, std::uint32_t s) { return s ? (n + s - 1) / s : 0; }
 
 /// The case's pipelines, each with its entry's threads per group (kinds.h's `threads`: the module's reflection).
+/// A kernel case's pipelines, from the shipped modules only: a salted module (salt.h) adds a comparison per thread, so
+/// a figure taken on one is not comparable with the shipped kernels'; it fails the case, and the modules a case used
+/// are printed with its lines.
 struct Pipes {
   gpu::Device& d;
   std::vector<std::shared_ptr<gpu::Pipeline>> made;
   std::map<const gpu::Pipeline*, Threads> threads_of;
+  std::set<std::string> ids;
+  ~Pipes() {
+    std::string all;
+    for (const std::string& i : ids) all += (all.empty() ? "" : ", ") + i;
+    std::printf("graph-cost %s kernels' modules, the shipped code (none salted): %s\n", testkit::executor().c_str(),
+                all.c_str());
+    std::fflush(stdout);
+  }
   gpu::Pipeline* get(const std::shared_ptr<const gpu::ShaderModule>& m, const std::string& entry) {
+    EXPECT_TRUE(sentinels(m->spirv) == 0 && sentinels(m->msl) == 0 && m->id.find("~salt") == std::string::npos)
+        << m->id << ": a kernel case on graph-cost's salted copy";
+    ids.insert(m->id);
     gpu::ComputePipelineDesc desc{m, entry, m->id + "." + entry};
     made.push_back(d.computePipeline(desc));
     EXPECT_TRUE(made.back()) << desc.label;
@@ -412,15 +429,19 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
 
 // ---- Warming --------------------------------------------------------------------------------------------------------
 // Each arm runs in a process of its own (run_graph_check.sh launches it, under the same lock and pid rules), so no arm
-// inherits another's compiled state inside a process; what can still carry over between processes is a cache on disk,
-// and each line names the ones in play:
+// inherits another's compiled state inside a process; what carries over between processes is a cache on disk:
+//  - the system's or driver's: Apple's Metal shader cache, which persists across processes and has no switch (Apple's
+//    "Build GPU binaries with Metal", WWDC20), and NVIDIA's shader disk cache, which the script switches off or on in
+//    PALLADION_GRAPH_COST_DRIVER_CACHE (its directory one of the job's own, reported empty or not after each launch);
 //  - the layer's persistent cache (DeviceOptions::pipelineCache): a directory the script makes empty and names in
-//    PALLADION_GRAPH_COST_PIPELINE_CACHE, for the three launches of GraphCostWarmCache; off in every other arm;
-//  - the driver's: NVIDIA's shader disk cache, switched off or on by the script in PALLADION_GRAPH_COST_DRIVER_CACHE
-//    (with its directory pointed at one of the job's own, which the script reports empty or not after each launch, so
-//    the label comes from the run); Apple's system-wide Metal shader cache, which persists across processes and has no
-//    switch (Apple's "Build GPU binaries with Metal", WWDC20), so on Metal no arm is colder than what this machine has
-//    not compiled before.
+//    PALLADION_GRAPH_COST_PIPELINE_CACHE, for the three launches of GraphCostWarmCache; off in every other arm.
+// So a cold arm compiles code no cache has held: the salted copy of the class (salt.h), with the salt the script drew
+// for the arm in PALLADION_GRAPH_COST_SALT (PALLADION_GRAPH_COST_SALT_USE "new" for its first process, "again" for a
+// later process of the same arm). Without a salt an arm warms the shipped modules, which earlier processes on the
+// machine may have compiled. Patching the salt in is outside the timed creation; compiling the patched text is inside.
+// The kernels' cases (GraphCost above) take the shipped modules, never the copy. Every arm then runs the job and the
+// coverage runs (arms.h) through the pipelines it holds, and fails unless each one was
+// dispatched with no error; its line gives the digest of what they wrote, which the script requires equal across arms.
 
 /// What the script says of the driver's cache for this process.
 std::string driver_cache() {
@@ -433,98 +454,150 @@ std::string driver_cache() {
   return "driver's cache state unknown";
 }
 
+/// The snapshot an arm warms and what its line says of the code: salted when the script drew a salt for the arm.
+struct ArmWorld {
+  std::shared_ptr<const RegistrySnapshot> registry;
+  std::string code;
+  std::string error;
+};
+ArmWorld arm_world() {
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  const char* use = std::getenv("PALLADION_GRAPH_COST_SALT_USE");
+  if (!v || !*v)
+    return {world(), "unsalted: the shipped modules' code, which an earlier process on this machine may have compiled", ""};
+  char* end = nullptr;
+  const unsigned long salt = std::strtoul(v, &end, 16);
+  if (*end || salt > 0xFFFFFFFFul) return {nullptr, "", "PALLADION_GRAPH_COST_SALT is not a 32-bit hexadecimal salt"};
+  ArmWorld a;
+  a.registry = salted_world(std::uint32_t(salt), &a.error);
+  char line[256];
+  if (use && std::string(use) == "again")
+    std::snprintf(line, sizeof line,
+                  "salted 0x%08lx, as this arm's earlier process: the caches that process filled may hold its code", salt);
+  else
+    std::snprintf(line, sizeof line, "salted 0x%08lx, drawn for this arm of this run: no cache has held its code", salt);
+  a.code = line;
+  return a;
+}
+
+/// How many of the declarations are from a salted module; a salted arm fails unless all are (salt.h's copy has only
+/// compute entries, and cost_salt.py refuses any other stage).
+std::size_t salted_count(const std::vector<PipelineDecl>& decls, const ArmWorld& w) {
+  std::size_t n = 0;
+  for (const PipelineDecl& p : decls)
+    std::visit([&](const auto& x) { n += x.module->id.find("~salt") != std::string::npos ? 1 : 0; }, p);
+  if (w.registry != world()) EXPECT_EQ(n, decls.size()) << "pipelines of a salted arm on unsalted code";
+  return n;
+}
+
 /// One warming line, every arm's (N2's M3 adds its compile and pipeline-state timers here, with every arm at once).
-void warming_line(const char* arm, gpu::Device& d, std::size_t modules, std::size_t pipelines, double ms,
-                  const std::string& layer_cache, const std::string& note = {}) {
-  std::printf("graph-cost %s warming, %s: %zu modules, %zu pipelines created in %.1f ms (%.2f ms each); layer cache "
-              "%s; %s;%s %s\n",
+void warming_line(const char* arm, gpu::Device& d, const ArmWorld& w, std::size_t modules, std::size_t pipelines,
+                  double ms, std::size_t salted, const std::string& layer_cache, const std::string& note) {
+  std::printf("graph-cost %s warming, %s: %zu modules, %zu pipelines created in %.1f ms (%.2f ms each); %s, %zu of "
+              "%zu pipelines salted; layer cache %s; %s; %s; %s\n",
               testkit::executor().c_str(), arm, modules, pipelines, ms, pipelines ? ms / pipelines : 0.0,
-              layer_cache.c_str(), driver_cache().c_str(), note.empty() ? "" : (" " + note + ";").c_str(),
+              w.code.c_str(), salted, pipelines, layer_cache.c_str(), driver_cache().c_str(), note.c_str(),
               testkit::validationTag(d).c_str());
   std::fflush(stdout);
+}
+
+/// Runs the job and the coverage runs through `set` and says what they dispatched; a pipeline no run dispatched, or a
+/// run that failed, fails the case.
+std::string dispatched(gpu::Device& d, const std::shared_ptr<const Pipelines>& set, const ArmWorld& w) {
+  Exec ex;
+  ex.device = &d;
+  ex.pipelines = set;
+  ex.kernels = true;
+  ex.registry = w.registry;
+  const Dispatched u = dispatch_every(ex);
+  EXPECT_EQ(u.error, "");
+  EXPECT_EQ(u.distinct, u.held) << "pipelines shared between entries of the set";
+  std::string missing;
+  for (const std::string& l : u.undispatched) missing += (missing.empty() ? "" : ", ") + l;
+  EXPECT_TRUE(u.undispatched.empty()) << "pipelines no run dispatched: " << missing;
+  char line[256];
+  std::snprintf(line, sizeof line,
+                "%zu distinct pipelines held, %zu dispatched with no error (%zu by the job's runs, the rest by the "
+                "coverage runs); the first run %.1f ms; digest %016llx",
+                u.distinct, u.by_all, u.by_job, u.first_ms, (unsigned long long)u.digest);
+  return line;
 }
 
 double ms_since(std::chrono::steady_clock::time_point t0) {
   return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
 }
 
-// Arm (a): every pipeline of the class made once by Pipelines::warm, the layer's cache off, against what the whole
-// job's instances use.
+// Every pipeline of the class made once by Pipelines::warm, the layer's cache off, salted or not as the script says.
 TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  const ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
   PLD_GPU_OPEN(d, testkit::options());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
-    const std::size_t modules = distinct_modules(warm_declarations(*world(), *d));
+    const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
     const auto t0 = std::chrono::steady_clock::now();
     std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*world(), *d, nullptr, &e);
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
-    std::set<std::pair<std::string, std::string>> used;
-    Exec ex;
-    ex.device = d.get();
-    ex.pipelines = all;
-    ex.kernels = true;
-    for (const check::Run& r : acceptance_runs()) {
-      const Outcome o = execute(ex, r);
-      EXPECT_EQ(o.error, "");
-      for (std::size_t k = 0; k < o.implementations.size(); ++k) used.insert({o.kinds[k], o.implementations[k]});
-    }
-    std::size_t used_pipelines = 0;
-    for (const auto& [kind, id] : used) {
-      const std::vector<gpu::Pipeline*>* p = all->of(kind, id);
-      used_pipelines += p ? p->size() : 0;
-    }
-    warming_line("Pipelines::warm of the class", *d, modules, all->created(), ms, "off",
-                 "the job's instances use " + std::to_string(used_pipelines) + " of them, over " +
-                     std::to_string(used.size()) + " implementations");
+    warming_line("Pipelines::warm of the class", *d, w, distinct_modules(decls), all->created(), ms,
+                 salted_count(decls, w), "off", dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// Arms (b) to (d): Pipelines::warm with the layer's persistent cache on, in a directory the script made empty before
-// the first of three processes; PALLADION_GRAPH_COST_LAUNCH says which this is (the script's order, not this case's
-// guess). Found and missing are the device's own count of pipelines in and absent from the cache it opened with.
+// Pipelines::warm with the layer's persistent cache on, in a directory the script made empty before the first of three
+// processes; PALLADION_GRAPH_COST_LAUNCH says which this is (the script's order, not this case's guess), and the three
+// share one salt. Found and missing are the device's own count of pipelines in and absent from the cache it opened with.
 TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
   const char* dir = std::getenv("PALLADION_GRAPH_COST_PIPELINE_CACHE");
   const char* launch = std::getenv("PALLADION_GRAPH_COST_LAUNCH");
   ASSERT_TRUE(dir && *dir && launch && *launch)
       << "the persistent-cache arm runs only as run_graph_check.sh launches it (its directory and which launch)";
+  const ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
   gpu::DeviceOptions o = testkit::options();
   o.pipelineCache = dir;
   PLD_GPU_OPEN(d, o);
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
-    const std::size_t modules = distinct_modules(warm_declarations(*world(), *d));
+    const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
     const auto t0 = std::chrono::steady_clock::now();
     std::string e;
-    std::shared_ptr<const Pipelines> all = Pipelines::warm(*world(), *d, nullptr, &e);
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
+    // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
                               : std::string(launch) == "second" ? "layer cache on, second process"
                               : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
                                                                 : "layer cache on, launch unnamed";
-    warming_line(which.c_str(), *d, modules, all->created(), ms,
-                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")");
+    warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")",
+                 dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // The threaded arm: the same set as Pipelines::warm makes, each pipeline created from its declaration through the
 // device's public calls, by a pool of threads taking the next declaration in turn, the layer's cache off. A
-// measurement, not a change to Pipelines::warm (whose serial loop is arm (a)). One thread count per process.
+// measurement, not a change to Pipelines::warm (whose serial loop is the arm above). One thread count per process.
+// The pool's pipelines are in no set a run can take them from, so they are counted (distinct, none refused); then the
+// same snapshot is warmed once more in this process and that set is dispatched, which shows the modules the pool
+// compiled run, and its time is what a warm costs after the pool.
 class GraphCostWarmThreads : public ::testing::TestWithParam<std::uint32_t> {};
 TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  const ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
   PLD_GPU_OPEN(d, testkit::options());
   ASSERT_TRUE(testkit::unvalidated(*d));
   {
     const std::uint32_t threads = GetParam();
-    const std::vector<PipelineDecl> decls = warm_declarations(*world(), *d);
+    const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
     std::vector<std::shared_ptr<gpu::Pipeline>> made(decls.size());
     std::atomic<std::size_t> next{0};
     const auto t0 = std::chrono::steady_clock::now();
@@ -547,12 +620,23 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
     const double ms = ms_since(t0);
     // Read after the join: a count read while creations run is no consistent snapshot.
     std::size_t refused = 0;
-    for (const auto& p : made) refused += p ? 0 : 1;
+    std::set<const gpu::Pipeline*> distinct;
+    for (const auto& p : made) p ? void(distinct.insert(p.get())) : void(++refused);
     EXPECT_EQ(refused, 0u) << "pipelines the device refused";
+    EXPECT_EQ(distinct.size(), decls.size() - refused) << "the pool was handed one pipeline object twice";
+    const auto t1 = std::chrono::steady_clock::now();
+    std::string e;
+    std::shared_ptr<const Pipelines> again = Pipelines::warm(*w.registry, *d, nullptr, &e);
+    const double again_ms = ms_since(t1);
+    ASSERT_TRUE(again) << e;
     const std::string arm = "on " + std::to_string(threads) + (threads == 1 ? " thread" : " threads");
-    warming_line(arm.c_str(), *d, distinct_modules(decls), decls.size() - refused, ms, "off",
+    char after[160];
+    std::snprintf(after, sizeof after, "the same snapshot warmed again in this process took %.1f ms, and of that set ",
+                  again_ms);
+    warming_line(arm.c_str(), *d, w, distinct_modules(decls), distinct.size(), ms, salted_count(decls, w), "off",
                  "the layer under it does not yet compile a module once across threads (Metal: a module's first "
-                 "pipelines on several threads may each compile it)");
+                 "pipelines on several threads may each compile it); the pool's own pipelines are not dispatched: " +
+                     std::string(after) + dispatched(*d, again, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

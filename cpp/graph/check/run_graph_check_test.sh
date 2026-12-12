@@ -21,7 +21,8 @@ pass() { n=$((n + 1)); }
 # STUB_DRIVER=ignores) and prints gtest's lines for the tests its filter matches, as STUB_COST asks: ok, skipall, skipone
 # (Sizes/GraphCost.C/1 skipped), linger (a child left running, its pid added to $TMPDIR/linger), steal (the pid file
 # rewritten to STUB_THIEF, a live process), sigterm and sigkill (the process kills itself after its first lines); STUB_SKIP_FILTER skips
-# every test of the launch whose filter it equals.
+# every test of the launch whose filter it equals. Each warming test prints its digest line (0123456789abcdef; another
+# for the launch whose filter is STUB_DIGEST_FILTER; none under STUB_DIGEST=none).
 cat > "$tmp/bin" <<'R'
 #!/usr/bin/env bash
 tests=()
@@ -52,7 +53,7 @@ if [ "$(uname -s)" = Darwin ]; then lockf -s -t 0 8 && held=no || held=yes; else
 exec 8>&-
 name() { [ -n "${1-}" ] && basename "$1" || echo unset; }
 lc="${PALLADION_GRAPH_COST_PIPELINE_CACHE-}"
-echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) driver=${PALLADION_GRAPH_COST_DRIVER_CACHE-unset} gl=${__GL_SHADER_DISK_CACHE-unset} glpath=$(name "${__GL_SHADER_DISK_CACHE_PATH-}") xdg=$(name "${XDG_CACHE_HOME-}") glsize=${__GL_SHADER_DISK_CACHE_SIZE-unset} launch=${PALLADION_GRAPH_COST_LAUNCH-unset} layer=$(name "$lc") layerfiles=$([ -n "$lc" ] && find "$lc" -type f | wc -l | tr -d ' ' || echo -) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other)"
+echo "cost executor=$PALLADION_GPU_EXECUTOR novalidation=$PALLADION_GPU_NO_VALIDATION cost=$PALLADION_GRAPH_COST require=$PALLADION_REQUIRE_GPU args=$* mtl=${MTL_DEBUG_LAYER-unset} vklayers=${VK_INSTANCE_LAYERS-unset} vkenable=${VK_LOADER_LAYERS_ENABLE-unset} vkdisable=${VK_LOADER_LAYERS_DISABLE-unset} vkallow=${VK_LOADER_LAYERS_ALLOW-unset} vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) gtest=$(compgen -e | grep '^GTEST_' | tr '\n' ,) driver=${PALLADION_GRAPH_COST_DRIVER_CACHE-unset} gl=${__GL_SHADER_DISK_CACHE-unset} glpath=$(name "${__GL_SHADER_DISK_CACHE_PATH-}") xdg=$(name "${XDG_CACHE_HOME-}") glsize=${__GL_SHADER_DISK_CACHE_SIZE-unset} launch=${PALLADION_GRAPH_COST_LAUNCH-unset} layer=$(name "$lc") layerfiles=$([ -n "$lc" ] && find "$lc" -type f | wc -l | tr -d ' ' || echo -) lockheld=$held pidfile=$([ "$(cat "$TMPDIR/palladion-gpu-battery-$(id -u).pid")" = $$ ] && echo self || echo other) salt=${PALLADION_GRAPH_COST_SALT-unset} use=${PALLADION_GRAPH_COST_SALT_USE-unset}"
 echo "/SENTINEL-PATH/user-name/cpp/graph/check/cost.cpp:200: a stand-in line HOME=/SENTINEL-PATH/user-name"
 case "${STUB_COST:-ok}" in sigterm) kill -TERM $$ ;; sigkill) kill -KILL $$ ;; esac
 [ -z "$lc" ] || : > "$lc/pipelines.bin"
@@ -62,6 +63,12 @@ while read -r t; do
   r="       OK "
   case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = Sizes/GraphCost.C/1 ] && r=" SKIPPED " ;; esac
   [ "$filt" = "${STUB_SKIP_FILTER-}" ] && r=" SKIPPED "
+  case "$t" in
+    Sizes/*) ;;
+    *) d=0123456789abcdef
+       [ "$filt" = "${STUB_DIGEST_FILTER-}" ] && d=fedcba9876543210
+       [ "${STUB_DIGEST-}" = none ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines; digest $d" ;;
+  esac
   echo "[$r] $t (3 ms)"
 done < <(matching "$filt")
 case "${STUB_COST:-ok}" in
@@ -219,13 +226,14 @@ o="$(cost PALLADION_GATE_HOST=mac GTEST_FILTER=Nothing.* GTEST_REPEAT=2 PALLADIO
      VK_LOADER_LAYERS_DISABLE='*MESA*' VK_LOADER_LAYERS_ALLOW='*validation' VK_KHRONOS_VALIDATION_VALIDATE_CORE=true \
      VK_LAYER_SETTINGS_PATH=/x/vk_layer_settings.txt VK_ADD_LAYER_PATH=layers.d __GL_SHADER_DISK_CACHE=1 \
      __GL_SHADER_DISK_CACHE_SIZE=9 __GL_SHADER_DISK_CACHE_PATH=/x/gl XDG_CACHE_HOME=/x/xdg \
-     PALLADION_GRAPH_COST_PIPELINE_CACHE=/x/layer PALLADION_GRAPH_COST_LAUNCH=third PALLADION_GRAPH_COST_DRIVER_CACHE=on)" \
+     PALLADION_GRAPH_COST_PIPELINE_CACHE=/x/layer PALLADION_GRAPH_COST_LAUNCH=third PALLADION_GRAPH_COST_DRIVER_CACHE=on \
+     PALLADION_GRAPH_COST_SALT=0badc0de PALLADION_GRAPH_COST_SALT_USE=again)" \
   || fail "cost: $o"
 #    (The same keep-list clearing as check's runs first: of the inherited VK_* only the layer search path survives. Then
 #    cost mode's own switch: vkdisable is ~implicit~, every implicit layer off, over the inherited '*MESA*'; the
 #    check-mode case 4 shows check mode leaves it unset. What a launch is told, and the driver's cache switches, are
 #    the script's: none of the inherited ones reaches it.)
-[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off glsize=unset launch=unset layer=unset layerfiles=- lockheld=yes pidfile=self"* ]] \
+[[ "$o" == *"== $gpu (no validation)"* && "$o" == *"cost executor=$gpu novalidation=1 cost=1 require=1 args=--gtest_filter=GraphCostWarm.* mtl=unset vklayers=unset vkenable=unset vkdisable=~implicit~ vkallow=unset vk=VK_ADD_LAYER_PATH,VK_LOADER_LAYERS_DISABLE, gtest= driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off glsize=unset launch=unset layer=unset layerfiles=- lockheld=yes pidfile=self salt=f"* && "$o" != *0badc0de* ]] \
   || fail "cost: $o"
 [ ! -e "$pidfile" ] || fail "the cost run left the battery's pid file"; pass
 #    A held cost lock refuses the run by name, without waiting and before the binary starts.
@@ -258,7 +266,7 @@ o="$(cost)" || fail "a dead battery's pid was not replaced: $o"
 #    A pid file another owner rewrote during a launch is left, and the next launch refuses behind it, by name.
 sleep 30 & thief=$!
 if o="$(STUB_COST=steal STUB_THIEF=$thief cost)"; then fail "a run whose pid file another owner took passed: $o"; fi
-[[ "$o" == *"launch 'warming on 1 threads, caches off': a battery process (pid $thief) holds the GPU; not started"* ]] \
+[[ "$o" == *"launch 'warming on 1 threads, caches off, salted': a battery process (pid $thief) holds the GPU; not started"* ]] \
   || fail "steal: $o"
 [ "$(cat "$pidfile")" = "$thief" ] || fail "a pid file another owner wrote was removed"
 kill "$thief"; wait "$thief" 2>/dev/null || true; rm -f "$pidfile"; pass
@@ -268,16 +276,16 @@ kill "$thief"; wait "$thief" 2>/dev/null || true; rm -f "$pidfile"; pass
 #    role.
 if o="$(STUB_COST=skipall cost)"; then fail "an all-skipped cost run passed: $o"; fi
 for want in "launch 'the kernels': the cost family Sizes/GraphCost completed 0 of its 12 tests" \
-            "launch 'warming, caches off': the cost family GraphCostWarm completed 0 of its 1 tests" \
-            "launch 'warming on 8 threads, caches off': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests" \
-            "launch 'warming, layer cache on, third process': the cost family GraphCostWarmCache completed 0 of its 1 tests"; do
+            "launch 'warming, caches off, salted': the cost family GraphCostWarm completed 0 of its 1 tests" \
+            "launch 'warming on 8 threads, caches off, salted': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests" \
+            "launch 'warming, layer cache on, third process, salted': the cost family GraphCostWarmCache completed 0 of its 1 tests"; do
   [[ "$o" == *"$want"* ]] || fail "all skipped, no line '$want': $o"
 done; pass
 if o="$(STUB_COST=skipone cost)"; then fail "a cost run with a skip passed: $o"; fi
 [[ "$o" == *"launch 'the kernels': the cost family Sizes/GraphCost completed 11 of its 12 tests"* && "$o" != *"family GraphCostWarm"* ]] \
   || fail "one skipped: $o"; pass
 if o="$(STUB_SKIP_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "a launch whose test skipped passed: $o"; fi
-[[ "$o" == *"launch 'warming on 4 threads, caches off': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests"* ]] \
+[[ "$o" == *"launch 'warming on 4 threads, caches off, salted': the cost family Threads/GraphCostWarmThreads completed 0 of its 1 tests"* ]] \
   || fail "one launch skipped: $o"
 [[ "$(grep -c 'completed 0 of its' <<<"$o")" = 1 && "$o" == *"args=--gtest_filter=Sizes/GraphCost.*"* ]] \
   || fail "a launch's failure stopped the others, or failed them: $o"; pass
@@ -318,18 +326,21 @@ log="$(cat "$tmp/out/graph-cost.log")"
 o="$o_all"
 #    (By the launches' own lines, and the tests each ran: a filter's "*/1" reads as a path to the output's filter.)
 launches="$(sed -n 's/^graph-cost launch: //p' <<<"$o" | tr '\n' '|')"
-want_launches='warming, caches off|warming on 1 threads, caches off|warming on 4 threads, caches off|'
-want_launches+='warming on 8 threads, caches off|warming, layer cache on, first process|'
-want_launches+='warming, layer cache on, second process|warming, layer cache on, third process|'
-[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory|'
-[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled|'
+want_launches='warming, caches off, salted|warming on 1 threads, caches off, salted|'
+want_launches+='warming on 4 threads, caches off, salted|warming on 8 threads, caches off, salted|'
+want_launches+='warming, layer cache on, first process, salted|warming, layer cache on, second process, salted|'
+want_launches+='warming, layer cache on, third process, salted|warming, caches off, unsalted|'
+want_launches+='warming, caches off, unsalted again|'
+[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
+[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
+[ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 want_launches+='the kernels|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
-want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P "
-[ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W "
+want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
+[ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
@@ -343,20 +354,59 @@ o2="$(cost)" || fail "cost again: $o2"
 [[ "$o2" == *"launch=first layer=graph-cost-layer-cache layerfiles=0 "* ]] || fail "a second run's first launch: $o2"
 #    The driver's cache: off (0) in every launch but the two that turn it on, each kind in a directory of its own.
 [ "$(grep -c 'driver=off gl=0 glpath=graph-cost-driver-cache-off xdg=graph-cost-driver-cache-off ' <<<"$o")" = \
-  "$((nl - $([ "$gpu" = vulkan ] && echo 2 || echo 0)))" ] || fail "the driver cache off: $o"
+  "$((nl - $([ "$gpu" = vulkan ] && echo 4 || echo 0)))" ] || fail "the driver cache off: $o"
 if [ "$gpu" = vulkan ]; then
-  [ "$(grep -c 'driver=on gl=1 glpath=graph-cost-driver-cache-on xdg=graph-cost-driver-cache-on ' <<<"$o")" = 2 ] \
+  [ "$(grep -c 'driver=on gl=1 glpath=graph-cost-driver-cache-on xdg=graph-cost-driver-cache-on ' <<<"$o")" = 4 ] \
     || fail "the driver cache on: $o"
-  [[ "$o" == *"launch 'warming, caches off': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) is empty after it"* \
-     && "$o" == *"launch 'warming, driver cache on, empty directory': the driver's cache directory (artifacts' graph-cost-driver-cache-on/) holds 1 files after it"* ]] \
+  [[ "$o" == *"launch 'warming, caches off, salted': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) is empty after it"* \
+     && "$o" == *"launch 'warming, driver cache on, empty directory, salted': the driver's cache directory (artifacts' graph-cost-driver-cache-on/) holds 1 files after it"* ]] \
     || fail "the driver cache's lines: $o"
   #  A driver that ignores its switch fills the off directory, and the run says so, by launch.
   o3="$(STUB_DRIVER=ignores cost)" || fail "a driver ignoring its switch: $o3"
-  [[ "$o3" == *"launch 'warming, caches off': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) holds 1 files after it: the driver did not honour its switch off"* ]] \
+  [[ "$o3" == *"launch 'warming, caches off, salted': the driver's cache directory (artifacts' graph-cost-driver-cache-off/) holds 1 files after it: the driver did not honour its switch off"* ]] \
     || fail "a driver ignoring its switch: $o3"
 else
   [[ "$o" != *"the driver's cache directory"* ]] || fail "a driver cache line on Metal: $o"
 fi
+pass
+
+# 10. The salts: a salt per cold arm, drawn at least 0xF0000000, each new to the run; the layer cache's three processes
+#     share theirs, the first told it is new and the others that it is the same again; the driver-cache pair on Linux
+#     likewise; the unsalted launches get none, and nothing inherited reaches a launch.
+salts="$(awk '/^cost executor=/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+                                     print f["launch"], f["salt"], f["use"] }' <<<"$o")"
+[ "$(wc -l <<<"$salts" | tr -d ' ')" = "$nl" ] || fail "a launch without its line: $salts"
+[ "$(tail -1 <<<"$salts")" = "unset unset unset" ] || fail "the kernels' launch was salted: $salts"
+cold="$(sed -n '1p;2p;3p;4p' <<<"$salts")"
+while read -r _ sv use; do
+  [[ "$sv" =~ ^f[0-9a-f]{7}$ && "$use" = new ]] || fail "a cold arm's salt '$sv' ($use): $salts"
+done <<<"$cold"
+[ "$(awk '{print $2}' <<<"$cold" | sort -u | wc -l | tr -d ' ')" = 4 ] || fail "the cold arms share a salt: $salts"
+layer="$(sed -n '5p;6p;7p' <<<"$salts")"
+[ "$(awk '{print $1, $3}' <<<"$layer" | tr '\n' ,)" = "first new,second again,third again," ] || fail "the layer arm's uses: $layer"
+[ "$(awk '{print $2}' <<<"$layer" | sort -u | wc -l | tr -d ' ')" = 1 ] || fail "the layer arm's salts differ: $layer"
+grep -q "$(awk 'NR==1{print $2}' <<<"$layer")" <<<"$cold" && fail "the layer arm reused a cold arm's salt: $salts"
+[ "$(sed -n '8p;9p' <<<"$salts" | awk '{print $2, $3}' | tr '\n' ,)" = "unset unset,unset unset," ] || fail "the unsalted launches: $salts"
+if [ "$gpu" = vulkan ]; then
+  d="$(sed -n '10p;11p' <<<"$salts")"
+  [ "$(awk '{print $3}' <<<"$d" | tr '\n' ,)" = "new,again," && "$(awk '{print $2}' <<<"$d" | sort -u | wc -l | tr -d ' ')" = 1 ] \
+    || fail "the driver-cache pair's salt: $d"
+  [ "$(sed -n '12p;13p' <<<"$salts" | awk '{print $2}' | tr '\n' ,)" = "unset,unset," ] || fail "the driver-cache unsalted: $salts"
+fi
+#     A second run draws new salts.
+[ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
+  || fail "a second run drew the same salt"
+pass
+
+# 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
+#     differing, or no digest at all, fails the run by name.
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1)) launches)"* ]] \
+  || fail "the digest line: $o"
+if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
+[[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \
+  || fail "differing digests: $o4"
+if o4="$(STUB_DIGEST=none cost)"; then fail "no digest passed: $o4"; fi
+[[ "$o4" == *"no warming launch gave the digest of its dispatches"* ]] || fail "no digest: $o4"
 pass
 
 echo "run_graph_check.sh: $n cases pass"

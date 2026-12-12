@@ -28,10 +28,14 @@
 # cost: the cost cases (Sizes/GraphCost.*, and the warming arms GraphCostWarm.*, GraphCostWarmCache.*,
 #   Threads/GraphCostWarmThreads.*) on the host's GPU executor alone (metal on macOS, vulkan on Linux; never on the
 #   linux role's CPU driver), WITHOUT validation, run directly (not through the battery), as a sequence of launches,
-#   each a process of its own so no arm inherits another's compiled state: warming with the caches off; the class
-#   created on 1, 4 and 8 threads; the layer's persistent cache in a first process with an empty directory, a second,
-#   and a fresh third after both exited; on Linux, warming twice more with NVIDIA's driver disk cache on (filling its directory,
-#   then reading it); and last the kernels' cases.
+#   each a process of its own so no arm inherits another's compiled state. A cold arm warms the salted copy of the class
+#   (cpp/graph/check/salt.h) under a salt drawn here for it, at least 0xF0000000, so its code is new to every cache:
+#   warming with the caches off; the class created on 1, 4 and 8 threads, a salt each; the layer's persistent cache in
+#   a first process with an empty directory, a second, and a fresh third after both exited, on one salt; then the
+#   shipped code unsalted, twice (the second finding it where the first left it); on Linux, NVIDIA's driver disk cache
+#   on, salted into an empty directory and again from what that filled, then unsalted twice; and last the kernels'
+#   cases. Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be
+#   one across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
 #      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
 #      by anything it leaves running too; a held lock refuses the run by name. The battery's pid file names the GPU
@@ -286,15 +290,49 @@ launch() {
   fi
 }
 
-launch "warming, caches off" 'GraphCostWarm.*' off
-for t in 1 4 8; do launch "warming on $t threads, caches off" "Threads/GraphCostWarmThreads.*/$t" off; done
-for n in first second third; do
-  launch "warming, layer cache on, $n process" 'GraphCostWarmCache.*' off \
-    PALLADION_GRAPH_COST_PIPELINE_CACHE="$layer_cache" PALLADION_GRAPH_COST_LAUNCH="$n"
+# A salt per arm (cost.cpp, salt.h): 32 bits from the kernel's random source, at least 0xF0000000 (no dispatch reaches
+# it), so an arm's code is new to every cache; the processes of one arm that is about reuse across processes share it.
+salt() { printf '%08x' $(( 0xF0000000 | ($(od -An -N4 -tu4 /dev/urandom | tr -d ' ') & 0x0FFFFFFF) )); }
+cold="$(salt)"
+launch "warming, caches off, salted" 'GraphCostWarm.*' off PALLADION_GRAPH_COST_SALT="$cold" PALLADION_GRAPH_COST_SALT_USE=new
+for t in 1 4 8; do
+  launch "warming on $t threads, caches off, salted" "Threads/GraphCostWarmThreads.*/$t" off \
+    PALLADION_GRAPH_COST_SALT="$(salt)" PALLADION_GRAPH_COST_SALT_USE=new
 done
+layer="$(salt)" use=new
+for n in first second third; do
+  launch "warming, layer cache on, $n process, salted" 'GraphCostWarmCache.*' off \
+    PALLADION_GRAPH_COST_PIPELINE_CACHE="$layer_cache" PALLADION_GRAPH_COST_LAUNCH="$n" \
+    PALLADION_GRAPH_COST_SALT="$layer" PALLADION_GRAPH_COST_SALT_USE="$use"
+  use=again
+done
+# The shipped code, twice: the first may find it in the system's or driver's cache from an earlier process on this
+# machine, the second finds it there from the first.
+launch "warming, caches off, unsalted" 'GraphCostWarm.*' off
+launch "warming, caches off, unsalted again" 'GraphCostWarm.*' off
 if [ "$executor" = vulkan ]; then
-  launch "warming, driver cache on, empty directory" 'GraphCostWarm.*' on
-  launch "warming, driver cache on, the directory the previous launch filled" 'GraphCostWarm.*' on
+  # NVIDIA's disk cache on, in the job's own directory: salted code into the empty directory and again from what that
+  # filled, then the shipped code twice the same way; each launch's line says whether the directory holds anything.
+  driven="$(salt)"
+  launch "warming, driver cache on, empty directory, salted" 'GraphCostWarm.*' on \
+    PALLADION_GRAPH_COST_SALT="$driven" PALLADION_GRAPH_COST_SALT_USE=new
+  launch "warming, driver cache on, the directory the previous launch filled, salted" 'GraphCostWarm.*' on \
+    PALLADION_GRAPH_COST_SALT="$driven" PALLADION_GRAPH_COST_SALT_USE=again
+  launch "warming, driver cache on, unsalted" 'GraphCostWarm.*' on
+  launch "warming, driver cache on, unsalted again" 'GraphCostWarm.*' on
+fi
+# Every warming launch ran the job and the coverage runs through its own pipelines: what they wrote is the same bytes
+# whatever the salt (a salt changes no dispatch's result), so one digest across them all, or the run fails by name.
+digests="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$raw" | grep -Eo '[0-9a-f]{16}$' | sort | uniq -c || true)"
+if [ -z "$digests" ]; then
+  echo "run_graph_check.sh: no warming launch gave the digest of its dispatches" >&2; rc=1
+elif [ "$(wc -l <<<"$digests" | tr -d ' ')" != 1 ]; then
+  echo "run_graph_check.sh: the warming launches' dispatches differ in what they wrote (count, digest):" \
+    $(tr -s ' \n' ' ' <<<"$digests") >&2
+  rc=1
+else
+  echo "graph-cost $executor warming: every launch's dispatches wrote the same bytes (digest $(awk '{print $2}' <<<"$digests"), $(awk '{print $1}' <<<"$digests") launches)" |
+    tee -a "$out/graph-cost.log"
 fi
 launch "the kernels" 'Sizes/GraphCost.*' off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
