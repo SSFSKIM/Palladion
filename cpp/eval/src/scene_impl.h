@@ -585,7 +585,9 @@ struct RebaseInput {
   std::array<double, 6> world{};
   /// The bounds of the geometry the plain form writes: for a clipped plot, its cut's, the finite
   /// points' bounds as a pass over the cut takes them; otherwise the node's local bounds. A cut
-  /// plot's local bounds in their place would flip the form at exactly kRebaseM0.
+  /// plot's local bounds in their place would flip the form at exactly kRebaseM0. They are the
+  /// cut's as written: no rectangle derived from the node's bounds and the clip's box stands in for
+  /// them, since the points the clip places can pass both, by its placement error (curve_clip.h).
   Bounds bounds;
   /// The source's doubles: exactly one of `path` (a drawn path) and `data` (a resource's PathData,
   /// read in place and copied only past the cull) is non-null; both null answers Plain, and so does

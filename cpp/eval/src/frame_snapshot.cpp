@@ -70,9 +70,12 @@
 //   cut reaches that clip's box, 2^7 frames each way (curve_clip.h; 1,024 frame units in y,
 //   kRebaseM0 exactly, and about 1,820 in x at 16:9). Its magnitude there is about that
 //   reach plus twice the view's offset along the axis (z |c|, c the view's centre in the
-//   plot's units), so one cut at the box's y edge stays plain while the view is centred on
-//   the plot's origin, at any zoom, and passes the switch once the view moves off it; one cut
-//   at the box's x edge passes it even then.
+//   plot's units), so one cut at the box's y edge sits at the switch while the view is centred
+//   on the plot's origin, at any zoom, and passes it once the view moves off it; one cut at the
+//   box's x edge passes it even then. At that tie its magnitude is kRebaseM0 to within the
+//   clip's placement error (within 2^-10 of the half extent, measured up to 8.7e-5 over its
+//   ordinary range: curve_clip.h), so which form it takes is decided by that rounding; either
+//   form holds the bound, and the frame is still a pure function of its inputs.
 // - A draw, card or light that cannot show (hidden, or of zero opacity) is left out,
 //   so it cannot move a key. Opacities and alphas are clamped to [0, 1], NaN to 0.
 //   A display-referred Tier-1 draw, drawn unlit, holds zero emission, metalness and
