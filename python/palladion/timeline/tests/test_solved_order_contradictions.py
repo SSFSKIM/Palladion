@@ -1,7 +1,8 @@
-"""C3's condition on the solved order's internal error (`scenelist._solved_windows`: the
-solve places a play's events out of the play's own order): it fires on no valid scene. Every
+"""C3's condition on the solved order's stop by name (`scenelist.Contradicted`: the solve
+places a play's events out of the play's own order, so presence stops and the owners' table
+takes the tree's order): it is met by no recorded scene. Every
 recorded case and hand row (`base_outcomes.sources`) and every native-shaped scene the census
-makes of the cases (`listcensus.natives`) is compiled on the solved route, and none raises it.
+makes of the cases (`listcensus.natives`) is compiled on the solved route, and none meets it.
 A scene refused for any other reason is not counted."""
 
 from __future__ import annotations
@@ -19,11 +20,10 @@ def _fires(monkeypatch) -> list:
     real = SL._solved_windows
 
     def solved_windows(node, t, solved):
-        try:
-            return real(node, t, solved)
-        except RuntimeError as e:
-            fired.append(str(e))
-            raise
+        got = real(node, t, solved)
+        if isinstance(got, SL.Contradicted):
+            fired.append(got.text)
+        return got
 
     monkeypatch.setattr(SL, "_solved_windows", solved_windows)
     return fired
@@ -35,12 +35,12 @@ def _compile(make, name, fired, at) -> None:
         make().to_wire()
     except ImportError:
         raise
-    except Exception:  # noqa: BLE001 - another refusal is not a fire
+    except Exception:  # noqa: BLE001 - a refusal is no stop of this kind
         pass
     at.extend(f"{name}: {m}" for m in fired[before:])
 
 
-def test_the_solved_orders_internal_error_fires_on_no_recorded_case(monkeypatch, needs_solver) -> None:
+def test_no_recorded_case_meets_the_solved_order_stop(monkeypatch, needs_solver) -> None:
     fired, at = _fires(monkeypatch), []
     tail = "\nfor _n in _leaves:\n    globals()[_n].node.key = _n\n"
     for name, row in B.sources().items():
@@ -54,7 +54,7 @@ def test_the_solved_orders_internal_error_fires_on_no_recorded_case(monkeypatch,
 
 
 @pytest.mark.parametrize("kind", N.KINDS)
-def test_the_solved_orders_internal_error_fires_on_no_native_scene(monkeypatch, needs_solver, kind) -> None:
+def test_no_native_scene_meets_the_solved_order_stop(monkeypatch, needs_solver, kind) -> None:
     fired, at = _fires(monkeypatch), []
     for name in N.CASES:
         _compile(lambda name=name: N.native_scene(name, kind), name, fired, at)

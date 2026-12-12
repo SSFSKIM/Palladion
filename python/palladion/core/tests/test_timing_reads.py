@@ -89,3 +89,19 @@ def test_intervals_are_the_wire_order_and_a_snapshot() -> None:
     assert [iv.label.encode() for iv in got] == [x[7] for x in timing_record(s.to_wire())[2]]
     s.beat(1)
     assert len(s.intervals()) == len(got) + 1 and s.intervals()[:len(got)] == got
+
+
+def test_the_timing_wire_refuses_an_interval_that_names_a_node() -> None:
+    """The timing wire has no nodes, so an interval's node would be written as none there and
+    its table would not be `to_wire`'s: it refuses, naming the interval; `to_wire` is as before."""
+    s, (a, *_) = _timed_scene()
+    before = s.to_wire()
+    a.node = s.root.children[0]
+    with pytest.raises(RuntimeError) as e:
+        s.timing_wire()
+    assert str(e.value) == ("timing_wire: the interval a at author.py:3 names a node, which the timing wire cannot "
+                            "carry (it has no nodes): its table would differ from to_wire's")
+    was, now = timing_record(before), timing_record(s.to_wire())
+    assert was[2][0][6] == -1 and now[2][0][6] >= 0  # to_wire writes the node's index there
+    assert now[2][0][:6] + now[2][0][7:] == was[2][0][:6] + was[2][0][7:] and now[2][1:] == was[2][1:] \
+        and now[3:] == was[3:] and now[:2] == was[:2]  # and nothing else of its table changes

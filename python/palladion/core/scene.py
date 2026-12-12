@@ -564,6 +564,11 @@ class Scene:
         last); it reads the scene and changes nothing."""
         if self._broken:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
+        named = next((iv for iv in self._intervals if iv.node is not None), None)
+        if named is not None:  # the carrier has no nodes, so it would write that index as none
+            where = f" at {named.site[0]}:{named.site[1]}" if named.site and named.site[1] > 0 else ""
+            raise RuntimeError(f"timing_wire: the interval {named.label or '(unlabelled)'}{where} names a node, which "
+                               "the timing wire cannot carry (it has no nodes): its table would differ from to_wire's")
         t = Scene(self._frame_rate)  # a carrier, dropped on return (and with it from `scenes`)
         t.timeline, t._intervals, t._grouped = self.timeline, self._intervals, self._grouped
         t._constraints, t._cues = self._constraints, self._cues

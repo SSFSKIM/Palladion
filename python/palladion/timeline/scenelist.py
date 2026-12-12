@@ -1065,7 +1065,7 @@ def _windows(node, t, frame: int) -> list:
     return out
 
 
-def _solved_windows(node, t, solved: dict) -> list | None:
+def _solved_windows(node, t, solved: dict):
     """A `Par`'s events with their solved frames (the solve page's B6), absolute:
     `(event, lo, hi)` in authored order, or None where an event under it has no frame.
     `solved` maps the id of each SDK item (as played) to its interval's solved `(start,
@@ -1074,8 +1074,10 @@ def _solved_windows(node, t, solved: dict) -> list | None:
     or, where the member has no interval, the window of Manim's frame for it from its
     play's begin; a `Succession`'s finish is its last member's solved end. Each event's
     window is narrowed by the play's own order of its events; where none is left (the
-    solve contradicts the play's order), an internal error names the play."""
+    solve contradicts the play's order), the `Contradicted` that names it, so the `Par`
+    is ordered by the tree's windows and presence stops by that name (`_Order`)."""
     out: list = []
+    contradicted: list = []
 
     def walk(n, tn) -> bool:
         if isinstance(n, Play):
@@ -1099,6 +1101,7 @@ def _solved_windows(node, t, solved: dict) -> list | None:
                         got = solved.get(id(getattr(members[-1], "item", None))) if members else None
                         got = None if got is None else got[1]
                     mine.append((ev, got, got) if got is not None else (ev, b + max(j - 1, 0), min(b + j + 1, e)))
+            given = list(mine)
             # the play gives its events in this order: each window narrowed by its neighbours'
             for i in range(1, len(mine)):
                 ev, lo, hi = mine[i]
@@ -1108,18 +1111,38 @@ def _solved_windows(node, t, solved: dict) -> list | None:
                 mine[i] = (ev, lo, min(hi, mine[i + 1][2]))
             bad = next((x for x in mine if x[1] < b or x[2] > e or x[1] > x[2]), None)
             if bad is not None:
-                what = type(n.item).__name__ if n.item is not None else repr(n)
-                site = getattr(n.item, "site", None)
-                where = f" at {site[0]}:{site[1]}" if site and site[1] > 0 else ""
-                raise RuntimeError(f"Internal error: the solve places the events of the play of {what}{where} out of "
-                                   f"its own order (one of its events, {bad[0].kind}, has no frame from {b} to {e} "
-                                   "that the events before and after it allow); the scene-list model cannot order "
-                                   "them.")
+                contradicted.append(Contradicted(n, given, (b, e)))
+                return False
             out.extend(mine)
             return True
         return all(walk(c, tc) for c, tc in zip(n.children, tn, strict=True))
 
-    return out if walk(node, t) else None
+    if walk(node, t):
+        return out
+    return contradicted[0] if contradicted else None
+
+
+class Contradicted:
+    """A play whose events the build's solve places out of the play's own order (an
+    off-grid Succession's finishes, rounded apart): `play`, its events with their solved
+    frames in the play's order (`events`: `(event, lo, hi)`), and the play's frames
+    (`span`). `text` states it as a fact."""
+
+    def __init__(self, play, events: list, span: tuple):
+        self.play, self.events, self.span = play, events, span
+
+        def frames(lo, hi) -> str:
+            return f"{lo}" if lo == hi else f"{lo}-{hi}"
+
+        def what(ev) -> str:
+            if ev.kind in ("begin", "end"):
+                return ev.kind
+            _, _, succession, k = ev.data
+            return f"member {k + 1}'s set-up" if k < len(succession.animations) else "a Succession's finish"
+
+        listed = ", ".join(f"{what(ev)} {frames(lo, hi)}" for ev, lo, hi in events)
+        self.text = (f"the build's solve places the events of the play of {_label(play)} out of the play's own order "
+                     f"(in that order, on frames: {listed})")
 
 
 def _flatten(t):
@@ -1238,6 +1261,9 @@ class _Order:
         self.solved = solved  # id(SDK item) -> its solved (start, end) in frames, or None: no solve to read
         self.par_windows: dict[int, list] = {}  # id(Par) -> its events' windows, for every Par ordered by them
         self.solved_pars: set[int] = set()  # the Pars ordered by solved frames (`_solved_windows`)
+        # the plays the solve places out of their own order (`Contradicted`): each Par above
+        # one is ordered by the tree's windows, and presence stops by its name
+        self.contradicted: list[Contradicted] = []
         self.parents: dict = {}
         self.events: list[_Event] = []
         self.anc: list[int] = []
@@ -1269,6 +1295,10 @@ class _Order:
             if isinstance(node, Par) and self.solved is not None:
                 if id(node) not in solved_of:
                     got = _solved_windows(node, t, self.solved)
+                    if isinstance(got, Contradicted):
+                        if all(c.play is not got.play for c in self.contradicted):
+                            self.contradicted.append(got)
+                        got = None
                     if got is not None:
                         solved_of[id(node)] = got
                         self.solved_pars.add(id(node))
@@ -1700,6 +1730,7 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     the build's solved frames by SDK item (`_Order`): a `Par` every event under which has
     a frame is ordered by them."""
     order = _Order(timeline, fps, solved)
+    scene.contradicted = list(order.contradicted)  # the Pars ordered by the tree's windows (`Contradicted`)
     scene._guarded = guard
     # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
     # (a replay) see what earlier ones marked

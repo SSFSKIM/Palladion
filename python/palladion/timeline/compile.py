@@ -234,24 +234,33 @@ class Compiler(PresenceMixin):
         index = {id(iv): i for i, iv in enumerate(self.core.intervals())}
         return {k: index[id(iv)] for k, iv in self.intervals.items() if id(iv) in index}
 
-    def _read_solve(self, wire):
-        """The solve of `wire` (the core's table as it stands; a callable that writes it, so
-        nothing is written where no solver is found), kept for every later read and for the
-        check at the end (`check_solve`); None where no solver is found."""
+    def _ask_solver(self, wire):
+        """The solver's answer for `wire` (bytes, or a callable that writes them, so nothing is
+        written where no solver is found), classified as every read of the solve classifies
+        it: None where no solver is found; `solve.NoSolverAnswered` in a build where the
+        solver cannot read the wire (`solve.unreadable`); any other refusal `SolveRefused`,
+        with `order_route` "refused". Stores nothing else."""
         if solve.tool() is None:
-            self.__dict__["_solver_missing"] = True
             return None
         try:
-            got = solve.solved_frames(wire() if callable(wire) else wire)
+            return solve.solved_frames(wire() if callable(wire) else wire)
         except solve.SolverMissing:
-            self.__dict__["_solver_missing"] = True
             return None
-        except solve.SolveRefused as e:  # on every path that reads the solve: `order_route` is "refused"
+        except solve.SolveRefused as e:
             if self.for_build and solve.unreadable(e):  # a solver that cannot read the wire answers nothing
                 self.__dict__["_asked_solve"] = True
                 raise solve.NoSolverAnswered(solve.why_missing(refused=e.code)) from e
             self.__dict__["_solve_refused"] = e.code
             raise
+
+    def _read_solve(self, wire):
+        """The solve of `wire` (the core's table as it stands; a callable that writes it, so
+        nothing is written where no solver is found), kept for every later read and for the
+        check at the end (`check_solve`); None where no solver is found."""
+        got = self._ask_solver(wire)
+        if got is None:
+            self.__dict__["_solver_missing"] = True
+            return None
         ivs = self.core.intervals()
         n = len(ivs)
         if len(got.intervals) != n:
@@ -370,11 +379,12 @@ class Compiler(PresenceMixin):
         got = self.__dict__.get("_solved")
         if got is None:
             return
-        try:
-            after = solve.solved_frames(wire)
-        except solve.SolveRefused as e:  # the final table refused: `order_route` says so
-            self.__dict__["_solve_refused"] = e.code
-            raise
+        after = self._ask_solver(wire)  # classified as the first read was; `_solved` is left as read
+        if after is None:
+            if self.for_build:
+                raise solve.NoSolverAnswered(solve.why_missing())
+            raise solve.SolverMissing("the end check reads the build's solve again, and no pld-ir is found: build "
+                                      "the release preset, or set PALLADION_PLD_IR")
         for i, before in enumerate(got.intervals):
             now = after.intervals[i] if i < len(after.intervals) else None
             if now == before:

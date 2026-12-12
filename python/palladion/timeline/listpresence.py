@@ -281,6 +281,15 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.fact = f"the plays run {frames:.0f} frames, over the model's limit of {FRAME_LIMIT:,}"
         return out
     order = SL._Order(plays, fps, solved)
+    owned = compiler.__dict__.get("_owners")
+    taken = getattr(getattr(owned, "scene_list", None), "contradicted", ())
+    # the owners' table orders a Par by the tree's windows only where presence stops by that name
+    assert {c.text for c in taken} <= {c.text for c in order.contradicted}, \
+        f"internal: the owners' table took the tree's order at {[c.text for c in taken]}, presence did not"
+    if order.contradicted:
+        out.stop = f"the model stops: {order.contradicted[0].text}"
+        out.fact = order.contradicted[0].text
+        return out
     if order.concurrent:
         # a Wait's play runs Manim's `Scene.add` on its empty mobject, which takes the
         # foreground families out and appends them again: with a foreground, an edit
