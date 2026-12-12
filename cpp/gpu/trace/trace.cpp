@@ -164,6 +164,11 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return timestampsHeld ? kTimestampNotYet : (serial << 20) + pass + 1;
     }
     bool timestampsHeld = false, timestampsRefused = false;
+    ValidationState validation;
+    ValidationState validationState() const override {
+        std::lock_guard<std::mutex> l(m);
+        return validation;
+    }
 };
 
 TraceDevice::~TraceDevice() = default;
@@ -258,6 +263,11 @@ uint64_t TraceDevice::liveAllocations() const {
 uint64_t TraceDevice::badFrees() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->badFrees;
+}
+
+void TraceDevice::setValidationState(const ValidationState& v) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->validation = v;
 }
 
 void TraceDevice::timestampChecks(bool held, bool refused) {

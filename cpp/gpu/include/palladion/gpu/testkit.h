@@ -74,6 +74,12 @@ using Case = std::function<Captures(Device&)>;
 // A short account of the first difference between two captures, or empty.
 std::string difference(const Captures& a, const Captures& b);
 
+// Timed rows (design section 17): the device's validation as the backend set it up, for every timing line ("validation
+// off", or "validation ON (api, shader: <what was read>)"), and the refusal a row measured without validation makes
+// when its device validates anyway (the case fails, so the process exits non-zero).
+std::string validationTag(const Device&);
+::testing::AssertionResult unvalidated(const Device&);
+
 // The backend's test hooks, for the battery (not for rendering).
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook

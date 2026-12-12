@@ -515,6 +515,17 @@ public:
     virtual void end() = 0;
 };
 
+// Validation as the backend set it up, read from what it enabled and what the process has, not from the options asked
+// for: what a timed row's manifest states (design section 17). Vulkan: the layers the instance was created with, and
+// any the loader adds from VK_INSTANCE_LAYERS or VK_LOADER_LAYERS_ENABLE. Metal: the debug layer and shader validation
+// as this process's environment has them (Metal reads them when the process starts), with the device's class.
+struct ValidationState {
+    bool api = false;     // API validation (Vulkan's Khronos layer; Metal's debug layer)
+    bool shader = false;  // shader validation (Metal's); Vulkan's GPU-assisted validation is never enabled
+    std::string detail;   // what was read
+    bool on() const { return api || shader; }
+};
+
 // Recording::timestamp's answer while its bracket's check waits for later submissions to complete.
 inline constexpr uint64_t kTimestampNotYet = ~uint64_t(0);
 
@@ -710,6 +721,8 @@ public:
     // What a shader turns a TableIndex into a handle with (shaders/gpu/palladion/gpu/table.slang, tableHandle): on
     // Metal the address of the device's table of resource ids; on Vulkan 0, the index being the descriptor index.
     virtual uint64_t tableAddress() const = 0;
+    // Validation as the backend set it up (ValidationState).
+    virtual ValidationState validationState() const = 0;
 };
 
 }  // namespace palladion::gpu

@@ -170,6 +170,19 @@ bool allZero(const Captures& c) {
     return ::testing::AssertionSuccess();
 }
 
+std::string validationTag(const Device& d) {
+    const ValidationState v = d.validationState();
+    if (!v.on()) return "validation off";
+    return std::string("validation ON (") + (v.api ? "api" : "") + (v.api && v.shader ? ", " : "") +
+           (v.shader ? "shader" : "") + ": " + v.detail + ")";
+}
+
+::testing::AssertionResult unvalidated(const Device& d) {
+    if (!d.validationState().on()) return ::testing::AssertionSuccess();
+    return ::testing::AssertionFailure() << "a row measured without validation, on a device with " << validationTag(d)
+                                         << ": refused";
+}
+
 bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;
     return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission

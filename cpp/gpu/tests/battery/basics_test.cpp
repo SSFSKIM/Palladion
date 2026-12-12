@@ -629,8 +629,9 @@ TEST(Bump, ExactDemandDisjointRangesWithCarry) {
                 testkit::executor().c_str(), takeBackWrong, rounds, example.empty() ? "" : "; e.g. ", example.c_str());
     RecordProperty("take_back_wrong_rounds", int(takeBackWrong));
     // The rule's cost (the plan's owner's rule): each submission's GPU interval, the same fill and copies in both.
-    std::printf("[gpu-battery] %s: %u rounds of %u requests: the rule's form %.3f ms, the take-back form %.3f ms\n",
-                testkit::executor().c_str(), rounds, threads, ruleNs / 1e6, takeBackNs / 1e6);
+    std::printf("[gpu-battery] %s: %s; %u rounds of %u requests: the rule's form %.3f ms, the take-back form %.3f ms\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), rounds, threads, ruleNs / 1e6,
+                takeBackNs / 1e6);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -704,6 +705,8 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
     DeviceOptions o = testkit::options();
     ASSERT_FALSE(o.validation) << "the cost run is made without validation";
     PLD_GPU_OPEN(d, o);
+    // Without validation as the device reports it, not as asked (design section 17): else the row is refused.
+    ASSERT_TRUE(testkit::unvalidated(*d));
     if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps (the manifest's exclusions)";
     Kernels k(*d);
     auto p = k.compute(shaders::forms(), "csBumpCost");
@@ -725,9 +728,9 @@ TEST(BumpCost, ThreeFormsWithoutValidation) {
                     ns.push_back(r.gpuNs);
                 }
                 std::sort(ns.begin(), ns.end());
-                std::printf("[gpu-battery] %s: bump cost, %u requests of %s, capacity %s: %s %.3f ms (median of %u; "
+                std::printf("[gpu-battery] %s: %s; bump cost, %u requests of %s, capacity %s: %s %.3f ms (median of %u; "
                             "%.3f to %.3f)\n",
-                            testkit::executor().c_str(), threads, mix == 0 ? "1 to 5 words" : "1 word",
+                            testkit::executor().c_str(), testkit::validationTag(*d).c_str(), threads, mix == 0 ? "1 to 5 words" : "1 word",
                             fits ? "the whole demand" : "an eighth of it", kCostForm[form], ns[rounds / 2] / 1e6, rounds,
                             ns.front() / 1e6, ns.back() / 1e6);
             }

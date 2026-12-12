@@ -542,6 +542,7 @@ public:
     std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) override;
     uint64_t errorCount() const override { return errors_.load(); }
     uint64_t tableAddress() const override { return backend_->tableAddress(); }
+    ValidationState validationState() const override { return backend_->validationState(); }
 
     void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs) override;
     void backendLost(const std::string& what) override;

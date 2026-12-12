@@ -85,9 +85,9 @@ TEST(Submission, NeverBlocksAndCompletesInSerialOrder) {
     d->wait(d->mark());
     double worst = 0;
     for (double ms : submitMs) worst = std::max(worst, ms);
-    std::printf("[gpu-battery] %s: one submission alone %.1f ms; six submitted with the slowest submit taking %.2f ms; "
-                "finished at return %llu of %llu\n",
-                testkit::executor().c_str(), aloneMs, worst, (unsigned long long)finishedAtReturn,
+    std::printf("[gpu-battery] %s: %s; one submission alone %.1f ms; six submitted with the slowest submit taking "
+                "%.2f ms; finished at return %llu of %llu\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), aloneMs, worst, (unsigned long long)finishedAtReturn,
                 (unsigned long long)serials.back());
     EXPECT_LT(finishedAtReturn, serials.back()) << "every submission had finished when the last submit returned";
     EXPECT_LT(worst, aloneMs) << "a submit took longer than the GPU work of one submission";
@@ -264,8 +264,9 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     const Completion alone = d->wait(submitBusy(*d, *write, n, iters, keep, nullptr));
     const double between = double(*t3 - *t1) / 1e6, kernel = double(alone.gpuEndNs - alone.gpuStartNs) / 1e6,
                  whole = double(c.gpuEndNs - c.gpuStartNs) / 1e6;
-    std::printf("[gpu-battery] %s: %.3f ms between the timestamps; the kernel alone %.3f ms; the submission %.3f ms\n",
-                testkit::executor().c_str(), between, kernel, whole);
+    std::printf("[gpu-battery] %s: %s; %.3f ms between the timestamps; the kernel alone %.3f ms; the submission %.3f "
+                "ms\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), between, kernel, whole);
     EXPECT_GT(*t3, *t1);
     EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
     f->release();

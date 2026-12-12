@@ -401,6 +401,7 @@ public:
         return buffer ? vkGetBufferDeviceAddress(dev, &ai) : 0;
     }
     std::string manifest() const override { return manifest_; }
+    ValidationState validationState() const override { return validationRead; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
     const void* nativeHandles() const override { return &handles_; }
 
@@ -441,6 +442,7 @@ public:
     std::atomic<uint64_t> cacheHits{0}, cacheMisses{0}, full{0};
     double tsPeriod = 1.0;
     bool validation = false;
+    ValidationState validationRead;
 
 private:
     uint32_t memoryType(uint32_t bits, std::initializer_list<VkMemoryPropertyFlags> prefs) const;
@@ -573,6 +575,22 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     ici.ppEnabledExtensionNames = iext.data();
     ici.pNext = validation ? static_cast<void*>(&vf) : (debugUtils ? static_cast<void*>(&mi) : nullptr);
     if (vkCreateInstance(&ici, nullptr, &instance) != VK_SUCCESS) return fail("no Vulkan instance");
+    {
+        // What validation the instance has: the layers it was created with, and any the loader adds from the
+        // environment (it enables those without the application naming them).
+        std::string layers;
+        for (const char* l : ilayers) layers += std::string(layers.empty() ? "" : ",") + l;
+        const char* injected[] = {"VK_INSTANCE_LAYERS", "VK_LOADER_LAYERS_ENABLE"};
+        bool fromEnv = false;
+        std::string env;
+        for (const char* name : injected)
+            if (const char* v = std::getenv(name); v && *v) {
+                env += std::string(env.empty() ? "" : "; ") + name + "=" + v;
+                fromEnv |= std::strstr(v, "validation") != nullptr;
+            }
+        validationRead.api = validation || fromEnv;
+        validationRead.detail = "instance layers [" + layers + "]" + (env.empty() ? "" : "; " + env);
+    }
     if (debugUtils) {
         auto create = reinterpret_cast<PFN_vkCreateDebugUtilsMessengerEXT>(
             vkGetInstanceProcAddr(instance, "vkCreateDebugUtilsMessengerEXT"));
@@ -755,7 +773,8 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
             exclude("timestamps", "a Vulkan driver on an Apple GPU (KosmicKrisp): its timestamps do not bracket the "
                                   "work between them (cpp/rhi measured it), so the device reports none");
         if (!F.transferQueue) exclude("transferQueue", "one queue family: no transfer queue (M4's cases)");
-        o << "}}";
+        o << "},\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
+          << ",\"shader\":false,\"detail\":\"" << jsonEscape(validationRead.detail) << "\"}}";
         manifest_ = o.str();
     }
     if (!F.requiredFeatures)

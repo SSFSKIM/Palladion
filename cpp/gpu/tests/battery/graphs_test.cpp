@@ -57,5 +57,21 @@ TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {
     }
 }
 
+// A row measured without validation refuses a device that validates, by what the device reports it set up, not by
+// the options asked for (design section 17); its tag names what was read.
+TEST(TimedRows, ADeviceThatValidatesIsRefusedByWhatItReports) {
+    auto t = trace::TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    EXPECT_TRUE(testkit::unvalidated(d));
+    EXPECT_EQ(testkit::validationTag(d), "validation off");
+    t->setValidationState({true, false, "instance layers [VK_LAYER_KHRONOS_validation]"});
+    const auto refused = testkit::unvalidated(d);
+    EXPECT_FALSE(refused);
+    EXPECT_NE(std::string(refused.message()).find("VK_LAYER_KHRONOS_validation"), std::string::npos) << refused.message();
+    t->setValidationState({false, true, "MTL_SHADER_VALIDATION=1"});
+    EXPECT_FALSE(testkit::unvalidated(d)) << "shader validation alone";
+    EXPECT_EQ(testkit::validationTag(d), "validation ON (shader: MTL_SHADER_VALIDATION=1)");
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery

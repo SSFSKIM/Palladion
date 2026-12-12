@@ -293,6 +293,7 @@ public:
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override { return buffer ? bufferOf(buffer).gpuAddress : 0; }
     std::string manifest() const override { return manifest_; }
+    ValidationState validationState() const override { return validationRead; }
     uint64_t tableAddress() const override { return resourceTable.gpuAddress; }
     CacheStats cacheStats() const override { return {cacheHits.load(), cacheMisses.load()}; }
     std::vector<std::pair<double, double>> commitTimes(Serial s) const override {
@@ -325,6 +326,7 @@ public:
     id<MTL4CounterHeap> tsHeaps[kTimestampHeaps];
     id<MTLEvent> tsEvent;
     bool apiValidation = false;
+    ValidationState validationRead;
     double nsPerTick = 1.0;
 
 private:
@@ -419,6 +421,20 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
         return x && std::strcmp(x, "1") == 0;
     };
     apiValidation = envOn("MTL_DEBUG_LAYER");
+    {
+        // Validation as this process has it: any value but "0" counts (Metal reads these when the process starts), and
+        // the device's class is recorded beside them (the debug layer wraps the device).
+        auto envSet = [](const char* v) -> std::string {
+            const char* x = std::getenv(v);
+            return x ? x : "";
+        };
+        const std::string layer = envSet("MTL_DEBUG_LAYER"), shader = envSet("MTL_SHADER_VALIDATION");
+        validationRead.api = !layer.empty() && layer != "0";
+        validationRead.shader = !shader.empty() && shader != "0";
+        validationRead.detail = "MTL_DEBUG_LAYER=" + (layer.empty() ? std::string("(unset)") : layer) +
+                                "; MTL_SHADER_VALIDATION=" + (shader.empty() ? std::string("(unset)") : shader) +
+                                "; device class " + NSStringFromClass([device class]).UTF8String;
+    }
     if (opt.validation && !(apiValidation && envOn("MTL_SHADER_VALIDATION")))
         return fail("validation asked for, and MTL_DEBUG_LAYER=1 and MTL_SHADER_VALIDATION=1 are not both set for this "
                     "process (Metal reads them when the process starts)");
@@ -509,6 +525,9 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
           << ",\"recommendedMaxWorkingSetSize\":" << device.recommendedMaxWorkingSetSize
           << ",\"maxBufferLength\":" << device.maxBufferLength << ",\"timestampFrequency\":" << freq
           << ",\"sampleCounts\":" << F.sampleCounts << ",\"apiValidation\":" << (apiValidation ? "true" : "false")
+          << ",\"validation\":{\"api\":" << (validationRead.api ? "true" : "false")
+          << ",\"shader\":" << (validationRead.shader ? "true" : "false") << ",\"detail\":\""
+          << jsonEscape(validationRead.detail) << "\"}"
           << ",\"class\":\"" << (F.appleFamily >= 7 ? "apple_tile" : "none") << "\"}";
         manifest_ = o.str();
     }

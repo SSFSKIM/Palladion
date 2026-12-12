@@ -64,6 +64,7 @@ struct LongLoad {
             if (testkit::required()) FAIL() << "no device: " << why;
             GTEST_SKIP() << "no device: " << why;
         }
+        ASSERT_TRUE(testkit::unvalidated(*d));  // the cases are timed without validation, as the device reports it
         if (!d->facts().timestamps) GTEST_SKIP() << "no timestamps";
         write = d->computePipeline({shaders::basics(), "csWrite", "load"});
         ASSERT_TRUE(write);
@@ -82,6 +83,7 @@ struct LongLoad {
         std::printf("[gpu-hang] %s: %s = %s\n", name.c_str(), key.c_str(), value.c_str());
     }
     void recordRun(const std::string& name, double longStart, double longEnd, double nextStart) {
+        record(name, "validation", testkit::validationTag(*d));
         record(name, "loads", std::to_string(count) + " of " + std::to_string(double(each) / 1e6) + " ms");
         record(name, "long-commit-s", std::to_string(longEnd - longStart));
         record(name, "release-s", nextStart > 0 && longStart > 0 ? std::to_string(nextStart - longStart) : "unknown");
