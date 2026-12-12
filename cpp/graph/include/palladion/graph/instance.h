@@ -222,6 +222,12 @@ struct InstanceContext {
   /// implementation has a record callback and is not in the set fails to instantiate, by name. Null: an instance to
   /// inspect only (a plan's tool), whose recording is refused.
   std::shared_ptr<const Pipelines> pipelines;
+  /// The device the instance is admitted and recorded on: each unit's reservation is its Device::need (a texture as the
+  /// backend places it, padding and alignment included), and so is what `growth` asks for. Required with `pipelines`,
+  /// and the device they were warmed on. Null: an instance to inspect only, sized by the device-free needOf, a lower
+  /// bound. The device reaches the instance only: the plan, its memo key and everything `lower` reads stay
+  /// device-free (L1).
+  gpu::Device* device = nullptr;
 };
 
 /// A node of the instance's own lowering, or a fused form's chain.
@@ -393,7 +399,7 @@ using UnitOutcome = std::vector<SegmentOutcome>;
 std::optional<std::uint32_t> cutoff(const UnitOutcome& outcome);
 
 /// What a unit that continues a frame (a retry's) needs the frame to grow by before it is recorded: its reservation's
-/// total less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
+/// total (the device's need, InstanceContext::device) less what the frame has free. The frame still holds what the previous recording kept (carried or not) when
 /// the new graph binds, and the retry may size a pool larger, so N4 grows the frame by this (Frame::grow) first.
 std::uint64_t growth(const Unit& unit, const gpu::Frame& frame);
 

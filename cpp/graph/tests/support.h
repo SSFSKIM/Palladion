@@ -74,6 +74,7 @@ struct World {
     x.plan = &p;
     x.registry = snapshot();
     x.pipelines = pipelines();
+    x.device = &td->device();
     x.preset = &pr;
     x.resolver = &res;
     x.chooser = ch;
