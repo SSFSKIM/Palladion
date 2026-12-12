@@ -19,6 +19,7 @@
 #include <chrono>
 #include <thread>
 #include <unordered_map>
+#include <utility>
 
 namespace palladion::gpu::detail {
 
