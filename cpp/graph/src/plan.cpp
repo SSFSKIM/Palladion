@@ -1,0 +1,752 @@
+#include "palladion/graph/plan.h"
+
+#include <algorithm>
+#include <cstdio>
+#include <map>
+#include <set>
+#include <tuple>
+
+#include "palladion/scene/encoder.h"
+
+namespace palladion::graph {
+
+namespace {
+
+// ---- Encoding -------------------------------------------------------------------------------------------------
+
+void put_text(scene::Encoder& e, std::string_view s) { e.u64(s.size()).raw(s.data(), s.size()); }
+
+void put_value(scene::Encoder& e, const Value& v) {
+  e.u8(std::uint8_t(v.type));
+  switch (v.type) {
+    case ParamType::F32:
+      e.u8(v.count);
+      for (std::size_t k = 0; k < v.count; ++k) e.f32(v.f[k]);
+      break;
+    case ParamType::U32:
+    case ParamType::Enum:
+    case ParamType::Bool: e.u32(v.u); break;
+    case ParamType::I32: e.u32(std::uint32_t(v.i)); break;
+    case ParamType::Hash: e.hash(v.hash); break;
+  }
+}
+
+void put_type(scene::Encoder& e, const ProductType& t) {
+  e.u8(std::uint8_t(t.domain)).u8(std::uint8_t(t.structure)).u8(std::uint8_t(t.coverage));
+  e.u32(t.raster.view).u8(std::uint8_t(t.raster.grid.kind)).u32(t.raster.grid.num).u32(t.raster.grid.den);
+  e.u32(t.raster.grid.width).u32(t.raster.grid.height).present(t.raster.pattern.has_value());
+  if (t.raster.pattern) e.u32(*t.raster.pattern);
+}
+
+std::vector<std::pair<std::string, Value>> shape_params(const Node& n) {
+  std::vector<std::pair<std::string, Value>> out;
+  for (std::size_t p = 0; p < n.params.size(); ++p)
+    if (n.kind->params[p].shape) out.emplace_back(n.kind->params[p].name, n.params[p]);
+  return out;
+}
+
+// ---- Printing -------------------------------------------------------------------------------------------------
+
+std::string fmt_value(const Value& v) {
+  char buf[64];
+  switch (v.type) {
+    case ParamType::F32: {
+      std::string s = "[";
+      for (std::size_t k = 0; k < v.count; ++k) {
+        std::snprintf(buf, sizeof buf, "%s%a", k ? " " : "", double(v.f[k]));
+        s += buf;
+      }
+      return s + "]";
+    }
+    case ParamType::U32:
+    case ParamType::Enum:
+    case ParamType::Bool: return std::to_string(v.u);
+    case ParamType::I32: return std::to_string(v.i);
+    case ParamType::Hash: return v.hash.hex().substr(0, 16);
+  }
+  return "?";
+}
+
+const char* access_name(gpu::Access a) {
+  switch (a) {
+    case gpu::Access::Read: return "R";
+    case gpu::Access::Write: return "W";
+    case gpu::Access::ReadWrite: return "RW";
+  }
+  return "?";
+}
+
+const char* pass_kind_name(gpu::PassKind k) {
+  switch (k) {
+    case gpu::PassKind::Compute: return "compute";
+    case gpu::PassKind::Render: return "render";
+    case gpu::PassKind::Copy: return "copy";
+    case gpu::PassKind::Fill: return "fill";
+    case gpu::PassKind::Native: return "native";
+    case gpu::PassKind::HandOff: return "handoff";
+    case gpu::PassKind::Timestamp: return "timestamp";
+  }
+  return "?";
+}
+
+const char* axis_name(Axis a) {
+  switch (a) {
+    case Axis::None: return "-";
+    case Axis::Step: return "step";
+    case Axis::Band: return "band";
+    case Axis::Tile: return "tile";
+  }
+  return "?";
+}
+
+const char* storage_name(Storage s) {
+  switch (s) {
+    case Storage::Local: return "local";
+    case Storage::Shared: return "shared";
+  }
+  return "?";
+}
+
+const char* root_name(RootKind k) {
+  switch (k) {
+    case RootKind::Output: return "output";
+    case RootKind::CacheWrite: return "cache";
+    case RootKind::Ids: return "ids";
+  }
+  return "?";
+}
+
+std::string fmt_ref(const SlotRef& r) {
+  std::string s;
+  switch (r.space) {
+    case SlotRef::Space::Own: return "own" + std::to_string(r.index);
+    case SlotRef::Space::Input:
+      s = "in" + std::to_string(r.index) + "[" + (r.element == SlotRef::kStep ? std::string("step") : std::to_string(r.element)) + "]";
+      if (r.product == Port::Ids) s += ".ids";
+      break;
+    case SlotRef::Space::Output: s = r.index == std::uint32_t(Port::Ids) ? "out.ids" : "out"; break;
+  }
+  if (r.link) s = "link" + std::to_string(r.link) + "." + s;
+  if (r.component != SlotRef::kAll) s += "." + std::to_string(r.component);
+  return s;
+}
+
+void print_fragment(std::string& o, const Fragment& f, const std::string& indent) {
+  for (std::size_t i = 0; i < f.slots.size(); ++i) {
+    const SlotTemplate& t = f.slots[i];
+    o += indent + "slot " + std::to_string(i) + " " + t.role + " " +
+         (t.kind == gpu::SlotKind::Texture ? "texture fmt " + std::to_string(std::uint32_t(t.format)) + " usage " +
+                                                  std::to_string(t.usage) + " samples " + std::to_string(t.samples)
+                                            : std::string("bytes mem ") + std::to_string(std::uint32_t(t.memory))) +
+         "\n";
+  }
+  for (std::size_t i = 0; i < f.passes.size(); ++i) {
+    const PassTemplate& p = f.passes[i];
+    o += indent + "pass " + std::to_string(i) + " " + p.name + " " + pass_kind_name(p.kind) + " flags " +
+         std::to_string(p.flags) + " per " + axis_name(p.repeat) + ":";
+    for (const UseTemplate& u : p.uses) {
+      o += " " + fmt_ref(u.slot) + ":" + access_name(u.access) + "@" + std::to_string(u.stages);
+      if (u.parts == UseTemplate::kPerRepetition) o += "/part-per-rep";
+      else if (u.parts) o += "/part" + std::to_string(u.part) + "of" + std::to_string(u.parts);
+      if (u.accumulate) o += "/acc";
+    }
+    o += "\n";
+  }
+  for (const JudgedPoint& j : f.judged) {
+    o += indent + "judged " + j.name + ":";
+    for (std::uint32_t r : j.readbacks) o += " own" + std::to_string(r);
+    o += "\n";
+  }
+  if (!f.capacities.empty()) {
+    o += indent + "capacities:";
+    for (const std::string& c : f.capacities) o += " " + c;
+    o += "\n";
+  }
+  if (f.cpu) o += indent + "cpu\n";
+}
+
+// ---- Lowering helpers -----------------------------------------------------------------------------------------
+
+/// What a fragment names that it has not, or "".
+std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
+                           std::span<const PortForms* const> forms, const Registry& reg, const std::vector<ChainLink>* chain) {
+  const auto comps = [&](const std::string& form) -> std::size_t {
+    const Form* x = reg.form(form);
+    return x ? x->components.size() : 0;
+  };
+  for (std::size_t s = 0; s < f.slots.size(); ++s) {
+    const SlotTemplate& t = f.slots[s];
+    if (t.kind == gpu::SlotKind::Texture && t.format == gpu::Format::Undefined)
+      return "own slot " + std::to_string(s) + " '" + t.role + "' is a texture with no format";
+  }
+  for (std::size_t p = 0; p < f.passes.size(); ++p) {
+    const PassTemplate& pt = f.passes[p];
+    const std::string where = "pass " + std::to_string(p) + " '" + pt.name + "'";
+    if (pt.kind == gpu::PassKind::HandOff || pt.kind == gpu::PassKind::Timestamp)
+      return where + " is a hand-off or a timestamp, which the lowering places";
+    for (const UseTemplate& u : pt.uses) {
+      const SlotRef& r = u.slot;
+      if (r.link >= shapes.size()) return where + " names link " + std::to_string(r.link);
+      const NodeShape& sh = shapes[r.link];
+      switch (r.space) {
+        case SlotRef::Space::Own:
+          if (r.index >= f.slots.size()) return where + " names own slot " + std::to_string(r.index);
+          break;
+        case SlotRef::Space::Input: {
+          if (r.index >= sh.inputs.size()) return where + " names input port " + std::to_string(r.index);
+          if (chain && r.link > 0 && r.index == (*chain)[r.link].port)
+            return where + " reads the product the fused form elides (link " + std::to_string(r.link) + ", port " +
+                   std::to_string(r.index) + ")";
+          const auto& port = sh.inputs[r.index];
+          if (r.element != SlotRef::kStep && (r.element < 0 || std::size_t(r.element) >= port.size()))
+            return where + " names element " + std::to_string(r.element) + " of port " + std::to_string(r.index);
+          if (r.component != SlotRef::kAll && r.product == Port::Main)
+            for (const InputShape& in : port)
+              if (!in.form.empty() && r.component >= comps(in.form))
+                return where + " names component " + std::to_string(r.component) + " of form '" + in.form + "'";
+          break;
+        }
+        case SlotRef::Space::Output: {
+          if (r.index > std::uint32_t(Port::Ids)) return where + " names output port " + std::to_string(r.index);
+          const bool ids = r.index == std::uint32_t(Port::Ids);
+          if (ids && !kinds[r.link]->ids) return where + " writes ids, and kind '" + sh.kind + "' has no ids port";
+          if (!ids && chain && r.link + 1 != shapes.size())
+            return where + " writes link " + std::to_string(r.link) + "'s main product, which the fused form elides";
+          const std::string& form = ids ? forms[r.link]->ids : forms[r.link]->main;
+          if (r.component != SlotRef::kAll && r.component >= comps(form))
+            return where + " names component " + std::to_string(r.component) + " of form '" + form + "'";
+          break;
+        }
+      }
+      if (u.parts != 0 && u.parts != UseTemplate::kPerRepetition && u.part >= u.parts)
+        return where + " writes part " + std::to_string(u.part) + " of " + std::to_string(u.parts);
+      if ((u.parts != 0 || u.accumulate) && u.access == gpu::Access::Read)
+        return where + " declares a read as a part or an accumulator";
+    }
+  }
+  for (const JudgedPoint& j : f.judged) {
+    if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
+    for (std::uint32_t r : j.readbacks)
+      if (r >= f.slots.size() || f.slots[r].kind != gpu::SlotKind::Bytes || f.slots[r].memory != gpu::Memory::Readback)
+        return "judged point '" + j.name + "' names own slot " + std::to_string(r) + ", which is no Readback slot";
+  }
+  std::set<std::string> caps(f.capacities.begin(), f.capacities.end());
+  if (caps.size() != f.capacities.size()) return "a capacity is named twice";
+  return {};
+}
+
+}  // namespace
+
+// ---- The shape ------------------------------------------------------------------------------------------------
+
+Canonical canonical(const Graph& g) {
+  const std::vector<Node>& nodes = g.nodes();
+  const std::uint32_t n = std::uint32_t(nodes.size());
+  const auto producer = [](const Input& in) -> std::optional<std::uint32_t> {
+    if (in.from == Input::From::Node || (in.from == Input::From::OtherFrame && in.present)) return in.node.index;
+    return std::nullopt;
+  };
+
+  // Nodes reached through a port with an offset: another frame of the job wants each, and none is elided.
+  std::vector<std::uint8_t> offset_read(n, 0);
+  for (const Node& x : nodes)
+    for (const auto& port : x.inputs)
+      for (const Input& in : port)
+        if (in.from == Input::From::OtherFrame && in.present) offset_read[in.node.index] = 1;
+
+  // The shape of what each node reaches, bottom-up (nodes are in a topological order): roots of one kind are ordered by
+  // it, so that they are ordered by shape and not by the order they were added. Taken only when such an order is
+  // needed.
+  bool need_reach = false;
+  for (std::size_t a = 0; a < g.roots().size() && !need_reach; ++a)
+    for (std::size_t b = a + 1; b < g.roots().size(); ++b)
+      if (g.roots()[a].kind == g.roots()[b].kind) need_reach = true;
+  std::vector<ir::Hash> reach(need_reach ? n : 0);
+  for (std::uint32_t i = 0; need_reach && i < n; ++i) {
+    const Node& x = nodes[i];
+    scene::Encoder e("palladion.graph.shape-reach.v1");
+    put_text(e, x.kind->id);
+    for (std::size_t p = 0; p < x.params.size(); ++p)
+      if (x.kind->params[p].shape) put_value(e, x.params[p]);
+    put_type(e, x.type);
+    e.u64(x.inputs.size());
+    for (const auto& port : x.inputs) {
+      e.u64(port.size());
+      for (const Input& in : port) {
+        e.u8(std::uint8_t(in.from));
+        if (in.from == Input::From::OtherFrame) e.u32(std::uint32_t(in.offset)).u8(in.present);
+        if (const auto from = producer(in)) e.hash(reach[*from]);
+      }
+    }
+    e.u32(std::uint32_t(x.frame)).u8(offset_read[i]).u8(x.place_read);
+    reach[i] = e.done();
+  }
+
+  // Ids: an ids root's node and every node with an ids port it reaches through ports of its own frame (the entity
+  // buffer is composited by the nodes that composite the picture). What is live (what the picture and the roots reach,
+  // other frames' nodes included) is what the canonical walk below visits.
+  std::vector<std::uint8_t> ids(n, 0);
+  for (const Root& r : g.roots())
+    if (r.kind == RootKind::Ids) {
+      ids[r.node] = 1;
+      std::vector<std::uint8_t> seen(n, 0);
+      std::vector<std::uint32_t> stack{r.node};
+      while (!stack.empty()) {
+        const std::uint32_t v = stack.back();
+        stack.pop_back();
+        if (seen[v]) continue;
+        seen[v] = 1;
+        if (nodes[v].kind->ids) ids[v] = 1;
+        for (const auto& port : nodes[v].inputs)
+          for (const Input& in : port)
+            if (in.from == Input::From::Node) stack.push_back(in.node.index);
+      }
+    }
+
+  // The canonical order: post-order over inputs, port by port, element by element.
+  std::vector<std::int64_t> canon(n, -1);
+  std::vector<std::uint32_t> order;
+  order.reserve(n);
+  std::vector<std::uint8_t> pushed(n, 0);
+  struct Frame {
+    std::uint32_t v, port, element;
+  };
+  std::vector<Frame> stack;
+  const auto visit = [&](std::uint32_t start) {
+    if (pushed[start]) return;
+    pushed[start] = 1;
+    stack.push_back({start, 0, 0});
+    while (!stack.empty()) {
+      Frame& f = stack.back();
+      const auto& ins = nodes[f.v].inputs;
+      std::optional<std::uint32_t> next;
+      while (!next && f.port < ins.size()) {
+        if (f.element >= ins[f.port].size()) {
+          ++f.port;
+          f.element = 0;
+          continue;
+        }
+        const Input& in = ins[f.port][f.element++];
+        if (const auto from = producer(in); from && !pushed[*from]) next = *from;
+      }
+      if (next) {
+        pushed[*next] = 1;
+        stack.push_back({*next, 0, 0});
+        continue;
+      }
+      canon[f.v] = std::int64_t(order.size());
+      order.push_back(f.v);
+      stack.pop_back();
+    }
+  };
+  visit(g.picture_index());
+  std::vector<std::tuple<std::uint8_t, ir::Hash, std::uint32_t>> starts;
+  for (const Root& r : g.roots()) starts.emplace_back(std::uint8_t(r.kind), need_reach ? reach[r.node] : ir::Hash{}, r.node);
+  std::sort(starts.begin(), starts.end());
+  for (const auto& [k, h, v] : starts) visit(v);
+
+  Canonical c;
+  GraphShape& s = c.shape;
+  c.graph_node = order;
+  s.nodes.reserve(order.size());
+  for (std::uint32_t v : order) {
+    const Node& x = nodes[v];
+    ShapeNode sn;
+    sn.kind = x.kind->id;
+    sn.shape = shape_params(x);
+    sn.type = x.type;
+    sn.ids = ids[v] && x.kind->ids;
+    sn.frame = x.frame;
+    sn.offset_read = offset_read[v];
+    sn.place_read = x.place_read;
+    for (const auto& port : x.inputs) {
+      std::vector<ShapeInput> elems;
+      for (const Input& in : port) {
+        ShapeInput si;
+        si.from = in.from == Input::From::Absent  ? InputShape::From::Absent
+                  : in.from == Input::From::Node ? InputShape::From::Node
+                                                 : InputShape::From::OtherFrame;
+        if (const auto from = producer(in)) si.node = std::uint32_t(canon[*from]);
+        if (in.from == Input::From::OtherFrame) {
+          si.offset = in.offset;
+          si.present = in.present;
+        }
+        elems.push_back(si);
+      }
+      sn.inputs.push_back(std::move(elems));
+    }
+    s.nodes.push_back(std::move(sn));
+  }
+  for (const Root& r : g.roots()) s.roots.push_back({r.kind, std::uint32_t(canon[r.node])});
+  std::sort(s.roots.begin(), s.roots.end(), [](const Root& a, const Root& b) {
+    return std::tie(a.kind, a.node) < std::tie(b.kind, b.node);
+  });
+  s.picture = std::uint32_t(canon[g.picture_index()]);
+
+  scene::Encoder e("palladion.graph.shape.v1");
+  e.u64(s.nodes.size());
+  for (const ShapeNode& sn : s.nodes) {
+    put_text(e, sn.kind);
+    e.u64(sn.shape.size());
+    for (const auto& [name, v] : sn.shape) {
+      put_text(e, name);
+      put_value(e, v);
+    }
+    put_type(e, sn.type);
+    e.u8(sn.ids).u32(std::uint32_t(sn.frame)).u8(sn.offset_read).u8(sn.place_read).u64(sn.inputs.size());
+    for (const auto& port : sn.inputs) {
+      e.u64(port.size());
+      for (const ShapeInput& in : port) e.u8(std::uint8_t(in.from)).u32(in.node).u32(std::uint32_t(in.offset)).u8(in.present);
+    }
+  }
+  e.u64(s.roots.size());
+  for (const Root& r : s.roots) e.u8(std::uint8_t(r.kind)).u32(r.node);
+  e.u32(s.picture);
+  s.hash = e.done();
+  return c;
+}
+
+// ---- The plan -------------------------------------------------------------------------------------------------
+
+std::optional<std::uint32_t> Plan::product(std::uint32_t node, Port port) const {
+  const PlanNode& n = nodes[node];
+  return port == Port::Main ? n.main : n.ids;
+}
+
+std::string Plan::print() const {
+  std::string o = std::string("plan ") + gpu::className(context.device_class) + " samples " +
+                  std::to_string(context.samples) + " steps " + std::to_string(context.shutter_steps) + " tuning";
+  for (const auto& [k, v] : context.tuning) o += " " + k + "=" + std::to_string(v);
+  o += "\n";
+  for (std::size_t i = 0; i < nodes.size(); ++i) {
+    const PlanNode& n = nodes[i];
+    o += "node " + std::to_string(i) + " " + n.shape.kind + " group " + n.group + " steps " +
+         std::to_string(n.shape.steps) + (n.shape.ids ? " ids" : "") +
+         (n.frame ? " frame " + std::to_string(n.frame) : std::string()) + " type " + to_string(n.shape.type);
+    for (const auto& [k, v] : n.shape.shape) o += " " + k + "=" + fmt_value(v);
+    o += " inputs";
+    for (std::size_t p = 0; p < n.wiring.size(); ++p) {
+      o += " [";
+      for (std::size_t e = 0; e < n.wiring[p].size(); ++e) {
+        const ShapeInput& in = n.wiring[p][e];
+        const InputShape& is = n.shape.inputs[p][e];
+        o += e ? " " : "";
+        switch (in.from) {
+          case InputShape::From::Absent: o += "-"; break;
+          case InputShape::From::Node: o += std::to_string(in.node); break;
+          case InputShape::From::OtherFrame:
+            o += "f" + std::string(in.offset > 0 ? "+" : "") + std::to_string(in.offset);
+            o += in.present ? "@" + std::to_string(in.node) : std::string("(absent)");
+            break;
+        }
+        if (!is.form.empty()) o += ":" + is.form;
+      }
+      o += "]";
+    }
+    o += "\n";
+    for (std::size_t m = 0; m < n.fragments.size(); ++m) {
+      o += "  member " + n.members[m] + "\n";
+      print_fragment(o, n.fragments[m], "    ");
+      if (m < n.ids_fragments.size()) {
+        o += "  member " + n.members[m] + " with ids\n";
+        print_fragment(o, n.ids_fragments[m], "    ");
+      }
+    }
+  }
+  for (std::size_t i = 0; i < products.size(); ++i) {
+    const PlanProduct& p = products[i];
+    o += "product " + std::to_string(i) + " node " + std::to_string(p.node) + (p.port == Port::Ids ? " ids" : " main") +
+         " form " + p.form + " " + storage_name(p.storage) + " reads " + std::to_string(p.reads) +
+         (p.root ? " root" : "") + (p.offset_read ? " offset-read" : "") + (p.place_read ? " place-read" : "") + "\n";
+  }
+  for (std::size_t i = 0; i < chains.size(); ++i) {
+    o += "chain " + std::to_string(i) + " " + chains[i].id + " nodes";
+    for (std::uint32_t v : chains[i].nodes) o += " " + std::to_string(v);
+    o += " elides";
+    for (std::uint32_t q : chains[i].elides) o += " " + std::to_string(q);
+    o += " shared";
+    for (std::uint32_t q : chains[i].shared) o += " " + std::to_string(q);
+    o += "\n";
+    print_fragment(o, chains[i].fragment, "    ");
+    if (chains[i].with_ids) {
+      o += "  with ids\n";
+      print_fragment(o, chains[i].ids_fragment, "    ");
+    }
+  }
+  o += "roots";
+  for (const Root& r : roots) o += std::string(" ") + root_name(r.kind) + ":" + std::to_string(r.node);
+  o += " picture " + std::to_string(picture) + "\n";
+  return o;
+}
+
+ir::Hash Plan::hash() const {
+  const std::string s = print();
+  return ir::blake3({reinterpret_cast<const std::uint8_t*>(s.data()), s.size()});
+}
+
+ir::Hash tuning_hash(const ResolvedPreset& preset) {
+  scene::Encoder e("palladion.graph.tuning.v1");
+  if (preset.table.tuning) {
+    e.u64(preset.table.tuning->entries.size());
+    for (const auto& t : preset.table.tuning->entries) {
+      put_text(e, t->name);
+      e.u64(t->value);
+    }
+  }
+  return e.done();
+}
+
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+  return {shape.hash, preset.key, tuning_hash(preset), registry.content_hash()};
+}
+
+Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry& reg) {
+  const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
+  const std::optional<gpu::DeviceClass> on = gpu_class(preset.table.device_class);
+  if (!on)
+    return fail("the preset's device class " + std::to_string(std::uint32_t(preset.table.device_class)) +
+                " names no class of the layer");
+  const gpu::DeviceClass cls = *on;
+  auto plan = std::make_shared<Plan>();
+  Plan& P = *plan;
+  P.context.device_class = cls;
+  if (preset.table.settings) {
+    P.context.samples = preset.table.settings->samples_3d;
+    P.context.shutter_steps = preset.table.settings->shutter_steps;
+  }
+  if (preset.table.tuning)
+    for (const auto& t : preset.table.tuning->entries) P.context.tuning.emplace_back(t->name, t->value);
+  std::sort(P.context.tuning.begin(), P.context.tuning.end());
+  const std::uint32_t N = std::uint32_t(s.nodes.size());
+  const auto who = [&](std::uint32_t i) { return "node " + std::to_string(i) + " (" + s.nodes[i].kind + ")"; };
+
+  // Each node's resolved group and its members registered for the class, whatever the device's facts (the chooser
+  // picks among those whose needs hold, at instantiation), and their forms.
+  std::vector<std::vector<const Implementation*>> impls(N);
+  std::vector<const NodeKind*> kinds(N);
+  P.nodes.resize(N);
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const ShapeNode& sn = s.nodes[i];
+    PlanNode& pn = P.nodes[i];
+    kinds[i] = reg.kind(sn.kind);
+    if (!kinds[i]) return fail(who(i) + ": the kind is not registered");
+    pn.group = std::string(preset.group(sn.kind));
+    pn.frame = sn.frame;
+    if (pn.group.empty())
+      return fail(who(i) + ": the preset resolved no implementation of the kind on " + gpu::className(cls));
+    for (const Implementation* impl : reg.members(sn.kind, pn.group)) {
+      if (!impl->runs_on(cls)) continue;
+      if (!impl->exec.plan) return fail(who(i) + ": implementation '" + impl->id + "' has no plan fragment");
+      pn.members.push_back(impl->id);
+      impls[i].push_back(impl);
+    }
+    if (impls[i].empty()) return fail(who(i) + ": group '" + pn.group + "' has no member on " + gpu::className(cls));
+    if (impls[i][0]->forms.main.empty())
+      return fail(who(i) + ": implementation '" + impls[i][0]->id + "' names no form for its main product");
+    if (sn.ids && impls[i][0]->forms.ids.empty())
+      return fail(who(i) + ": its ids are demanded and implementation '" + impls[i][0]->id + "' names no ids form");
+  }
+  const auto main_form = [&](std::uint32_t i) -> const std::string& { return impls[i][0]->forms.main; };
+
+  // Each node's shape as a fragment sees it; the forms its inputs arrive in, checked against what it reads.
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const ShapeNode& sn = s.nodes[i];
+    PlanNode& pn = P.nodes[i];
+    pn.shape.kind = sn.kind;
+    pn.shape.shape = sn.shape;
+    pn.shape.type = sn.type;
+    pn.shape.ids = sn.ids;
+    pn.wiring = sn.inputs;
+    const PortForms& reads = impls[i][0]->forms;
+    for (std::size_t p = 0; p < sn.inputs.size(); ++p) {
+      std::vector<InputShape> elems;
+      if (kinds[i]->inputs[p].list) pn.shape.steps = std::max<std::uint32_t>(pn.shape.steps, std::uint32_t(sn.inputs[p].size()));
+      const std::vector<std::string>* accepted = p < reads.inputs.size() && !reads.inputs[p].empty() ? &reads.inputs[p] : nullptr;
+      for (const ShapeInput& in : sn.inputs[p]) {
+        InputShape is;
+        is.from = in.from;
+        is.offset = in.offset;
+        if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present)) {
+          is.type = s.nodes[in.node].type;
+          is.form = main_form(in.node);
+        }
+        if (!is.form.empty() && accepted && std::find(accepted->begin(), accepted->end(), is.form) == accepted->end()) {
+          std::string list;
+          for (const std::string& f : *accepted) list += (list.empty() ? "" : ", ") + f;
+          return fail(who(i) + ", port '" + kinds[i]->inputs[p].name + "': it arrives in form '" + is.form +
+                      "', and group '" + pn.group + "' reads only " + list);
+        }
+        elems.push_back(std::move(is));
+      }
+      pn.shape.inputs.push_back(std::move(elems));
+    }
+  }
+
+  // Products, their reads (through every port, with an offset or not), roots and storage.
+  std::vector<std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>>> readers(N);  // of main products
+  for (std::uint32_t i = 0; i < N; ++i)
+    for (std::uint32_t p = 0; p < s.nodes[i].inputs.size(); ++p)
+      for (std::uint32_t e = 0; e < s.nodes[i].inputs[p].size(); ++e) {
+        const ShapeInput& in = s.nodes[i].inputs[p][e];
+        if (in.from == InputShape::From::Node || (in.from == InputShape::From::OtherFrame && in.present))
+          readers[in.node].emplace_back(i, p, e);
+      }
+  for (std::uint32_t i = 0; i < N; ++i) {
+    const ShapeNode& sn = s.nodes[i];
+    PlanNode& pn = P.nodes[i];
+    PlanProduct m;
+    m.node = i;
+    m.port = Port::Main;
+    m.form = main_form(i);
+    m.reads = std::uint32_t(readers[i].size());
+    m.offset_read = sn.offset_read;
+    m.place_read = sn.place_read;
+    const bool shared = kinds[i]->reuse == Reuse::Shared || sn.offset_read || sn.place_read;
+    m.storage = shared ? Storage::Shared : Storage::Local;
+    if (const Form* f = reg.form(m.form); f && f->surface) m.storage = Storage::Local;
+    pn.main = std::uint32_t(P.products.size());
+    P.products.push_back(m);
+    if (sn.ids) {
+      PlanProduct d;
+      d.node = i;
+      d.port = Port::Ids;
+      d.form = impls[i][0]->forms.ids;
+      pn.ids = std::uint32_t(P.products.size());
+      P.products.push_back(d);
+    }
+  }
+  for (const Root& r : s.roots) {
+    const PlanNode& pn = P.nodes[r.node];
+    if (r.kind == RootKind::Ids) {
+      if (pn.ids) P.products[*pn.ids].root = true;
+    } else {
+      P.products[*pn.main].root = true;
+    }
+  }
+
+  // Fusion: every match, by the shape's conditions, each with the products of `shared` storage it elides. Which
+  // matches an instance takes follows from the resolver's answers for those (L3), in this order.
+  if (P.context.tuning_value("unfused") == 0) {
+    for (const FusedForm* F : reg.fused_forms()) {
+      if (!F->runs_on(cls)) continue;
+      for (std::uint32_t n0 = 0; n0 < N; ++n0) {
+        if (s.nodes[n0].kind != F->chain[0].kind || P.nodes[n0].group != F->chain[0].group) continue;
+        PlanChain c;
+        c.id = F->id;
+        c.nodes = {n0};
+        bool ok = true;
+        for (std::size_t l = 1; l < F->chain.size() && ok; ++l) {
+          const std::uint32_t prev = c.nodes.back();
+          const std::uint32_t q = *P.nodes[prev].main;
+          const PlanProduct& elided = P.products[q];
+          const Form* form = reg.form(elided.form);
+          ok = elided.reads == 1 && !elided.root && !elided.offset_read && form && !form->surface &&
+               !form->rounding.empty();
+          if (!ok) break;
+          const auto& [r, port, element] = readers[prev][0];
+          ok = s.nodes[r].inputs[port][element].from == InputShape::From::Node && s.nodes[r].kind == F->chain[l].kind &&
+               P.nodes[r].group == F->chain[l].group && port == F->chain[l].port;
+          if (!ok) break;
+          c.nodes.push_back(r);
+          c.elides.push_back(q);
+          if (elided.storage == Storage::Shared) c.shared.push_back(q);
+        }
+        if (ok) P.chains.push_back(std::move(c));
+      }
+    }
+    std::stable_sort(P.chains.begin(), P.chains.end(), [](const PlanChain& a, const PlanChain& b) {
+      if (a.nodes.size() != b.nodes.size()) return a.nodes.size() > b.nodes.size();
+      if (a.id != b.id) return a.id < b.id;
+      return a.nodes.front() < b.nodes.front();
+    });
+  }
+
+  // Fragments: each member's for every node, without its ids and, where they are demanded, with them; each match's
+  // fused form's, likewise.
+  for (std::uint32_t i = 0; i < N; ++i) {
+    PlanNode& pn = P.nodes[i];
+    const NodeKind* k = kinds[i];
+    for (int with_ids = 0; with_ids < (pn.shape.ids ? 2 : 1); ++with_ids) {
+      NodeShape shape = pn.shape;
+      shape.ids = with_ids;
+      for (const Implementation* impl : impls[i]) {
+        Fragment f = impl->exec.plan({&shape, 1}, P.context);
+        const PortForms* forms = &impl->forms;
+        if (std::string e = check_fragment(f, {&shape, 1}, {&k, 1}, {&forms, 1}, reg, nullptr); !e.empty())
+          return fail(who(i) + ", implementation '" + impl->id + "'" + (with_ids ? " with ids" : "") + ": " + e);
+        (with_ids ? pn.ids_fragments : pn.fragments).push_back(std::move(f));
+      }
+    }
+  }
+  for (PlanChain& c : P.chains) {
+    const FusedForm* F = nullptr;
+    for (const FusedForm* x : reg.fused_forms())
+      if (x->id == c.id) F = x;
+    std::vector<NodeShape> shapes;
+    std::vector<const NodeKind*> ks;
+    std::vector<const PortForms*> forms;
+    bool any_ids = false;
+    for (std::uint32_t v : c.nodes) {
+      shapes.push_back(P.nodes[v].shape);
+      any_ids |= shapes.back().ids;
+      shapes.back().ids = false;
+      ks.push_back(kinds[v]);
+      forms.push_back(&impls[v][0]->forms);
+    }
+    c.fragment = F->exec.plan(shapes, P.context);
+    if (std::string e = check_fragment(c.fragment, shapes, ks, forms, reg, &F->chain); !e.empty())
+      return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + ": " + e);
+    if (F->ids && any_ids) {
+      for (std::size_t l = 0; l < c.nodes.size(); ++l) shapes[l].ids = P.nodes[c.nodes[l]].shape.ids;
+      c.with_ids = true;
+      c.ids_fragment = F->exec.plan(shapes, P.context);
+      if (std::string e = check_fragment(c.ids_fragment, shapes, ks, forms, reg, &F->chain); !e.empty())
+        return fail("fused form '" + c.id + "' over node " + std::to_string(c.nodes.front()) + " with ids: " + e);
+    }
+  }
+  P.roots = s.roots;
+  P.picture = s.picture;
+  return {plan, {}};
+}
+
+Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+  const PlanKey key = plan_key(shape, preset, registry);
+  {
+    std::lock_guard<std::mutex> l(m_);
+    if (auto it = plans_.find(key); it != plans_.end()) {
+      ++hits_;
+      return {it->second, {}};
+    }
+  }
+  Lowered out = lower(shape, preset, registry);
+  std::lock_guard<std::mutex> l(m_);
+  ++misses_;
+  if (out.plan) plans_.emplace(key, out.plan);
+  return out;
+}
+
+ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry) {
+  const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
+  {
+    std::lock_guard<std::mutex> l(m_);
+    if (auto it = ordered_.find(key); it != ordered_.end()) {
+      ++order_hits_;
+      return it->second;
+    }
+  }
+  auto c = std::make_shared<const Canonical>(canonical(graph));
+  Lowered l = get(c->shape, preset, registry);
+  ShapedPlan out{std::move(c), std::move(l.plan), std::move(l.error)};
+  if (out.plan) {
+    std::lock_guard<std::mutex> lock(m_);
+    ordered_.emplace(key, out);
+  }
+  return out;
+}
+
+std::size_t PlanMemo::size() const {
+  std::lock_guard<std::mutex> l(m_);
+  return plans_.size();
+}
+
+}  // namespace palladion::graph

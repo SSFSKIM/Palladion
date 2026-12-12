@@ -1,6 +1,7 @@
 #include "palladion/graph/preset.h"
 
 #include "palladion/ir/reflect.h"
+#include "palladion/ir/verifier.h"
 
 #include <algorithm>
 #include <map>
@@ -123,7 +124,7 @@ std::optional<std::uint64_t> ResolvedPreset::tuning(std::string_view name) const
 }
 
 std::optional<ResolvedPreset> admit_class_preset(std::span<const std::uint8_t> buffer, std::string* error) {
-  flatbuffers::Verifier verifier(buffer.data(), buffer.size());
+  flatbuffers::Verifier verifier(buffer.data(), buffer.size(), ir::verifier_options());
   if (!verifier.VerifyBuffer<schema::ClassPreset>(nullptr)) return fail(error, "not a ClassPreset buffer");
   const schema::ClassPreset& root = *flatbuffers::GetRoot<schema::ClassPreset>(buffer.data());
   // Verification checks no enum's range: a value no member names (a tier0_mode of 9) is refused here, with its path.
@@ -254,6 +255,11 @@ std::optional<ResolvedPreset> resolve_preset(const schema::PresetT& preset, cons
   fbb.Finish(schema::ClassPreset::Pack(fbb, &out.table));
   out.buffer.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   out.key = ir::canonical_hash(*flatbuffers::GetRoot<schema::ClassPreset>(out.buffer.data()));
+  // What resolution returns, admission takes: the packed table goes through the one check, so a value no member of
+  // its enum names (a native preset's tier0_mode of 9, copied with the settings) is refused here, by admission's path,
+  // and a resolved preset can always be loaded again.
+  std::string refused;
+  if (!admit_class_preset(out.buffer, &refused)) return fail(error, name + ": " + refused);
   return out;
 }
 

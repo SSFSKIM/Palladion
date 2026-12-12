@@ -1,0 +1,837 @@
+// The plan (C12 N3, M2): the same cold and warm, instances that differ only as L2 says, fusion's conditions, the
+// roots, the 3D view's form, and the order key in front of the memo.
+#include <gtest/gtest.h>
+
+#include <algorithm>
+#include <map>
+#include <set>
+
+#include "support.h"
+
+namespace palladion::graph {
+namespace {
+
+using namespace test;
+using gpu::DeviceClass;
+
+// ---- The plan is the same cold and warm ------------------------------------------------------------------------
+
+/// Lowers `g` afresh (no memo) cold, then again after an instance made under each condition: the resolver answering
+/// read, publish, keep and a mix; the capacity table empty and warm (and handed to the test hook t.sneaky reads); the
+/// chooser picking each member. "" when every plan equals the cold one, else the first condition it differed under.
+std::string same_cold_and_warm(World& w, const Graph& g, const ResolvedPreset& pr) {
+  LocalCapacityTable cold_table;
+  sneaky_table = &cold_table;
+  const Planned ref = plan_of(g, pr, w.r);
+  if (!ref.plan) return "the cold lowering failed: " + ref.error;
+  const char* names[] = {"read", "publish", "keep", "a mix"};
+  std::string out;
+  for (int a = 0; a < 4 && out.empty(); ++a)
+    for (int warm = 0; warm < 2 && out.empty(); ++warm)
+      for (std::uint32_t pick = 0; pick < 2 && out.empty(); ++pick) {
+        FixedResolver res(w.td->device(), a == 0 ? Answer::Read : a == 1 ? Answer::Publish : Answer::Keep);
+        if (a == 3) res.by = [](const ProductRequest& q) { return Answer(q.key.bytes[0] % 3); };
+        PickChooser ch(pick);
+        LocalCapacityTable table;
+        const InstanceContext ctx = w.context(g, ref.canonical, *ref.plan, pr, res, &ch, &table);
+        if (warm) {
+          const Instantiated first = instantiate(ctx);
+          if (!first.instance) return std::string("instantiating cold with ") + names[a] + ": " + first.error;
+          for (const CapacityId& id : first.instance->capacities) table.learn(id, 1u << 20);
+        }
+        sneaky_table = &table;
+        const Instantiated in = instantiate(ctx);
+        const Planned again = plan_of(g, pr, w.r);
+        sneaky_table = &cold_table;
+        if (!in.instance) out = std::string("instantiating with ") + names[a] + ": " + in.error;
+        else if (!again.plan || !(*again.plan == *ref.plan))
+          out = std::string("the plan differs with the resolver answering ") + names[a] +
+                (warm ? ", the capacity table warm" : ", the capacity table empty") + ", the chooser picking member " +
+                std::to_string(pick);
+      }
+  sneaky_table = nullptr;
+  return out;
+}
+
+Graph shared_chain(const Registry& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}}); }
+
+/// The ids of the matches an instance took.
+std::vector<std::string> taken(const Instance& I, const Plan& P) {
+  std::vector<std::string> out;
+  for (std::uint32_t c : I.chains) out.push_back(P.chains[c].id);
+  return out;
+}
+
+std::size_t elided(const Instance& I) {
+  return std::size_t(std::count_if(I.answers.begin(), I.answers.end(), [](const ProductAnswer& a) { return a.elided; }));
+}
+
+/// The instance of `g` under one answer for every product (or `by`).
+Instantiated instance_of(World& w, const Graph& g, const Planned& p, const ResolvedPreset& pr, Answer a,
+                         std::function<Answer(const ProductRequest&)> by = {}) {
+  FixedResolver res(w.td->device(), a);
+  res.by = std::move(by);
+  return instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+}
+Graph pool_chain(const Registry& r) {
+  return chain(r, {{"t.pool", seed(1)}, {"t.pool_shared", seed(2)}, {"t.offset", amount(0.5f)}});
+}
+
+TEST(GraphPlan, SameColdAndWarmForEveryTestGraph) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const std::vector<std::pair<std::string, Graph>> graphs = {
+      {"test graph of 40", built(test_graph(w.r, 40))},
+      {"shared chain", shared_chain(w.r)},
+      {"pools", pool_chain(w.r)},
+      {"three segments", three_segments(w.r)},
+  };
+  for (const auto& [name, g] : graphs) EXPECT_EQ(same_cold_and_warm(w, g, pr), "") << name;
+
+  World s(true);
+  const ResolvedPreset p2 = s.preset();
+  EXPECT_EQ(same_cold_and_warm(s, built(today_2d(s.r)), p2), "") << "today's 2D frame";
+  const ResolvedPreset p3 = s.preset({}, 4);
+  EXPECT_EQ(same_cold_and_warm(s, built(today_3d(s.r, 4)), p3), "") << "today's 3D frame";
+}
+
+TEST(GraphPlan, TheChooserPicksMembersWithOtherPassesAndScratch) {
+  // The arm above runs every pick over t.grade, whose two members differ: the instances show they were taken.
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = built(test_graph(w.r, 40));
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  std::size_t passes[2], slots[2];
+  for (std::uint32_t pick = 0; pick < 2; ++pick) {
+    PickChooser ch(pick);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, &ch));
+    ASSERT_TRUE(in.instance) << in.error;
+    passes[pick] = in.instance->units.back().graph.passes.size();
+    slots[pick] = in.instance->units.back().graph.slots.size();
+  }
+  EXPECT_GT(passes[1], passes[0]);
+  EXPECT_GT(slots[1], slots[0]);
+}
+
+TEST(GraphPlan, ShuffledInsertionGivesTheSamePlan) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g0 = built(test_graph(w.r, 60, 0));
+  const Planned p0 = plan_of(g0, pr, w.r);
+  ASSERT_TRUE(p0.plan) << p0.error;
+  for (std::uint32_t shuffle = 1; shuffle <= 4; ++shuffle) {
+    const Graph g = built(test_graph(w.r, 60, shuffle));
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    EXPECT_EQ(p.canonical.shape.hash, p0.canonical.shape.hash) << shuffle;
+    EXPECT_EQ(*p.plan, *p0.plan) << shuffle;
+    EXPECT_EQ(p.plan->hash(), p0.plan->hash()) << shuffle;
+  }
+}
+
+TEST(GraphPlan, TheArmFailsForAFragmentThatReadsTheCapacityTable) {
+  // t.sneaky's fragment reads the capacity table through a test hook: the same arm catches it.
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(w.r, {{"t.pool", seed(1)}, {"t.sneaky", {}}});
+  const std::string why = same_cold_and_warm(w, g, pr);
+  EXPECT_NE(why, "");
+  EXPECT_NE(why.find("the capacity table warm"), std::string::npos) << why;
+}
+
+TEST(GraphPlan, InstancesDifferOnlyAsL2Says) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = shared_chain(w.r);
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const auto shared = std::count_if(p.plan->products.begin(), p.plan->products.end(),
+                                    [](const PlanProduct& q) { return q.storage == Storage::Shared; });
+  ASSERT_EQ(shared, 1);
+
+  FixedResolver res(w.td->device(), Answer::Publish);
+  const Instantiated pub = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  res.answer = Answer::Read;
+  const Instantiated read = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  res.answer = Answer::Keep;
+  const Instantiated keep = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(pub.instance && read.instance && keep.instance) << pub.error << read.error << keep.error;
+
+  // Published: a producer's unit (the fill and the shared tint), then the frame's, which reads the product.
+  ASSERT_EQ(pub.instance->units.size(), 2u);
+  const Unit& producer = pub.instance->units[0];
+  const Unit& host = pub.instance->units[1];
+  EXPECT_EQ(producer.kind, Unit::Kind::Producer);
+  EXPECT_EQ(host.after, std::vector<std::uint32_t>{0});
+
+  // Read: the published instance less the producer's unit.
+  ASSERT_EQ(read.instance->units.size(), 1u);
+  EXPECT_EQ(read.instance->units[0].graph, host.graph);
+  EXPECT_EQ(read.instance->units[0].labels.passes, host.labels.passes);
+  EXPECT_EQ(read.instance->units[0].bindings.slots.size(), host.bindings.slots.size());
+
+  // Kept: no unit of its own; the producer's passes in the host's recording, writing a frame-local slot.
+  ASSERT_EQ(keep.instance->units.size(), 1u);
+  const Unit& k = keep.instance->units[0];
+  std::multiset<std::string> both(producer.labels.passes.begin(), producer.labels.passes.end());
+  both.insert(host.labels.passes.begin(), host.labels.passes.end());
+  EXPECT_EQ(std::multiset<std::string>(k.labels.passes.begin(), k.labels.passes.end()), both);
+  const std::int64_t s = slot_of(k, "t.tint_shared#");
+  ASSERT_GE(s, 0);
+  EXPECT_EQ(k.graph.slots[std::size_t(s)].own, gpu::Ownership::FrameLocal);
+  for (const gpu::SlotDecl& d : k.graph.slots) EXPECT_NE(d.own, gpu::Ownership::SharedDerived);
+}
+
+// ---- Fusion's conditions -----------------------------------------------------------------------------------------
+
+TEST(Fusion, AChainFusesAndTheLongestWins) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(w.r, {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  // The plan holds both matches, longest first; the instance takes the longest.
+  EXPECT_EQ(chain_ids(*p.plan), (std::vector<std::string>{"t.fuse.fill_tint_offset", "t.fuse.tint_offset"}));
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(taken(*in.instance, *p.plan), std::vector<std::string>{"t.fuse.fill_tint_offset"});
+  EXPECT_EQ(elided(*in.instance), 2u);
+  // And its instance runs: one pass for the three links.
+  Runner run(*w.td);
+  std::string e;
+  EXPECT_FALSE(run.run(*in.instance, ctx, &e).empty()) << e;
+}
+
+TEST(Fusion, OfEqualLengthTheLexicallyFirstWins) {
+  World w;
+  fused(w.r, "t.fuse.aa_tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}});
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(w.r, {{"t.blur", amount(1)}, {"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  const Instantiated in = instance_of(w, g, p, pr, Answer::Keep);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(taken(*in.instance, *p.plan), std::vector<std::string>{"t.fuse.aa_tint_offset"});
+}
+
+TEST(Fusion, AcrossASharedProductOnlyWhereTheResolverKeepsIt) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  // (A blur after the offset, so that offset -> encode is no chain either.)
+  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  // One plan for all three answers: it holds the match, with the shared product it elides, and every node's fragments.
+  ASSERT_EQ(chain_ids(*p.plan), std::vector<std::string>{"t.fuse.tintshared_offset"});
+  ASSERT_EQ(p.plan->chains[0].shared.size(), 1u);
+  const std::uint32_t q = p.plan->chains[0].shared[0];
+  EXPECT_EQ(p.plan->products[q].storage, Storage::Shared);
+  for (const PlanNode& n : p.plan->nodes) EXPECT_FALSE(n.fragments.empty()) << n.shape.kind;
+  struct Case {
+    Answer a;
+    bool fused;
+  };
+  for (const Case c : {Case{Answer::Keep, true}, Case{Answer::Read, false}, Case{Answer::Publish, false}}) {
+    const Instantiated in = instance_of(w, g, p, pr, c.a);
+    ASSERT_TRUE(in.instance) << name(c.a) << ": " << in.error;
+    EXPECT_EQ(taken(*in.instance, *p.plan).size(), c.fused ? 1u : 0u) << name(c.a);
+    EXPECT_EQ(in.instance->answers[q].elided, c.fused) << name(c.a);
+    const Unit& host = in.instance->units.back();
+    EXPECT_EQ(slot_of(host, "t.tint_shared#") >= 0, !c.fused) << name(c.a);
+    const Planned again = plan_of(g, pr, w.r);
+    EXPECT_EQ(*again.plan, *p.plan) << name(c.a);
+  }
+}
+
+TEST(Fusion, OfTwoSharedProductsTheLongestMatchWhoseSharedProductsAreAllKept) {
+  World w;
+  fused(w.r, "t.fuse.ts_ts_offset", {{"t.tint_shared", "t.tint_shared", 0}, {"t.tint_shared", "t.tint_shared", 0},
+                                     {"t.offset", "t.offset", 0}});
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.1f)}, {"t.tint_shared", tint(0.2f)}, {"t.offset", amount(0.5f)},
+                              {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  ASSERT_EQ(chain_ids(*p.plan), (std::vector<std::string>{"t.fuse.ts_ts_offset", "t.fuse.tintshared_offset"}));
+  ASSERT_EQ(p.plan->chains[0].shared.size(), 2u);
+  const std::uint32_t first = p.plan->chains[0].shared[0], second = p.plan->chains[0].shared[1];
+  const auto key_of = [&](const Instantiated& in, std::uint32_t q) { return in.instance->answers[q].key; };
+  const Instantiated probe = instance_of(w, g, p, pr, Answer::Keep);
+  ASSERT_TRUE(probe.instance) << probe.error;
+  const ir::Hash k1 = key_of(probe, first), k2 = key_of(probe, second);
+  struct Case {
+    Answer a1, a2;
+    std::vector<std::string> want;
+  };
+  const std::vector<Case> cases = {
+      {Answer::Keep, Answer::Keep, {"t.fuse.ts_ts_offset"}},
+      {Answer::Read, Answer::Keep, {"t.fuse.tintshared_offset"}},
+      {Answer::Publish, Answer::Keep, {"t.fuse.tintshared_offset"}},
+      {Answer::Keep, Answer::Read, {}},
+      {Answer::Keep, Answer::Publish, {}},
+  };
+  for (const Case& c : cases) {
+    const Instantiated in = instance_of(w, g, p, pr, Answer::Keep, [&](const ProductRequest& r) {
+      return r.key == k1 ? c.a1 : r.key == k2 ? c.a2 : Answer::Keep;
+    });
+    ASSERT_TRUE(in.instance) << in.error;
+    EXPECT_EQ(taken(*in.instance, *p.plan), c.want) << name(c.a1) << " " << name(c.a2);
+  }
+}
+
+TEST(Fusion, NotAcrossAProductWithTwoConsumers) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(w.r);
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef t = b.add("t.tint", tint(0.1f), {{Input::of(f)}});
+  const NodeRef o = b.add("t.offset", amount(0.5f), {{Input::of(t)}});
+  const NodeRef m = b.add("t.mix", {}, {{Input::of(o)}, {Input::of(t)}});
+  b.picture(m);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(m)}}));
+  const Planned p = plan_of(built(b.build()), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_TRUE(p.plan->chains.empty());
+}
+
+TEST(Fusion, NotAcrossARoot) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  // offset -> encode elides the picture; with the cache root on it, it does not.
+  const Planned open = plan_of(chain(w.r, {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}), pr, w.r);
+  ASSERT_TRUE(open.plan) << open.error;
+  EXPECT_EQ(chain_ids(*open.plan), std::vector<std::string>{"t.fuse.offset_encode"});
+  const Planned root = plan_of(chain(w.r, {{"t.blur", amount(1)}, {"t.offset", amount(0.5f)}}, true), pr, w.r);
+  ASSERT_TRUE(root.plan) << root.error;
+  EXPECT_TRUE(root.plan->chains.empty());
+}
+
+/// fill -> tint (at "tinted") -> offset -> t.temporal, which reads "tinted" at -1 when `other`: the previous frame's tint,
+/// a node of this graph at frame -1 (with its own fill), of colour `prev` (equal to this frame's in a still scene).
+Graph read_by_other_frame(const Registry& r, bool other, float prev = 0.7f) {
+  GraphBuilder b(r);
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef t = b.add("t.tint", tint(0.1f), {{Input::of(f)}}, "tinted");
+  const NodeRef o = b.add("t.offset", amount(0.5f), {{Input::of(t)}});
+  std::optional<NodeRef> earlier;
+  if (other) earlier = b.add("t.tint", tint(prev), {{Input::of(b.add("t.fill", den1(), {}, {}, -1))}}, "tinted", -1);
+  const Input in_prev = other ? Input::frame(-1, "tinted", earlier) : Input::absent();
+  const NodeRef tm = b.add("t.temporal", amount(0.5f), {{Input::of(o)}, {in_prev}, {Input::absent()}});
+  b.picture(tm);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(tm)}}));
+  return built(b.build());
+}
+
+TEST(Fusion, NeverAcrossAProductReachedThroughAPortWithAnOffset) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph alone_g = read_by_other_frame(w.r, false);
+  const Planned alone = plan_of(alone_g, pr, w.r);
+  ASSERT_TRUE(alone.plan) << alone.error;
+  const Instantiated a = instance_of(w, alone_g, alone, pr, Answer::Keep);
+  ASSERT_TRUE(a.instance) << a.error;
+  EXPECT_EQ(taken(*a.instance, *alone.plan), std::vector<std::string>{"t.fuse.fill_tint_offset"});
+
+  const Graph g = read_by_other_frame(w.r, true);
+  const Planned read = plan_of(g, pr, w.r);
+  ASSERT_TRUE(read.plan) << read.error;
+  // The previous frame's tint: an ordinary node of the plan at frame -1, reached through a port with an offset, so
+  // asked of the resolver and in no match's elided products.
+  std::optional<std::uint32_t> neighbour, host;
+  for (std::uint32_t i = 0; i < read.plan->nodes.size(); ++i)
+    if (read.plan->nodes[i].shape.kind == "t.tint") (read.plan->nodes[i].frame == -1 ? neighbour : host) = i;
+  ASSERT_TRUE(neighbour && host);
+  const PlanProduct& np = read.plan->products[*read.plan->nodes[*neighbour].main];
+  EXPECT_TRUE(np.offset_read);
+  EXPECT_EQ(np.storage, Storage::Shared);
+  for (const PlanChain& c : read.plan->chains)
+    EXPECT_EQ(std::count(c.elides.begin(), c.elides.end(), *read.plan->nodes[*neighbour].main), 0) << c.id;
+  // This frame's tint, whose place another frame reads: asked too, and fused across only where it is kept.
+  const PlanProduct& hp = read.plan->products[*read.plan->nodes[*host].main];
+  EXPECT_FALSE(hp.offset_read);
+  EXPECT_TRUE(hp.place_read);
+  EXPECT_EQ(hp.storage, Storage::Shared);
+  const Instantiated kept = instance_of(w, g, read, pr, Answer::Keep);
+  const Instantiated published = instance_of(w, g, read, pr, Answer::Publish);
+  ASSERT_TRUE(kept.instance && published.instance) << kept.error << published.error;
+  // (The previous frame's tint reads the same fill, so the fill has two reads and only the tint and the offset fuse.)
+  EXPECT_EQ(taken(*kept.instance, *read.plan), std::vector<std::string>{"t.fuse.tint_offset"});
+  EXPECT_TRUE(taken(*published.instance, *read.plan).empty());
+  // N4 is told, per product it is asked for, whether a port with an offset reaches it.
+  FixedResolver res(w.td->device(), Answer::Keep);
+  ASSERT_TRUE(instantiate(w.context(g, read.canonical, *read.plan, pr, res)).instance);
+  std::size_t offset_read = 0;
+  for (const ProductRequest& q : res.asked) {
+    offset_read += q.offset_read;
+    if (q.offset_read) EXPECT_EQ(q.frame, -1);
+  }
+  EXPECT_EQ(offset_read, 1u);
+}
+
+TEST(Fusion, AStillSceneCollapsesItsWindowAndItsReadersAgree) {
+  // In a still scene the previous frame's tint is this frame's: one node, read by the offset (no offset) and by the
+  // temporal kind (an offset). Both count as reads, and the port with an offset keeps it from being elided, so the two
+  // never disagree about its consumers or its fusion.
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph still = read_by_other_frame(w.r, true, 0.1f), moving = read_by_other_frame(w.r, true, 0.7f);
+  std::size_t tints = 0;
+  for (const Node& n : still.nodes()) tints += n.kind->id == "t.tint";
+  EXPECT_EQ(tints, 1u);
+  const Planned ps = plan_of(still, pr, w.r), pm = plan_of(moving, pr, w.r);
+  ASSERT_TRUE(ps.plan && pm.plan) << ps.error << pm.error;
+  EXPECT_EQ(ps.plan->nodes.size() + 1, pm.plan->nodes.size());  // a tint fewer (the fill is one node in both)
+  for (const PlanNode& n : ps.plan->nodes) {
+    if (n.shape.kind != "t.tint") continue;
+    const PlanProduct& q = ps.plan->products[*n.main];
+    EXPECT_EQ(n.frame, 0);
+    EXPECT_EQ(q.reads, 2u);
+    EXPECT_TRUE(q.offset_read);
+    for (const PlanChain& c : ps.plan->chains) EXPECT_EQ(std::count(c.elides.begin(), c.elides.end(), *n.main), 0) << c.id;
+  }
+  for (Answer a : {Answer::Keep, Answer::Publish}) {
+    const Instantiated is = instance_of(w, still, ps, pr, a), im = instance_of(w, moving, pm, pr, a);
+    ASSERT_TRUE(is.instance && im.instance) << is.error << im.error;
+    EXPECT_TRUE(taken(*is.instance, *ps.plan).empty()) << name(a);
+    EXPECT_EQ(taken(*im.instance, *pm.plan).size(), a == Answer::Keep ? 1u : 0u) << name(a);
+    // Run, the still frame produces its one tint once.
+    FixedResolver res(w.td->device(), a);
+    const InstanceContext ctx = w.context(still, ps.canonical, *ps.plan, pr, res);
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    std::size_t tint_passes = 0;
+    for (const Unit& u : in.instance->units)
+      for (const std::string& l : u.labels.passes) tint_passes += l.rfind("t.tint#", 0) == 0;
+    EXPECT_EQ(tint_passes, 1u) << name(a);
+    Runner run(*w.td);
+    std::string e;
+    EXPECT_FALSE(run.run(*in.instance, ctx, &e).empty()) << name(a) << ": " << e;
+    run.release();
+  }
+}
+
+TEST(Fusion, NotAcrossAFormWithNoRoundingFunction) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Planned p =
+      plan_of(chain(w.r, {{"t.rawtint", tint(0.1f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_TRUE(p.plan->chains.empty());
+}
+
+TEST(Fusion, NotWhenUnfusedIsOn) {
+  World w;
+  const ResolvedPreset pr = w.preset({{"unfused", 1}});
+  const Planned p = plan_of(chain(w.r, {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}}), pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  EXPECT_TRUE(p.plan->chains.empty());
+}
+
+TEST(Fusion, AModuleWithoutTheContractionMarkIsRefused) {
+  {
+    World w;
+    std::string e;
+    EXPECT_FALSE(fused(w.r, "t.fuse.unmarked", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, false, &e));
+    EXPECT_NE(e.find("noContract"), std::string::npos) << e;
+  }
+  {
+    // A member of a group it replaces lacks the mark.
+    ExecOptions o;
+    o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      return impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, generic, false);
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    std::string e;
+    EXPECT_FALSE(fused(w.r, "t.fuse.tint_offset", {{"t.tint", "t.tint", 0}, {"t.offset", "t.offset", 0}}, true, &e));
+    EXPECT_NE(e.find("noContract"), std::string::npos) << e;
+    EXPECT_TRUE(fused(w.r, "t.fuse.fill_blur", {{"t.fill", "t.fill", 0}, {"t.blur", "t.blur", 0}}, true, &e)) << e;
+  }
+}
+
+// ---- Roots ----------------------------------------------------------------------------------------------------
+
+/// The labels of the passes of the frame's unit from which the picture's main slot is reached through main products: a
+/// read of an ids product or of a shadow production's slot is not followed, since ids feed only ids.
+std::set<std::string> reaching_picture(const Instance& I, const Plan& P) {
+  const Unit& u = I.units.back();
+  const std::uint32_t q = *P.nodes[P.picture].main;
+  const auto ids_side = [&](std::uint32_t s) {
+    const SlotSite& x = u.slots[s];
+    return x.role == SlotSite::Role::Product && (x.shadow || P.products[x.index].port == Port::Ids);
+  };
+  std::set<std::uint32_t> want;
+  for (std::uint32_t s = 0; s < u.slots.size(); ++s)
+    if (u.slots[s].role == SlotSite::Role::Product && !u.slots[s].shadow && u.slots[s].index == q) want.insert(s);
+  std::set<std::string> out;
+  for (std::size_t p = u.graph.passes.size(); p-- > 0;) {
+    const gpu::PassDecl& d = u.graph.passes[p];
+    bool reaches = false;
+    for (std::uint32_t k = 0; k < d.useCount; ++k) {
+      const gpu::UseDecl& use = u.graph.uses[d.firstUse + k];
+      if (use.access != gpu::Access::Read && want.count(use.slot)) reaches = true;
+    }
+    if (!reaches) continue;
+    out.insert(u.labels.passes[p]);
+    for (std::uint32_t k = 0; k < d.useCount; ++k) {
+      const gpu::UseDecl& use = u.graph.uses[d.firstUse + k];
+      if (use.access != gpu::Access::Write && !ids_side(use.slot)) want.insert(use.slot);
+    }
+  }
+  return out;
+}
+
+std::size_t shadow_passes(const Instance& I) {
+  std::size_t n = 0;
+  for (const Unit& u : I.units)
+    for (const std::string& l : u.labels.passes) n += l.find(".shadow.") != std::string::npos;
+  return n;
+}
+
+TEST(Roots, TheIdsAndCacheRootsLeaveThePicturesPassesUnchangedUnderEveryAnswer) {
+  World s(true);
+  const ResolvedPreset pr = s.preset({}, 2);
+  for (Answer a : {Answer::Keep, Answer::Publish, Answer::Read}) {
+    std::optional<std::set<std::string>> base;
+    for (int ids = 0; ids < 2; ++ids)
+      for (int cache = 0; cache < 2; ++cache) {
+        const Graph g = built(today_3d(s.r, 2, ids, cache));
+        const Planned p = plan_of(g, pr, s.r);
+        ASSERT_TRUE(p.plan) << p.error;
+        const Instantiated in = instance_of(s, g, p, pr, a);
+        ASSERT_TRUE(in.instance) << in.error;
+        const std::set<std::string> passes = reaching_picture(*in.instance, *p.plan);
+        EXPECT_FALSE(passes.empty());
+        if (!base) base = passes;
+        else EXPECT_EQ(passes, *base) << name(a) << ", ids " << ids << ", cache " << cache;
+      }
+  }
+}
+
+/// fill -> t.ids_shared (A) -> t.ids_offset (B) -> blur (the picture) -> encode, with an ids root on B when asked: a
+/// chain that fuses across A, a `shared` product, where A is kept.
+Graph ids_chain(const Registry& r, bool ids) {
+  GraphBuilder b(r);
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+  const NodeRef o = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
+  const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(o)}});
+  b.picture(bl);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+  if (ids) b.root(RootKind::Ids, o);
+  return built(b.build());
+}
+
+TEST(Roots, AnIdsDemandNeverChangesHowTheMainProductsAreLowered) {
+  for (bool fused_ids : {false, true}) {
+    ExecOptions o;
+    o.fused_ids = fused_ids;
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Graph plain = ids_chain(w.r, false), with = ids_chain(w.r, true);
+    const Planned pp = plan_of(plain, pr, w.r), pw = plan_of(with, pr, w.r);
+    ASSERT_TRUE(pp.plan && pw.plan) << pp.error << pw.error;
+    // A, whose ids are demanded, is asked of the resolver as without the root.
+    for (const PlanNode& n : pw.plan->nodes)
+      if (n.shape.kind == "t.ids_shared") {
+        EXPECT_TRUE(n.shape.ids);
+        EXPECT_EQ(pw.plan->products[*n.main].storage, Storage::Shared);
+      }
+    for (Answer a : {Answer::Keep, Answer::Publish, Answer::Read}) {
+      const std::string where = std::string(name(a)) + (fused_ids ? ", the fused form writes ids" : "");
+      const Instantiated ip = instance_of(w, plain, pp, pr, a), iw = instance_of(w, with, pw, pr, a);
+      ASSERT_TRUE(ip.instance && iw.instance) << where << ": " << ip.error << iw.error;
+      EXPECT_EQ(reaching_picture(*iw.instance, *pw.plan), reaching_picture(*ip.instance, *pp.plan)) << where;
+      // The fusion decision reads the shape and the answer only.
+      EXPECT_EQ(taken(*iw.instance, *pw.plan), taken(*ip.instance, *pp.plan)) << where;
+      EXPECT_EQ(taken(*iw.instance, *pw.plan).size(), a == Answer::Keep ? 1u : 0u) << where;
+      // Ids need one more production of each node whose main product was read, published or elided by a fused form
+      // that does not write ids, and of the inputs those read that the frame does not hold.
+      const std::size_t shadows = shadow_passes(*iw.instance);
+      if (a == Answer::Keep) EXPECT_EQ(shadows, fused_ids ? 0u : 2u) << where;  // B's ids and A's elided product
+      else EXPECT_EQ(shadows, 2u) << where;  // A's and the fill's (A is read or published, so the fill is not here)
+      EXPECT_EQ(shadow_passes(*ip.instance), 0u) << where;
+      if (a == Answer::Read) continue;  // nothing produced the products read
+      FixedResolver res(w.td->device(), a);
+      const InstanceContext ctx = w.context(with, pw.canonical, *pw.plan, pr, res);
+      const Instantiated in = instantiate(ctx);
+      ASSERT_TRUE(in.instance) << where << ": " << in.error;
+      Runner run(*w.td);
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+      EXPECT_FALSE(out.empty()) << where << ": " << e;
+      run.release();
+    }
+  }
+}
+
+TEST(Roots, ANodeAskedForIdsIsAskedOfTheResolverAndItsIdsAreFrameLocal) {
+  World s(true);
+  const ResolvedPreset pr = s.preset({}, 2);
+  const Graph g = built(today_3d(s.r, 2, true, false));
+  const Planned p = plan_of(g, pr, s.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  for (const PlanNode& n : p.plan->nodes) {
+    if (n.shape.kind != "engine.view3d" && n.shape.kind != "engine.overlay2d") continue;
+    EXPECT_TRUE(n.shape.ids) << n.shape.kind;
+    ASSERT_TRUE(n.main && n.ids) << n.shape.kind;
+    EXPECT_EQ(p.plan->products[*n.main].storage, Storage::Shared) << n.shape.kind;
+    EXPECT_EQ(p.plan->products[*n.ids].storage, Storage::Local) << n.shape.kind;
+  }
+  // Asked to read everything, the resolver is asked for the views and the overlay; their main products are read, and
+  // their ids made by shadow productions in the frame, into frame-local slots.
+  FixedResolver res(s.td->device(), Answer::Read);
+  const Instantiated in = instantiate(s.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(res.asked.size(), 3u);
+  ASSERT_EQ(in.instance->units.size(), 1u);
+  const Unit& u = in.instance->units[0];
+  for (const char* part : {"engine.view3d#0.ids.v1.entity", "engine.overlay2d#2.ids.v1.entity"}) {
+    const std::int64_t sl = slot_of(u, part);
+    ASSERT_GE(sl, 0) << part;
+    EXPECT_EQ(u.graph.slots[std::size_t(sl)].own, gpu::Ownership::FrameLocal) << part;
+  }
+  const std::int64_t main = slot_of(u, "engine.view3d#0.y10.v1.ow");
+  ASSERT_GE(main, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(main)].own, gpu::Ownership::SharedDerived);
+  EXPECT_GE(slot_of(u, "engine.view3d#0.shadow.y10.v1.ow"), 0);
+  EXPECT_GT(shadow_passes(*in.instance), 0u);
+}
+
+// ---- What the plan is a function of ---------------------------------------------------------------------------
+
+TEST(GraphPlan, ThePlanHoldsEveryMemberOfTheClassWhateverTheDevicesFacts) {
+  ExecOptions o;
+  o.grade_two_need = Need{"subgroup32", [](const gpu::DeviceFacts& f) { return f.subgroupSize == 32; }};
+  World w(false, DeviceClass::VulkanCore, o);
+  gpu::DeviceFacts meets = gpu::trace::factsFor(w.cls), lacks = meets;
+  meets.subgroupSize = 32;
+  lacks.subgroupSize = 64;
+  std::string e;
+  const std::optional<ResolvedPreset> pm = preset_for(w.r, w.cls, {}, 1, 64, 64, &e, &meets);
+  ASSERT_TRUE(pm) << e;
+  const std::optional<ResolvedPreset> pl = preset_for(w.r, w.cls, {}, 1, 64, 64, &e, &lacks);
+  ASSERT_TRUE(pl) << e;
+  EXPECT_EQ(pm->key, pl->key);
+  const Graph g = built(test_graph(w.r, 40));
+  const Planned a = plan_of(g, *pm, w.r), b = plan_of(g, *pl, w.r);
+  ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
+  EXPECT_EQ(*a.plan, *b.plan);
+  EXPECT_EQ(plan_key(a.canonical.shape, *pm, w.r), plan_key(b.canonical.shape, *pl, w.r));
+  std::optional<std::uint32_t> grade;
+  for (std::uint32_t i = 0; i < a.plan->nodes.size(); ++i)
+    if (a.plan->nodes[i].shape.kind == "t.grade") grade = i;
+  ASSERT_TRUE(grade);
+  EXPECT_EQ(a.plan->nodes[*grade].members, (std::vector<std::string>{"grade.one", "grade.two", "grade.need"}));
+  // The chooser picks among the members whose needs hold: asked for the last, it gets grade.need where its need holds,
+  // and grade.two where it does not; never a member that cannot run.
+  PickChooser last(2);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated im = instantiate(w.context(g, a.canonical, *a.plan, *pm, res, &last));
+  const Instantiated il = instantiate(w.context(g, b.canonical, *b.plan, *pl, res, &last));
+  ASSERT_TRUE(im.instance && il.instance) << im.error << il.error;
+  EXPECT_EQ(a.plan->nodes[*grade].members[im.instance->picks[*grade]], "grade.need");
+  EXPECT_EQ(b.plan->nodes[*grade].members[il.instance->picks[*grade]], "grade.two");
+  for (const Work& wk : il.instance->works) EXPECT_NE(wk.implementation, "grade.need");
+}
+
+TEST(GraphPlan, APresetWhoseClassTheLayerDoesNotNameIsRefused) {
+  World w;
+  ResolvedPreset pr = w.preset();
+  pr.table.device_class = schema::DeviceClass::unset;
+  const Planned p = plan_of(chain(w.r, {{"t.tint", tint(0.1f)}}), pr, w.r);
+  EXPECT_FALSE(p.plan);
+  EXPECT_NE(p.error.find("names no class of the layer"), std::string::npos) << p.error;
+}
+
+TEST(Registry, TheContentHashCoversAKindsWholeDeclaration) {
+  const auto hash_of = [](const std::function<void(NodeKind&)>& edit) {
+    Registry r;
+    NodeKind k;
+    k.id = "t.probe";
+    k.stage = Stage::Frame;
+    k.inputs = {port("in", display())};
+    k.params = {f32("gain")};
+    k.output = as_port(0);
+    edit(k);
+    std::string e;
+    EXPECT_TRUE(r.add_kind(std::move(k), &e)) << e;
+    return r.content_hash();
+  };
+  const ir::Hash base = hash_of([](NodeKind&) {});
+  const std::vector<std::pair<const char*, std::function<void(NodeKind&)>>> edits = {
+      {"reuse", [](NodeKind& k) { k.reuse = Reuse::Shared; }},
+      {"ids", [](NodeKind& k) { k.ids = true; }},
+      {"a list port", [](NodeKind& k) { k.inputs[0].list = true; }},
+      {"an optional port", [](NodeKind& k) { k.inputs[0].optional = true; }},
+      {"a port that reads other frames", [](NodeKind& k) { k.inputs[0].other_frames = k.inputs[0].optional = true; }},
+      {"a shape parameter", [](NodeKind& k) { k.params[0].shape = true; }},
+      {"a parameter's name", [](NodeKind& k) { k.params[0].name = "gain2"; }},
+      {"a parameter's type", [](NodeKind& k) { k.params[0] = u32("gain"); }},
+      {"the conversion", [](NodeKind& k) { k.conversion = Conversion::Composite; }},
+      {"the stage", [](NodeKind& k) { k.stage = Stage::Layer; }},
+  };
+  for (const auto& [what, edit] : edits) EXPECT_NE(hash_of(edit), base) << what;
+}
+
+TEST(Registry, AMemberJoiningAGroupAFusedFormReplacesNeedsTheContractionMark) {
+  World w;  // t.fuse.tint_offset and t.fuse.fill_tint_offset replace group t.tint
+  std::string e;
+  EXPECT_FALSE(w.r.add_implementation(impl("t.tint", "t.tint.unmarked", "t.tint", {"t.rgba16", "", {}}, generic, false), &e));
+  EXPECT_NE(e.find("noContract"), std::string::npos) << e;
+  EXPECT_NE(e.find("which fused form 't.fuse."), std::string::npos) << e;
+  EXPECT_TRUE(w.r.add_implementation(impl("t.tint", "t.tint.marked", "t.tint", {"t.rgba16", "", {}}, generic, true), &e)) << e;
+}
+
+// ---- Other frames' nodes in the shape ---------------------------------------------------------------------------
+
+TEST(OtherFrames, ARunOfFramesAtAWindowOfKLowersOneShapeInsideAndKAtEachEnd) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const SceneFrames scene{0, 12};
+  for (std::uint32_t k : {0u, 1u, 3u})
+    for (bool still : {false, true}) {
+      PlanMemo memo;
+      std::optional<ir::Hash> inside;
+      for (std::int64_t f = 0; f < scene.count; ++f) {
+        const Graph g = built(temporal_frame(w.r, f, k, scene, still));
+        const ShapedPlan sp = memo.get(g, pr, w.r);
+        ASSERT_TRUE(sp.plan) << sp.error;
+        if (f >= std::int64_t(k) && f + std::int64_t(k) < scene.count) {
+          if (!inside) inside = sp.canonical->shape.hash;
+          EXPECT_EQ(sp.canonical->shape.hash, *inside) << "frame " << f << ", window " << k;
+        }
+      }
+      EXPECT_EQ(memo.misses(), 2 * k + 1) << "window " << k << (still ? ", still" : ", moving");
+    }
+}
+
+// ---- The 3D view's form ---------------------------------------------------------------------------------------------
+
+TEST(Forms, Y10IsTier1sY10) {
+  // cpp/render/tier1/include/palladion/render/tier1/tier1.h, "Y10, per pixel of the output size (textures
+  // single-sample, sampled and storage, copy source)": ow RGBA16Float, s RGBA16Float, edge R32Uint, entity R32Uint,
+  // depth R32Float, store a storage buffer of 64 bytes per unresolved pixel; every value a half rounded to nearest even.
+  // Read from the header's text by the test's author; nothing links cpp/render/.
+  World s(true);
+  const Form* y10 = s.r.form("y10.v1");
+  const Form* ids = s.r.form("ids.v1");
+  ASSERT_TRUE(y10 && ids);
+  struct Want {
+    const char* name;
+    gpu::SlotKind kind;
+    gpu::Format format;
+    std::uint32_t record;
+  };
+  const Want want[] = {{"ow", gpu::SlotKind::Texture, gpu::Format::RGBA16Float, 0},
+                       {"s", gpu::SlotKind::Texture, gpu::Format::RGBA16Float, 0},
+                       {"edge", gpu::SlotKind::Texture, gpu::Format::R32Uint, 0},
+                       {"depth", gpu::SlotKind::Texture, gpu::Format::R32Float, 0},
+                       {"store", gpu::SlotKind::Bytes, gpu::Format::Undefined, 64}};
+  ASSERT_EQ(y10->components.size(), std::size(want));
+  const std::uint32_t usage = gpu::kTexSampled | gpu::kTexStorage | gpu::kTexCopySrc;
+  for (std::size_t c = 0; c < std::size(want); ++c) {
+    const Component& x = y10->components[c];
+    EXPECT_EQ(x.name, want[c].name);
+    EXPECT_EQ(x.kind, want[c].kind) << x.name;
+    if (x.kind == gpu::SlotKind::Texture) {
+      EXPECT_EQ(x.format, want[c].format) << x.name;
+      EXPECT_EQ(x.usage, usage) << x.name;
+    } else {
+      EXPECT_EQ(x.record_bytes, want[c].record) << x.name;
+    }
+  }
+  EXPECT_EQ(y10->rounding, "roundHalf");
+  ASSERT_EQ(ids->components.size(), 1u);
+  EXPECT_EQ(ids->components[0].name, "entity");
+  EXPECT_EQ(ids->components[0].format, gpu::Format::R32Uint);
+  EXPECT_EQ(ids->components[0].usage, usage);
+  // Together, Y10's six.
+  std::set<std::string> names;
+  for (const Component& c : y10->components) names.insert(c.name);
+  names.insert(ids->components[0].name);
+  EXPECT_EQ(names, (std::set<std::string>{"ow", "s", "edge", "entity", "depth", "store"}));
+}
+
+// ---- The order key in front of the memo -------------------------------------------------------------------------
+
+TEST(OrderKey, EqualBuildOrderIsServedWithoutTheWalk) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g1 = chain(w.r, {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Graph g2 = chain(w.r, {{"t.tint", tint(0.9f)}, {"t.blur", amount(1)}});
+  EXPECT_EQ(g1.order_key(), g2.order_key());
+  EXPECT_NE(g1.picture().hash, g2.picture().hash);
+  PlanMemo memo;
+  const ShapedPlan a = memo.get(g1, pr, w.r);
+  const ShapedPlan b = memo.get(g2, pr, w.r);
+  ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
+  EXPECT_EQ(memo.order_hits(), 1u);
+  EXPECT_EQ(a.plan, b.plan);
+  EXPECT_EQ(a.canonical, b.canonical);
+  const Canonical walked = canonical(g2);
+  EXPECT_EQ(walked.shape, b.canonical->shape);
+  EXPECT_EQ(walked.graph_node, b.canonical->graph_node);
+  // The served mapping instantiates g2 with g2's values.
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g2, *b.canonical, *b.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  bool found = false;
+  for (const Work& wk : in.instance->works)
+    for (const Node* n : wk.nodes)
+      if (n->kind->id == "t.tint") {
+        found = true;
+        EXPECT_EQ(n->params[0].f[0], 0.9f);
+        EXPECT_GE(n, g2.nodes().data());
+        EXPECT_LT(n, g2.nodes().data() + g2.nodes().size());
+      }
+  EXPECT_TRUE(found);
+}
+
+TEST(OrderKey, OtherOrdersMeetAtTheShape) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g0 = built(test_graph(w.r, 40, 0));
+  const Graph g3 = built(test_graph(w.r, 40, 3));
+  EXPECT_NE(g0.order_key(), g3.order_key());
+  PlanMemo memo;
+  const ShapedPlan a = memo.get(g0, pr, w.r);
+  const ShapedPlan b = memo.get(g3, pr, w.r);
+  ASSERT_TRUE(a.plan && b.plan) << a.error << b.error;
+  EXPECT_EQ(memo.order_hits(), 0u);
+  EXPECT_EQ(memo.hits(), 1u);  // by the shape's hash
+  EXPECT_EQ(a.plan, b.plan);
+  EXPECT_EQ(a.canonical->shape.hash, b.canonical->shape.hash);
+  EXPECT_NE(a.canonical->graph_node, b.canonical->graph_node);
+  // Through the key, and afresh with no memo, the plans are equal.
+  const ShapedPlan c = memo.get(g3, pr, w.r);
+  EXPECT_EQ(memo.order_hits(), 1u);
+  EXPECT_EQ(c.plan, a.plan);
+  const Planned fresh = plan_of(g3, pr, w.r);
+  ASSERT_TRUE(fresh.plan) << fresh.error;
+  EXPECT_EQ(*fresh.plan, *a.plan);
+}
+
+TEST(OrderKey, AShapeParameterChangesIt) {
+  World s(true);
+  const auto make = [&](SinkKind sink) {
+    GraphBuilder b(s.r);
+    const std::array<float, 2> size{64, 64};
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                               {{Input::absent()}, {Input::of(ov)}});
+    b.picture(comp);
+    b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(sink))}, {{Input::of(comp)}}));
+    return built(b.build());
+  };
+  const Graph frames = make(SinkKind::Frames), readback = make(SinkKind::Readback);
+  EXPECT_NE(frames.order_key(), readback.order_key());
+  EXPECT_NE(canonical(frames).shape.hash, canonical(readback).shape.hash);
+}
+
+}  // namespace
+}  // namespace palladion::graph

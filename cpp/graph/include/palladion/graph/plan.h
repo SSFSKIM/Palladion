@@ -1,0 +1,194 @@
+// The execution plan (C12 N3, "The lowering", L1 and L3): the logical graph's shape lowered, with the resolved preset
+// and the device class, into a value that compares, hashes and prints.
+//
+// L1. The plan is a function of three things: the graph's shape, the resolved preset (tuning included) and the device
+//     class. The shape (GraphShape) is the nodes' kinds and shape parameters, the wiring, the types, the roots, which
+//     ids ports are demanded, each node's frame as an offset from the host frame and whether a port with an offset
+//     reaches it or reads its place, in a canonical order that does not depend on the order nodes were added. Another
+//     frame's node that this frame reads is an ordinary node of the shape. `lower` is handed that shape and nothing of
+//     the graph, so no parameter value, resolver, capacity table, device fact or other frame's instance or store
+//     reaches it. For a kind whose resolved group has several members the plan holds the fragment of each member
+//     registered for the class, whatever the device's facts, and the instance takes the one the chooser picks among
+//     those whose needs hold. It is memoised (PlanMemo) by the shape's hash, the preset key, the tuning's hash (tuning
+//     is outside the preset key and changes the plan) and the registry's content hash (which an opened package's fused
+//     forms extend).
+// L3. Materialisation is fixed by the plan and the resolver's answers. A product is stored Shared (the resolver is
+//     asked for it at instantiation) when its kind is `shared`, when a port with an offset reaches it, or when its place
+//     is read at an offset; otherwise Local. A Shared product is materialised when the answer is to read it or to
+//     produce and publish it; where the answer is to produce and keep it, it is elided when a match the instance takes
+//     covers it, and is otherwise a frame-local slot of the host's recording. A Local product is elided exactly when a
+//     match the instance takes covers it. A demand for ids changes none of this: a node's ids are made in the host
+//     frame's own recording, by the production that writes its main product there, or else by one more production of
+//     the node whose main product goes unused (instance.h).
+//
+// Fusion. The plan holds every match of a fused form where these, the shape's conditions, hold: every product it
+// elides has one read in the graph (through any port), is no root, is reached through no port with an offset (the
+// condition "is read by no other frame" in graph terms), and has a form with a rounding function; tuning `unfused` is
+// off; every module carries the noContract mark (checked by the registry); and the resolved group of each link's kind is
+// the one the fused form replaces. Matches are ordered longest first, then by the lexically first id, then by the chain
+// whose first node comes first. An instance takes, in that order, each match none of whose nodes an earlier taken match
+// holds and each of whose products of `shared` storage the resolver said to keep (and none of whose products a retry
+// carries). With no product of `shared` storage in any match, that is a function of the shape.
+#pragma once
+#include <cstdint>
+#include <map>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "palladion/graph/exec.h"
+#include "palladion/graph/graph.h"
+#include "palladion/graph/preset.h"
+#include "palladion/graph/registry.h"
+#include "palladion/ir/hash.h"
+
+namespace palladion::graph {
+
+// ---- The graph's shape ----------------------------------------------------------------------------------------
+
+struct ShapeInput {
+  InputShape::From from = InputShape::From::Absent;
+  std::uint32_t node = 0;   // Node, or OtherFrame when present: the producer's canonical index
+  std::int32_t offset = 0;  // OtherFrame
+  bool present = false;     // OtherFrame: inside the scene's frames
+  bool operator==(const ShapeInput&) const = default;
+};
+
+struct ShapeNode {
+  std::string kind;
+  std::vector<std::pair<std::string, Value>> shape;  // shape parameters only
+  std::vector<std::vector<ShapeInput>> inputs;
+  ProductType type;
+  bool ids = false;          // its ids port is demanded (an ids root on it, or on a node it feeds)
+  std::int32_t frame = 0;    // the frame whose values it holds, from the host's (never the absolute frame)
+  bool offset_read = false;  // a port with an offset reaches it: another frame wants it, and it is never elided
+  bool place_read = false;   // its place is read at an offset, so other frames' graphs likely read it too
+  bool operator==(const ShapeNode&) const = default;
+};
+
+/// The live part of a graph (what the picture and the roots reach, other frames' nodes included) in canonical order: a
+/// post-order walk of the inputs, port by port and element by element, from the picture, then from each root (by kind,
+/// then by the shape of what it reaches). Every input precedes its consumer.
+struct GraphShape {
+  std::vector<ShapeNode> nodes;
+  std::vector<Root> roots;  // over canonical indices, in canonical order
+  std::uint32_t picture = 0;
+  ir::Hash hash;            // H("palladion.graph.shape.v1", ...): every field above
+  bool operator==(const GraphShape&) const = default;
+};
+
+struct Canonical {
+  GraphShape shape;
+  std::vector<std::uint32_t> graph_node;  // per canonical node, its index in Graph::nodes()
+};
+
+/// The shape of a built graph, and where each canonical node is in it.
+Canonical canonical(const Graph& g);
+
+// ---- The plan ---------------------------------------------------------------------------------------------------
+
+enum class Storage : std::uint8_t {
+  Local,   // a frame-local slot of the unit that produces it, or none where a fused form the instance takes covers it
+  Shared,  // the resolver is asked: read it, produce it here and publish it, or produce it here and keep it
+};
+
+struct PlanProduct {
+  std::uint32_t node = 0;
+  Port port = Port::Main;
+  Storage storage = Storage::Local;
+  std::string form;
+  std::uint32_t reads = 0;    // port elements of this graph that read it, with an offset or not
+  bool root = false;          // a cache write, an output, or an ids root
+  bool offset_read = false;   // a port with an offset reaches it (never elided)
+  bool place_read = false;    // its place is read at an offset (other frames' graphs likely read it)
+  bool operator==(const PlanProduct&) const = default;
+};
+
+struct PlanNode {
+  NodeShape shape;
+  std::vector<std::vector<ShapeInput>> wiring;
+  std::int32_t frame = 0;            // the frame whose values it holds, from the host's
+  std::string group;                 // the identity group the preset resolved for its kind
+  std::vector<std::string> members;  // the group's members registered for the class, in registration order
+  std::vector<Fragment> fragments;   // per member, without its ids
+  std::vector<Fragment> ids_fragments;  // per member, writing its ids too, when they are demanded
+  std::optional<std::uint32_t> main, ids;  // its products
+  bool operator==(const PlanNode&) const = default;
+};
+
+/// A fused form's match: its chain, the products it elides (each link's but the last), and of those the ones of
+/// `shared` storage, which the instance must keep for the match to be taken.
+struct PlanChain {
+  std::string id;                    // the fused form
+  std::vector<std::uint32_t> nodes;  // in link order
+  std::vector<std::uint32_t> elides, shared;
+  Fragment fragment;
+  bool with_ids = false;  // the fused form writes ids and a link's are demanded: `ids_fragment` writes them
+  Fragment ids_fragment;
+  bool operator==(const PlanChain&) const = default;
+};
+
+struct Plan {
+  PlanContext context;  // the class, samples, steps and tuning it was lowered for
+  std::vector<PlanNode> nodes;
+  std::vector<PlanProduct> products;
+  std::vector<PlanChain> chains;  // every match, in the order the instance considers them
+  std::vector<Root> roots;
+  std::uint32_t picture = 0;
+
+  bool operator==(const Plan&) const = default;
+  /// Every field, one line per node, product and chain, each fragment beneath its owner.
+  std::string print() const;
+  /// BLAKE3 of print().
+  ir::Hash hash() const;
+  std::optional<std::uint32_t> product(std::uint32_t node, Port port) const;
+};
+
+/// H over the resolved tuning's names and values (outside the preset key, and an input of the plan).
+ir::Hash tuning_hash(const ResolvedPreset& preset);
+
+struct PlanKey {
+  ir::Hash shape, preset, tuning, registry;
+  auto operator<=>(const PlanKey&) const = default;
+};
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+
+struct Lowered {
+  std::shared_ptr<const Plan> plan;
+  std::string error;  // a kind with no implementation on the class, forms that do not meet, a fragment that names what
+                      // it has not
+};
+
+/// Lowers a shape afresh (no memo).
+Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+
+/// A graph's plan with the canonical shape it was lowered from (the instance's mapping to the graph's nodes).
+struct ShapedPlan {
+  std::shared_ptr<const Canonical> canonical;
+  std::shared_ptr<const Plan> plan;
+  std::string error;
+};
+
+/// The plan's memo, by PlanKey, with a key in front of it: the graph's order key (Graph::order_key) with the preset key,
+/// the tuning's hash and the registry's content hash. A graph whose order key it holds is served without the canonical
+/// walk; on a miss the walk runs and the plan is looked up by the shape's hash, so graphs built in other orders share
+/// one plan. Thread-safe.
+class PlanMemo {
+ public:
+  ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry);
+  Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+  std::size_t size() const;
+  std::uint64_t hits() const { return hits_; }  // by the shape's hash
+  std::uint64_t misses() const { return misses_; }
+  std::uint64_t order_hits() const { return order_hits_; }  // by the order key, with no walk
+
+ private:
+  mutable std::mutex m_;
+  std::map<PlanKey, std::shared_ptr<const Plan>> plans_;
+  std::map<PlanKey, ShapedPlan> ordered_;  // PlanKey::shape holds the order key here
+  std::uint64_t hits_ = 0, misses_ = 0, order_hits_ = 0;
+};
+
+}  // namespace palladion::graph

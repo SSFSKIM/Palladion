@@ -7,6 +7,7 @@ set(_pld_graph_prefix_map "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")  # the rep
 
 pld_library(pld_graph
   SOURCES src/types.cpp src/registry.cpp src/preset.cpp src/graph.cpp src/key.cpp src/today.cpp
+          src/exec.cpp src/forms.cpp src/plan.cpp src/instance.cpp
   PUBLIC_DEPS pld_scene pld_gpu pld_ir)
 target_compile_options(pld_graph PRIVATE ${_pld_graph_prefix_map})
 
@@ -14,6 +15,12 @@ target_compile_options(pld_graph PRIVATE ${_pld_graph_prefix_map})
 add_library(pld_graph_test_kinds OBJECT tests/test_kinds.cpp)
 target_link_libraries(pld_graph_test_kinds PUBLIC pld_graph)
 target_compile_options(pld_graph_test_kinds PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+
+# N3's executable test implementations, stand-ins for today's kinds and demo graphs (tests/exec_kinds.h): for its tests
+# and the tool only, over the trace device.
+add_library(pld_graph_exec_kinds OBJECT tests/exec_kinds.cpp)
+target_link_libraries(pld_graph_exec_kinds PUBLIC pld_graph pld_gpu_trace)
+target_compile_options(pld_graph_exec_kinds PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
 
 function(pld_graph_test name)
   pld_test(${name} ${ARGN})
@@ -32,6 +39,24 @@ pld_graph_test(pld_graph_key_test SOURCES tests/key_test.cpp
 # Resolution by device class into ClassPreset, and the preset key.
 pld_graph_test(pld_graph_preset_test SOURCES tests/preset_test.cpp DEPS pld_graph pld_graph_test_kinds)
 
+# M2: the plan (the same cold and warm, instances as L2 says, fusion's conditions, the roots, y10.v1, the order key) and
+# the instances (valid over every tuning sweep and run through the trace backend, L5's refusals, the verdict and the
+# retry, stage 7, units of two frames). No device beyond the trace backend.
+pld_graph_test(pld_graph_plan_test SOURCES tests/plan_test.cpp DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+pld_graph_test(pld_graph_instance_test SOURCES tests/instance_test.cpp
+  DEPS pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+
 # The tripwire between the two registries (D12): the built-in presets' names and settings against cpp/rhi's, and the
 # present path's preset keys as cpp/rhi resolves them.
 pld_graph_test(pld_graph_builtin_presets_test SOURCES tests/builtin_presets_test.cpp DEPS pld_graph pld_rhi_preset)
+
+# pld-graph: a graph, its plan and an instance printed; what planning costs on the CPU (the M2 report's figures). Over
+# the test kinds and the stand-ins on the trace device; not a test, and in no production library.
+add_executable(pld-graph tools/pld_graph.cpp)
+target_compile_options(pld-graph PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
+target_link_libraries(pld-graph PRIVATE pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+set_target_properties(pld-graph PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# The tool prints a graph, its plan and an instance.
+add_test(NAME pld_graph_tool_test COMMAND pld-graph plan --graph 3d --steps 2 --width 64 --height 64)
+set_tests_properties(pld_graph_tool_test PROPERTIES PASS_REGULAR_EXPRESSION "== instance \\(answer keep\\)")
