@@ -18,3 +18,9 @@ pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_
 # one input on each GPU. Safe on a GPU: an unmutated device, derived synchronisation, straight-line kernels with no loop
 # and no index taken from data (fused.slang).
 pld_gpu_shader_library(pld_graph_control_shaders NAMESPACE palladion::graph::control SOURCES fused.slang)
+
+# The recorded hardware-rounding cases (graph-check's HardwareRoundingRecorded, graph-cost's pair): the fused kernels and
+# a pointwise pair with the targets' own pack and unpack in place of the forms' rounding, pinned like the rest. A
+# library of their own, outside the required set: the required cases keep roundUnorm8 and roundHalf.
+pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CONTRACT
+  SOURCES fused_hw8.slang fused_hw16.slang cost_hw.slang)

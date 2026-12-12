@@ -72,14 +72,15 @@ Builder chain_graph(const Chain& ch, std::uint32_t seed) {
   };
 }
 
-Builder control_graph(const Chain& ch, std::uint32_t seed) {
-  return [ch, seed](const RegistrySnapshot& r) {
+/// The chain computed by one node of kind `kind` (the control, or a recorded hardware-rounding kind).
+Builder whole_chain_graph(const Chain& ch, const std::string& kind, std::uint32_t seed) {
+  return [ch, kind, seed](const RegistrySnapshot& r) {
     GraphBuilder b(r);
     const NodeRef src = b.add("g.source", {Value::u32(seed)});
     Params p;
     for (std::size_t l = 0; l < 3; ++l)
       p.push_back(Value::f32s(l < ch.links.size() ? link_params(ch.links[l], seed * 16 + std::uint32_t(l)) : std::array<float, 8>{}));
-    encode(b, b.add(ch.control, p, {{Input::of(src)}}));
+    encode(b, b.add(kind, p, {{Input::of(src)}}));
     return b.build();
   };
 }
@@ -215,7 +216,7 @@ void fusion_arm(const Exec& ex) {
       const std::string n = "fusion." + ch.fused + ".seed" + std::to_string(seed);
       const Outcome u = go(ex, run(n + ".unfused", chain_graph(ch, seed), {{"unfused", 1}}));
       const Outcome f = go(ex, run(n + ".fused", chain_graph(ch, seed)));
-      const Outcome c = go(ex, run(n + ".control", control_graph(ch, seed)));
+      const Outcome c = go(ex, run(n + ".control", whole_chain_graph(ch, ch.control, seed)));
       EXPECT_TRUE(u.chains.empty()) << n;
       EXPECT_EQ(f.chains, std::vector<std::string>{ch.fused}) << n << ": the fused form was not taken";
       EXPECT_TRUE(f.uses(ch.fused)) << n;
@@ -228,7 +229,8 @@ void fusion_arm(const Exec& ex) {
     }
     if (ex.kernels)
       std::printf("graph-check fusion %s: fused equals unfused on 3 seeds; the control (no pin) differs in %llu of %llu "
-                  "words\n", ch.fused.c_str(), (unsigned long long)control_chain, (unsigned long long)words);
+                  "words (%s)\n", ch.fused.c_str(), (unsigned long long)control_chain, (unsigned long long)words,
+                  ex.control_binds ? "required to differ" : "recorded, not required, on this executor");
     control_total += control_chain;
   }
   if (ex.kernels && ex.control_binds)
@@ -385,13 +387,75 @@ void tuning_arm(const Exec& ex) {
   }
 }
 
+std::string hardware_rounding_record(const Exec& ex) {
+  std::string report;
+  for (const char* form : {"8-bit", "binary16"}) {
+    // On vulkan_core the binary16 path is roundHalf's own cast (a half-typed conversion needs Float16, which the class
+    // does not enable), so it could not differ: it is not compared, and says so.
+    if (std::string(form) == "binary16" && ex.device->deviceClass() == gpu::DeviceClass::VulkanCore) {
+      const std::string line =
+          "graph-check hardware rounding, binary16: not compared: no Float16 in the class's feature list";
+      std::printf("%s\n", line.c_str());
+      report += line + "\n";
+      continue;
+    }
+    std::uint64_t differ = 0, texels = 0;
+    std::string first;
+    for (const Chain& ch : chains()) {
+      const std::string& kind = std::string(form) == "8-bit" ? ch.hw8 : ch.hw16;
+      if (kind.empty()) continue;
+      for (std::uint32_t seed : {1u, 2u, 3u}) {
+        const std::string n = "hardware." + kind + ".seed" + std::to_string(seed);
+        const Outcome u = go(ex, run(n + ".unfused", chain_graph(ch, seed), {{"unfused", 1}}));
+        const Outcome h = go(ex, run(n + ".hardware", whole_chain_graph(ch, kind, seed)));
+        EXPECT_TRUE(h.uses(kind)) << n;
+        if (!ex.kernels) continue;
+        const std::vector<std::uint8_t>&ub = output(u), &hb = output(h);
+        if (ub.size() != hb.size() || ub.size() != std::size_t(kW) * kH * 16) {
+          ADD_FAILURE() << n << ": captures of " << ub.size() << " and " << hb.size() << " bytes";
+          continue;
+        }
+        for (std::uint32_t i = 0; i < kW * kH; ++i) {
+          ++texels;
+          if (std::memcmp(ub.data() + i * 16, hb.data() + i * 16, 16) == 0) continue;
+          ++differ;
+          if (!first.empty()) continue;
+          const std::uint32_t x = i % kW, y = i / kW;
+          const std::array<float, 4> in = source_texel(x, y, seed);
+          char line[512];
+          const std::uint32_t* uw = words(ub) + i * 4;
+          const std::uint32_t* hw = words(hb) + i * 4;
+          std::snprintf(line, sizeof line,
+                        "%s seed %u texel (%u, %u): input (%.9g, %.9g, %.9g, %.9g); unfused %08x %08x %08x %08x, "
+                        "hardware %08x %08x %08x %08x",
+                        kind.c_str(), seed, x, y, in[0], in[1], in[2], in[3], uw[0], uw[1], uw[2], uw[3], hw[0], hw[1],
+                        hw[2], hw[3]);
+          first = line;
+        }
+      }
+    }
+    if (!ex.kernels) continue;
+    char line[768];
+    if (!differ)
+      std::snprintf(line, sizeof line, "graph-check hardware rounding, %s: equal (%llu texels over its chains and 3 seeds)",
+                    form, (unsigned long long)texels);
+    else
+      std::snprintf(line, sizeof line,
+                    "graph-check hardware rounding, %s: %llu of %llu texels differ from the unfused chain; first: %s", form,
+                    (unsigned long long)differ, (unsigned long long)texels, first.c_str());
+    std::printf("%s (recorded, failing nothing)\n", line);
+    report += std::string(line) + "\n";
+  }
+  return report;
+}
+
 std::vector<Run> job_runs() {
   std::vector<Run> out;
   out.push_back(run("job.source", source_graph(1)));
   for (const Chain& ch : chains()) {
     out.push_back(run("job." + ch.fused + ".unfused", chain_graph(ch, 1), {{"unfused", 1}}));
     out.push_back(run("job." + ch.fused + ".fused", chain_graph(ch, 1)));
-    out.push_back(run("job." + ch.fused + ".control", control_graph(ch, 1)));
+    out.push_back(run("job." + ch.fused + ".control", whole_chain_graph(ch, ch.control, 1)));
   }
   out.push_back(run("job.texel", tag_graph(false, true)));
   out.push_back(run("job.effect.separate", effect_graph(), {{"unfused", 1}}));

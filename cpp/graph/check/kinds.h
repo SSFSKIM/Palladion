@@ -17,6 +17,8 @@
 //             g.shapes {seed, cell}: flat cells with entity ids (an ids port)
 //             g.<op>.<form> {p: 8 floats}, op mad (a*b+c), over (c+(1-a)*b), lerp; form h16, u8, f32: pointwise
 //             g.ctl.F1..F4 {p0, p1, p2}: the fusion control (the fused kernels built without the pin)
+//             g.hw8.F<n>, g.hw16.F<n> {p0, p1, p2}: recorded, the fused kernels with the targets' own 8-bit or binary16
+//             pack and unpack in place of the forms' rounding (never a fused form; failing nothing)
 //             g.blur {radius} keep, identity at 0;  g.warp {k: 4 floats} remap;  both with an ids port
 //             g.tag {in, field (Data, optional)}: the picture with its w from the field
 //             g.tobytes, g.frombytes: a picture through the byte form g.f32b, by bands (the product split)
@@ -70,6 +72,10 @@ struct Chain {
   std::string fused;                  // g.fuse.F<n>
   std::string control;                // g.ctl.F<n>
   std::vector<std::string> links;     // the kinds
+  /// The recorded hardware-rounding kinds (fused_hw8.slang, fused_hw16.slang): the fused kernel with the 8-bit, or the
+  /// binary16, products rounded by the target's own pack and unpack. Empty where the chain elides no product of that
+  /// form.
+  std::string hw8, hw16;
 };
 const std::vector<Chain>& chains();
 

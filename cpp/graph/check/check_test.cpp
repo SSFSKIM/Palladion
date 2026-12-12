@@ -36,6 +36,14 @@ TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
 TEST_P(Trace, Roots) { roots_arm(ex_); }
 TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
+// The trace device runs no kernel, so only the comparison that is never made prints: binary16 on vulkan_core.
+TEST_P(Trace, HardwareRoundingRecorded) {
+  const std::string report = hardware_rounding_record(ex_);
+  if (GetParam() == gpu::DeviceClass::VulkanCore)
+    EXPECT_EQ(report, "graph-check hardware rounding, binary16: not compared: no Float16 in the class's feature list\n");
+  else
+    EXPECT_EQ(report, "");
+}
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
 
 // A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third

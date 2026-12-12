@@ -10,6 +10,7 @@
 #include "../tests/test_kinds.h"
 #include "palladion/graph/graph.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 
 namespace palladion::graph::check {
@@ -281,10 +282,10 @@ std::uint32_t record_bands(const SizeContext& c) {
 
 const std::vector<Chain>& chains() {
   static const std::vector<Chain> c = {
-      {"g.fuse.F1", "g.ctl.F1", {"g.mad.h16", "g.over.f32"}},
-      {"g.fuse.F2", "g.ctl.F2", {"g.over.u8", "g.lerp.f32"}},
-      {"g.fuse.F3", "g.ctl.F3", {"g.lerp.h16", "g.mad.u8", "g.over.f32"}},
-      {"g.fuse.F4", "g.ctl.F4", {"g.mad.u8", "g.lerp.h16", "g.mad.f32"}},
+      {"g.fuse.F1", "g.ctl.F1", {"g.mad.h16", "g.over.f32"}, "", "g.hw16.F1"},
+      {"g.fuse.F2", "g.ctl.F2", {"g.over.u8", "g.lerp.f32"}, "g.hw8.F2", ""},
+      {"g.fuse.F3", "g.ctl.F3", {"g.lerp.h16", "g.mad.u8", "g.over.f32"}, "g.hw8.F3", "g.hw16.F3"},
+      {"g.fuse.F4", "g.ctl.F4", {"g.mad.u8", "g.lerp.h16", "g.mad.f32"}, "g.hw8.F4", "g.hw16.F4"},
   };
   return c;
 }
@@ -390,14 +391,14 @@ void register_check(Registry& r) {
       g.line(id, id);
     }
 
-  // The fusion control: one node per chain, its kernel the fused one built without the pin.
-  for (std::size_t n = 0; n < chains().size(); ++n) {
-    const Chain& ch = chains()[n];
-    g.kind(stage6(ch.control, {port("in", display())}, {f32("p0", 8), f32("p1", 8), f32("p2", 8)}));
+  // One node per chain computing the whole chain with one of the fused kernels, registered as a plain implementation
+  // (never a fused form): the fusion control (the kernels without the pin), and the recorded hardware-rounding kinds.
+  const auto whole_chain = [&](const std::string& id, std::shared_ptr<const gpu::ShaderModule> module, std::size_t n) {
+    g.kind(stage6(id, {port("in", display())}, {f32("p0", 8), f32("p1", 8), f32("p2", 8)}));
     Implementation i;
-    i.kind = i.id = ch.control;
+    i.kind = i.id = id;
     i.forms = {"g.f32", "", {}};
-    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "control"); };
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "chain"); };
     i.exec.record = [](RecordContext& c) {
       gpu::Pipeline* pl = pipe(c, 0);
       with_pass(c, pl, [&](Pass& p) {
@@ -409,8 +410,14 @@ void register_check(Registry& r) {
         dispatch(p, pl, push, groups(c.width, 8), groups(c.height, 8));
       });
     };
-    g.impl(std::move(i), {{palladion::graph::control::fused(), "csF" + std::to_string(n + 1)}});
-    g.line(ch.control, ch.control);
+    g.impl(std::move(i), {{std::move(module), "csF" + std::to_string(n + 1)}});
+    g.line(id, id);
+  };
+  for (std::size_t n = 0; n < chains().size(); ++n) {
+    const Chain& ch = chains()[n];
+    whole_chain(ch.control, palladion::graph::control::fused(), n);
+    if (!ch.hw8.empty()) whole_chain(ch.hw8, palladion::graph::hw::fused_hw8(), n);
+    if (!ch.hw16.empty()) whole_chain(ch.hw16, palladion::graph::hw::fused_hw16(), n);
   }
 
   // g.blur (keep) and g.warp (remap), with ids ports.

@@ -5,7 +5,8 @@
 // figure is the median per dispatch. Indicative, not a timed row: no tools/measure, the GPU possibly shared; every
 // line names the validation the device reports, and the case refuses a validated device.
 //   pin       the fused kernel F3 with contraction pinned off, against the same source without the pin
-//   rounding  g.mad.h16 and g.mad.u8 rounding in the kernel, against the device's conversion on store
+//   rounding  g.mad.h16 and g.mad.u8 rounding in the kernel, against the device's conversion on store, and against the
+//             target's own pack and unpack (the recorded hardware rounding)
 //   params    the frame effect with its Params in the pushed block, against them read from a texture (what a kernel
 //             with more than 80 bytes of values does)
 //   package   the frame effect separate (its pass, then the encode reading its product), against its specialised form
@@ -30,6 +31,7 @@
 #include "kinds.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_control_shaders.h"
+#include "palladion/shaders/pld_graph_hw_shaders.h"
 #include "palladion/shaders/pld_graph_shaders.h"
 #include "pushes.h"
 
@@ -254,6 +256,12 @@ TEST_P(GraphCost, RoundingInTheKernel) {
       compare(*d, ("rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "store-converted",
               [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h);
+      // On vulkan_core the binary16 hardware path is roundHalf's own cast: no figure.
+      if (form == "h16" && d->deviceClass() == gpu::DeviceClass::VulkanCore) continue;
+      gpu::Pipeline* hw = pp.get(palladion::graph::hw::cost_hw(), "csMadHw_" + form);
+      compare(*d, ("hardware rounding (g.mad." + form + ")").c_str(), "rounded",
+              [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "hardware pack",
+              [&] { return one_kernel(*d, pp, src, hw, fmt, w, h, push); }, w, h);
     }
   }
   EXPECT_TRUE(testkit::noErrors(*d));

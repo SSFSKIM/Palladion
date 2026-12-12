@@ -10,6 +10,9 @@
 //   identity   g.field's GPU and CPU members: equal bytes under every pick of the chooser, and the CPU's values
 //   roots      the picture's bytes with and without the ids root and the cache root
 //   entity     ids through a keep blur equal the input's; through a remap warp, the CPU's nearest fetch
+//   hardware   recorded, failing nothing: the fused chains with the target's own 8-bit or binary16 pack and unpack in
+//              place of roundUnorm8 / roundHalf, against the unfused chain ("equal", or the count and the first input);
+//              binary16 is not compared on vulkan_core, where its hardware path is roundHalf's own cast
 //   tuning     every registered tuning field's sweep, with the splits (a product, a band, a dispatch) and the cuts (1 to
 //              4 lists on as many threads): equal bytes
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
@@ -28,6 +31,8 @@ void identity_arm(const Exec& ex);
 void roots_arm(const Exec& ex);
 void entity_arm(const Exec& ex);
 void tuning_arm(const Exec& ex);
+/// The recorded hardware-rounding comparison: per form, a line (also printed). Fails only on a run that does not run.
+std::string hardware_rounding_record(const Exec& ex);
 
 /// Every run of every arm (the tuning sweep at its extremes only), for the oracle and poison passes over the whole job.
 std::vector<Run> job_runs();

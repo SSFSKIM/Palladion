@@ -8,6 +8,7 @@
 #include <gtest/gtest.h>
 
 #include <cstdlib>
+#include <fstream>
 
 #include "arms.h"
 #include "palladion/gpu/testkit.h"
@@ -43,6 +44,21 @@ PLD_ARM(IdentityGroup, identity_arm)
 PLD_ARM(Roots, roots_arm)
 PLD_ARM(EntityRule, entity_arm)
 PLD_ARM(Tuning, tuning_arm)
+
+// Recorded, failing nothing but a run that does not run: whether the target's own pack and unpack give the unfused
+// chain's bytes, per form, printed and written to the artifacts (<executor>/hardware-rounding.txt).
+TEST(GraphCheck, HardwareRoundingRecorded) {
+  PLD_GPU_OPEN(d, testkit::options());
+  {
+    const Exec ex = exec(*d);
+    if (ex.device) {
+      const std::string report = hardware_rounding_record(ex);
+      if (const std::string dir = testkit::artifacts(); !dir.empty())
+        std::ofstream(dir + "/hardware-rounding.txt") << "executor " << testkit::executor() << "\n" << report;
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
 
 testkit::Case whole_job() {
   return [](gpu::Device& d) {
