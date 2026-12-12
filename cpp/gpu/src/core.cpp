@@ -2137,7 +2137,8 @@ SubmissionState& DeviceImpl::newSubmission(std::shared_ptr<SubmissionRec> rec) {
     rec->serial = nextSerial_++;
     auto s = std::make_unique<SubmissionState>();
     s->rec = rec;
-    if (unplacedForNext_) {
+    // An error that found nothing outstanding goes to the next submission of work: a mark runs none.
+    if (unplacedForNext_ && !rec->mark) {
         s->errors += unplacedForNext_;
         s->what = unplacedWhat_;
         unplacedForNext_ = 0;
@@ -2416,6 +2417,8 @@ void DeviceImpl::pump() {
                 rec->ledger->verdict[seg] = Verdict::Bad;
                 rec->poisoned = true;  // its later segments are Invalidated
                 if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
+                // A rejected segment is as a Failed one, in its submission's outcome too (the worst of its segments).
+                if (worst == Outcome::Completed) worst = st.outcome;
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
                                            ev.rejected ? "segment " + std::to_string(seg) + " rejected: " + ev.reason

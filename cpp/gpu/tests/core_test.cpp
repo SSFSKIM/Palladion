@@ -526,10 +526,13 @@ TEST(Outcome, ARejectedSegmentInvalidatesTheLaterOnesOfItsRecordingAndReachesNot
     auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
     const Serial sr = f.submitAll(rr);
     ASSERT_TRUE(s0 && s1 && s2 && sr);
-    Completion readerDone;
+    Completion readerDone, second;
     rr->onDone([&](const Completion& c) { readerDone = c; });
+    f.d().onComplete(s1, [&](const Completion& c) { second = c; });
     f.t->completeAll();
     EXPECT_EQ(outcomes(seen), "0:completed 1:completed 2:invalidated ");
+    EXPECT_EQ(second.outcome, Outcome::Failed) << "a rejected segment's submission is as a failed one";
+    EXPECT_THROW(f.d().wait(s1), SubmissionFailed);
     EXPECT_EQ(productAtHook[0], ProductState::Producing) << "settled when the hook returns, not before";
     EXPECT_EQ(p->state(), ProductState::Complete) << "a rejection does not reach back";
     EXPECT_EQ(readerDone.outcome, Outcome::Completed);
@@ -785,6 +788,21 @@ TEST(Errors, AreCountedAgainstTheSubmissionTheyBelongTo) {
     EXPECT_EQ(got[3].errors, 0u);
     EXPECT_EQ(got[3].outcome, Outcome::Completed);
     EXPECT_EQ(f.d().errorCount(), 3u);
+}
+
+// A mark runs no work: an error that found nothing outstanding passes it by and fails the next submission of work.
+TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.t->raise("seen with nothing outstanding");
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+    auto r = f.record(f.admit(), g);
+    const Serial s = f.submitAll(r);
+    f.t->completeAll();
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+    EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
 TEST(Errors, TheDevicesVerdictAndALostDevice) {
