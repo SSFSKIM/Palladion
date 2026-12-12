@@ -1,0 +1,243 @@
+# What `import palladion` costs, what a small scene's build touches of it, and what deferring the rest would save
+# (V10 for C3, 2026-12-12): the BEFORE and a proposal; no SDK file is changed here.
+# A RUN on palladion-cpu (64 vCPU, shared), through tools/on, at head 90565c10a682dc43545373b26a1cecbc9704bec8, Python 3.12.13
+# (tools/env's venv). Load (1/5/15 min) at the start 27.69 22.90 17.33 (18:32:20Z), at the end 26.92 22.82 17.34 (18:32:22Z):
+# other sessions' work, not idle. Population for part 2: examples/SUPPORTED's five scenes, none with a bake.
+#
+# Findings, each with what it is:
+# - `python -X importtime -c "import palladion"`, five runs: 477.6, 150.2, 142.0, 197.1, 113.7 ms (importtime's total; it
+#   leaves out the interpreter's own start, about 7 ms in the timing ledger). The first run is the cold one: the checkout
+#   had just been synced and held no bytecode, so it compiled every module (a fresh checkout pays about 0.36 s once).
+#   The smallest, 113.7 ms, is read below; its 116.5 ms of self time splits as palladion 61.6 ms, numpy 24.3, the
+#   standard library 29.7, flatbuffers 0.9.
+# - Touched by the five builds (a run per scene, probe.py touch; what it cannot see is stated in part 2): of that self
+#   time, the code the builds never run is palladion 19.7 ms, numpy 17.2 (numpy's own internals: numpy itself is used,
+#   so not ours to defer), the standard library 14.8 (mostly imported by numpy or by other stdlib modules), flatbuffers 0.3.
+# - Deferrable by palladion's own import statements (part 3): 13.0 ms in 12 candidates, 8.5 ms of it with no
+#   from-import of their names (a function-level import serves); the rest needs a module-level __getattr__. Plus one
+#   import-time computation the touch run cannot see: expr/__init__.py:974-976 (`_libm`, called at import to build
+#   `_EVAL`) imports ctypes.util, which brings subprocess, shutil and tempfile (3.5 ms cumulative) only to find libm;
+#   a fixed soname per platform, or building `_EVAL` on first use, removes it (the first is C1's file, asked of main).
+#   So lazy imports buy about 15-17 ms of the 114 ms, about 6% of the 263 ms Python pass in the timing ledger.
+# - The floor that remains: numpy 24 ms, palladion's touched modules 42 ms, the standard library they and numpy need
+#   15 ms, flatbuffers, the interpreter's start (~7 ms) and its site setup: about 90 ms by importtime, about 165 ms of
+#   the timing ledger's import part under that run's load.
+# - Reading: the 0.15 s per build is not reachable by deferring imports: the builds touch most of what they import. It
+#   is reachable by not paying the imports per build at all (a process that stays loaded and re-runs only the script,
+#   the zygote), or by making the touched modules cheaper to load (the largest self times: palladion.core.nodes 3.8 ms,
+#   palladion.ir.schema_fb 3.3, palladion.layout.measure 3.3, palladion.layout.containers 3.0, palladion.expr 2.5).
+#
+# Files: probe.py (the sites and touch probes), analyze.py (this file's tables), importtime/ (the five runs' stderr).
+# The probes' JSON records hold the host's paths and stay out; their hashes are in imports.record.
+
+## 1. `python -X importtime -c "import palladion"`, five runs (totals, ms): 477.6, 150.2, 142.0, 197.1, 113.7; the smallest, run 5, is read below.
+# Self and cumulative times are importtime's, in ms; 'first imported at' is the statement that first imported it (probe.py sites).
+
+### By top-level group, self time summed (groups above 1 ms)
+group                               self ms  modules  first imported at
+numpy                                  24.2       86  python/palladion/theme/colors.py:27 (palladion.theme.colors)
+palladion.tex                           6.8       14  python/palladion/geometry/labeled.py:23 (palladion.geometry.labeled)
+palladion.layout                        6.8        6  python/palladion/vocabulary.py:27 (palladion.vocabulary)
+palladion.timeline                      6.3        9  python/palladion/mobject/animate.py:59 (palladion.mobject.animate)
+palladion.core                          5.7        6  python/palladion/timeline/scene.py:28 (palladion.timeline.scene)
+palladion.animation                     5.5       24  python/palladion/vocabulary.py:25 (palladion.vocabulary)
+palladion.mobject                       5.4       20  python/palladion/vocabulary.py:19 (palladion.vocabulary)
+palladion.geometry                      5.2       13  python/palladion/vocabulary.py:21 (palladion.vocabulary)
+palladion.ir                            5.1        4  python/palladion/expr/__init__.py:62 (palladion.expr)
+palladion.morph                         2.7        7  python/palladion/animation/__init__.py:16 (palladion.animation)
+palladion.expr                          2.5        1  python/palladion/rate/__init__.py:25 (palladion.rate)
+palladion.glyphs                        2.5        4  python/palladion/tex/mathtex.py:116 (palladion.tex.mathtex)
+palladion.theme                         2.0        6  python/palladion/vocabulary.py:15 (palladion.vocabulary)
+palladion.plot                          1.8       10  python/palladion/vocabulary.py:29 (palladion.vocabulary)
+palladion.compat                        1.7        5  python/palladion/mobject/animate.py:55 (palladion.mobject.animate)
+typing                                  1.6        1  numpy/lib/_arraypad_impl.py:6 (numpy.lib._arraypad_impl)
+inspect                                 1.3        1  numpy/_core/overrides.py:4 (numpy._core.overrides)
+fractions                               1.2        1  python/palladion/timeline/animation.py:50 (palladion.timeline.animation)
+tomllib                                 1.2        4  python/palladion/ir/__init__.py:11 (palladion.ir)
+
+### Top 30 modules by self time
+module                                            self ms   cum ms  first imported at
+numpy._core._multiarray_umath                         4.8      6.1  numpy/_core/multiarray.py:11 (numpy._core.multiarray)
+palladion.core.nodes                                  3.8      4.9  python/palladion/core/__init__.py:6 (palladion.core)
+numpy._core._add_newdocs                              3.8      4.4  numpy/_core/__init__.py:128 (numpy._core)
+palladion.ir.schema_fb                                3.3      4.3  python/palladion/expr/__init__.py:63 (palladion.expr)
+palladion.layout.measure                              3.3      3.3  python/palladion/layout/containers.py:115 (palladion.layout.containers)
+palladion.layout.containers                           3.0      6.7  python/palladion/layout/__init__.py:3 (palladion.layout)
+palladion.expr                                        2.5     17.7  python/palladion/rate/__init__.py:25 (palladion.rate)
+palladion.tex.matching                                1.9      1.9  python/palladion/morph/family.py:35 (palladion.morph.family)
+palladion.glyphs.structure                            1.8      1.8  python/palladion/glyphs/parts.py:44 (palladion.glyphs.parts)
+palladion.timeline.scenelist                          1.7      1.7  python/palladion/timeline/owners.py:59 (palladion.timeline.owners)
+typing                                                1.6      1.6  numpy/lib/_arraypad_impl.py:6 (numpy.lib._arraypad_impl)
+inspect                                               1.3      5.5  numpy/_core/overrides.py:4 (numpy._core.overrides)
+fractions                                             1.2      1.7  python/palladion/timeline/animation.py:50 (palladion.timeline.animation)
+palladion.timeline.owners                             1.2      2.9  python/palladion/timeline/compile.py:45 (palladion.timeline.compile)
+palladion.animation._arrow                            1.2      1.2  python/palladion/animation/growing.py:25 (palladion.animation.growing)
+palladion.tex.digits                                  1.2      1.2  python/palladion/tex/arrangement.py:48 (palladion.tex.arrangement)
+palladion.timeline.compile                            1.1      5.0  python/palladion/animation/phaseflow.py:61 (palladion.animation.phaseflow)
+palladion.core.timing                                 1.0      1.0  python/palladion/core/nodes.py:28 (palladion.core.nodes)
+palladion.timeline.presence                           1.0      1.0  python/palladion/timeline/compile.py:46 (palladion.timeline.compile)
+palladion.theme.default                               1.0      1.5  python/palladion/theme/__init__.py:7 (palladion.theme)
+numpy._core.multiarray                                1.0     12.8  numpy/_core/__init__.py:24 (numpy._core)
+palladion.ir.diagnostics                              0.9      3.8  python/palladion/expr/__init__.py:62 (palladion.expr)
+numpy.linalg._linalg                                  0.9      2.7  numpy/linalg/__init__.py:87 (numpy.linalg)
+palladion.tex.arrangement                             0.9      2.1  python/palladion/tex/numbers.py:69 (palladion.tex.numbers)
+_hashlib                                              0.9      0.9  stdlib/hashlib.py:170 (hashlib)
+ast                                                   0.9      1.9  stdlib/inspect.py:145 (inspect)
+palladion.mobject.typeset                             0.9      0.9  python/palladion/mobject/__init__.py:28 (palladion.mobject)
+palladion.geometry.polygram                           0.9      0.9  python/palladion/geometry/tips.py:24 (palladion.geometry.tips)
+palladion.tex.following                               0.8      0.8  python/palladion/tex/numbers.py:71 (palladion.tex.numbers)
+palladion.geometry.arc                                0.8      1.7  python/palladion/geometry/__init__.py:5 (palladion.geometry)
+
+### Top 30 modules by cumulative time (importtime's tree: a module's cumulative includes what it first imported)
+module                                             cum ms  self ms  first imported at
+palladion                                           113.7      0.2  ../c3-v10-imports-h/probe.py:49 (__main__)
+palladion.vocabulary                                113.5      0.3  python/palladion/__init__.py:23 (palladion)
+palladion.theme                                      41.8      0.1  python/palladion/vocabulary.py:15 (palladion.vocabulary)
+palladion.theme.colors                               39.8      0.6  python/palladion/theme/__init__.py:3 (palladion.theme)
+numpy                                                35.4      0.6  python/palladion/theme/colors.py:27 (palladion.theme.colors)
+numpy.__config__                                     24.3      0.2  numpy/__init__.py:109 (numpy)
+numpy._core._multiarray_umath                        24.1      0.0  numpy/_core/multiarray.py:11 (numpy._core.multiarray)
+numpy._core                                          24.1      0.2  numpy/__config__.py:4 (numpy.__config__)
+palladion.rate                                       18.0      0.3  python/palladion/vocabulary.py:17 (palladion.vocabulary)
+palladion.expr                                       17.7      2.5  python/palladion/rate/__init__.py:25 (palladion.rate)
+palladion.mobject                                    16.3      0.1  python/palladion/vocabulary.py:19 (palladion.vocabulary)
+palladion.animation                                  15.2      0.1  python/palladion/vocabulary.py:25 (palladion.vocabulary)
+palladion.mobject.animate                            13.2      0.6  python/palladion/mobject/__init__.py:20 (palladion.mobject)
+palladion.geometry                                   12.9      0.1  python/palladion/vocabulary.py:21 (palladion.vocabulary)
+numpy._core.multiarray                               12.8      1.0  numpy/_core/__init__.py:24 (numpy._core)
+numpy.lib                                            10.0      0.2  numpy/__init__.py:454 (numpy)
+palladion.timeline.animation                          9.3      0.0  python/palladion/timeline/__init__.py:3 (palladion.timeline)
+palladion.timeline                                    9.3      0.1  python/palladion/mobject/animate.py:59 (palladion.mobject.animate)
+palladion.geometry.labeled                            8.4      0.2  python/palladion/geometry/__init__.py:13 (palladion.geometry)
+palladion.tex                                         7.6      0.1  python/palladion/geometry/labeled.py:23 (palladion.geometry.labeled)
+palladion.layout                                      6.8      0.1  python/palladion/vocabulary.py:27 (palladion.vocabulary)
+palladion.layout.containers                           6.7      3.0  python/palladion/layout/__init__.py:3 (palladion.layout)
+palladion.timeline.scene                              6.6      0.3  python/palladion/timeline/__init__.py:5 (palladion.timeline)
+palladion.core                                        6.2      0.1  python/palladion/timeline/scene.py:28 (palladion.timeline.scene)
+numpy._core._multiarray_umath                         6.1      4.8  numpy/_core/multiarray.py:11 (numpy._core.multiarray)
+numpy.lib._arraypad_impl                              5.9      0.2  numpy/lib/__init__.py:18 (numpy.lib)
+numpy._core.overrides                                 5.8      0.2  numpy/_core/multiarray.py:11 (numpy._core.multiarray)
+inspect                                               5.5      1.3  numpy/_core/overrides.py:4 (numpy._core.overrides)
+palladion.animation.phaseflow                         5.2      0.2  python/palladion/animation/__init__.py:19 (palladion.animation)
+palladion.timeline.compile                            5.0      1.1  python/palladion/animation/phaseflow.py:61 (palladion.animation.phaseflow)
+
+### Standard-library packages above 1 ms (self summed over the package's modules), with the statement that first imports the package
+package                       self ms   cum ms  first imported at
+typing                            1.6      1.6  numpy/lib/_arraypad_impl.py:6 (numpy.lib._arraypad_impl)
+inspect                           1.3      5.5  numpy/_core/overrides.py:4 (numpy._core.overrides)
+fractions                         1.2      1.7  python/palladion/timeline/animation.py:50 (palladion.timeline.animation)
+tomllib                           1.2      1.5  python/palladion/ir/__init__.py:11 (palladion.ir)
+
+### The standard-library modules named in the ask: self and cumulative ms, and the statement that first imports each
+  ctypes         0.53   0.82  numpy/_core/_internal.py:20 (numpy._core._internal)
+  decimal        0.08   0.41  stdlib/fractions.py:6 (fractions)
+  ipaddress      0.78   0.78  stdlib/urllib/parse.py:40 (urllib.parse)
+  dis            0.50   0.86  stdlib/inspect.py:146 (inspect)
+  inspect        1.28   5.49  numpy/_core/overrides.py:4 (numpy._core.overrides)
+  bz2            0.12   0.34  stdlib/shutil.py:23 (shutil)
+  lzma           0.12   0.18  stdlib/shutil.py:30 (shutil)
+  gettext        0.42   0.42  stdlib/argparse.py:94 (argparse)
+  locale         0.57   0.62  stdlib/subprocess.py:46 (subprocess)
+  pickle         0.52   1.20  numpy/_core/_methods.py:7 (numpy._core._methods)
+  subprocess     0.37   2.21  stdlib/ctypes/util.py:3 (ctypes.util)
+  tomllib        0.07   1.55  python/palladion/ir/__init__.py:11 (palladion.ir)
+  hashlib        0.21   1.10  python/palladion/expr/__init__.py:51 (palladion.expr)
+  fractions      1.25   1.66  python/palladion/timeline/animation.py:50 (palladion.timeline.animation)
+  urllib         0.07   0.07  stdlib/pathlib.py:20 (pathlib)
+  argparse       0.66   1.08  python/palladion/ir/diagnostics.py:21 (palladion.ir.diagnostics)
+  tempfile       0.24   0.24  stdlib/ctypes/util.py:94 (ctypes.util)
+  shutil         0.38   0.96  stdlib/ctypes/util.py:2 (ctypes.util)
+  platform       0.77   0.82  numpy/lib/_utils_impl.py:2 (numpy.lib._utils_impl)
+  datetime       0.10   0.22  ../c3-v10-imports-h/probe.py:38 (__main__)
+  random         0.19   0.74  python/palladion/theme/colors.py:23 (palladion.theme.colors)
+  typing         1.58   1.62  numpy/lib/_arraypad_impl.py:6 (numpy.lib._arraypad_impl)
+
+## 2. Imported before the scene's construction and never touched by its build (all five supported scenes)
+# A run per scene: probe.py touch. Touched = some code object of the module's file started after the script's leading
+# imports, through construction, to_wire() and the build submitted to the daemon (`scene.py --out DIR`).
+# It cannot see: a module read only for a name or constant (marked 'names read by'), C functions called directly, and
+# import-time effects (registrations), which ran before monitoring; nor what other scenes, or other run flags (render,
+# lint, encode), would touch.
+modules imported by `import palladion`: 370; untouched in all five: 221, self 52.0 ms of 116.5 ms
+group                               untouched self ms  modules
+numpy                                            17.2       63
+palladion.tex                                     5.9       11
+palladion.animation                               4.9       19
+palladion.glyphs                                  1.9        2
+palladion.compat                                  1.6        4
+palladion.geometry                                1.5        6
+palladion.morph                                   1.4        4
+tomllib                                           1.2        4
+_hashlib                                          0.9        1
+ctypes                                            0.8        3
+ipaddress                                         0.8        1
+platform                                          0.8        1
+urllib                                            0.7        2
+encodings                                         0.7        3
+_ast                                              0.7        1
+palladion.plot                                    0.6        4
+pickle                                            0.5        1
+dis                                               0.5        1
+palladion.theme                                   0.5        4
+_compat_pickle                                    0.5        1
+_collections_abc                                  0.4        1
+threading                                         0.4        1
+signal                                            0.4        1
+palladion.mobject                                 0.3        3
+string                                            0.3        1
+
+## 3. Candidates to defer: untouched modules whose whole first-import subtree is untouched in all five scenes
+# Ranked by the subtree's self time (what deferring the one import statement removes, if no other eager importer
+# remains: 'other eager sites' lists the statements in palladion that import it too, each needing the same change).
+ 1. palladion.tex.numbers  subtree 4 modules, self 3.2 ms; first imported at python/palladion/tex/__init__.py:20 (palladion.tex); file owner: C3
+    other eager sites in palladion: python/palladion/tex/matrix.py:63
+    form: a function-level import where it is used
+ 2. palladion.tex.matching  subtree 1 modules, self 1.9 ms; first imported at python/palladion/morph/family.py:35 (palladion.morph.family); file owner: C3
+    names read by (from-import): palladion.morph.family
+    form: module-level __getattr__ in the importer (its names are read by from-imports)
+ 3. palladion.glyphs.structure  subtree 1 modules, self 1.8 ms; first imported at python/palladion/glyphs/parts.py:44 (palladion.glyphs.parts); file owner: C3
+    other eager sites in palladion: python/palladion/glyphs/typeset.py:89, python/palladion/tex/structure.py:6
+    names read by (from-import): palladion.tex.structure
+    form: module-level __getattr__ in the importer (its names are read by from-imports)
+ 4. palladion.animation.growing  subtree 2 modules, self 1.4 ms; first imported at python/palladion/animation/__init__.py:7 (palladion.animation); file owner: C3
+    other eager sites in palladion: python/palladion/animation/transform.py:25
+    form: a function-level import where it is used
+ 5. hashlib  subtree 3 modules, self 1.1 ms; first imported at python/palladion/expr/__init__.py:51 (palladion.expr); file owner: C1 (former; asked of main)
+    form: a function-level import where it is used
+ 6. palladion.animation.homotopies  subtree 2 modules, self 0.7 ms; first imported at python/palladion/animation/__init__.py:18 (palladion.animation); file owner: C3
+    form: a function-level import where it is used
+ 7. palladion.compat.table  subtree 1 modules, self 0.7 ms; first imported at python/palladion/compat/idioms.py:31 (palladion.compat.idioms); file owner: C3
+    form: a function-level import where it is used
+ 8. palladion.morph.matching  subtree 1 modules, self 0.6 ms; first imported at python/palladion/morph/__init__.py:6 (palladion.morph); file owner: C3
+    form: a function-level import where it is used
+ 9. palladion.animation.indication  subtree 1 modules, self 0.4 ms; first imported at python/palladion/animation/__init__.py:8 (palladion.animation); file owner: C3
+    other eager sites in palladion: python/palladion/animation/specialized.py:30, python/palladion/animation/spring.py:58
+    form: a function-level import where it is used
+10. palladion.geometry.shape_matchers  subtree 1 modules, self 0.4 ms; first imported at python/palladion/geometry/labeled.py:32 (palladion.geometry.labeled); file owner: C3
+    other eager sites in palladion: python/palladion/geometry/__init__.py:19, python/palladion/geometry/__init__.py:20, python/palladion/table/table.py:69
+    names read by (from-import): palladion.table.table
+    form: module-level __getattr__ in the importer (its names are read by from-imports)
+11. palladion.animation.pointwise  subtree 1 modules, self 0.3 ms; first imported at python/palladion/animation/__init__.py:20 (palladion.animation); file owner: C3
+    form: a function-level import where it is used
+12. palladion.tex.matrix  subtree 2 modules, self 0.3 ms; first imported at python/palladion/tex/__init__.py:25 (palladion.tex); file owner: C3
+    other eager sites in palladion: python/palladion/table/table.py:72, python/palladion/tex/brace_label.py:50
+    names read by (from-import): palladion.table.table
+    form: module-level __getattr__ in the importer (its names are read by from-imports)
+total of palladion's candidates above 0.3 ms: 13.0 ms; of which with no from-import of its names: 8.5 ms
+
+### Untouched subtrees first imported by numpy or the standard library (not palladion's to defer; listed for scale)
+  urllib.parse: subtree 3, self 1.5 ms; first imported at stdlib/pathlib.py:20 (pathlib)
+  numpy._typing: subtree 10, self 1.2 ms; first imported at numpy/linalg/_linalg.py:76 (numpy.linalg._linalg)
+  pickle: subtree 5, self 1.2 ms; first imported at numpy/_core/_methods.py:7 (numpy._core._methods)
+  dis: subtree 3, self 0.9 ms; first imported at stdlib/inspect.py:146 (inspect)
+  ctypes: subtree 3, self 0.8 ms; first imported at numpy/_core/_internal.py:20 (numpy._core._internal)
+  _ast: subtree 1, self 0.7 ms; first imported at stdlib/ast.py:29 (ast)
+  numpy.lib._polynomial_impl: subtree 3, self 0.6 ms; first imported at numpy/lib/__init__.py:18 (numpy.lib)
+  numpy.dtypes: subtree 1, self 0.6 ms; first imported at ../c3-v10-imports-h/probe.py:38 (__main__)
+  numpy._core._add_newdocs_scalars: subtree 1, self 0.4 ms; first imported at numpy/_core/__init__.py:128 (numpy._core)
+  decimal: subtree 2, self 0.4 ms; first imported at stdlib/fractions.py:6 (fractions)
+  _collections_abc: subtree 1, self 0.4 ms; first imported at -
+  threading: subtree 1, self 0.4 ms; first imported at stdlib/subprocess.py:51 (subprocess)
+  signal: subtree 1, self 0.4 ms; first imported at stdlib/subprocess.py:49 (subprocess)
+  numpy._core.arrayprint: subtree 1, self 0.3 ms; first imported at numpy/_core/numeric.py:2694 (numpy._core.numeric)
+  bz2: subtree 3, self 0.3 ms; first imported at stdlib/shutil.py:23 (shutil)

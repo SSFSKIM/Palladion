@@ -1,0 +1,62 @@
+Succession(Wait(0.5), FadeOut(a)), a never added [exact]
+  frame 0: red none
+  frame 1: red none
+  frame 2: red none
+  frame 3: red none
+  frame 4: red none
+  frame 5: red none
+  frame 6: red none
+  frame 7: red none
+  frame 8: red none
+  frame 9: red none
+  frame 10: red none
+  frame 11: red none
+  frame 12: red none
+  frame 13: red none
+  frame 14: red none
+  frame 15: red none
+Succession(Wait(0.5), FadeOut(a)), a never added [manim]
+  frame 0: red none
+  frame 1: red none
+  frame 2: red none
+  frame 3: red none
+  frame 4: red none
+  frame 5: red none
+  frame 6: red none
+  frame 7: red none
+  frame 8: red none
+  frame 9: red none
+  frame 10: red none
+  frame 11: red none
+  frame 12: red none
+  frame 13: red none
+  frame 14: red none
+  frame 15: red none
+Succession(Wait(0.5), Indicate(a)), a never added [exact]
+  refused: ValueError: Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)
+Succession(Wait(0.5), Indicate(a)), a never added [manim]
+  refused: ValueError: Indicate acts on Square, which is never on screen: add it with scene.add, or introduce it first (FadeIn, ...)
+Succession(FadeOut(a, 0.5 s), Wait(0.5)), a on the scene [exact]
+  frame 0: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.958714
+  frame 2: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.734193
+  frame 3: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.265807
+  frame 4: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.041286
+  frame 5: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 6: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 7: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 8: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 9: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 10: red none
+Succession(FadeOut(a, 0.5 s), Wait(0.5)), a on the scene [manim]
+  frame 0: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 1: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.958714
+  frame 2: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.734193
+  frame 3: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.265807
+  frame 4: red box (-0.5, -0.5, 0.5, 0.5) opacity 0.041286
+  frame 5: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 6: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 7: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 8: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 9: red box (-0.5, -0.5, 0.5, 0.5) opacity 1.0
+  frame 10: red none

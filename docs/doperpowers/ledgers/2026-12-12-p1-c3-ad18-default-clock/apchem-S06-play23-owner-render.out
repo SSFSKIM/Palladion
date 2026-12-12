@@ -1,0 +1,9 @@
+manim.__version__ = 0.20.1; apchem-S06-play23: the owner's render mp4/S06_ResonanceHybrid.mp4, movie frames {'1-first': 578, '2-middle': 602, '3-last': 625, '4-after': 626}
+  1-first: against this run's release PNG, mean |diff| 0.11 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  1-first: against this run's perprop PNG, mean |diff| 0.11 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  2-middle: against this run's release PNG, mean |diff| 0.10 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  2-middle: against this run's perprop PNG, mean |diff| 0.43 of 255, pixels differing by more than 64 in some channel: 447 of 129600
+  3-last: against this run's release PNG, mean |diff| 0.06 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  3-last: against this run's perprop PNG, mean |diff| 0.06 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  4-after: against this run's release PNG, mean |diff| 0.07 of 255, pixels differing by more than 64 in some channel: 0 of 129600
+  4-after: against this run's perprop PNG, mean |diff| 0.07 of 255, pixels differing by more than 64 in some channel: 0 of 129600

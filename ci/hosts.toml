@@ -131,13 +131,16 @@ hold_dir = "~/locks/l4-holds"
 wake_s = 2760
 
 [machine.palladion-cpu]
-description = "the CPU build machine (32 cores, no GPU), powered off after 30 idle minutes"
-slots = 2
+description = "the CPU build machine (64 cores, no GPU), powered off after 30 idle minutes"
+# Two unit nodes at once, 16 pytest workers each, took 149-159 s a node at a one-minute load of
+# at most 37 (2026-12-12); at 64 workers each, 151-153 s at a load of 66. A third slot fits.
+slots = 3
 # a cold release plus sanitize checkout here is 9.4 GB, and every lane's hand builds share
 # the disk: room for the run's checkout and two more cold ones beside it
 min_free_gb = 30
 wake_s = 600  # it starts on an ssh and answers in about two minutes
-build_load = 32  # its core count: hand builds of every lane share them
+build_load = 64  # its core count: hand builds of every lane share them
+test_workers = 16  # `pytest -n auto` here: a quarter of the cores, for three slots and hand runs
 
 [machine.l40s]
 description = "an NVIDIA L40S pod on an allowance, started by the first ssh"

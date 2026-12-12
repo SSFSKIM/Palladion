@@ -1,0 +1,10 @@
+wx.jsonl (run 1; palladion-cpu, 16 wide, 17:17Z-17:31Z on 2026-12-12)  7,529 lines  b159b50b9172cfb928b9574e57e8fab702bf0655fc9cf850b496a4ad6e84c7ef
+wr.jsonl (run 2; palladion-cpu, 16 wide, 17:32Z-17:51Z on 2026-12-12)  9,505 lines  d63d3c2b612f21685a72542b554427c27c0ab29fed65a32b8cbc3925a68d1076
+playlist-wx.py  e6bb7061a68b754b20a73d041852073d7fcfcf3112e104a5b4c354a8a4888ddf
+playlist-wr.py  4776f511a396604242ff973a01ae07c4321c2f7bd44390822a2666c50807877d
+wx_summary.py  4a6f3f267882ab1156e31886353cc74191a1c41f57ee03186edf8f5a2c9158c8
+rw_table.py  c02644429a46ce1248e4711220d9f6d5e9a0bde1835975d099738ff6f600ec03
+pick-wx.json  94b35993b667176d0300c6e9c5328b691f5c95c1db638056e62b3f2cbf49a216
+pick-wr.json  de9a6c597a43b116fd66bf3221150d456590b004fb8ffd5b9b86031d0da50401
+extended-writers.out  65a7512523e99986fa96023dcb1dc09aef3738395365d4a3bbf22bef714d0e03
+(playlist-wx.py and playlist-wr.py are the as-run riders byte for byte; drive-wx.py and drive-wr.py are drive.py's code with the rider's name, compared with the as-run drivers by syntax tree at staging, under a ledger docstring)

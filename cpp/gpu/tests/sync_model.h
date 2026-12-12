@@ -26,6 +26,10 @@
 //     completion (V5) needs no visibility operation: it reads nothing, and the completed write can no longer land after
 //     it. The layer leans on this for one rule only (gpu.h: "a frame-local slot that is not carried: nothing"), where
 //     memory a completed frame used is written first by a later one; Vulkan gives it by V6. A read still needs M4's.
+//   - F (both classes; not this model's, the layer's, listed here with its other assumptions): between a kernel's read
+//     of a guarded bump pool's use counter and its add there are at most kBumpInFlight (2^24) invocations in flight
+//     (gpu.h, the bump helper; the plan's residue 35). Unmeasured. The record-time check of a guarded pool rests on it;
+//     a wrong F can only condemn a frame (its demand counter is non-zero), never accept a wrong one.
 // - Stricter than practice where it follows the letter: chains form only through operations that ran; a Metal consumer
 //   barrier orders its own encoder's work only (M1, the header's scope; Apple's online article is wider).
 #pragma once

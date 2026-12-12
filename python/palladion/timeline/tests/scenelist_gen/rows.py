@@ -27,7 +27,11 @@ object and beside one. `removed` holds `Scene.remove` before the timeline (a `li
 records what it leaves, then one `Wait`): of a group not listed whose member is (nothing
 changes), of a listed group's member, of a group not listed holding a listed group's
 member, and of an owner's member (Manim dissolves the owner, the SDK keeps it whole: a
-named difference). `zero` holds the cases whose `Add` keeps Manim's default run time of 0 beside
+named difference). The one-subject rows (`subject_cases`: `Create`, plain `Write`,
+`ShowPassingFlash`, the `Grow...` kinds, `Uncreate`, `DrawBorderThenFill`, `Rotate`, `Wiggle`,
+`MoveAlongPath` and `ApplyMatrix`) are each played on an object not on the scene, on one
+already on, on a listed group's member, on a group, inside an `AnimationGroup` and a
+`Succession`, and beside a remover in one play. `zero` holds the cases whose `Add` keeps Manim's default run time of 0 beside
 a longer animation: one play in Manim, where the SDK's `Parallel` makes the `Add` a play
 of its own. `several` holds `self.add` of several between plays, which the SDK writes as
 an `Add` of a `Group`, a stop (`scenelist.SceneAdd`). `test_owners.py` replays each case
@@ -252,6 +256,58 @@ def removed_cases() -> list[dict]:
     ]
 
 
+# The one-subject rows (`generate.SUBJECT_KINDS`, and plain `Write`): each kind with the rest of
+# Manim's arguments, and whether Manim's class takes its subject off at its end.
+SUBJECTS = [("Create", [], False), ("Write", [], False), ("ShowPassingFlash", [], True),
+            ("GrowArrow", [], False), ("GrowFromCenter", [], False), ("GrowFromEdge", [[0.0, -1.0, 0.0]], False),
+            ("GrowFromPoint", [[1.0, 0.5, 0.0]], False), ("Uncreate", [], True), ("DrawBorderThenFill", [], False),
+            ("Rotate", [1.0], False), ("Wiggle", [], False), ("MoveAlongPath", [[-1.0, 0.0, 0.0], [1.0, 1.0, 0.0]], False),
+            ("ApplyMatrix", [[[1.0, 0.5], [0.0, 1.0]]], False)]
+ARROWS = {**LEAVES, "p": "Arrow", "q": "Arrow"}  # `GrowArrow`'s subjects: an arrow and its tip
+
+
+def subject_cases() -> list[dict]:
+    """Each one-subject row where its list effects show: on an object not on the scene, on
+    one already on, on a listed group's member, on a group not listed, inside an
+    `AnimationGroup` and a `Succession`, and in one play beside a remover (one play in Manim,
+    a `Parallel` of the two in the SDK; offset apart, the windows' case:
+    `test_owners.test_the_windows_order_events_as_the_build_solves_them`); each followed by
+    a replacement that reads where the play left its subject, and a fade of what is left."""
+    out = []
+    for kind, args, remover in SUBJECTS:
+        def sub(m, label, run_time=1.0):
+            return {"a": kind, "m": m, "label": label, "run_time": run_time, **({"args": args} if args else {})}
+
+        k = kind.lower()
+        leaves = ARROWS if kind == "GrowArrow" else LEAVES
+        back = [["play", [fade("FadeIn", "q", "b0")]]] if remover else []
+        out += [
+            case(f"{k}_fresh", [["add", ["r"]], ["play", [sub("q", "a1")]], *back, ["play", [rt("q", "t", "a2")]],
+                                ["play", [fade("FadeOut", ["r", "t"], "a3")]]], leaves=leaves),
+            case(f"{k}_on", [["add", ["q", "r"]], ["play", [sub("q", "a1")]], *back, ["play", [rt("q", "t", "a2")]],
+                             ["play", [fade("FadeOut", ["r", "t"], "a3")]]], leaves=leaves),
+            case(f"{k}_member", [["add", ["g"]], ["play", [sub("p", "a1")]], ["play", [rt("r", "t", "a2")]],
+                                 ["play", [fade("FadeOut", ["g", "t"], "a3")]]], leaves=leaves),
+            *([] if kind == "GrowArrow" else [  # Manim grows an arrow from its start: a group has none
+                case(f"{k}_group", [["add", ["q"]], ["play", [sub("g", "a1")]], ["play", [rt("p", "t", "a2")]],
+                                    ["play", [fade("FadeOut", ["g", "q", "t"], "a3")]]], leaves=leaves)]),
+            case(f"{k}_in_group", [["add", ["r"]],
+                                   ["play", [group("AnimationGroup", "a1", sub("q", "a2"), fade("FadeIn", "u", "a3"))]],
+                                   *back, ["play", [rt("q", "t", "a4")]], ["play", [fade("FadeOut", ["r", "u", "t"], "a5")]]],
+                 leaves=leaves),
+            case(f"{k}_in_succession", [["add", ["r"]],
+                                        ["play", [group("Succession", "a1", {"a": "Wait", "label": "a2", "run_time": 0.5},
+                                                        sub("q", "a3", run_time=0.5))]],
+                                        *back, ["play", [rt("q", "t", "a4")]],
+                                        ["play", [fade("FadeOut", ["r", "t"], "a5")]]], leaves=leaves),
+            case(f"{k}_beside_remover", [["add", ["g"]],
+                                         ["play", [fade("FadeOut", "r", "a1", run_time=1.0), sub("q", "a2")]],
+                                         *back, ["play", [rt("q", "t", "a3")]],
+                                         ["play", [fade("FadeOut", ["g", "t"], "a4")]]], leaves=leaves),
+        ]
+    return out
+
+
 def several_cases() -> list[dict]:
     """`Scene.add` of several between plays."""
     q = {"a": "Indicate", "m": "q", "label": "a1"}
@@ -279,8 +335,8 @@ def main() -> None:
     gen = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(gen)
     gen.require_hash_seed()
-    cases, zero, several = animate_cases() + add_cases() + between_cases() + remove_cases(), zero_cases(), \
-        several_cases()
+    cases, zero, several = animate_cases() + add_cases() + between_cases() + remove_cases() + subject_cases(), \
+        zero_cases(), several_cases()
     removed = removed_cases()
     for c in cases + zero + several + removed:
         try:
