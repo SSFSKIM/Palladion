@@ -16,6 +16,14 @@ namespace {
 
 namespace shaders = palladion::gpu::battery;
 
+// PALLADION_MUTATION_VALIDATION=1: the mutated and unmutated Derived devices of InListAndEarlierListShow validate
+// (they do not by default: a mutated device's hazards are what it is for), and each mutated run prints the errors
+// its device counted, so whether synchronisation validation flags a dropped dependency is recorded. Never required.
+bool mutationValidation() {
+    const char* v = std::getenv("PALLADION_MUTATION_VALIDATION");
+    return v && std::string(v) == "1";
+}
+
 bool mutationsAllowed() {
     const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
     return v && std::string(v) == "1";
@@ -82,7 +90,7 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
     auto run = [&](SyncMode sync, Mutation mm) -> std::vector<Captures> {
         DeviceOptions o = testkit::options();
         o.sync = sync, o.mutation = mm;
-        if (sync == SyncMode::Derived) o.validation = false;
+        if (sync == SyncMode::Derived && !mutationValidation()) o.validation = false;
         auto d = testkit::open(o);
         if (!d) {
             ADD_FAILURE() << "no device";
@@ -90,6 +98,9 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList) {
         }
         auto out = runPacks(*d, graphs, po);
         if (sync == SyncMode::Oracle) EXPECT_TRUE(testkit::noErrors(*d));
+        if (sync == SyncMode::Derived && mutationValidation())
+            std::printf("[gpu-battery] %s, mutation %s, generator: %llu error(s) counted under validation\n",
+                        testkit::executor().c_str(), mutationName(mm), (unsigned long long)d->errorCount());
         return out;
     };
     const auto want = run(SyncMode::Oracle, Mutation::None);
@@ -163,9 +174,12 @@ TEST(Mutations, InListAndEarlierListShow) {
         {
             DeviceOptions o = testkit::options();
             o.mutation = m;
-            o.validation = false;
+            o.validation = mutationValidation() && o.validation;
             PLD_GPU_OPEN(d, o);
             pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
+            if (mutationValidation())
+                std::printf("[gpu-battery] %s, mutation %s, pair: %llu error(s) counted under validation in %u runs\n",
+                            testkit::executor().c_str(), mutationName(m), (unsigned long long)d->errorCount(), runs);
         }
         const uint32_t differ = generatorShows(m, seeds, !oneList.empty());
         generatorDiffer += differ;
@@ -257,6 +271,10 @@ TEST(Mutations, UploadIsRecorded) {
     const uint32_t wrong = uploadWrong(*d, runs);
     std::printf("[gpu-battery] %s, mutation upload: a kernel read the range wrong in %u of %u runs (recorded only)\n",
                 testkit::executor().c_str(), wrong, runs);
+    if (mutationValidation())  // this device validates as the run does
+        std::printf("[gpu-battery] %s, mutation upload: %llu error(s) counted (validation %s)\n",
+                    testkit::executor().c_str(), (unsigned long long)d->errorCount(),
+                    d->validationState().api ? "on" : "off");
     RecordProperty("upload_wrong_runs", int(wrong));
 }
 
