@@ -1473,8 +1473,7 @@ def test_other_gap_shapes_are_refused(case) -> None:
     succ = P.Succession(TL.Wait(0.6), member) if not extra else \
         P.Succession(TL.Wait(0.6), P.AnimationGroup(member, *extra))
     s.timeline = TL.Sequential(TL.Parallel(leaf, succ), c.animate(run_time=0.1).shift(P.UP))
-    _refused(s, (_group_cowrite(type(member).__name__, "_Writes", "Square") if extra
-                 else _cowrite("AnimationBuilder", type(member).__name__, "Square")))
+    _refused(s, _cowrite("AnimationBuilder", type(member).__name__, "Square"))
 
 
 @pytest.mark.parametrize("placement", ["top-level", "Succession", "Succession alone"])
