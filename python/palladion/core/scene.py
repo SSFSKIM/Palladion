@@ -567,22 +567,40 @@ def _site_path(file: str) -> str:
     The root is the nearest directory above the file's real path that is a repository's: one
     holding `.git` (a checkout's directory or a worktree's file, the runner's project root and
     where C6's project walk stops), or the tree this SDK runs from, which a copy without git
-    (`tools/on`'s synced checkouts) still is. A file that belongs to a root under its real path
-    gets the name a build started at that root always wrote, as `examples/<scene>/scene.py`.
-    Being the nearest, a nested checkout's or a submodule's file is named from its own root, and
-    a file under no repository but below a directory kept in git (a home, say) from that
-    directory. A file under no root is its name alone. Names below the root are spelled as their
-    directories list them; where a directory can be searched but not listed, as given.
+    (`tools/on`'s synced checkouts) still is. A file given by its real path gets the name a build
+    started at its root always wrote, as `examples/<scene>/scene.py`; a link inside the root,
+    which that name kept, is now named as its target. Being the nearest, a nested checkout's or a
+    submodule's file is named from its own root, and a file under no repository but below a
+    directory kept in git (a home, say) from that directory. A file under no root is its name
+    alone. Names below the root are spelled as their directories list them; where a directory
+    can be searched but not listed, as given.
 
-    A name that is no existing file names no directory: a name in angle brackets (`<string>`,
-    call_site's `<unknown>`) is the string its maker gave and is kept, as is one with no
-    separator (`-c`, a label a test gives a site); one with a directory part is its last
-    component. A relative name is the working directory's, read as the system reads it (a link
-    followed before a `..` after it). What a name resolves to is kept for the life of the
-    process: a link retargeted, or a file made, after its first use is still read as then."""
-    if not file or (file[0] == "<" and file[-1] == ">"):
-        return file
-    return _site_of(file if os.path.isabs(file) else os.path.join(os.getcwd(), file))
+    A relative name is the working directory's, read as the system reads it (a link followed
+    before a `..` after it). A name that is no existing file, or a relative one when there is no
+    working directory to read, is its last non-empty component exactly as given: a label with no
+    separator (`<string>`, call_site's `<unknown>`, `-c`, one a test gives a site) is kept, and no
+    directory, the working directory's included, is written. What a name resolves to is kept for
+    the life of the process: a link retargeted, or a file made, after its first use is still read
+    as then."""
+    here = "" if os.path.isabs(file) else _working_directory()
+    if not file or here is None:
+        return _last(file)
+    return _site_of(os.path.join(here, file)) or _last(file)
+
+
+def _last(name: str) -> str:
+    return next((part for part in reversed(name.split(os.sep)) if part), name)
+
+
+def _working_directory() -> str | None:
+    try:
+        return os.getcwd()
+    except OSError:
+        return None
+
+
+# Where this module was imported: a scene script's start, before it could change directory.
+_IMPORTED_IN = _working_directory()
 
 
 # The repository this SDK runs from, found as `palladion.ir` finds the schema's version.
@@ -590,9 +608,10 @@ _TREE = FsPath(__file__).resolve().parents[3]
 
 
 @functools.cache
-def _site_of(file: str) -> str:
+def _site_of(file: str) -> str | None:
+    """The name of the existing file at the absolute path `file`; None when there is none."""
     if not os.path.exists(file):
-        return os.path.basename(os.path.normpath(file))
+        return None
     # The real path, so a link names its target, and the root found on that path itself, so the
     # two are resolved alike; the names below the root as their directories hold them, so another
     # case (or normalisation) of a name on a file system that folds it names the file one way.
@@ -640,16 +659,20 @@ def _same(path: FsPath, st: os.stat_result) -> bool:
 
 
 def _script_name() -> str:
-    """BuildInfo's script. While `sys.argv[0]` is still what Python was started with (it is in
-    `sys.orig_argv`), the scene script it was started on (`scene_script`, absolute from startup,
-    so a later change of directory changes nothing); a name a caller set `sys.argv[0]` to, or a
-    process started on no scene script, is that name, by the same rule."""
+    """BuildInfo's script. While `sys.argv[0]` is the script as it was typed (joined to the
+    directory this module was imported in, it is `__main__.__file__`, which CPython writes as the
+    startup directory joined to the typed name), the scene script Python was started on
+    (`scene_script`), so a later change of directory changes nothing. Any other `sys.argv[0]` (a
+    name a caller set: a driver handing over to another script, a label that only ends the
+    started file's path) or a process started on no scene script is named by the same rule."""
     argv0 = sys.argv[0] if sys.argv else ""
     if not argv0:
         return ""
     started = scene_script()
-    if started is not None and argv0 in sys.orig_argv[1:]:
-        return _site_path(str(started))
+    if started is not None and _IMPORTED_IN is not None:
+        typed = os.path.normpath(os.path.join(_IMPORTED_IN, argv0))
+        if typed == os.path.normpath(sys.modules["__main__"].__file__):
+            return _site_path(str(started))
     return _site_path(argv0)
 
 
@@ -686,7 +709,8 @@ class _Emitter:
         return i
 
     def provenance(self, site) -> int:
-        # Shared by the name and line written: one file under two spellings is one table.
+        # Shared by the name and line written: one file under two spellings is one table, and two
+        # files written alike at one line (two repositories' `helper.py`, say) share one, as meant.
         file = self._site_names.get(site[0])
         if file is None:
             file = self._site_names[site[0]] = _site_path(site[0])

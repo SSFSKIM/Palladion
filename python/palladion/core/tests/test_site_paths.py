@@ -108,14 +108,39 @@ def test_the_root_is_the_nearest_repository(tmp_path, monkeypatch) -> None:
 
 
 def test_a_name_that_is_no_file_names_no_directory(tmp_path, monkeypatch) -> None:
-    """A label is kept (no separator: what tests give; in angle brackets: the string its maker
-    gave); a missing path, relative or absolute, is its last component."""
+    """A name that is no existing file is its last non-empty component as given: a label with no
+    separator is kept, a missing path loses its directories, the working directory is not read."""
     monkeypatch.chdir(tmp_path)
     for name in ("dash_fixture.py", "author.py", "base_outcomes.py", "-c", "", "<string>", "<unknown>",
                  "<stdin>", "<frozen runpy>"):
         assert S._site_path(name) == name
     assert S._site_path("../local-author/missing.py") == S._site_path(str(tmp_path / "gone" / "missing.py")) \
         == "missing.py"
+    assert S._site_path("<generated /some/dir/input.py>") == "input.py>"
+    names = set()
+    for here in ("alpha", "beta"):
+        (tmp_path / here).mkdir()
+        monkeypatch.chdir(tmp_path / here)
+        names.add(S._site_path("gone/.."))
+    assert names == {".."}
+
+
+def test_a_file_named_in_angle_brackets_is_a_file(tmp_path, monkeypatch) -> None:
+    repo = tmp_path / "repo"
+    (repo / "sub").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    (repo / "sub" / "<fixture>").write_text("")
+    monkeypatch.chdir(repo / "sub")
+    assert S._site_path("<fixture>") == S._site_path(str(repo / "sub" / "<fixture>")) == "sub/<fixture>"
+
+
+def test_without_a_working_directory_a_relative_name_is_no_file(tmp_path, monkeypatch) -> None:
+    gone = tmp_path / "gone"
+    gone.mkdir()
+    monkeypatch.chdir(gone)
+    gone.rmdir()
+    assert S._site_path("-c") == "-c"
+    assert S._site_path("app/scene.py") == "scene.py"
 
 
 def test_a_link_is_followed_before_the_directory_above_it(tmp_path, monkeypatch) -> None:
@@ -181,6 +206,26 @@ def test_the_script_is_the_file_python_started_on_wherever_the_wire_is_written(t
              "app": built("scene.py", proj / "app", tmp_path / "1.wire", away)}
     assert len(set(digests(wires).values())) == 1, digests(wires)
     assert fb.ScenePackage.GetRootAs(container.read(wires["app"]).ir, 0).BuildInfo().Script() == b"app/scene.py"
+
+
+def test_a_script_handed_another_names_the_other(tmp_path) -> None:
+    """A driver that hands over to the script it is given (`sys.argv[0]` set to that script)
+    writes that script's name; a name a caller sets that ends the started file's path, as
+    base_outcomes' generator sets `base_outcomes.py`, is the caller's name, not the started file."""
+    proj = tmp_path / "proj"
+    (proj / "tools").mkdir(parents=True)
+    (proj / ".git").mkdir()
+    (proj / "other.py").write_text(SCENE)
+    (proj / "driver.py").write_text(  # python3 driver.py <out> <script>: runs <script> as `<script> <out>`
+        "import sys\nsys.argv[:] = [sys.argv[2], sys.argv[1]]\n"
+        "exec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'), {'__name__': 'handed'})\n")
+    (proj / "tools" / "gen.py").write_text(SCENE.replace("s.write_wire(", "sys.argv[:1] = ['gen.py']\ns.write_wire("))
+
+    def script(wire: bytes) -> bytes:
+        return fb.ScenePackage.GetRootAs(container.read(wire).ir, 0).BuildInfo().Script()
+
+    assert script(built("driver.py", proj, tmp_path / "0.wire", "other.py")) == b"other.py"
+    assert script(built("tools/gen.py", proj, tmp_path / "1.wire")) == b"gen.py"
 
 
 def test_the_tree_the_sdk_runs_from_is_a_root_without_git(tmp_path, monkeypatch) -> None:
