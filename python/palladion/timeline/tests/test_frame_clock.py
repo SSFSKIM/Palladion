@@ -1234,3 +1234,170 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
                  "and then the inner group's own time, two divisions this build does not place. Use the default "
                  "clock: drop frame_clock=\"manim\"."))
     scene("exact").to_wire()
+
+
+# -- a short item whose property a writer of the same play takes from its end (finding 2) -----
+# later_writer.out: what the release draws, per order of the play, at these frames
+
+_LATER_FRAMES = [0, 1, 7, 14, 15, 16, 20, 29, 30, 31]
+_LATER = {  # (kind, order): the read value per frame of _LATER_FRAMES
+    ("position", "leaf, succ"): [(0.0, 0.0), (0.00634582, 0.0), (0.416309538, 0.0), (0.99365418, 0.0), (1.0, 0.0),
+                                 (0.99365418, 0.00634582), (0.845759124, 0.154240876), (0.00634582, 0.99365418),
+                                 (0.0, 1.0), (0.0, 1.0)],
+    ("position", "succ, leaf"): [(0.0, 0.0), (0.00634582, 0.0), (0.416309538, 0.0), (0.99365418, 0.0)] +
+                                [(1.0, 0.0)] * 6,
+    ("opacity", "leaf, succ"): [0.5, 0.50317291, 0.708154769, 0.99682709, 1.0, 0.995240635, 0.884319343, 0.254759365,
+                                0.25, 0.25],
+    ("opacity", "succ, leaf"): [0.5, 0.50317291, 0.708154769, 0.99682709] + [1.0] * 6,
+    # the short leaf moves it alone (MoveAlongPath, UpdateFromAlphaFunc in the run); the later one fades it
+    ("move, then fade", "succ, leaf"): [0.5, 0.5, 0.5, 0.5, 0.5, 0.498413545, 0.461439781, 0.251586455, 0.25, 0.25],
+}
+
+
+def _later_scene(kind: str, order: str):
+    """later_writer.py's scene in the SDK: a 0.5 s leaf on `a` and Succession(Wait(0.5), a 0.5 s
+    leaf on `a`) in one 1 s play, then a 0.1 s play of another object. Each leaf writes an
+    absolute target, as the run's Transform to a copy made when the play is written does."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
+    c = _sq(G, (3.0, -2.0, 0.0))
+    s.add(a, c)
+    first, later = {
+        "position": (a.animate(run_time=0.5).move_to([1.0, 0.0, 0.0]), a.animate(run_time=0.5).move_to([0.0, 1.0, 0.0])),
+        "opacity": (a.animate(run_time=0.5).set_fill(opacity=1.0), a.animate(run_time=0.5).set_fill(opacity=0.25)),
+        "move, then fade": (a.animate(run_time=0.5).move_to([1.0, 0.0, 0.0]),
+                            a.animate(run_time=0.5).set_fill(opacity=0.25)),
+    }[kind]
+    succ = P.Succession(TL.Wait(0.5), later)
+    s.timeline = TL.Sequential(TL.Parallel(*((first, succ) if order == "leaf, succ" else (succ, first))),
+                               c.animate(run_time=0.1).shift(P.UP))
+    return s
+
+
+def _red(pld_ir, scene, read: str) -> list:
+    evaluated, _, _, _ = _parity()
+    p = pld_ir.build(scene)
+    assert p.returncode == 0, p.stderr
+    out = []
+    for k in _LATER_FRAMES:
+        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
+        x0, y0, x1, y1 = d["box"]
+        out.append(((x0 + x1) / 2, (y0 + y1) / 2) if read == "centre" else d["opacity"])
+    return out
+
+
+@pytest.mark.parametrize("order", ["leaf, succ", "succ, leaf"])
+@pytest.mark.parametrize("kind", ["position", "opacity"])
+def test_a_short_leafs_property_written_later_in_its_play_is_the_releases(pld_ir, kind, order) -> None:
+    """Listed after the short leaf, the later writer wins from its start (the leaf's clip of the
+    property ends at its own interval); listed before it, the leaf's end value hides it to the
+    play's end (its clip of the property dropped). The frames are later_writer.out's."""
+    got = _red(pld_ir, _later_scene(kind, order), "centre" if kind == "position" else "opacity")
+    want = _LATER[kind, order]
+    if kind == "position":
+        moved = np.array(got) - np.array(got[0])
+        scale = moved[4][0] if order == "leaf, succ" else moved[4][0]  # the scene's unit, at (1, 0)
+        np.testing.assert_allclose(moved / scale, np.array(want), atol=2e-6)
+    else:
+        np.testing.assert_allclose(got, want, atol=2e-6)
+
+
+def test_the_other_properties_compose_per_property_the_standing_difference(pld_ir) -> None:
+    """The short leaf moves `a`, the writer listed before it fades it: no property is shared, so
+    nothing is dropped and the fade shows, as the release draws for a leaf that moves it alone
+    (MoveAlongPath, UpdateFromAlphaFunc); a Transform-family leaf there would hide the fade too
+    (later_writer.out's "shift, then opacity"), the standing per-property difference."""
+    got = _red(pld_ir, _later_scene("move, then fade", "succ, leaf"), "opacity")
+    np.testing.assert_allclose(got, _LATER["move, then fade", "succ, leaf"], atol=2e-6)
+
+
+class _Writes(Animation):
+    """A test animation that writes one property of its subject to a constant."""
+
+    def __init__(self, target, prop, value, run_time):
+        super().__init__(target, run_time=run_time)
+        self.prop, self.value = prop, value
+
+    def changes(self):
+        from palladion.timeline.animation import Change
+
+        return [Change(self.mobjects[0].node, self.prop, lambda q, cur: self.value)]
+
+
+class _WritesAndOwnClips(_Writes):
+    def _write_clips(self, compiler, interval) -> None:
+        return None
+
+
+def _dropped_scene(later, first_before: bool):
+    """`later` (listed before or after a short leaf writing the same property) in a
+    Succession after a 0.5 s Wait, beside the leaf, in one 1 s play."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    leaf, succ = later(a, "leaf"), P.Succession(TL.Wait(0.5), later(a, "later"))
+    s.timeline = TL.Sequential(TL.Parallel(*((succ, leaf) if first_before else (leaf, succ))))
+    return s
+
+
+def _dropped_text(writer: str, leaf: str, prop: str, why: str) -> str:
+    return (re.escape(f"{writer} at ") + r".*" + re.escape(f" writes Square's {prop} from {leaf}'s end on, in the play "
+            f"{leaf} at ") + r".*" + re.escape(f" is in, and is listed before it: under {CLOCK} Manim applies {leaf} "
+            f"after it on every frame, so it keeps {leaf}'s end value of {prop} to the play's end, which this build "
+            f"draws by dropping {writer}'s clip of {prop}, and cannot here: {why}. List {writer} after {leaf} in the "
+            f"play; the reorder changes what Manim draws ({writer}'s {prop} then shows from its start)."))
+
+
+def test_a_dropped_property_of_a_writer_of_its_own_clips_is_refused_and_the_reorder_builds() -> None:
+    def make(a, which):
+        return (_WritesAndOwnClips if which == "later" else _Writes)(a, "fill_opacity", (0.25,), 0.5)
+
+    _refused(_dropped_scene(make, True), _dropped_text(
+        "_WritesAndOwnClips", "_Writes", "fill_opacity",
+        "_WritesAndOwnClips writes clips of its own, which this build cannot drop one property of"))
+    _dropped_scene(make, False).to_wire()
+
+
+def test_a_dropped_visibility_is_refused_and_the_reorder_builds() -> None:
+    def make(a, which):
+        return _Writes(a, "visible", (1.0,), 0.5)
+
+    _refused(_dropped_scene(make, True), _dropped_text(
+        "_Writes", "_Writes", "visible", "visibility is presence's, not a clip of one animation"))
+    _dropped_scene(make, False).to_wire()
+
+
+def test_a_dropped_property_stepped_by_an_updater_is_g2s(monkeypatch) -> None:
+    """A property stepped by an updater on the short item's object is refused by G2 in either
+    order, before any clip is dropped (the third case where a property cannot be dropped alone)."""
+    def make(a, which):
+        return a.animate(run_time=0.5).set_fill(opacity=1.0 if which == "leaf" else 0.25)
+
+    for before in (True, False):
+        s = _dropped_scene(make, before)
+        node = s.timeline.items[0].items[1 if before else 0].mobjects[0].node
+        monkeypatch.setattr(Mobject, "_plan_updaters",
+                            staticmethod(lambda compiler, _reached, n=node: compiler.stepped(n, "fill_opacity")))
+        _refused(s, r"AnimationBuilder at .* under " + re.escape(
+            f"{CLOCK}: Square's step would part from Manim's at AnimationBuilder's end.") + ".*")
+
+
+def test_a_gap_before_the_writer_listed_after_under_a_rate_past_1_is_refused() -> None:
+    """Between the short leaf's end and a writer listed after it that starts later, the release
+    draws the leaf's rate past 1 (an undecorated f(t) = t, overshoot.out); this build would hold
+    its end value. A rate that holds at 1 (smooth, the default) builds."""
+    def scene(rate):
+        s = TL.Scene(fps=30, frame_clock="manim")
+        a = P.Square()
+        s.add(a)
+        leaf = a.animate(run_time=0.5, **({"rate_func": rate} if rate else {})).move_to([1.0, 0.0, 0.0])
+        later = P.Succession(TL.Wait(0.7), a.animate(run_time=0.3).move_to([0.0, 1.0, 0.0]))
+        s.timeline = TL.Sequential(TL.Parallel(leaf, later))
+        return s
+
+    _refused(scene(lambda t: t), re.escape("AnimationBuilder at ") + r".*" + re.escape(
+        " ends at frame 15 and AnimationBuilder at ") + r".*" + re.escape(
+        f", listed after it in the play, writes Square's translation from frame 21 under {CLOCK}: between them Manim "
+        "draws AnimationBuilder's rate function past 1, so its translation moves on, and this build holds its end "
+        "value there. Give `AnimationBuilder` a rate function that holds at 1 past its end, as smooth does."))
+    scene(None).to_wire()

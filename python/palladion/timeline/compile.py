@@ -327,6 +327,7 @@ class Compiler(PresenceMixin):
         self.core.timeline = iv
         if self._f1_items:
             self._f1_resolve()
+            self._f1_later_writers()
         self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:
@@ -562,6 +563,126 @@ class Compiler(PresenceMixin):
             if gc is not None:
                 old = self.member_clock[mid]
                 self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
+
+    def _f1_later_writers(self) -> None:
+        """A short play item whose property another animation of the same play writes from
+        its end on (review finding 2; runs: later_writer.out). The release applies a play's
+        animations each frame in the play's order, and the short item, its alpha past 1,
+        writes its end state on every frame to the play's end. So where the later-starting
+        writer is listed after it, the writer wins from its start: the item's clip of that
+        property ends at its own interval (`_f1_own`, on Manim's alpha there), as the default
+        clock builds it. Where the writer is listed before it, the item's end value hides the
+        writer's for the rest of the play: the writer's clip of that property is dropped
+        (`_f1_drop`, read by `change`), the item's spans the child, and the writer's other
+        properties compose per property, the standing difference (an AnimationGroup's two
+        members on one object compose per property, where Manim's last whole-object write
+        wins). Refused by name where the property cannot be dropped alone: a writer of clips
+        of its own, or the visibility presence writes; a property stepped by an updater on the
+        short item's object is G2's already (the guard). "Listed" is the play's order: the
+        items of its `Parallel`s depth first, a group's members at its place. Between the
+        item's end and a writer listed after it that starts later, the release draws the
+        item's rate past 1: where that moves, refused by name (this build holds its end)."""
+        f, T_ = self.core.frame, self._period()
+        f1 = self.__dict__.get("_f1", {})
+        bounds_of = self.__dict__.get("_f1_bounds_of", {})
+        own_keys, own_clock, drops = set(), {}, set()
+        short = {id(a): (a, iv) for a, iv in self._f1_items}
+        nodes = self.__dict__.setdefault("_f1_nodes", {})
+
+        def props(x) -> set:
+            try:
+                cs = x.changes()
+            except Exception:  # what cannot say its changes writes none this pass can drop
+                return set()
+            for c in cs:
+                nodes[id(c.node)] = c.node
+            return {(id(c.node), c.prop) for c in cs}
+
+        def units(x, entry, offset, out):
+            x = played(x)
+            if isinstance(x, Succession):
+                b = bounds_of.get(id(x))
+                for k, m in enumerate(x.animations):
+                    units(m, entry, offset + (b[k] if b is not None else 0), out)
+                return
+            if isinstance(x, Wait):
+                return
+            out.append((x, entry, offset, props(x)))
+
+        for child in self._root_children()[0]:
+            if not self._positive(child):
+                continue
+            entries, stack = [], [played(child)]
+            while stack:
+                x = played(stack.pop(0))
+                if isinstance(x, Parallel):
+                    stack[:0] = list(x.items)
+                else:
+                    entries.append(x)
+            us: list = []
+            for i, e in enumerate(entries):
+                units(e, i, 0, us)
+            N = self.frames(child)
+            for a, ea, oa, pa in us:
+                if id(a) not in short or oa != 0:
+                    continue
+                iv = short[id(a)][1]
+                own = self.fixed_flicks[id(iv)] // f
+                if own >= N:
+                    continue
+                for key in pa:
+                    later = [(u, eu, ou) for u, eu, ou, pu in us if u is not a and key in pu and ou >= own]
+                    after = [x for x in later if x[1] > ea]
+                    if after:
+                        S = min(ou for _, _, ou in after)
+                        R = self._run_time(a)
+                        if S > own and R:
+                            try:
+                                hold = float(a.rate_func(own * T_ / R))
+                                moves = any(float(a.rate_func(k * T_ / R)) != hold for k in range(own, S))
+                            except (TypeError, ValueError):
+                                moves = True
+                            if moves:
+                                w = next(u for u, _, ou in after if ou == S)
+                                node_name = _name(nodes[key[0]])
+                                raise NotImplementedError(
+                                    f"{type(a).__name__} at {_line(a)} ends at frame {own} and {type(w).__name__} at "
+                                    f"{_line(w)}, listed after it in the play, writes {node_name}'s {key[1]} from "
+                                    f"frame {S} under Manim's frame clock (Scene(frame_clock=\"manim\")): between them "
+                                    f"Manim draws {type(a).__name__}'s rate function past 1, so its {key[1]} moves on, "
+                                    "and this build holds its end value there. Give "
+                                    f"`{type(a).__name__}` a rate function that holds at 1 past its end, as smooth does.")
+                        own_keys.add((id(a), key))
+                        if id(a) not in own_clock:
+                            scale = (own * T_) / R if R else float("inf")
+                            own_clock[id(a)] = Clock(iv, frames=own, scale=scale, own=iv)
+                    for u, eu, ou in later:
+                        if eu < ea:
+                            for x in (a, u):
+                                if x._writes_own_clips():
+                                    self._refuse_dropped(a, u, key, f"{type(x).__name__} writes clips of its own, "
+                                                                    "which this build cannot drop one property of")
+                            if key[1] == "visible":
+                                self._refuse_dropped(a, u, key, "visibility is presence's, not a clip of one animation")
+                            drops.add((id(u), key))
+            # a short item's clips of other properties span the child (F1), and so do these where
+            # no writer listed after it shares them
+        self.__dict__["_f1_own"] = (own_keys, own_clock)
+        self.__dict__["_f1_drop"] = drops
+
+    def _refuse_dropped(self, a, u, key, why: str) -> None:
+        """A writer listed before a short item whose property it writes from the item's end on,
+        where that property's clip cannot be dropped alone (finding 2's (ii)): the facts and
+        one remedy, the reorder, which changes what Manim draws."""
+        node_name = _name(self.__dict__["_f1_nodes"][key[0]])
+        raise NotImplementedError(
+            f"{type(u).__name__} at {_line(u)} writes {node_name}'s {key[1]} from {type(a).__name__}'s end on, in the "
+            f"play {type(a).__name__} at {_line(a)} is in, and is listed before it: under Manim's frame clock "
+            f"(Scene(frame_clock=\"manim\")) Manim applies {type(a).__name__} after it on every frame, so it keeps "
+            f"{type(a).__name__}'s end value of {key[1]} to the play's end, which this build draws by dropping "
+            f"{type(u).__name__}'s clip of {key[1]}, and cannot here: {why}. List {type(u).__name__} after "
+            f"{type(a).__name__} in the play; the reorder changes what Manim draws ({type(u).__name__}'s {key[1]} then "
+            "shows from its start).")
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -966,6 +1087,7 @@ class Compiler(PresenceMixin):
         ctx = self.__dict__.get("_succession_ctx", {}).get(id(g)) if manim else None
         if manim:
             N, bounds, c, shift = self._f1_bounds(g, ctx)
+            self.__dict__.setdefault("_f1_bounds_of", {})[id(g)] = bounds
             if ctx is None and self._on_play(g):
                 self.__dict__.setdefault("_f1_successions", []).append((g, N))
         else:
@@ -1760,12 +1882,18 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
+        key = (id(node), c.prop)
+        if self.current is not None and (id(self.current), key) in self.__dict__.get("_f1_drop", ()):
+            return  # hidden in Manim by a short item listed after it (`_f1_later_writers`): not a writer of it
         self._touch(node)
         release = self.released(node, c.prop, interval)  # the animation's own interval, under either clock
         if release is None:
             return
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
+            own_keys, own_clock = self.__dict__.get("_f1_own", ((), {}))
+            if (id(self.current), key) in own_keys:  # a writer listed after it takes over from its end
+                clock = own_clock[id(self.current)]
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
