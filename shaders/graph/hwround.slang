@@ -1,12 +1,13 @@
 // The targets' own conversions (not a kernel module; imported by fused_hw8.slang, fused_hw16.slang and cost_hw.slang):
-// what a fused kernel would apply in place of the forms' rounding functions if the device's own pack and unpack give
-// what a store and a load of the product give. Recorded beside the required cases (graph-check's
-// HardwareRoundingRecorded and graph-cost's pair), which keep roundUnorm8 and roundHalf until ruled otherwise.
+// recorded variants beside the required cases (graph-check's HardwareRoundingRecorded and graph-cost's pair), which
+// keep roundUnorm8 and roundHalf, the forms' integer-built functions. A kernel here applies the device's conversion in
+// place of the form's function where the product is elided, on the unrounded value, so its record says whether the
+// device's own conversion would have agreed with the forms'.
 //  - 8-bit: GLSL.std.450 PackUnorm4x8 and UnpackUnorm4x8 on SPIR-V; pack_float_to_unorm4x8 and unpack_unorm4x8_to_float
 //    on Metal.
-//  - binary16: GLSL.std.450 PackHalf2x16 and UnpackHalf2x16 on SPIR-V (roundHalf's own cast, less its clamp to 65504:
-//    a half-typed conversion there needs the Float16 capability, which the vulkan_core list does not enable); a
-//    conversion to half and back on Metal.
+//  - binary16: the device cast, what roundHalf was before it was built from integers: GLSL.std.450 PackHalf2x16 and
+//    UnpackHalf2x16 on SPIR-V (which both Vulkan drivers of the first runs dropped), a conversion to half and back on
+//    Metal; without roundHalf's clamp to 65504.
 module hwround;
 
 uint hwPack8(float4 v) {

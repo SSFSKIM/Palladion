@@ -4,9 +4,12 @@
 
 #include <algorithm>
 #include <array>
+#include <bit>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 
+#include "exact.h"
 #include "palladion/graph/registry.h"
 
 namespace palladion::graph::check {
@@ -200,6 +203,32 @@ std::array<float, 4> texel(const std::vector<std::uint8_t>& bytes, std::uint32_t
   return {p[0], p[1], p[2], p[3]};
 }
 
+std::string words4(const std::array<float, 4>& v) {
+  char s[48];
+  std::snprintf(s, sizeof s, "%08x %08x %08x %08x", std::bit_cast<std::uint32_t>(v[0]), std::bit_cast<std::uint32_t>(v[1]),
+                std::bit_cast<std::uint32_t>(v[2]), std::bit_cast<std::uint32_t>(v[3]));
+  return s;
+}
+
+/// The first texel at which two pictures differ, for a failure's message: its input, both sides' words, and the CPU's
+/// words for it (exact.h, the forms' rounding as the kernels compute it).
+template <class Input, class Cpu>
+std::string first_difference(const std::vector<std::uint8_t>& a, const char* an, const std::vector<std::uint8_t>& b,
+                             const char* bn, Input input, Cpu cpu) {
+  if (a.size() != std::size_t(kW) * kH * 16 || b.size() != a.size()) return "sizes differ";
+  for (std::uint32_t y = 0; y < kH; ++y)
+    for (std::uint32_t x = 0; x < kW; ++x) {
+      const std::array<float, 4> u = texel(a, x, y), v = texel(b, x, y);
+      if (std::memcmp(u.data(), v.data(), 16) == 0) continue;
+      const std::array<float, 4> in = input(x, y);
+      char s[64];
+      std::snprintf(s, sizeof s, "texel (%u, %u): input (%.9g, %.9g, %.9g, %.9g)", x, y, double(in[0]), double(in[1]),
+                    double(in[2]), double(in[3]));
+      return std::string(s) + "; " + an + " " + words4(u) + ", " + bn + " " + words4(v) + ", CPU " + words4(cpu(x, y));
+    }
+  return "none";
+}
+
 }  // namespace
 
 // ---- The arms ------------------------------------------------------------------------------------------------------
@@ -223,7 +252,13 @@ void fusion_arm(const Exec& ex) {
       EXPECT_EQ(u.count(".op"), ch.links.size()) << n << ": the unfused chain runs one pass per link";
       if (!ex.kernels) continue;
       const std::uint64_t d = differing(output(u), output(f));
-      EXPECT_EQ(d, 0u) << n << ": fused differs from unfused in " << d << " words";
+      EXPECT_EQ(d, 0u) << n << ": fused differs from unfused in " << d << " words; first: "
+                       << first_difference(
+                              output(u), "unfused", output(f), "fused",
+                              [&](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, seed); },
+                              [&](std::uint32_t x, std::uint32_t y) {
+                                return chain_texel(ch, chain_params(ch, seed), x, y, seed);
+                              });
       control_chain += differing(output(u), output(c));
       words += output(u).size() / 4;
     }
@@ -263,7 +298,12 @@ void insertion_arm(const Exec& ex) {
   EXPECT_EQ(spec.chains, std::vector<std::string>{"g.fuse.effect_encode"});
   EXPECT_EQ(spec.no_address, 0u) << "the specialised form is the engine's pass";
   if (ex.kernels) {
-    EXPECT_EQ(differing(output(sep), output(spec)), 0u) << "separate and specialised differ";
+    EXPECT_EQ(differing(output(sep), output(spec)), 0u)
+        << "separate and specialised differ; first: "
+        << first_difference(
+               output(sep), "separate", output(spec), "specialised",
+               [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 3); },
+               [](std::uint32_t x, std::uint32_t y) { return effect_texel(x, y); });
     EXPECT_GT(differing(output(sep), output(e0)), 0u) << "the effect changed nothing";
   }
   // Stage 6, with reach: the frame filter, a max over its radius, against the CPU's over the graph without it.
@@ -382,7 +422,17 @@ void tuning_arm(const Exec& ex) {
       }
       if (field->name == "lists_per_frame") EXPECT_EQ(o.lists, std::uint32_t(v)) << n << ": the cut into lists";
       if (field->name == "unfused") EXPECT_EQ(o.chains.empty(), v != 0) << n;
-      if (ex.kernels) EXPECT_EQ(differing(output(base), output(o)), 0u) << n << ": bytes differ from the default's";
+      if (ex.kernels)
+        EXPECT_EQ(differing(output(base), output(o)), 0u)
+            << n << ": bytes differ from the default's; first: "
+            << first_difference(
+                   output(base), "default", output(o), n.c_str(),
+                   [](std::uint32_t x, std::uint32_t y) { return source_texel(x, y, 11); },
+                   [](std::uint32_t x, std::uint32_t y) {
+                     static const Chain tuned{"tuning", "", {"g.mad.h16", "g.over.f32"}, "", ""};
+                     const std::array<std::array<float, 8>, 2> p{link_params("g.mad.h16", 51), link_params("g.over.f32", 52)};
+                     return chain_texel(tuned, p, x, y, 11);
+                   });
     }
   }
 }
@@ -390,16 +440,9 @@ void tuning_arm(const Exec& ex) {
 std::string hardware_rounding_record(const Exec& ex) {
   std::string report;
   for (const char* form : {"8-bit", "binary16"}) {
-    // On vulkan_core the binary16 path is roundHalf's own cast (a half-typed conversion needs Float16, which the class
-    // does not enable), so it could not differ: it is not compared, and says so.
-    if (std::string(form) == "binary16" && ex.device->deviceClass() == gpu::DeviceClass::VulkanCore) {
-      const std::string line =
-          "graph-check hardware rounding, binary16: not compared: no Float16 in the class's feature list";
-      std::printf("%s\n", line.c_str());
-      report += line + "\n";
-      continue;
-    }
-    std::uint64_t differ = 0, texels = 0;
+    // binary16's hardware path is the device's own cast (hwround.slang), which roundHalf no longer is: recorded on every
+    // class, the variant that rounding by the device would have given.
+    std::uint64_t differ = 0, texels = 0, overflow = 0;
     std::string first;
     for (const Chain& ch : chains()) {
       const std::string& kind = std::string(form) == "8-bit" ? ch.hw8 : ch.hw16;
@@ -418,6 +461,14 @@ std::string hardware_rounding_record(const Exec& ex) {
         for (std::uint32_t i = 0; i < kW * kH; ++i) {
           ++texels;
           if (std::memcmp(ub.data() + i * 16, hb.data() + i * 16, 16) == 0) continue;
+          // A texel at or over the clamp (65504) is an overflow, never read as a rounding disagreement: counted apart.
+          bool over = false;
+          for (int k = 0; k < 4; ++k)
+            over |= !(std::fabs(floats(ub)[i * 4 + k]) < 65504.0f) || !(std::fabs(floats(hb)[i * 4 + k]) < 65504.0f);
+          if (over) {
+            ++overflow;
+            continue;
+          }
           ++differ;
           if (!first.empty()) continue;
           const std::uint32_t x = i % kW, y = i / kW;
@@ -437,12 +488,16 @@ std::string hardware_rounding_record(const Exec& ex) {
     if (!ex.kernels) continue;
     char line[768];
     if (!differ)
-      std::snprintf(line, sizeof line, "graph-check hardware rounding, %s: equal (%llu texels over its chains and 3 seeds)",
-                    form, (unsigned long long)texels);
+      std::snprintf(line, sizeof line,
+                    "graph-check hardware rounding, %s: equal (%llu texels over its chains and 3 seeds; %llu at or over "
+                    "65504, counted apart)",
+                    form, (unsigned long long)texels, (unsigned long long)overflow);
     else
       std::snprintf(line, sizeof line,
-                    "graph-check hardware rounding, %s: %llu of %llu texels differ from the unfused chain; first: %s", form,
-                    (unsigned long long)differ, (unsigned long long)texels, first.c_str());
+                    "graph-check hardware rounding, %s: %llu of %llu texels differ from the unfused chain (%llu at or over "
+                    "65504, counted apart); first: %s",
+                    form, (unsigned long long)differ, (unsigned long long)texels, (unsigned long long)overflow,
+                    first.c_str());
     std::printf("%s (recorded, failing nothing)\n", line);
     report += std::string(line) + "\n";
   }

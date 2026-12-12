@@ -2,33 +2,44 @@
 // of a form stores, and what a fused kernel that elides the component uses in its place. Shared by every fused kernel of
 // the engine (N4's, N5's) and by N3's test kernels; imported as palladion.graph.forms.
 //
-// The rule they keep: rounding is the kernel's, never the store's. A kernel stores only values the component's format
-// holds exactly, rounding with its form's function here, so the device's conversion on store is exact on every device,
-// and a load gives the value back exactly. A fused kernel that elides the product applies the same function where the
-// unfused chain would have stored and loaded (fusion's second condition), and so computes what the unfused chain reads.
-// Whether a device's store and load are in fact exact for these values is what graph-check's fusion arm shows per
-// executor (fused equals unfused, bit for bit).
+// The rule they keep: the rounding to a form is the SAME function in the fused kernel and in the unfused chain on a
+// device, and not one the device or a compiler may drop or choose (C12's writer's ruling, after graph-check found both
+// Vulkan drivers dropping the binary16 cast's round trip while their stores rounded toward zero). It has two halves:
+//  - a fused kernel that elides a product applies the form's function here where the unfused chain would have stored
+//    and loaded it (fusion's second condition), and that function is built from integer operations on the bits, which
+//    no compiler may fold away;
+//  - every kernel that writes a component of the form applies the same function before its store, so the value that
+//    reaches the store is already exactly representable and the device's own conversion has nothing left to choose; a
+//    load gives it back exactly.
+// Whether this holds per executor is what graph-check's fusion arm shows (fused equals unfused, bit for bit).
 //
 // Every function is straight-line: no loop, no table, no index taken from data.
 module forms;
 
 // ---- binary16 (RGBA16Float, R16Float, RG16Float) ------------------------------------------------------------------
-
-// A float as the binary16 value a half-float format holds: clamped to the largest finite half (65504), then converted by
-// the device's cast and back (the cast of shaders/tier1/half16.slang: GLSL.std.450 PackHalf2x16 on SPIR-V, a conversion
-// to half on Metal). The value returned is a half's exactly, so a store of it is exact; which rounding the cast uses is
-// the device's, and what binds is that the same device gives the same bits every time, which a fused kernel that calls
-// this same function inherits. A NaN is outside the contract (clamp is undefined on one in SPIR-V).
+// A float as the binary16 value a half-float format holds, as a binary32: clamped to the largest finite half (65504),
+// then rounded to nearest even at binary16's precision, subnormal halves kept (no flush) and the sign kept (both zeros),
+// built from integer operations on the float's bits as unorm8Value is: no device cast, no pack or unpack, no target
+// switch, so the same bits on every device and target. A NaN is outside the contract (clamp is undefined on one in
+// SPIR-V). Its CPU model is cpp/graph/check/exact.cpp's round_half, the same integer steps.
+//
+// With e the biased binary32 exponent and m the significand with its leading bit (2^23 <= m < 2^24): a normal half
+// (e >= 113, |x| >= 2^-14) keeps 11 significant bits, so the low s = 13 bits are rounded off; a subnormal half keeps
+// the multiples of 2^-24, so s = 126 - e, capped at 25 (every bit, and m < 2^24 is below the half-way point: zero).
+// The rounded m is a multiple of 2^s that is 0 or at least 2^23 (a carry to 2^24 moves the exponent up by one, which
+// adding m - 2^23 to e << 23 does by itself).
 public float roundHalf(float x) {
-    const float c = clamp(x, -65504.0, 65504.0);
-    __target_switch {
-    case spirv:
-        const float2 v = float2(c, 0.0);
-        const uint h = spirv_asm { result:$$uint = OpExtInst glsl450 PackHalf2x16 $v };
-        return (spirv_asm { result:$$float2 = OpExtInst glsl450 UnpackHalf2x16 $h }).x;
-    default:
-        return f16tof32(f32tof16(c));
-    }
+    const uint b = asuint(clamp(x, -65504.0, 65504.0));
+    const uint e = (b >> 23) & 0xFFu;
+    const uint s = e >= 113u ? 13u : min(126u - e, 25u);
+    const uint m = (b & 0x7FFFFFu) | 0x800000u;
+    const uint q = m >> s;
+    const uint r = m & ((1u << s) - 1u);
+    const uint h = 1u << (s - 1u);
+    const uint up = (r > h || (r == h && (q & 1u) != 0u)) ? 1u : 0u;
+    const uint mag = (q + up) << s;
+    const uint bits = mag == 0u ? 0u : (e << 23) + (mag - 0x800000u);
+    return asfloat((b & 0x80000000u) | bits);
 }
 public float4 roundHalf4(float4 v) { return float4(roundHalf(v.x), roundHalf(v.y), roundHalf(v.z), roundHalf(v.w)); }
 

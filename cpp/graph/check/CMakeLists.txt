@@ -2,7 +2,7 @@
 # that plans, instantiates and runs their graphs on a device, and the arms. In no production library (the plan's D19).
 # The arms run twice: on the trace device as a CPU test (structure), and on each GPU executor in graph-check (bytes),
 # which ci/jobs.d/n3.toml runs through cpp/gpu/testkit/run_battery.sh.
-add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp ../tests/test_kinds.cpp)
+add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp exact.cpp ../tests/test_kinds.cpp)
 target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
 

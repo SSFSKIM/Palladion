@@ -67,8 +67,9 @@ struct EffectEncodePush {
   std::uint32_t width, first, count, pad0, pad1, pad2;
   TintParams params;
   std::uint64_t input;
+  std::uint64_t pad3 = 0;  // the block is aligned to 16 (TintParams' float4s) and rounded to 80 on both targets
 };
-static_assert(sizeof(EffectEncodePush) == 72);
+static_assert(sizeof(EffectEncodePush) == 80);
 /// palladion/graph/package.slang's PackagePush<P, Out>: the wrapper's 32 plain bytes, Params, the two handles.
 template <class P>
 struct PackagePush {

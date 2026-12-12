@@ -785,7 +785,7 @@ void register_check(Registry& r) {
         const auto [first, n] = band_records(p.bytes(1), c.repetition, c.count, std::uint64_t(c.width) * c.height, 16);
         const auto gain = f4(c.nodes[0]->params[1]), bias = f4(c.nodes[0]->params[2]);
         EffectEncodePush push{p.address(1), c.width, first, n, 0, 0, 0,
-                              {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}}, p.handle(0)};
+                              {{gain[0], gain[1], gain[2], gain[3]}, {bias[0], bias[1], bias[2], bias[3]}}, p.handle(0), 0};
         dispatch(p, pl, push, groups(n, 64));
       });
     };

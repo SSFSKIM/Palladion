@@ -98,7 +98,9 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
   if (stream) stream(*f);
   std::shared_ptr<gpu::Recording> r = d.record(f, g);
   if (r->state() != gpu::RecordingState::Recording) {
-    ADD_FAILURE() << r->refusal();
+    ADD_FAILURE() << "the cost graph was refused: " << r->refusal();
+    r.reset();
+    f->release();
     return -1;
   }
   gpu::List* l = r->list(0);
@@ -121,10 +123,15 @@ double time_graph(gpu::Device& d, const gpu::PassGraph& g, const Recorder& rec,
   EXPECT_TRUE(l->end()) << r->refusal();
   const gpu::SegmentRef ref{r, 0};
   double ns = -1;
+  // A refused submission has no serial (0): nothing to wait for, and the refusal named.
+  const gpu::Serial serial = d.submit({&ref, 1});
+  if (!serial) ADD_FAILURE() << "the cost graph's segment was not submitted: " << r->refusal();
   try {
-    d.wait(d.submit({&ref, 1}));
-    const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
-    if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a) ns = double(*b - *a) / kReps;
+    if (serial) {
+      d.wait(serial);
+      const auto a = r->timestamp(stamps.front()), b = r->timestamp(stamps.back());
+      if (a && b && *a != gpu::kTimestampNotYet && *b != gpu::kTimestampNotYet && *b > *a) ns = double(*b - *a) / kReps;
+    }
   } catch (const gpu::SubmissionFailed& e) {
     ADD_FAILURE() << e.what();
   }
@@ -256,8 +263,6 @@ TEST_P(GraphCost, RoundingInTheKernel) {
       compare(*d, ("rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "store-converted",
               [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h);
-      // On vulkan_core the binary16 hardware path is roundHalf's own cast: no figure.
-      if (form == "h16" && d->deviceClass() == gpu::DeviceClass::VulkanCore) continue;
       gpu::Pipeline* hw = pp.get(palladion::graph::hw::cost_hw(), "csMadHw_" + form);
       compare(*d, ("hardware rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "hardware pack",
@@ -361,7 +366,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
           RecordsPush q{e->address(1), w, 0, n, 0, e->handle(0), 0};
           e->dispatch(encode, &q, sizeof q, groups(n, 64));
         } else {
-          EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0)};
+          EffectEncodePush q{e->address(1), w, 0, n, 0, 0, 0, tp, e->handle(0), 0};
           e->dispatch(fused, &q, sizeof q, groups(n, 64));
         }
       });
