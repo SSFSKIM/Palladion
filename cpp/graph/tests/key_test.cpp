@@ -1,0 +1,479 @@
+// Today's graph and the frame key (key.h, today.h; the plan's M1, "Today's graph and the key", "Identity", "Other
+// frames"): the key's equal classes match ir::frame_key's in both directions over K4's closed-form fixtures and
+// hand-built snapshots; N1's key contract holds with the graph's key; a root changes no key; goldens pin one node hash
+// of each kind and one frame key; a node at its identity is absent; a node reading other frames carries their hashes.
+#include <gtest/gtest.h>
+
+#include <flatbuffers/flatbuffers.h>
+
+#include <cstring>
+#include <map>
+#include <set>
+
+#include "palladion/graph/key.h"
+#include "palladion/graph/today.h"
+#include "palladion/ir/keys.h"
+#include "palladion/ir/snapshot.h"
+#include "palladion/reference/closedform.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/hashes.h"
+#include "palladion/scene/testing/key_contract.h"
+#include "test_kinds.h"
+
+namespace palladion::graph::test {
+namespace {
+
+namespace S = palladion::schema;
+namespace closedform = palladion::reference::closedform;
+using Bytes = std::vector<std::uint8_t>;
+
+const Registry& registry() {
+  static const Registry r = [] {
+    Registry x;
+    register_today_kinds(x);
+    register_test_kinds(x);
+    return x;
+  }();
+  return r;
+}
+
+std::string all(const BuildResult& r) {
+  std::string s;
+  for (const GraphError& e : r.errors) s += e.to_string() + "\n";
+  return s;
+}
+
+Graph today(const scene::FrameDescription& d, const TodayRoots& roots = {}) {
+  BuildResult r = build_today(d, registry(), roots);
+  if (!r.graph) ADD_FAILURE() << all(r);
+  return r.graph ? std::move(*r.graph) : Graph{};
+}
+
+ir::Hash key_of(const scene::FrameDescription& d) {
+  const BuildResult r = build_today(d, registry());
+  if (!r.graph) {
+    ADD_FAILURE() << all(r);
+    return {};
+  }
+  return frame_key(*r.graph);
+}
+
+// N1's key contract (palladion/scene/testing/key_contract.h), every case, with the graph's key.
+[[maybe_unused]] const bool registered =
+    (scene::testing::register_key_contract("GraphKey", [](const scene::FrameDescription& d) { return key_of(d); }),
+     true);
+
+std::shared_ptr<const scene::FrameDescription> describe(const Bytes& bytes) {
+  ir::Diagnostics d;
+  auto out = scene::describe_snapshot(bytes, d);
+  for (const auto& item : d.items()) ADD_FAILURE() << item.message;
+  return out;
+}
+
+Bytes pack(const S::FrameSnapshotT& s) {
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.ForceDefaults(true);
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, &s));
+  return {fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize()};
+}
+
+/// A blank frame in the snapshot's one encoding: no overlay draw and an empty 3D section.
+Bytes blank(float bg, float width) {
+  S::FrameSnapshotT s;
+  s.view = std::make_unique<S::ViewSectionT>();
+  s.view->background = std::make_unique<S::Vec3f>(bg, bg / 2, 0);
+  s.view->frame_size = std::make_unique<S::Vec2f>(width, 8);
+  auto sentinel = std::make_unique<S::CameraStepT>();
+  const float identity[16] = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  sentinel->view_from_world = std::make_unique<S::Mat4f>(flatbuffers::span<const float, 16>(identity));
+  s.view->steps.push_back(std::move(sentinel));
+  s.tier1 = std::make_unique<S::Tier1SectionT>();
+  s.tier1->environment = std::make_unique<S::Vec3f>();
+  s.overlay = std::make_unique<S::OverlaySectionT>();
+  s.overlay->steps.push_back(std::make_unique<S::OverlayStepT>());
+  return pack(s);
+}
+
+TEST(TodaysGraph, FrameKeyClassesMatchIrFrameKeysInBothDirections) {
+  struct Frame {
+    std::string name;
+    Bytes snapshot;
+  };
+  std::vector<Frame> frames;
+  std::size_t fixtures = 0;
+  for (const closedform::Fixture& f : closedform::fixtures()) {
+    frames.push_back({f.name, f.build().snapshot});
+    ++fixtures;
+  }
+  EXPECT_GT(fixtures, 10u) << "the closed-form fixtures of S3 and K6 are linked";
+  // Every member of every union, at two shutter steps (N1's rich snapshot).
+  frames.push_back({"rich", scene::testing::rich_snapshot()});
+  // Blank frames that differ in frame_size or the background, each built twice.
+  for (float bg : {0.0f, 0.25f})
+    for (float width : {14.25f, 16.0f})
+      for (int copy : {0, 1})
+        frames.push_back({"blank bg " + std::to_string(bg) + " width " + std::to_string(width) + " #" +
+                              std::to_string(copy),
+                          blank(bg, width)});
+
+  std::vector<ir::Hash> graph_keys, ir_keys;
+  for (const Frame& f : frames) {
+    SCOPED_TRACE(f.name);
+    const auto d = describe(f.snapshot);
+    ASSERT_TRUE(d);
+    graph_keys.push_back(key_of(*d));
+    ir_keys.push_back(*ir::frame_key(std::span<const std::uint8_t>(f.snapshot)));
+  }
+  std::size_t equal_pairs = 0;
+  for (std::size_t i = 0; i < frames.size(); ++i)
+    for (std::size_t j = i + 1; j < frames.size(); ++j) {
+      const bool same_ir = ir_keys[i] == ir_keys[j];
+      equal_pairs += same_ir;
+      EXPECT_EQ(graph_keys[i] == graph_keys[j], same_ir) << frames[i].name << " and " << frames[j].name;
+    }
+  EXPECT_GE(equal_pairs, 4u) << "the classes are tested with some frames equal";
+  RecordProperty("frames", int(frames.size()));
+  RecordProperty("closed_form_fixtures", int(fixtures));
+}
+
+TEST(TodaysGraph, ARootChangesNoKey) {
+  std::vector<Bytes> snapshots = {scene::testing::rich_snapshot(), blank(0, 16)};
+  for (const closedform::Fixture& f : closedform::fixtures()) snapshots.push_back(f.build().snapshot);
+  const TodayRoots asked[] = {
+      {},
+      {SinkKind::Frames, false, false},
+      {SinkKind::Video, true, false},
+      {SinkKind::Readback, true, true},
+      {std::nullopt, false, true},
+  };
+  for (const Bytes& s : snapshots) {
+    const auto d = describe(s);
+    ASSERT_TRUE(d);
+    const Graph bare = today(*d);
+    for (const TodayRoots& roots : asked) {
+      const Graph g = today(*d, roots);
+      EXPECT_EQ(frame_key(g), frame_key(bare));
+      EXPECT_EQ(g.roots().size(), std::size_t(roots.encode.has_value()) + roots.cache_write + roots.ids);
+    }
+  }
+}
+
+/// A description by hand: a mesh in 3D and one overlay draw.
+std::shared_ptr<const scene::FrameDescription> golden_description() {
+  scene::DescriptionBuilder b;
+  scene::View v;
+  v.background = {0.125f, 0.25f, 0.5f};
+  v.frame_size = {16, 9};
+  v.exposure_ev100 = 1;
+  scene::CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, -5, 1};
+  c.vertical_fov = 0.75f;
+  c.near = 0.125f;
+  c.far = 100;
+  v.steps.push_back(c);
+  b.view(v);
+  b.environment({0.0625f, 0.0625f, 0.0625f});
+  scene::Draw3 mesh;
+  mesh.mesh.bytes.fill(7);
+  mesh.model.push_back({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1});
+  mesh.material.base_color = {1, 0.5f, 0.25f, 1};
+  b.draw3(mesh);
+  scene::Draw2 d;
+  d.geometry = scene::GeometryRef::resource([] {
+    ir::Hash h;
+    h.bytes.fill(9);
+    return h;
+  }());
+  d.transform = {1, 0, 0, 1, 0.5f, 0};
+  d.color = {1, 1, 1, 1};
+  d.opacity = 1;
+  b.overlay_step({d});
+  return b.finish();
+}
+
+/// Today's four kinds over made-up section hashes, so that the goldens pin N3's own encoding and never N1's section
+/// hashes (whose form N1 may change).
+ir::Hash literal(std::uint8_t first) {
+  ir::Hash out;
+  for (std::size_t k = 0; k < 32; ++k) out.bytes[k] = std::uint8_t(first + 3 * k);
+  return out;
+}
+
+Graph golden_graph() {
+  GraphBuilder b(registry());
+  const std::array<float, 2> frame_size{16, 9};
+  const NodeRef v = b.add("engine.view3d", {Value::of(literal(0x22)), Value::of(literal(0x33)), Value::u32(0)});
+  const NodeRef o = b.add("engine.overlay2d", {Value::of(literal(0x11)), Value::f32s(frame_size)});
+  const NodeRef c = b.add("engine.composite",
+                          {Value::f32s(std::array<float, 3>{0.125f, 0.25f, 0.5f}), Value::f32s(frame_size)},
+                          {{Input::of(v)}, {Input::of(o)}});
+  b.picture(c);
+  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(c)}}));
+  b.root(RootKind::CacheWrite, c);
+  b.root(RootKind::Ids, c);
+  BuildResult r = b.build();
+  if (!r.graph) ADD_FAILURE() << all(r);
+  return std::move(*r.graph);
+}
+
+TEST(TodaysGraph, GoldenNodeHashesAndFrameKey) {
+  const Graph g = golden_graph();
+  std::map<std::string, std::string> by_kind;
+  for (std::uint32_t n = 0; n < g.nodes().size(); ++n) {
+    by_kind[g.nodes()[n].kind->id] = g.nodes()[n].hash.hex();
+    const Bytes pre = g.preimage(n);
+    ASSERT_GE(pre.size(), 8 + kNodeDomain.size());
+    EXPECT_EQ(std::string(pre.begin() + 8, pre.begin() + 8 + std::ptrdiff_t(kNodeDomain.size())), kNodeDomain);
+  }
+  EXPECT_EQ(by_kind, (std::map<std::string, std::string>{
+                         {"engine.composite", "10e61415e7c9acc0b0a68d1d2b5c88d718fc4f4bf967baf2537a29ecbab2bb77"},
+                         {"engine.encode", "6b35a2ac0cb9715cedef513408e3760e65e5bdf741888e4cff7c5177f6cd381c"},
+                         {"engine.overlay2d", "5909ab9ce7c0962edb98bb6db0e0a077c1da98ca2a4a4ba2c24b2421b30f2899"},
+                         {"engine.view3d", "f560f817530b5aac32748bffc77042f4cf66e3a690c3b00441ca0f07d496c2da"},
+                     }));
+  EXPECT_EQ(frame_key(g).hex(), "d6eab18c959ff6065f9c058a14ffc557a00107e548c883a37162de927bd870c5");
+
+  // The overlay node's preimage, written out by hand from graph.h's definition: the domain, the kind as text,
+  // vec(parameter) (the step's hash, frame_size as two f32), and vec(port) with no port.
+  Bytes want;
+  const auto u64 = [&](std::uint64_t v) {
+    for (int k = 0; k < 8; ++k) want.push_back(std::uint8_t(v >> (8 * k)));
+  };
+  const auto text = [&](std::string_view t) {
+    u64(t.size());
+    want.insert(want.end(), t.begin(), t.end());
+  };
+  text("palladion.graph.node.v1");
+  text("engine.overlay2d");
+  u64(2);
+  const ir::Hash step = literal(0x11);
+  want.insert(want.end(), step.bytes.begin(), step.bytes.end());
+  for (float f : {16.0f, 9.0f}) {
+    std::uint8_t b[4];
+    std::memcpy(b, &f, 4);
+    want.insert(want.end(), b, b + 4);
+  }
+  u64(0);
+  const auto f32 = [&](float f) {
+    std::uint8_t b[4];
+    std::memcpy(b, &f, 4);
+    want.insert(want.end(), b, b + 4);
+  };
+  const auto node = [&](std::string_view kind) -> const Node& {
+    for (const Node& n : g.nodes())
+      if (n.kind->id == kind) return n;
+    ADD_FAILURE() << "no " << kind;
+    return g.nodes()[0];
+  };
+  const auto index = [&](std::string_view kind) { return std::uint32_t(&node(kind) - g.nodes().data()); };
+  EXPECT_EQ(g.preimage(index("engine.overlay2d")), want);
+  EXPECT_EQ(ir::blake3(want), node("engine.overlay2d").hash);
+
+  // The composite's: its two list ports, each vec(opt(hash)) of one element.
+  want.clear();
+  text("palladion.graph.node.v1");
+  text("engine.composite");
+  u64(2);
+  for (float f : {0.125f, 0.25f, 0.5f, 16.0f, 9.0f}) f32(f);
+  u64(2);
+  for (std::string_view producer : {"engine.view3d", "engine.overlay2d"}) {
+    u64(1);
+    want.push_back(1);
+    want.insert(want.end(), node(producer).hash.bytes.begin(), node(producer).hash.bytes.end());
+  }
+  EXPECT_EQ(g.preimage(index("engine.composite")), want);
+}
+
+TEST(TodaysGraph, TheCompositeKeepsFrameSizeSoBlankFramesUnderAZoomKeepTwoKeys) {
+  const auto a = describe(blank(0, 14.25f)), b = describe(blank(0, 16));
+  ASSERT_TRUE(a && b);
+  const Graph ga = today(*a), gb = today(*b);
+  EXPECT_EQ(ga.nodes().size(), 1u) << "a blank frame is its composite alone";
+  EXPECT_NE(frame_key(ga), frame_key(gb));
+}
+
+TEST(TodaysGraph, AnOverlayUnderAMovingCameraKeepsItsHash) {
+  const auto d = golden_description();
+  auto moved = std::make_shared<scene::FrameDescription>(*d);
+  auto view = std::make_shared<scene::View>(*d->view);
+  view->steps[0].view_from_world[14] = -6;
+  view->hash = scene::view_hash(*view);
+  moved->view = view;
+  const Graph a = today(*d), b = today(*moved);
+  const auto hash_of = [](const Graph& g, std::string_view kind) {
+    for (const Node& n : g.nodes())
+      if (n.kind->id == kind) return n.hash;
+    return ir::Hash{};
+  };
+  EXPECT_EQ(hash_of(a, "engine.overlay2d"), hash_of(b, "engine.overlay2d"));
+  EXPECT_NE(hash_of(a, "engine.view3d"), hash_of(b, "engine.view3d"));
+  EXPECT_NE(frame_key(a), frame_key(b));
+}
+
+// ---- Identity -----------------------------------------------------------------------------------------------------
+
+/// Today's graph of `d` with a test blur of `radius` after the composite as the picture (none: no blur).
+Graph blurred(const scene::FrameDescription& d, std::optional<float> radius) {
+  const Graph base = today(d);
+  GraphBuilder b(registry());
+  // Rebuild today's nodes through the builder, then the blur.
+  std::vector<NodeRef> refs;
+  for (const Node& n : base.nodes()) {
+    std::vector<std::vector<Input>> inputs;
+    for (const auto& port : n.inputs) {
+      std::vector<Input> elements;
+      for (Input in : port) {
+        if (in.from == Input::From::Node) in.node = refs[in.node.index];
+        elements.push_back(std::move(in));
+      }
+      inputs.push_back(std::move(elements));
+    }
+    refs.push_back(b.add(n.kind->id, n.params, std::move(inputs)));
+  }
+  NodeRef picture = refs[base.picture_index()];
+  if (radius) picture = b.add("t.blur", {Value::f32(*radius)}, {{Input::of(picture)}});
+  b.picture(picture);
+  BuildResult r = b.build();
+  if (!r.graph) ADD_FAILURE() << all(r);
+  return std::move(*r.graph);
+}
+
+TEST(Identity, ABlurAtRadiusZeroIsAbsentAndFramesDifferingOnlyInItShareAKey) {
+  const auto d = golden_description();
+  const Graph none = blurred(*d, std::nullopt), zero = blurred(*d, 0.0f), one = blurred(*d, 1.0f);
+  EXPECT_EQ(zero.nodes().size(), none.nodes().size());
+  for (const Node& n : zero.nodes()) EXPECT_NE(n.kind->id, "t.blur");
+  EXPECT_EQ(frame_key(zero), frame_key(none));
+  EXPECT_EQ(one.nodes().size(), none.nodes().size() + 1);
+  EXPECT_NE(frame_key(one), frame_key(none));
+}
+
+TEST(Identity, AnimatingTheBlurLateInARunChangesNoEarlierFramesKey) {
+  const auto d = golden_description();
+  for (int f = 0; f < 10; ++f) {
+    const float animated = f < 7 ? 0.0f : float(f - 6);  // the blur starts at frame 7
+    const Graph g = blurred(*d, animated), still = blurred(*d, std::nullopt);
+    if (f < 7)
+      EXPECT_EQ(frame_key(g), frame_key(still)) << "frame " << f;
+    else
+      EXPECT_NE(frame_key(g), frame_key(still)) << "frame " << f;
+  }
+}
+
+// ---- Other frames ---------------------------------------------------------------------------------------------------
+
+/// The temporal test kind at frame `f` of `scene`, reading the product `product(g)` of place "src" at -1 and +1.
+ir::Hash temporal_hash(const SceneFrames& scene, std::int64_t f, const std::function<ir::Hash(std::int64_t)>& product) {
+  GraphBuilder b(registry());
+  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "src");
+  const auto of = [&](std::int64_t at) { return OtherProduct{product(at), display()}; };
+  const NodeRef t = b.add("t.temporal", {Value::f32(0.5f)},
+                          {{Input::of(in)}, {Input::frame(scene, f, -1, "src", of)}, {Input::frame(scene, f, +1, "src", of)}},
+                          "temporal");
+  b.picture(t);
+  BuildResult r = b.build();
+  if (!r.graph) {
+    ADD_FAILURE() << all(r);
+    return {};
+  }
+  return r.graph->picture().hash;
+}
+
+ir::Hash product_at(std::int64_t f, std::int64_t changed = -100) {
+  ir::Hash h;
+  h.bytes.fill(std::uint8_t(f + 1));
+  if (f == changed) h.bytes[0] ^= 0x80;
+  return h;
+}
+
+TEST(OtherFrames, ATemporalNodesHashChangesWithItsNeighboursProductsAndNothingElse) {
+  const SceneFrames scene{0, 10};
+  for (std::int64_t f = 0; f < 10; ++f) {
+    const ir::Hash base = temporal_hash(scene, f, [](std::int64_t g) { return product_at(g); });
+    for (std::int64_t changed = -1; changed <= 10; ++changed) {
+      const ir::Hash h = temporal_hash(scene, f, [&](std::int64_t g) { return product_at(g, changed); });
+      const bool neighbour = (changed == f - 1 || changed == f + 1) && scene.holds(changed);
+      EXPECT_EQ(h != base, neighbour) << "frame " << f << ", product of frame " << changed << " changed";
+    }
+  }
+}
+
+TEST(OtherFrames, AReadOutsideTheScenesFramesIsAbsentWithOneEncodingWhateverAJobAsks) {
+  const SceneFrames scene{0, 10};
+  const auto product = [](std::int64_t g) { return product_at(g); };
+  // A job over frames [0, 3) or [0, 10) reads the same scene: frame 0's -1 is absent either way, and the encoding is
+  // the offset with no hash.
+  const ir::Hash first = temporal_hash(scene, 0, product);
+  GraphBuilder b(registry());
+  const NodeRef in = b.add("t.fill", {Value::u32(1)}, {}, "src");
+  b.picture(b.add("t.temporal", {Value::f32(0.5f)},
+                  {{Input::of(in)},
+                   {Input::frame(-1, "src", std::nullopt)},
+                   {Input::frame(+1, "src", OtherProduct{product_at(1), display()})}},
+                  "temporal"));
+  BuildResult r = b.build();
+  ASSERT_TRUE(r.graph) << all(r);
+  EXPECT_EQ(r.graph->picture().hash, first);
+  // The last frame's +1 likewise; and an absent read differs from a present one.
+  EXPECT_NE(temporal_hash(scene, 9, product), temporal_hash(SceneFrames{0, 11}, 9, product));
+}
+
+// ---- Keys -----------------------------------------------------------------------------------------------------------
+
+ir::Hash h(std::uint8_t b) {
+  ir::Hash out;
+  out.bytes.fill(b);
+  return out;
+}
+
+TEST(Keys, TheFrameKeyIsThePictureNodesUnderItsOwnDomain) {
+  const auto d = golden_description();
+  const Graph g = today(*d);
+  EXPECT_EQ(frame_key(g), frame_key(g.picture().hash));
+  EXPECT_NE(frame_key(g), g.picture().hash);
+  // Not the present path's key, whose domain is v1.
+  const Bytes snapshot = scene::to_snapshot(*d);
+  EXPECT_NE(frame_key(g), *ir::frame_key(std::span<const std::uint8_t>(snapshot)));
+}
+
+TEST(Keys, EachInputOfTheProductKeyChangesIt) {
+  const ir::Hash base = product_key(h(1), Port::Main, h(2), h(3), h(4));
+  std::set<ir::Hash> keys{base};
+  EXPECT_TRUE(keys.insert(product_key(h(9), Port::Main, h(2), h(3), h(4))).second) << "node";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Ids, h(2), h(3), h(4))).second) << "port";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(9), h(3), h(4))).second) << "preset key";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(2), h(9), h(4))).second) << "render epoch";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(2), h(3), h(9))).second) << "stored layout";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(2), h(3), h(4), SampleRange{0, 16})).second) << "samples";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(2), h(3), h(4), SampleRange{16, 16})).second) << "first";
+  EXPECT_TRUE(keys.insert(product_key(h(1), Port::Main, h(2), h(3), h(4), SampleRange{0, 32})).second) << "count";
+}
+
+TEST(Keys, TheRenderEpochChangesWithEachInputTheMathLibraryIncluded) {
+  const RenderEpochInputs in{h(1), h(2), h(3), h(4), h(5)};
+  const ir::Hash base = render_epoch(in);
+  std::set<ir::Hash> seen{base};
+  for (int field = 0; field < 5; ++field) {
+    RenderEpochInputs x = in;
+    ir::Hash* f[] = {&x.engine_build_id, &x.shader_pack, &x.colour_config, &x.device_fingerprint, &x.math_library};
+    *f[field] = h(9);
+    EXPECT_TRUE(seen.insert(render_epoch(x)).second) << "field " << field;
+  }
+  // Not the present path's epoch over the same four inputs.
+  EXPECT_NE(base, ir::render_epoch({h(1), h(2), h(3), {}}));
+  // The render key is the present path's composition.
+  EXPECT_EQ(render_key(h(6), h(7), base), ir::render_key(h(6), h(7), base));
+}
+
+TEST(Keys, ADevicesFingerprintIsThePresentPaths) {
+  gpu::DeviceFacts f;
+  f.backend = gpu::Backend::Metal;
+  f.adapter = "Apple M2";
+  f.driver = "4";
+  EXPECT_EQ(device_fingerprint_hash(f), ir::device_fingerprint_hash({S::Backend::Metal, "Apple M2", "4"}));
+  f.backend = gpu::Backend::Vulkan;
+  EXPECT_EQ(device_fingerprint_hash(f), ir::device_fingerprint_hash({S::Backend::Vulkan, "Apple M2", "4"}));
+}
+
+}  // namespace
+}  // namespace palladion::graph::test
