@@ -2301,9 +2301,14 @@ def may_replace(item) -> bool:
 
 # The kinds whose times the windows were checked against the build's solve over the
 # recorded scenes (`test_the_windows_order_events_as_the_build_solves_them`): a Parallel is
-# timed only where its tree, and the path to it from the root, is made of these alone.
+# timed only where its tree, and the path to it from the root, is made of these alone. The
+# rows head's kinds (`.animate`, the SDK's `AnimationBuilder`, and the one-subject rows) are
+# leaves with a begin and an end and no set-up between, checked over the rows record.
 _WINDOW_LEAVES = frozenset({"FadeIn", "FadeOut", "ReplacementTransform", "TransformFromCopy", "FadeTransform",
-                            "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait"})
+                            "FadeTransformPieces", "TransformMatchingShapes", "Indicate", "Wait",
+                            "AnimationBuilder", "Create", "Uncreate", "DrawBorderThenFill", "Write",
+                            "ShowPassingFlash", "GrowArrow", "GrowFromCenter", "GrowFromEdge", "GrowFromPoint",
+                            "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix"})
 # The animation groups it covered, each with its defaults only (lag ratio, a linear rate
 # function, its members' run time, no `group`), over members that are allowed.
 _WINDOW_GROUPS = {"AnimationGroup": 0, "LaggedStart": 0.05, "Succession": 1}

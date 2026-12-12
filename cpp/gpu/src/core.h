@@ -36,6 +36,7 @@ struct Allocation {
     std::byte* cpu = nullptr;  // mapped kinds
     uint64_t bytes = 0;
     MemKind kind = MemKind::Scratch;
+    uint64_t texture = 0;  // a texture allocation (BackendImpl::allocateTexture): the backend's texture object
 };
 
 // One upload of a submission's head: a staged copy into a resident range.
@@ -43,6 +44,74 @@ struct UploadRec {
     uint64_t range = 0;    // the range's allocation id (its memory identity)
     uint64_t offset = 0, bytes = 0;
     std::string label;
+    Allocation staging, target;  // the copy's source (staging) and destination (the range's memory)
+    bool texture = false;        // the target is a texture: the staging bytes are its level 0, rows tightly packed
+    TextureDesc desc;
+};
+
+// Where and how a texture lives in an arena of MemKind::Textures (BackendImpl::footprint).
+struct TextureFootprint {
+    uint64_t bytes = 0, align = 1;
+};
+
+// What a pass's work names of one of its slots, as the backend records it.
+struct SlotView {
+    uint64_t buffer = 0, offset = 0, address = 0, bytes = 0;  // a byte slot (buffer 0: no memory)
+    uint64_t texture = 0;                                      // a texture slot: the backend's texture object
+    TextureDesc desc;
+    bool isTexture() const { return texture != 0; }
+};
+
+// One attachment of a render pass, resolved.
+struct AttachmentView {
+    SlotView slot;
+    Attachment att;
+    bool depth = false;
+    // Poison (DeviceOptions::poison): a Write that discards clears to the pattern instead.
+    bool poisonClear = false;
+    uint32_t poisonPattern = 0;
+};
+
+// A pass as the core opens it: the commands lowered for it (BeginEncoder and Barrier, then its Pass command), and what
+// the backend needs to record it. Copy, Fill, HandOff and Timestamp are recorded whole by NativeList::open; Compute,
+// Render and Native passes stay open for their work until NativeList::close.
+struct PassOpen {
+    PassKind kind = PassKind::Compute;
+    uint32_t pass = 0;
+    std::span<const Command> lowered;
+    // Render (and a Native render pass): attachments and the render area (width 0: the whole target).
+    std::vector<AttachmentView> attachments;
+    RenderArea area;
+    Encoder nativeEncoder = Encoder::None;  // Native: the encoder kind its uses imply
+    // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
+    // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
+    SlotView src, dst;
+    uint64_t srcOffset = 0, dstOffset = 0, size = 0;
+    uint32_t level = 0, bytesPerRow = 0, value = 0;
+};
+
+// A command list's native recording, made by the backend on the thread that records the list and used by that thread
+// only. It lives until the submission that carried it has completed (the core holds it in its SegmentRec), or until the
+// recording is dropped or refused before submitting it.
+class NativeList {
+public:
+    virtual ~NativeList() = default;
+    virtual void open(const PassOpen&) = 0;
+    virtual void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) = 0;
+    virtual void dispatchIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
+                                  uint64_t offset) = 0;
+    virtual void draw(Pipeline&, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances) = 0;
+    virtual void drawIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
+                              uint64_t offset) = 0;
+    virtual void* native() = 0;  // the open Native pass's encoder or command buffer
+    virtual void close() = 0;    // the open pass ends
+    virtual void end() = 0;      // the list ends: every pass recorded
+};
+
+struct ListContext {
+    uint64_t recording = 0;
+    uint32_t list = 0;
+    std::shared_ptr<const PassGraph> graph;
 };
 
 // One segment as submitted: its graph, the memory each slot is bound to, the resident memory its recording pinned,
@@ -56,6 +125,7 @@ struct SegmentRec {
     std::vector<uint64_t> pinned;      // allocation ids of the resident ranges pinned when it was submitted
     std::vector<std::vector<Command>> lists;
     std::vector<Command> end;
+    std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
 };
 
 struct SubmissionRec {
@@ -82,22 +152,78 @@ class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
     virtual DeviceFacts facts() const = 0;
-    // False when the device refuses the memory (a refusal after admission: the caller reports it by name).
+    // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
+    // of MemKind::Textures is memory that textures are placed in (placeTexture).
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
+    // A texture of its own memory (a resident texture, a product's or a surface's texture component): out.texture is
+    // its object. By default the trace device's: `allocate` of its byte size.
+    virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
+        return allocate(kind, textureBytes(d), out);
+    }
     virtual void free(const Allocation&) = 0;
+    // A texture placed in an arena of MemKind::Textures: its size and alignment there.
+    virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
+    // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
+    // memory, on apple_tile). 0 when the device refuses it. Released by unplaceTexture once no recording binds it.
+    virtual uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) {
+        return (arena.id << 32) + offset + 1;
+    }
+    virtual void unplaceTexture(uint64_t) {}
+    // The table entry of a resident texture (TableIndex: the Vulkan descriptor index; on Metal an entry of the layer's
+    // table of resource ids), released when the texture's memory is.
+    virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
+    virtual void releaseTableEntry(TableIndex) {}
+    // Where a shader reads a TableIndex's handle (Device::tableAddress).
+    virtual uint64_t tableAddress() const { return 0; }
+    virtual ValidationState validationState() const { return {}; }
+    // A list's native recording; null records nothing (the trace device).
+    virtual std::unique_ptr<NativeList> list(const ListContext&) { return nullptr; }
+    // Before the core's state goes: every submission made has finished and been reported, and no backend thread calls
+    // into the core again.
+    virtual void shutdown() {}
+
+    // For the battery (palladion/gpu/testkit.h), not for rendering.
+    enum class Hook : uint8_t {
+        FailSubmission,        // the next submission is reported failed by the device (its verdict, counted)
+        LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
+        DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
+    };
+    virtual bool armNext(Hook) { return false; }
+    virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)
+    virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
+    virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
+    struct CacheStats {
+        uint64_t hits = 0, misses = 0;
+    };
+    virtual CacheStats cacheStats() const { return {}; }
+    virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
+    // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
+    virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
+    // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
+    virtual uint64_t submissionTimingWork() const { return 0; }
+    // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
+    virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&, std::string& error) = 0;
-    // The value a shader's DescriptorHandle<T> takes for a texture in this memory (sampled, or storage).
-    virtual uint64_t textureHandle(const Allocation&, uint64_t offset, bool storage) = 0;
-    // A Timestamp pass's value, once its submission completed.
+    // The value a shader's DescriptorHandle<T> takes for a texture object (sampled, or storage).
+    virtual uint64_t textureHandle(uint64_t texture, bool storage) = 0;
+    // A Timestamp pass's value, once its submission completed: 0 for none (refused), kTimestampNotYet while its check
+    // waits (Recording::timestamp); asked again for one not yet, under the device's lock.
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
+
+private:
+    TableIndex tableNext_ = 0;
 };
+
+// Why a device with these options is not made before any backend opens (a mutation outside the battery's script), or
+// empty.
+std::string mutationRefusal(const DeviceOptions&);
 
 // The device made over a backend (the trace device's and, from M2, Metal's and Vulkan's), of the class its facts
 // report, or of `forced` (the trace device, whose test gives the class). Null, with `error`, for no class.
@@ -111,8 +237,11 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl>, const DeviceOpt
 class Core {
 public:
     virtual ~Core() = default;
-    // A submission ended on the GPU: cleanly, or failed with the device's verdict (`what`, counted as one error).
-    virtual void backendFinished(Serial, bool failed, const std::string& what) = 0;
+    // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
+    // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
+    // and end in nanoseconds where the device timed it (0: unknown).
+    virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
+                                 uint64_t gpuEndNs = 0) = 0;
     // The device is lost: every outstanding submission fails (Vulkan's lost device).
     virtual void backendLost(const std::string& what) = 0;
     // A backend or validation error: counted against the submission this thread is making, else the recording whose
@@ -127,5 +256,16 @@ public:
 
 // The device's core, for its backend and for tests.
 Core& coreOf(Device&);
+// The device's backend, for the battery's hooks.
+BackendImpl& backendOf(Device&);
+// Testing: the fills' and copies' byte ranges a recording tracks for unguarded bump headers.
+size_t trackedByteWrites(Recording&);
+// Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
+uint64_t budgetUnderruns(Device&);
+// Testing: how many credits that made room this thread has made, on any device.
+uint64_t creditsOnThisThread();
+// Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another
+// thread.
+bool deviceLockHeld(Device&);
 
 }  // namespace palladion::gpu::detail

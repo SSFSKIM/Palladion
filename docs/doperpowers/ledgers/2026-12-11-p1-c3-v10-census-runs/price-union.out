@@ -1,0 +1,25 @@
+# The plays part 1 refuses under frame_clock="manim", by rule and as a union: a RUN read by structure, not a shape match:
+# shapes5.jsonl, playlist-shapes5.py's WRITERS=5 record of every play's tree in the pinned release with each leaf's lag ratio,
+# painting members, rate function and its receiver family's updaters, joined to the extended-writers run 2 record (reads).
+# Denominator: 128751 plays; 4539 scenes, 859 files, 319 videos (every play begun; play-count scenes and the 23 exit-1 files left out).
+# TransformMatchingTex (refused on both clocks: no SDK class), Blink and ChangeSpeed (0 plays) are not in the price.
+## Each rule (exact lines first; an UPPER BOUND line is labelled and enters only the ceiling)
+- two writers of one family (the 232: a mobject-family or extended-footprint pair): 232 plays; 152 scenes, 94 files, 73 videos; inside the 232: 232; only this rule: 105
+- nesting: a group with a group member at any depth: 255 plays; 215 scenes, 144 files, 101 videos; inside the 232: 14; only this rule: 174
+- a Succession with a remover before its last member (removers by the release's class default): 14 plays; 2 scenes, 2 files, 2 videos; inside the 232: 10; only this rule: 0
+- a composite (Flash, ShowPassingFlashWithThinningStrokeWidth, Circumscribe, Broadcast) beside a longer item: 1 plays; 1 scenes, 1 files, 1 videos; inside the 232: 0; only this rule: 0
+- three or more groups side by side in the play's parallel (top-level items that are groups; at most two admitted): 36 plays; 32 scenes, 27 files, 23 videos; inside the 232: 1; only this rule: 34
+- G5: a short item whose handles (writes, and reads by part 1's table at babd4a6df, a builder's every Mobject argument) share a family with what another leaf of the play writes: 128 plays; 77 scenes, 38 files, 32 videos; inside the 232: 127; only this rule: 0
+- G3 at the end: a short item holding a leaf that puts on, places in the paint order, or removes what it does not leave invisible, by class (Unwrite counted as a remover, as the SDK has it): 124 plays; 107 scenes, 79 files, 69 videos; inside the 232: 0; only this rule: 57
+- G4: a short item holding a leaf whose own lag ratio is not 0 over a receiver with more than one member that has points, the lag negative or its rate function not one of part 1's proved rates (matched by name): 0 plays; 0 scenes, 0 files, 0 videos; inside the 232: 0; only this rule: 0
+- G4, the negative-lag part alone: a short item holding a leaf with a negative lag ratio over more than one painting member: 0 plays; 0 scenes, 0 files, 0 videos; inside the 232: 0; only this rule: 0
+- G3 turn-back: a short item holding a leaf that ends invisible (FadeOut, Uncreate, Unwrite, ShrinkToCenter, ShowPassingFlash) whose rate function at progress 1, 1.001, 1.25, 1.5 or 2 is not 1, unless its lag is positive and its rate proved: 0 plays; 0 scenes, 0 files, 0 videos; inside the 232: 0; only this rule: 0
+- G1 (PROXY): a short item, not a Succession, holding a leaf whose receiver's family carries a non-dt updater at the play's begin: 62 plays; 53 scenes, 44 files, 34 videos; inside the 232: 1; only this rule: 56
+- G2 (PROXY): a short item, not a Succession, holding a leaf whose receiver's family carries a dt updater at the play's begin: 2 plays; 2 scenes, 2 files, 1 videos; inside the 232: 0; only this rule: 2
+FLOOR, the union of the exact lines: 569 plays; 420 scenes, 239 files, 164 videos; 0.44% of plays, 164 of 319 videos; inside the 232: 232
+WITH THE PROXY LINES (G1, G2) added to the floor: 627 plays; 464 scenes, 264 files, 178 videos; 0.49% of plays, 178 of 319 videos
+CEILING, with the proxy and upper-bound lines: 627 plays; 464 scenes, 264 files, 178 videos; 0.49% of plays, 178 of 319 videos
+(with every uncounted line at its upper bound as well: 627 plays; 464 scenes, 264 files, 178 videos; 0.49% of plays)
+
+G3 at the end with Unwrite NOT a remover (the release's reading): plays the G3-at-the-end line loses: 0 plays; 0 scenes, 0 files, 0 videos; the difference to take to V1
+the proxy (G1, G2): the release's updaters stand in for the SDK's notion: a non-dt updater for a property that follows an expression, a dt updater for a dt updater over the play; an expression the SDK would trace without an updater, or an updater on an object the item does not receive that writes it through a captured name, is not seen, and an updater the SDK would not count as following an expression is

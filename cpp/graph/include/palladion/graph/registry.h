@@ -10,8 +10,9 @@
 //     r.prefer("engine.view3d", AppleTile, {"tile", "abuf"});
 //     r.prefer("engine.view3d", VulkanCore, {"abuf"});
 //   }
-// Registration is explicit (no static initialisers: a static library drops them). Implementations carry only what
-// resolution reads here; their executable half (forms, plan fragments, record, judge) is M2's.
+// Registration is explicit (no static initialisers: a static library drops them). An implementation carries what
+// resolution reads (kind, id, classes, needs, identity group) and its executable half (exec.h: forms, the plan fragment,
+// sizes, record, judge, CPU work). One registered without an executable half resolves, and fails when it is lowered.
 #pragma once
 #include <cstdint>
 #include <functional>
@@ -21,8 +22,10 @@
 #include <string_view>
 #include <vector>
 
+#include "palladion/graph/exec.h"
 #include "palladion/graph/kind.h"
 #include "palladion/gpu/device_class.h"
+#include "palladion/ir/hash.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::graph {
@@ -40,8 +43,13 @@ struct Implementation {
   std::vector<gpu::DeviceClass> classes;
   std::vector<Need> needs;
   /// The identity group: implementations of one kind in one group give the same bytes for every input, and only the
-  /// group reaches the preset key. Empty: a group of one under the implementation's own id.
+  /// group reaches the preset key. Empty: a group of one under the implementation's own id. The members of a group
+  /// declare the same forms (what one member stored another reads); what differs between them is inside the node. A
+  /// group of more than one member has a compare arm (graph-check) that runs every member on the same inputs.
   std::string group;
+  /// The executable half (exec.h): the forms it writes and reads, and its functions.
+  PortForms forms;
+  Executable exec;
 
   const std::string& group_id() const { return group.empty() ? id : group; }
   bool runs_on(gpu::DeviceClass c) const;
@@ -58,15 +66,25 @@ struct TuningField {
 class Registry {
  public:
   /// Each refuses, with the reason in `error` and nothing registered: a kind that is not well formed or whose id is
-  /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, or on a class the
-  /// schema does not name (named_class); a line on a class the schema does not name, for a kind or class that already
-  /// has one, that is empty, or that names a group with no member registered for the class; a
+  /// taken; an implementation of a kind not registered, with an empty or taken id, with no class, on a class the
+  /// schema does not name (named_class), or joining a group that a registered fused form replaces with a module that
+  /// lacks the noContract mark; a line on a class the schema does not name, for a kind or class that already has one,
+  /// that is empty, or that names a group with no member registered for the class; a
   /// tuning field with an empty or taken name, no default or no sweep.
   bool add_kind(NodeKind k, std::string* error = nullptr);
   bool add_implementation(Implementation i, std::string* error = nullptr);
   bool prefer(std::string_view kind, gpu::DeviceClass c, std::initializer_list<std::string_view> groups,
               std::string* error = nullptr);
   bool add_tuning(TuningField f, std::string* error = nullptr);
+  /// A form: refused when its id is empty or taken, it has no component, a texture component has no format or a byte
+  /// component no record size, or a surface form has a byte component.
+  bool add_form(Form f, std::string* error = nullptr);
+  /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
+  /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
+  /// a list port, or any shader module of it or of a member of a group it replaces lacks the layer's noContract mark
+  /// (fusion's fourth condition: a module from any builder but the layer's shader tool has none). Register it after the
+  /// members of the groups it replaces.
+  bool add_fused(FusedForm f, std::string* error = nullptr);
 
   const NodeKind* kind(std::string_view id) const;
   const std::vector<Implementation>& implementations() const { return implementations_; }
@@ -79,12 +97,28 @@ class Registry {
   const TuningField* tuning(std::string_view name) const;
   /// Every tuning field, sorted by name.
   std::vector<const TuningField*> tuning_fields() const;
+  const Form* form(std::string_view id) const;
+  /// Every fused form, sorted by id.
+  std::vector<const FusedForm*> fused_forms() const;
+  /// An implementation by kind and id, or null.
+  const Implementation* implementation(std::string_view kind, std::string_view id) const;
+  /// A hash of what the registry holds that a plan depends on: every kind's declaration (its id, stage, conversion,
+  /// scene form, ports with their types and flags, parameters with their types and which are shape, ids port, identity
+  /// input, entity rule, reuse and stochastic flag, and of its functions whether each is there), every implementation's
+  /// kind, id, group, classes, needs' names, forms and modules (id and marks), every form, every fused form, every
+  /// tuning field's name, in registration order. The plan's memo is keyed by it, so an opened package's fused forms make new plans. The
+  /// functions themselves are code of the engine build, which the render epoch holds.
+  const ir::Hash& content_hash() const { return content_; }
 
  private:
   std::map<std::string, NodeKind, std::less<>> kinds_;
   std::vector<Implementation> implementations_;
   std::vector<schema::ClassPreferenceT> preferences_;
   std::map<std::string, TuningField, std::less<>> tuning_;
+  std::map<std::string, Form, std::less<>> forms_;
+  std::map<std::string, FusedForm, std::less<>> fused_;
+  ir::Hash content_;
+  void extend(const std::vector<std::uint8_t>& item);
 };
 
 /// N3's own tuning fields (NX8's table): unfused, no_reuse, timed, lists_per_frame, slot_bytes_limit, dispatch_limit,

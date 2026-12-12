@@ -342,14 +342,18 @@ class Realizer {
   /// path, local bounds, world matrix and box (drawn_half_extents: a stroke scale can change
   /// while the rest holds) are bit-identical from one shutter step to the next
   /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
-  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i);
+  /// Where `bounds` is given, it receives the drawn path's (drawn_path's), kept with the cut.
+  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
+                                                  Bounds* bounds = nullptr) const {
+    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i, bounds);
     Cut& c = cuts_[i];
     const std::array<double, 2> half = drawn_half_extents(e_, n, i);
-    if (c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
-        same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))
-      return c.drawn;
-    c = {n.geometry.path.get(), n.world, n.local_bounds, half, drawn_path(e_, n, i)};
+    if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
+          same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))) {
+      c = {n.geometry.path.get(), n.world, n.local_bounds, half, nullptr, {}};
+      c.drawn = drawn_path(e_, n, i, &c.bounds);
+    }
+    if (bounds) *bounds = c.bounds;
     return c.drawn;
   }
 
@@ -426,7 +430,7 @@ class Realizer {
   }
 
   /// K5.d's writer half for node i's draws at one step (decide_rebase decides): the geometry the
-  /// plain form would write and its bounds (a clipped plot's cut's, by a pass over the cut), the
+  /// plain form would write and its bounds (a clipped plot's cut's, as the clip took them), the
   /// decision, the census, and each Written draw's record, its maps composed with T(q0) in double
   /// and narrowed once. True when the decision is Rebased (the draws written, culled or empty);
   /// false for the plain form. `fill` and `stroke`: the alphas of the draws that show.
@@ -437,10 +441,9 @@ class Realizer {
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
       if (prep(i).clipped_curve) {
-        cut = drawn_once(n, i);
+        cut = drawn_once(n, i, &in.bounds);
         if (!cut) return false;
         in.path = cut.get();
-        in.bounds = cut.get() != n.geometry.path.get() ? bounds_of(*cut) : n.local_bounds;
       } else {
         in.path = n.geometry.path.get();  // drawn as it is (drawn_path): no copy of its pointer
         if (!in.path) return false;
@@ -810,6 +813,7 @@ class Realizer {
     Bounds local_bounds;
     std::array<double, 2> half{};
     std::shared_ptr<const EvaluatedPath> drawn;
+    Bounds bounds;  // drawn's (drawn_path's)
   };
   // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
   // thread, so the memo is never shared between threads or outlives its frame.
@@ -973,13 +977,15 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
 }
 
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i) {
+                                                std::uint32_t i, Bounds* bounds) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
-  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path)
+  if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
+    if (bounds) *bounds = n.local_bounds;
     return n.geometry.path;
+  }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, drawn_half_extents(e, n, i));
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, drawn_half_extents(e, n, i), nullptr, bounds);
 }
 
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {

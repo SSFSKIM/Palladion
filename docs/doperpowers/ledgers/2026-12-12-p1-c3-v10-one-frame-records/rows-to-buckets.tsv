@@ -1,0 +1,197 @@
+test	kind	bucket/variant (begin = begin-group and begin-plays)	events (as the census truncated them)
+natives.py::test_native[gen0034-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <gen0034>:21 (begin) before FadeIn at natives.p
+natives.py::test_native[gen0059-fadein_same]	begin	begin/group-?	AnimationGroup at <gen0059>:18 with Succession at <gen0059>:20 (begin) before FadeIn at
+natives.py::test_native[gen0079-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <gen0079>:13 (begin) before FadeIn at natives.py:3
+natives.py::test_native[gen0079-indicate]	begin	begin/fadeout-?	FadeOut at <gen0079>:14 (begin) before Indicate at natives.py:33 (end),
+natives.py::test_native[gen0094-fadein_new]	begin	begin/indicate-other	Indicate at <gen0094>:13 (begin) before FadeIn at natives.py:35 (end),
+natives.py::test_native[gen0094-fadeout]	begin	begin/fadetransform-?	Indicate at <gen0094>:17 with FadeTransformPieces at <gen0094>:18 (begin) before FadeOut at timel
+natives.py::test_native[gen0095-fadein_same]	begin	begin/group-?	AnimationGroup at <gen0095>:14 (begin) before FadeIn at natives.py:39 (
+natives.py::test_native[gen0101-fadeout]	begin	begin/group-?	AnimationGroup at <gen0101>:21 (begin) before FadeOut at natives.py:37
+natives.py::test_native[gen0124-fadein_new]	begin	begin/fadein-other	FadeIn at <gen0124>:14 (begin) before FadeIn at natives.py:35 (end), wh
+natives.py::test_native[gen0147-fadein_new]	begin	begin/group-other	Succession at <gen0147>:15 (begin) before FadeIn at natives.py:35 (end)
+natives.py::test_native[gen0168-fadeout]	begin	begin/fadeout-?	FadeIn at <gen0168>:17 with FadeOut at <gen0168>:18 (begin) before FadeOut at list
+natives.py::test_native[gen0171-fadein_same]	begin	begin/fadein-?	AnimationGroup at <gen0171>:16 with FadeIn at <gen0171>:17 (begin) before FadeIn at test
+natives.py::test_native[gen0177-indicate]	begin	begin/fadein-?	FadeIn at <gen0177>:17 (begin) before Indicate at natives.py:33 (end),
+natives.py::test_native[gen0193-fadein_new]	begin	begin/group-other	FadeIn at <gen0193>:16 with AnimationGroup at <gen0193>:18 (begin) before FadeIn at test
+natives.py::test_native[gen0193-fadein_same]	begin	begin/fadein-?	FadeIn at <gen0193>:19 (begin) before FadeIn at natives.py:39 (end), wh
+natives.py::test_native[gen0215-fadeout]	begin	begin/indicate-?	Succession at <gen0215>:14 with Indicate at <gen0215>:15 (begin) before FadeOut at tests
+natives.py::test_native[gen0217-fadein_new]	begin	begin/group-other	ReplacementTransform at <gen0217>:22 with LaggedStart at <gen0217>:24 (begin) before FadeIn at ti
+natives.py::test_native[gen0217-fadein_same]	begin	begin/group-?	FadeIn at <gen0217>:19 with LaggedStart at <gen0217>:21 (begin) before FadeIn at l
+natives.py::test_native[gen0247-fadeout]	begin	begin/fadetransform-?	FadeTransform at <gen0247>:15 (begin) before FadeOut at natives.py:37 (
+natives.py::test_native[gen0296-fadeout]	begin	begin/fadeout-?	FadeTransformPieces at <gen0296>:14 with FadeOut at <gen0296>:15 (begin) before FadeOut at timeli
+natives.py::test_native[gen0312-fadein_new]	begin	begin/indicate-other	TransformFromCopy at <gen0312>:15 with Indicate at <gen0312>:16 (begin) before FadeIn at timeline
+natives.py::test_native[gen0332-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <gen0332>:17 (begin) before FadeIn at natives.py:3
+natives.py::test_native[gen0332-indicate]	begin	begin/fromcopy-?	TransformFromCopy at <gen0332>:17 (begin) before Indicate at natives.py
+natives.py::test_native[gen0366-fadein_new]	begin	begin/group-other	Succession at <gen0366>:27 (begin) before FadeIn at natives.py:35 (end)
+natives.py::test_native[gen0409-fadein_new]	begin	begin/fadeout-other	FadeOut at <gen0409>:16 (begin) before FadeIn at natives.py:35 (end), w
+natives.py::test_native[gen0418-fadein_same]	begin	begin/fadein-?	FadeIn at <gen0418>:18 (begin) before FadeIn at natives.py:39 (end), wh
+natives.py::test_native[gen0431-indicate]	begin	begin/group-?	FadeIn at <gen0431>:12 with Succession at <gen0431>:14 (begin) before Indicate at
+natives.py::test_native[gen0462-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <gen0462>:18 (begin) before FadeIn at natives.p
+natives.py::test_native[gen0509-indicate]	begin	begin/fadetransform-?	FadeTransform at <gen0509>:15 (begin) before Indicate at natives.py:33
+natives.py::test_native[gen0513-fadein_new]	begin	begin/fadeout-other	FadeOut at <gen0513>:24 (begin) before FadeIn at natives.py:35 (end), w
+natives.py::test_native[gen0552-fadein_same]	begin	begin/fadein-?	FadeIn at <gen0552>:16 (begin) before FadeIn at natives.py:39 (end), wh
+natives.py::test_native[gen0554-fadein_new]	begin	begin/fadetransform-other	FadeTransform at <gen0554>:17 (begin) before FadeIn at natives.py:35 (e
+natives.py::test_native[gen0558-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <gen0558>:19 (begin) before FadeIn at natives.p
+natives.py::test_native[gen0572-fadein_same]	begin	begin/transform-?	TransformMatchingShapes at <gen0572>:16 (begin) before FadeIn at native
+natives.py::test_native[gen0572-indicate]	begin	begin/transform-?	TransformMatchingShapes at <gen0572>:16 (begin) before Indicate at nati
+natives.py::test_native[own0035-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0035>:21 (begin) before FadeIn at natives.p
+natives.py::test_native[own0037-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0037>:15 with ReplacementTransform at <own0037>:16 (begin) before FadeIn at pal
+natives.py::test_native[own0039-fadein_new]	begin	begin/fadetransform-other	FadeTransform at <own0039>:20 (begin) before FadeIn at natives.py:35 (e
+natives.py::test_native[own0040-fadein_same]	begin	begin/fadein-?	FadeIn at <own0040>:13 (begin) before FadeIn at natives.py:39 (end), wh
+natives.py::test_native[own0116-fadein_new]	begin	begin/fadetransform-other	FadeTransform at <own0116>:23 (begin) before FadeIn at natives.py:35 (e
+natives.py::test_native[own0138-fadeout]	begin	begin/transform-?	TransformMatchingShapes at <own0138>:18 (begin) before FadeOut at nativ
+natives.py::test_native[own0204-fadein_new]	begin	begin/group-other	AnimationGroup at <own0204>:15 (begin) before FadeIn at natives.py:35 (
+natives.py::test_native[own0215-fadein_new]	begin	begin/fadeout-other	FadeOut at <own0215>:18 (begin) before FadeIn at natives.py:35 (end), w
+natives.py::test_native[own0230-fadein_new]	begin	begin/group-other	Succession at <own0230>:17 (begin) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0240-fadein_new]	begin	begin/group-other	AnimationGroup at <own0240>:19 (begin) before FadeIn at natives.py:35 (
+natives.py::test_native[own0281-indicate]	begin	begin/fromcopy-?	AnimationGroup at <own0281>:18 with TransformFromCopy at <own0281>:19 (begin) before Indicate at
+natives.py::test_native[own0285-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0285>:18 with ReplacementTransform at <own0285>:19 (begin) before FadeIn at pal
+natives.py::test_native[own0297-fadeout]	begin	begin/fadeout-?	FadeOut at <own0297>:16 (begin) before FadeOut at natives.py:37 (end),
+natives.py::test_native[own0298-fadein_new]	begin	begin/indicate-other	Indicate at <own0298>:12 (begin) before FadeIn at natives.py:35 (end),
+natives.py::test_native[own0333-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0333>:14 (begin) before FadeIn at natives.p
+natives.py::test_native[own0347-fadeout]	begin	begin/indicate-?	Indicate at <own0347>:12 (begin) before FadeOut at natives.py:37 (end),
+natives.py::test_native[own0399-fadein_same]	begin	begin/fadetransform-?	FadeOut at <own0399>:15 with FadeTransform at <own0399>:16 (begin) before FadeIn at test
+natives.py::test_native[own0402-fadein_new]	begin	begin/transform-other	TransformMatchingShapes at <own0402>:21 (begin) before FadeIn at native
+natives.py::test_native[own0406-fadein_new]	begin	begin/group-other	Succession at <own0406>:21 (begin) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0407-fadein_new]	begin	begin/group-other	AnimationGroup at <own0407>:18 (begin) before FadeIn at natives.py:35 (
+natives.py::test_native[own0407-fadeout]	begin	begin/fadetransform-?	FadeTransform at <own0407>:19 (begin) before FadeOut at natives.py:37 (
+natives.py::test_native[own0444-fadein_new]	begin	begin/group-other	AnimationGroup at <own0444>:24 (begin) before FadeIn at natives.py:35 (
+natives.py::test_native[own0448-fadein_new]	begin	begin/replacement-other	Indicate at <own0448>:19 with ReplacementTransform at <own0448>:20 (begin) before FadeIn at timel
+natives.py::test_native[own0462-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0462>:15 (begin) before FadeIn at natives.p
+natives.py::test_native[own0481-fadein_new]	begin	begin/fadein-other	Indicate at <own0481>:12 with FadeIn at <own0481>:13 (begin) before FadeIn at list
+natives.py::test_native[own0494-fadein_new]	begin	begin/fadetransform-other	FadeTransform at <own0494>:17 (begin) before FadeIn at natives.py:35 (e
+natives.py::test_native[own0496-fadein_new]	begin	begin/fadein-other	FadeIn at <own0496>:15 (begin) before FadeIn at natives.py:35 (end), wh
+natives.py::test_native[own0522-fadein_new]	begin	begin/indicate-other	Indicate at <own0522>:20 (begin) before FadeIn at natives.py:35 (end),
+natives.py::test_native[own0522-indicate]	begin	begin/fromcopy-?	TransformFromCopy at <own0522>:18 (begin) before Indicate at natives.py
+natives.py::test_native[own0529-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <own0529>:17 (begin) before FadeIn at natives.py:3
+natives.py::test_native[own0553-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <own0553>:20 (begin) before FadeIn at natives.py:3
+natives.py::test_native[own0565-indicate]	begin	begin/fromcopy-?	TransformFromCopy at <own0565>:20 (begin) before Indicate at natives.py
+natives.py::test_native[own0572-fadein_new]	begin	begin/replacement-other	ReplacementTransform at <own0572>:17 (begin) before FadeIn at natives.p
+natives.py::test_native[own0572-fadein_same]	begin	begin/replacement-?	ReplacementTransform at <own0572>:17 (begin) before FadeIn at natives.p
+natives.py::test_native[own0622-fadein_new]	begin	begin/group-other	AnimationGroup at <own0622>:30 (begin) before FadeIn at natives.py:35 (
+natives.py::test_native[own0631-fadein_new]	begin	begin/group-other	LaggedStart at <own0631>:23 (begin) before FadeIn at natives.py:35 (end
+natives.py::test_native[own0631-indicate]	begin	begin/group-?	LaggedStart at <own0631>:23 (begin) before Indicate at natives.py:33 (e
+natives.py::test_native[own0635-fadein_same]	begin	begin/group-?	FadeIn at <own0635>:17 with LaggedStart at <own0635>:19 (begin) before FadeIn at l
+natives.py::test_native[own0654-fadein_new]	begin	begin/fadein-other	FadeIn at <own0654>:13 (begin) before FadeIn at natives.py:35 (end), wh
+natives.py::test_native[own0675-fadein_new]	begin	begin/indicate-other	Wait at <own0675>:16 with Indicate at <own0675>:17 (begin) before FadeIn at listce
+natives.py::test_native[own0709-fadein_new]	begin	begin/fadein-other	FadeIn at <own0709>:15 (begin) before FadeIn at natives.py:35 (end), wh
+natives.py::test_native[own0725-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <own0725>:15 (begin) before FadeIn at natives.py:3
+natives.py::test_native[own0725-fadeout]	begin	begin/group-?	LaggedStart at <own0725>:17 (begin) before FadeOut at natives.py:37 (en
+natives.py::test_native[own0747-fadein_new]	begin	begin/indicate-other	Indicate at <own0747>:17 (begin) before FadeIn at natives.py:35 (end),
+natives.py::test_native[own0755-fadein_new]	begin	begin/fadetransform-other	FadeTransform at <own0755>:18 (begin) before FadeIn at natives.py:35 (e
+natives.py::test_native[own0755-fadeout]	begin	begin/fadetransform-?	FadeTransform at <own0755>:18 (begin) before FadeOut at natives.py:37 (
+natives.py::test_native[own0765-fadeout]	begin	begin/fadein-?	LaggedStart at <own0765>:17 with FadeIn at <own0765>:18 (begin) before FadeOut at
+natives.py::test_native[own0770-fadein_new]	begin	begin/fromcopy-other	TransformFromCopy at <own0770>:19 (begin) before FadeIn at natives.py:3
+natives.py::test_native[own0772-indicate]	begin	begin/fadein-?	FadeIn at <own0772>:23 (begin) before Indicate at natives.py:33 (end),
+natives.py::test_native[own0801-indicate]	begin	begin/fadetransform-?	FadeTransform at <own0801>:19 (begin) before Indicate at natives.py:33
+natives.py::test_native[own0810-fadein_new]	begin	begin/replacement-other	TransformFromCopy at <own0810>:24 with ReplacementTransform at <own0810>:25 (begin) before FadeIn at pallad
+natives.py::test_native[own0810-indicate]	begin	begin/replacement-?	ReplacementTransform at <own0810>:21 (begin) before Indicate at natives
+test_composition.py::test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number	begin	begin/show-?	Show at test_composition.py:763 (begin) before Show at c3-v3-solve
+test_composition.py::test_repeated_introductions_in_a_sequence_cost_work_linear_in_their_number	begin	begin/show-?	Show at test_composition.py:763 (begin) before Show at c3-v3-solve
+test_composition.py::test_the_engine_paints_in_the_order_of_latest_placement[tree	begin	begin/show-?	Show at test_composition.py:821 (begin) before Show at c3-v3-solve
+test_listpresence.py::test_an_add_of_no_length_beside_a_longer_animation_is_a_stop	begin	begin/fadein-?	FadeIn at zero_beside_fade_in.py:11 (begin) before Add at pyt
+test_listpresence.py::test_an_add_of_no_length_beside_a_longer_animation_is_a_stop	begin	begin/fadeout-?	FadeOut at zero_beside_remover.py:12 (begin) before Add at py
+test_listpresence.py::test_an_add_of_no_length_beside_a_longer_animation_is_a_stop	begin	begin/indicate-?	Indicate at zero_after_indicate.py:10 (begin) before Add at p
+test_listpresence.py::test_an_add_of_no_length_beside_a_longer_animation_is_a_stop	begin	begin/indicate-?	Indicate at zero_beside_indicate.py:11 (begin) before Add at
+test_owners.py::test_a6_adds_at_one_instant_inside_a_timed_parallel_build	begin	begin/add-?	Add at test_owners.py:991 (begin) before Add at
+natives.py::test_native[gen0362-fadein_new]	set-up	set-up/fadein-other	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+natives.py::test_native[gen0398-fadein_new]	set-up	set-up/fadein-other	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+natives.py::test_native[gen0562-fadein_new]	set-up	set-up/laggedstart-other	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+natives.py::test_native[own0120-fadein_new]	set-up	set-up/fadein-other	Succession at <own0120>:19 (frame) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0348-fadein_new]	set-up	set-up/fadein-other	Succession at <own0348>:25 (frame) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0406-fadeout]	set-up	set-up/fadeout-?	Succession at <own0406>:24 (frame) before FadeOut at natives.py:37 (end
+natives.py::test_native[own0483-fadein_new]	set-up	set-up/fadein-other	Succession at <own0483>:18 (frame) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0549-fadein_new]	set-up	set-up/group-other	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+natives.py::test_native[own0601-fadein_new]	set-up	set-up/laggedstart-other	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+natives.py::test_native[own0607-fadein_new]	set-up	set-up/fadein-other	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+natives.py::test_native[own0638-fadein_new]	set-up	set-up/fadein-other	Succession at <own0638>:16 (frame) before FadeIn at natives.py:35 (end)
+natives.py::test_native[own0789-fadein_new]	set-up	set-up/fadeout-other	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+natives.py::test_native[own0863-indicate]	set-up	set-up/indicate-?	Succession at <own0863>:12 (frame) before Indicate at natives.py:33 (en
+natives.py::test_native[own0887-indicate]	set-up	set-up/indicate-?	Succession at <own0887>:15 (frame) before Indicate at natives.py:33 (en
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_base_outcomes.py::test_every_case_compiles_on_the_default_path_as_at_the_base	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_listdiff.py::test_manims_side_is_read_from_the_records_at_every_boundary	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_listdiff.py::test_the_ratchet_holds_with_every_case_built	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_listdiff.py::test_the_ratchet_holds_without_the_engine	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listpresence.py::test_the_default_wire_is_the_tree_only_wire_in_every_case	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_listpresence.py::test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops[own0789-two	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_on_lists.py::test_a_stops_fact_is_a_clause_another_message_can_quote	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at <gen0362>:18 (frame) before FadeIn at <gen0362>:19 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/laggedstart-?	AnimationGroup at <gen0562>:22 (frame) before LaggedStart at <gen0562>:24 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/fadein-same	Succession at <gen0398>:15 (frame) before FadeIn at <gen0398>:16 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/group-?	Succession at <own0549>:16 (frame) before AnimationGroup at <own0549>:18 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/laggedstart-?	Succession at <own0601>:16 (frame) before LaggedStart at <own0601>:18 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/fadein-?	Succession at <own0607>:25 (frame) before FadeIn at <own0607>:26 (end)
+test_on_lists.py::test_on_lists_agrees_with_presences_run_over_the_recorded_cases	set-up	set-up/fadeout-?	Succession at <own0789>:17 (frame) before FadeOut at <own0789>:18 (end)
+test_owners.py::test_a_recorded_animation_group_with_its_defaults_is_timed[gen0362]	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at gen0362.py:18 (frame) before FadeIn at pyte
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at gen0362.py:18 (frame) before FadeIn at pyte
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at gen0362.py:18 (frame) before FadeIn at pyte
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/laggedstart-?	AnimationGroup at gen0562.py:22 (frame) before LaggedStart at <tmp>
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/laggedstart-?	AnimationGroup at gen0562.py:22 (frame) before LaggedStart at <tmp>
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-same	Succession at gen0398.py:15 (frame) before FadeIn at pytest-7
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-same	Succession at gen0398.py:15 (frame) before FadeIn at pytest-7
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/group-?	Succession at own0549.py:16 (frame) before AnimationGroup at
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/group-?	Succession at own0549.py:16 (frame) before AnimationGroup at
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/laggedstart-?	Succession at own0601.py:16 (frame) before LaggedStart at pyt
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/laggedstart-?	Succession at own0601.py:16 (frame) before LaggedStart at pyt
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-?	Succession at own0607.py:25 (frame) before FadeIn at pytest-7
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadein-?	Succession at own0607.py:25 (frame) before FadeIn at pytest-7
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadeout-?	Succession at own0789.py:17 (frame) before FadeOut at pytest-
+test_owners.py::test_every_refused_generated_scenes_remedy_as_worded_builds	set-up	set-up/fadeout-?	Succession at own0789.py:17 (frame) before FadeOut at pytest-
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at gen0362_0.py:18 (frame) before FadeIn at py
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-other (member: x0 is in g1)	AnimationGroup at gen0362_0.py:18 (frame) before FadeIn at py
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/laggedstart-?	AnimationGroup at gen0562_0.py:22 (frame) before LaggedStart at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/laggedstart-?	AnimationGroup at gen0562_0.py:22 (frame) before LaggedStart at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/replacement-?	LaggedStart at own0198_7.py:17 (frame) before ReplacementTransform at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/replacement-?	LaggedStart at own0198_7.py:17 (frame) before ReplacementTransform at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-same	Succession at gen0398_0.py:15 (frame) before FadeIn at pytest
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-same	Succession at gen0398_0.py:15 (frame) before FadeIn at pytest
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/group-?	Succession at own0549_0.py:16 (frame) before AnimationGroup at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/group-?	Succession at own0549_0.py:16 (frame) before AnimationGroup at <tmp>
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/laggedstart-?	Succession at own0601_0.py:16 (frame) before LaggedStart at p
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/laggedstart-?	Succession at own0601_0.py:16 (frame) before LaggedStart at p
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-?	Succession at own0607_0.py:25 (frame) before FadeIn at pytest
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadein-?	Succession at own0607_0.py:25 (frame) before FadeIn at pytest
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadeout-?	Succession at own0789_0.py:17 (frame) before FadeOut at pytes
+test_owners.py::test_the_windows_order_events_as_the_build_solves_them	set-up	set-up/fadeout-?	Succession at own0789_0.py:17 (frame) before FadeOut at pytes

@@ -1,0 +1,18 @@
+# rounds.py decisive-scenes.json decisive.jsonl decisive2.jsonl
+# Ran on palladion-cpu (load 7.6 at start), Python 3.10.12, single-threaded under nice, read-only over V10's decisive record:
+#   decisive.jsonl  sha256 35ad4c55d512d7af1d064e74b4ea4eaf652011fb6b7bc36b8e49ad48f01c518d
+#   decisive2.jsonl sha256 c4928e3a0b206f1447dcf87383c98740f701d7f2d331a89e6614b6a00e5805c1
+#   decisive-scenes.json sha256 d57238ce9f28010d746ff2100745817d167a4dd063c71763a8e4e379e122918c (beside this file)
+# The record itself (767 MB) is not committed; its hashes are in decisive.record beside this file.
+core {'rounds=0': 388, 'rounds=1': 162, 'rounds=2': 7, 'scenes': 557}
+sample {'rounds=0': 238, 'rounds=1': 53, 'rounds=2': 3, 'scenes': 294}
+control {'rounds=0': 1, 'scenes': 1}
+# scenes whose moves need two or more rounds (rnd>=2), core:
+  ap2-u9c03-first-law-pv-diagrams/scenes.py/S11_Isothermal [['ProcessStage.__init__.<locals>.<lambda>@scenes.py:999'], ['S11_Isothermal.construct.<locals>.<lambda>@scenes.py:1283']]
+  ap2-u9c03-first-law-pv-diagrams/scenes.py/S13_Adiabatic [['ProcessStage.__init__.<locals>.<lambda>@scenes.py:999'], ['S13_Adiabatic.construct.<locals>.<lambda>@scenes.py:1534']]
+  ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S11_Isothermal [['ProcessStage.__init__.<locals>.<lambda>@repair/scenes.py:999'], ['S11_Isothermal.construct.<locals>.<lambda>@repair/scenes.py:1283']]
+  ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S13_Adiabatic [['ProcessStage.__init__.<locals>.<lambda>@repair/scenes.py:999'], ['S13_Adiabatic.construct.<locals>.<lambda>@repair/scenes.py:1534']]
+  apchem-u2c04-vsepr-hybridization/scenes.py/S09_SigmaPi [['S09_SigmaPi.construct.<locals>.<lambda>@scenes.py:1029'], ['Beat.setup.<locals>.<lambda>@style.py:455']]
+  apchem-u2c04-vsepr-hybridization/repair/scenes.py/S09_SigmaPi [['S09_SigmaPi.construct.<locals>.<lambda>@repair/scenes.py:1029'], ['Beat.setup.<locals>.<lambda>@repair/style.py:455']]
+  pilot-holda-u3c01-kinetic-energy-work-k1/scenes.py/S14_Payoff [['S14_Payoff.construct.<locals>.<lambda>@scenes.py:2003'], ['readout.<locals>.upd@style.py:141']]
+# sample: 3

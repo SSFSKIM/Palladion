@@ -112,6 +112,11 @@ SHAPES = ["Square", "Circle", "Triangle", "Star", "Dot"]
 TRANSFORMS = ["Transform", "ReplacementTransform", "TransformFromCopy", "FadeTransform", "FadeTransformPieces",
               "TransformMatchingShapes"]
 GROUPS = ["AnimationGroup", "LaggedStart", "Succession"]
+# One subject, then the rest of Manim's arguments as a case records them (`args`; a list is a
+# vector): the rows record's kinds (`rows.py`). `ApplyMatrix` takes its matrix first, and
+# `MoveAlongPath` a `Line` between its two points.
+SUBJECT_KINDS = ("Create", "Uncreate", "DrawBorderThenFill", "ShowPassingFlash", "GrowFromCenter", "GrowArrow",
+                 "GrowFromEdge", "GrowFromPoint", "Rotate", "Wiggle", "MoveAlongPath", "ApplyMatrix")
 
 
 def require_hash_seed() -> None:
@@ -201,6 +206,13 @@ def play_case(case: dict, copies: bool | str = False) -> list:
                 builder = getattr(builder, method)(*(np.array(x, dtype=float) if isinstance(x, list) else x
                                                      for x in args))
             return builder
+        if kind in SUBJECT_KINDS:
+            args = [np.array(x, dtype=float) if isinstance(x, list) else x for x in a.get("args", [])]
+            if kind == "ApplyMatrix":
+                return M.ApplyMatrix(args[0], objs[a["m"]], **kw)
+            if kind == "MoveAlongPath":
+                return M.MoveAlongPath(objs[a["m"]], M.Line(*args), **kw)
+            return getattr(M, kind)(objs[a["m"]], *args, **kw)
         if kind in ("FadeIn", "FadeOut", "Add"):
             ms = a["m"] if isinstance(a["m"], list) else [a["m"]]
             anim = getattr(M, kind)(*(objs[x] for x in ms), **kw)

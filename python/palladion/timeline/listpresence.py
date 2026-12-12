@@ -21,7 +21,16 @@ presence's tree logic, `presence.py`, as before the model ran):
 - an item the model does not port, or one that declares to presence what the model does
   not reproduce (`_unported`): a class not on the model's closed table (`table`: each
   exact class a recorded case plays with Manim's lists, and the model class it is played
-  as), or one on it played as another model class; a declaration (`introduces`, `removes`,
+  as), or one on it played as another model class. One named exception to the table
+  (C3's ruling, 2026-12-12): a class Manim has no counterpart of has no Manim run to
+  record, and what it does to the lists is what it declares, so it plays as Manim's base
+  `Animation` with the flags its declarations give (`animation.manim_flags`), where they
+  pass the base `Animation`'s checks below, its declarations its own. The set is closed
+  (`_native_class`): an author's class whose only SDK base is `timeline.Animation` (a
+  test's or an example's own), or one the SDK lists by name with its reason
+  (`NATIVE_SDK`: `SpringTo`, `GeneratedVideo`); any other SDK class the table lacks is a
+  stop, whatever the coverage table files it under (`FrameAnimation`'s one persisting
+  frame is not a fresh empty `Mobject` at every move); a declaration (`introduces`, `removes`,
   `replaces`, `introduces_at_end`, `places`, `places_at_end`) written outside the SDK; a
   Succession holding a Succession under a member; a
   layout call or a structural pose (an `.animate` that moves a member between
@@ -302,6 +311,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     # as `scenelist.run` sets up a run, guards on (the compile's), no order check (presence's
     # own rule for edits with no proven order, `_order_stop`)
     sl._guarded = True
+    sl._open = SL._under_par(plays)  # `_guard`'s: plays another play may be open beside
     sl._pads, sl._reversed = {}, {}
     sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
     sl._marks = None
@@ -553,9 +563,14 @@ def table() -> dict:
     global _TABLE
     if _TABLE is None:
         from palladion.animation.add import Add
-        from palladion.animation.creation import ShowSubmobjectsOneByOne, Unwrite, Write
+        from palladion.animation.creation import (Create, DrawBorderThenFill, ShowSubmobjectsOneByOne, Uncreate,
+                                                  Unwrite, Write)
         from palladion.animation.fading import FadeIn, FadeOut
-        from palladion.animation.indication import Indicate
+        from palladion.animation.growing import GrowArrow, GrowFromCenter, GrowFromEdge, GrowFromPoint
+        from palladion.animation.indication import Indicate, ShowPassingFlash, Wiggle
+        from palladion.animation.movement import MoveAlongPath
+        from palladion.animation.pointwise import ApplyMatrix
+        from palladion.animation.rotation import Rotate
         from palladion.mobject.animate import AnimationBuilder
         from palladion.morph.fade import FadeTransform, FadeTransformPieces
         from palladion.morph.kin import ClockwiseTransform, CounterclockwiseTransform, TransformFromCopy
@@ -571,7 +586,14 @@ def table() -> dict:
             FadeTransform: SL.FadeTransform, FadeTransformPieces: SL.FadeTransformPieces,
             TransformMatchingShapes: SL.TransformMatchingShapes,
             ClockwiseTransform: SL.Transform, CounterclockwiseTransform: SL.Transform,
-            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: SL.ReversedWrite, Unwrite: SL.ReversedWrite,
+            ShowSubmobjectsOneByOne: SL.ShowSubmobjectsOneByOne, Write: (SL.ReversedWrite, SL.Animation),
+            Unwrite: SL.ReversedWrite,
+            # the rows head's: Manim's base `Animation` with each class's flags (a `Transform`
+            # subclass among them aligns its subject with a copy of itself, which pads nothing)
+            Create: SL.Animation, Uncreate: SL.Animation, DrawBorderThenFill: SL.Animation,
+            ShowPassingFlash: SL.Animation, GrowArrow: SL.Animation, GrowFromCenter: SL.Animation,
+            GrowFromEdge: SL.Animation, GrowFromPoint: SL.Animation, Rotate: SL.Animation, Wiggle: SL.Animation,
+            MoveAlongPath: SL.Animation, ApplyMatrix: SL.Animation,
             AnimationGroup: SL.AnimationGroup, LaggedStart: SL.AnimationGroup, Succession: SL.Succession,
             AnimationBuilder: SL.Animation, Add: (SL.Add, SL.SceneAdd),
         }
@@ -602,9 +624,21 @@ def _unported(item) -> str | None:
     if list(getattr(it, "_structural", list)()):
         return f"{name} poses a member of a layout container, which the model does not follow"
     row = table().get(type(it))
+    native = row is None and _native(it)
+    if native:  # no Manim run to record: Manim's base `Animation` with the flags its declarations give
+        row = SL.Animation
     if row is None:
         return f"{name} is not a class the model plays (no recorded case plays it)"
-    for decl in DECLARATIONS:
+    if native:  # what is proved: Manim's base `Animation` of one subject, grouped as the base groups it
+        subject = getattr(it, "mobject", None)
+        if [id(h) for h in getattr(it, "mobjects", ())] != ([id(subject)] if subject is not None else []):
+            return f"{name} has subjects other than its one `mobject`, which the model plays as Manim's base " \
+                   "Animation of one does not"
+        if [id(h) for h in it._grouped_mobjects()] != ([id(subject)] if subject is not None else []):
+            # a group holding it gathers what it names, where Manim's base `Animation` gathers its subject
+            return f"{name} groups other than its subject (`_grouped_mobjects`), which the model plays as Manim's " \
+                   "base Animation does not"
+    for decl in DECLARATIONS if not native else ():  # a native class's declarations are what it does
         fn = getattr(type(it), decl, None)
         if fn is not None and not str(getattr(fn, "__module__", "")).startswith("palladion."):
             return f"{name} declares its own {decl}"
@@ -630,7 +664,8 @@ def _unported(item) -> str | None:
                 "difference the model does not reproduce)")
     if type(model) is not SL.Animation:
         return None  # a class the model ports by name, with the SDK's own declarations
-    subject = {id(h) for h in (getattr(it, "mobject", None), *getattr(it, "mobjects", ())) if h is not None}
+    subject = {id(h) for h in ((getattr(it, "mobject", None),) if native else
+                               (getattr(it, "mobject", None), *getattr(it, "mobjects", ()))) if h is not None}
     on, off = list(it.introduces()), list(it.removes())
     if any(id(h) not in subject for h in on):
         return f"{name} introduces what is not its subject"
@@ -640,6 +675,53 @@ def _unported(item) -> str | None:
         if list(getattr(it, decl)()):
             return f"{name} declares {decl}, which the model plays as Manim's base Animation does not"
     return None
+
+
+def NATIVE_SDK() -> tuple:
+    """The SDK's own classes the model plays as native (`_native`), each with its reason:
+    a class Manim has no counterpart of, whose list effects are its declarations."""
+    from palladion.animation.spring import SpringTo
+    from palladion.generation.generation import GeneratedVideo
+
+    return (
+        # a spring a native scene writes (Manim's scripts simulate theirs with updaters): it
+        # moves its subject and declares nothing, so it plays as the base `Animation` of it
+        SpringTo,
+        # a generated video's cut: no subject and nothing drawn on the scene's lists, and
+        # neither it nor `_Generated` declares anything: the ruled play of an item with no
+        # subject (Manim's base `Animation` of an empty `Mobject`)
+        GeneratedVideo,
+    )
+
+
+def _native(item) -> bool:
+    """Whether `item` (as played) is of a class Manim has no counterpart of (`_native_class`)."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    return isinstance(item, Animation) and not isinstance(item, AnimationGroup) and _native_class(type(item))
+
+
+def _native_class(cls) -> bool:
+    """A closed set (C3's ruling): an author's class, which no SDK module defines and none of
+    whose bases but `timeline.Animation` (and what it inherits) an SDK module defines, a
+    test module's class standing as an author's; or a class on `NATIVE_SDK`. Every other
+    SDK class, a counterpart of Manim's or not (`FrameAnimation`, `Hold`), is a table row
+    or a stop."""
+    from .animation import Animation
+    from .composition import AnimationGroup
+
+    if not issubclass(cls, Animation) or issubclass(cls, AnimationGroup) or cls is Animation:
+        return False
+    if cls in NATIVE_SDK():
+        return True
+
+    def sdk(c) -> bool:
+        mod = f"{c.__module__}."
+        return mod.startswith("palladion.") and ".tests." not in mod
+
+    base = set(Animation.__mro__)
+    return not any(sdk(c) for c in cls.__mro__ if c not in base)
 
 
 def _holds_succession(group) -> bool:
