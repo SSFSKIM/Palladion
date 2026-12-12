@@ -317,6 +317,17 @@ TEST(SessionRebuildIsNamed, TheAnswersKindsMapAsRuled) {
             "STEP_REPLY_INVALID: the answer to call 4 is of kind 9, not writes, rebuild or a refusal");
   EXPECT_EQ(of(Bytes{'W', 'x'}), "STEP_REPLY_INVALID: the answer to call 4 is not a StepAnswer");
   EXPECT_EQ(of(Bytes{}), "STEP_REPLY_INVALID: the answer to call 4 is not a StepAnswer");
+  // A refusal's name is text: not UTF-8, cut short, overlong, a surrogate, or holding a NUL
+  // is not a name.
+  const std::string not_text = "STEP_REPLY_INVALID: the answer to call 4 is a refusal whose name is not UTF-8 text "
+                               "without NUL";
+  for (const std::string_view name : {std::string_view("bad \xff name"), std::string_view("cut \xe2\x82"),
+                                      std::string_view("\xc0\x80"), std::string_view("\xed\xa0\x80"),
+                                      std::string_view("a\0b", 3)}) {
+    EXPECT_EQ(of(step_answer(W::StepAnswerKind::Refusal, name)), not_text) << name.size();
+  }
+  EXPECT_EQ(of(step_answer(W::StepAnswerKind::Refusal, "diverged at \xc3\xa9tape 3")),
+            "STEP_REFUSED: the builder refused call 4: diverged at \xc3\xa9tape 3");
 }
 
 // ------------------------------------------------------------------ the job
@@ -399,8 +410,45 @@ TEST(SessionBuildJob, ASessionEndedBeforeTheCommitPublishesNothing) {
   JobRun run{{}, {scene_wire()}, request(dir / "scene.pldn")};
   FakeSession s;
   s.open = false;
+  // The session ends after the package is prepared: checked at the commit, the staged bytes
+  // are already written whole beside the destination.
+  std::size_t staged = 0;
+  s.at_commit = [&] {
+    for (const auto& e : fs::directory_iterator(dir)) staged += fs::file_size(e.path()) > 0;
+  };
   EXPECT_THROW(registry().find("session.build")->run(run.q(s)), d::SessionEnded);
+  EXPECT_EQ(staged, 1u) << "the commit was checked before the package was prepared";
   EXPECT_TRUE(fs::is_empty(dir)) << "a session over before the commit left a file";
+  fs::remove_all(dir);
+}
+
+// A turn refused while the job ends otherwise (the builder answered rebuild, or the build
+// failed) ends the job as that refusal: the session is checked before any outcome.
+TEST(SessionBuildJob, ASessionEndedMeanwhileWinsOverEveryOutcome) {
+  const fs::path dir = fresh_dir("meanwhile");
+  FakeStage stage;
+  {
+    JobRun run{{}, {scene_wire()}, request(dir / "scene.pldn")};
+    FakeSession s;
+    s.script = {{answer(step_answer(W::StepAnswerKind::Rebuild, "moves"))}};
+    s.open = false;  // a turn after the answer was refused
+    EXPECT_THROW(j::detail::session_build(run.q(s),
+                                          [&](d::Session& session, const S::ScenePackage& wire) {
+                                            j::Callout c(session, *wire.composition(), stage);
+                                            c.call(Bytes{'s'});
+                                          }),
+                 d::SessionEnded);
+  }
+  {
+    JobRun run{{}, {Bytes{1, 2, 3}}, request(dir / "scene.pldn")};  // a wire the build refuses
+    FakeSession s;
+    s.open = false;
+    EXPECT_THROW(registry().find("session.build")->run(run.q(s)), d::SessionEnded);
+    FakeSession open;
+    const d::JobReply r = registry().find("session.build")->run(run.q(open));
+    EXPECT_FALSE(reply_of(r).build()->outcome()->ok());
+  }
+  EXPECT_TRUE(fs::is_empty(dir));
   fs::remove_all(dir);
 }
 
@@ -532,6 +580,7 @@ TEST(Publish, TwoSessionBuildsToOneDestination) {
   stop = true;
   reader.join();
   EXPECT_EQ(errors, std::vector<std::string>(2));
+  EXPECT_GT(seen.load(), 0) << "the reader saw no publication";
   EXPECT_EQ(torn.load(), 0) << "a reader saw a destination that is neither build's whole package";
   std::ifstream in(dest, std::ios::binary);
   const std::vector<std::uint8_t> last((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());

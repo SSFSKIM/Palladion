@@ -374,22 +374,42 @@ def test_session_late_wakeup_is_not_charged(rt):
     assert transcript(done.payload)[0] == "call 1 answer 79 queries 1"
 
 
-def test_session_short_turns_add_up(rt):
-    """Session.TimeoutIsCumulative, many short turns: a builder that takes 5 ms before each of
-    40 queries spends 200 ms of a 100 ms budget, each turn shorter than the daemon's
-    sampling of its sockets; the call times out. The same queries asked at once build."""
+@pytest.mark.parametrize("pace,noise", [(0.005, False), (0.0095, False), (0.012, False), (0.0095, True)],
+                         ids=["5ms", "9.5ms", "12ms", "9.5ms-with-noise"])
+def test_session_short_turns_add_up(rt, pace, noise):
+    """Session.TimeoutIsCumulative, many short turns: a builder that takes `pace` before each of
+    40 queries spends twice the budget (40 times the pace, against 20 times), each turn about
+    as long as the daemon's sampling of its sockets, shorter or longer, so no alignment of a
+    turn's arrival with the daemon's waits lets it go uncharged; the call times out. With
+    `noise`, another connection's traffic wakes the daemon's waits as well. The same queries
+    asked at once build."""
     reads = [bytes([i + 1]) * 15 for i in range(40)]
-    body = script("timeout_ms 100", STATES, *serve_lines(*[(r, A) for r in reads]), "call 01")
+    budget_ms = int(pace * 20 * 1000)
+    body = script(f"timeout_ms {budget_ms}", STATES, *serve_lines(*[(r, A) for r in reads]), "call 01")
     c = rt.client()
+    c.connect()
 
     def paced(call):
         for r in reads:
-            time.sleep(0.005)
+            time.sleep(pace)
             call.query(r, A)
         return writes()
 
-    with pytest.raises(JobFailed, match="past the per-call timeout of 0.100 s"):
-        c.call("test.session", body, deadline=60.0, on_call=paced)
+    stop = threading.Event()
+    if noise:
+        spammer = Raw(rt)
+
+        def spam():
+            while not stop.is_set():
+                spammer.send(protocol.withdraw(99))  # a request it never had: read, and ignored
+                time.sleep(0.001)
+
+        threading.Thread(target=spam, daemon=True).start()
+    try:
+        with pytest.raises(JobFailed, match=f"past the per-call timeout of {budget_ms / 1000:.3f} s"):
+            c.call("test.session", body, deadline=60.0, on_call=paced)
+    finally:
+        stop.set()
     reply = c.call("test.session", body, deadline=60.0, on_call=answering(queries={1: [(r, A) for r in reads]}))
     assert transcript(reply.payload)[0] == "call 1 answer 31 queries 40"
 

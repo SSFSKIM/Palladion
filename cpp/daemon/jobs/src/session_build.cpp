@@ -14,7 +14,14 @@
 // that library carries its registration (as `solve`'s).
 #include "session_build.h"
 
+#include <unistd.h>
+
 #include <algorithm>
+#include <atomic>
+#include <cerrno>
+#include <cstdio>
+#include <cstring>
+#include <random>
 #include <chrono>
 #include <filesystem>
 #include <string>
@@ -52,6 +59,47 @@ T get(const std::uint8_t*& at) {
   return static_cast<T>(v);
 }
 
+
+// A name of this job's own for the staged package, beside `out` (so the rename that publishes
+// stays on one file system): this process, a counter and a random word.
+fs::path staging_path(const fs::path& out) {
+  static std::atomic<std::uint64_t> counter{0};
+  static const std::uint64_t salt = [] {
+    std::random_device rd;
+    return (std::uint64_t{rd()} << 32) ^ rd();
+  }();
+  char name[96];
+  std::snprintf(name, sizeof name, ".pld-stage.%d.%llu.%016llx", static_cast<int>(::getpid()),
+                static_cast<unsigned long long>(counter.fetch_add(1)), static_cast<unsigned long long>(salt));
+  return out.parent_path() / name;
+}
+
+// Whether `s` is UTF-8 with no NUL: a refusal's name goes into a Result's message as text.
+bool printable_utf8(std::span<const std::uint8_t> s) {
+  for (std::size_t i = 0; i < s.size();) {
+    const std::uint8_t c = s[i];
+    std::size_t n = 0;
+    std::uint32_t cp = 0;
+    if (c == 0) return false;
+    if (c < 0x80) {
+      ++i;
+      continue;
+    }
+    if ((c & 0xE0) == 0xC0) n = 1, cp = c & 0x1F;
+    else if ((c & 0xF0) == 0xE0) n = 2, cp = c & 0x0F;
+    else if ((c & 0xF8) == 0xF0) n = 3, cp = c & 0x07;
+    else return false;
+    if (i + n >= s.size()) return false;  // cut short
+    for (std::size_t k = 1; k <= n; ++k) {
+      if ((s[i + k] & 0xC0) != 0x80) return false;
+      cp = (cp << 6) | (s[i + k] & 0x3F);
+    }
+    const std::uint32_t least[] = {0, 0x80, 0x800, 0x10000};
+    if (cp < least[n] || cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF)) return false;  // overlong, out of range, surrogate
+    i += n + 1;
+  }
+  return true;
+}
 std::string node_label(const S::Composition& c, std::uint32_t n) {
   std::string s = "node " + std::to_string(n);
   if (c.nodes() && n < c.nodes()->size()) {
@@ -162,6 +210,9 @@ Bytes answer_of(std::span<const std::uint8_t> answer, std::uint32_t call) {
     case W::StepAnswerKind::Rebuild: throw RebuildAsked(std::move(out));
     case W::StepAnswerKind::Refusal:
       if (out.empty()) throw JobError("STEP_REPLY_INVALID: " + at + " is a refusal with no name");
+      if (!printable_utf8(out)) {
+        throw JobError("STEP_REPLY_INVALID: " + at + " is a refusal whose name is not UTF-8 text without NUL");
+      }
       throw JobError("STEP_REFUSED: the builder refused call " + std::to_string(call) + ": " +
                      std::string(out.begin(), out.end()));
     default:
@@ -216,6 +267,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     o.stage_seconds = &stage_seconds;
     built = build_package(q.resources[0], d, o);
   } catch (const RebuildAsked& asked) {
+    session.check_open();  // a turn refused meanwhile ends the job as that refusal, not as this outcome
     // The named outcome: nothing is committed.
     const auto moves = fbb.CreateVector(asked.moves);
     const auto counts = per_call();
@@ -229,6 +281,7 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
     return reply;
   }
 
+  if (!built) session.check_open();  // as for a rebuild: a refused turn wins over this outcome
   std::vector<std::string> diagnostics;
   for (const ir::Diagnostic& x : d.items()) diagnostics.push_back(x.to_json());
   const auto oc = W::CreateOutcome(fbb, built.has_value(), fbb.CreateVectorOfStrings(diagnostics));
@@ -239,13 +292,27 @@ JobReply session_build(const JobRequest& q, const StepHook& hook) {
   double write_seconds = 0;
   std::int64_t frames = 0, num = 0, den = 1;
   if (built) {
-    // The commit point: a session over by now publishes nothing.
-    session.check_open();
+    // The bytes are staged whole first (an atomic write to a name of this job's own beside
+    // the destination), then the commit point: the session is checked just before the rename
+    // that publishes, so a session over by then publishes nothing, and the staged file is
+    // removed.
     const auto write_start = std::chrono::steady_clock::now();
     std::error_code ec;
     fs::create_directories(out.parent_path(), ec);
-    if (std::string error; !ir::write_file_atomic(out, built->file, error)) {
+    const fs::path staged = staging_path(out);
+    if (std::string error; !ir::write_file_atomic(staged, built->file, error)) {
       throw JobError("writing " + out.string() + ": " + error);
+    }
+    try {
+      session.check_open();
+    } catch (...) {
+      ::unlink(staged.c_str());
+      throw;
+    }
+    if (::rename(staged.c_str(), out.c_str()) != 0) {
+      const std::string why = std::strerror(errno);
+      ::unlink(staged.c_str());
+      throw JobError("writing " + out.string() + ": cannot rename " + staged.string() + " to it: " + why);
     }
     write_seconds = seconds_since(write_start);
     ir::Diagnostics dd;

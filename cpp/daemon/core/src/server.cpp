@@ -612,26 +612,39 @@ int Server::run() {
       ids.push_back(id);
     }
     // When a connection's unread bytes are credited as arrived is what ends a client's
-    // interval (Y8's per-call clock): late by at most kSessionSample + kWakeSlack, so the
-    // daemon's lateness in reading is not charged beyond that, and never earlier than the
-    // loop can tell, so a builder's own time is. A poll that finds a socket unreadable proves it empty no earlier than the
-    // moment before that poll was called (the loop may be descheduled between the kernel's
-    // check and its own clock). So a snapshot poll that takes no time comes first; then a
-    // wait, cut to kSessionSample while a client holds a turn. A wait that ends on readiness
-    // within its timeout (plus kWakeSlack) woke for the bytes as they came: they are credited
-    // at the wakeup. One that ends later overslept, its wakeup delayed: they are credited at
-    // the snapshot, the last moment the socket was seen empty. Bytes already there at the
-    // snapshot keep the credit of the last moment seen before.
+    // interval (Y8's per-call clock). The loop cannot see when bytes arrived, only when it
+    // looked, so it dates each observation by its own clock readings around it:
+    //   - A poll that takes no time (the snapshot) comes first. A socket it finds readable
+    //     keeps the credit it had: its bytes came after the loop last saw it empty.
+    //   - Then a wait, cut to kSessionSample while a client holds a turn. One that times out
+    //     made its last check after its timeout had run, so every socket was empty then.
+    //   - A wait that ends on readiness promptly (within its timeout plus kWakeSlack, counted
+    //     from the snapshot, so a delay anywhere since then shows) observed what it did at its
+    //     wakeup: a socket found readable is credited then, one found unreadable was empty
+    //     then.
+    //   - One that ends later was delayed somewhere: a socket found readable is credited at
+    //     the snapshot (empty then), one found unreadable was empty when the wait began.
+    // So a builder's own time is charged but for the loop's scheduling latency, and the
+    // daemon's own delay at most kSessionSample + kWakeSlack a turn (Y8's row).
     const auto snapshot = Clock::now();
     int r = ::poll(fds.data(), fds.size(), 0);
-    Clock::time_point confirmed = snapshot;  // every socket found unreadable was empty at or after this
-    Clock::time_point arrived = snapshot;    // the credit of what a wait found readable
+    Clock::time_point empty_at = snapshot;     // when every socket found unreadable was empty
+    Clock::time_point readable_at = snapshot;  // the credit of what a wait found readable
+    bool waited = false;
     if (r == 0) {
-      confirmed = Clock::now();
+      waited = true;
+      const auto before = Clock::now();
       const int wait_ms = poll_timeout_ms();
       r = ::poll(fds.data(), fds.size(), wait_ms);
       const auto woke = Clock::now();
-      if (r > 0 && woke - confirmed <= std::chrono::milliseconds(wait_ms) + kWakeSlack) arrived = woke;
+      const auto timeout = std::chrono::milliseconds(wait_ms);
+      if (r == 0) {
+        empty_at = std::min(woke, before + timeout);
+      } else if (woke - snapshot <= timeout + kWakeSlack) {
+        empty_at = readable_at = woke;
+      } else {
+        empty_at = before;
+      }
     }
     if (r < 0 && errno != EINTR) {
       say("poll: %s", std::strerror(errno));
@@ -642,9 +655,9 @@ int Server::run() {
       const auto it = conns_.find(ids[i - first_conn]);
       if (it == conns_.end()) continue;
       if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
-        it->second.seen_empty = confirmed;
-      } else if (confirmed != snapshot) {  // empty at the snapshot, readable after the wait
-        it->second.seen_empty = arrived;
+        it->second.seen_empty = empty_at;
+      } else if (waited) {  // empty at the snapshot, readable after the wait
+        it->second.seen_empty = readable_at;
       }
     }
     if (fds[1].revents) {
