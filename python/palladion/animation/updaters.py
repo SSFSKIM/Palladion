@@ -95,6 +95,15 @@ animation that plays on it, and the animation's copies may run them):
   updaters (which of the two a frame shows is not decided here).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
+- A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
+  or `resume_updating` on any handle while it is traced (its argument, a bound `self`, a
+  captured handle, a member or attribute of one of these, or a handle reached by a path the
+  trace does not rebind) is refused with its facts and no remedy, as the bake's
+  `BAKE_EDITS_UPDATERS` is (`_refuse_in_step`): the schedule is fixed when the scene is
+  built, and Manim honours such a call from the next call. An updater that reaches a
+  function whose closure reaches it again (a nested step that names itself) is refused at
+  the capture, which could not finish the function's copy; at a module's top level, where
+  it names itself as a global, it traces.
 
 **Named differences** (stated where an author meets them):
 
@@ -546,6 +555,29 @@ def _checked(fn, index, what: str):
     return None if index is None else int(index)
 
 
+_STEPPING: list = []  # the `_Capture` of each trace running, innermost last (`_run`)
+
+
+def _refuse_in_step(handle, method: str) -> None:
+    """A schedule verb reached while a step is traced: on a view of a trace (the argument,
+    a bound `self`, a captured handle, a member or attribute reached from any of these), or
+    on any handle while a trace runs (one the call reaches by a path the trace does not
+    rebind). Its facts are the bake's `BAKE_EDITS_UPDATERS`, with no remedy."""
+    try:
+        d = object.__getattribute__(handle, "__dict__")
+    except AttributeError:
+        d = {}
+    fam = d.get("_vs")
+    view = _Family is not None and isinstance(fam, _Family)
+    if not view and not _STEPPING:
+        return
+    fn = fam.current if view else _STEPPING[-1].current
+    raise UpdaterRefused(
+        f"{_updater_name(fn) if fn is not None else 'An updater'} at {_where(call_site())} calls {method} on "
+        f"{d.get('_real', handle)!r} while it steps; the updaters' schedule is fixed when the scene is built, and "
+        "Manim honours such a call from the next call.")
+
+
 def add_updater(handle, update_function, index=None, call_updater=False):
     """Manim's `Mobject.add_updater` on the handle: an edit of the object before time runs,
     wherever the script writes it, so `update_function(m)` or `update_function(m, dt)` runs
@@ -553,6 +585,7 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     module's docstring; during the scene, `AddUpdater`). `index` places it among the
     handle's updaters (Manim's list order, the order they run in); `call_updater` runs it
     once now, with a zero step, as a base edit. Returns `handle`."""
+    _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
     _record(handle, _Event("add", update_function, index, call_site()))
     if call_updater:
@@ -564,6 +597,7 @@ def remove_updater(handle, update_function):
     """Manim's `Mobject.remove_updater` on the handle: undoes the attachments of
     `update_function` made on the handle before it in the script (one made during the
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
+    _refuse_in_step(handle, "remove_updater")
     _record(handle, _Event("remove", update_function, None, call_site()))
     return handle
 
@@ -572,6 +606,7 @@ def clear_updaters(handle, recursive=True):
     """Manim's `Mobject.clear_updaters` on the handle: every updater attached on `handle`
     before it in the script, and with `recursive` on its members (as they stand now), is
     taken off. Returns `handle`."""
+    _refuse_in_step(handle, "clear_updaters")
     site = call_site()
     for h in _family(handle, recursive):
         _record(h, _Event("clear", None, None, site))
@@ -582,6 +617,7 @@ def suspend_updating(handle, recursive=True):
     """Manim's `Mobject.suspend_updating` on the handle: `handle`'s updaters (with
     `recursive`, its members' too) do not run from the scene's start, unless a
     `resume_updating` follows it in the script. Returns `handle`."""
+    _refuse_in_step(handle, "suspend_updating")
     site = call_site()
     for h in _family(handle, recursive):
         _record(h, _Event("suspend", None, None, site))
@@ -592,6 +628,7 @@ def resume_updating(handle, recursive=True):
     """Manim's `Mobject.resume_updating` on the handle: `handle`'s updaters (with
     `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
     now, as a base edit. Returns `handle`."""
+    _refuse_in_step(handle, "resume_updating")
     site = call_site()
     family = _family(handle, recursive)
     for h in family:
@@ -1013,6 +1050,7 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     arg_family.forks = split
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     arg = arg_family.view(handle)
+    _STEPPING.append(capture)
     try:
         for fn in fns:
             arg_family.current = cap_family.current = capture.current = fn
@@ -1029,6 +1067,8 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     except Exception as e:
         _as_written(e, fns, (arg_family, cap_family))
         raise
+    finally:
+        _STEPPING.pop()
     return arg_family, cap_family, capture, split
 
 
@@ -1402,6 +1442,7 @@ class _Capture:
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
         self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
+        self.copying: set = set()  # id of each function whose copy is being made (`_function`)
 
     def _put(self, place, label: str, original, made, now):
         got = self.inject.get(place)
@@ -1582,6 +1623,25 @@ class _Capture:
         return out
 
     def _function(self, fn):
+        """The copy of an author's function (`_copy`); refused where its making reaches the
+        function again (its closure, or a container or function there, holds it), whose
+        copy would hold a copy of itself without end."""
+        if id(fn) in self.copying:
+            code = fn.__code__
+            where = _where((code.co_filename, code.co_firstlineno))
+            name = fn.__name__ if fn.__name__.isidentifier() else f"the lambda at {where}"
+            raise UpdaterRefused(
+                f"{_updater_name(self.current) if self.current is not None else 'An updater'} reaches {name} "
+                f"(defined at {where}), whose closure reaches {name} itself: the trace copies each function it "
+                f"reaches together with what its closure holds, so the copy of {name} would hold a copy of itself "
+                f"without end. Define {name} at the top level of its module, where it names itself as a global.")
+        self.copying.add(id(fn))
+        try:
+            return self._copy(fn)
+        finally:
+            self.copying.discard(id(fn))
+
+    def _copy(self, fn):
         code = fn.__code__
         key = id(fn.__globals__)
         space = self.globals.get(key)

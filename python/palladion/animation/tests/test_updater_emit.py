@@ -2784,3 +2784,171 @@ def test_the_built_scene_is_the_suspension_golden_within_a_play(name, suspending
 def test_the_updater_ids_are_the_cases():
     assert len(set(HEAD_ONE)) == len(HEAD_ONE)
     assert np.isfinite(DT)
+
+
+# -- a schedule edit inside a traced step ------------------------------------------------
+
+_VERBS = ("add_updater", "remove_updater", "clear_updaters", "suspend_updating", "resume_updating")
+
+
+def _edited(m, dt):
+    m.shift(C.UP * dt)
+
+
+def _verb_args(verb) -> tuple:
+    return (_edited,) if verb in ("add_updater", "remove_updater") else ()
+
+
+def _edits(line: int, verb: str, obj: str, upd: str = "the updater step") -> str:
+    return (f"{upd} at test_updater_emit.py:{line} calls {verb} on {obj} while it steps; the updaters' schedule is "
+            "fixed when the scene is built, and Manim honours such a call from the next call.")
+
+
+@pytest.mark.parametrize("verb", _VERBS)
+def test_a_step_that_edits_the_schedule_through_its_argument_is_refused_by_name(emitting, verb):
+    """The bake's `BAKE_EDITS_UPDATERS`, met by the trace: a call of any of the five verbs
+    on the argument while it steps is refused with its facts and no remedy, where it was
+    dropped (`add_updater`, `clear_updaters`, `suspend_updating`), wrong (`remove_updater`:
+    the other kept running, where Manim removes it after the first call) or a
+    `RecursionError` (`resume_updating`, whose zero-step call ran the step again)."""
+    d, args = dot("d"), _verb_args(verb)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        getattr(m, verb)(*args)
+
+    if verb == "remove_updater":
+        d.add_updater(_edited)
+    d.add_updater(step)
+    before = list(d.__dict__["_updaters"])
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(step.__code__.co_firstlineno + 2, verb, "<Dot key='d'>")
+    assert d.__dict__["_updaters"] == before
+
+
+class _Keeper:
+    """An author's object whose method is the updater, holding a handle."""
+
+    def __init__(self, h):
+        self.h = h
+
+    def step(self, m, dt):
+        m.shift(C.RIGHT * dt)
+        self.h.remove_updater(_edited)
+
+
+def _edit_paths():
+    """(case, the handle the updater is on, the updater, the handle its verb reaches, that
+    handle's repr, the verb): each path other than the argument."""
+    out = []
+    d, e = dot("d"), dot("e")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        e.clear_updaters()
+
+    out.append(("a captured handle", d, step, e, "<Dot key='e'>", "clear_updaters"))
+    a, b = dot("a"), dot("b")
+    g = VGroup(a, b)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        m[0].suspend_updating()
+
+    out.append(("a member of the argument", g, step, a, "<Dot key='a'>", "suspend_updating"))
+    d, e = dot("d"), dot("e")
+    out.append(("a bound self's handle", d, _Keeper(e).step, e, "<Dot key='e'>", "remove_updater"))
+    d, e = dot("d"), dot("e")
+    held = Indicate(e)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        held.mobject.add_updater(_edited)
+
+    out.append(("a handle a library's object holds", d, step, e, "<Dot key='e'>", "add_updater"))
+    return out
+
+
+@pytest.mark.parametrize("case", range(4), ids=[c[0] for c in _edit_paths()])
+def test_a_step_that_edits_the_schedule_by_another_path_is_refused_by_name(emitting, case):
+    """The refusal holds on every path a step reaches a handle by: a captured handle (its
+    view), a member reached through the argument (a view the family makes), a bound
+    `self`'s attribute (a stand-in's view), and a handle a library's object holds, which the
+    trace does not rebind (the real handle, whose record the call would edit)."""
+    _, on, step, reached, shown, verb = _edit_paths()[case]
+    if verb == "remove_updater":
+        reached.add_updater(_edited)
+    on.add_updater(step)
+    before = list(reached.__dict__.get("_updaters", []))
+    code = getattr(step, "__func__", step).__code__
+    shown_on = (on,) if any(x is reached for x in on.get_family()) else (on, reached)
+    with pytest.raises(UpdaterRefused) as got:
+        scene(*shown_on, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == _edits(code.co_firstlineno + 2, verb, shown)
+    assert reached.__dict__.get("_updaters", []) == before
+
+
+def test_the_verbs_outside_a_trace_edit_the_schedule_as_before(emitting):
+    """A call on the handle in the script, and `resume_updating`'s zero-step call there,
+    are no step's: they build as before."""
+    d = dot("d")
+    d.add_updater(_edited)
+    d.add_updater(mover())
+    d.remove_updater(_edited)
+    d.suspend_updating()
+    d.resume_updating()
+    d.clear_updaters()
+    d.add_updater(mover(), call_updater=True)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert [e.kind for e in updaters._events(d)] == ["add", "add", "remove", "suspend", "resume", "clear", "add"]
+
+
+def _spiral(n):
+    return 0.0 if n == 0 else 0.1 + _spiral(n - 1)
+
+
+def test_a_function_whose_closure_reaches_itself_is_refused_at_the_capture_and_the_remedy_builds(emitting):
+    """A nested function that names itself holds itself in its closure, so the trace's copy
+    of it would hold a copy of itself without end (a `RecursionError` before): refused at
+    the capture by name. At the module's top level it names itself as a global and
+    traces."""
+    d = dot("d")
+
+    def spiral(n):
+        return 0.0 if n == 0 else 0.1 + spiral(n - 1)
+
+    def step(m, dt):
+        m.shift(C.RIGHT * spiral(3) * dt)
+
+    d.add_updater(step)
+    line = spiral.__code__.co_firstlineno
+    with pytest.raises(UpdaterRefused) as got:
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert str(got.value) == (
+        f"the updater step reaches spiral (defined at test_updater_emit.py:{line}), whose closure reaches spiral "
+        "itself: the trace copies each function it reaches together with what its closure holds, so the copy of "
+        "spiral would hold a copy of itself without end. Define spiral at the top level of its module, where it "
+        "names itself as a global.")
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * _spiral(3) * dt)
+
+    d.add_updater(step)
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+
+
+def test_a_step_that_removes_itself_by_its_own_name_is_refused_at_the_capture_first(emitting):
+    """A nested step that removes itself names itself: the capture, which runs before the
+    step does, refuses it before the step reaches the verb."""
+    d = dot("d")
+
+    def step(m, dt):
+        m.shift(C.RIGHT * dt)
+        m.remove_updater(step)
+
+    d.add_updater(step)
+    with pytest.raises(UpdaterRefused, match=r"^the updater step reaches step \(defined at test_updater_emit\.py:"
+                                             r"\d+\), whose closure reaches step itself: "):
+        scene(d, timeline=Sequential(Wait(0.5))).to_wire()
