@@ -329,7 +329,12 @@ void Worker::empty_memos() {
 }
 
 std::size_t Worker::state_bytes() const {
-  std::size_t out = 0;
+  // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
+  // framed products, which the view keeps apart from the published scene).
+  std::size_t out = sizeof(State) + s_->scenes.capacity() * sizeof(State::StepScene);
+  const EvaluatedScene& shell = s_->resident_view.shell;
+  out += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
+         shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
   const EvaluatedScene& resident = s_->o.resident;
   for (const auto& ss : s_->scenes) {
     if (!ss.scene) continue;
@@ -349,6 +354,10 @@ std::size_t Worker::state_bytes() const {
     for (const detail::Kept::Node& n : k.nodes)
       if (n.block) out += n.block->capacity() * sizeof(Draw2);
   }
+  const detail::Kept& none = s_->none;
+  out += none.nodes.capacity() * sizeof(detail::Kept::Node) + none.dirty.capacity() +
+         none.identity.capacity() * sizeof(ir::Hash) + none.local_at.capacity() * sizeof(std::uint64_t) +
+         none.pieces.capacity() * sizeof(std::uint64_t) + none.groups.capacity() * sizeof(ir::Hash);
   const detail::Varies::Scratch& x = s_->scratch;
   out += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
          x.step.capacity() + x.read.capacity() + s_->rerun.capacity() * sizeof(std::uint32_t);

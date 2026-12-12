@@ -198,9 +198,9 @@ class Worker {
   WorkerCounts counts() const;
   /// Empties the worker's memos (the control of D7); its scenes and kept records stay.
   void empty_memos();
-  /// The bytes of the worker's state: its scenes (nodes, reads, framed products, and the paths it
-  /// holds that the resident scene does not), its kept records, and its scratch; not its memos,
-  /// which counts() gives.
+  /// The bytes of the worker's state: the state itself, its scenes (nodes, reads, framed products,
+  /// and the paths it holds that the resident scene does not), the resident view's own reads and
+  /// framed products, its kept records, and its scratch; not its memos, which counts() gives.
   std::size_t state_bytes() const;
 
  private:

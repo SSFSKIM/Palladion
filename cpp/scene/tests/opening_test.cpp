@@ -223,6 +223,47 @@ TEST(SceneOpening, AFailedOpenWakesItsWaiterAndTheKeyOpensAgain) {
   EXPECT_EQ(cache.counts().entries, 1u);
 }
 
+/// A package whose one square reads a constant tracker `reads` times (a balanced sum of the reads):
+/// nothing varies, and the package declares that many reads.
+std::unique_ptr<Built> reading(int reads) {
+  Package s;
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  std::vector<E> terms{s.b.constant(0.0)};
+  for (int k = 0; k < reads; ++k) terms.push_back(read(s, t, C::Property, 0, P::Value));
+  while (terms.size() > 1) {
+    std::vector<E> next;
+    for (std::size_t k = 0; k + 1 < terms.size(); k += 2) next.push_back(terms[k] + terms[k + 1]);
+    if (terms.size() % 2) next.push_back(terms.back());
+    terms = std::move(next);
+  }
+  const auto square = s.path(0, unit_square());
+  styled(s, square);
+  s.base(square, P::Translation, expr({terms[0].id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(4);
+  return build(s);
+}
+
+/// A worker's state counts what it holds, the resident view's own copy of the read tables
+/// included (9 bytes a declared read: a double and a mark).
+TEST(SceneOpening, AWorkersStateCountsTheReadTablesItsViewHolds) {
+  std::size_t bytes[2] = {}, reads[2] = {};
+  for (int k = 0; k < 2; ++k) {
+    const auto b = reading(k ? 2048 : 0);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ASSERT_TRUE(w.describe(1, 1, d)) << messages(d);
+    bytes[k] = w.state_bytes();
+    reads[k] = o->impl().resident.reads.size();
+  }
+  EXPECT_EQ(reads[0], 0u);
+  EXPECT_EQ(reads[1], 2048u);
+  EXPECT_GE(bytes[1], bytes[0] + 2048 * (sizeof(double) + 1)) << bytes[0] << " and " << bytes[1] << " bytes";
+}
+
 /// The cache's key resolves omitted runtime inputs from the package: the defaults given
 /// explicitly and left implicit are one scene, created once.
 TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
