@@ -528,4 +528,62 @@ std::vector<std::uint32_t> run_fragment_probe(gpu::Device& d, const std::shared_
   return out.size() == 16 ? out : std::vector<std::uint32_t>{};
 }
 
+std::vector<std::uint32_t> run_unorm8_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
+                                            std::span<const float> inputs, const std::function<void()>& settle,
+                                            std::string* error) {
+  if (inputs.empty() || inputs.size() % 4) {
+    *error = "the 8-bit probe takes whole float4s of inputs";
+    return {};
+  }
+  std::shared_ptr<gpu::Pipeline> pl = pipeline(d, module, "csUnorm8", error);
+  if (!pl) return {};
+  gpu::PassGraph g;
+  const std::uint32_t words = readback_slot(g, inputs.size() * 8);
+  pass(g, {compute_use(words, gpu::Access::Write)});
+  g.lists = {{0, 1}};
+  g.segments = {{0, 1}};
+  gpu::Pipeline* raw = pl.get();
+  const std::vector<float> in(inputs.begin(), inputs.end());
+  std::vector<std::uint32_t> out = run_graph(
+      d, g, {words}, {pl}, open_compute,
+      [raw, &in](std::uint32_t, gpu::PassEncoder* e) {
+        // Six float4s a dispatch (the pushed block's 96 bytes of inputs), each thread one float4.
+        for (std::size_t at = 0; at < in.size(); at += 24) {
+          Unorm8Push push{};
+          const std::size_t n = std::min<std::size_t>(24, in.size() - at);
+          std::memcpy(push.x, in.data() + at, n * 4);
+          push.first = std::uint32_t(at);
+          push.count = std::uint32_t(n / 4);
+          push.words = e->address(0);
+          e->dispatch(raw, &push, sizeof push, 1, 1);
+        }
+      },
+      settle, "the 8-bit probe", error);
+  pl.reset();
+  if (out.size() != inputs.size() * 2) {
+    if (error->empty()) *error = "the 8-bit probe's words were never readable";
+    return {};
+  }
+  return out;
+}
+
+std::string unorm8_mismatches(std::span<const float> inputs, std::span<const std::uint32_t> words) {
+  if (words.size() != inputs.size() * 2)
+    return std::to_string(words.size()) + " words for " + std::to_string(inputs.size()) + " inputs";
+  std::uint64_t n = 0;
+  std::string first;
+  for (std::size_t j = 0; j < inputs.size(); ++j) {
+    const std::uint32_t code = unorm8_code(inputs[j]), value = std::bit_cast<std::uint32_t>(round_unorm8(inputs[j]));
+    if (words[2 * j] == code && words[2 * j + 1] == value) continue;
+    if (!n++) {
+      char line[192];
+      std::snprintf(line, sizeof line, "input %08x: the device's code %u and value %08x, the model's %u and %08x",
+                    std::bit_cast<std::uint32_t>(inputs[j]), words[2 * j], words[2 * j + 1], code, value);
+      first = line;
+    }
+  }
+  return n ? std::to_string(n) + " of " + std::to_string(inputs.size()) + " inputs differ from the model; first: " + first
+           : std::string();
+}
+
 }  // namespace palladion::graph::check

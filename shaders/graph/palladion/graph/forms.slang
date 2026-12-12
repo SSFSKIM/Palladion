@@ -46,8 +46,17 @@ public float4 roundHalf4(float4 v) { return float4(roundHalf(v.x), roundHalf(v.y
 
 // ---- 8-bit unsigned normalized (RGBA8Unorm, R8Unorm, RG8Unorm) -----------------------------------------------------
 
-// The 8-bit code of a float: clamp to [0, 1], scale by 255, round to nearest with ties up. Two roundings (the scale and
-// the half's add), each pinned by the module's contraction mark; the same code in every kernel that uses the form.
+// The 8-bit code of a float: clamp to [0, 1], scale by 255, add a half, floor; two binary32 roundings (the product and
+// the sum), the same code in every kernel that uses the form. It is round-half-up of the real c * 255 at every binary32
+// value of [0, 1] but 128: at each of those (the value just below the half-code point (k + 1/2) / 255, for k = 0 and
+// for k = 128 to 254, among them 0x3f010101, whose exact product is 128.49999994...) the sum rounds up to the next
+// integer and the code is k + 1. The CPU model (cpp/graph/check/exact.cpp's unorm8_code) computes the same two
+// roundings, and graph-check's Unorm8EncodeEqualsTheModel checks per executor that the device's code and value equal it
+// at the binary32 neighbours of every half-code point. Measured, not assumed: one rounding (a contracted fma(c, 255,
+// 0.5)) gives the same code at every binary32 value of [0, 1] (a sweep of all of them, 2026-12-12; check_test's
+// Unorm8EncodeAtEveryHalfCodePoint repeats it near every half-code point and on a stride), so the contraction mark does
+// not decide this function's result; what the device check holds is that its multiply and add each round as IEEE
+// binary32.
 public uint unorm8Code(float x) {
     const float c = clamp(x, 0.0, 1.0);
     return min(uint(floor(c * 255.0 + 0.5)), 255u);

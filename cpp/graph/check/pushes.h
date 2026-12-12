@@ -114,6 +114,15 @@ struct StoreProbePush {
 };
 static_assert(sizeof(StoreProbePush) == 96);
 
+/// unorm8_check.slang's csUnorm8: up to 24 inputs (6 float4s), the first input's index, the float4s in use, the words'
+/// address (two words per input: its code, its value's bits).
+struct Unorm8Push {
+  float x[6][4];
+  std::uint32_t first, count;
+  std::uint64_t words;
+};
+static_assert(sizeof(Unorm8Push) == 112);
+
 /// store_probe.slang's csLoadProbe: the words' address and the two textures' (sampled) handles.
 struct LoadProbePush {
   std::uint64_t words;

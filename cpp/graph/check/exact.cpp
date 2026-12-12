@@ -14,25 +14,6 @@ namespace {
 std::uint32_t bits(float f) { return std::bit_cast<std::uint32_t>(f); }
 float from(std::uint32_t u) { return std::bit_cast<float>(u); }
 
-std::uint32_t unorm8_code(float x) {
-  const float c = std::clamp(x, 0.0f, 1.0f);
-  const float scaled = c * 255.0f;
-  const float t = scaled + 0.5f;
-  return std::min(std::uint32_t(std::floor(t)), 255u);
-}
-
-float unorm8_value(std::uint32_t k) {
-  if (k == 0) return 0.0f;
-  if (k >= 255) return 1.0f;
-  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
-  const std::uint32_t t = k << s;
-  const std::uint32_t n = t << 23;
-  const std::uint32_t q = n / 255u;
-  const std::uint32_t r = n - q * 255u;
-  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
-  return from(((127u - s) << 23) | (m - (1u << 23)));
-}
-
 enum class Op { Mad, Over, Lerp };
 Op op_of(const std::string& kind) {
   if (kind.rfind("g.mad.", 0) == 0) return Op::Mad;
@@ -76,6 +57,51 @@ float round_form(const std::string& kind, float v, Half h) {
 }
 
 }  // namespace
+
+std::uint32_t unorm8_code(float x) {
+  // forms.slang's unorm8Code: two binary32 roundings (the product, then the sum), then floor.
+  const float c = std::clamp(x, 0.0f, 1.0f);
+  const float scaled = c * 255.0f;
+  const float t = scaled + 0.5f;
+  return std::min(std::uint32_t(std::floor(t)), 255u);
+}
+
+std::uint32_t unorm8_code_exact(float x) {
+  const double c = double(std::clamp(x, 0.0f, 1.0f));
+  return std::min(std::uint32_t(std::floor(c * 255.0 + 0.5)), 255u);
+}
+
+std::uint32_t unorm8_code_fused(float x) {
+  const float c = std::clamp(x, 0.0f, 1.0f);
+  return std::min(std::uint32_t(std::floor(std::fma(c, 255.0f, 0.5f))), 255u);
+}
+
+std::vector<float> unorm8_boundary_inputs() {
+  std::vector<float> v;
+  for (std::uint32_t k = 0; k < 255; ++k) {
+    // The point to binary64 (exact for k = 127, whose point is 1/2; otherwise no binary32 lies between it and the
+    // point). `below` is the largest binary32 under the point, `above` the smallest at or over it.
+    const double b = (double(k) + 0.5) / 255.0;
+    float below = float(b);
+    if (double(below) >= b) below = std::nextafter(below, 0.0f);
+    const float above = std::nextafter(below, 2.0f);
+    v.insert(v.end(), {std::nextafter(below, 0.0f), below, above, std::nextafter(above, 2.0f)});
+  }
+  return v;
+}
+
+float unorm8_value(std::uint32_t k) {
+  // forms.slang's unorm8Value, step for step.
+  if (k == 0) return 0.0f;
+  if (k >= 255) return 1.0f;
+  const std::uint32_t s = 8u - std::uint32_t(std::bit_width(k) - 1);
+  const std::uint32_t t = k << s;
+  const std::uint32_t n = t << 23;
+  const std::uint32_t q = n / 255u;
+  const std::uint32_t r = n - q * 255u;
+  const std::uint32_t m = q + (2u * r > 255u ? 1u : 0u);
+  return from(((127u - s) << 23) | (m - (1u << 23)));
+}
 
 float round_half(float x) {
   // forms.slang's roundHalf, step for step.

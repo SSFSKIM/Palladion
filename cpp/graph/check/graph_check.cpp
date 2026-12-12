@@ -17,6 +17,7 @@
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_probe_free_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
+#include "palladion/shaders/pld_graph_shaders.h"
 
 namespace palladion::graph::check {
 namespace {
@@ -112,6 +113,31 @@ TEST(GraphCheck, PinEvidenceRecorded) {
     std::printf("%s(recorded, failing nothing)\n", record.c_str());
     if (const std::string dir = testkit::artifacts(); !dir.empty())
       std::ofstream(dir + "/pin-evidence.txt") << "executor " << testkit::executor() << "\n" << record;
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Required: the device's 8-bit code and value, through the forms' functions as the shipped kernels call them, equal the
+// CPU model's (two binary32 roundings, the scale and the half's add) at the binary32 neighbours of every half-code
+// point, where the code depends on each rounding: so "the device's multiply and add are IEEE binary32 there" is checked
+// per executor, not assumed. The model differs from exact round-half-up at 128 binary32 values in [0, 1] (check_test's
+// Unorm8EncodeAtEveryHalfCodePoint); the device must differ exactly as it does.
+TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    const std::vector<float> in = unorm8_boundary_inputs();
+    std::string error;
+    const std::vector<std::uint32_t> w = run_unorm8_probe(*d, palladion::graph::shaders::unorm8_check(), in, {}, &error);
+    ASSERT_EQ(error, "");
+    const std::string bad = unorm8_mismatches(in, w);
+    EXPECT_EQ(bad, "") << "the device's 8-bit encode is not the model's";
+    std::size_t off_exact = 0;
+    for (float x : in) off_exact += unorm8_code(x) != unorm8_code_exact(x);
+    if (bad.empty())
+      std::printf("graph-check unorm8 encode, %s: the device's code and value equal the model's at all %zu binary32 "
+                  "neighbours of the 255 half-code points (%zu of them off exact round-half-up, as the model is)\n",
+                  testkit::executor().c_str(), in.size(), off_exact);
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
