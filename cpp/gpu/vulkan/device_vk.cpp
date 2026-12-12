@@ -410,6 +410,7 @@ public:
         std::lock_guard<std::mutex> l(m);
         if (h == Hook::FailSubmission) armFail = true;
         else if (h == Hook::LoseCompletionSignal) armLose = true;
+        else if (h == Hook::LoseDevice) armLoseDevice = true;
         else return false;
         return true;
     }
@@ -503,11 +504,13 @@ private:
         std::vector<CmdSet> glue;
         VkQueryPool timing = VK_NULL_HANDLE;  // the submission's GPU interval: queries 0 (its start) and 1 (its end)
         bool fail = false, lose = false;
+        bool loseDevice = false;  // testing (LoseDevice): the device is taken as lost as this one completes
+        bool queued = false;      // given to the queue (a submission made after a loss never is)
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    bool armFail = false, armLose = false;
+    bool armFail = false, armLose = false, armLoseDevice = false;
     // The device was lost: set by the completion thread under `m` as it learns of it. A submission made after is not
     // given to the queue; the completion thread fails it.
     bool lost = false;
@@ -1870,6 +1873,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         f.fail = std::exchange(armFail, false);
         f.lose = std::exchange(armLose, false);
+        f.loseDevice = std::exchange(armLoseDevice, false);
         if (f.fail) f.what = "the device failed the submission (testing::failSubmission)";
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1882,6 +1886,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.signalSemaphoreInfoCount = f.lose ? 0 : 1;  // testing: a lost completion signal (the watchdog's case)
     si.pSignalSemaphoreInfos = &sig;
     const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    f.queued = r == VK_SUCCESS;
     if (r != VK_SUCCESS) {
         f.what = "vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")";
         core->raise(f.what);
@@ -1932,6 +1937,16 @@ void VkBackend::complete() {
         keep.reset();
         cv.notify_all();
     };
+    // Waits until the queue has retired `serial`'s work, or reports the device lost (at once, on a real loss): before a
+    // lost flight's command buffers are given back, so none is reused while an injected loss's queue still runs it.
+    const auto retired = [this](Serial serial) {
+        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
+        wi.semaphoreCount = 1;
+        wi.pSemaphores = &timeline;
+        wi.pValues = &serial;
+        while (vkWaitSemaphores(dev, &wi, 100'000'000) == VK_TIMEOUT) {
+        }
+    };
     for (;;) {
         Flight* f = nullptr;
         bool isLost;
@@ -1943,7 +1958,8 @@ void VkBackend::complete() {
             isLost = lost;
         }
         const Serial serial = f->serial;
-        if (isLost) {  // made after the loss, or given to the queue as it was lost: failed, never waited for
+        if (isLost) {  // made after the loss (never queued), or given to the queue as it was lost: failed
+            if (f->queued && !f->lose) retired(serial);
             core->backendFinished(serial, true, kLostWhat);
             popFront(serial);
             continue;
@@ -1956,6 +1972,7 @@ void VkBackend::complete() {
         do {
             r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
         } while (r == VK_TIMEOUT);
+        if (r == VK_SUCCESS && f->loseDevice) r = VK_ERROR_DEVICE_LOST;  // testing: lost as it completes (LoseDevice)
         if (r == VK_ERROR_DEVICE_LOST) {
             std::vector<CmdSet> sets;
             std::deque<Flight> gone;
@@ -1971,6 +1988,10 @@ void VkBackend::complete() {
                 gone.swap(flights);
             }
             core->backendLost(kLostWhat);
+            Serial lastQueued = 0;
+            for (const Flight& x : gone)
+                if (x.queued && !x.lose) lastQueued = std::max(lastQueued, x.serial);
+            if (lastQueued) retired(lastQueued);
             // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's
             // and a copy's destructor give their command buffers back through it (giveSet).
             for (Flight& x : gone) x.glue.clear();

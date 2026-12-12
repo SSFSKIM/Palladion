@@ -344,6 +344,7 @@ public:
         FailSubmission,        // the next submission is reported failed by the device (its verdict, counted)
         LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
         DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
+        LoseDevice,            // the device is lost as the next submission completes (Vulkan, trace): the loss path
     };
     virtual bool armNext(Hook) { return false; }
     virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)

@@ -103,7 +103,9 @@ std::string validationTag(const Device&);
 ::testing::AssertionResult unvalidated(const Device&);
 
 // The backend's test hooks, for the battery (not for rendering).
-enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback };
+// LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
+// loss (Vulkan and the trace device; the device stays lost: a test opens its own).
+enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
 // A point in the layer where a thread is held while the test watches the others (NX3: nothing a recording thread does
 // waits on another thread's submission, admission or completion): inside the backend's queue submission, and inside

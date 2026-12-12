@@ -101,8 +101,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t liveBytes = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
-    bool failNext = false;
+    bool failNext = false, loseNext = false;
     std::set<Serial> failSerials;
+    Serial loseAt = 0;  // armed LoseDevice: the device is lost as this serial completes
     // A running device (TraceDevice::running): a thread completes each submission, in order, `latencyUs` after it was
     // made at the earliest.
     std::thread runner;
@@ -137,11 +138,28 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     DeviceFacts facts() const override { return facts_; }
 
     bool armNext(Hook h) override {
-        if (h != Hook::FailSubmission) return false;
         std::lock_guard<std::mutex> l(m);
-        failNext = true;
+        if (h == Hook::FailSubmission) failNext = true;
+        else if (h == Hook::LoseDevice) loseNext = true;
+        else return false;
         return true;
     }
+    // The device is lost (TraceDevice::lose, or an armed loss as a submission completes). Not under `m`.
+    void loseNow(const std::string& what) {
+        std::deque<std::shared_ptr<const detail::SubmissionRec>> gone;
+        {
+            std::lock_guard<std::mutex> l(m);
+            lost = true, lostWhat = what;  // as it learns of it: what arrives after fails
+            gone.swap(pending);
+            for (auto& rec : gone) recs.erase(rec->serial);
+            while (!inFlight.empty()) landed(inFlight.begin()->first);
+        }
+        core->backendLost(what);
+        // The lost records, and the native lists in them, go with no lock of the backend's held: a list's destructor
+        // takes it (as Vulkan's lost flights go outside its backend's lock).
+        gone.clear();
+    }
+    static constexpr const char* kInjectedLoss = "the trace device was lost (testing: LoseDevice)";
     // Under the lock: whether `serial` was armed to fail (and no longer is).
     bool takeFailure(Serial serial) { return failSerials.erase(serial) > 0; }
     void finish(Serial serial, bool failed, const std::string& what) {
@@ -165,6 +183,13 @@ struct TraceDevice::Backend final : detail::BackendImpl {
                 if (pending.empty()) continue;
             }
             const Serial next = pending.front()->serial;
+            if (next == loseAt && !lost) {
+                loseAt = 0;
+                l.unlock();
+                loseNow(kInjectedLoss);
+                l.lock();
+                continue;
+            }
             pending.pop_front();
             const bool failed = takeFailure(next);
             landed(next);
@@ -406,6 +431,7 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
                                                std::chrono::steady_clock::now().time_since_epoch())
                                                .count());
         if (failNext) failSerials.insert(rec->serial), failNext = false;
+        if (loseNext) loseAt = rec->serial, loseNext = false;
         if (lost) failSerials.insert(rec->serial);  // made after the loss: it fails, and runs nothing
     }
     runCv.notify_all();
@@ -455,16 +481,22 @@ std::vector<Serial> TraceDevice::pending() const {
 
 bool TraceDevice::complete(Serial serial, bool failed, const std::string& what) {
     Serial next = 0;
+    bool lose = false;
     {
         std::lock_guard<std::mutex> l(backend_->m);
         if (backend_->pending.empty()) return false;
         next = backend_->pending.front()->serial;
         if (serial && serial != next) return false;
-        backend_->pending.pop_front();
-        failed |= backend_->takeFailure(next);
-        backend_->landed(next);
+        lose = next == backend_->loseAt && !backend_->lost;
+        if (lose) backend_->loseAt = 0;
+        else backend_->pending.pop_front();
+        if (!lose) {
+            failed |= backend_->takeFailure(next);
+            backend_->landed(next);
+        }
     }
-    backend_->finish(next, failed, what);
+    if (lose) backend_->loseNow(Backend::kInjectedLoss);
+    else backend_->finish(next, failed, what);
     return true;
 }
 
@@ -473,20 +505,7 @@ void TraceDevice::completeAll() {
     }
 }
 
-void TraceDevice::lose(const std::string& what) {
-    std::deque<std::shared_ptr<const detail::SubmissionRec>> lost;
-    {
-        std::lock_guard<std::mutex> l(backend_->m);
-        backend_->lost = true, backend_->lostWhat = what;  // as it learns of it: what arrives after fails
-        lost.swap(backend_->pending);
-        for (auto& rec : lost) backend_->recs.erase(rec->serial);
-        while (!backend_->inFlight.empty()) backend_->landed(backend_->inFlight.begin()->first);
-    }
-    backend_->core->backendLost(what);
-    // The lost records, and the native lists in them, go with no lock of the backend's held: a list's destructor takes
-    // it (as Vulkan's lost flights go outside its backend's lock).
-    lost.clear();
-}
+void TraceDevice::lose(const std::string& what) { backend_->loseNow(what); }
 
 void TraceDevice::raise(const std::string& what) { backend_->core->raise(what); }
 

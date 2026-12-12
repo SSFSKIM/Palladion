@@ -230,6 +230,7 @@ bool armNext(Device& d, Hook h) {
     using H = detail::BackendImpl::Hook;
     return detail::backendOf(d).armNext(h == Hook::FailSubmission         ? H::FailSubmission
                                         : h == Hook::LoseCompletionSignal ? H::LoseCompletionSignal
+                                        : h == Hook::LoseDevice           ? H::LoseDevice
                                                                           : H::DropFeedback);
 }
 

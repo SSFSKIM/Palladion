@@ -145,6 +145,50 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     f2->release();
 }
 
+// A device lost as a submission completes (the backend's completion thread learns of it; injected, since no executor
+// loses a device on demand): that submission and every one outstanding with it fail, and one made after the loss is
+// failed without being run, its readback refused. wait(mark()) returns. The device stays lost.
+TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComesAfter) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    if (!testkit::armNext(*d, testkit::Hook::LoseDevice)) GTEST_SKIP() << "no injected loss on this backend";
+    const Busy lostAt = submitBusy(*d, *write, 1u << 16, 2000);  // lost as this completes
+    ASSERT_NE(lostAt.serial, 0u);
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    const Serial behind = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 7));  // outstanding with it, or after
+    ASSERT_NE(behind, 0u);
+    EXPECT_EQ(outcomeOf(*d, lostAt.serial), Outcome::Failed);
+    EXPECT_EQ(outcomeOf(*d, behind), Outcome::Failed);
+    // After the loss: failed, never run.
+    auto f2 = testkit::admit(*d, w.g);
+    auto r2 = d->record(f2, w.g);
+    auto cap = Captured::on(r2, {w.RB});
+    Completion done;
+    r2->onDone([&](const Completion& c) { done = c; });
+    const Serial after = recordAndSubmit(*d, r2, w.g, 0, *f2, writeAll(*write, 8));
+    ASSERT_NE(after, 0u);
+    Completion seen;
+    try {
+        seen = d->wait(after);
+    } catch (const SubmissionFailed& e) {
+        seen.outcome = e.outcome, seen.what = e.what();
+    }
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("lost"), std::string::npos) << seen.what;
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(cap->get()[0].empty()) << "a submission made after the loss returned its readback";
+    EXPECT_EQ(done.outcome, Outcome::Failed);
+    f->release();
+    f2->release();
+    std::printf("[gpu-battery] %s: a device lost as a submission completed: it, the one behind it and one made after "
+                "all failed\n",
+                testkit::executor().c_str());
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {
