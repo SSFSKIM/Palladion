@@ -1199,3 +1199,38 @@ def test_g3_on_a_succession_given_its_members_run_time_drops_it_with_the_wait(mo
     _refused(scene(False), _succession_text(0.4, 1.0, 30, "Drop its `run_time=0.4` and append `Wait(0.6)` to the "
                                                           "Succession, so that it ends with its play."))
     scene(True).to_wire()
+
+
+def test_an_option_compile_leaves_no_mark_on_a_group_for_the_default_clock() -> None:
+    """One group object compiled under the default clock, then under the option, then under
+    the default clock again: the last wire is the first's (each compile marks every group it
+    reaches with its own clock before any timing is read)."""
+    dots = [P.Dot(key=f"d{i}") for i in range(10)]
+    g = P.LaggedStart(*[P.FadeIn(d) for d in dots], lag_ratio=0.1)
+    exact, manim = TL.Scene(fps=30), TL.Scene(fps=30, frame_clock="manim")
+    exact.timeline = TL.Sequential(g)
+    manim.timeline = TL.Sequential(g)
+    first = exact.to_wire()
+    assert manim.to_wire() != first
+    assert g._frame_clock == "manim"
+    assert exact.to_wire() == first
+    assert g._frame_clock == "exact"
+
+
+def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
+    """The release reaches a Succession inside a nested group of a lagged group through two
+    divisions of the group time, which this build does not place under the option: refused by
+    name; the remedy as worded (the default clock) builds."""
+    def scene(clock):
+        s = TL.Scene(fps=30, frame_clock=clock)
+        inner = P.AnimationGroup(P.Succession(P.FadeIn(P.Dot(), run_time=0.2), P.FadeIn(P.Dot(), run_time=0.3)),
+                                 P.FadeIn(P.Dot(), run_time=0.5))
+        s.timeline = TL.Sequential(P.AnimationGroup(P.FadeIn(P.Dot(), run_time=1), inner, lag_ratio=0.5))
+        return s
+
+    _refused(scene("manim"), r"Succession at .*test_frame_clock\.py:\d+ is inside the AnimationGroup at .*, a "
+             r"member of the AnimationGroup at .*test_frame_clock\.py:\d+: " + re.escape(
+                 f"under {CLOCK} the release reaches it through the outer group's time over the inner group's window "
+                 "and then the inner group's own time, two divisions this build does not place. Use the default "
+                 "clock: drop frame_clock=\"manim\"."))
+    scene("exact").to_wire()

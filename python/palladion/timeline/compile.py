@@ -1122,6 +1122,15 @@ class Compiler(PresenceMixin):
             starts_f, ends_f, Mf, Rf = _manim_timings(g)  # the release's float64 timings
             T_ = self._period()
             placed = {id(played(a)): (starts_f[k], ends_f[k]) for k, a in enumerate(g.animations)}
+            for a, _, _ in found:  # one inside a nested group: the release divides twice to reach it
+                if id(played(a)) not in placed:
+                    inner = self.places[id(played(a))].parent
+                    raise NotImplementedError(
+                        f"{type(a).__name__} at {_line(a)} is inside the {type(inner).__name__} at {_line(inner)}, a "
+                        f"member of the {type(g).__name__} at {_line(g)}: under Manim's frame clock "
+                        "(Scene(frame_clock=\"manim\")) the release reaches it through the outer group's time over the "
+                        "inner group's window and then the inner group's own time, two divisions this build does not "
+                        "place. Use the default clock: drop frame_clock=\"manim\".")
 
             def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
                 if not M or (N * T_) / Rf * Mf < float(x):
@@ -1152,9 +1161,7 @@ class Compiler(PresenceMixin):
         for a, start, end in found:
             if isinstance(a, Succession):
                 if manim:  # its alpha at its own frame j: the group's time over its window (`_f1_bounds`)
-                    # a direct member's window in the release's floats; one inside a nested group by
-                    # the exact window's floats (the nested group's own division is not modelled)
-                    s0, e0 = placed.get(id(played(a)), (float(start), float(end)))
+                    s0, e0 = placed[id(played(a))]  # its window in the release's floats
                     k0 = frame_at(s0)
                     self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("branch", k0, s0, Rf, Mf, e0 - s0)
                     wait = self.core.beat(T.Flicks(k0 * f), label="lag", site=a.site)
@@ -1164,8 +1171,8 @@ class Compiler(PresenceMixin):
                     wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
-            if manim:  # the release's float window (a nested group's member by the exact window's floats)
-                start, end = placed.get(id(played(a)), (float(start), float(end)))
+            if manim:  # its window in the release's floats
+                start, end = placed[id(played(a))]
             b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
