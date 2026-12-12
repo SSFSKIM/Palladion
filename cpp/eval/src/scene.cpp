@@ -959,8 +959,24 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.lattice = std::move(spec);
       return true;
     }
-    case S::PathSource::StepTrail:  // C3 V7 (package.fbs StepTrail): evaluated from its head's next commit
-      return unsupported(name + ": a StepTrail path is not evaluated yet", std::int32_t(i));
+    case S::PathSource::StepTrail: {  // C3 V7 (trail.h; package.fbs StepTrail): a range of its polyline
+      TrailProblem why;
+      auto trail = prepare_trail(
+          *e_.container, i, e_.grid,
+          [&](std::uint32_t t, std::uint32_t c) {
+            auto it = bakes_.find({t, c});
+            return it == bakes_.end() ? nullptr : it->second;
+          },
+          e_.defer_missing_bakes, why);
+      if (!trail) {
+        add(*why.code, name + ": " + why.message, std::int32_t(i));
+        return false;
+      }
+      p.local_bounds = trail->whole;
+      p.geometry = {NodeGeometry::Kind::Trail, trail->resource, nullptr};
+      p.trail = std::make_shared<const TrailPrep>(std::move(*trail));
+      return true;
+    }
     default:
       static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
@@ -1816,6 +1832,8 @@ void SceneEvaluator::Impl::run_geometry(EvaluatedScene& scene, std::uint32_t i, 
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
+  } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
+    set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
   }
   if (p.morph && !p.morph_prep.data && defer_missing_bakes) {
     // Not baked yet (EvaluatorOptions::defer_missing_bakes): nothing stands in for it, not

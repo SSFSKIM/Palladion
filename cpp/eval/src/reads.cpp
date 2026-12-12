@@ -489,7 +489,13 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
       Taint t;
       each_source(
           *comp, *reads->Get(r), children, warped, [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
-          [&](std::uint32_t node) { of_roots(roots.of_geometry(node), t); },
+          [&](std::uint32_t node) {
+            of_roots(roots.of_geometry(node), t);
+            // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
+            if (const S::Path2D* path = comp->nodes()->Get(node)->kind_as_Path2D();
+                path && path->source_type() == S::PathSource::StepTrail)
+              t.time = true;
+          },
           [&](std::uint32_t node) { placed(node, t); });
       if (!(t == taint[r])) {
         taint[r] = t;
@@ -890,6 +896,7 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const Evalua
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                                   const std::function<const Mat4&(std::uint32_t)>& in_frame) {
   constexpr double inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
   auto add = [&](double x, double y, double z) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
@@ -900,6 +907,15 @@ std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const Evalua
   subtree(node, children, sub);
   for (std::uint32_t m : sub) {
     const EvaluatedNode& n = scene.nodes[m];
+    if (n.geometry.kind == NodeGeometry::Kind::Trail) {  // C3 V7: its drawn window's box (trail.h), corners
+      const Bounds& b = n.geometry.window_bounds;
+      if (std::isnan(b.min[0])) return {nan, nan, nan, nan, nan, nan};  // not baked yet: nothing stands in
+      if (const Bounds w = world_bounds(b, in_frame ? in_frame(m) : n.world); !w.empty()) {
+        add(w.min[0], w.min[1], w.min[2]);
+        add(w.max[0], w.max[1], w.max[2]);
+      }
+      continue;
+    }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       auto put = [&](std::size_t k) {

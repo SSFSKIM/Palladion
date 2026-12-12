@@ -110,7 +110,10 @@ bool resolve_stage(PackageBuild& build, Diagnostics& diagnostics);
 ///      even closing the package, without a StepClip. Bakes that read stepped values follow
 ///      this one. A later stepped domain placed before it (the springs that read, when they
 ///      are lifted) must change no StepClip's baked bytes; that head tests it.
-///   3. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
+///   3. the trails (C3 V7; cpp/eval's trail.h): each StepTrail's track's baked samples joined
+///      into one polyline, a PathData resource named in `baked.trails`; nothing evaluated, and
+///      nothing to do without a StepTrail.
+///   4. the morphs (C3 AD8; cpp/eval's morph_bake.h): in the order of what their endpoints
 ///      reach, evaluates each Morph's source at its interval's solved start and its target at
 ///      its end on the package built so far, aligns them and writes `baked.morphs` with their
 ///      MorphData resources. Nothing to do without a Morph.

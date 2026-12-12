@@ -30,6 +30,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
+#include "palladion/eval/trail.h"
 
 namespace palladion::eval {
 
@@ -284,6 +285,9 @@ struct NodePrep {
   /// constant read path; the snapshot writer draws its lines for the view at each shutter
   /// step (frame_snapshot.cpp draws()).
   std::shared_ptr<const LatticeSpec> lattice;
+  /// A StepTrail path (C3 V7, trail.h): its clips, polyline and bounds. Its geometry is a range
+  /// of the polyline at each instant (run_geometry), its local bounds the whole polyline's.
+  std::shared_ptr<const TrailPrep> trail;
 
   S::FillRule fill_rule = S::FillRule::NonZero;
   // A Path2D's stroke style (package.fbs Path2D); every other 2D draw strokes with the defaults.
@@ -569,6 +573,9 @@ void set_static_path(bool on);
 /// A path's points narrowed to float32 as the snapshot writes an InlinePath
 /// (frame_snapshot.cpp): a segment with a point float32 does not hold is left out.
 S::InlinePathT narrowed_path(const EvaluatedPath& p);
+/// One point as narrowed_path narrows each: each coordinate cast to float32. A writer that
+/// stores a trail's head point by itself (N1) narrows it so, and equals the narrowed path there.
+inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast<float>(x), static_cast<float>(y)); }
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
 /// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
