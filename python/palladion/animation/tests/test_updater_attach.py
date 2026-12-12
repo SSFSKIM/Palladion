@@ -45,13 +45,20 @@ def test_the_other_updater_names_still_raise_their_idiom(name) -> None:
         getattr(Dot(), name)
 
 
-@pytest.mark.xfail(strict=True, raises=AttributeError,
-                   reason="waits for V3's hooks Mobject._plan_updaters and Mobject._emit_updaters, through which the "
-                          "compile calls updaters.plan and updaters.emit (branch c3/v3-suspenders)")
-def test_the_compile_calls_the_emitter_through_the_handles_hooks() -> None:
-    from palladion.mobject.handle import Mobject
-
-    assert Mobject._plan_updaters and Mobject._emit_updaters
+def test_the_compile_calls_the_emitter_through_the_handles_hooks(monkeypatch) -> None:
+    """V3's compile calls `Mobject._plan_updaters` and `_emit_updaters` once each per
+    compile, which the emitter fills with `updaters.plan` and `updaters.emit`."""
+    calls = []
+    for name in ("plan", "emit"):
+        real = getattr(updaters, name)
+        monkeypatch.setattr(updaters, name, lambda c, h, real=real, name=name: (calls.append(name), real(c, h)))
+    d = Dot()
+    d.add_updater(_shift)
+    s = Scene()
+    s.add(d)
+    s.timeline = Sequential(Wait(0.5))
+    s.to_wire()
+    assert calls == ["plan", "emit"]
 
 
 def test_call_updater_runs_it_now_as_a_base_edit(emitting) -> None:
