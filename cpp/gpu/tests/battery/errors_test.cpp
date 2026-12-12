@@ -1,0 +1,196 @@
+// Errors per submission, mark() and drop() on a GPU (the plan's M3, "Errors per submission"; gpu.h, Completion::errors,
+// Device::mark, Recording::drop): an error is delivered with the completion NX3's table names; a failed submission's
+// readback is refused. The case of an error raised inside submit has no trigger on a GPU short of a validation message
+// there; the trace device's case in core_test.cpp (Errors.AreCountedAgainstTheSubmissionTheyBelongTo) stands for it.
+#include "flow.h"
+
+#include <atomic>
+
+namespace palladion::gpu::battery {
+namespace {
+
+namespace shaders = palladion::gpu::battery;
+constexpr uint32_t kN = 4096;
+
+struct Written {
+    PassGraph g;
+    uint32_t RB = 0;
+    Written(uint32_t segments = 1) {
+        Builder b;
+        RB = b.readback(kN * 4);
+        b.compute({{RB, W, kStageCompute}});
+        if (segments > 1) {
+            const uint32_t R2 = b.readback(kN * 4);
+            b.compute({{R2, W, kStageCompute}});
+            b.lists({1}).segments({1});
+        }
+        g = b.build();
+    }
+};
+
+RecordFn writeAll(Pipeline& write, uint32_t salt, uint32_t pushBytes = sizeof(WritePush)) {
+    return [&write, salt, pushBytes](List& l, uint32_t p, Frame&) {
+        PassEncoder* e = l.compute(p);
+        if (!e) return false;
+        uint8_t push[256] = {};
+        WritePush w;
+        w.dst = e->address(0), w.n = kN, w.salt = salt;
+        std::memcpy(push, &w, sizeof w);
+        e->dispatch(&write, push, pushBytes, kN / 64);
+        e->end();
+        return true;
+    };
+}
+
+// A rule of the interface broken while recording a list: the recording is refused, and the counted error, which no
+// submission of it can deliver, comes with its onDone, after the segment it had submitted completed.
+TEST(Errors, ARuleBrokenWhileRecordingIsDeliveredByOnDoneWhenNoSegmentCarriesIt) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Written w(2);
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    std::atomic<int> done{0};
+    Completion at;
+    r->onDone([&](const Completion& c) {
+        at = c;
+        ++done;
+    });
+    const Serial s0 = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 1));
+    ASSERT_NE(s0, 0u);
+    // A pushed block of 200 bytes (at most 128): refused, counted against the recording.
+    EXPECT_FALSE(recordList(*r, w.g, 1, *f, writeAll(*write, 2, 200)));
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_EQ(outcomeOf(*d, s0), Outcome::Completed) << "the error is the recording's, not the earlier segment's";
+    d->wait(d->mark());
+    EXPECT_EQ(done.load(), 1);
+    EXPECT_EQ(at.errors, 1u);
+    EXPECT_NE(at.what.find("at most 128"), std::string::npos) << at.what;
+    EXPECT_EQ(at.outcome, Outcome::Failed);
+    EXPECT_EQ(d->errorCount(), 1u);
+    f->release();
+}
+
+// An error with nothing in scope (a validation message on a driver thread) fails every submission outstanding when it
+// is seen, or the next one if none is; the failed submission's readback is refused.
+TEST(Errors, AnErrorWithNothingInScopeFailsWhatIsOutstandingOrTheNextSubmission) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Written w;
+    // Outstanding: a frame behind a delayed workload.
+    const Busy busy = submitBusy(*d, *write);
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    auto cap = Captured::on(r, {w.RB});
+    const Serial s = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 3));
+    ASSERT_NE(s, 0u);
+    const bool outstanding = d->finished() < s;
+    testkit::raise(*d, "an error with nothing in scope (the battery's)");
+    const Outcome os = outcomeOf(*d, s);
+    if (outstanding || os == Outcome::Failed) {
+        EXPECT_EQ(os, Outcome::Failed);
+        EXPECT_TRUE(cap->get()[0].empty()) << "a failed submission's readback was returned";
+        EXPECT_TRUE(r->readback(w.RB).empty());
+        EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Failed) << "every outstanding submission";
+    }
+    // Nothing outstanding: the next submission takes it.
+    d->wait(d->mark());
+    testkit::raise(*d, "another, with nothing outstanding");
+    auto f2 = testkit::admit(*d, w.g);
+    auto r2 = d->record(f2, w.g);
+    const Serial s2 = recordAndSubmit(*d, r2, w.g, 0, *f2, writeAll(*write, 4));
+    EXPECT_EQ(outcomeOf(*d, s2), Outcome::Failed);
+    std::printf("[gpu-battery] %s: the first error found its submission %s\n", testkit::executor().c_str(),
+                outstanding ? "outstanding" : "finished (it went to the next)");
+    EXPECT_GE(d->errorCount(), 2u);
+    f->release();
+    f2->release();
+}
+
+// The device's verdict (the backend's test hook): that submission is Failed and counted, its readback refused, and its
+// recording's onDone says so; the device goes on.
+TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    auto cap = Captured::on(r, {w.RB});
+    Completion done;
+    r->onDone([&](const Completion& c) { done = c; });
+    ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::FailSubmission));
+    const Serial s = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 5));
+    EXPECT_EQ(outcomeOf(*d, s), Outcome::Failed);
+    d->wait(d->mark());
+    EXPECT_TRUE(cap->get()[0].empty());
+    EXPECT_EQ(done.outcome, Outcome::Failed);
+    EXPECT_EQ(d->errorCount(), 1u);
+    // The device goes on.
+    auto f2 = testkit::admit(*d, w.g);
+    auto r2 = d->record(f2, w.g);
+    auto cap2 = Captured::on(r2, {w.RB});
+    EXPECT_EQ(outcomeOf(*d, recordAndSubmit(*d, r2, w.g, 0, *f2, writeAll(*write, 6))), Outcome::Completed);
+    if (testkit::runsKernels(*d)) EXPECT_EQ(words(cap2->get()[0]), written(kN, 6));
+    f->release();
+    f2->release();
+}
+
+// mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
+// segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
+TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    std::vector<Busy> busy;
+    std::vector<std::thread> threads;
+    std::mutex m;
+    for (int t = 0; t < 3; ++t)
+        threads.emplace_back([&] {
+            const Busy b = submitBusy(*d, *write, 1u << 16, 5000);
+            std::lock_guard<std::mutex> l(m);
+            busy.push_back(b);
+        });
+    for (auto& t : threads) t.join();
+    Serial latest = 0;
+    for (const Busy& b : busy) latest = std::max(latest, b.serial);
+    const Serial mk = d->mark();
+    EXPECT_GT(mk, latest);
+    std::atomic<Serial> seen{0};
+    d->onComplete(mk, [&](const Completion&) { seen = d->finished(); });
+    d->wait(mk);
+    EXPECT_GE(seen.load(), mk);
+    for (const Busy& b : busy) EXPECT_EQ(outcomeOf(*d, b.serial), Outcome::Completed);
+    // drop() with a segment in flight.
+    const Busy ahead = submitBusy(*d, *write);
+    const Written w(2);
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    auto cap = Captured::on(r, {w.RB});
+    std::atomic<bool> done{false};
+    r->onDone([&](const Completion&) { done = true; });
+    const Serial s0 = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 8));
+    ASSERT_NE(s0, 0u);
+    r->drop();
+    const bool early = done.load() && d->finished() < s0;
+    EXPECT_FALSE(early) << "onDone before the submitted segment completed";
+    EXPECT_EQ(r->state(), RecordingState::Dropped);
+    const SegmentRef ref{r, 1};
+    EXPECT_EQ(d->submit({&ref, 1}), 0u) << "a dropped recording submits nothing more";
+    EXPECT_EQ(outcomeOf(*d, s0), Outcome::Completed);
+    d->wait(d->mark());
+    EXPECT_TRUE(done.load());
+    if (testkit::runsKernels(*d)) EXPECT_EQ(words(cap->get()[0]), written(kN, 8));
+    f->release();
+    (void)ahead;
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

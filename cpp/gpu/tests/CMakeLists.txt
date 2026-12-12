@@ -27,9 +27,12 @@ add_custom_command(OUTPUT "${_classic_h}"
   DEPENDS "${_t}/battery/classic.slang" "${_t}/battery/embed.cmake"
   COMMENT "slangc classic.slang (the validation control's classic descriptor kernel)"
   VERBATIM)
+# M3's cases: ownership across graphs, budget, refusal and faults.
+set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp
+  battery/refusal_test.cpp battery/errors_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
-  battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp "${_classic_h}")
+  battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp ${_pld_gpu_battery_m3} "${_classic_h}")
 target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(battery/validation_test.cpp PROPERTIES COMPILE_OPTIONS "-Wno-missing-field-initializers")
@@ -42,3 +45,18 @@ target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_sh
 pld_test(pld_gpu_battery_graphs_test SOURCES battery/graphs_test.cpp battery/differential.cpp
   DEPS pld_gpu_testkit pld_gpu_battery_shaders)
 target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map})
+
+# The battery's flows on the CPU (no GPU; ctests in unit and unit-sanitize): M3's cases and the differential
+# generator's run on a trace device of each class whose submissions complete on their own (testkit's executors
+# trace-apple and trace-vulkan), so their recordings, submissions, refusals, outcomes, hooks and memory are exercised
+# before a GPU's time is spent; nothing a kernel would compute is checked there. flow_main.cpp forces a trace executor:
+# this binary never opens a GPU.
+add_executable(pld_gpu_battery_flow battery/flow_main.cpp battery/differential.cpp battery/differential_test.cpp
+  ${_pld_gpu_battery_m3})
+target_compile_options(pld_gpu_battery_flow PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+foreach(_cls apple vulkan)
+  add_test(NAME pld_gpu_battery_flow_${_cls} COMMAND pld_gpu_battery_flow)
+  set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
+    ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
+endforeach()

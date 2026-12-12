@@ -1,0 +1,251 @@
+// Budget, admission, growth and the frame pool on a GPU (the plan's M3, "Budget"; gpu.h, "Budget, admission and growth"
+// and "Release"): the frame budget filled by 4K-sized frames in flight, every admitted frame completing and none failing
+// at submission, at the default budget; a frame beyond it waiting and admitted when memory returns; a steady loop making
+// and freeing no memory after its warm-up; the pool's held memory falling to its bound after the loop; two frames that
+// fill a budget and both ask to grow.
+#include "flow.h"
+
+#include <atomic>
+#include <deque>
+
+namespace palladion::gpu::battery {
+namespace {
+
+namespace shaders = palladion::gpu::battery;
+
+// A 4K-sized frame: an RGBA8 3840x2160 target's bytes of scratch, written whole, and its first 4 KiB copied out.
+constexpr uint64_t k4KWords = 3840ull * 2160ull;
+constexpr uint32_t kOutWords = 1024;
+
+struct Frame4K {
+    PassGraph g;
+    uint32_t S = 0, RB = 0;
+    Frame4K() {
+        Builder b;
+        S = b.scratch(k4KWords * 4);
+        RB = b.readback(kOutWords * 4);
+        b.compute({{S, W, kStageCompute}});
+        b.copy(S, RB);
+        g = b.build();
+    }
+};
+
+// Records and submits one 4K frame on an admitted frame, its output copied in its hook; its serial.
+struct Submitted {
+    std::shared_ptr<Recording> rec;
+    std::shared_ptr<Captured> cap;
+    Serial serial = 0;
+};
+Submitted submit4K(Device& d, Pipeline& write, const Frame4K& F, const std::shared_ptr<Frame>& f, uint32_t salt) {
+    Submitted out;
+    out.rec = d.record(f, F.g);
+    if (out.rec->state() != RecordingState::Recording) {
+        ADD_FAILURE() << out.rec->refusal();
+        return out;
+    }
+    out.cap = Captured::on(out.rec, {F.RB});
+    out.serial = recordAndSubmit(d, out.rec, F.g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+        if (p == 1) return l.copy(p, 0, 0, kOutWords * 4);
+        PassEncoder* e = l.compute(p);
+        if (!e) return false;
+        WritePush w;
+        w.dst = e->address(0), w.n = uint32_t(k4KWords), w.salt = salt;
+        e->dispatch(&write, &w, sizeof w, uint32_t(k4KWords / 64));
+        e->end();
+        return true;
+    });
+    EXPECT_NE(out.serial, 0u) << out.rec->refusal();
+    f->release();
+    return out;
+}
+
+// The default budget on a GPU; on a trace device (the CPU's run of this case's flow) a small one, since its memory is
+// the host's.
+DeviceOptions budgetOptions() {
+    DeviceOptions o = testkit::options();
+    const std::string e = testkit::executor();
+    if (e.rfind("trace-", 0) == 0) o.budgets.frame = 256ull << 20;
+    return o;
+}
+
+TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Frame4K F;
+    const Reservation need = d->need(F.g);
+    // Admit and submit until the budget says wait; none is waited for meanwhile.
+    std::vector<Submitted> inFlight;
+    std::vector<Outcome> outcomes;
+    std::mutex m;
+    for (uint32_t i = 0;; ++i) {
+        Admission a = d->admit(d->frameBudget(), need);
+        if (!a.frame) {
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
+            break;
+        }
+        inFlight.push_back(submit4K(*d, *write, F, a.frame, i));
+        ASSERT_NE(inFlight.back().serial, 0u);
+        d->onComplete(inFlight.back().serial, [&](const Completion& c) {
+            std::lock_guard<std::mutex> l(m);
+            outcomes.push_back(c.outcome);
+        });
+        ASSERT_LT(i, 100000u);
+    }
+    const uint64_t admitted = inFlight.size();
+    const uint64_t used = d->frameBudget().used(), limit = d->frameBudget().limit();
+    // One more waits, and is admitted when memory returns.
+    std::atomic<bool> room{false};
+    d->frameBudget().whenRoom([&] { room = true; });
+    for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
+    EXPECT_TRUE(room.load());
+    Admission late = d->admit(d->frameBudget(), need);
+    ASSERT_TRUE(late.frame) << late.what;
+    const Submitted last = submit4K(*d, *write, F, late.frame, 999);
+    EXPECT_EQ(outcomeOf(*d, last.serial), Outcome::Completed);
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(outcomes.size(), admitted);
+        for (Outcome o : outcomes) EXPECT_EQ(o, Outcome::Completed) << "an admitted frame failed at submission";
+    }
+    if (testkit::runsKernels(*d))
+        for (size_t i = 0; i < inFlight.size(); ++i)
+            ASSERT_EQ(words(inFlight[i].cap->get()[0]), written(kOutWords, uint32_t(i))) << "frame " << i;
+    const auto pool = testkit::framePool(*d);
+    std::printf("[gpu-battery] %s: %llu frames of %.1f MB in flight filled %.2f of %.2f GB of the frame budget; the pool "
+                "holds %.2f GB in %llu chunks\n",
+                testkit::executor().c_str(), (unsigned long long)admitted, double(need.total()) / 1e6, double(used) / 1e9,
+                double(limit) / 1e9, double(pool.bytes) / 1e9, (unsigned long long)pool.chunks);
+    EXPECT_GE(admitted, 2u) << "the budget held fewer than two 4K frames";
+    EXPECT_LE(pool.bytes, pool.limit);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAfterIt) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Frame4K F;
+    const Reservation need = d->need(F.g);
+    std::deque<Serial> inFlight;
+    testkit::FramePool warm;
+    for (uint32_t i = 0; i < 240; ++i) {
+        Admission a = d->admit(d->frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        inFlight.push_back(submit4K(*d, *write, F, a.frame, i).serial);
+        while (inFlight.size() > 3) {
+            d->wait(inFlight.front());
+            inFlight.pop_front();
+        }
+        const auto p = testkit::framePool(*d);
+        ASSERT_LE(p.bytes, p.limit) << "frame " << i;
+        if (i == 30) warm = p;
+    }
+    while (!inFlight.empty()) {
+        d->wait(inFlight.front());
+        inFlight.pop_front();
+    }
+    const auto after = testkit::framePool(*d);
+    EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
+    EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
+    // After the loop: small frames, one submission each, until 64 completed submissions have passed with no frame
+    // taking the loop's chunks; what is held falls to the floor (16 MiB of idle chunks) and the small frames' own.
+    Builder b;
+    b.compute({{b.scratch(1024), W, kStageCompute}});
+    const PassGraph small = b.build();
+    for (uint32_t i = 0; i < 70; ++i) {
+        auto f = testkit::admit(*d, small);
+        ASSERT_TRUE(f);
+        auto r = d->record(f, small);
+        d->wait(recordAndSubmit(*d, r, small, 0, *f, [&](List& l, uint32_t p, Frame&) {
+            PassEncoder* e = l.compute(p);
+            if (!e) return false;
+            WritePush w;
+            w.dst = e->address(0), w.n = 256;
+            e->dispatch(write.get(), &w, sizeof w, 4);
+            e->end();
+            return true;
+        }));
+        f->release();
+    }
+    const auto end = testkit::framePool(*d);
+    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%llu made, %llu freed by frame 30); "
+                "64 submissions after it, %.1f MB in %llu chunks\n",
+                testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
+                (unsigned long long)warm.made, (unsigned long long)warm.freed, double(end.bytes) / 1e6,
+                (unsigned long long)end.chunks);
+    EXPECT_LE(end.idleBytes, (16ull << 20) + 4096) << "the floor and the small frames' chunk";
+    EXPECT_EQ(end.bytes, end.idleBytes) << "no frame is held";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Two frames fill a budget between them and both ask to grow: neither can release, so the younger's growth is refused
+// by name; once its owner drops it, the elder's is granted, and the elder renders through the memory it grew into.
+TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGranted) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd");
+    ASSERT_TRUE(scaleAdd);
+    constexpr uint64_t MiB = 1ull << 20;
+    Budget* job = d->frameBudget().child("job", 64 * MiB);
+    Reservation r;
+    r.scratch = 30 * MiB;
+    Admission older = d->admit(*job, r), younger = d->admit(*job, r);
+    ASSERT_TRUE(older.frame && younger.frame) << older.what << younger.what;
+    constexpr uint32_t kKey = 40, n = 2u << 20;  // a stream region of 8 MiB
+    std::vector<std::string> events;
+    std::mutex m;
+    EXPECT_EQ(older.frame->grow(kKey, n * 4, [&](bool ok, const std::string& why) {
+        std::lock_guard<std::mutex> l(m);
+        events.push_back(ok ? "older granted" : "older refused: " + why);
+    }), Grow::Waiting);
+    EXPECT_EQ(younger.frame->grow(kKey, n * 4, [&](bool ok, const std::string& why) {
+        std::lock_guard<std::mutex> l(m);
+        events.push_back(ok ? "younger granted" : "younger refused: " + why);
+    }), Grow::Waiting);
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(events.size(), 1u);
+        EXPECT_EQ(events[0].rfind("younger refused: ", 0), 0u) << events[0];
+        EXPECT_NE(events[0].find("waits to grow"), std::string::npos) << events[0];
+    }
+    younger.frame->release();
+    younger.frame.reset();
+    d->finished();  // a device call: deferred callbacks run
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(events.size(), 2u);
+        EXPECT_EQ(events[1], "older granted");
+    }
+    // The elder uses what it grew into: its stream region of the key, read by a kernel.
+    auto s = older.frame->stream(kKey, n * 4);
+    ASSERT_EQ(s.size(), n * 4u);
+    for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(s.data())[i] = i ^ 0x5555u;
+    Builder b;
+    const uint32_t ST = b.stream(n * 4, kKey), O = b.readback(4096);
+    b.compute({{ST, R, kStageCompute}, {O, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto rec = d->record(older.frame, g);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    auto cap = Captured::on(rec, {O});
+    const Serial serial = recordAndSubmit(*d, rec, g, 0, *older.frame, [&](List& l, uint32_t p, Frame&) {
+        PassEncoder* e = l.compute(p);
+        if (!e) return false;
+        WritePush w;
+        w.src = e->address(0), w.dst = e->address(1), w.n = 1024, w.scale = 5, w.salt = 1;
+        e->dispatch(scaleAdd.get(), &w, sizeof w, 1024 / 64);
+        e->end();
+        return true;
+    });
+    EXPECT_EQ(outcomeOf(*d, serial), Outcome::Completed);
+    if (testkit::runsKernels(*d))
+        for (uint32_t i = 0; i < 1024; ++i) ASSERT_EQ(words(cap->get()[0])[i], (i ^ 0x5555u) * 5 + 1) << i;
+    older.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery
