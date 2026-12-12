@@ -24,7 +24,7 @@ sum() { if command -v sha256sum > /dev/null; then sha256sum "$1" | cut -c1-64; e
 # What else the machine was doing beside a row: one line of perf/tools/mark.sh before it starts and one after it ends
 # (the time, the seconds since boot, the load, on Linux the stolen ticks and the GPU's processes). The markers go to
 # the script's own output (fd 3) whatever the step's command is redirected to. A step's tool takes the measurement
-# lock itself, after the start marker: a row whose span is much longer than its tool's own time waited for the lock.
+# lock itself, after the start marker: a row whose span is more than twice its tool's own time waited for the lock.
 exec 3>&1
 step() { echo "=== $1 start $(perf/tools/mark.sh)" >&3; shift; "$@"; echo "=== end $(perf/tools/mark.sh)" >&3; }
 # Whatever ends the script (a row that fails, the hold's time-out), the rows already taken go into the log: a hold's
