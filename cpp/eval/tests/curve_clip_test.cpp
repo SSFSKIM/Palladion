@@ -1268,6 +1268,7 @@ struct Sweep {
   std::size_t segments = 0, both_far = 0;
   std::size_t grown_drops = 0;     // segments the clip's grown-box comparison dropped
   std::size_t bounds_checked = 0, bounds_differ = 0;  // the clip's returned bounds against a pass's
+  std::size_t nonfinite_written = 0;  // coordinates the clip wrote that are not finite (the pass skipped them)
   std::string drops_by_matrix;     // where they were
   std::size_t ordinary = 0, ordinary_drops = 0;  // in the ordinary range, and dropped there
   std::string ordinary_drop_at;
@@ -1387,6 +1388,10 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
           const Bounds want = out == p ? bounds_of(*p) : bounds_of(*out);
           ++bounds_checked;
           if (std::memcmp(&want, &cut_bounds, sizeof want) != 0) ++bounds_differ;
+          // This reference pass, unlike the one the clip's bounds replace, does not skip a point
+          // that is not finite; the clip writes none, which is what lets the two agree.
+          if (out != p)
+            for (double v : out->points) nonfinite_written += !std::isfinite(v);
         }
         const auto world_a = to_world(m, a[0], a[1]), world_b = to_world(m, b[0], b[1]);
         const int c0 = code(world_a), c1 = code(world_b);
@@ -1579,6 +1584,7 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     EXPECT_GT(w.both_far, 0u);
     EXPECT_EQ(w.bounds_checked, w.segments);
     EXPECT_EQ(w.bounds_differ, 0u) << name << ": the clip's bounds differ from a pass over its cut";
+    EXPECT_EQ(w.nonfinite_written, 0u) << name << ": the clip wrote coordinates that are not finite";
     EXPECT_EQ(w.ordinary_drops, 0u) << name << ": the grown box dropped " << w.ordinary_drops
                                     << " segments in the ordinary range, as at " << w.ordinary_drop_at;
     for (const Tally* t : {&w.outside, &w.off, &w.displaced, &w.ends, &w.backwards, &w.dropped, &w.short_, &w.grown})
