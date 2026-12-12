@@ -566,36 +566,45 @@ class Compiler(PresenceMixin):
                 old = self.member_clock[mid]
                 self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
 
-    # SDK properties that compose through the tree (a node's value of one is its parent's composed
-    # with its own), and the kind each property draws: a node's opacity is a factor on its fill and
-    # stroke opacities, so the three are one kind on one node, and between a node and its ancestor
-    _TREE_PROPS = frozenset({"translation", "rotation", "angle", "scale", "opacity", "stroke_scale"})
-    _KIND = {"fill_opacity": "opacity", "stroke_opacity": "opacity", "angle": "rotation"}
+    # The gap's admitted pairs, closed by evidence: (leaf class, the keys it writes; Succession
+    # member class, the keys it writes), each pinned by a real-Scene run of that pair in the
+    # pinned release (gap_edges.out G2, f(t) = t, and G2c, smooth: a.animate.shift(RIGHT) listed
+    # before Succession(Wait(0.6), Rotate(a, PI/2, about_point=ORIGIN, run_time=0.4))). Every
+    # other pair is refused: from its start the release's member writes the whole object from its
+    # own begin copy toward its own target, so a property only the leaf wrote is pulled back (a
+    # builder's target is the object as it was when the builder was made). writers_partition.out
+    # 686-722's pair is two Transforms to copies, which the SDK writes only as two `.animate`
+    # builders of one object, refused in any placement.
+    _GAP_PAIRS = frozenset({("AnimationBuilder", frozenset({"translation"}), "Rotate", frozenset({"angle", "translation"}))})
 
     def _f1_cowrites(self) -> None:
-        """Part 1's co-written keys (the frame-clock plan's section 10; page v3): under Manim's
-        frame clock no property two leaves of one play write is drawn, with one exception, the
-        gap. Each root play is read on its own (never through `_f1_items`, which holds only a
-        play's own leaves and lagged groups: f1_items_path.out). Refused by name, each with the
-        facts and no remedy (none keeps the release's frames): a `ChangeSpeed` anywhere (the
-        release's frames for one depend on its speed profile's float rounding and its held
-        rate's return type: changespeed_short.out, writers_edge.out C1-C8); two `.animate`
-        builders of one object in one play, in any placement (they share one target in the
-        release: writers_partition.out 906, 924, 1056; builders_order.out); and two leaves that
-        write one property of one node, or of a node and its ancestor where the property
-        composes through the tree, neither proved by the tree to end before the other begins
-        (members of one Succession hand off and do not overlap).
+        """Part 1's co-written objects (the frame-clock plan's section 10; page v3): under Manim's
+        frame clock no object two leaves of one play write on one frame is drawn, with one
+        exception, the gap. Each root play is read on its own (never through `_f1_items`, which
+        holds only a play's own leaves and lagged groups: f1_items_path.out). Refused by name,
+        each with the facts and no remedy (none keeps the release's frames): a `ChangeSpeed`
+        anywhere (the release's frames for one depend on its speed profile's float rounding and
+        its held rate's return type: changespeed_short.out, writers_edge.out C1-C8); two
+        `.animate` builders of one object in one play, in any placement (they share one target in
+        the release: writers_partition.out 906, 924, 1056; builders_order.out); and two leaves
+        that write nodes of one family (one node, or one above the other), whatever properties
+        each writes, neither proved by the tree to end before the other begins (members of one
+        Succession hand off and do not overlap). A leaf writes the nodes of its changes, or, where
+        it writes clips of its own or cannot say its changes yet, its handles' nodes; a leaf that
+        writes nothing (a Wait) is no writer. In the release each leaf of a play writes its whole
+        object every frame, from its begin copy toward its target, so the last one listed is the
+        object drawn; no per-property composition is that (writers_partition.out, writers_edge.out).
 
-        The gap, admitted: a leaf of the play itself shorter than the play, and a member of a
-        `Succession` of the play listed after it, writing the property from frame S (0 < S < N)
-        to the play's end, the only two writers. The release draws the leaf on every frame to S
-        at its alpha past 1 (its rate unclamped where undecorated: writers_partition.out 686,
-        704-708; clamped, 722) and the member from S, from the leaf's value there. Here the
-        leaf's clip of the property runs over the play's first S frames at its raw alpha, with
-        no snap to 1 at S (`_f1_gap`, read by `change`), and the member's clip starts at S from
-        it (FromCurrent of the abutting clip). Refused, as a co-written key, where S is the
-        play's end (gap_edges.out G1u) or the member finishes before it, so that the leaf would
-        show again (writers_partition.out 541)."""
+        The gap, admitted only for a pair of `_GAP_PAIRS`: a leaf of the play itself shorter than
+        the play, and a member of a `Succession` of the play listed after it, writing one object
+        from frame S (0 < S < N) to the play's end, the only two writers of its family, each
+        writing exactly its keys of the pair. The release draws the leaf on every frame to S at its
+        alpha past 1 (its rate unclamped where undecorated) and the member from S, from the
+        leaf's value there (gap_edges.out G2, G2c). Here the leaf's clips run over the play's
+        first S frames at its raw alpha, with no snap to 1 at S (`_f1_gap`, read by `change`),
+        and the member's start at S from them (FromCurrent of the abutting clip). Refused where
+        S is the play's end (gap_edges.out G1u) or the member finishes before it, so that the leaf
+        would show again (writers_partition.out 541)."""
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
 
@@ -612,11 +621,20 @@ class Compiler(PresenceMixin):
         gap: dict = {}
 
         def props(x) -> dict:
+            """`(node id, property) -> node` of what `x` writes; a property of None stands for
+            a handle's node written by clips of its own or by changes not known yet."""
             try:
-                cs = x.changes()
-            except Exception:  # what cannot say its changes writes none this pass can read
-                return {}
-            return {(id(c.node), c.prop): c.node for c in cs}
+                out = {(id(c.node), c.prop): c.node for c in x.changes()}
+            except Exception:  # its changes are known only once it is prepared: its handles write
+                out = {}
+                own = True
+            else:
+                own = x._writes_own_clips()
+            if own:
+                for h in x._handles():
+                    for n in (h.family_nodes() if hasattr(h, "family_nodes") else ()):
+                        out.setdefault((id(n), None), n)
+            return out
 
         def units(x, entry, offset, place, end, out) -> None:
             x = played(x)
@@ -671,57 +689,60 @@ class Compiler(PresenceMixin):
                             f"AnimationBuilder at {_line(u['x'])} and AnimationBuilder at {_line(w['x'])} are two "
                             f".animate builders of {n} in {play}: {clock_text} this build does not draw them (in the "
                             "release the builders of one object share one target).")
-            kinds: dict = {}  # (node id, kind) -> the units writing it, each with its properties of that kind
-            for u in us:
-                for (nid, prop), node in u["props"].items():
-                    k = kinds.setdefault((nid, self._KIND.get(prop, prop)), {"node": node, "ws": []})
-                    if not k["ws"] or k["ws"][-1][0] is not u:
-                        k["ws"].append((u, set()))
-                    k["ws"][-1][1].add(prop)
-            for (nid, kind), k in kinds.items():
-                ws, node = k["ws"], k["node"]
-                pairs = [(i, j) for i in range(len(ws)) for j in range(i + 1, len(ws)) if not apart(ws[i][0], ws[j][0])]
-                if not pairs:
-                    continue
-                (u, pu), (w, pw) = ws[pairs[0][0]], ws[pairs[0][1]]
-                shared = sorted(pu & pw)
-                why = ""
-                if len(ws) == 2 and pu == pw and len(pu) == 1 and u["place"] == "top" and id(u["x"]) in short \
-                        and w["place"] == "succ" and kind != "visible" \
-                        and not u["x"]._writes_own_clips() and not w["x"]._writes_own_clips():
-                    own = self.fixed_flicks[id(short[id(u['x'])])] // f
-                    S, end = w["offset"], w["end"]
-                    if own < N and 0 < S < N and end == N:
-                        gap.setdefault(id(u["x"]), (u["x"], child, S, set()))[3].add((nid, shared[0]))
+            def nodes(u) -> dict:
+                return {id(n): n for (_, _p), n in u["props"].items()}
+
+            def related(n, m) -> str | None:
+                """`m` against `n`: "" (the same node), "ancestor", "descendant", or None."""
+                if n is m:
+                    return ""
+                if any(a is m for a in ancestors(n)):
+                    return "ancestor"
+                if any(a is n for a in ancestors(m)):
+                    return "descendant"
+                return None
+
+            def family(u, w):
+                for n in nodes(u).values():
+                    for m in nodes(w).values():
+                        r = related(n, m)
+                        if r is not None:
+                            return n, m, r
+                return None
+
+            writers = [u for u in us if u["props"]]
+            for i, u in enumerate(writers):
+                for w in writers[i + 1:]:
+                    hit = family(u, w)
+                    if hit is None or apart(u, w):
                         continue
-                    if own < N and S >= N:
-                        why = (f" ({type(w['x']).__name__} begins at frame {S}, the play's end, so "
-                               f"{type(u['x']).__name__} is drawn past its end on every frame of the play)")
-                    elif own < N and end is not None and end < N:
-                        why = (f" ({type(w['x']).__name__} finishes at frame {end}, before the play's end at frame "
-                               f"{N}, from where {type(u['x']).__name__} would be drawn again)")
-                A, B = type(u["x"]).__name__, type(w["x"]).__name__
-                who = (f"{A} at {_line(u['x'])} and {B} at {_line(w['x'])} both write {_name(node)}'s {shared[0]}"
-                       if pu == pw else f"{A} at {_line(u['x'])} writes {_name(node)}'s {', '.join(sorted(pu))} and "
-                       f"{B} at {_line(w['x'])} its {', '.join(sorted(pw))}, one drawn {kind},")
-                raise NotImplementedError(
-                    f"{who} in {play}{why}: {clock_text} this build does not draw a property two animations of one "
-                    "play write.")
-            for (nid, kind), k in kinds.items():
-                node = k["node"]
-                for anc in ancestors(node):
-                    for (u, pu) in k["ws"]:
-                        for prop in sorted(self._TREE_PROPS):
-                            if self._KIND.get(prop, prop) != kind:
-                                continue
-                            for w in (w for w in us if (id(anc), prop) in w["props"]):
-                                if w is not u and not apart(u, w):
-                                    A, B = type(u["x"]).__name__, type(w["x"]).__name__
-                                    raise NotImplementedError(
-                                        f"{A} at {_line(u['x'])} writes {_name(node)}'s {' and '.join(sorted(pu))} "
-                                        f"and {B} at {_line(w['x'])} writes {_name(anc)}'s {prop}, which "
-                                        f"{_name(node)}'s composes with, in {play}: {clock_text} this build does not "
-                                        "draw a property two animations of one play write (here through the tree).")
+                    n, m, rel = hit
+                    why = ""
+                    rivals = [v for v in writers if v is not u and v is not w and family(u, v) is not None]
+                    ku = {p for (_, p) in u["props"]}
+                    kw = {p for (_, p) in w["props"]}
+                    pair = (type(u["x"]).__name__, frozenset(ku), type(w["x"]).__name__, frozenset(kw))
+                    if rel == "" and len(nodes(u)) == 1 and len(nodes(w)) == 1 and not rivals \
+                            and pair in self._GAP_PAIRS and u["place"] == "top" and id(u["x"]) in short \
+                            and w["place"] == "succ":
+                        own = self.fixed_flicks[id(short[id(u['x'])])] // f
+                        S, end = w["offset"], w["end"]
+                        if own < N and 0 < S < N and end == N:
+                            gap.setdefault(id(u["x"]), (u["x"], child, S, set()))[3].update(u["props"])
+                            continue
+                        if own < N and S >= N:
+                            why = (f" ({type(w['x']).__name__} begins at frame {S}, the play's end, so "
+                                   f"{type(u['x']).__name__} is drawn past its end on every frame of the play)")
+                        elif own < N and end is not None and end < N:
+                            why = (f" ({type(w['x']).__name__} finishes at frame {end}, before the play's end at "
+                                   f"frame {N}, from where {type(u['x']).__name__} would be drawn again)")
+                    A, B = type(u["x"]).__name__, type(w["x"]).__name__
+                    who = (f"{A} at {_line(u['x'])} and {B} at {_line(w['x'])} both write {_name(n)}" if rel == ""
+                           else f"{A} at {_line(u['x'])} writes {_name(n)} and {B} at {_line(w['x'])} its {rel} "
+                                f"{_name(m)}")
+                    raise NotImplementedError(
+                        f"{who} in {play}{why}: {clock_text} this build does not draw an object two animations of "
+                        "one play write on one frame.")
         clocks = {}
         for aid, (a, child, S, keys) in gap.items():
             civ = self.intervals[id(child)]

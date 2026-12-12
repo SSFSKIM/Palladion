@@ -1261,14 +1261,17 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
 # Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
 # ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_COWRITE = re.escape(f": under {CLOCK} this build does not draw a property two animations of one play write.")
+_COWRITE = re.escape(f": under {CLOCK} this build does not draw an object two animations of one play write on "
+                     "one frame.")
 
 
-def _cowrite(a: str, b: str, node: str, prop: str, why: str = "") -> str:
-    """A co-written property's refusal: two animations, one property, the play, and why the gap's
-    shape does not hold where it nearly does (`why`, a regular expression)."""
-    return (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" +
-            re.escape(f" both write {node}'s {prop} in the play at ") + ".*" + why + _COWRITE)
+def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str = "") -> str:
+    """A co-written object's refusal: two animations, one object (or `node` and its `rel`
+    `other`), the play, and why the gap's shape does not hold where it nearly does (`why`, a
+    regular expression)."""
+    who = (re.escape(f" and {b} at ") + ".*" + re.escape(f" both write {node} in the play at ") if not rel else
+           re.escape(f" writes {node} and {b} at ") + ".*" + re.escape(f" its {rel} {other} in the play at "))
+    return re.escape(f"{a} at ") + ".*" + who + ".*" + why + _COWRITE
 
 
 def _gap_scene(rate, *, order="leaf, succ", wait=0.6, turn=0.4, tail=0.0, fps=30):
@@ -1348,14 +1351,14 @@ def test_writers_never_names_a_refused_writer(monkeypatch, case) -> None:
 def test_the_gap_listed_the_other_way_is_a_refused_co_write() -> None:
     """The member listed before the leaf: the leaf, drawn after it on every frame, would hide it."""
     s, _, _ = _gap_scene(lambda t: t, order="succ, leaf")
-    _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square", "translation"))
+    _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square"))
 
 
 def test_the_gap_whose_member_begins_at_the_plays_end_is_refused() -> None:
     """gap_edges.out G1u: at 10 fps a member after Wait(0.96) begins at frame 10, the play's end,
     so the leaf is drawn past its end on every frame of the play (1.8 at frame 9)."""
     s, _, _ = _gap_scene(lambda t: t, wait=0.96, turn=0.04, fps=10)
-    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", "translation", re.escape(
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", re.escape(
         " (Rotate begins at frame 10, the play's end, so AnimationBuilder is drawn past its end on every frame of "
         "the play)")))
 
@@ -1363,7 +1366,7 @@ def test_the_gap_whose_member_begins_at_the_plays_end_is_refused() -> None:
 def test_the_gap_whose_member_finishes_before_the_plays_end_is_refused() -> None:
     """wp:541 (R3): after the member's last frame the leaf is drawn again to the play's end."""
     s, _, _ = _gap_scene(lambda t: t, turn=0.2, tail=0.2)
-    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", "translation",
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square",
                          re.escape(" (Rotate finishes at frame ") + r"\d+" +
                          re.escape(", before the play's end at frame 30, from where AnimationBuilder would be drawn "
                                    "again)")))
@@ -1379,21 +1382,27 @@ def test_a_property_two_animations_of_a_play_write_is_refused(first) -> None:
         pair.reverse()
     s.timeline = TL.Sequential(TL.Parallel(*pair))
     names = ["AnimationBuilder", "Rotate"] if first == "builder" else ["Rotate", "AnimationBuilder"]
-    _refused(s, _cowrite(*names, "Square", "translation"))
+    _refused(s, _cowrite(*names, "Square"))
 
 
-def test_a_nodes_opacity_and_its_fill_opacity_are_one_drawn_opacity() -> None:
-    """FadeOut writes the node's opacity, a factor on the paint another animation writes."""
+@pytest.mark.parametrize("case", ["FadeIn, shift", "Rotate, set_fill", "FadeOut, fill_opacity"])
+def test_an_object_two_animations_write_on_disjoint_properties_is_refused(case) -> None:
+    """Keyed on the drawn object, whatever properties each writes: in the release each leaf of a
+    play writes its whole object every frame from its begin copy toward its target, so no
+    per-property composition is what it draws."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square()
     s.add(a)
-    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a), _Writes(a, "fill_opacity", (0.25,), 1.0)))
-    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(" writes Square's opacity and _Writes at ") + ".*" +
-             re.escape(" its fill_opacity, one drawn opacity, in the play at ") + ".*" + _COWRITE)
+    pair = {"FadeIn, shift": lambda: (P.FadeIn(a), a.animate.shift(P.RIGHT)),
+            "Rotate, set_fill": lambda: (P.Rotate(a, 1.0), a.animate.set_fill(opacity=1.0)),
+            "FadeOut, fill_opacity": lambda: (P.FadeOut(a), _Writes(a, "fill_opacity", (0.25,), 1.0))}[case]()
+    s.timeline = TL.Sequential(TL.Parallel(*pair))
+    _refused(s, _cowrite(type(pair[0]).__name__, type(pair[1]).__name__, "Square"))
 
 
-def test_a_property_and_its_ancestors_are_refused() -> None:
-    """A node's fill opacity and its parent's opacity, which it composes with through the tree."""
+@pytest.mark.parametrize("parent_first", [True, False])
+def test_a_parent_and_its_child_written_in_one_play_are_refused(parent_first) -> None:
+    """One family: a node and one above it, whatever each writes."""
     from palladion.core.nodes import Group
 
     s = TL.Scene(fps=30, frame_clock="manim")
@@ -1402,12 +1411,79 @@ def test_a_property_and_its_ancestors_are_refused() -> None:
     g.add(a.node)
     parent = Mobject(g)
     s.add(parent)
-    s.timeline = TL.Sequential(TL.Parallel(_Writes(a, "fill_opacity", (0.25,), 1.0),
-                                           _Writes(parent, "opacity", (0.5,), 1.0)))
-    _refused(s, re.escape("_Writes at ") + ".*" + re.escape(" writes Square's fill_opacity and _Writes at ") + ".*" +
-             re.escape(" writes Group's opacity, which Square's composes with, in the play at ") + ".*" + re.escape(
-                 f": under {CLOCK} this build does not draw a property two animations of one play write (here "
-                 "through the tree)."))
+    pw, cw = _Writes(parent, "opacity", (0.5,), 1.0), _Writes(a, "translation", (1.0, 0.0, 0.0), 1.0)
+    s.timeline = TL.Sequential(TL.Parallel(*((pw, cw) if parent_first else (cw, pw))))
+    _refused(s, _cowrite("_Writes", "_Writes", "Group" if parent_first else "Square",
+                         rel="descendant" if parent_first else "ancestor",
+                         other="Square" if parent_first else "Group"))
+
+
+class _OwnClipsOnly(Animation):
+    """A test animation that writes clips of its own and reports no changes."""
+
+    def changes(self):
+        return []
+
+    def _write_clips(self, compiler, interval) -> None:
+        return None
+
+
+@pytest.mark.parametrize("first", [True, False])
+def test_a_writer_of_its_own_clips_with_no_changes_counts_by_its_handles(first) -> None:
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    pair = [_OwnClipsOnly(a, run_time=1.0), _Writes(a, "fill_opacity", (0.25,), 1.0)]
+    if not first:
+        pair.reverse()
+    s.timeline = TL.Sequential(TL.Parallel(*pair))
+    _refused(s, _cowrite(type(pair[0]).__name__, type(pair[1]).__name__, "Square"))
+
+
+def test_a_wait_beside_a_writer_and_succession_members_in_turn_build() -> None:
+    """A Wait writes nothing; members of one Succession hand off and never share a frame."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Wait(1.0), a.animate.shift(P.RIGHT)),
+                               P.Succession(a.animate(run_time=0.5).shift(P.UP), P.Rotate(a, 1.0, run_time=0.5),
+                                            P.FadeOut(a, run_time=0.5)))
+    s.to_wire()
+
+
+def _gap_pair_scene(leaf: str, member: str):
+    """The scene of each `_GAP_PAIRS` entry: its leaf and member classes in gap_edges.py's G2."""
+    return {("AnimationBuilder", "Rotate"): lambda: _gap_scene(lambda t: t)[0]}[leaf, member]()
+
+
+def test_every_gap_pair_is_admitted_and_pinned() -> None:
+    """The table is closed by evidence: each pair is a real-Scene run's (gap_edges.out G2, G2c,
+    whose frames `test_the_gap_draws_the_releases_frames` pins) and builds; nothing else is in it."""
+    from palladion.timeline.compile import Compiler
+
+    assert {(lc, mc) for lc, _, mc, _ in Compiler._GAP_PAIRS} == {("AnimationBuilder", "Rotate")}
+    for leaf, _, member, _ in Compiler._GAP_PAIRS:
+        _gap_pair_scene(leaf, member).to_wire()
+
+
+@pytest.mark.parametrize("case", ["MoveAlongPath member", "set_fill leaf", "Rotate writing a fill too"])
+def test_a_gap_shape_outside_the_table_is_refused(case) -> None:
+    """A pair not in `_GAP_PAIRS`, or one of its pairs writing other keys: the release's member
+    writes the whole object from its begin copy toward its own target, so a property only the
+    leaf wrote is pulled back."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
+    c = _sq(G, (3.0, -2.0, 0.0))
+    s.add(a, c)
+    leaf = (a.animate(run_time=0.5).set_fill(opacity=1.0) if case == "set_fill leaf"
+            else a.animate(run_time=0.5, rate_func=lambda t: t).shift(P.RIGHT))
+    member = (P.MoveAlongPath(a, P.Line([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), run_time=0.4)
+              if case == "MoveAlongPath member" else P.Rotate(a, np.pi / 2, about_point=P.ORIGIN, run_time=0.4))
+    extra = [_Writes(a, "fill_opacity", (0.25,), 0.4)] if case == "Rotate writing a fill too" else []
+    succ = P.Succession(TL.Wait(0.6), member) if not extra else \
+        P.Succession(TL.Wait(0.6), P.AnimationGroup(member, *extra))
+    s.timeline = TL.Sequential(TL.Parallel(leaf, succ), c.animate(run_time=0.1).shift(P.UP))
+    _refused(s, _cowrite("AnimationBuilder", type(member).__name__, "Square"))
 
 
 @pytest.mark.parametrize("placement", ["top-level", "Succession", "Succession alone"])
@@ -1524,8 +1600,8 @@ def test_a_co_written_property_of_a_writer_of_its_own_clips_is_refused_in_either
     def make(a, which):
         return (_WritesAndOwnClips if which == "later" else _Writes)(a, "fill_opacity", (0.25,), 0.5)
 
-    _refused(_dropped_scene(make, True), _cowrite("_WritesAndOwnClips", "_Writes", "Square", "fill_opacity"))
-    _refused(_dropped_scene(make, False), _cowrite("_Writes", "_WritesAndOwnClips", "Square", "fill_opacity"))
+    _refused(_dropped_scene(make, True), _cowrite("_WritesAndOwnClips", "_Writes", "Square"))
+    _refused(_dropped_scene(make, False), _cowrite("_Writes", "_WritesAndOwnClips", "Square"))
 
 
 def test_a_co_written_visibility_is_refused_in_either_order() -> None:
@@ -1533,22 +1609,20 @@ def test_a_co_written_visibility_is_refused_in_either_order() -> None:
         return _Writes(a, "visible", (1.0,), 0.5)
 
     for before in (True, False):
-        _refused(_dropped_scene(make, before), _cowrite("_Writes", "_Writes", "Square", "visible"))
+        _refused(_dropped_scene(make, before), _cowrite("_Writes", "_Writes", "Square"))
 
 
 def test_the_gap_on_a_property_stepped_by_an_updater_is_g2s(monkeypatch) -> None:
     """In the gap's shape a property stepped by an updater on the leaf's object is refused by G2;
-    with the member listed first it is a co-written property, refused before the guard."""
-    def make(a, which):
-        return _Writes(a, "fill_opacity", (1.0 if which == "leaf" else 0.25,), 0.5)
-
-    for before in (True, False):
-        s = _dropped_scene(make, before)
-        node = s.timeline.items[0].items[1 if before else 0].mobjects[0].node
+    with the member listed first it is a co-written object, refused before the guard."""
+    for order in ("leaf, succ", "succ, leaf"):
+        s, leaf, _ = _gap_scene(lambda t: t, order=order)
+        node = leaf.mobjects[0].node
         monkeypatch.setattr(Mobject, "_plan_updaters",
-                            staticmethod(lambda compiler, _reached, n=node: compiler.stepped(n, "fill_opacity")))
-        _refused(s, _cowrite("_Writes", "_Writes", "Square", "fill_opacity") if before else r"_Writes at .* under " +
-                 re.escape(f"{CLOCK}: Square's step would part from Manim's at _Writes's end.") + ".*")
+                            staticmethod(lambda compiler, _reached, n=node: compiler.stepped(n, "translation")))
+        _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square") if order == "succ, leaf" else
+                 r"AnimationBuilder at .* under " + re.escape(f"{CLOCK}: Square's step would part from Manim's at "
+                                                              "AnimationBuilder's end.") + ".*")
 
 
 # -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------

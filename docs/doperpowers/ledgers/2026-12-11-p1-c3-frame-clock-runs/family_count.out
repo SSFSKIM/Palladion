@@ -1,0 +1,5 @@
+plays with a sharing pair: 227 plays; 147 scenes, 89 files, 69 videos
+refused under change 1 (family, shared time): 105 plays; 75 scenes, 60 files, 46 videos
+  of V10's 78: 78 refused; 0 not: []
+  gap shapes admitted: 0 plays; 0 scenes, 0 files, 0 videos
+  pairs (earlier, later): plays-pairs, top 12: [(('_MethodAnimation', '_MethodAnimation'), 146), (('_MethodAnimation', 'FadeIn'), 54), (('FadeOut', 'FadeOut'), 34), (('FadeIn', '_MethodAnimation'), 30), (('FadeOut', '_MethodAnimation'), 16), (('Rotate', '_MethodAnimation'), 12), (('_MethodAnimation', 'Indicate'), 9), (('FadeIn', 'Indicate'), 6), (('Write', '_MethodAnimation'), 5), (('Create', 'Indicate'), 2), (('FadeIn', 'Rotate'), 1), (('_MethodAnimation', 'FadeOut'), 1)]
