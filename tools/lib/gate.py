@@ -57,6 +57,7 @@ import select
 import shlex
 import shutil
 import signal
+import stat
 import subprocess
 import sys
 import threading
@@ -758,6 +759,12 @@ def drop_bytecode(run_id: str) -> None:
     """Remove the bytecode the run's jobs wrote here (run_entries), and the runtime directory
     with it when nothing else is left in it (a daemon's socket keeps it)."""
     rt = runtime_dir(run_id)
+    try:
+        st = os.lstat(rt)
+    except OSError:
+        return
+    if not stat.S_ISDIR(st.st_mode) or st.st_uid != os.getuid():
+        return  # not a directory of ours (a symlink in /tmp): nothing under it is the run's to delete
     shutil.rmtree(os.path.join(rt, "pycache"), ignore_errors=True)
     with contextlib.suppress(OSError):
         os.rmdir(rt)
