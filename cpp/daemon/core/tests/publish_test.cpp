@@ -101,4 +101,19 @@ TEST(Publish, AFailedPublicationLeavesNoTemporary) {
   fs::remove_all(dir);
 }
 
+// The temporary's name does not grow with the destination's: a destination whose name is
+// at the common 255-byte limit still publishes.
+TEST(Publish, ADestinationAtTheNameLimitPublishes) {
+  const fs::path dir = fresh_dir("long");
+  const fs::path dest = dir / (std::string(250, 'n') + ".pldn");
+  std::string error;
+  const auto bytes = bytes_of(3, 4096);
+  ASSERT_TRUE(ir::write_file_atomic(dest, bytes, error)) << error;
+  const auto got = ir::read_file(dest, error);
+  ASSERT_TRUE(got) << error;
+  EXPECT_EQ(*got, bytes);
+  EXPECT_TRUE(leftovers(dir, dest).empty()) << "a temporary was left behind";
+  fs::remove_all(dir);
+}
+
 }  // namespace

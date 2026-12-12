@@ -1091,60 +1091,63 @@ class Client:
         each is handed to `on_call`, whose answer is sent back. Started is irreversible
         here: every loss from now on reports a started job, which is never sent as one that
         ran nothing; and once a call has arrived the job is never sent again at all."""
-        held_from = started_at  # the daemon holds the turn from here
-        expected = 1
         turned = False
         try:
-            while True:
-                msg = self._await_daemon_turn(job, deadline, held_from)
-                if isinstance(msg, protocol.Result) and msg.request == request:
-                    return self._finish(job, msg)
-                if not (isinstance(msg, protocol.Call) and msg.request == request):
-                    self._unexpected(msg, request)
-                turned = True
-                if msg.call != expected or not msg.grant:
-                    raise self._session_broken(job, f"the daemon sent call {msg.call} (grant {msg.grant}) where call "
-                                                    f"{expected} was due")
-                if on_call is None:
-                    raise self._session_broken(job, f"job {job} called its client (call {msg.call}), and this call "
-                                                    "has no on_call handler to answer it")
-                expected += 1
-                call = SessionCall(self, job, request, msg, deadline)
-                try:
-                    answer = on_call(call)
-                except _SessionAbort as abort:
-                    if isinstance(abort.error, _ResultArrived):
-                        return self._finish(job, abort.error.result)
-                    raise abort.error from None
-                except Exception as e:
-                    raise self._session_broken(job, f"the handler of call {msg.call} raised {e!r} before it "
-                                                    "answered") from e
-                except BaseException:
-                    self.close()  # ends the session in the daemon
+            held_from = started_at  # the daemon holds the turn from here
+            expected = 1
+            try:
+                while True:
+                    msg = self._await_daemon_turn(job, deadline, held_from)
+                    if isinstance(msg, protocol.Result) and msg.request == request:
+                        return self._finish(job, msg)
+                    if not (isinstance(msg, protocol.Call) and msg.request == request):
+                        self._unexpected(msg, request)
+                    turned = True
+                    if msg.call != expected or not msg.grant:
+                        raise self._session_broken(job, f"the daemon sent call {msg.call} (grant {msg.grant}) where "
+                                                        f"call {expected} was due")
+                    if on_call is None:
+                        raise self._session_broken(job, f"job {job} called its client (call {msg.call}), and this call "
+                                                        "has no on_call handler to answer it")
+                    expected += 1
+                    call = SessionCall(self, job, request, msg, deadline)
+                    try:
+                        answer = on_call(call)
+                    except _SessionAbort as abort:
+                        if isinstance(abort.error, _ResultArrived):
+                            return self._finish(job, abort.error.result)
+                        raise abort.error from None
+                    except Exception as e:
+                        raise self._session_broken(job, f"the handler of call {msg.call} raised {e!r} before it "
+                                                        "answered") from e
+                    finally:
+                        call.answered = True  # whatever ended the handler, the call takes no more queries
+                    if not isinstance(answer, (bytes, bytearray, memoryview)):
+                        raise self._session_broken(job, f"the handler of call {msg.call} returned "
+                                                        f"{type(answer).__name__}, not bytes")
+                    self._send_turn(job, protocol.turn(request, msg.call, call._grant, bytes(answer)))
+                    held_from = time.monotonic()  # the daemon holds the turn again
+            except _Stalled:
+                raise self._stalled(job) from None
+            except _Lost:
+                raise _LostRunning(withdrawn, turned) from None
+            except _SendFailed:
+                return self._after_failed_turn(job, request)
+            except _Broken:
+                if not turned:
                     raise
-                call.answered = True
-                if not isinstance(answer, (bytes, bytearray, memoryview)):
-                    raise self._session_broken(job, f"the handler of call {msg.call} returned "
-                                                    f"{type(answer).__name__}, not bytes")
-                self._send_turn(job, protocol.turn(request, msg.call, call._grant, bytes(answer)))
-                held_from = time.monotonic()  # the daemon holds the turn again
-        except _Stalled:
-            raise self._stalled(job) from None
-        except _Lost:
-            raise _LostRunning(withdrawn, turned) from None
-        except _SendFailed:
-            return self._after_failed_turn(job, request)
-        except _Broken:
-            if not turned:
-                raise
-            raise self._session_broken(job, "the connection failed (not the daemon's end of stream)") from None
-        except _SendStalled:
-            raise self._session_broken(job, f"a turn made no progress for {self.stall_timeout} s: the daemon is "
-                                            "not reading") from None
-        except ProtocolError as e:
-            if not turned:
-                raise
-            raise self._session_broken(job, f"the daemon broke the protocol ({e})") from e
+                raise self._session_broken(job, "the connection failed (not the daemon's end of stream)") from None
+            except _SendStalled:
+                raise self._session_broken(job, f"a turn made no progress for {self.stall_timeout} s: the daemon is "
+                                                "not reading") from None
+            except ProtocolError as e:
+                if not turned:
+                    raise
+                raise self._session_broken(job, f"the daemon broke the protocol ({e})") from e
+        except BaseException:
+            if turned:  # the session failed after a call: a late turn of it must never meet the next job
+                self.close()
+            raise
 
     def _await_daemon_turn(self, job: str, deadline: float | None, held_from: float):
         """The daemon's next frame, while the daemon holds the turn. FD14's rule, on bytes:
@@ -1185,7 +1188,10 @@ class Client:
             while True:
                 msg = self._recv_message(time.monotonic() + self.stall_timeout)
                 if isinstance(msg, protocol.Result) and msg.request == request:
-                    return self._finish(job, msg)
+                    try:
+                        return self._finish(job, msg)
+                    finally:
+                        self.close()  # a write on it failed: the connection is not used again
         except (_Lost, _Broken, _Timeout, _Stalled, ProtocolError):
             pass
         raise self._session_broken(job, "a turn could not be written (the connection failed) and no Result followed")

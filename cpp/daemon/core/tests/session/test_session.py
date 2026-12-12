@@ -18,6 +18,7 @@ from pathlib import Path
 import pytest
 
 from palladion.client import DaemonDied, DeadlineExceeded, JobFailed, protocol
+from palladion.client import wire_fb as w
 from palladion.client.client import AnswerStalled, ReentrantCall, SessionCall, SessionEnded
 from session_helpers import (WAIT, FakeDaemon, Raw, alive, answer, end, finish_runtime, in_thread, make_runtime,
                              package_is_whole, query, rebuild, script, transcript, wait_for, writes)
@@ -260,6 +261,31 @@ def test_session_old_turn_cannot_advance(rt):
     refused(raw, 3, "a grant this session never sent")
 
 
+def test_session_turn_before_its_grant_is_flushed(rt):
+    """Session.OldTurnCannotAdvance, a turn formed before its grant's frame was all written: a
+    builder that has read only the front of a large Call (its grant among the bytes read) and
+    answers is refused by name, since nothing it formed can follow the whole call."""
+    rt.started_daemon()
+    raw = Raw(rt)
+    raw.submit(1, "test.session", script("timeout_ms 600000", "call @4194304"))
+    assert isinstance(raw.recv(), protocol.Queued)
+    assert isinstance(raw.recv(), protocol.Started)
+    front = raw.take(8 + 512)
+    length, _ = protocol.check_header(front[:8])
+    assert length > 4 << 20
+    padded = front[8:] + bytes(length - 512)  # the table and its grant come first; the payload last
+    m = w.Message.GetRootAs(padded, 0)
+    assert m.BodyType() == w.Body.Call
+    t = m.Body()
+    call = w.Call()
+    call.Init(t.Bytes, t.Pos)
+    assert (call.Request(), call.Call()) == (1, 1) and call.Grant()
+    raw.send(protocol.turn(1, 1, call.Grant(), writes()))
+    whole = raw.recv()  # the rest of the Call, then the refusal
+    assert isinstance(whole, protocol.Call) and whole.grant == call.Grant(), whole
+    refused(raw, 1, "a turn before the daemon's frame granting it was all written")
+
+
 # --------------------------------------------------------------------- 5
 
 
@@ -324,6 +350,28 @@ def test_session_timeout_is_cumulative(rt):
     release.write_text("go")
     refused(raw, 1, "past the per-call timeout")
     staller.close()
+
+
+def test_session_late_wakeup_is_not_charged(rt):
+    """Session.TimeoutIsCumulative, a daemon that wakes late: the whole daemon is held (SIGSTOP)
+    while it waits for the builder, the builder's query arrives whole meanwhile, and the daemon
+    resumes past the budget. The query was there before the daemon looked: it is on time, and
+    so is the answer after its value."""
+    pid = rt.started_daemon()
+    raw, c1 = session(rt, script("timeout_ms 1000", STATES, *serve_lines((R1, A)), "call 01"))
+    time.sleep(0.1)  # the daemon back in its wait
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        raw.send(query(1, c1, 0, R1, A))
+        time.sleep(1.5)
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    v = raw.recv()
+    assert isinstance(v, protocol.Value), v
+    raw.send(answer(1, v, writes(b"y")))
+    done = raw.recv()
+    assert isinstance(done, protocol.Result) and done.status == 0, done
+    assert transcript(done.payload)[0] == "call 1 answer 79 queries 1"
 
 
 # --------------------------------------------------------------------- 6
@@ -469,7 +517,9 @@ def test_publish_overlap_one_destination(rt):
     bodies = [script(f"call 0{i}", f"answered {ready[i - 1]}", f"after_hold {go}", f"publish {dest} {size}")
               for i in (1, 2, 3)]
     clients = [rt.client() for _ in bodies]
-    runs = [in_thread(c.call, "test.session", b, deadline=120.0, on_call=answering()) for c, b in zip(clients, bodies)]
+    # Each session answers differently, so each publishes different bytes and a torn file shows.
+    runs = [in_thread(c.call, "test.session", b, deadline=120.0, on_call=answering(answers={1: writes(b"s%d" % i)}))
+            for i, (c, b) in enumerate(zip(clients, bodies))]
     stop, seen, torn = threading.Event(), [0], []
 
     def read():
@@ -489,6 +539,7 @@ def test_publish_overlap_one_destination(rt):
     for t, out in runs:
         t.join(WAIT)
         assert not isinstance(out[0], BaseException), out
+    assert len({tuple(transcript(out[0].payload)) for _, out in runs}) == 3  # three different packages
     stop.set()
     reader.join(WAIT)
     assert seen[0] > 0
@@ -565,6 +616,51 @@ def test_session_parked_beside_the_worker(rt):
     wait_for(lambda: not alive(pid), "the stopped daemon to exit")
 
 
+def test_session_result_outlives_the_idle_limit(rt):
+    """Session.ParkedBesideTheWorker, idle expiry as a parked job finishes: the daemon has been
+    past its idle limit since the job's Submit, the job ends while the loop is kept busy by
+    another connection's traffic, and its Result is delivered: a finished job whose Result is
+    not yet sent is work, so the daemon is not idle. Then, idle, it exits on its limit."""
+    path = rt.dir / "idle-result.sock"
+    starter = rt.client(idle_exit="1")
+    starter.socket = path
+    pid = starter.connect().pid
+    starter.close()
+    for round_ in range(3):
+        answered, go = rt.dir / f"answered-{round_}", rt.dir / f"go-{round_}"
+        holder = Raw(rt, path)
+        holder.submit(1, "test.session", script("timeout_ms 600000", "call 01", f"answered {answered}",
+                                                f"after_hold {go}"))
+        c1 = holder.until(protocol.Call)
+        holder.send(answer(1, c1, writes()))
+        wait_for(answered.exists, "the answer to be taken")
+        time.sleep(1.5)  # past the idle limit: only the working job keeps the daemon
+        spammer = Raw(rt, path)
+        stop = threading.Event()
+
+        def spam():
+            noise = protocol.withdraw(99) * 64  # a request it never had: read, and ignored
+            while not stop.is_set():
+                try:
+                    spammer.send(noise)
+                except OSError:
+                    return
+
+        noisy = threading.Thread(target=spam, daemon=True)
+        noisy.start()
+        try:
+            go.write_text("go")
+            done = holder.recv()
+        finally:
+            stop.set()
+            noisy.join(WAIT)
+        assert isinstance(done, protocol.Result) and done.status == 0, (round_, done)
+        assert alive(pid)
+        holder.close()
+        spammer.close()
+    wait_for(lambda: not alive(pid), "the daemon, now idle, to exit on its limit")
+
+
 # --------------------------------------------------------------------- 12
 
 
@@ -597,6 +693,45 @@ def test_client_no_reentrant_call(rt):
     wait_for(lambda: "the client closed its connection" in rt.log_text(), "the daemon to end the session")
     # The client is usable again.
     assert transcript(c.call("test.session", script("call 01"), deadline=60.0, on_call=answering()).payload)
+
+
+def test_client_failed_session_leaves_no_late_turn(rt):
+    """Client.NoReentrantCall, the connection after a session that failed: a handler slower than
+    the daemon's per-call budget sends its answer after the job has failed by its clock. The
+    failure is reported as the job's, and the same client's next job meets nothing of that
+    session's."""
+    c = rt.client()
+
+    def slow(call):
+        time.sleep(0.4)
+        return writes()
+
+    with pytest.raises(JobFailed, match="past the per-call timeout"):
+        c.call("test.session", script("timeout_ms 100", "call 01"), deadline=60.0, on_call=slow)
+    assert c.call("test.echo", b"next", deadline=60.0).payload == b"next"
+
+
+def test_client_interrupted_query_releases_the_connection(rt, monkeypatch):
+    """Client.NoReentrantCall, a query interrupted while the daemon serves it: the interrupt
+    reaches the caller, and the same client's next job meets nothing of that session's."""
+    c = rt.client()
+
+    class Interrupt(BaseException):
+        pass
+
+    def interrupted(*args, **kwargs):
+        raise Interrupt()
+
+    def handler(call):
+        monkeypatch.setattr(c, "_await_daemon_turn", interrupted)
+        call.query(R1, A)
+        return writes()
+
+    body = script("timeout_ms 60000", "serve_ms 300", STATES, *serve_lines((R1, A)), "call 01")
+    with pytest.raises(Interrupt):
+        c.call("test.session", body, deadline=60.0, on_call=handler)
+    monkeypatch.undo()
+    assert c.call("test.echo", b"next", deadline=60.0).payload == b"next"
 
 
 # --------------------------------------------------------------------- 13

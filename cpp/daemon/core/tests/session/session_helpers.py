@@ -142,9 +142,9 @@ def finish_runtime(runtime: Runtime) -> None:
 class Raw:
     """A builder that speaks frames itself: Hello, then Submits and Turns of its choosing."""
 
-    def __init__(self, rt: Runtime):
+    def __init__(self, rt: Runtime, path: Path | None = None):
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-        self.sock.connect(str(rt.socket))
+        self.sock.connect(str(path or rt.socket))
         self.buf = bytearray()
         self.send(protocol.hello(build_id_of(DAEMON), "session test raw builder"))
         assert isinstance(self.recv(), protocol.Welcome)
@@ -177,6 +177,20 @@ class Raw:
                     raise AssertionError(f"the stream ended mid-frame ({len(self.buf)} bytes)")
                 return None
             self.buf += chunk
+
+    def take(self, n: int, timeout: float = WAIT) -> bytes:
+        """The next `n` bytes of the stream, read with as few reads as gets them (each of at
+        most 64 KiB), left in the buffer."""
+        end_at = time.monotonic() + timeout
+        while len(self.buf) < n:
+            left = end_at - time.monotonic()
+            if left <= 0 or not select.select([self.sock], [], [], left)[0]:
+                raise AssertionError(f"{n} bytes did not arrive within {timeout} s (have {len(self.buf)})")
+            chunk = self.sock.recv(1 << 16)
+            if not chunk:
+                raise AssertionError(f"the stream ended after {len(self.buf)} of {n} bytes")
+            self.buf += chunk
+        return bytes(self.buf[:n])
 
     def recv(self, timeout: float = WAIT):
         body = self.frame(timeout)

@@ -335,10 +335,11 @@ void Server::read_conn(std::uint64_t id, Conn& c) {
   c.read_from = c.seen_empty;  // what this read completes arrived after this moment
   std::uint8_t buf[1 << 16];
   while (!c.closing) {
+    const auto before = Clock::now();  // an empty read proves the socket empty no earlier than this
     const ssize_t n = ::read(c.fd, buf, sizeof buf);
     if (n < 0 && errno == EINTR) continue;
     if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-      c.seen_empty = Clock::now();
+      c.seen_empty = before;
       return;
     }
     if (n <= 0) {
@@ -453,10 +454,13 @@ void Server::judge_sessions() {
 }
 
 int Server::poll_timeout_ms() const {
+  // While a client holds a turn, the loop looks at least every kSessionSample, so that a
+  // socket's last confirmed-empty moment trails its turn's arrival by no more than that.
+  constexpr auto kSessionSample = std::chrono::milliseconds(20);
   auto until = Clock::now() + std::chrono::seconds(1);
   for (const auto& [id, c] : conns_) {
     if (!c.session) continue;
-    if (const auto d = c.session->next_deadline(); d && *d < until) until = *d;
+    if (const auto d = c.session->next_deadline()) until = std::min({until, *d, Clock::now() + kSessionSample});
   }
   const auto left = std::chrono::ceil<std::chrono::milliseconds>(until - Clock::now()).count();
   return static_cast<int>(std::clamp<long long>(left, 0, 1000));
@@ -600,30 +604,33 @@ int Server::run() {
       fds.push_back({c.fd, events, 0});
       ids.push_back(id);
     }
-    // Two polls: a snapshot that takes no time, then, only when nothing is ready, the wait.
-    // A connection the snapshot finds unreadable held nothing then, and one the wait finds
-    // readable had nothing until the wait ended; one readable at the snapshot keeps the last
-    // moment it was seen empty. So a turn's arrival is never placed later than the loop
-    // could know it, and time the loop spent elsewhere is never charged to a client.
+    // When a connection last held nothing to read is what bounds a client's turn from below
+    // (Y8's per-call clock: the daemon's lateness in reading is never charged). Only an
+    // observation the loop is sure of counts: a poll that finds a socket unreadable proves it
+    // empty no earlier than the moment before that poll was called, since the loop may be
+    // descheduled between the kernel's check and its own clock. So a snapshot poll that takes
+    // no time comes first, and the wait after it is cut to kSessionSample while a client holds
+    // a turn: each turn's charge then ends at most that much before its arrival.
     const auto snapshot = Clock::now();
     int r = ::poll(fds.data(), fds.size(), 0);
-    bool waited = false;
+    Clock::time_point confirmed = snapshot;
     if (r == 0) {
-      waited = true;
+      confirmed = Clock::now();
       r = ::poll(fds.data(), fds.size(), poll_timeout_ms());
     }
-    const auto woke = Clock::now();
     if (r < 0 && errno != EINTR) {
       say("poll: %s", std::strerror(errno));
       why = "poll failed";
       break;
     }
-    for (std::size_t i = first_conn; i < fds.size(); ++i) {
+    for (std::size_t i = first_conn; r >= 0 && i < fds.size(); ++i) {  // an interrupted poll proves nothing
       const auto it = conns_.find(ids[i - first_conn]);
       if (it == conns_.end()) continue;
-      if (waited) {
-        it->second.seen_empty = woke;
-      } else if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
+      // Readable now: it was empty when the snapshot found nothing ready (r was 0 then),
+      // else at the last moment seen before.
+      if (!(fds[i].revents & (POLLIN | POLLHUP | POLLERR))) {
+        it->second.seen_empty = confirmed;
+      } else if (confirmed != snapshot) {
         it->second.seen_empty = snapshot;
       }
     }

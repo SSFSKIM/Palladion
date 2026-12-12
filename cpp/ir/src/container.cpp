@@ -189,22 +189,25 @@ std::optional<std::vector<std::uint8_t>> read_file(const std::filesystem::path& 
 
 namespace {
 
-// Creates a temporary no other writer can open: beside `path` (so the rename stays on one
-// file system and is atomic), named by this process, a per-process counter and a random
-// word, and created with O_EXCL, so a name that exists already is never reused. Mode 0666
-// less the umask, as the file the rename replaces it with would have been created.
+// Creates a temporary no other writer can open: in `path`'s directory (so the rename stays
+// on one file system and is atomic), under a short fixed-prefix name of its own (so a
+// destination whose name is near the file system's limit still has a temporary), named by
+// this process, a per-process counter and a random word, and created with O_EXCL, so a
+// name that exists already is never reused. Mode 0666 less the umask, as the file the
+// rename replaces it with would have been created.
 int open_private_temporary(const std::filesystem::path& path, std::filesystem::path& tmp, std::string& error) {
   static std::atomic<std::uint64_t> counter{0};
   static const std::uint64_t salt = [] {
     std::random_device rd;
     return (std::uint64_t{rd()} << 32) ^ rd();
   }();
+  const std::filesystem::path dir = path.parent_path();
   for (int attempt = 0; attempt < 64; ++attempt) {
-    char suffix[64];
-    std::snprintf(suffix, sizeof suffix, ".tmp.%d.%llu.%016llx", static_cast<int>(::getpid()),
+    char name[96];
+    std::snprintf(name, sizeof name, ".pld-tmp.%d.%llu.%016llx", static_cast<int>(::getpid()),
                   static_cast<unsigned long long>(counter.fetch_add(1)),
                   static_cast<unsigned long long>(salt ^ (std::uint64_t(attempt) * 0x9E3779B97F4A7C15ull)));
-    tmp = path.string() + suffix;
+    tmp = dir.empty() ? std::filesystem::path(name) : dir / name;
     const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0666);
     if (fd >= 0) return fd;
     if (errno != EEXIST) {

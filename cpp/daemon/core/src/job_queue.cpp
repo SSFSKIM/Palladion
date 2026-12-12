@@ -188,6 +188,10 @@ void SessionChannel::offer(TurnIn turn, SteadyClock::time_point arrived) {
     return refuse_locked("a turn for call " + std::to_string(turn.call) + " while call " + std::to_string(call_) +
                          " is outstanding");
   }
+  // The turn is the client's only once the frame granting it is all written: a turn formed
+  // from part of it (a grant read in a large frame's prefix) would let the client skip the
+  // rest, and the stall bound with it.
+  if (!flushed_at_) return refuse_locked("a turn before the daemon's frame granting it was all written");
   if (turn.query) {
     if (turn.index != next_index_) {
       return refuse_locked("query index " + std::to_string(turn.index) + " where " + std::to_string(next_index_) +
@@ -260,9 +264,10 @@ JobQueue::JobQueue(std::string build_id, std::function<void()> wake)
     : build_id_(std::move(build_id)), wake_(std::move(wake)) {}
 
 JobQueue::~JobQueue() {
-  // stop() joins every session thread before a clean exit; any other exit is _Exit.
+  // stop() joins every session thread before a clean exit, and any other exit is _Exit; a
+  // thread still here has returned (live_sessions_ counts it until then), so joining is brief.
   for (SessionThread& s : sessions_) {
-    if (s.thread.joinable()) s.thread.detach();
+    if (s.thread.joinable()) s.thread.join();
   }
 }
 
@@ -316,7 +321,8 @@ std::deque<JobEvent> JobQueue::take_events() {
 
 bool JobQueue::idle() {
   std::lock_guard lock(m_);
-  return queue_.empty() && state_ == State::Idle && live_sessions_ == 0;
+  // A parked job's Result still in events_ is work not yet delivered: not idle.
+  return queue_.empty() && state_ == State::Idle && live_sessions_ == 0 && events_.empty();
 }
 
 std::size_t JobQueue::parked() {
@@ -391,11 +397,14 @@ void JobQueue::run_session(QueuedJob job) {
     }
     cv_.notify_all();
   });
+  // Launched and registered under the lock: its completion takes the lock too, so it can
+  // never become visible (to stop(), above all) before the thread is in sessions_.
+  std::unique_lock lock(m_);
   std::thread thread([this, job = std::move(job), parked, done]() mutable {
     JobEvent event = run_job(job);
     event.reply.shutdown = false;  // only the worker's own shutdown job stops the daemon
     {
-      std::lock_guard lock(m_);
+      std::lock_guard done_lock(m_);
       --live_sessions_;
       *done = true;
       if (*parked) {
@@ -410,7 +419,6 @@ void JobQueue::run_session(QueuedJob job) {
     cv_.notify_all();
     wake_();
   });
-  std::unique_lock lock(m_);
   sessions_.push_back(SessionThread{std::move(thread), done});
   cv_.wait(lock, [&] { return worker_session_parked_ || worker_session_done_; });
   if (worker_session_parked_ && state_ == State::Running) state_ = State::Idle;
