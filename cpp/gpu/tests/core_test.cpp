@@ -1878,6 +1878,35 @@ TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
     EXPECT_TRUE(granted);
 }
 
+// A frame whose growth waits is held by nothing of the device's: when its handles go it goes, the growth is refused,
+// and what it reserved comes back.
+TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
+    Fixture f;
+    auto b = f.admit(30 * KiB);
+    std::weak_ptr<Frame> gone;
+    struct Seen {
+        bool called = false, granted = true;
+        std::string why;
+    };
+    auto seen = std::make_shared<Seen>();  // the closure owns what it writes: it may be delivered late
+    {
+        auto a = f.admit(30 * KiB);
+        gone = a;
+        EXPECT_EQ(a->grow(1, 6 * KiB,
+                          [seen](bool ok, const std::string& w) {
+                              seen->called = true, seen->granted = ok, seen->why = w;
+                          }),
+                  Grow::Waiting);
+    }
+    EXPECT_TRUE(gone.expired()) << "the waiting growth holds its frame";
+    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), {30 * KiB, 0, 0, 0, {}}).frame) << "its reservation did not come back";
+    // Its refusal is delivered by a call that runs callbacks (a destructor's wait for one).
+    b->release();
+    EXPECT_TRUE(seen->called);
+    EXPECT_FALSE(seen->granted);
+    EXPECT_NE(seen->why.find("released"), std::string::npos) << seen->why;
+}
+
 // ---- The frame pool (gpu.h, "Release") -------------------------------------------------------------------------------
 
 constexpr uint64_t MiB = 1024 * KiB;

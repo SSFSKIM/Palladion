@@ -1295,10 +1295,12 @@ Grow FrameImpl::grow(uint32_t key, uint64_t bytes, std::function<void(bool, cons
             } else {
                 result = Grow::Waiting;
                 waiting = true, waitBytes = size, waitKey = key;
-                // A refusal by the circle rule also refuses the stream slots that wait for it.
-                auto self = shared_from_this();
-                waitDone = [self, key, done](bool granted, const std::string& why) {
-                    if (!granted) {
+                // A refusal by the circle rule also refuses the stream slots that wait for it. The frame is held
+                // weakly: a frame whose handles all go is released, which refuses the growth (and a frame gone has no
+                // recordings left to refuse streams of).
+                std::weak_ptr<FrameImpl> weak = shared_from_this();
+                waitDone = [weak, key, done](bool granted, const std::string& why) {
+                    if (auto self = granted ? nullptr : weak.lock()) {
                         Deferred dd;
                         {
                             DevLock ll(self->dev_->m_);
