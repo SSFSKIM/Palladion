@@ -26,6 +26,10 @@ target_compile_options(pld_rhi_rules_test PRIVATE "-fmacro-prefix-map=${CMAKE_SO
 pld_test(pld_rhi_sync_test SOURCES tests/sync_test.cpp tests/sync_model.cpp tests/sync_check_test.cpp DEPS pld_rhi)
 target_compile_options(pld_rhi_sync_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
 
+# The upload staging pool's policy, without a GPU.
+pld_test(pld_rhi_staging_test SOURCES tests/staging_test.cpp DEPS pld_rhi)
+target_compile_options(pld_rhi_staging_test PRIVATE "-fmacro-prefix-map=${CMAKE_SOURCE_DIR}/=")
+
 add_subdirectory(tests/battery)
 
 # The Vulkan drivers stay loaded between devices (a GPU test, in a process of its own).

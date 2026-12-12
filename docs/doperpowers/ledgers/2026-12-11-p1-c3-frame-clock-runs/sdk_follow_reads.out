@@ -1,0 +1,18 @@
+FadeIn(shift=RIGHT) center read: Vector([Div(Add(read(Path.anchor_box[0]), read(Path.anchor_box[3])), 2.0), Div(Add(read(Path.anchor_box[1]), read(Path.anchor_box[4])), 2.0), Div(Add(read(Path.anchor_box[2]), read(Path.anchor_box[5])), 2.0)]) width read: Sub(read(Path.points_box[3]), read(Path.points_box[0]))
+  tracks: [('sq', 'Opacity'), ('sq', 'Translation')]
+  frame 0 center (transform of base points) (-1.0, 0.0, 0.0) width 2.0
+  frame 1 center (transform of base points) (-0.846, 0.0, 0.0) width 2.0
+  frame 2 center (transform of base points) (-0.154, 0.0, 0.0) width 2.0
+  frame 3 center (transform of base points) (0.0, 0.0, 0.0) width 2.0
+GrowFromCenter center read: Vector([Div(Add(read(Path.anchor_box[0]), read(Path.anchor_box[3])), 2.0), Div(Add(read(Path.anchor_box[1]), read(Path.anchor_box[4])), 2.0), Div(Add(read(Path.anchor_box[2]), read(Path.anchor_box[5])), 2.0)]) width read: Sub(read(Path.points_box[3]), read(Path.points_box[0]))
+  tracks: [('sq', 'Scale'), ('sq', 'Translation')]
+  frame 0 center (transform of base points) (0.0, 0.0, 0.0) width 0.0
+  frame 1 center (transform of base points) (0.0, 0.0, 0.0) width 0.308
+  frame 2 center (transform of base points) (0.0, 0.0, 0.0) width 1.692
+  frame 3 center (transform of base points) (0.0, 0.0, 0.0) width 2.0
+Create center read: Vector([Div(Add(read(Path.anchor_box[0]), read(Path.anchor_box[3])), 2.0), Div(Add(read(Path.anchor_box[1]), read(Path.anchor_box[4])), 2.0), Div(Add(read(Path.anchor_box[2]), read(Path.anchor_box[5])), 2.0)]) width read: Sub(read(Path.points_box[3]), read(Path.points_box[0]))
+  tracks: [('sq', 'TrimEnd')]
+  frame 0 center (transform of base points) (0.0, 0.0, 0.0) width 2.0
+  frame 1 center (transform of base points) (0.0, 0.0, 0.0) width 2.0
+  frame 2 center (transform of base points) (0.0, 0.0, 0.0) width 2.0
+  frame 3 center (transform of base points) (0.0, 0.0, 0.0) width 2.0

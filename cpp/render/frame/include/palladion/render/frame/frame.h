@@ -91,7 +91,9 @@
 // with a serial after the renderer was made and at or before the frame's last serial (rhi.h:
 // SubmitOutcome, Device::failedBetween). Uploads cached across frames ride the next submission on the
 // device, whoever made it (Tier 1's meshes and Slug cards, the view tables, the pre-pass's buffers), so
-// a failure anywhere in that window may have left what later frames read wrong. Otherwise finish
+// a failure anywhere in that window may have left what later frames read wrong. An upload refused
+// for want of staging memory is one such failure (C1 K2.i): it fails the submission it would have
+// ridden (rhi.h, writeBuffer), so a cached upload that never landed spends the renderer. Otherwise finish
 // throws FrameFailed, a std::runtime_error carrying FRAME_SUBMISSION_FAILED (never a Refused: the input
 // was not wrong; the device's rhi::SubmissionFailed nested when the frame's own submission failed); the
 // ticket ends, the slot is consumed, and nothing of the frame is returned. So the failed frame and
@@ -206,8 +208,9 @@ struct FrameStats {
   // records Tier0 only in its first recording, so there it has neither a time nor a missing bracket.
   std::array<PassTime, kPassCount> passes{};
   // The expression pre-pass's evaluation passes over every recording of the frame, by evaluator
-  // (expr::PrepassStats: tape_dispatches, kernel_dispatches). The two evaluators' frames are
-  // bit-identical, so this is how a caller tells which one ran; both 0 without KernelGeometry draws.
+  // (expr::PrepassStats: tape_dispatches, kernel_dispatches). The two evaluators' frames agree within
+  // S5's tolerance and not bit for bit (render/expr/prepass.h), so a picture need not show which one
+  // ran: these counts tell a caller. Both 0 without KernelGeometry draws.
   std::uint64_t prepass_tape = 0;
   std::uint64_t prepass_kernel = 0;
   std::uint64_t tier1_bytes = 0;   // Tier 1's device memory after the frame (tier1::Tier1Pass::device_bytes)

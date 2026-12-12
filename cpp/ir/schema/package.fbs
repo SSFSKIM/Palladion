@@ -112,8 +112,8 @@ table Read {
   /// activation: the value at that instant with every clip of positive length that
   /// starts then left out (an absolute one leaves its property at its current value,
   /// an additive one adds nothing), clips that end then included. Valid only inside
-  /// a ProgressClip's or a Warp's expression. A captured read is no edge of the
-  /// read-cycle check: a capture looks only backwards (C3 AD7).
+  /// a ProgressClip's or a Warp's expression, or a StepClip's step. A captured read is
+  /// no edge of the read-cycle check: a capture looks only backwards (C3 AD7).
   captured:bool (id: 4);
   /// The node whose coordinates a World, AnchorBox or PointsBox read answers in: the
   /// node itself or one of its ancestors. The read is then taken through the product of
@@ -758,7 +758,37 @@ table WarpClip {
   smooth_handles:bool (id: 1);
 }
 
-union ClipContent { Tween, ExprClip, Spring, ProgressClip, WarpClip }
+/// The property follows a recurrence that the build iterates once per frame (C3 AD13)
+/// and bakes: sample 0, at the clip's solved start, is the property's current value on
+/// the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
+/// `step` (n outputs) with Param 0 the clip's linear progress there (j / N for a clip of
+/// N frames: exactly 1 at sample N, below 1 before it), Params 1..n sample j - 1, Param
+/// n+1 the time since the clip's start as ProgressClip's Param n+1, and Param n+2 the
+/// frame period in seconds (a frame's Flicks, one division by 705,600,000). Read leaves
+/// marked captured are taken at the clip's start. Every other read is taken at the frame
+/// being stepped, in the state a frame shows (the last step, at the clip's end, in the
+/// left limit of that instant), when every step clip advancing at that frame that its
+/// value can depend on stands earlier than this one; otherwise at the previous frame,
+/// as that frame shows it. "Can depend on" is by reach: over every branch of an
+/// expression and by the spans of the clips in force, never by values, so the engine
+/// can check it at load, and a player can reproduce it without evaluating anything. C
+/// stands earlier than C' iff order(C) < order(C'). Clips of equal order are
+/// simultaneous: each reads the others, and anything that can depend on them, at the
+/// previous frame. Baked.tracks names its samples v[0..N] (a BakedTrackData every
+/// frame). The clip's kind decides the interpolation, and a step clip's bake carries no
+/// derivatives. Evaluation reads only the samples: at a time t, with i = floor((t -
+/// start) / frame) in integer Flicks, v[i], copied, for a property the property
+/// registry marks discrete (today Visible and Choice) and for any property when t is a
+/// frame's start; otherwise v[i] and v[i+1] mixed at u = (t - frame i's start) / frame
+/// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
+/// property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
+/// baked: no runtime input may reach it.
+table StepClip {
+  step:ExprRef (id: 0, baked_sink);
+  order:uint (id: 1);
+}
+
+union ClipContent { Tween, ExprClip, Spring, ProgressClip, WarpClip, StepClip }
 
 /// A clip spans the solved [start, end) of its timing interval, half-open; a
 /// track's last clip holds its end value.
@@ -950,7 +980,9 @@ table ResolvedFrom {
   predecessor:int (id: 2);
 }
 
-/// A stateful domain's bake: a BakedTrackData resource sampled by domain-local time.
+/// A stateful domain's bake: a BakedTrackData resource sampled by domain-local time,
+/// for a Spring or a StepClip. The clip's kind decides how it is read: a Spring's has
+/// values and derivatives, a StepClip's one sample per frame and no derivatives.
 table BakedTrack {
   track:uint (id: 0);
   clip:uint (id: 1);

@@ -1,7 +1,7 @@
 """What Manim draws at the end of the scenes `test_owners.py` refuses, as written for Manim
 (C3 V3): the pinned Manim CE 0.20.1's dry run.
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I python/palladion/timeline/tests/scenelist_gen/owners_manim.py
+    env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 ~/.local/share/palladion-spikes/s2/venv/bin/python -P -s python/palladion/timeline/tests/scenelist_gen/owners_manim.py
 
 writes `owners_manim.json` beside this file (given case names, only their entries and the
 held members they record, keeping the rest: the generated cases' shape keys are this process's hashes). Each scene is the unported form of a test's
@@ -14,7 +14,7 @@ each refusal's remedy as worded and compare what the remedied scene draws with t
 generator, its transforms weighted to `ReplacementTransform`, so more of them write into
 a named group), kept where the SDK can write them: no `Transform` (refused there), no
 replacement with its flag set off, adds only before the first play. Each is played as
-`generate.py` plays one, with every named group's members after each play.
+`generate.py` plays one, with every named group's members at each play's start and after it.
 """
 
 from __future__ import annotations
@@ -727,8 +727,15 @@ def generated() -> tuple[list, dict]:
 
 
 def main() -> None:
+    import subprocess
     import sys
 
+    spec = importlib.util.spec_from_file_location("generate", Path(__file__).resolve().parent / "generate.py")
+    gen = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(gen)
+    gen.require_hash_seed()
+    tex = {t: subprocess.run([t, "--version"], capture_output=True, text=True, check=True).stdout.splitlines()[0]
+           for t in ("latex", "dvisvgm")}  # the TeX MathTex compiles through (generate.py's docstring)
     only = sys.argv[1:]  # case names: those entries rewritten, the rest of the file kept as it is
     if only:
         out = json.loads(OUT.read_text())
@@ -738,10 +745,12 @@ def main() -> None:
                 s.setup()
                 out[case.__name__] = case(s)
         out["held"].update(HELD)  # the members the selected cases record, beside the rest
+        out["hash_seed"], out["tex"] = gen.HASH_SEED, tex
         OUT.write_text(json.dumps(out, separators=(",", ":")) + "\n")
         print(f"{only} -> {OUT.name}")
         return
-    out = {"manim": M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/owners_manim.py"}
+    out = {"manim": M.__version__, "generator": "python/palladion/timeline/tests/scenelist_gen/owners_manim.py",
+           "hash_seed": gen.HASH_SEED, "tex": tex}
     for case in CASES:
         s = _Scene()
         s.setup()

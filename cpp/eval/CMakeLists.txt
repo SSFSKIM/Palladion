@@ -12,6 +12,7 @@ pld_library(pld_eval
           src/curve_clip.cpp
           src/frame_of.cpp
           src/lattice_lines.cpp
+          src/step_bake.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -27,7 +28,7 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_clip_test.cpp tests/frame_of_test.cpp DEPS pld_ir_build)
+  tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp

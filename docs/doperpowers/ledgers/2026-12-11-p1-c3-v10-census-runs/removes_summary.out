@@ -1,0 +1,79 @@
+# remove rerun, every frame through the release's loop: 13 units, 19 scenes, raised 0
+removes of a changed family's member or owner: 566 in 19 scenes
+  member inside the owner: 378
+  member inside another list member: 77
+  member, not in the scene at all (nothing to remove): 70
+  member, on the list in its own right (no split): 21
+  owner itself (on the list): 14
+  owner itself (inside VGroup): 4
+  owner itself (inside None): 2
+
+splits (455 removed objects in 24 remove calls; a call's gains counted once): the removed member a padding copy 161; the list gains 29 members in place of the holders, 8 of them padding copies (0 with points), 0 with points
+  between plays 426, inside a play 29 (by {'FadeOut': 29, '_MethodAnimation': 19})
+
+by scene:
+  amc10-u2c07-recursion-telescoping/source/scenes.py S02_FirstTerms: 1 removes, through ['TransformFromCopy at scenes.py:93']
+     scenes.py:137: 1 x member inside the owner in 1 calls; removed padding 0; list gains 1 (0 padding)
+  amc10-u7c01-first-fifteen/source/scenes.py S06_DigitSolve: 13 removes, through ['TransformFromCopy at scenes.py:438']
+     scenes.py:442: 12 x member inside another list member in 1 calls; removed padding 8; list gains 0 (0 padding)
+     scenes.py:442: 1 x owner itself (inside VGroup) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  amc10-u7c01-first-fifteen/source/scenes.py S12_CycleSolve: 7 removes, through ['_MethodAnimation at scenes.py:1022']
+     scenes.py:1027: 6 x member inside another list member in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:1027: 1 x owner itself (inside VGroup) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  ap2-u12c03-induction-faraday/source/scenes.py S06_Coil: 70 removes, through ['TransformFromCopy at scenes.py:681']
+     scenes.py:707: 70 x member, not in the scene at all (nothing to remove) in 1 calls; removed padding 45; list gains 0 (0 padding)
+  apchem-u4c01-evidence-equations-particulate/source/repair/scenes.py S07_CompleteIonic: 110 removes, through ['TransformFromCopy at repair/scenes.py:1208', 'TransformFromCopy at repair/scenes.py:1211', 'TransformFromCopy at repair/scenes.py:1215']
+     repair/scenes.py:1225: 110 x member inside the owner in 1 calls; removed padding 39; list gains 0 (0 padding)
+  apchem-u4c01-evidence-equations-particulate/source/repair/scenes.py S09_SameEvent: 33 removes, through ['TransformFromCopy at repair/scenes.py:1361', 'TransformFromCopy at repair/scenes.py:1363', 'TransformFromCopy at repair/scenes.py:1381']
+     repair/scenes.py:1374: 3 x member inside the owner in 3 calls; removed padding 0; list gains 7 (1 padding)
+     repair/scenes.py:1374: 4 x member, on the list in its own right (no split) in 4 calls; removed padding 0; list gains 0 (0 padding)
+     repair/scenes.py:1383: 19 x member inside the owner in 1 calls; removed padding 5; list gains 0 (0 padding)
+     repair/scenes.py:1383: 2 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     repair/scenes.py:1388: 1 x owner itself (inside None) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     repair/scenes.py:1397: 3 x member, on the list in its own right (no split) in 3 calls; removed padding 1; list gains 0 (0 padding)
+     repair/scenes.py:1397: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  apchem-u4c01-evidence-equations-particulate/source/scenes.py S07_CompleteIonic: 110 removes, through ['TransformFromCopy at scenes.py:1208', 'TransformFromCopy at scenes.py:1211', 'TransformFromCopy at scenes.py:1215']
+     scenes.py:1225: 110 x member inside the owner in 1 calls; removed padding 39; list gains 0 (0 padding)
+  apchem-u4c01-evidence-equations-particulate/source/scenes.py S09_SameEvent: 33 removes, through ['TransformFromCopy at scenes.py:1361', 'TransformFromCopy at scenes.py:1363', 'TransformFromCopy at scenes.py:1381']
+     scenes.py:1374: 3 x member inside the owner in 3 calls; removed padding 0; list gains 7 (1 padding)
+     scenes.py:1374: 4 x member, on the list in its own right (no split) in 4 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:1383: 19 x member inside the owner in 1 calls; removed padding 5; list gains 0 (0 padding)
+     scenes.py:1383: 2 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:1388: 1 x owner itself (inside None) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:1397: 3 x member, on the list in its own right (no split) in 3 calls; removed padding 1; list gains 0 (0 padding)
+     scenes.py:1397: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  c46val-u1c02-elimination/source/S05_BackSub.py S05_BackSub: 1 removes, through ['TransformFromCopy at S05_BackSub.py:40']
+     S05_BackSub.py:46: 1 x member inside the owner in 1 calls; removed padding 0; list gains 4 (0 padding)
+  calcab-u6c07-integration-strategy/source/repair/scenes.py S03_FirstPayoff: 3 removes, through ['TransformFromCopy at repair/scenes.py:244', 'TransformFromCopy at repair/scenes.py:252']
+     repair/scenes.py:307: 1 x member inside the owner in 1 calls; removed padding 0; list gains 4 (3 padding)
+     repair/scenes.py:307: 1 x member, on the list in its own right (no split) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     repair/scenes.py:307: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  calcab-u6c07-integration-strategy/source/repair/scenes.py S10_MixedNumerator: 2 removes, through ['TransformFromCopy at repair/scenes.py:1046']
+     repair/scenes.py:1071: 1 x member inside the owner in 1 calls; removed padding 0; list gains 1 (0 padding)
+     repair/scenes.py:1071: 1 x member, on the list in its own right (no split) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  calcab-u6c07-integration-strategy/source/scenes.py S03_FirstPayoff: 3 removes, through ['TransformFromCopy at scenes.py:244', 'TransformFromCopy at scenes.py:252']
+     scenes.py:307: 1 x member inside the owner in 1 calls; removed padding 0; list gains 4 (3 padding)
+     scenes.py:307: 1 x member, on the list in its own right (no split) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:307: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  calcab-u6c07-integration-strategy/source/scenes.py S10_MixedNumerator: 2 removes, through ['TransformFromCopy at scenes.py:1046']
+     scenes.py:1071: 1 x member inside the owner in 1 calls; removed padding 0; list gains 1 (0 padding)
+     scenes.py:1071: 1 x member, on the list in its own right (no split) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  geminival-u1c01-moles-mass-spectra/source/scenes.py S11_Payoff: 41 removes, through ['TransformFromCopy at scenes.py:1221']
+     scenes.py:1226: 40 x member inside the owner in 1 calls; removed padding 31; list gains 0 (0 padding)
+     scenes.py:1226: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  ladderval-u1c02-elimination/source/S06_Singular.py S06_Singular: 3 removes, through ['TransformFromCopy at S06_Singular.py:84']
+     S06_Singular.py:174: 3 x member, on the list in its own right (no split) in 3 calls; removed padding 0; list gains 0 (0 padding)
+  linalg-u4c01-determinants/source/scenes.py S09_Transpose: 61 removes, through ['Transform at scenes.py:964']
+     scenes.py:966: 59 x member inside another list member in 1 calls; removed padding 17; list gains 0 (0 padding)
+     scenes.py:966: 2 x owner itself (inside VGroup) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  linalg-u4c01-determinants/source/scenes.py S14_Cramer: 63 removes, through ['Transform at scenes.py:1467', 'TransformFromCopy at scenes.py:1493', 'TransformFromCopy at scenes.py:1499']
+     scenes.py:1468: 39 x member inside the owner in 1 calls; removed padding 3; list gains 0 (0 padding)
+     scenes.py:1468: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:1525: 21 x member inside the owner in 1 calls; removed padding 14; list gains 0 (0 padding)
+     scenes.py:1525: 2 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  quantum-u1c01-why-quantum-computers-are-fast/source/repair/scenes.py S03_NotBoth: 5 removes, through ['Transform at repair/scenes.py:285']
+     repair/scenes.py:286: 4 x member inside the owner in 1 calls; removed padding 0; list gains 0 (0 padding)
+     repair/scenes.py:286: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
+  quantum-u1c01-why-quantum-computers-are-fast/source/scenes.py S03_NotBoth: 5 removes, through ['Transform at scenes.py:285']
+     scenes.py:286: 4 x member inside the owner in 1 calls; removed padding 0; list gains 0 (0 padding)
+     scenes.py:286: 1 x owner itself (on the list) in 1 calls; removed padding 0; list gains 0 (0 padding)
