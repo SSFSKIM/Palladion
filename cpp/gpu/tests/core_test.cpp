@@ -2275,6 +2275,33 @@ TEST(Uploads, ACopyThatFailsAfterItsRangeIsRetiredStillInvalidatesItsReader) {
     }
 }
 
+// A range a segment read while it was Uploading is held by that segment only until the segment settles: retired by its
+// owner afterwards, it goes back to its budget at once, though the recording's handle is still held.
+TEST(Uploads, ARetiredRangeASettledSegmentReadWhileUploadingIsNotHeldByTheRecording) {
+    Fixture f;
+    Budget& resident = f.d().residentBudget();
+    auto range = f.d().allocate(resident, 512, "lut");
+    auto staged = f.d().stage(range);
+    ASSERT_FALSE(staged->bytes().empty());
+    ASSERT_TRUE(staged->commit());
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    ASSERT_TRUE(r->pin(range).ok());
+    const Serial s = f.submitAll(r);
+    ASSERT_NE(s, 0u);
+    f.t->completeAll();
+    ASSERT_EQ(f.d().wait(s).outcome, Outcome::Completed);
+    ASSERT_EQ(r->state(), RecordingState::Done);
+    EXPECT_EQ(resident.used(), 512u);
+    staged.reset();
+    range->retire();
+    range.reset();
+    EXPECT_EQ(resident.used(), 0u) << "the settled segment still held the retired range";
+    r.reset();
+    EXPECT_EQ(resident.used(), 0u);
+}
+
 TEST(Uploads, StagingMemoryRefusedLeavesTheRangeAllocatedAndAFailedCopyFailsItsReaders) {
     DeviceOptions o;
     o.budgets.resident = 3 * KiB;

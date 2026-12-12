@@ -3431,6 +3431,7 @@ void DeviceImpl::pump() {
             }
         }
         Outcome worst = s.failed || s.errors ? Outcome::Failed : Outcome::Completed;
+        std::vector<std::shared_ptr<RangeImpl>> settledUploads;  // let go with no lock held
         // Uploads first: they precede every segment of their submission.
         for (auto& r : s.uploads) {
             if (worst != Outcome::Completed) r->copyFailed = true;
@@ -3461,6 +3462,10 @@ void DeviceImpl::pump() {
                 for (auto& r : st.uploads)
                     if (r->copyFailed) o = Outcome::Invalidated;
             }
+            // The ranges it read while they were Uploading are needed no longer: a retired one goes back to its budget
+            // now, not when the recording's handle goes (released below, with no lock held).
+            for (auto& r : st.uploads) settledUploads.push_back(std::move(r));
+            st.uploads.clear();
             st.outcome = o;
             if (o != Outcome::Completed && worst == Outcome::Completed) worst = o;
             SegmentEventImpl ev;
@@ -3523,6 +3528,11 @@ void DeviceImpl::pump() {
         delivered_ = serial;
         cv_.notify_all();
         l.unlock();
+        if (!settledUploads.empty()) {
+            settledUploads.clear();
+            Deferred none;
+            runAll(none);  // the credits the ranges' release made
+        }
         for (auto& fn : waiters) timedHook([&] { fn(c); });
         l.lock();
         lastDeliveredAtNs_ = nowNs();
