@@ -1,0 +1,5 @@
+writers.jsonl (palladion-cpu, 8 wide, 05:09:20Z-05:51Z on 2026-12-12)  9,536 lines  c9af04e44aac4c1c41297276a836c5d8ea897351acb83398333b6feb9b608eab
+playlist.py (the ordered pass's instrument with the WRITERS=1 rider)  1817667c5e7ffe79ece691f7d26432a19f8403ced6117ddcb054ea0a6c369939
+drive.py (as run)                                                      cdbc567dbb3a5f65a6337e96f1d4de171c9c771d8bd126fdc33dc08dc011456b
+writers_summary.py                                                     e2fae366b49d682325a2a114637645dcf250592423fcef0bb597cddd65f4c83f
+(the as-run playlist.py is landed beside this file as playlist-writers.py, byte for byte; the drive.py landed beside it has the as-run file's code under the ledger's docstring, compared by syntax tree at landing)
