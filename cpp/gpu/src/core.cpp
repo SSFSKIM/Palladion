@@ -3703,6 +3703,9 @@ void DeviceImpl::pump() {
         }
         auto waiters = std::move(s.waiters);
         keep(c);
+        // The submission's state goes with no lock held: it may hold a recording's last reference, and with it the
+        // recording's hooks and what they own.
+        std::unique_ptr<SubmissionState> gone = std::move(it->second);
         subs_.erase(it);
         if (idleLocked()) becameIdle();
         delivered_ = serial;
@@ -3711,6 +3714,8 @@ void DeviceImpl::pump() {
         l.runTaken();  // what this delivery deferred (a credit's waiters, a destructor's callbacks) runs now
         settledUploads.clear();  // the ranges' last handles: a destructor runs what its credit deferred as it unlocks
         for (auto& fn : waiters) timedHook([&] { fn(c); });
+        waiters.clear();  // what the waiters own, with no lock held
+        gone.reset();
         l.lock();
         lastDeliveredAtNs_ = nowNs();
     }

@@ -804,6 +804,80 @@ TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
     EXPECT_EQ(f.d().errorCount(), 1u) << "the fault alone: the open pass's calls after it count nothing";
 }
 
+// No callback runs while its thread holds a lock of the layer's (the device's, a recording's pins or bump state, the
+// submitters'): recorders on other threads admit, record, pin, submit and let go, while this thread completes. Every
+// hook, waiter and growth callback, and the destructor of what each one owns, checks the count of layer locks held on
+// the thread it runs on (layerLocksHeld). PLD_CALLBACK_ROUNDS sets each recorder's rounds.
+TEST(Record, NoCallbackRunsWhileItsThreadHoldsALayerLock) {
+    const char* env = std::getenv("PLD_CALLBACK_ROUNDS");
+    const int rounds = env ? std::atoi(env) : 60;
+    constexpr int kRecorders = 3;
+    std::atomic<int> underLock{0}, ran{0}, destroyed{0};
+    const auto check = [&] {
+        if (detail::layerLocksHeld()) ++underLock;
+        ++ran;
+    };
+    struct Owned {  // what a callback owns: destroyed wherever its last copy goes
+        std::atomic<int>* underLock;
+        std::atomic<int>* destroyed;
+        ~Owned() {
+            if (detail::layerLocksHeld()) ++*underLock;
+            ++*destroyed;
+        }
+    };
+    const auto owned = [&] { return std::make_shared<Owned>(Owned{&underLock, &destroyed}); };
+    {
+        Fixture f;
+        Builder b;
+        const uint32_t s0 = b.scratch(1 * KiB), s1 = b.scratch(1 * KiB);
+        b.compute({{s0, W, kStageCompute}});
+        b.compute({{s1, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        const PassGraph g = b.build();
+        std::atomic<int> working{kRecorders};
+        std::vector<std::thread> recorders;
+        for (int i = 0; i < kRecorders; ++i)
+            recorders.emplace_back([&, i] {
+                for (int round = 0; round < rounds; ++round) {
+                    Reservation res;
+                    res.scratch = 4 * KiB;
+                    Admission a = f.d().admit(f.d().frameBudget(), res);
+                    if (!a.frame) {  // the budget is full: wait for room, then go on
+                        std::atomic<bool> room{false};
+                        f.d().frameBudget().whenRoom(a.roomEpoch, [&room, &check, o = owned()] {
+                            check();
+                            room = true;
+                        });
+                        while (!room.load()) std::this_thread::yield();
+                        continue;
+                    }
+                    auto range = f.d().allocate(f.d().residentBudget(), 256, "r" + std::to_string(i));
+                    if (auto st = f.d().stage(range)) st->commit();
+                    if (round % 2) (void)a.frame->grow(1, 1 * KiB, [&check, o = owned()](bool, const std::string&) {
+                        check();
+                    });
+                    auto r = f.d().record(a.frame, g);
+                    r->onSegment([&check, o = owned()](SegmentEvent&) { check(); });
+                    r->onDone([&check, o = owned()](const Completion&) { check(); });
+                    (void)r->pin(range);
+                    if (!Fixture::recordAll(*r, g)) continue;
+                    const Serial last = f.submitAll(r);
+                    if (last) f.d().onComplete(last, [&check, o = owned()](const Completion&) { check(); });
+                    if (round % 3 == 0) r->drop();
+                    a.frame->release();
+                }
+                --working;
+            });
+        while (working.load()) f.t->complete() || (std::this_thread::yield(), true);
+        for (std::thread& t : recorders) t.join();
+        f.t->completeAll();
+        f.d().wait(f.d().mark());
+    }
+    EXPECT_GT(ran.load(), kRecorders * rounds) << "the callbacks did not run: the case is vacuous";
+    EXPECT_GT(destroyed.load(), 0);
+    EXPECT_EQ(underLock.load(), 0) << "a callback, or what one owned, ran on a thread holding a layer lock";
+}
+
 // The same rule with the lists on threads of their own and no device lock on their path (NX3): each list of a later
 // segment opens a pass on its own slot and texture, reads them while the pass is open, and ends, while another thread
 // delivers the failure of the first segment at a moment that varies from round to round. However the two interleave,
