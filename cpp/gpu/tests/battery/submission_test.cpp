@@ -313,8 +313,15 @@ TEST(Timestamps, BracketTheWorkBetweenThem) {
     std::printf("[gpu-battery] %s: %s; %.3f ms between the timestamps; the kernel alone %.3f ms; the submission %.3f "
                 "ms\n",
                 testkit::executor().c_str(), testkit::validationTag(*d).c_str(), between, kernel, whole);
-    EXPECT_GT(*t3, *t1);
-    EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
+    EXPECT_GT(*t3, *t1) << "the stamps are ordered, and the bracket is not empty";
+    // The ratio is a timing, which a CPU executor's result is not (the layer's rule): a lavapipe run shares its cores
+    // with the host's other work, and the kernel timed alone runs in another submission. Asserted on every GPU.
+    if (d->facts().executor == Executor::Cpu)
+        std::printf("[gpu-battery] %s: the bracket's floor (0.9 of the kernel alone) not asserted: a CPU executor's "
+                    "result is not a timing (%.2f here)\n",
+                    testkit::executor().c_str(), between / kernel);
+    else
+        EXPECT_GE(between, 0.9 * kernel) << "the timestamps did not hold the whole kernel: it started before the first";
     f->release();
     for (Busy& x : keep) x.frame->release();
     EXPECT_TRUE(testkit::noErrors(*d));
