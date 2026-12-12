@@ -6,7 +6,7 @@ round to no frames, which `suspension_spans` leaves out), and the emitter fills 
 compile's two hooks on import.
 
 - `hooks`, `classing`, `suspending`: name what a test reads; they install nothing.
-- `emitting`: `updaters.on_lists` answered for a plain timeline (`on_lists_as_v3`) only
+- `emitting`: `schedule.on_lists` answered for a plain timeline (`on_lists_as_v3`) only
   where `Compiler.on_lists` does not exist.
 - `entering`: a test's own `on_lists` answers by handle (`entering[h] = OnLists(...)`),
   given before V3's read."""
@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import pytest
 
-from palladion.animation import updaters
+from palladion.animation import schedule, updaters
 from palladion.animation.updaters import WAITING
 
 
@@ -42,7 +42,7 @@ def _plays(item, child):
     from palladion.timeline.animation import Parallel, Sequential, played
     from palladion.timeline.composition import Succession
 
-    E = updaters.Edge
+    E = schedule.Edge
     x = played(item)
     if isinstance(x, (Sequential, Parallel)):
         for k in x.items:
@@ -67,11 +67,11 @@ def on_lists_as_v3(compiler, handle):
     got = compiler.__dict__.get("_on_lists_answers", {}).get(id(handle))
     if got is not None:
         return got
-    S, O = updaters.Span, updaters.OnLists
+    S, O = schedule.Span, schedule.OnLists
     root = played(compiler.root_item)
     kids = [played(k) for k in root.items] if isinstance(root, Sequential) else [root]
     spans = []
-    on = updaters.Edge(kids[0], root, "begin") if kids and _covers(compiler.s._handles, handle) else None
+    on = schedule.Edge(kids[0], root, "begin") if kids and _covers(compiler.s._handles, handle) else None
     for child in kids:
         for x, begin, end in _plays(child, child):
             if on is None and _covers(x.mobjects, handle):
@@ -92,7 +92,7 @@ def emitting(monkeypatch, hooks):
     from palladion.timeline import compile as K
 
     if not hasattr(K.Compiler, "on_lists"):
-        monkeypatch.setattr(updaters, "on_lists", on_lists_as_v3)
+        monkeypatch.setattr(schedule, "on_lists", on_lists_as_v3)
 
 
 @pytest.fixture
@@ -121,7 +121,7 @@ def entering(monkeypatch, emitting):
 
 @pytest.fixture
 def classing(emitting):
-    """V3's `Compiler.suspenders`, read by `updaters.suspenders`."""
+    """V3's `Compiler.suspenders`, read by `schedule.suspenders`."""
 
 
 @pytest.fixture

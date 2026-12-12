@@ -31,7 +31,7 @@ import pytest
 
 from palladion import (Add, AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
                        ReplacementTransform, Square, ValueTracker, VGroup)
-from palladion.animation import updaters
+from palladion.animation import schedule, updaters
 from palladion.animation.updaters import WAITING, UpdaterRefused
 from palladion.core import nodes as N
 from palladion.theme import constants as C
@@ -1341,7 +1341,7 @@ def test_where_objects_are_on_the_lists_in_v3s_facts(emitting, monkeypatch):
     real = updaters.plan
 
     def plan(compiler, handles):
-        got.update({k: updaters.on_lists(compiler, h) for k, h in objs.items()})
+        got.update({k: schedule.on_lists(compiler, h) for k, h in objs.items()})
         real(compiler, handles)
 
     monkeypatch.setattr(updaters, "plan", plan)
@@ -1353,7 +1353,7 @@ def test_where_objects_are_on_the_lists_in_v3s_facts(emitting, monkeypatch):
     rt = ReplacementTransform(e, sq)
     root = Sequential(w, fo, lg, s1, s2, rt, Wait(0.5))
     scene(a, b, c, e, timeline=root).to_wire()
-    E, S = updaters.Edge, updaters.Span
+    E, S = schedule.Edge, schedule.Span
     start = E(w, root, "begin")
     assert got["a"].spans == (S(start, E(fo, fo, "end")),)
     assert got["b"].spans == (S(start, E(lg, lg, "end")),)
@@ -1419,8 +1419,8 @@ def test_the_span_ends_at_the_edge_the_model_gives(suspending, entering, placed)
     _driving(d, e)
     succ = Succession(FadeOut(d), Wait(0.5))
     root = Sequential(Wait(0.5), succ, Wait(0.5))
-    E = updaters.Edge
-    entering[d] = updaters.OnLists((updaters.Span(E(root.items[0], root, "begin"), E(succ, succ, "end")),), None)
+    E = schedule.Edge
+    entering[d] = schedule.OnLists((schedule.Span(E(root.items[0], root, "begin"), E(succ, succ, "end")),), None)
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
 
@@ -1469,7 +1469,7 @@ STOPPED_FIRST = (r"^the updater move, attached to <Dot key='d'> at test_updater_
 
 
 def test_a_stop_before_the_object_comes_on_is_refused_and_the_remedy_builds(suspending, entering, placed):
-    stop = updaters.OnLists((), updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
+    stop = schedule.OnLists((), schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     d, f = dot("d"), mover()
     d.add_updater(f)
     entering[d] = stop
@@ -1488,8 +1488,8 @@ def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, ente
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
     root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
-    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), updaters.STOPPED),),
-                                   updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
+    entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), schedule.STOPPED),),
+                                   schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
 
@@ -1503,8 +1503,8 @@ def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
     root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
-    entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), Elsewhere()),),
-                                   updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
+    entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), Elsewhere()),),
+                                   schedule.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
 
@@ -1512,7 +1512,7 @@ def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering
 # Membership per write: a stateful write (its step reads its old value or the frame period,
 # or it advances state kept in Python) or a foreign one (outside the carrier's family) is cut
 # to the lists; a stateless write of the carrier's own family is emitted over its whole window.
-STOP = updaters.ModelStops("the model does not port Thing at x.py:1", "stopped")
+STOP = schedule.ModelStops("the model does not port Thing at x.py:1", "stopped")
 
 
 def _out_and_back():
@@ -1520,8 +1520,8 @@ def _out_and_back():
     d = dot("d")
     w, fo = Wait(0.5), FadeOut(d)
     root = Sequential(w, fo, Wait(0.5), FadeIn(d), Wait(0.5))
-    E = updaters.Edge
-    return d, root, updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
+    E = schedule.Edge
+    return d, root, schedule.OnLists((schedule.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
 
 
 def _clock():
@@ -1562,7 +1562,7 @@ def test_a_follower_of_an_object_entering_after_a_stop_builds_over_its_whole_win
     t = _clock()
     d = dot("d")
     d.add_updater(lambda m: m.set_x(t.get_value()))
-    entering[d] = updaters.OnLists((), STOP)
+    entering[d] = schedule.OnLists((), STOP)
     scene(t, timeline=Sequential(Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
     assert _clip(steps, d.node, placed) == (0, 2)
 
@@ -1592,9 +1592,9 @@ def test_one_updater_gets_a_window_per_property_under_one_updater(suspending, en
     g = VGroup(a, b)
     w, fo = Wait(0.5), FadeOut(g)
     root = Sequential(w, fo, Wait(0.5), FadeIn(g), Wait(0.5))
-    E = updaters.Edge
+    E = schedule.Edge
     g.add_updater(lambda m, dt: (m[0].shift(C.RIGHT * dt), m[1].set_x(t.get_value())))
-    entering[g] = updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
+    entering[g] = schedule.OnLists((schedule.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
     scene(t, g, timeline=root).to_wire()
     assert _clip(steps, a.node, placed) == (0, Fraction(3, 2)) and _clip(steps, b.node, placed) == (0, Fraction(7, 2))
     assert next(s_ for s_ in steps if s_[0] is a.node)[3] is next(s_ for s_ in steps if s_[0] is b.node)[3]
@@ -1681,14 +1681,14 @@ def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
     an object first faded in after it, with an updater set up at the start, is refused
     quoting the stop's own fact: a clause with no remedy of its own."""
     seen = []
-    real = updaters.on_lists
+    real = schedule.on_lists
 
     def spy(compiler, handle):
         got = real(compiler, handle)
         seen.append(got)
         return got
 
-    monkeypatch.setattr(updaters, "on_lists", spy)
+    monkeypatch.setattr(schedule, "on_lists", spy)
     d = dot("d")
     d.add_updater(mover())
     with pytest.raises(UpdaterRefused) as e:
@@ -1962,12 +1962,12 @@ def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refuse
     """Where the source's span is open at the model's stop, its window runs on past the
     play, and the refusal stands."""
     def stopped(entering, d, sq, attach):
-        stop = updaters.ModelStops("the model does not port Thing at x.py:1", "stopped")
+        stop = schedule.ModelStops("the model does not port Thing at x.py:1", "stopped")
         root = Sequential(Wait(0.5), ReplacementTransform(d, sq), attach, Wait(0.5))
         entering.clear()
-        entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), updaters.STOPPED),),
+        entering[d] = schedule.OnLists((schedule.Span(schedule.Edge(root.items[0], root, "begin"), schedule.STOPPED),),
                                        stop)
-        entering[sq] = updaters.OnLists((), stop)
+        entering[sq] = schedule.OnLists((), stop)
         return scene(d, timeline=root)
 
     d, sq = dot("d"), Square(0.5)
