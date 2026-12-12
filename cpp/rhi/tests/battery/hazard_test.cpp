@@ -764,13 +764,23 @@ TEST_F(Hazards, DerivedSynchronisationGivesTheOraclesResults) {
     recordObservation("hazard.cases", std::to_string(derived.size()));
 }
 
+// The submissions after serial `after`, through the device's last, that failed: each serial asked (failedBetween), so a
+// submission no one waited on counts too.
+uint32_t failedIn(Device& d, SubmitSerial after) {
+    uint32_t n = 0;
+    for (SubmitSerial s = after + 1; s <= d.lastSubmitted(); ++s) n += d.failedBetween(s - 1, s);
+    return n;
+}
+
 // The negative control: the derivation runs, no dependency is recorded. The battery must see it. Its races are between
 // passes on the GPU, which neither the completion timeline nor program order (handoff_test.cpp) can show; any one of
 // its cases going wrong, a validation error, or a submission the device fails (on Metal a racing command buffer can end
 // in an error, MTL4CommandQueueErrorDomain) suffices. A failed submission is seen only here: the rig tolerates it in
 // this case alone (Rig::tolerateFailures), and anywhere else in the battery it fails its case. The run goes on after
-// one: every case writes and reads buffers of its own, so a failure loses that case's words (counted as lost, not as
-// wrong) and the cases after it are judged as before (the device stays usable: rhi.h, SubmitOutcome).
+// one (the device stays usable: rhi.h, SubmitOutcome). Failed submissions are counted exactly, every one of the run's
+// serials asked, waited on or not. A case whose readback submission failed has no words: counted as lost. A case hit
+// by an earlier failed submission (one not waited on, or another case's, whose buffer it reads) reads stale words and
+// counts as wrong; either way the run was seen.
 TEST_F(Hazards, DroppedBarriersAreCaught) {
     std::vector<std::string> errors;
     DeviceOptions o;
@@ -780,6 +790,7 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
     ASSERT_TRUE(nd);
     Results res;
     std::vector<std::string> failures;
+    const SubmitSerial before = nd->lastSubmitted();
     {
         Rig r(*nd, 400000, 20000);
         ASSERT_TRUE(r.ok());
@@ -787,12 +798,13 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
         res = runCases(r);
         failures = r.failures;
     }
+    const uint32_t failedSubmissions = failedIn(*nd, before);
     uint32_t wrongCases = 0, lostCases = 0;
     std::string names, lost;
     // A case with no words, in a run with a failed submission, lost them to it (one with none otherwise, a native copy
-    // the device did not record, is wrong).
+    // the device did not record, is wrong; in a run with a failure such a case would read as lost).
     for (auto& [name, x] : res)
-        if (x.got.empty() && !x.want.empty() && !failures.empty()) {
+        if (x.got.empty() && !x.want.empty() && failedSubmissions) {
             ++lostCases;
             lost += (lost.empty() ? "" : ", ") + name;
         } else if (mismatches(x)) {
@@ -804,7 +816,7 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
     // counted from the messages alone: with an error sink every counted error reaches it, once the drain is done.
     uint32_t validationErrors = nd->errorCount();  // also drains Metal's feedback into `errors`
     std::string firstValidation = errors.empty() ? "" : errors.front();
-    if (!failures.empty()) {
+    if (failedSubmissions) {
         validationErrors = 0;
         firstValidation.clear();
         for (const std::string& e : errors) {
@@ -820,13 +832,15 @@ TEST_F(Hazards, DroppedBarriersAreCaught) {
     recordObservation("hazard.dropped-barriers.validation-errors",
                       std::to_string(validationErrors) + (firstValidation.empty() ? "" : ": " + firstValidation));
     recordObservation("hazard.dropped-barriers.failed-submissions",
-                      std::to_string(failures.size()) + (failures.empty() ? "" : ": " + failures.front()) +
-                          (lostCases ? "; " + std::to_string(lostCases) + " cases lost: " + lost : ""));
+                      std::to_string(failedSubmissions) + (failures.empty() ? "" : ": " + failures.front()) +
+                          (lostCases ? "; " + std::to_string(lostCases) + " cases whose readback submission failed: " +
+                                           lost
+                                     : ""));
     std::string seen = wrongCases ? "wrong words" : "";
     if (validationErrors) seen += std::string(seen.empty() ? "" : ", ") + "validation errors";
-    if (!failures.empty()) seen += std::string(seen.empty() ? "" : ", ") + "a failed submission";
+    if (failedSubmissions) seen += std::string(seen.empty() ? "" : ", ") + "a failed submission";
     recordObservation("hazard.dropped-barriers.seen-by", seen.empty() ? "nothing" : seen);
-    EXPECT_GT(wrongCases + validationErrors + failures.size(), 0u)
+    EXPECT_GT(wrongCases + validationErrors + failedSubmissions, 0u)
         << "with no dependencies recorded, nothing looked wrong";
 }
 
@@ -852,6 +866,7 @@ TEST_F(Hazards, TheNegativeControlsRigToleratesAFailedSubmission) {
         palladion::rhi::testing::failStagingAllocations(d, 2);
         d.writeBuffer(large, 0, bytes.data(), bytes.size());
     };
+    const SubmitSerial before = d.lastSubmitted();
     {
         Rig r(d, 0, 0);
         ASSERT_TRUE(r.ok());
@@ -877,6 +892,7 @@ TEST_F(Hazards, TheNegativeControlsRigToleratesAFailedSubmission) {
         enc->copyBufferToBuffer(x, 0, rb2, 0, kWords * 4);
         EXPECT_EQ(r.finish(enc, rb2).size(), size_t(kWords));
     }
+    EXPECT_EQ(failedIn(d, before), 2u) << "the exact count: the two forced failures";
     if (const SubmitSerial last = d.lastSubmitted()) d.settle(last);
     d.destroy(large);
     d.destroy(staged);
