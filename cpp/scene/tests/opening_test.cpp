@@ -352,7 +352,7 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   for (const Draw2* x : r.draws) seen += x->leaf.bytes[0] + std::uint64_t(x->color[3] > 0);
   for (const Path32* p : r.paths) seen += p->points.size();
   EXPECT_GT(seen, 0u);
-  // The generation itself: alive while what realized() gave is held, freed when it is dropped.
+  // The generation itself stays alive while what realized() gave is held.
   const std::weak_ptr<const void> held = r.pin;
   EXPECT_FALSE(held.expired()) << "what realized() gives does not pin its generation";
 }
