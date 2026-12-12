@@ -1,0 +1,6 @@
+live read: read(Path.property 8[0])
+tracks: [('sq', 'Opacity')]
+frame 0 fill_opacity 1.0 node opacity 0.0
+frame 1 fill_opacity 1.0 node opacity 0.154
+frame 2 fill_opacity 1.0 node opacity 0.846
+frame 3 fill_opacity 1.0 node opacity 1.0

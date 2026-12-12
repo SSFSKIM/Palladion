@@ -314,6 +314,7 @@ struct Dependency {
 struct Transition {
     Texture* texture = nullptr;
     bool fromUndefined = true;  // the old contents are not kept
+    bool initialized = false;   // the texture had a state before (else its image is still in its initial layout)
     TextureState from = TextureState::Sampled, to = TextureState::Sampled;
     Dependency dep;  // srcStages 0: nothing to wait for
 };
@@ -513,6 +514,9 @@ public:
     // readTimestamps' refusal of a failed submission. Reports it.
     bool refuseTimestamps(SubmitSerial);
     virtual Errors& errorSink() = 0;
+    // testing::failStagingAllocations: true (counting it off) while allocations of a staging chunk are to fail.
+    uint32_t stagingFailures = 0;
+    bool stagingAllocationFails() { return stagingFailures ? (--stagingFailures, true) : false; }
 };
 
 // The readback buffers (kBufReadback) an encoder's passes and copies write: at submit each is marked written by the

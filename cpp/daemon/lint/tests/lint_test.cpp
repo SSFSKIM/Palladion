@@ -1,6 +1,9 @@
 // OFF_FRAME over a composed scene, and the layout dump's fields.
 #include <gtest/gtest.h>
 
+#include <set>
+
+#include "hand_glyphs.h"
 #include "palladion/daemon/lint/lint.h"
 #include "scene_build.h"
 
@@ -73,6 +76,39 @@ TEST(Lint, LayoutDumpNamesEntitiesAndBounds) {
   EXPECT_NE(dump.find("\"entity\": 2"), std::string::npos);  // node 1, the seeded square
   EXPECT_NE(dump.find("[-21, -1, 0, -19, 1, 0]"), std::string::npos) << dump;  // frame 0's bounds
   EXPECT_NE(dump.find("[-1, -1, 0, 1, 1, 0]"), std::string::npos);
+}
+
+TEST(Lint, LayoutDumpNamesTheEntityAFramesEntityBufferHoldsForEachNode) {
+  // Glyph nodes' entity entries carry their item (C3 AD9): the dump names, for every node, the
+  // entity its draws carry in a frame, a glyph's included, and every other node keeps entry i + 1.
+  et::Package p;
+  p.t().root = p.seq({p.frames(2)});
+  const et::HandEquation h = et::three_items(p, true);
+  auto built = et::build_typeset(p, [&](ir::PackageBuild& pb) { h.typeset(pb); });
+  ASSERT_TRUE(built);
+  auto e = et::evaluator(*built);
+  ASSERT_TRUE(e);
+  const std::int64_t frames[] = {0};
+  const std::string dump = lint::layout_dump(*built->container, *e, frames);
+  std::vector<std::uint32_t> dumped;  // node order
+  for (std::size_t at = dump.find("{\"entity\": "); at != std::string::npos; at = dump.find("{\"entity\": ", at + 1))
+    dumped.push_back(std::uint32_t(std::stoul(dump.substr(at + 11))));
+  const auto* nodes = built->container->package()->composition()->nodes();
+  ASSERT_EQ(dumped.size(), nodes->size()) << dump;
+  std::set<std::uint32_t> drawn;
+  for (const S::OverlayStep* st : *et::root(et::snapshot_of(*e, 0)).overlay()->steps())
+    if (st->draws())
+      for (const S::Draw2D* d : *st->draws()) drawn.insert(d->entity());
+  for (std::uint32_t i = 0; i < nodes->size(); ++i) {
+    EXPECT_EQ(dumped[i], e->entity(i)) << "node " << i;
+    if (nodes->Get(i)->kind_type() == S::NodeKind::Glyph) {
+      EXPECT_NE(dumped[i], 0u) << "glyph node " << i;
+      EXPECT_TRUE(drawn.count(dumped[i])) << "glyph node " << i << " dumps entity " << dumped[i];
+    } else {
+      EXPECT_EQ(dumped[i], i + 1) << "node " << i;
+    }
+  }
+  EXPECT_EQ(h.glyphs.size(), 3u);
 }
 
 TEST(Lint, LayoutDumpNamesEachNodesZIndexAndPaintRank) {

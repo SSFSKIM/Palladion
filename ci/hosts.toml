@@ -27,6 +27,11 @@
 #   status         the commit-status context `tools/gate run premerge --post` sets
 #                  for this host when its jobs ran on their own machine; the
 #                  description says which machine
+#   bootstrap_extras  names of the lock's apt_extras its machines are bootstrapped
+#                  with: the workflow's bootstrap step passes each as --extra. Its
+#                  other machines get them by hand (tools/on <machine> tools/bootstrap
+#                  --extra <name>), and a job needing one starts with
+#                  `tools/bootstrap --require-extra <name>`
 #
 # A machine's keys:
 #   ssh            how it is reached (the worktree, or with --post the exact commit,

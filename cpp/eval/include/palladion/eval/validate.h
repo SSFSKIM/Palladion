@@ -7,15 +7,18 @@
 //   parameters the consumer defines (a ParametricCurve's t, a ParametricSurface's u
 //   and v, a rate function's progress, an ExprClip's clip-local time, a
 //   ProgressClip's progress, current value and elapsed seconds, a WarpClip's
-//   progress and point;
-//   none elsewhere), and holding a captured read only in a ProgressClip's value or
-//   a WarpClip's map, which have a start to take it at (C3 AD7).
+//   progress and point, a StepClip's progress, previous sample, elapsed seconds and
+//   frame period (C3 AD13);
+//   none elsewhere), and holding a captured read only in a ProgressClip's value,
+//   a WarpClip's map or a StepClip's step, which have a start to take it at (C3 AD7).
 // - Binding times are computed transitively, and every field marked `baked_sink` in
 //   the schema rejects a value that depends on a RuntimeInput
 //   (RUNTIME_INPUT_IN_BAKED_SINK): every ExprRef inside a table or union field's
 //   value, or the node a field naming ExprGraph nodes directly holds (a
 //   ParametricCurve coordinate). The walk is driven by the attribute through the
-//   binary schema, so a sink added to the schema needs no code here.
+//   binary schema, so a sink added to the schema needs no code here. A sink whose
+//   value reads another node waits for its bake (SCHEMA_MEMBER_UNIMPLEMENTED), except
+//   StepClip.step, which the step stage evaluates with its reads (C3 AD13).
 // - A Glyph's Choice (C3 AD9) is refused on any other node kind, when it varies with
 //   time on a glyph whose geometry a WarpClip writes, and as a constant that selects
 //   no item (not an integer from 0 to the number of the glyph's alternates).

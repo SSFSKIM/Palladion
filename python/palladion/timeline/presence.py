@@ -89,6 +89,19 @@ class _Presence:
     events: list = field(default_factory=list)
 
 
+@dataclass
+class ModelOrder:
+    """The model's arm's paint order (`PresenceMixin._model_order`), what its order writer
+    (`arm.write_order(compiler, order)`) writes: `initial`, the top nodes drawn before the
+    timeline, bottom first; `steps`, per boundary `(listpresence.Step, top nodes)`, bottom
+    first; `band`, per top node by id, the node whose authored `z_index` it is ordered
+    within (its own, or the owner's whose slot it takes)."""
+
+    initial: list = field(default_factory=list)
+    steps: list = field(default_factory=list)
+    band: dict = field(default_factory=dict)
+
+
 class PresenceMixin:
     """The compiler's presence: it reads `items`, `places`, `intervals`, `item_of`,
     `touched`, `extra_exprs`, `order` and `core` from the compiler."""
@@ -180,8 +193,21 @@ class PresenceMixin:
         return out
 
     def presence(self) -> None:
-        """AD5's presence and paint slots (see the module's docstring)."""
+        """AD5's presence and paint slots (see the module's docstring). The scene-list
+        model's verdicts are computed for every scene (`listpresence.verdicts`, C3 AD17)
+        unless the arm is `listpresence.TREE_ONLY`; they draw the scene only on the model's
+        arm (`_model_presence`), which no default path selects."""
         from palladion.mobject.handle import family_nodes
+
+        from . import listpresence
+
+        arm = getattr(self, "arm", None)
+        if self.__dict__.get("_on_lists_asked"):  # the same run, read for `on_lists`' check as well
+            run = listpresence.entries(self)
+            self._check_on_lists(run)
+            self.model_verdicts = None if arm is listpresence.TREE_ONLY else run[0]
+        else:
+            self.model_verdicts = None if arm is listpresence.TREE_ONLY else listpresence.verdicts(self)
 
         events: dict[int, _Presence] = {}
         nodes: dict[int, Node] = {}
@@ -457,12 +483,145 @@ class PresenceMixin:
             for c in nodes[oid].children:
                 if id(c) not in own and id(c) not in self.present:
                     c.visible = 0.0
-        for nid in own:
-            self.write_presence(targets[nid], events[nid].events, nid in removed)
-        self._band(band_of)
-        self.paint_order(slots, after)
-        self.placement_ranks(placements)
+        model = self.model_verdicts
+        if arm is not None and arm is not listpresence.TREE_ONLY and model is not None and model.stop is None:
+            self._model_presence(model, arm, events, own, targets, removed, after)
+        else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
+            for nid in own:
+                self.write_presence(targets[nid], events[nid].events, nid in removed)
+            self._band(band_of)
+            self.paint_order(slots, after)
+            self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict) -> None:
+        """The model's arm (C3 AD17, design M): every top node the model names is on screen
+        where the model's lists draw it at each boundary (`listpresence.Step`), except from
+        the set-up of the leaf that replaces it (its play's start, or a lagged group's frame
+        for it) until that play's end (the play draws it through a node of its own, the
+        morph); every other node keeps the tree's presence
+        (nodes the model has no name for, and below an owner's node: named differences).
+        The order at each boundary is the model's, with each node the model does not name
+        that a play brings on put after the node whose slot it takes (`after`: a morph's
+        source, a part's outermost owner), else on top; `arm.write_order` writes it."""
+        from palladion.mobject.handle import family_nodes
+
+        from .listpresence import _leaves as leaves
+
+        root = self.core.root
+        named = model.named
+        for n in named.values():
+            if n.parent is None:
+                root.add(n)  # the model draws it: on the scene, in the root's order below
+        for nid in own:
+            if nid not in named:
+                self.write_presence(targets[nid], events[nid].events, nid in removed)
+        drawn = [{id(n) for n in s.drawn} for s in model.steps]
+
+        def sources(items) -> set:  # the top nodes `items` replace
+            got = set()
+            for it in items:
+                for _, source in it.replaces():
+                    for n in family_nodes([source], type(it).__name__):
+                        if n.parent is root:
+                            got.add(id(n))
+            return got
+
+        def key_of(s) -> int:
+            return id(s.play[0]) if s.play else id(s.item)
+
+        later: dict = {}  # play -> the leaves a lagged group sets up at a frame of their own
+        for s in model.steps:
+            if s.kind == "frame":
+                later.setdefault(key_of(s), set()).update(id(x) for x in leaves([s.item]))
+        replaced: list = []  # per step, the top nodes an open play draws through a node of its own
+        current: dict = {}  # play -> the top nodes it replaces so far
+        for s in model.steps:
+            key = key_of(s)
+            if s.kind == "begin":  # from each leaf's own set-up: the play's start, its frame, or its finish
+                current[key] = sources(x for x in leaves(s.play)
+                                       if id(x) not in later.get(key, ()) and id(x) not in model.finish)
+            elif s.kind == "frame":
+                # every leaf under the member set up here: right only because a Succession
+                # holding a Succession is a stop (`listpresence._unported`), so no leaf under
+                # it has a set-up, or a finish, of its own
+                current.setdefault(key, set()).update(sources(leaves([s.item])))
+            elif s.kind == "end":
+                current.pop(key, None)
+                # a leaf set up only in the finish draws through its morph from the end alone
+                replaced.append(set().union(*current.values(), sources(x for x in leaves(s.play)
+                                                                         if id(x) in model.finish)))
+                continue
+            replaced.append(set().union(*current.values()))
+        initial = {id(n) for n in model.initial}
+        for nid, n in named.items():
+            on0 = nid in initial
+            target = targets.get(nid)
+            if target is None:
+                target = self.presence_target(n, _authored_visible(n), on0)
+            else:  # its base is the model's, before the timeline
+                node, prop, on, off = target
+                if prop == "visible":
+                    node.visible = on[0] if on0 else off[0]
+                else:
+                    node.value = on if on0 else off
+            evs, cur = [], on0
+            for s, d, r in zip(model.steps, drawn, replaced, strict=True):
+                v = nid in d and nid not in r
+                if v != cur:  # an introduction holds its frame, as the tree's do (`write_presence`)
+                    evs.append(_Event(1.0 if v else 0.0, self.intervals[id(s.item)], s.edge, s.item, s.index,
+                                      span=v))
+                    cur = v
+            if evs:
+                self.write_presence(target, evs, True)
+        self.paint_order({}, after)  # the root's order, as the tree's: the ranks the arm writes decide
+        arm.write_order(self, self._model_order(model, events, named, after))
+
+    def _model_order(self, model, events: dict, named: dict, after: dict) -> ModelOrder:
+        """The paint order before the timeline and at each boundary (`_model_presence`):
+        the model's, with each top node it does not name inserted from the boundary where
+        a play brings it on, after the node whose slot it takes (directly after it and the
+        others taking that slot so far), else on top."""
+        root = self.core.root
+        at_step: dict = {}  # (id(item), edge) -> the first step on that edge
+        for k, s in enumerate(model.steps):
+            for it in (s.play if s.kind != "frame" else [s.item]):
+                at_step.setdefault((id(it), s.edge), k)
+        tops = list(root.children)
+        intro: dict = {}  # id(node) -> the step a play brings it on at
+        anchor: dict = {}  # id(node) -> the top node whose slot it takes
+        for c in tops:
+            if id(c) in named or id(c) not in events:
+                continue
+            for ev in events[id(c)].events:
+                k = at_step.get((id(ev.item), ev.which)) if ev.value == 1.0 else None
+                if k is not None:
+                    intro.setdefault(id(c), k)
+            src = after.get(id(c))
+            while src is not None and src.parent is not None and src.parent is not root:
+                src = src.parent
+            if src is not None:
+                anchor[id(c)] = src
+        out = ModelOrder(initial=list(model.initial))
+        active: list = []
+        for k, s in enumerate(model.steps):
+            active += [c for c in tops if intro.get(id(c)) == k]
+            seq = list(s.drawn)
+            for c in active:
+                a = anchor.get(id(c))
+                at = next((i + 1 for i, x in enumerate(seq) if x is a), None) if a is not None else None
+                if at is None:
+                    seq.append(c)
+                    continue
+                while at < len(seq) and anchor.get(id(seq[at])) is a:
+                    at += 1
+                seq.insert(at, c)
+            out.steps.append((s, seq))
+        band = {id(n): n for n in named.values()}
+        for c in active:
+            band[id(c)] = anchor.get(id(c), c)  # one in an owner's slot orders by the owner's z_index
+        out.band = band
+        return out
 
     def _band(self, band_of: dict) -> None:
         """A node in an owner's slot (`slot_of`) paints in that owner's band: its

@@ -519,6 +519,18 @@ class Mobject(Placement, StyleMixin):
         return copy_placed(self, memo)
 
 
+def _no_updaters(compiler, handles) -> None:
+    """The SDK's updater hooks: nothing is attached, so nothing is emitted."""
+
+
+# The compile's two calls to the updater emitter (`Compiler._updaters`), each handed every
+# handle the scene reaches in Manim's update order: `_plan_updaters` before the leaves' clips
+# are written (it declares `stepped` and `live`), `_emit_updaters` after them (it writes the
+# step clips and its checks against `writers`). The emitter replaces them.
+Mobject._plan_updaters = staticmethod(_no_updaters)
+Mobject._emit_updaters = staticmethod(_no_updaters)
+
+
 # Manim's methods and attributes that rest on mutable state or per-frame Python: each
 # raises MANIM_IDIOM on every handle, naming the form to write (compat/).
 Mobject._original__init__ = Mobject.__init__

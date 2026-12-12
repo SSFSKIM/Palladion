@@ -11,7 +11,15 @@
 // - a function curve's sampling, which follows the octave of its drawn stretch and nothing finer
 //   (scene.cpp run_geometry: the tolerance rounds down to a power of two), so that a zoomed curve
 //   stays within the frame's tolerance; its ends are the same bits at every octave
-//   (ACurvesSampling* below).
+//   (ACurvesSampling* below);
+// - a draw past K5.d's switch (frame_snapshot.cpp rebased_draws): where its magnitude
+//   (overlay_magnitude on its world and local bounds) exceeds kRebaseM0 at either transform, it is
+//   cut to a box about the view, re-based about a point in view and left out off it, so its
+//   geometry follows the view by design. The property runs in the writer's own form and leaves
+//   such a draw out by that test, counting it: zero for every variant that is not deep, so the
+//   exception cannot swallow the property. The deep variants also run in the plain form, forced.
+//   The re-based form is held to the plain form's picture, and to float64's, by
+//   lattice_lines_test.cpp's K5d* tests.
 // A World or box read of content under the group is framed at the group or below it, or the
 // package is refused (AReadOfTheGroupsContentIsFramedAtTheGroupOrBelow), so no read takes the
 // camera in.
@@ -1431,21 +1439,42 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
   auto e = evaluator(*b);
   ASSERT_TRUE(e);
   const double px = 1920 / (8.0 * 16 / 9);  // the Package's frame
+  // In the plain form throughout (as before K5.d), and in the switch's (K5.d): past the switch, at
+  // the deep zooms, a draw is written inline and re-based, and one cut at the box about the view
+  // (its ends off the view) or left out as off it has no ends here to test.
+  for (const RebaseForm form : {RebaseForm::Plain, RebaseForm::Switch}) {
+  set_rebase_form(*e, form);
   double least = std::numeric_limits<double>::infinity(), most = 0;
+  std::size_t rebased = 0;
+  const std::uint64_t culled = culled_draws(*e);
   for (std::int64_t f = 0; f <= 61; ++f) {
     const auto bytes = snapshot_of(*e, f);
-    for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(0)->draws()) {
+    const auto* draws = root(bytes).overlay()->steps()->Get(0)->draws();
+    if (!draws) {  // every draw left out as off the view (the re-based form's cull)
+      EXPECT_EQ(form, RebaseForm::Switch) << "frame " << f;
+      continue;
+    }
+    for (const S::Draw2D* d : *draws) {
       const bool want = d->entity() == entity_of(*e, joined);
       ASSERT_TRUE(want || d->entity() == entity_of(*e, capped));
-      ir::Hash hash;
-      std::memcpy(hash.bytes.data(), d->geometry_as_PathGeometry()->path()->bytes()->data(), 32);
-      const auto resource = e->resource(hash);
-      ASSERT_TRUE(resource);
-      const auto* data = flatbuffers::GetRoot<S::PathData>(resource->data());
+      std::vector<double> pts;
+      if (const S::InlinePath* g = d->geometry_as_InlinePath()) {
+        ASSERT_EQ(form, RebaseForm::Switch);
+        ++rebased;
+        if (g->points()->size() != 4 || g->verbs()->Get(0) != std::uint8_t(V::MoveTo)) continue;  // cut
+        for (const S::Vec2f* v : *g->points()) pts.insert(pts.end(), {double(v->x()), double(v->y())});
+      } else {
+        ir::Hash hash;
+        std::memcpy(hash.bytes.data(), d->geometry_as_PathGeometry()->path()->bytes()->data(), 32);
+        const auto resource = e->resource(hash);
+        ASSERT_TRUE(resource);
+        const auto* data = flatbuffers::GetRoot<S::PathData>(resource->data());
+        pts.assign(data->points()->begin(), data->points()->end());
+      }
       // The test on the points in scene units, in double, as stroke_draw takes it.
       const curve::Affine m = curve::scene_map(*d);
       auto scene = [&](std::uint32_t k) {
-        const double x = data->points()->Get(2 * k), y = data->points()->Get(2 * k + 1);
+        const double x = pts[2 * k], y = pts[2 * k + 1];
         return std::array<double, 2>{double(m.a) * x + double(m.c) * y + double(m.e),
                                      double(m.b) * x + double(m.d) * y + double(m.f)};
       };
@@ -1460,7 +1489,7 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
       std::vector<curve::Point> local, device;
       for (std::uint32_t k = 0; k < 4; ++k) {
         verbs.push_back(k == 0 ? curve::Verb::Move : curve::Verb::Line);
-        local.push_back({float(data->points()->Get(2 * k)), float(data->points()->Get(2 * k + 1))});
+        local.push_back({float(pts[2 * k]), float(pts[2 * k + 1])});
         device.push_back(to_px.apply(local.back()));
       }
       const curve::StrokeStyle style{2.0f, curve::Cap::Butt, curve::Join::Miter, 4};
@@ -1474,7 +1503,9 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
     }
   }
   EXPECT_LE(least, 1.1e-3 * 2);  // the zooms spanned, times the holder's scale of 2
-  EXPECT_GE(most, 0.9e3 * 2);
+  if (form == RebaseForm::Plain) EXPECT_GE(most, 0.9e3 * 2);
+  if (form == RebaseForm::Switch) EXPECT_GT(rebased + (culled_draws(*e) - culled), 0u);  // the deep zooms pass the switch
+  }
 }
 
 // ------------------------------------------------------------------ the invariance property
@@ -1482,6 +1513,7 @@ TEST(ViewGroup, TheStrokesJoinDoesNotDependOnTheCamera) {
 struct Variant {
   const char* name;
   Camera camera;
+  bool deep = false;  // its transform can take a draw past K5.d's switch (expect_invariant)
 };
 
 std::vector<Variant> variants() {
@@ -1493,8 +1525,8 @@ std::vector<Variant> variants() {
          s.base(mark, P::Translation, constant({2, -1, 0}));
        }},
       {"a zoom of 1e-3 far off", constant_camera({1e-3, 1e-3, 1}, {500, -300, 0})},
-      {"a zoom of 1e3", constant_camera({1e3, 1e3, 1}, {-0.123, 4.56, 0})},
-      {"a zoom of 1e-7 farther off", constant_camera({1e-7, 1e-7, 1}, {3000, -2000, 0})},
+      {"a zoom of 1e3", constant_camera({1e3, 1e3, 1}, {-0.123, 4.56, 0}), true},
+      {"a zoom of 1e-7 farther off", constant_camera({1e-7, 1e-7, 1}, {3000, -2000, 0}), true},
       {"an uneven scale", constant_camera({2, 0.5, 1}, {0, 0, 0})},
       {"an animated zoom and pan",
        [](Package& s, std::uint32_t mark, const ViewContent& c) {
@@ -1509,10 +1541,28 @@ std::vector<Variant> variants() {
   };
 }
 
+/// The entities whose draw passes K5.d's switch in `e`'s scene at `t`: overlay_magnitude of the
+/// node's 2D world and local bounds, as the writer takes it, above kRebaseM0.
+std::set<std::uint32_t> past_the_switch(const SceneEvaluator& e, std::int64_t t) {
+  std::set<std::uint32_t> out;
+  const EvaluatedScene sc = e.evaluate(t);
+  const auto& prep = impl_of(e).nodes;
+  for (std::uint32_t i = 0; i < sc.nodes.size(); ++i) {
+    const EvaluatedNode& n = sc.nodes[i];
+    if (n.geometry.kind != NodeGeometry::Kind::Path && n.geometry.kind != NodeGeometry::Kind::PathResource) continue;
+    if (overlay_magnitude(affine2(n.world), n.local_bounds) > kRebaseM0) out.insert(prep[i].entity);
+  }
+  return out;
+}
+
 /// The property, for one variant against the identity, at every frame and at 1 and 3 shutter
-/// steps; `skip`'s draws are left out (named exceptions and other owners' expected failures).
-void expect_invariant(const Variant& v, const std::function<std::vector<std::uint32_t>(const ViewContent&)>& skip) {
-  SCOPED_TRACE(v.name);
+/// steps; `skip`'s draws are left out (named exceptions and other owners' expected failures), and
+/// so is a draw past K5.d's switch at either transform, counted. `form`: the writer's (Switch, as a
+/// render writes) or the plain form forced. `deep`: the variant may pass the switch; one that is not
+/// leaves out no draw for it.
+void expect_invariant(const Variant& v, const std::function<std::vector<std::uint32_t>(const ViewContent&)>& skip,
+                      bool deep = false, RebaseForm form = RebaseForm::Switch) {
+  SCOPED_TRACE(std::string(v.name) + (form == RebaseForm::Plain ? ", plain form" : ", the writer's form"));
   ViewContent c;
   auto base = camera_scene({}, &c);
   auto moved = camera_scene(v.camera);
@@ -1520,14 +1570,28 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
   auto e0 = evaluator(*base);
   auto e1 = evaluator(*moved);
   ASSERT_TRUE(e0 && e1);
+  set_rebase_form(*e0, form);
+  set_rebase_form(*e1, form);
   std::vector<std::uint32_t> left_out;
   for (std::uint32_t n : skip(c)) left_out.push_back(entity_of(*e0, n));
-  std::size_t compared = 0, moved_draws = 0;
+  std::size_t compared = 0, moved_draws = 0, past = 0;
   for (std::int64_t f = 0; f <= e0->duration(); ++f)
     for (std::uint32_t steps : {1u, 3u}) {
       const auto a = snapshot_of(*e0, f, steps), b = snapshot_of(*e1, f, steps);
+      const auto times = e0->step_times(f, steps);
       for (std::uint32_t k = 0; k < steps; ++k) {
-        const auto da = draws_at(root(a), k, left_out), db = draws_at(root(b), k, left_out);
+        std::vector<std::uint32_t> out = left_out;
+        if (form == RebaseForm::Switch) {
+          std::set<std::uint32_t> deep_now = past_the_switch(*e0, times[k]);
+          deep_now.merge(past_the_switch(*e1, times[k]));
+          for (std::uint32_t ent : deep_now)
+            if (std::find(left_out.begin(), left_out.end(), ent) == left_out.end()) {
+              out.push_back(ent);
+              past += draws_at(root(a), k, {}).size() + draws_at(root(b), k, {}).size() -
+                      draws_at(root(a), k, {ent}).size() - draws_at(root(b), k, {ent}).size();
+            }
+        }
+        const auto da = draws_at(root(a), k, out), db = draws_at(root(b), k, out);
         ASSERT_EQ(da.size(), db.size()) << "frame " << f << ", step " << k;
         for (std::size_t j = 0; j < da.size(); ++j) {
           const std::string why = differs(*da[j], *db[j]);
@@ -1538,6 +1602,16 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
         }
       }
     }
+  std::printf("view group invariance, %s (%s): %zu draws compared, %zu left out as past K5.d's switch\n", v.name,
+              form == RebaseForm::Plain ? "plain form" : "the writer's form", compared, past);
+  if (!deep) EXPECT_EQ(past, 0u) << "a variant that is not deep leaves out no draw as past the switch";
+  if (deep && form == RebaseForm::Switch) {
+    // Its draws may all pass the switch (the 1e-7 variant's translation is 3,000 frame units):
+    // the property is then the plain form's run, beside this one.
+    EXPECT_GT(past, 0u) << "a deep variant passes the switch";
+    if (compared) EXPECT_GT(moved_draws, compared / 2);
+    return;
+  }
   EXPECT_GT(compared, 400u);
   EXPECT_GT(moved_draws, compared / 2);  // the camera did move them on the frame
 }
@@ -1547,8 +1621,12 @@ void expect_invariant(const Variant& v, const std::function<std::vector<std::uin
 // sampling by octave). The morph's bake maps its endpoints below the group (morph_bake.cpp
 // drawn_affine), so the camera never enters it.
 TEST(ViewGroup, NoDrawUnderTheGroupDependsOnTheCamera) {
-  for (const Variant& v : variants())
-    expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; });
+  for (const Variant& v : variants()) {
+    expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; }, v.deep);
+    if (v.deep)  // and in the plain form, forced, where no draw is left out for the switch
+      expect_invariant(v, [](const ViewContent& c) { return std::vector<std::uint32_t>{c.curve}; }, true,
+                       RebaseForm::Plain);
+  }
 }
 
 // The warp alone, at every frame of its clip: its points are taken in the group's coordinates

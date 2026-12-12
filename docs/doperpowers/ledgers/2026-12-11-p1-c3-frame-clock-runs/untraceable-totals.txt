@@ -1,0 +1,16 @@
+units 1021 scenes 5130 scenes-with-add_updater 2181 add_updater calls 5387 unresolved 48
+ALL              scenes  1346  files  438  videos  218
+branch           scenes  1088  files  354  videos  183
+loop_count       scenes   237  files   70  videos   52
+state            scenes   521  files  169  videos   87
+random           scenes    84  files   28  videos   18
+mobjects_made    scenes   320  files  156  videos   78
+become           scenes   160  files   91  videos   53
+points           scenes   111  files   63  videos   22
+conversion       scenes   604  files  252  videos  141
+untraced_numpy   scenes   337  files  127  videos   72
+random only      scenes     1  files    1  videos    1
+reads_changing   no=105 unknown=192 yes=1049
+base_only        unknown=1223 yes=123
+body_edits       no=1001 unknown=121 yes=224
+makes_mobjects   no=1012 yes=334

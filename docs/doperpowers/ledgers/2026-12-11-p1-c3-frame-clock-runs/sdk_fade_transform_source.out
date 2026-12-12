@@ -1,0 +1,6 @@
+spans {0: (0, 3)} labels ['ft', 'Sequential', 'presence', 'presence', 'presence', 'presence', 'placement', 'placement', 'placement']
+frame 0 src (-3.0, 0.0, 0.0) 1.0 1.0 1.0 | tgt (3.0, 0.0, 0.0) 1.0 0.5 1.0
+frame 1 src (-2.0746, 0.0, 0.0) 0.846 1.0 1.0 | tgt (3.0, 0.0, 0.0) 1.0 0.5 1.0
+frame 2 src (2.0746, 0.0, 0.0) 0.154 1.0 1.0 | tgt (3.0, 0.0, 0.0) 1.0 0.5 1.0
+frame 3 src (-3.0, 0.0, 0.0) 1.0 1.0 1.0 | tgt (3.0, 0.0, 0.0) 1.0 0.5 1.0
+clips on src: {0: ['progress'], 3: ['progress'], 4: ['progress']}
