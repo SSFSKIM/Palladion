@@ -2,7 +2,8 @@
 # FD16's rows for W-3d and f12 through the production frame pipeline (C1 K6.b), timed under the
 # machine's measurement lock, validation off, the entity buffer on (the frames the agents look at).
 # Each line of replay.jsonl carries its own load average; uptime.txt has `uptime` before and after
-# each configuration, and ps.txt the busiest processes beside it, both taken inside the lock. Each row
+# each configuration, marks.txt perf/tools/mark.sh's line, and ps.txt the busiest processes beside it,
+# all taken inside the lock. Each row
 # takes the lock itself (tools/measure), so the script is not run under tools/measure.
 #   Apple (the mini): S3 F2, derived synchronisation against oracle mode and 1 against 3 frames in
 #   flight; F3/F4, tile against abuf_px_cs on W-3d and f12, time and Tier 1's device memory.
@@ -17,6 +18,8 @@ if [ "${1:-}" = --row ]; then
   out="$2"; shift 2
   note() {
     echo "$1: $(uptime)" >> "$out/uptime.txt"
+    # perf/tools/mark.sh's line beside it (on Linux the stolen ticks and the GPU's processes), inside the lock
+    echo "$1: mark $(perf/tools/mark.sh)" >> "$out/marks.txt"
     { echo "== $1"; if [ "$(uname -s)" = Darwin ]; then ps -Ac -o comm,%cpu -r; else ps -Ao comm,%cpu --sort=-%cpu; fi | head -8 || true; } >> "$out/ps.txt"
   }
   note "before $*"
