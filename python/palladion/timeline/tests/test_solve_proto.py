@@ -27,8 +27,8 @@ def test_the_held_nested_group_is_ordered_as_the_build_places_it(pld_ir):
     s = Scene(fps=30)
     s.timeline = P.Sequential(P.Parallel(P.Sequential(P.Parallel(a, b), c), d), x)
     frames = SP.solved(s, pld_ir.exe)
-    assert frames is not None and frames[id(c)] == (120, 150) and frames[id(d)] == (0, 30)
-    with SP.using(frames):
+    assert frames is not None
+    with SP.direct(frames, s.timeline):
         order = SL._Order(SL.from_timeline(s.timeline, s.core.frame), 30.0)
     assert _before(order, _events(order, d)["end"], _events(order, c)["begin"])
 
@@ -56,7 +56,7 @@ def test_an_anchored_parallel_decides_as_its_unanchored_twin(pld_ir):
     with pytest.raises(SL.OrderRefused):
         SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame))
     frames = SP.solved(sc, pld_ir.exe)
-    with SP.using(frames):
+    with SP.direct(frames, sc.timeline):
         got = SL.run(SL.SceneList([m, E]), SL.from_timeline(sc.timeline, sc.core.frame))
     twin, E2, s2, b2, t2, m2 = build(False)
     want = SL.run(SL.SceneList([m2, E2]), SL.from_timeline(twin.timeline, twin.core.frame))

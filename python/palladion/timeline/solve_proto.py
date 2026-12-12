@@ -30,13 +30,32 @@ how: list = [None]  # "whole" or "timing only": which build the last frames came
 _TIMING_CODES = {"TIMING_CONFLICT", "GRID_INFEASIBLE"}
 
 
+def _paths(root) -> dict:
+    """{tree path: the item played there}, in this compile (a wrapper's stand-in is made per
+    compile, so an id does not name the same item in two compiles; a path does)."""
+    from .animation import played
+
+    out: dict = {}
+    stack = [(root, ())]
+    while stack:
+        item, path = stack.pop()
+        if item is None:
+            continue
+        it = played(item)
+        out[path] = it
+        kids = list(getattr(it, "items", ())) + list(getattr(it, "animations", ()))
+        stack.extend((c, path + (k,)) for k, c in enumerate(kids))
+    return out
+
+
 @contextlib.contextmanager
 def _capture(grab: dict):
     real_trackers, real_to_wire = C.Compiler.trackers, CS.Scene.to_wire
 
     def trackers(self):
         idx = {id(iv): i for i, iv in enumerate(self.core._intervals)}
-        grab["map"] = {k: idx[id(iv)] for k, iv in self.intervals.items() if id(iv) in idx}
+        by_id = {k: idx[id(iv)] for k, iv in self.intervals.items() if id(iv) in idx}
+        grab["map"] = {p: by_id[id(it)] for p, it in _paths(self.root_item).items() if id(it) in by_id}
         grab["labels"] = [iv.label for iv in self.core._intervals]
         return real_trackers(self)
 
@@ -74,7 +93,10 @@ def _build(wire: bytes, exe: str):
             codes = sorted({json.loads(x)["code"] for x in built.stderr.splitlines() if x.startswith("{")})
             return None, codes or ["?"]
         dump = json.loads(subprocess.run([exe, "dump", str(pkg)], capture_output=True, text=True, check=True).stdout)
-    labels = [iv.get("label", "") for iv in dump["composition"]["timing"]["intervals"]]
+    timing = dump.get("composition", {}).get("timing", {})
+    if "intervals" not in timing:
+        return ([], []), None  # no timing intervals: a still scene
+    labels = [iv.get("label", "") for iv in timing["intervals"]]
     return (labels, [(x["start"], x["end"]) for x in dump["baked"]["solved"]]), None
 
 
@@ -105,7 +127,7 @@ def solved(scene, exe: str) -> dict | None:
     grab: dict = {}
     last_reason[0] = how[0] = None
     real_table, real_refuse = O.table, O.refuse
-    O.table, O.refuse = (lambda compiler: O.Owners()), (lambda compiler: None)
+    O.refuse = lambda compiler: None  # the table runs (the compile's hand-over reads it); no stop refuses
     try:
         with _capture(grab):
             try:
@@ -135,12 +157,23 @@ def final(scene, arm, exe: str):
 
 @contextlib.contextmanager
 def using(frames: dict | None):
-    before = SL._SOLVED
-    SL._SOLVED = frames
+    """Frames by tree path for the model in every compile inside: at each compile's owners
+    table (the model's first question), translated to that compile's items."""
+    real_table = O.table
+
+    def table(compiler):
+        before = SL._SOLVED
+        SL._SOLVED = None if frames is None else \
+            {id(it): frames[p] for p, it in _paths(compiler.root_item).items() if p in frames}
+        compiler._solved_before = before
+        return real_table(compiler)
+
+    O.table = table
     try:
         yield
     finally:
-        SL._SOLVED = before
+        O.table = real_table
+        SL._SOLVED = None
 
 
 def measure(scene, exe: str, arm, read_stop) -> dict:
@@ -183,3 +216,13 @@ def measure(scene, exe: str, arm, read_stop) -> dict:
                             names[id(it)] = getattr(it, "key", None) or type(it).__name__
                         rec["moved"] = [(names.get(k, str(k)), a, b) for k, a, b in moved[:10]]
     return rec
+
+
+@contextlib.contextmanager
+def direct(frames: dict | None, root):
+    """Frames by tree path set for the model outside a compile (a test's `_Order` or `run`)."""
+    SL._SOLVED = None if frames is None else {id(it): frames[p] for p, it in _paths(root).items() if p in frames}
+    try:
+        yield
+    finally:
+        SL._SOLVED = None
