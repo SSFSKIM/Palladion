@@ -261,7 +261,8 @@ std::string pair_finding(std::span<const std::uint32_t> pair, std::span<const st
 }
 
 std::string store_evidence(const std::string& executor, const std::string& device_class, bool metal,
-                           std::span<const std::uint32_t> loaded, std::span<const std::uint32_t> pair) {
+                           std::span<const std::uint32_t> loaded, std::span<const std::uint32_t> pair,
+                           std::span<const std::uint32_t> fragment) {
   const std::string head = record_head("store evidence", executor, device_class);
   const auto part = [](std::span<const std::uint32_t> w, std::size_t at) {
     return w.size() >= at + 8 ? w.subspan(at, 8) : std::span<const std::uint32_t>{};
@@ -269,20 +270,27 @@ std::string store_evidence(const std::string& executor, const std::string& devic
   std::string s;
   s += head + "a compute kernel's image store to RGBA16Float rounds " + half_direction(part(loaded, 0)) + "\n";
   s += head + "a compute kernel's image store to RGBA8Unorm rounds " + unorm_direction(part(loaded, 8)) + "\n";
+  s += head + "a fragment store (a render pass's colour attachment) to RGBA16Float rounds " +
+       half_direction(part(fragment, 0)) + "\n";
+  s += head + "a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds " +
+       unorm_direction(part(fragment, 8)) + "\n";
   s += head + "the binary16 cast pair " +
        (metal ? std::string("float(half(v))") : std::string("UnpackHalf2x16(PackHalf2x16(v)).x")) +
        " (the same pair as shaders/tier1/half16.slang's, not that file's function): " +
        pair_finding(part(pair, 0), part(pair, 8)) + "\n";
-  s += head + "a fragment store (a render pass writing a colour attachment): not probed yet; it follows\n";
   return s;
 }
 
 namespace {
 
+/// Opens every pass as a compute pass.
+gpu::PassEncoder* open_compute(gpu::List& l, std::uint32_t p) { return l.compute(p); }
+
 /// One list of `passes`, one segment: runs it once and gives the words of `readbacks`, in order. Its pipelines, frame
 /// and recording are let go after the wait on its submission (`settle` in its place on the trace device).
 std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, std::vector<std::uint32_t> readbacks,
                                      std::vector<std::shared_ptr<gpu::Pipeline>> pipes,
+                                     const std::function<gpu::PassEncoder*(gpu::List&, std::uint32_t)>& open,
                                      const std::function<void(std::uint32_t, gpu::PassEncoder*)>& record,
                                      const std::function<void()>& settle, const std::string& what, std::string* error) {
   gpu::Admission adm = d.admit(d.frameBudget(), d.need(g));
@@ -323,7 +331,7 @@ std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, st
   });
   gpu::List* list = rec->list(0);
   for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
-    gpu::PassEncoder* e = list->compute(p);
+    gpu::PassEncoder* e = open(*list, p);
     if (!e) break;
     record(p, e);
     e->end();
@@ -356,9 +364,9 @@ std::vector<std::uint32_t> run_graph(gpu::Device& d, const gpu::PassGraph& g, st
 
 gpu::UseDecl compute_use(std::uint32_t slot, gpu::Access a) { return {slot, a, gpu::kStageCompute}; }
 
-std::uint32_t pass(gpu::PassGraph& g, std::vector<gpu::UseDecl> uses) {
+std::uint32_t pass(gpu::PassGraph& g, std::vector<gpu::UseDecl> uses, gpu::PassKind kind = gpu::PassKind::Compute) {
   gpu::PassDecl p;
-  p.kind = gpu::PassKind::Compute;
+  p.kind = kind;
   p.firstUse = std::uint32_t(g.uses.size());
   p.useCount = std::uint32_t(uses.size());
   g.uses.insert(g.uses.end(), uses.begin(), uses.end());
@@ -379,10 +387,10 @@ std::uint32_t readback_slot(gpu::PassGraph& g, std::uint64_t bytes) {
   return slot(g, s);
 }
 
-std::uint32_t texture_slot(gpu::PassGraph& g, gpu::Format f) {
+std::uint32_t texture_slot(gpu::PassGraph& g, gpu::Format f, std::uint32_t usage = gpu::kTexSampled | gpu::kTexStorage) {
   gpu::SlotDecl s;
   s.kind = gpu::SlotKind::Texture;
-  s.texture = {f, 2, 1, 1, 1, 1, gpu::kTexSampled | gpu::kTexStorage};
+  s.texture = {f, 2, 1, 1, 1, 1, usage};
   return slot(g, s);
 }
 
@@ -406,7 +414,7 @@ std::vector<std::uint32_t> run_probe(gpu::Device& d, const std::shared_ptr<const
   g.segments = {{0, 1}};
   gpu::Pipeline* raw = pl.get();
   std::vector<std::uint32_t> out = run_graph(
-      d, g, {words}, {pl},
+      d, g, {words}, {pl}, open_compute,
       [raw](std::uint32_t, gpu::PassEncoder* e) {
         const auto& t = probe_triples();
         ProbePush push{};
@@ -437,7 +445,7 @@ std::vector<std::uint32_t> run_store_probe(gpu::Device& d, const std::shared_ptr
   gpu::Pipeline* s = store.get();
   gpu::Pipeline* l = load.get();
   std::vector<std::uint32_t> out = run_graph(
-      d, g, {loaded, pair}, {store, load},
+      d, g, {loaded, pair}, {store, load}, open_compute,
       [s, l](std::uint32_t p, gpu::PassEncoder* e) {
         const StoreValues& v = store_values();
         if (p == 0) {
@@ -461,6 +469,63 @@ std::vector<std::uint32_t> run_store_probe(gpu::Device& d, const std::shared_ptr
   load.reset();
   if (out.size() != 32 && error->empty()) *error = "the store probe's words were never readable";
   return out.size() == 32 ? out : std::vector<std::uint32_t>{};
+}
+
+std::vector<std::uint32_t> run_fragment_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
+                                              const std::function<void()>& settle, std::string* error) {
+  gpu::RenderPipelineDesc rd;
+  rd.module = module;
+  rd.vertex = "vsFragProbe";
+  rd.fragment = "fsFragProbe";
+  rd.colors = {{gpu::Format::RGBA16Float}, {gpu::Format::RGBA8Unorm}};  // no blend: the value as written
+  rd.label = module->id + ".fsFragProbe";
+  std::shared_ptr<gpu::Pipeline> draw = d.renderPipeline(rd);
+  if (!draw && error->empty()) *error = "no render pipeline for " + rd.label;
+  std::shared_ptr<gpu::Pipeline> load = pipeline(d, module, "csLoadProbe", error);
+  if (!draw || !load) return {};
+  gpu::PassGraph g;
+  const std::uint32_t usage = gpu::kTexSampled | gpu::kTexColorTarget;
+  const std::uint32_t t16 = texture_slot(g, gpu::Format::RGBA16Float, usage);
+  const std::uint32_t t8 = texture_slot(g, gpu::Format::RGBA8Unorm, usage);
+  const std::uint32_t loaded = readback_slot(g, 64);
+  pass(g, {{t16, gpu::Access::Write, gpu::kStageColorTarget}, {t8, gpu::Access::Write, gpu::kStageColorTarget}},
+       gpu::PassKind::Render);
+  pass(g, {compute_use(t16, gpu::Access::Read), compute_use(t8, gpu::Access::Read),
+           compute_use(loaded, gpu::Access::Write)});
+  g.lists = {{0, 2}};
+  g.segments = {{0, 1}};
+  gpu::Pipeline* r = draw.get();
+  gpu::Pipeline* l = load.get();
+  std::vector<std::uint32_t> out = run_graph(
+      d, g, {loaded}, {draw, load},
+      [](gpu::List& list, std::uint32_t p) -> gpu::PassEncoder* {
+        if (p != 0) return list.compute(p);
+        // Both attachments cleared (a Write at a target stage), then every texel drawn over.
+        std::array<gpu::Attachment, 2> a{};
+        a[0].use = 0;
+        a[1].use = 1;
+        return list.render(p, a);
+      },
+      [r, l](std::uint32_t p, gpu::PassEncoder* e) {
+        const StoreValues& v = store_values();
+        if (p == 0) {
+          FragProbePush push{};
+          std::memcpy(push.half, v.half.data(), sizeof push.half);
+          std::memcpy(push.unorm, v.unorm.data(), sizeof push.unorm);
+          e->draw(r, &push, sizeof push, 3);
+        } else {
+          LoadProbePush push{};
+          push.words = e->address(2);
+          push.in16 = e->handle(0);
+          push.in8 = e->handle(1);
+          e->dispatch(l, &push, sizeof push, 1, 1);
+        }
+      },
+      settle, "the fragment probe", error);
+  draw.reset();
+  load.reset();
+  if (out.size() != 16 && error->empty()) *error = "the fragment probe's words were never readable";
+  return out.size() == 16 ? out : std::vector<std::uint32_t>{};
 }
 
 }  // namespace palladion::graph::check

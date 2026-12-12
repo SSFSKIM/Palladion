@@ -72,6 +72,17 @@ TEST_P(Trace, StoreProbeRuns) {
   EXPECT_EQ(w.size(), 32u);
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
+// The fragment probe: its render pass and the load after it plan, record, complete, and its frame is let go.
+TEST_P(Trace, FragmentProbeRuns) {
+  const std::uint64_t before = td_->device().frameBudget().used();
+  std::string e;
+  gpu::trace::TraceDevice* td = td_.get();
+  const std::vector<std::uint32_t> w =
+      run_fragment_probe(td_->device(), palladion::graph::probe::store_probe(), [td] { td->completeAll(); }, &e);
+  EXPECT_EQ(e, "");
+  EXPECT_EQ(w.size(), 16u);
+  EXPECT_EQ(td_->device().frameBudget().used(), before);
+}
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
 
 // A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third
@@ -368,23 +379,34 @@ TEST(Evidence, CastPairKeptOrDropped) {
 TEST(Evidence, StoreRecordNamesEachProbe) {
   std::vector<std::uint32_t> loaded = half_words(0, 2, 0, 1, 0, 2, 0, 1), pair, forms;
   for (std::uint32_t c : {100u, 101u, 100u, 101u, 101u, 102u, 101u, 102u}) loaded.push_back(word(float(c) / 255.0f));
+  std::vector<std::uint32_t> fragment = half_words(0, 1, 0, 0, 0, 1, 0, 0);
+  for (std::uint32_t c : {100u, 100u, 100u, 100u, 101u, 101u, 101u, 101u}) fragment.push_back(word(float(c) / 255.0f));
   for (float f : store_values().half) pair.push_back(word(f)), forms.push_back(word(round_half(f)));
   pair.insert(pair.end(), forms.begin(), forms.end());
-  std::string s = store_evidence("kosmickrisp", "vulkan_core", false, loaded, pair);
+  std::string s = store_evidence("kosmickrisp", "vulkan_core", false, loaded, pair, fragment);
   const std::string head = "graph-check store evidence, kosmickrisp (vulkan_core): ";
   EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA16Float rounds nearest even; in "), std::string::npos)
       << s;
   EXPECT_NE(s.find(head + "a compute kernel's image store to RGBA8Unorm rounds nearest; in "), std::string::npos) << s;
+  EXPECT_NE(s.find(head + "a fragment store (a render pass's colour attachment) to RGBA16Float rounds toward zero; in "),
+            std::string::npos) << s;
+  EXPECT_NE(s.find(head + "a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds toward zero (down); "
+                          "in "),
+            std::string::npos) << s;
   EXPECT_NE(s.find(head + "the binary16 cast pair UnpackHalf2x16(PackHalf2x16(v)).x (the same pair as "
                           "shaders/tier1/half16.slang's, not that file's function): dropped"),
             std::string::npos) << s;
-  EXPECT_NE(s.find(head + "a fragment store (a render pass writing a colour attachment): not probed yet; it follows"),
-            std::string::npos) << s;
-  s = store_evidence("metal", "apple_tile", true, loaded, pair);
+  EXPECT_EQ(s.find("not probed"), std::string::npos) << s;
+  std::size_t lines = 0;
+  for (char c : s) lines += c == '\n';
+  EXPECT_EQ(lines, 5u) << s;
+  s = store_evidence("metal", "apple_tile", true, loaded, pair, fragment);
   EXPECT_NE(s.find("the binary16 cast pair float(half(v))"), std::string::npos) << s;
   // Words missing: each line says so and still reads.
-  s = store_evidence("metal", "apple_tile", true, {}, {});
-  EXPECT_NE(s.find("rounds no words"), std::string::npos) << s;
+  s = store_evidence("metal", "apple_tile", true, {}, {}, {});
+  EXPECT_NE(s.find("a compute kernel's image store to RGBA16Float rounds no words"), std::string::npos) << s;
+  EXPECT_NE(s.find("a fragment store (a render pass's colour attachment) to RGBA8Unorm rounds no words"),
+            std::string::npos) << s;
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

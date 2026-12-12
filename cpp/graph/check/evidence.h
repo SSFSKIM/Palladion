@@ -12,9 +12,9 @@
 //                  words differ: exact.h): whether the pinned a*b+c is the twice-rounded word, whether the unmarked
 //                  a*b+c was contracted, whether an explicit fma (undecorated: NoContraction never covers it)
 //                  rounded once;
-//                - stores (store_probe.slang): the direction of a compute kernel's image store to an RGBA16Float and to
-//                  an RGBA8Unorm texture, and whether the device keeps the binary16 cast pair (the round trip
-//                  roundHalf was before runs A and B) or drops it. The fragment store is not probed yet.
+//                - stores (store_probe.slang): the direction of a compute kernel's image store and of a fragment store
+//                  (a render pass's colour attachment) to RGBA16Float and to RGBA8Unorm, and whether the device keeps
+//                  the binary16 cast pair (the round trip roundHalf was before runs A and B) or drops it.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -91,12 +91,14 @@ std::string unorm_direction(std::span<const std::uint32_t> loaded);
 /// unrounded)", or "neither"; from its 8 words and roundHalf's 8 on the same inputs.
 std::string pair_finding(std::span<const std::uint32_t> pair, std::span<const std::uint32_t> integer);
 
-/// The store lines: the binary16 and 8-bit compute stores, the cast pair, and the fragment store's absence.
-/// `loaded` is csLoadProbe's 16 words, `pair` csStoreProbe's 16.
+/// The store lines: the binary16 and 8-bit compute stores, the same through a fragment store, and the cast pair.
+/// `loaded` is csLoadProbe's 16 words after the compute store, `pair` csStoreProbe's 16, `fragment` csLoadProbe's 16
+/// after the fragment store (each empty when its probe did not run: its lines say "no words").
 std::string store_evidence(const std::string& executor, const std::string& device_class, bool metal,
-                           std::span<const std::uint32_t> loaded, std::span<const std::uint32_t> pair);
+                           std::span<const std::uint32_t> loaded, std::span<const std::uint32_t> pair,
+                           std::span<const std::uint32_t> fragment);
 
-// ---- Running the probe ---------------------------------------------------------------------------------------------
+// ---- Running the probes ---------------------------------------------------------------------------------------------
 
 /// Runs csProbe of `module` once on `d` over the triples and gives its 8 words; empty, with `error`, when it could not.
 /// Its pipeline, frame and recording are let go after the wait on its submission (`settle` in its place on the trace
@@ -107,5 +109,10 @@ std::vector<std::uint32_t> run_probe(gpu::Device& d, const std::shared_ptr<const
 /// empty, with `error`, when it could not. Let go as run_probe is.
 std::vector<std::uint32_t> run_store_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
                                            const std::function<void()>& settle, std::string* error);
+/// Runs store_probe.slang's fragment store (vsFragProbe and fsFragProbe drawing one triangle over the two 2 x 1 colour
+/// attachments) and csLoadProbe after it, and gives the 16 words loaded; empty, with `error`, when it could not. Let
+/// go as run_probe is.
+std::vector<std::uint32_t> run_fragment_probe(gpu::Device& d, const std::shared_ptr<const gpu::ShaderModule>& module,
+                                              const std::function<void()>& settle, std::string* error);
 
 }  // namespace palladion::graph::check

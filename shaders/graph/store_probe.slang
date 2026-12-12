@@ -5,12 +5,15 @@
 //    (hwround.slang's hwRoundHalf4: UnpackHalf2x16(PackHalf2x16(v)).x on SPIR-V, a conversion to half and back on
 //    Metal; the same pair as shaders/tier1/half16.slang's, not that file's function) beside the forms' roundHalf.
 //  - csLoadProbe loads both textures back (a load of either format is exact) into words.
+//  - vsFragProbe and fsFragProbe store the same values through a render pass: one triangle over a 2 x 1 RGBA16Float and
+//    RGBA8Unorm pair of colour attachments, each fragment writing the pushed value of its column (a fragment store,
+//    converted by the target's output path); csLoadProbe loads them back the same way.
 // cpp/graph/check/evidence.cpp chooses the values (ties on both neighbour parities, a quarter and three quarters of
-// the way, both signs) and names the direction each store took. The fragment store (a render pass writing the
-// attachment) is not probed yet.
+// the way, both signs) and names the direction each store took.
 //
-// Straight-line, one thread, no loop and no index taken from data: nothing in it can hang a GPU. Its pushed blocks are
-// 96 and 32 bytes on both targets (StoreProbePush and LoadProbePush in cpp/graph/check/pushes.h).
+// Straight-line, one thread or three vertices and two fragments, no loop and no index taken from data: nothing in it
+// can hang a GPU. Its pushed blocks are 96, 32 and 64 bytes on both targets (StoreProbePush, LoadProbePush and
+// FragProbePush in cpp/graph/check/pushes.h).
 import palladion.graph.forms;
 import hwround;
 
@@ -61,4 +64,39 @@ void csLoadProbe(uint3 t : SV_DispatchThreadID) {
     words4(gLoad.words, 4u, gLoad.in16.Load(int3(1, 0, 0)));
     words4(gLoad.words, 8u, gLoad.in8.Load(int3(0, 0, 0)));
     words4(gLoad.words, 12u, gLoad.in8.Load(int3(1, 0, 0)));
+}
+
+struct FragProbePush {
+    float4 half0;  // the binary16 values, 8: column 0, then column 1
+    float4 half1;
+    float4 unorm0;  // the 8-bit values, 8
+    float4 unorm1;
+};
+[[vk::push_constant]] ConstantBuffer<FragProbePush> gFrag;
+
+struct FragProbePosition {
+    float4 position : SV_Position;
+};
+
+// One triangle covering the whole target (the battery's full-target triangle).
+[shader("vertex")]
+FragProbePosition vsFragProbe(uint vid : SV_VertexID) {
+    FragProbePosition o;
+    o.position = float4(vid == 1u ? 3.0 : -1.0, vid == 2u ? 3.0 : -1.0, 0.5, 1.0);
+    return o;
+}
+
+struct FragProbeTargets {
+    float4 half16 : SV_Target0;  // RGBA16Float
+    float4 unorm8 : SV_Target1;  // RGBA8Unorm
+};
+
+// Column 0's fragment centre is at x = 0.5, column 1's at 1.5: each writes its column's values, unchanged.
+[shader("fragment")]
+FragProbeTargets fsFragProbe(FragProbePosition i) {
+    FragProbeTargets o;
+    const bool first = i.position.x < 1.0;
+    o.half16 = first ? gFrag.half0 : gFrag.half1;
+    o.unorm8 = first ? gFrag.unorm0 : gFrag.unorm1;
+    return o;
 }

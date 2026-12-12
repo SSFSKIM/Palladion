@@ -122,4 +122,11 @@ struct LoadProbePush {
 };
 static_assert(sizeof(LoadProbePush) == 32);
 
+/// store_probe.slang's fsFragProbe (vsFragProbe reads nothing pushed): the binary16 values (8), then the 8-bit values
+/// (8), column 0's four then column 1's.
+struct FragProbePush {
+  float half[8], unorm[8];
+};
+static_assert(sizeof(FragProbePush) == 64);
+
 }  // namespace palladion::graph::check

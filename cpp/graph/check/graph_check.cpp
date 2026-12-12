@@ -65,27 +65,30 @@ TEST(GraphCheck, HardwareRoundingRecorded) {
 
 // The evidence records (evidence.h), recorded and failing nothing but a probe that does not run: the contraction and
 // fma lines (whether the unmarked a*b+c was contracted, whether an explicit fma rounded once, whether the pinned a*b+c
-// is the twice-rounded word) and the store lines (the direction of a compute kernel's image store to binary16 and 8-bit
-// textures, and whether the device keeps the binary16 cast pair). Printed and written to <executor>/pin-evidence.txt,
-// beside N2's manifest (which this case does not touch).
+// is the twice-rounded word) and the store lines (the direction of a compute kernel's image store and of a fragment
+// store to binary16 and 8-bit textures, and whether the device keeps the binary16 cast pair). Printed and written to
+// <executor>/pin-evidence.txt, beside N2's manifest (which this case does not touch).
 TEST(GraphCheck, PinEvidenceRecorded) {
   PLD_GPU_OPEN(d, testkit::options());
   {
-    std::string pinned_error, free_error, store_error;
+    std::string pinned_error, free_error, store_error, fragment_error;
     const std::vector<std::uint32_t> pinned = run_probe(*d, palladion::graph::probe::probe(), {}, &pinned_error);
     const std::vector<std::uint32_t> free = run_probe(*d, palladion::graph::probe_free::probe(), {}, &free_error);
     const std::vector<std::uint32_t> stores =
         run_store_probe(*d, palladion::graph::probe::store_probe(), {}, &store_error);
+    const std::vector<std::uint32_t> fragment =
+        run_fragment_probe(*d, palladion::graph::probe::store_probe(), {}, &fragment_error);
     EXPECT_EQ(pinned_error, "");
     EXPECT_EQ(free_error, "");
     EXPECT_EQ(store_error, "");
+    EXPECT_EQ(fragment_error, "");
     const bool metal = d->deviceClass() == gpu::DeviceClass::AppleTile;
     const std::string cls = gpu::className(d->deviceClass());
     std::string record;
     if (!pinned.empty() && !free.empty()) record += pin_evidence(testkit::executor(), cls, metal, pinned, free);
-    if (!stores.empty())
-      record += store_evidence(testkit::executor(), cls, metal, std::span(stores).first(16),
-                               std::span(stores).subspan(16));
+    const std::span<const std::uint32_t> all(stores);
+    record += store_evidence(testkit::executor(), cls, metal, all.size() == 32 ? all.first(16) : all.first(0),
+                             all.size() == 32 ? all.subspan(16) : all.first(0), fragment);
     std::printf("%s(recorded, failing nothing)\n", record.c_str());
     if (const std::string dir = testkit::artifacts(); !dir.empty())
       std::ofstream(dir + "/pin-evidence.txt") << "executor " << testkit::executor() << "\n" << record;
