@@ -1,0 +1,40 @@
+The two corpus cases whose outcome the hide-only remover cut moves (corpus_moves.py), each a recorded case
+(a sequence of Manim calls, python/palladion/timeline/tests/scenelist_gen/owners_manim.json) whose first play is a
+Succession whose first member is a FadeOut. The release rows are that record played once through a real Scene of the
+pinned Manim CE 0.20.1 (the venv of tests/parity/README.md), with a frame hook reading, on every frame, whether any
+part of each faded object draws (it is in the scene's family and has a paint opacity above 0), whether it is on the
+lists, and its opacity. The SDK rows are the case's SDK script as the corpus writes it (test_owners.Script), built
+without the cut (today's emission) and with it, with the faded objects drawn red so a frame can find them: on which
+frames they draw. Default run times: each animation 1 s, so the Succession lasts 2 s and FadeOut ends 1 s in, at 30 fps.
+The question each block answers: from FadeOut's own end to the play's end, does the release draw the faded object?
+(It must not, or the cut's take would be false.) Without the cut the SDK draws it restored there; with the cut it does
+not. Outside that stretch the two SDK rows are the same frames; where they part from the release in a later play
+(own0529's later morphs of x3) is not the cut's, and not this file's question. The digests show the gate-off outcome is
+the base's (base_outcomes.json before this head) and the head's is the one the file now pins. Hosts: the release pass on
+the MacBook, the SDK pass on palladion-cpu (Linux, whose digests the file pins).
+
+own0529  (recorded in python/palladion/timeline/tests/scenelist_gen/owners_manim.json)
+  steps: [["add", ["x2", "x3", "x0", "g1", "x3", "x2", "x1"]], ["play", [{"a": "Succession", "label": "a3", "anims": [{"a": "FadeOut", "m": "x3", "label": "a1"}, {"a": "ReplacementTransform", "m": "x0", "t": "x1", "label": "a2"}]}]], ["play", [{"a": "Wait", "label": "a4"}]], ["play", [{"a": "TransformFromCopy", "m": "x3", "t": "t1", "label": "a5"}]], ["play", [{"a": "AnimationGroup", "label": "a7", "anims": [{"a": "ReplacementTransform", "m": "g0", "t": "g1", "label": "a6"}]}]], ["play", [{"a": "ReplacementTransform", "m": "x3", "t": "t2", "label": "a8"}]]]
+  x3:
+    release, drawn on frames: f0-29; f120-179
+    release, FadeOut's end to the play's end (f30-f59): NOTHING DRAWN; its opacity there 0.000 at most
+    release, after the play (f60): off the lists, opacity 1.000 (its state as FadeOut began)
+  the SDK (the objects above drawn red; the digest is the case's outcome as test_base_outcomes takes it):
+    without the cut (the gate off): drawn on f0-59; f90-92; f120-122; f148-152; digest sha256:a2b945d8774d0943...
+    with the cut (the head):     drawn on f0-29; f90-92; f120-122; f148-152; digest sha256:0c0a39dadbc2f69d...
+    base_outcomes.json's outcome now: sha256:0c0a39dadbc2f69d... (the head's)
+
+own0552  (recorded in python/palladion/timeline/tests/scenelist_gen/owners_manim.json)
+  steps: [["add", ["x3", "x1", "x0"]], ["play", [{"a": "FadeTransform", "m": "x1", "t": "t1", "label": "a1"}]], ["play", [{"a": "FadeOut", "m": "x2", "label": "a2"}]], ["play", [{"a": "Succession", "label": "a5", "anims": [{"a": "FadeOut", "m": ["g0", "x3"], "label": "a3"}, {"a": "ReplacementTransform", "m": "x2", "t": "t2", "label": "a4"}]}]]]
+  g0:
+    release, drawn on frames: f0-89
+    release, FadeOut's end to the play's end (f90-f119): NOTHING DRAWN; its opacity there 0.000 at most
+    release, after the play (f120): off the lists, opacity 1.000 (its state as FadeOut began)
+  x3:
+    release, drawn on frames: f0-89
+    release, FadeOut's end to the play's end (f90-f119): NOTHING DRAWN; its opacity there 0.000 at most
+    release, after the play (f120): off the lists, opacity 1.000 (its state as FadeOut began)
+  the SDK (the objects above drawn red; the digest is the case's outcome as test_base_outcomes takes it):
+    without the cut (the gate off): drawn on f0-119; digest sha256:e1233194444d2741...
+    with the cut (the head):     drawn on f0-89; digest sha256:6b21f4adff9b768c...
+    base_outcomes.json's outcome now: sha256:6b21f4adff9b768c... (the head's)
