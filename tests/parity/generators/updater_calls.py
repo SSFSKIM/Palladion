@@ -282,7 +282,7 @@ def row5(variant):
             d.add_updater(counting("tick", shift_x))
         elif variant != "before the first play":
             d.add_updater(counting("plain", shift_x, takes_dt=False))
-        if variant == "between plays, then a play":
+        if variant in ("before the first play", "between plays, then a play"):  # two plays, as the ledger's runs
             item(sc, "play", 0.2, s.animate.shift(UP))
         else:
             item(sc, "wait", 0.2)

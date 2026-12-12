@@ -19,6 +19,7 @@ reading a wrong recording would fail (the mutation each one catches is named in 
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 from dataclasses import dataclass
 from pathlib import Path
@@ -241,11 +242,11 @@ GRAMMAR = [
         6 1 play_internal: step@original, keeper@original
     """),
     Case(5, 'attach: before the first play',
-         (P(0.2), W(0.2, static=True), P(0.2),), ('plain',), """
+         (P(0.2), P(0.2),), ('plain',), """
         0-5 0 update_to_time: plain@original
         6 0 play_internal: plain@original
-        12-17 2 update_to_time: plain@original
-        18 2 play_internal: plain@original
+        6-11 1 update_to_time: plain@original
+        12 1 play_internal: plain@original
     """),
     Case(5, 'attach: between plays, then a play',
          (P(0.2), P(0.2),), ('plain',), """
@@ -443,6 +444,51 @@ GRAMMAR = [
     """),
 ]
 NAMES = [c.name for c in GRAMMAR]
+VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian float64 bytes
+    'dt-off-scene: the only dt updater on an object off the scene; a 0.52 s wait': "99bc3d02076a84940843ae4875aad21fa27ac3f70d9f13ab3856d1d7a8bf3139",
+    "control: the dt updater on the scene's object; a 0.52 s wait": "93a2a2b8ae78f02caef74f98bd46e9769069091611ba2f45530a401abf6087e3",
+    'dt-faded-out: the dt holder faded out and removed; a 0.52 s wait': "3b6f01eda16894ff0abd8a30163e599d2dba5a88fa4b2ec022488ceb78ff76c6",
+    'boundary counts: static': "99bc3d02076a84940843ae4875aad21fa27ac3f70d9f13ab3856d1d7a8bf3139",
+    'boundary counts: non-static': "58ab7ddd5dc28c20eb66eddeed190e51b9c9148ca70fec069974a4e62eb162a8",
+    'boundary counts: static after a play that leaves no time-based updater': "b31a1e6c60c17286437eeb85d52850596b1c5d84d7eac1afec49b0111e7f50f7",
+    'body op: d.remove_updater, without the keeper, then a wait': "f60184a22e04e5c5347a600d0b6ccf96e58363c27d3a6ed6711bcde4e321c7fc",
+    'body op: d.remove_updater, without the keeper, then a FadeIn': "f60184a22e04e5c5347a600d0b6ccf96e58363c27d3a6ed6711bcde4e321c7fc",
+    'body op: d.remove_updater, with the keeper, then a wait': "d1a85e088e55a48209e77d45b9bdbcb2c249be72c7c79e08a2e07342ef6f6359",
+    'body op: d.remove_updater, with the keeper, then a FadeIn': "3741db4e5dbef4b753edc4a7a4fe494ed1c96df75b48549841d3286a35437662",
+    'body op: d.clear_updaters, without the keeper, then a wait': "f60184a22e04e5c5347a600d0b6ccf96e58363c27d3a6ed6711bcde4e321c7fc",
+    'body op: d.clear_updaters, without the keeper, then a FadeIn': "f60184a22e04e5c5347a600d0b6ccf96e58363c27d3a6ed6711bcde4e321c7fc",
+    'body op: d.clear_updaters, with the keeper, then a wait': "d1a85e088e55a48209e77d45b9bdbcb2c249be72c7c79e08a2e07342ef6f6359",
+    'body op: d.clear_updaters, with the keeper, then a FadeIn': "3741db4e5dbef4b753edc4a7a4fe494ed1c96df75b48549841d3286a35437662",
+    'body op: d.add_updater, without the keeper, then a wait': "45634be5fa290477a008a8a81670acbe80bbd7d0f155b1dda1e70d7434ed9294",
+    'body op: d.add_updater, without the keeper, then a FadeIn': "dcd4ae7807eaf33cc56dc0fd439560490259ecede26de6760d240fec68860f41",
+    'body op: d.add_updater, with the keeper, then a wait': "a64f985629c10245b0c565450b7cc81f6171e8fe18f735684d0ad6f420bad6d1",
+    'body op: d.add_updater, with the keeper, then a FadeIn': "6345b7ffc3e7be9f36f826048522515160c611a8020ab7f0b317527a9f7a1c70",
+    'attach: before the first play': "99bc3d02076a84940843ae4875aad21fa27ac3f70d9f13ab3856d1d7a8bf3139",
+    'attach: between plays, then a play': "fdbc3bc3d46d1af3ed55f3189af58385ba4a898c82f09f50895e9816683ea26d",
+    'attach: between plays, then a non-static wait': "7e754d92ced6e4ff718b46cd4c7281d01e3a4ae16dfeb7d489327b46422d0afd",
+    'attach: between plays, then a static wait': "fdbc3bc3d46d1af3ed55f3189af58385ba4a898c82f09f50895e9816683ea26d",
+    'attach set_x where the ending play shifts x: dt': "21febaa40d4aa93a4144675a9f456ec4f3a1eba7b17ffcd601549b7791e538b9",
+    'attach set_x where the ending play shifts x: no dt': "51cbe036d64dbad3a48056e57a773ccee7260d1a086271e6225f579e1bf126fb",
+    'suspend and resume a two-level holder between plays: waits': "aba59c658fd4bcf8da57f408f15bd8a744310da6d9a2f272595abf528589ded7",
+    'suspend and resume a two-level holder between plays: .animates': "0c4aae7d0ea90c477d3207a261f1f33f420ab2912be5c91dc49375643a389a68",
+    'suspend and resume a two-level holder between plays: a wait and an .animate': "aff2cfbd34c76d4818b7dced5f1be0e85f8479cde5dc5dd57aef4d2d9d442b66",
+    'suspend and resume a two-level holder between plays: the holder animated while suspended': "806159a7b1103d4482e3fca65149c8df1cf382cd49f22c2350cd4e06f3b91575",
+    'call_updater=True between plays: static boundary, then a wait': "26f5275094e403f95a30bd3eb3ab700d7dd225ffa457805219e94117f00500a6",
+    'call_updater=True between plays: static boundary, then a FadeIn': "5620f3a3440b76f9f1b988d8ede90682ab479db3ddffc956ee2c2a373222bb64",
+    'call_updater=True between plays: non-static boundary, then a wait': "b45dd461ae97913ce88662da08f4b82f2e59e1548666e5e1043bfa0c7d6743c9",
+    'call_updater=True between plays: non-static boundary, then a FadeIn': "6204d36a79e22e61b798c091696bb0674bbaf0af4f4c10707c253a6a8ca53cf0",
+    'follower: a counter and its follower': "5dd9a09b2b89ed35bacad3abb1297f05444220b8edd96f86a12babea95aaa3ff",
+    'follower: three handles': "fb20d437cc084b72c464d65682831a5b0356ff7a6bd0ac537c032f7f9716c098",
+    'follower: the follower listed first': "6264053ba5e7281ce29910405880c389f62369c5ccc9ea6ab671003cd530070d",
+    'resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)': "d227c86a1b462e6ede6232a29bde974beef447643a85fe714ad61910c9ebaf94",
+    'resume_counts: the same with three levels (P > C > G)': "d7ebf6b6ba97389ea66b3634222305c0b31903311cf423a795e0a02272cc212b",
+    'resume_counts: AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C': "730b561eafc80b6645818eff85bae9528301dce2246e8642cf60177e71f27ded",
+    'resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s': "270ccbcc15ce63365b1a97be64a3b18f6e5fde74d944a26703a885a732979f2b",
+    'resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)': "3eb210ba55f1de2b0e8acb66b0aa6689ac24bda6fa2f0332f1c143e9c2b37c0b",
+    'resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)': "d0dcf8ac9bd440469274d4784af52464fb8eb99dd08ad32dfaa7863677ce1547",
+    'forked number: n += dt under FadeOut': "6bdf2938237b08805d2af42a884fc69c833cad891efa3e05c65512e279af3ffc",
+    'forked number: n += dt under .animate.shift': "a39e272ce41d3d172edb5199ea7aaed9a0a9951871970705abee0e50c376f862",
+}
 CASES = {c["name"]: c for c in GOLDEN["cases"]}
 
 
@@ -493,12 +539,24 @@ def test_the_golden_holds_exactly_the_grammar_in_order():
 @pytest.mark.parametrize("case", GRAMMAR, ids=lambda c: c.name[:70])
 def test_calls_exactly(case):
     """Counts, order, frames, items, places, handles, roles and dt of every call. Catches any change to the
-    recording: a call lost or added, a place or role mislabelled, a frame off by one, a dt rounded or taken from
-    another clock."""
+    recording: a call lost or added, a place or role mislabelled, a frame off by one, a dt rounded, signed (-0.0) or
+    taken from another clock."""
     got = calls(case.name)
     exp = case.expected()
     assert [c[:5] for c in got] == [e[:5] for e in exp]
-    assert np.array_equal([c[5] for c in got], [e[5] for e in exp], equal_nan=True)  # bit for bit; NaN: no dt
+    got_dt, exp_dt = np.array([c[5] for c in got], "<f8"), np.array([e[5] for e in exp], "<f8")
+    assert np.isnan(got_dt).tolist() == np.isnan(exp_dt).tolist()  # NaN exactly where the handle has no dt
+    keep = ~np.isnan(exp_dt)
+    assert got_dt[keep].view("<u8").tolist() == exp_dt[keep].view("<u8").tolist()  # bit for bit
+
+
+@pytest.mark.parametrize("case", GRAMMAR, ids=lambda c: c.name[:70])
+def test_values_exactly(case):
+    """The ordered vector of what each call wrote, pinned as the sha256 of its little-endian float64 bytes. Catches a
+    value changed anywhere, a sign of zero included, in a case whose behaviour samples below do not read values."""
+    v = CASES[case.name]["calls"]["value"]
+    assert v["shape"] == [len(case.expected())]
+    assert hashlib.sha256(base64.b64decode(v["f64le"])).hexdigest() == VALUES[case.name]
 
 
 @pytest.mark.parametrize("case", GRAMMAR, ids=lambda c: c.name[:70])
@@ -644,10 +702,16 @@ def test_call_updater_true_adds_exactly_one_call_at_its_instant():
 
 def test_the_first_frame_after_an_attach():
     """Head 2 A5 / C4, forms (1) and (2): the first drawn frame shows the calls made before it. At the scene's start
-    and before a play, one; before a non-static wait, two (its entry and its first frame); before a static wait none,
+    and, for an updater attached between plays, before the next play, one (two at a boundary it was attached
+    before); before a non-static wait, two (its entry and its first frame); before a static wait none,
     until the next play's first frame. Form (3)'s conflict: an updater attached where the ending play shifted x
     starts from the play's end. Catches state read before the frame's update, or after a later one."""
     assert drawn("attach: before the first play", "d", 0) == pytest.approx(STEP, abs=1e-12)
+    # `attach_first_frame.out`: across two plays, attached before the first, 2 calls fall before frame 6 (the
+    # after-loop update and the next play's first frame); attached between them, 1 (that first frame)
+    assert at("attach: before the first play", "plain", 6) == ["play_internal", "update_to_time"]
+    assert at("attach: between plays, then a play", "plain", 6) == ["update_to_time"]
+    assert drawn("attach: before the first play", "d", 6) == pytest.approx(8 * STEP, abs=1e-12)
     assert drawn("attach: between plays, then a play", "d", 5) == 0.0
     assert drawn("attach: between plays, then a play", "d", 6) == pytest.approx(STEP, abs=1e-12)
     assert drawn("attach: between plays, then a non-static wait", "d", 6) == pytest.approx(2 * STEP, abs=1e-12)
