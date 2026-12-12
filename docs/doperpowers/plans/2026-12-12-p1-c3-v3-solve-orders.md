@@ -60,6 +60,8 @@ The sentence for the frame-clock plan's B3 "When":
 
 *Reason:* a count read from an order the solve decides would feed a length back into the solve that decides it, and a count that differs between admissible orders is such a read even when the reader itself is ordered. B3's re-solve cannot catch a table built with a wrong count, so the rule is structural and comes first.
 
+*Where it binds:* on trunk no count reads the model (a defaulted `Write` counts its subject's authored members, `creation._drawn_count`), so no cycle exists yet and this head has nothing to cut. B5 binds the alignment port: that head carries the structural rule and its test.
+
 **B6. What stays pure Python.** The structural model stays pure Python and asks no solve. That covers:
 - untimed questions;
 - `Sequential` chains;
@@ -189,7 +191,7 @@ table SolveReply {
 - The one-frame stops the solved frames newly reach are counted on their own, each named.
 - No decided compile becomes a stop.
 - B2, B3 and B4 each have their test, B4 with its negative control.
-- B5: a test with two parallel edits that decide where a later replacement writes, ahead of a defaulted `Write`, keeps today's refusal.
+- B5, on trunk: the defaulted `Write`'s count reads the subject's authored members in every order the tree allows for the edits before it (a test with two parallel edits that decide where a later replacement writes), and that scene is refused on the solved route (`OwnerRefused`, `AD14`'s order-independent refusal) and never builds. The structural rule's own test comes with the alignment port, the first change that makes a count read the model.
 - B6: a test with a merged play whose parent is held past its leaves' ends reads `on_lists`' off edge at the leaves' end.
 - The entry: parity at two frame rates and with a cue.
 - `Compiler.solved_frame`: a test of an `on_lists` edge inside an unordered `Parallel` reads the edge's solved frame.
