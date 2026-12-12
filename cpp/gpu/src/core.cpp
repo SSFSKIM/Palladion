@@ -913,8 +913,8 @@ class SegmentEventImpl final : public SegmentEvent {
 public:
     uint32_t segment() const override { return seg; }
     const Completion& completion() const override { return c; }
-    void reject(std::string why) override {
-        if (!rejected) rejected = true, reason = std::move(why);
+    void reject(std::string_view why) override {
+        if (!rejected) rejected = true, reason.assign(why);
     }
     uint32_t seg = 0;
     Completion c;

@@ -847,7 +847,9 @@ public:
     // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
     // hook of every earlier segment has returned. What the owner reads to size a retry after a pool overflowed is the
     // bump helper's counters (BumpCounterWords, judged by the pool's form, with its kernel's BumpDemand; above).
-    virtual void reject(std::string why) = 0;
+    // `why` need live only through the call: the first rejection of a segment copies it into the recording's refusal
+    // text, so a rejection still builds that string; a later rejection of the same segment is ignored and builds none.
+    virtual void reject(std::string_view why) = 0;
 };
 
 // A recording's lifetime as its lists see it: nothing a recording holds is released while one of its lists is still
