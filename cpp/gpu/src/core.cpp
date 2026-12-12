@@ -84,8 +84,25 @@ public:
         }
         m_.unlock();
     }
-    // Under the lock.
-    void defer(std::function<void()> f) { pending_.push_back(std::move(f)); }
+    // Under the lock. A closing device's are kept, never run, and destroyed outside the lock (destroyDiscarded).
+    void defer(std::function<void()> f) { (closing_ ? discarded_ : pending_).push_back(std::move(f)); }
+    // Under the lock, first of a closing device's steps (DeviceImpl::~DeviceImpl): from here nothing deferred runs.
+    void close() {
+        closing_ = true;
+        for (auto& f : pending_) discarded_.push_back(std::move(f));
+        pending_.clear();
+    }
+    bool closing() const { return closing_; }  // under the lock
+    // Not held: destroys what was discarded, and what that destruction discards in turn, outside the lock.
+    void destroyDiscarded() {
+        for (;;) {
+            Deferred d, taken;
+            lock();
+            d.swap(discarded_);
+            unlock(taken);
+            if (d.empty()) return;
+        }
+    }
     void defer(Deferred& d) {
         for (auto& f : d) defer(std::move(f));
         d.clear();
@@ -108,6 +125,8 @@ private:
     std::recursive_mutex m_;
     uint32_t depth_ = 0;
     Deferred pending_;
+    bool closing_ = false;
+    Deferred discarded_;
 };
 
 class DeviceLock {
@@ -219,10 +238,6 @@ public:
         BudgetImpl* b = this;
         while (b->parent_) b = b->parent_;
         return b;
-    }
-    void discardWaiters() {  // a closing device's (DeviceImpl::~DeviceImpl)
-        room_.clear();
-        for (auto& c : children_) c->discardWaiters();
     }
     bool of(const DeviceImpl* d) const { return dev_ == d; }
     void wakeAll(DeviceMutex& m) {
@@ -810,7 +825,8 @@ Budget* BudgetImpl::child(std::string name, uint64_t limit) {
 
 void BudgetImpl::whenRoom(std::function<void()> fn) {
     DeviceLock l(dev_->m_);
-    room_.push_back(std::move(fn));
+    if (dev_->m_.closing()) dev_->m_.defer(std::move(fn));  // discarded: a closing device calls no waiter
+    else room_.push_back(std::move(fn));
 }
 
 // ---- Frames ---------------------------------------------------------------------------------------------------------
@@ -1979,18 +1995,42 @@ DeviceImpl::DeviceImpl(std::unique_ptr<BackendImpl> b, const DeviceOptions& o, D
     surface_ = std::make_unique<BudgetImpl>(this, "surface", pick(o.budgets.surface, total / 8), nullptr);
 }
 
+// A closing device runs no callback, and destroys what its callers handed it while the core is whole:
+//  1. Under the lock, closing is set first: from here no callback runs (what a credit or a destructor defers is kept,
+//     never run), and a completion arriving late delivers nothing (backendFinished, backendLost and the pump return).
+//  2. Still under the lock, every container that can own a caller's capture or handle is detached from the core: the
+//     budgets' room waiters (into the discarded callbacks), the pending callbacks (likewise), the submissions with
+//     their completion callbacks, recordings and uploads, and the queued and in-flight uploads.
+//  3. The backend shuts down: every submission it was given has ended, so no memory the detached submissions hold is
+//     in use, and its completion thread calls in no more.
+//  4. Outside the lock, in this order, with the core's members and the backend's allocations whole: the submissions'
+//     completion callbacks, then the submissions (their recordings, frames and products), then the uploads (staging
+//     freed, then their ranges), then the discarded callbacks, repeatedly until none is left. What these free
+//     credits budgets, which now wakes no one.
 DeviceImpl::~DeviceImpl() {
+    std::map<Serial, std::unique_ptr<SubmissionState>> subs;
+    std::vector<Upload> queued;
+    std::map<Serial, std::vector<Upload>> inFlight;
     {
-        // A closing device runs no callback: its room waiters go uncalled, and its queued uploads go while the core is
-        // whole (their ranges' last handles credit the resident budget).
         DeviceLock l(m_);
-        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->discardWaiters();
-        for (Upload& u : queuedUploads_) freeAlloc(u.staging);
-        queuedUploads_.clear();
+        m_.close();
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
+        subs.swap(subs_);
+        queued.swap(queuedUploads_);
+        inFlight.swap(uploadsInFlight_);
     }
     backend_->shutdown();
-    for (auto& [serial, a] : uploadsInFlight_)
-        for (Upload& u : a) freeAlloc(u.staging);
+    for (auto& [serial, s] : subs) s->waiters.clear();
+    subs.clear();
+    {
+        DeviceLock l(m_);
+        for (Upload& u : queued) freeAlloc(u.staging);
+        for (auto& [serial, a] : inFlight)
+            for (Upload& u : a) freeAlloc(u.staging);
+    }
+    queued.clear();
+    inFlight.clear();
+    m_.destroyDiscarded();
 }
 
 Serial DeviceImpl::finished() const {
@@ -2465,6 +2505,9 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             std::string why;
             const PassGraph& g = *r->graph;
             if (!r->live()) why = "the recording is no longer recording";
+            else if (ref.segment >= g.segments.size())
+                why = "segment " + std::to_string(ref.segment) + " is past the recording's " +
+                      std::to_string(g.segments.size());
             else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
             else if (r->segs[ref.segment].listsEnded != g.segments[ref.segment].listCount)
                 why = "segment " + std::to_string(ref.segment) + " has lists not ended";
@@ -2623,7 +2666,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 
 void DeviceImpl::pump() {
     DeviceUniqueLock l(m_);
-    if (delivering_) return;
+    if (delivering_ || m_.closing()) return;
     delivering_ = true;
     for (;;) {
         auto it = subs_.find(delivered_ + 1);
@@ -2679,7 +2722,10 @@ void DeviceImpl::pump() {
             if (o != Outcome::Completed || ev.rejected) {
                 rec->ledger->verdict[seg] = Verdict::Bad;
                 rec->poisoned = true;  // its later segments are Invalidated
-                if (ev.rejected && o == Outcome::Completed) st.outcome = Outcome::Failed;
+                if (ev.rejected && o == Outcome::Completed) {
+                    st.outcome = Outcome::Failed;
+                    if (worst == Outcome::Completed) worst = Outcome::Failed;  // its submission's too (gpu.h, Outcome)
+                }
                 settleBad(*rec, seg);
                 if (rec->live()) rec->stop(RecordingState::Refused,
                                            ev.rejected ? "segment " + std::to_string(seg) + " rejected: " + ev.reason
@@ -2949,6 +2995,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
                                  uint64_t gpuEndNs) {
     {
         DeviceLock l(m_);
+        if (m_.closing()) return;  // a closing device delivers nothing
         auto it = subs_.find(serial);
         if (it == subs_.end() || it->second->finished) return;
         it->second->finished = true;
@@ -2962,6 +3009,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
 void DeviceImpl::backendLost(const std::string& what) {
     {
         DeviceLock l(m_);
+        if (m_.closing()) return;
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;

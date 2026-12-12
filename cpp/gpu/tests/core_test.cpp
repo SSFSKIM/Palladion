@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <mutex>
 #include <random>
 #include <cstdlib>
 #include <functional>
@@ -1075,73 +1076,159 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
     }
 }
 
-// The threaded arm: a waiter runs on the thread whose call credited its budget, never on another thread leaving the
-// layer. Two threads make, resize and drop products of one budget (each credits); two others only read the budget and
-// register waiters (neither credits). Each waiter checks that the thread running it credited during its current call.
-thread_local uint64_t tlCallStart = 0;  // detail::creditsOnThisThread() when this thread's current call began
+// The threaded arm: a waiter runs on the thread whose call made the room, before that call returns, never on another
+// thread leaving the layer. This thread arms one known waiter, then makes the room (a product's last handle); two
+// other threads only read the budget, leaving the layer all the while. Each waiter must have run exactly once, on this
+// thread, when the call returns. The observations outlive the device.
 TEST(Budget, ARoomWaiterRunsOnlyOnTheThreadWhoseCallMadeRoom) {
     const char* env = std::getenv("PLD_WAKE_ROUNDS");
     const int rounds = env ? std::atoi(env) : 2000;
-    Fixture f;
-    Budget& derived = f.d().derivedBudget();
+    std::mutex om;
+    std::vector<std::thread::id> ranOn(static_cast<size_t>(rounds));
+    std::vector<int> count(static_cast<size_t>(rounds));
+    int missing = 0, elsewhere = 0;
     std::atomic<bool> stop{false};
-    std::atomic<int> calls{0}, foreign{0};
-    auto enter = [] { tlCallStart = detail::creditsOnThisThread(); };
-    std::function<void()> waiter = [&] {
-        ++calls;
-        if (detail::creditsOnThisThread() <= tlCallStart) ++foreign;
-    };
-    std::vector<std::thread> threads;
-    for (int w = 0; w < 2; ++w)
-        threads.emplace_back([&] {
-            for (int i = 0; i < rounds; ++i) {
-                enter();
-                auto p = f.d().product(derived, {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
-                enter();
-                p->resize(0, 1 * KiB);
-                enter();
-                p.reset();
-            }
-        });
-    for (int w = 0; w < 2; ++w)
-        threads.emplace_back([&] {
-            while (!stop) {
-                enter();
-                (void)derived.used();
-                enter();
-                derived.whenRoom(waiter);
-            }
-        });
-    threads[0].join(), threads[1].join();
-    stop = true;
-    threads[2].join(), threads[3].join();
-    EXPECT_GT(calls.load(), 0);
-    EXPECT_EQ(foreign.load(), 0) << "of " << calls.load() << " waiters run, these ran on a thread whose call credited nothing";
+    {
+        Fixture f;
+        Budget& derived = f.d().derivedBudget();
+        std::vector<std::thread> readers;
+        for (int i = 0; i < 2; ++i)
+            readers.emplace_back([&] {
+                while (!stop) (void)derived.used();
+            });
+        const std::thread::id me = std::this_thread::get_id();
+        for (int i = 0; i < rounds; ++i) {
+            auto p = f.d().product(derived, {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
+            derived.whenRoom([&, i] {
+                std::lock_guard<std::mutex> l(om);
+                ranOn[size_t(i)] = std::this_thread::get_id(), ++count[size_t(i)];
+            });
+            p.reset();  // its memory goes, and its credit wakes the waiter: here, before this returns
+            std::lock_guard<std::mutex> l(om);
+            if (count[size_t(i)] != 1) ++missing;
+            else if (ranOn[size_t(i)] != me) ++elsewhere;
+        }
+        stop = true;
+        for (std::thread& t : readers) t.join();
+    }
+    EXPECT_EQ(missing, 0) << "of " << rounds << " waiters, these had not run once when the crediting call returned";
+    EXPECT_EQ(elsewhere, 0) << "of " << rounds << " waiters, these ran on a thread whose call made no room";
 }
 
-// A waiter that throws terminates the process, at the throw (gpu.h: a waiter or hook does not throw).
+// A waiter that throws terminates the process, at the throw (gpu.h: a waiter or hook does not throw): here one woken
+// by a completion that frees a resized product's old memory, with no destructor around the call.
+void wakeAThrowingWaiterFromACompletion() {
+    Fixture f;
+    Builder b;
+    const uint32_t a = b.scratch(256), q = b.product(true, 4 * KiB);
+    b.compute({{a, W, kStageCompute}});
+    b.compute({{q, W, kStageCompute}});
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto qq = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "q"}}, "q");
+    auto r = f.d().record(f.admit(), g, Bindings{{{}, {qq, 0, nullptr, 0}}});
+    PassEncoder* e = r->list(0)->compute(0);
+    e->end();
+    r->list(0)->end();
+    const Serial s0 = f.submit(r, 0);
+    r->drop();
+    qq->resize(0, 4 * KiB);  // the old generation, held by the segment in flight
+    f.d().derivedBudget().whenRoom([] { throw std::runtime_error("a waiter threw"); });
+    f.t->complete(s0);
+}
 TEST(BudgetDeathTest, AThrowingWaiterTerminates) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
-    EXPECT_DEATH(
-        {
-            Fixture f;
-            auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
-            f.d().derivedBudget().whenRoom([] { throw std::runtime_error("a waiter threw"); });
-            p.reset();
-        },
-        "");
+    EXPECT_DEATH(wakeAThrowingWaiterFromACompletion(), "a waiter threw");
 }
 
-// A surface whose later plane the device refuses frees each plane it made, once.
+// A surface whose later plane the device refuses frees each plane it made, once, and charges nothing.
 TEST(Surface, APlaneRefusedFreesTheEarlierPlanesOnce) {
     Fixture f;
-    const uint64_t live = f.t->liveAllocations();
+    const uint64_t live = f.t->liveAllocations(), made = f.t->allocationsMade(), used = f.d().surfaceBudget().used();
     f.t->refuseAllocationsAfter(1);
     const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
     const PlaneDesc uv{SlotKind::Texture, 0, {Format::RG8Unorm, 8, 8, 1, 1, 1, kTexStorage | kTexColorTarget}};
     EXPECT_EQ(f.t->surface({y, uv}, "nv12"), nullptr);
+    EXPECT_EQ(f.t->allocationsMade(), made + 1) << "the first plane was made, the second refused";
     EXPECT_EQ(f.t->badFrees(), 0u) << "a plane freed twice";
     EXPECT_EQ(f.t->liveAllocations(), live);
+    EXPECT_EQ(f.d().surfaceBudget().used(), used);
+}
+
+// A closing device calls no waiter and destroys what waiters own: a waiter owning a product's last handle, whose
+// destruction credits the product's budget, with a second waiter on that budget (under another root, or the same).
+TEST(Device, AClosingDeviceDestroysWhatItsWaitersOwnAndCallsNone) {
+    for (bool sameRoot : {false, true}) {
+        SCOPED_TRACE(sameRoot ? "one root" : "two roots");
+        int calls = 0;  // outlives the device
+        auto t = TraceDevice::create(DeviceClass::VulkanCore);
+        Budget& home = t->device().residentBudget();
+        Budget& other = sameRoot ? home : t->device().derivedBudget();
+        auto p = t->device().product(other, {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+        home.whenRoom([p, &calls] { ++calls; });
+        p.reset();  // the waiter owns its last handle
+        other.whenRoom([&calls] { ++calls; });
+        t.reset();
+        EXPECT_EQ(calls, 0);
+    }
+}
+
+// A closing device delivers nothing, and destroys an undelivered submission's completion callback, here the owner of a
+// frame's last handle and of a recording of it still recording, while the core is whole.
+TEST(Device, AClosingDeviceDestroysAnUndeliveredCompletionsCallback) {
+    bool called = false;  // outlives the device
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f1 = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(f1, g);
+    ASSERT_TRUE(Fixture::recordAll(*r, g));
+    Serial s = 0;
+    {
+        const SegmentRef ref{r, 0};
+        s = d.submit({&ref, 1});
+    }
+    ASSERT_NE(s, 0u);
+    Reservation small;
+    small.scratch = 1 * KiB;
+    auto f2 = d.admit(d.frameBudget(), small).frame;
+    ASSERT_TRUE(f2);
+    auto r2 = d.record(f2, g);
+    ASSERT_EQ(r2->state(), RecordingState::Recording);
+    d.onComplete(s, [f2, r2, &called](const Completion&) { called = true; });
+    f2.reset(), r2.reset(), r.reset(), f1->release(), f1.reset();
+    t.reset();
+    EXPECT_FALSE(called);
+}
+
+// Segment 0 and then segment 1 of a one-segment recording in one batch: the second is refused before it is read.
+TEST(Submit, ASegmentPastTheRecordingsLastIsRefusedBeforeItIsRead) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    const std::array<SegmentRef, 2> refs{{{r, 0}, {r, 1}}};
+    EXPECT_EQ(f.d().submit(refs), 0u);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("segment 1 is past the recording's 1"), std::string::npos) << r->refusal();
+}
+
+// A clean segment its owner rejects in its hook fails its submission's completion, as onComplete and wait report it.
+TEST(Submit, ASegmentRejectedInItsHookFailsItsSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    r->onSegment([](SegmentEvent& e) { e.reject("not wanted"); });
+    const Serial s = f.submit(r, 0);
+    ASSERT_NE(s, 0u);
+    Outcome seen = Outcome::Completed;
+    f.d().onComplete(s, [&](const Completion& c) { seen = c.outcome; });
+    ASSERT_TRUE(f.t->complete(s));
+    EXPECT_EQ(seen, Outcome::Failed);
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
 }
 
 // A closing device calls no waiter: a staged upload committed and not flushed, its handles dropped, keeps its range

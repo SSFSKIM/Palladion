@@ -135,7 +135,10 @@ struct DeviceOptions {
 
 enum class Outcome : uint8_t {
     Completed,
-    Failed,       // the device refused or faulted this submission (or a segment's owner rejected it: SegmentEvent)
+    // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission
+    // carrying several frames' segments is Failed when any one of them is; a frame's own outcome is read from its
+    // segments, not from the submission.
+    Failed,
     Invalidated,  // it read a product, an upload or a carried slot whose last writer failed, was rejected or was
                   // invalidated; or an earlier segment of its own recording failed or was rejected
 };
