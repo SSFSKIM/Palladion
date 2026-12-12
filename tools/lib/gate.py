@@ -77,9 +77,10 @@ ENTRY_KEYS = {"name", "run", "hosts", "needs", "consumes", "groups", "timeout", 
 # A role's keys (ci/hosts.toml [host.*]), and a machine's ([machine.*]); see the file's header.
 HOST_KEYS = {"description", "machine", "prefer", "others", "local_platform", "ci", "status", "gpu", "bootstrap_extras"}
 MACHINE_KEYS = {"description", "ssh", "slots", "min_free_gb", "announce_file", "foreign_job", "foreign_wait_min",
-                "hold_dir", "wake_s", "build_load", "budget_gb"}
+                "hold_dir", "wake_s", "build_load", "test_workers", "budget_gb"}
 # a file without [machine.*] tables keeps the machine's keys on its roles
-LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "others", "wake_s", "build_load", "budget_gb"}
+LEGACY_HOST_KEYS = (HOST_KEYS | MACHINE_KEYS) - {"machine", "prefer", "others", "wake_s", "build_load", "test_workers",
+                                                  "budget_gb"}
 KEEP_RUNS_DAYS = 14
 ARRIVED = "=== on the machine\n"  # what a remote node prints first
 STARTED = "=== started\n"  # and once it holds its slot
@@ -192,6 +193,9 @@ def load_config(root: Path, sources: dict[str, str] | None = None) -> Config:
         load = spec.get("build_load")
         if load is not None and (type(load) is not int or load <= 0):
             raise GateError(f"ci/hosts.toml: {m}: build_load is a whole number (the machine's cores), not {load!r}")
+        workers = spec.get("test_workers")
+        if workers is not None and (type(workers) is not int or workers <= 0):
+            raise GateError(f"ci/hosts.toml: {m}: test_workers is a whole number of processes, not {workers!r}")
     for h, spec in hosts.items():
         if legacy:
             continue
@@ -462,13 +466,18 @@ def node_env(cfg: Config, host: str, machine: str) -> dict[str, str]:
     """What a node's commands see beyond the job's own variables: the machine it runs on;
     on a role without a GPU, the test presets' exclusion of gpu-labelled tests (ctest
     reads $PALLADION_CTEST_LABEL_EXCLUDE, CMakePresets.json); on a machine whose builds
-    share it with others', ninja's load limit (`build_load`, used by the build jobs' lines)."""
+    share it with others', ninja's load limit (`build_load`, used by the build jobs' lines) and
+    the workers `pytest -n auto` starts (`test_workers`; pytest-xdist reads
+    PYTEST_XDIST_AUTO_NUM_WORKERS), else one per CPU."""
     env = {"PALLADION_GATE_MACHINE": machine}
     if cfg.hosts.get(host, {}).get("gpu", True) is False:
         env["PALLADION_CTEST_LABEL_EXCLUDE"] = "gpu"
     load = cfg.machines.get(machine, {}).get("build_load")
     if load:
         env["PALLADION_BUILD_LOAD"] = str(load)
+    workers = cfg.machines.get(machine, {}).get("test_workers")
+    if workers:
+        env["PYTEST_XDIST_AUTO_NUM_WORKERS"] = str(workers)
     return env
 
 
@@ -495,7 +504,7 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     art.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
-    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD"):
+    for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
         env.pop(k, None)  # only the node's machine and role set these
     env.update(extra or {})
     rt = runtime_dir(run_id)
