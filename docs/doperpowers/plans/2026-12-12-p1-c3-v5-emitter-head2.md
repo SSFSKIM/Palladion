@@ -154,7 +154,14 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
     1. **Detection, every case.** At each zero-step call (C3's k calls at a boundary, C4's form (2) base), the emitter finds each leaf read of `fn` whose node and property an item beginning at that boundary writes from a start that is not the value in force.
     2. **A stateful step** (the read folds into state: the write reads its old value or `dt`, or advances state kept in Python). Trace `fn` at `dt` = 0. Wherever the folded expression still reads such a property and the item's start can be written, write that start in place of the read with `replace_leaves`, as head 1 does (`updaters.py:1114`, `:1142` at d87d13dc). That is exact. Where the start cannot be written, refuse by name with one remedy, tested as worded.
     3. **A stateless step.** Write the start where it can be written. Where it cannot, record a named one-frame difference in Limits (the emitter's module docstring, `updaters.py:125` at d87d13dc). It is not a refusal.
-    4. **The substitution is built** if the owner's reference set holds the case at all; one scene is enough, and V10 is counting. Detection, the refusal and the named difference are built in every case.
+    4. **The substitution is built** (decided by V10's zero-step differential, which ran every candidate play twice: once as Manim runs it, once with each item's start swapped for the value in force at the boundary's dt = 0 call).
+       - *Population:* 4,575 scenes in 1,021 files of 330 videos; the 407 play-count scenes are left out, and 61 scenes ended in an error. Plays with an updater on the scene at begin: 34,479. Candidates (an animation whose begin writes its family from an authored start, beside a live updater): 20,554 plays in 2,476 scenes, 609 files, 292 videos.
+       - *Result:* 25 plays differ, in 22 scenes, 16 files, 11 videos.
+         - All 25 differ for one frame; none persists to frame 1 or the play's end.
+         - By the class whose swap alone differs: `Create` 16, `FadeIn` 5, `Write` 4.
+         - By updater: a `dt` updater in 3 plays, an updater without `dt` in 16.
+       - One scene is enough under C3's ruling, so the substitution is built. Detection, the refusal and the named difference are built as before.
+       - *Source:* V10's ordered pass, the parity registration ledger's section "The ordered pass" and `docs/doperpowers/ledgers/2026-12-11-p1-c3-v10-census-runs/dt0-summary.out`; the per-class figures there are reach, an upper bound, and only this differential is measured.
     5. **The control does not change.** A tween from the value in force builds to the bytes it built to under C3.
     6. Form (1)'s zero sample is read at f0, inside the item's clip at progress 0, so it already reads the start. A test asserts this rather than building anything.
   - **What it reads from the compile.**
@@ -162,6 +169,13 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
     - Each such play's `Change`s as the compile writes them, a group's composed (`timeline/animation.py:228`). The start of a change is `value(0, current)`, with `current` the property's value in force, which is the read leaf itself. This is uniform for every class whose motion is `Change`s. The `tween` marker is not; only some classes set it.
     - **Advisory, the identity test.** A start is the value in force when `value(0, cur)` folds to `cur`. Where folding cannot show it, the change counts as a case (C3's amendment at landing: an equality sampled at a value or two could pass a start that differs elsewhere, and this test must not fail open; a class it over-counts is named and given a start that folds).
     - The traced `fn`'s leaf reads, from head 1's trace.
+  - **`[binding]` What detection must follow** (V10's ordered pass). 20 of the 25 differing plays lie outside the reach bound the census used, which counted an updater whose own family an authored start reaches. They are reached two other ways, and detection must follow both:
+    - **A read inside the function `always_redraw` wraps.** The rebuild is the updater's step, and its reads are the step's leaf reads, though the wrapper's holder is a new object each frame.
+    - **A read by an updater whose write lands on an object other than its holder.** The leaf read is matched to the beginning items by its node and property, whichever object the updater writes.
+    - *Tests:* one golden of each kind, taken from V10's differing plays (`dt0-rerun.jsonl`, records with outcome `differs`; the record stays outside the repository, pinned by hash in `playlist.record`). V10 names each golden's kind when it registers it. For example:
+      - `ap2-u11c02-power-compound-circuits` `S07_Ranking`, play 0, `Create`, members built anew each frame;
+      - `ap2-u11c02-power-compound-circuits` `S02_PowerFlow`, play 5, `Create`, an updater on a `Rectangle`.
+  - **Blind plays count as cases.** 577 candidate plays are blind to the differential: a family's member count changed across begin, so the swap could not put the old members back. The identity test counts each as a case where folding cannot show the start is the value in force, as the advisory above already says. The control's bytes do not change.
   - **The classes, by how their start is exposed** (each `changes()` cited):
     1. **The start can be written** (`value(0, cur)` is the authored start):
        - `FadeIn`, its opacity from `base · alpha` and, with `shift`, `scale` or `target_position`, its backwards chain (`fading.py:85`, `:104`; chain `backwards=fade_in` `:51`).
@@ -216,6 +230,17 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - **Not this cut's, found while backing it: a read that does not follow its writer.** `get_fill_opacity()` and `get_stroke_opacity()` read the paint's opacity, which no fade writes, so under `FadeIn`, `FadeOut` and `FadeTransform` they read the authored value on every frame where the pinned release reads the faded one ("Reads during a play", below). The detection above finds no writer for such a read, so no golden of this cut reads opacity. It is a difference of the read itself at either clock; it gets its own entry, sized by a count of the owner's updaters that read opacity.
   - **Cost.** About 150–250 lines with the substitution, about 60 without (detection, the refusal and the named difference alone).
   - Proves A4 and A5 at the boundary for an item with an authored start.
+- **C3c, an updater beside an animation of the same property** [`V3`'s compile, `AD7`'s ordering, slotted by C3 with this head (2026-12-12); `V5`'s emitter; binding].
+  - **The difference it closes.** Head 1 raises `WAITING["beside"]` (`updaters.py`, `_check_writers`) where an animation writes what an updater writes and no animation suspends the updater's object. Which of the two the frame shows was left to V3's compile.
+  - **Manim's order,** from the pinned 0.20.1 through a real `Scene`:
+    - `update_to_time` runs the scene's updaters after `animation.interpolate`, so the updater's write shows on every frame of the play. Run B1 is `dot.move_to(pos)` under `dot.animate.shift(UP)`, B2 the same under `MoveAlongPath`, and B3 an outright colour under `Indicate` (`split_rule_same.out`; this and `split_rule.out` are in `docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/`).
+    - On the play's boundary frame, what shows is what the boundary's dt = 0 calls leave: the animation's finish where the step skips that call (B1-B3, and `split_rule.out` A1), and the step's write where it writes there (`split_rule.out` A1b).
+  - **What must be true:**
+    1. The step clip ranks above the animation's clip on every frame of the play (V3's compile).
+    2. On the boundary frame, the default clock shows the animation's finish, because head 1 makes no dt = 0 calls. Under `frame_clock="manim"`, the boundary's zero-step calls (C3, C4) decide it per step: the step's write where its trace at dt = 0 writes the property, the finish where it does not.
+    3. The emitter's `WAITING["beside"]` goes, and an incremental live write keeps its refusal.
+  - Goldens: B1 and B3 as V10 registers them, at both clocks.
+  - The Python stepped bake takes the same order during a play (the bake amendment, section (g)).
 - **C4, first-child forms** [C2; `Compiler.stepped`; `Compiler.first_frame` for f0; V1's first-child engine fixtures].
   - **Form (2), at t = 0:** the base is `fn` traced once at `dt` = 0, with live reads kept.
   - **Form (1), mid-scene:** the first clip starts at f0 − 1, and sample 1 is `fn` at `dt` = 0.
@@ -245,7 +270,7 @@ Each cut is one commit or a few, reviewable on its own. The dependencies are in 
   - **Bound on main at 9e5139177:** the frame-clock plan's §5, "`SuspendUpdating` and `ResumeUpdating`", and §7's row for it (`mobject.py:1166-1186`, `:1192-1215`, `:933`). The evidence is `suspend_first.out:9-11`.
   - `AddUpdater(..., call_updater=True)` mid-scene: one more `dt` = 0 call at the item's instant, before the next child's first-frame call.
 
-Order: C0 → C1 → C2 → {C3, C4, C5, C6 in any order} → C7. C6 needs only C0 and can land first.
+Order: C0 → C1 → C2 → {C3, C4, C5, C6 in any order} → C7. C6 needs only C0 and can land first. C3b follows C3 and C4. C3c follows C3 and lands with V3's compile half.
 
 **Moved out (C3's ruling): a named follow-up head, later, with its own architectural read.**
 - **Re-entry:** lift head 1's return refusal. State holds while the object is off and resumes on return (cases 36–37). A `dt` holder declares two spans.
