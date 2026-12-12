@@ -115,6 +115,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::set<TraceList*> activeLists;
     std::map<Serial, std::vector<TraceList*>> inFlight;
     uint64_t listsAlive = 0;  // native lists made and not yet destroyed
+    std::shared_ptr<TraceDevice::AtClose> atClose;  // raiseAtClose
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -125,6 +126,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     ~Backend() override {
         pending.clear();
         recs.clear();
+        // A message at close reaches no core: the core is gone (Vulkan's backend reports it on its own).
+        if (atClose) ++(core ? atClose->reachedCore : atClose->routedAway);
     }
 
     DeviceFacts facts() const override { return facts_; }
@@ -473,6 +476,8 @@ void TraceDevice::lose(const std::string& what) {
 }
 
 void TraceDevice::raise(const std::string& what) { backend_->core->raise(what); }
+
+void TraceDevice::raiseAtClose(std::shared_ptr<AtClose> seen) { backend_->atClose = std::move(seen); }
 
 std::span<std::byte> TraceDevice::bytes(Recording& r, uint32_t slot) { return backend_->core->slotBytes(r, slot); }
 

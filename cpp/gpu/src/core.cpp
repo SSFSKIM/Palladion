@@ -2364,6 +2364,9 @@ DeviceImpl::~DeviceImpl() {
         b->pool.idle.clear();
     }
     freeNow(all);
+    // The core's state goes now: what the backend reports from here (a validation layer's findings at its own close)
+    // reaches no core.
+    backend_->core = nullptr;
 }
 
 // ---- The frame pool -------------------------------------------------------------------------------------------------

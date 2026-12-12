@@ -424,10 +424,15 @@ public:
     void giveSet(CmdSet);
     void recordBarrier(VkCommandBuffer, const Dep&);
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
-    // submission.
+    // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
+    // it and goes to stderr.
     void message(const char* text) {
         if (core) return core->raise(text);
         std::lock_guard<std::mutex> l(m);
+        if (stopping) {
+            std::fprintf(stderr, "palladion gpu: after the device closed: %s\n", text);
+            return;
+        }
         early.push_back(text);
     }
     std::vector<std::string> early;

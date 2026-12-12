@@ -1591,6 +1591,22 @@ TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock
     for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
 }
 
+// A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
+// no core: the backend reports it on its own.
+TEST(Errors, AMessageRaisedAsTheDeviceClosesReachesNoCore) {
+    auto seen = std::make_shared<TraceDevice::AtClose>();
+    {
+        Fixture f;
+        f.t->raiseAtClose(seen);
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        f.submitAll(f.record(f.admit(), b.build()));
+        f.t->completeAll();
+    }
+    EXPECT_EQ(seen->reachedCore, 0u);
+    EXPECT_EQ(seen->routedAway, 1u);
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.

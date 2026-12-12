@@ -60,6 +60,13 @@ public:
     // A validation message raised on this thread: counted against the recording whose list this thread is recording,
     // else every outstanding submission, and the next one if none is.
     void raise(const std::string& what);
+    // A validation message the backend raises as it closes, after the core has gone (as a Vulkan layer reports what
+    // vkDestroyDevice finds). It must find no core named: `reachedCore` counts those that did (the core's state is
+    // gone by then), `routedAway` those the backend reported on its own. `seen` outlives the device.
+    struct AtClose {
+        uint64_t reachedCore = 0, routedAway = 0;
+    };
+    void raiseAtClose(std::shared_ptr<AtClose> seen);
 
     // The bytes of slot `slot` of a recording (a frame-local slot, a product's component or a surface's plane): where
     // the test writes what the GPU would have.
