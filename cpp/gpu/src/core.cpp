@@ -62,6 +62,7 @@ void addMax(std::atomic<uint64_t>& sum, std::atomic<uint64_t>& max, uint64_t v) 
 // A hook's call, timed.
 template <class F>
 void timedHook(F&& f) noexcept {
+    assert(layerLocksHeld() == 0 && "a hook ran under a lock of the layer's");
     const uint64_t t0 = nowNs();
     f();
     inst.hooks.fetch_add(1, std::memory_order_relaxed);
@@ -238,12 +239,16 @@ using Deferred = std::vector<std::function<void()>>;
 // A call's own callbacks, made under the lock and run by the call after unlocking. A callback does not throw (gpu.h):
 // a throw terminates here, at the throw.
 void runAll(Deferred& d) noexcept {
+    // The threading model's own check, on in every build with assertions (the sanitize presets): a callback, and the
+    // destruction of what it captured, run with no lock of the layer's held on this thread.
+    assert((d.empty() || layerLocksHeld() == 0) && "a callback ran under a lock of the layer's");
     for (auto& f : d) f();
     d.clear();
 }
 // A hook or waiter called directly, under the same rule.
 template <class F, class... A>
 void callOut(F& f, A&... a) noexcept {
+    assert(layerLocksHeld() == 0 && "a callback ran under a lock of the layer's");
     f(a...);
 }
 static_assert(noexcept(runAll(std::declval<Deferred&>())), "a callback's throw terminates at the throw");
@@ -349,6 +354,20 @@ public:
 
 private:
     DeviceMutex& m_;
+};
+
+// A hold made under the submitters' lock: what it deferred is handed to `out`, which the call runs once it has let the
+// submitters' lock go too (a callback runs under no lock of the layer's; a waiter may submit).
+class DeviceLockInto {
+public:
+    DeviceLockInto(DeviceMutex& m, Deferred& out) : m_(m), out_(out) { m_.lock(); }
+    ~DeviceLockInto() { m_.unlock(out_); }
+    DeviceLockInto(const DeviceLockInto&) = delete;
+    DeviceLockInto& operator=(const DeviceLockInto&) = delete;
+
+private:
+    DeviceMutex& m_;
+    Deferred& out_;
 };
 
 // For a call that unlocks on its way (a hook, a wait): unlock() takes what the hold deferred and runs nothing (the
@@ -1659,9 +1678,10 @@ bool StagedImpl::commit() {
     if (transfer) {
         // At once, on the transfer queue: a submission of its own, made here.
         std::shared_ptr<SubmissionRec> rec;
+        Deferred d;
         std::unique_lock<LeafMutex> order = submitters(dev_->submitM_);
         {
-            DeviceLock l(dev_->m_);
+            DeviceLockInto l(dev_->m_, d);
             range_->state_ = RangeState::Uploading;
             rec = std::make_shared<SubmissionRec>();
             rec->queue = 1;
@@ -1672,6 +1692,8 @@ bool StagedImpl::commit() {
             charged = 0;
         }
         dev_->handToBackend(rec);
+        order.unlock();
+        runAll(d);
         return true;
     }
     DeviceLock l(dev_->m_);
@@ -3478,7 +3500,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     std::shared_ptr<SubmissionRec> rec;
     std::unique_lock<LeafMutex> order = submitters(submitM_);
     {
-        DeviceLock l(m_);
+        DeviceLockInto l(m_, d);  // what it defers runs after the submitters' lock goes
         bool refused = false;
         // Every segment first: in order, ready, and behind what it reads.
         std::map<RecordingImpl*, uint32_t> nextOf;
@@ -3987,10 +4009,11 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
 Serial DeviceImpl::flushUploads() {
     RoleScope role_(Role::Submitting);
     std::shared_ptr<SubmissionRec> rec;
+    Deferred d;
     {
         std::unique_lock<LeafMutex> order = submitters(submitM_);
         {
-            DeviceLock l(m_);
+            DeviceLockInto l(m_, d);
             if (!queuedUploads_.empty()) {
                 rec = std::make_shared<SubmissionRec>();
                 SubmissionState& s = newSubmission(rec);
@@ -3999,6 +4022,7 @@ Serial DeviceImpl::flushUploads() {
         }
         if (rec) handToBackend(rec);
     }
+    runAll(d);
     return rec ? rec->serial : mark();
 }
 
