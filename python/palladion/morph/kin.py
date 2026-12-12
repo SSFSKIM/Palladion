@@ -66,7 +66,7 @@ class TransformFromCopy(Morphing):
 
     def drawn_elsewhere(self) -> list:
         # `ReplacementTransform.drawn_elsewhere`: the target, drawn from the source's place
-        return [(self.target_mobject, self.mobject, "play", [(t, s) for s, t in self._families()])]
+        return [(self.target_mobject, self.mobject, "play")]
 
 
 class ClockwiseTransform(ReplacementTransform):

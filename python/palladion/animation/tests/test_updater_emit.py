@@ -22,7 +22,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import (Add, AddUpdater, Circle, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
+from palladion import (Add, AddUpdater, ClearUpdaters, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater,
                        ReplacementTransform, Square, ValueTracker, VGroup)
 from palladion.animation import updaters
 from palladion.animation.updaters import UpdaterRefused
@@ -1491,45 +1491,71 @@ def _follower(h):
     return follow
 
 
-def _named(src, tgt, upd, cls="ReplacementTransform"):
-    """The remedy a `ReplacementTransform`'s refusal ends with."""
-    return f"Name the transform (rt = {cls}({src!r}, {tgt!r})) and read rt.morph in the updater {upd} instead of {src!r}."
+@pytest.fixture
+def drawn_reads(monkeypatch):
+    """The nodes each write's traced step reads, as `_check_drawn` is handed it in the
+    build: `{id(written node): {id(read node)}}`."""
+    seen: dict = defaultdict(set)
+    real = updaters._check_drawn
+
+    def spy(compiler, clock, pw, *rest):
+        seen[id(pw.write.node)] |= {id(n) for n, _, _ in updaters._reads(pw.write)}
+        return real(compiler, clock, pw, *rest)
+
+    monkeypatch.setattr(updaters, "_check_drawn", spy)
+    return seen
 
 
-def _during(src, tgt, upd="chase", cls="ReplacementTransform"):
+def _reads_only(seen, h, read, not_read):
+    """`h`'s write reads `read`'s node and no node of `not_read`'s family."""
+    got = seen[id(h.node)]
+    assert id(read.node) in got
+    assert not got & {id(x.node) for x in not_read.get_family() if x.node is not None}
+
+
+def _during(src, tgt, upd="chase", cls="ReplacementTransform", root=None):
     """A stateful read of a morph's source during its play, refused."""
     return _site(
         f"the updater {upd}, attached to <Dot key='e'> at @, reads {src!r} while {cls}({src!r}, {tgt!r}) at @ draws it "
         "through its morph, and its write carries the value from frame to frame, so it keeps after the play what it "
         f"read there: Manim's {src!r} moves and restyles in place towards {tgt!r}, and here it holds its own place "
-        f"and style. {_named(src, tgt, upd, cls)}")
+        f"and style. Attach the updater {upd} with AddUpdater(<Dot key='e'>, {upd}) after the {root or cls} at @, "
+        f"reading {tgt!r} in it.")
 
 
 def _after(src, tgt, upd):
     return _site(
         f"the updater {upd}, attached to <Dot key='e'> at @, reads {src!r} after ReplacementTransform({src!r}, "
         f"{tgt!r}) at @: Manim's {src!r} keeps {tgt!r}'s place and style from then on, and here it keeps its own. "
-        f"{_named(src, tgt, upd)}")
+        f"Read {tgt!r} in the updater {upd} instead.")
 
 
-@pytest.mark.parametrize("make", [_chaser, _follower], ids=["stateful", "stateless"])
-def test_a_replaced_sources_read_after_its_play_is_refused_and_the_remedy_builds(make, suspending):
+@pytest.mark.parametrize("stateful", [True, False], ids=["stateful", "stateless"])
+def test_a_replaced_sources_read_after_its_play_is_refused_and_the_remedy_builds(stateful, suspending,
+                                                                               drawn_reads):
     src, tgt = _ends()
     e = dot("e")
-    f = make(src)
+    f = _chaser(src) if stateful else _follower(src)
     e.add_updater(f)
     with pytest.raises(UpdaterRefused, match=_after(src, tgt, f.__name__)):
         scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
     src, tgt = _ends()
     e = dot("e")
-    rt = ReplacementTransform(src, tgt)
-    e.add_updater(make(rt.morph))
-    scene(src, e, timeline=Sequential(rt, Wait(0.5))).to_wire()
+    if stateful:
+        def chase(m, dt):
+            m.shift((tgt.get_center() - m.get_center()) * dt)
+        e.add_updater(chase)
+    else:
+        e.add_updater(lambda m: m.next_to(tgt, C.UP))
+    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
+    _reads_only(drawn_reads, e, tgt, src)
 
 
 @pytest.mark.parametrize("cls", ["ReplacementTransform", "ClockwiseTransform"])
 def test_a_morph_sources_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(
-        cls, suspending):
+        cls, suspending, drawn_reads):
+    """The remedy, attached after the play and reading the target, is not a read of the
+    replaced source after it."""
     from palladion import morph
 
     RT = getattr(morph, cls)
@@ -1538,9 +1564,77 @@ def test_a_morph_sources_read_during_its_play_by_a_stateful_write_is_refused_and
     with pytest.raises(UpdaterRefused, match=_during(src, tgt, cls=cls)):
         scene(src, e, timeline=Sequential(AddUpdater(e, f), RT(src, tgt), RemoveUpdater(e, f), Wait(0.5))).to_wire()
     src, tgt = _ends()
-    rt = RT(src, tgt)
-    e, f = dot("e"), _chaser(rt.morph)
-    scene(src, e, timeline=Sequential(AddUpdater(e, f), rt, RemoveUpdater(e, f), Wait(0.5))).to_wire()
+    e = dot("e")
+
+    def chase(m, dt):
+        m.shift((tgt.get_center() - m.get_center()) * dt)
+
+    scene(src, e, timeline=Sequential(RT(src, tgt), AddUpdater(e, chase), Wait(0.5))).to_wire()
+    _reads_only(drawn_reads, e, tgt, src)
+
+
+def _half_faded():
+    """`src` faded in to half its paint before the morph, read by its fill opacity."""
+    src, tgt = _ends()
+    src.set_fill(opacity=1.0)
+    tgt.set_fill(opacity=1.0)
+    e = dot("e")
+
+    def grow(m, dt):
+        m.shift(C.RIGHT * src.get_fill_opacity() * dt)
+
+    return src, tgt, e, grow, [FadeIn(src, rate_func=lambda t: 0.5 * t)]
+
+
+def _grown_member():
+    """`src`'s empty member, which the morph's alignment grows into the target's square,
+    and a chaser of `src`'s centre."""
+    src = VGroup(Square(1.0), VGroup())
+    tgt = VGroup(Square(1.0), VGroup(Square(1.0).shift(C.RIGHT * 4)))
+    e = dot("e")
+    return src, tgt, e, _chaser(src), []
+
+
+def _same_ends():
+    """Ends of the same points and place, the target restyled: refused all the same."""
+    src, tgt = Square(1.0), Square(1.0).set_stroke(width=8)
+    src.node.key, tgt.node.key = "src", "tgt"
+    e = dot("e")
+    return src, tgt, e, _chaser(src), []
+
+
+@pytest.mark.parametrize("case", [_half_faded, _grown_member, _same_ends], ids=["half-faded", "grown", "same"])
+def test_a_stateful_read_of_a_morphs_source_is_refused_without_comparing_its_ends(case, suspending):
+    """No read of the source is proved unchanged through the play: the fill opacity of a
+    source faded in to half, which a guard holding the paint alike at both ends admitted;
+    the centre of a group whose empty member the alignment grows; ends alike in points and
+    place."""
+    src, tgt, e, f, before = case()
+    with pytest.raises(UpdaterRefused, match=_during(src, tgt, upd=f.__name__)):
+        scene(src, e, timeline=Sequential(*before, AddUpdater(e, f), ReplacementTransform(src, tgt),
+                                          RemoveUpdater(e, f), Wait(0.5))).to_wire()
+
+
+def test_a_replaced_source_read_after_its_play_in_a_retimed_nested_group(suspending, drawn_reads):
+    """`AnimationGroup(AnimationGroup(rt, Wait(2)), run_time=1)`: the outer group halves the
+    inner, so the one-second morph ends at 0.5 s, and a follower of the source over the
+    group reads it after the play in the last half-second."""
+    src, tgt = _ends()
+    e, f = dot("e"), _follower(src)
+    with pytest.raises(UpdaterRefused, match=_after(src, tgt, "follow")):
+        scene(src, e, timeline=Sequential(
+            AddUpdater(e, f), AnimationGroup(AnimationGroup(ReplacementTransform(src, tgt), Wait(2)), run_time=1),
+            RemoveUpdater(e, f), Wait(0.5))).to_wire()
+    src, tgt = _ends()
+    e = dot("e")
+
+    def follow(m):
+        m.next_to(tgt, C.UP)
+
+    scene(src, e, timeline=Sequential(
+        AddUpdater(e, follow), AnimationGroup(AnimationGroup(ReplacementTransform(src, tgt), Wait(2)), run_time=1),
+        RemoveUpdater(e, follow), Wait(0.5))).to_wire()
+    _reads_only(drawn_reads, e, tgt, src)
 
 
 def _matching():
@@ -1553,7 +1647,8 @@ def _matching():
     return src, tgt, part, TransformMatchingShapes
 
 
-def test_a_matched_parts_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(suspending):
+def test_a_matched_parts_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(
+        suspending, drawn_reads):
     src, tgt, part, TMS = _matching()
     e = dot("e")
     e.add_updater(_chaser(part))
@@ -1566,7 +1661,12 @@ def test_a_matched_parts_read_during_its_play_by_a_stateful_write_is_refused_and
         scene(src, e, timeline=Sequential(TMS(src, tgt), Wait(0.5))).to_wire()
     src, tgt, part, TMS = _matching()
     e = dot("e")
-    scene(src, e, timeline=Sequential(TMS(src, tgt), AddUpdater(e, _chaser(part)), Wait(0.5))).to_wire()
+
+    def chase(m, dt):
+        m.shift((part.get_center() - m.get_center()) * dt)
+
+    scene(src, e, timeline=Sequential(TMS(src, tgt), AddUpdater(e, chase), Wait(0.5))).to_wire()
+    assert id(part.node) in drawn_reads[id(e.node)]
 
 
 def _copied(tgt_text, src, tgt, root="TransformFromCopy"):
@@ -1578,7 +1678,8 @@ def _copied(tgt_text, src, tgt, root="TransformFromCopy"):
         f"AddUpdater(<Dot key='e'>, chase) after the {root} at @.")
 
 
-def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(suspending):
+def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_the_remedy_builds(
+        suspending, drawn_reads):
     from palladion.morph import TransformFromCopy
 
     src, tgt = _ends()
@@ -1588,7 +1689,30 @@ def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_
         scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), Wait(0.5))).to_wire()
     src, tgt = _ends()
     e = dot("e")
-    scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), AddUpdater(e, _chaser(tgt)), Wait(0.5))).to_wire()
+
+    def chase(m, dt):
+        m.shift((tgt.get_center() - m.get_center()) * dt)
+
+    scene(src, e, timeline=Sequential(TransformFromCopy(src, tgt), AddUpdater(e, chase), Wait(0.5))).to_wire()
+    _reads_only(drawn_reads, e, tgt, src)
+
+
+@pytest.mark.xfail(strict=True, reason="a read of the follower is a Read of its own node (V1's read rule), not of "
+                   "its step clip, so the stateful write's reads (`_reads`) never reach the source it follows")
+def test_a_stateful_read_of_a_follower_of_a_morphs_source_is_refused(suspending):
+    """`g` keeps what it reads of `f`, which follows the morph's source through the play."""
+    src, tgt = _ends()
+    f, g = dot("f"), dot("g")
+
+    def follow(m):
+        m.move_to(src)
+
+    def grow(m, dt):
+        m.shift(C.RIGHT * f.get_x() * dt)
+
+    with pytest.raises(UpdaterRefused, match=re.escape(f"reads {src!r} while ReplacementTransform(")):
+        scene(src, f, g, timeline=Sequential(AddUpdater(f, follow), AddUpdater(g, grow), ReplacementTransform(src, tgt),
+                                             RemoveUpdater(g, grow), RemoveUpdater(f, follow), Wait(0.5))).to_wire()
 
 
 def test_a_nested_play_names_the_root_child_to_attach_after_and_the_remedy_builds(suspending):
@@ -1633,13 +1757,14 @@ def _fade_refused(sq, g, root="FadeOut"):
 
 
 def test_a_stateful_read_of_paint_opacity_during_a_fade_of_an_ancestor_is_refused_and_the_remedy_builds(
-        suspending):
+        suspending, drawn_reads):
     sq, g, e, grow = _faded()
     e.add_updater(grow)
     with pytest.raises(UpdaterRefused, match=_fade_refused(sq, g)):
         scene(g, e, timeline=Sequential(FadeOut(g), Wait(0.5))).to_wire()
     sq, g, e, grow = _faded()
     scene(g, e, timeline=Sequential(FadeOut(g), AddUpdater(e, grow), Wait(0.5))).to_wire()
+    assert id(sq.node) in drawn_reads[id(e.node)]
 
 
 def test_a_read_of_paint_opacity_held_at_zero_through_a_fade_builds(suspending):
@@ -1679,39 +1804,6 @@ def test_stateless_followers_during_a_play_stay_named_differences(suspending):
     scene(g, e, timeline=Sequential(FadeOut(g), Wait(0.5))).to_wire()
 
 
-def test_a_morph_whose_ends_are_the_same_through_the_play_is_not_refused(suspending):
-    """The read takes nothing the morph changes: a restyled square with the source's points and
-    place read by its centre, a matched part that stays where it is."""
-    from palladion.morph import TransformMatchingShapes
-
-    src, tgt = Square(1.0), Square(1.0).set_stroke(width=8)
-    e = dot("e")
-    e.add_updater(_chaser(src))
-    scene(src, e, timeline=Sequential(ReplacementTransform(src, tgt), Wait(0.5))).to_wire()
-    part = Square(1.0)
-    src, tgt = VGroup(part, Dot(C.RIGHT)), VGroup(Square(1.0), Dot(C.LEFT))
-    e = dot("e")
-    e.add_updater(_chaser(part))
-    scene(src, e, timeline=Sequential(TransformMatchingShapes(src, tgt), Wait(0.5))).to_wire()
-
-
-def test_a_member_is_compared_with_the_end_the_morph_pairs_it_with(suspending):
-    """`VGroup(VGroup(a, b), c)` into `VGroup(d, VGroup(e, f))`: the morph pairs `b` with a
-    faded repeat of `d`, though `b` and `e` stand alike in paint order."""
-    a, b, c = Circle(0.3), Square(1.0), Circle(0.2).shift(C.LEFT)
-    d, e_, f_ = Circle(0.4).shift(C.UP), Square(1.0), Circle(0.1).shift(C.DOWN)
-    b.node.key = "b"
-    src, tgt = VGroup(VGroup(a, b), c), VGroup(d, VGroup(e_, f_))
-    e, f = dot("e"), _chaser(b)
-    with pytest.raises(UpdaterRefused, match=_site(
-            f"the updater chase, attached to <Dot key='e'> at @, reads {src!r} while ReplacementTransform({src!r}, "
-            f"{tgt!r}) at @ draws it through its morph, and its write carries the value from frame to frame, so it "
-            f"keeps after the play what it read there: Manim's {src!r} moves and restyles in place towards {tgt!r}, "
-            f"and here it holds its own place and style. {_named(src, tgt, 'chase')}")):
-        scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
-                                          Wait(0.5))).to_wire()
-
-
 def test_a_member_of_an_owner_and_the_owners_box_are_read_through_the_morph(suspending):
     """A member drawn inside an owner the morph turns, read itself or through the owner's
     box: each refused as a read of the source, never an error."""
@@ -1728,29 +1820,6 @@ def test_a_member_of_an_owner_and_the_owners_box_are_read_through_the_morph(susp
                                             Wait(0.5))).to_wire()
 
 
-def test_ends_of_one_box_and_different_points_are_refused(suspending):
-    """A square drawn the other way round: the same box at both ends, and Manim's corners cut
-    inside it through the play."""
-    src, tgt = Square(1.0), Square(1.0).reverse_points()
-    assert sorted(map(tuple, src.node.points.reshape(-1, 2))) == sorted(map(tuple, tgt.node.points.reshape(-1, 2)))
-    assert not np.array_equal(src.node.points, tgt.node.points)
-    e, f = dot("e"), _chaser(src)
-    with pytest.raises(UpdaterRefused, match=_during(src, tgt)):
-        scene(src, e, timeline=Sequential(AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
-                                          Wait(0.5))).to_wire()
-
-
-def test_an_earlier_updaters_move_of_the_source_is_not_taken_as_known(suspending):
-    """The source and the target are alike as authored, and an updater moves the source over
-    an earlier Wait: the morph's read is not proved unchanged."""
-    src, tgt = Square(1.0), Square(1.0)
-    e, f, move = dot("e"), _chaser(src), mover()
-    with pytest.raises(UpdaterRefused, match=_during(src, tgt)):
-        scene(src, e, timeline=Sequential(AddUpdater(src, move), Wait(0.5), RemoveUpdater(src, move),
-                                          AddUpdater(e, f), ReplacementTransform(src, tgt), RemoveUpdater(e, f),
-                                          Wait(0.5))).to_wire()
-
-
 def test_a_replaced_source_in_a_succession_nested_in_a_lagged_group_is_timed_by_its_own_play(suspending):
     """The group plays on after the Succession's morph: a follower of the source over the
     group reads it after the morph."""
@@ -1763,8 +1832,9 @@ def test_a_replaced_source_in_a_succession_nested_in_a_lagged_group_is_timed_by_
 
 
 def test_an_updater_that_refuses_a_step_of_twice_the_period_builds(suspending):
-    """The probe that tells a timed write runs the updater at twice the frame period; one
-    that refuses so large a step still builds."""
+    """The probe that tells a timed write (twice the frame period) runs only on a write of
+    the carrier's family: an updater that refuses so large a step, writing another object,
+    builds."""
     other = dot("o")
 
     def place(m, dt):
