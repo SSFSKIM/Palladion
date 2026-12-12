@@ -7,6 +7,10 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
+#include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace palladion::gpu::detail {
 
@@ -17,6 +21,55 @@ constexpr std::chrono::seconds kStallBound{20};
 
 // The CPU time this process has consumed, all its threads (ns).
 uint64_t processCpuNs();
+
+// The time this process's threads have spent runnable and not running, the run-queue wait the system reports (ns):
+// Linux, the second field of each of its tasks' /proc/self/task/<tid>/schedstat, summed (a thread that has exited takes
+// its figure with it); macOS, runWaitFromRusage. Only differences of it mean anything. kNoRunWait where the system
+// reports none, or the read fails or gives zero.
+constexpr uint64_t kNoRunWait = ~uint64_t(0);
+uint64_t processRunWaitNs();
+// macOS's figure, from one proc_pid_rusage read (mach time units, converted by the timebase `numer`/`denom`): the task's
+// runnable time less its CPU time (user and system), since runnable time counts time on a core as well as time waiting
+// for one (a thread spinning alone for 1 s read 999.8 ms runnable and 943.7 ms of CPU). The difference is offset by
+// kRunWaitOffset: at start-up the CPU time leads (exec's is counted before any runnable time), so it can be negative.
+// kNoRunWait where no runnable time is reported.
+constexpr uint64_t kRunWaitOffset = uint64_t(1) << 62;
+uint64_t runWaitFromRusage(uint64_t runnable, uint64_t onCpu, uint32_t numer, uint32_t denom);
+// Linux's figure as a watchdog reads it: each task's wait, by tid, as last read, so that the figure moves by each task's
+// own increase. A thread that exits takes only the wait since the last read with it, never what it waited before
+// (the plain sum, processRunWaitNs, falls by all of it). A task first seen counts in full.
+class TaskWaits {
+public:
+    // One read's (tid, wait) pairs; the accumulated figure, or kNoRunWait for none or a zero figure.
+    uint64_t add(const std::vector<std::pair<uint64_t, uint64_t>>& tidWaits);
+    uint64_t read();  // /proc/self/task/*/schedstat
+
+private:
+    std::unordered_map<uint64_t, uint64_t> last_;
+    uint64_t sum_ = 0;
+};
+using RunWaitSource = std::function<uint64_t()>;
+// The source a watchdog relies on, decided once as it starts, where the system reports a wait and the process's own
+// figure is not zero (Linux, a TaskWaits of its own; macOS, processRunWaitNs); otherwise none, and no stall is named
+// starved or blocked.
+RunWaitSource runWaitSource();
+
+// What a stalled process was doing over an interval of `wallNs`, from the CPU time it used and the time its threads
+// waited to run. Both are sums over the process's threads, so either can exceed the wall time (eight threads spinning
+// use eight times it); the judgement is drawn against the time the threads wanted, CPU plus wait, which does not depend
+// on how many there are:
+// - Blocked: they wanted less than a quarter of one thread's worth of time. They were asleep: a deadlock, or a device
+//   that stopped (a sleeping process wants well under a hundredth: macOS, under 4 ms runnable over 1 s asleep).
+// - Starved: at least half of what they wanted went to waiting: the host gave them no more than they waited for, the
+//   host's load and no defect of the layer (four threads on one CPU wait three quarters of it).
+// - Working: neither; it got most of what it wanted (a spin, or work that is too slow).
+// - LittleCpu: under a quarter of a thread's worth of CPU where the wait is not known (kNoRunWait): starved and
+//   blocked cannot be told apart, so neither is named. With more CPU than that it is Working.
+enum class StallKind { Working, Starved, Blocked, LittleCpu };
+StallKind judgeStall(uint64_t wallNs, uint64_t cpuNs, uint64_t waitNs);
+const char* stallKindName(StallKind k);
+// A starved stall is given this many times the bound, not for ever; at that the process aborts with the same line.
+constexpr int kStarvedBoundFactor = 4;
 
 // The time observed with work outstanding and no progress. A gap between observations longer than kObservedGap (no
 // one was observing, or the process was paused) is discounted: it neither counts toward the stall nor resets it.
@@ -29,8 +82,11 @@ public:
     // `cpuNs` is the process's CPU time now (processCpuNs), sampled with each observation so that a stall's line can say
     // how much CPU the process used over it: near the wall time times the threads working, work or starvation; near
     // zero, a deadlock.
+    // `waitNs` is the process's run-queue wait now (processRunWaitNs), read with `cpuNs`, or kNoRunWait where it was not
+    // read or the read failed. The first observation after the stall began is the start of the interval it is judged
+    // over (judged()); one without a wait leaves the wait unknown for the rest of the stall.
     bool observe(uint64_t progress, bool outstanding, Clock::time_point now, Clock::duration bound = kStallBound,
-                 uint64_t cpuNs = processCpuNs()) {
+                 uint64_t cpuNs = processCpuNs(), uint64_t waitNs = kNoRunWait) {
         const Clock::duration gap = seen_ ? now - last_ : Clock::duration{};
         const bool wasOutstanding = outstanding_;
         seen_ = true;
@@ -42,19 +98,35 @@ public:
         if (!outstanding || !wasOutstanding || progress != progress_) {
             progress_ = progress;
             stalled_ = {};
-            cpuAtProgress_ = cpuNs;
+            judgedFrom_ = false, waitKnown_ = true;
             return false;
         }
         if (gap <= kObservedGap) stalled_ += gap;
+        if (waitNs == kNoRunWait) waitKnown_ = false;
+        if (!judgedFrom_) judgedFrom_ = true, judgedStall_ = stalled_, cpuAtStart_ = cpuNs, waitAtStart_ = waitNs;
+        waitNow_ = waitNs;
         return stalled_ >= bound;
     }
     Clock::duration stalled() const { return stalled_; }
-    // The process's CPU time from the observation that last saw progress to the latest one (ns).
-    uint64_t cpuOverStall() const { return cpuNow_ > cpuAtProgress_ ? cpuNow_ - cpuAtProgress_ : 0; }
+    // The figures the stall is judged on, each a difference of two of the watchdog's own reads, the first observation
+    // in the stall and the latest: its wall time, CPU time and run-queue wait (ns; the wait kNoRunWait where any read in
+    // the stall gave none). A wait that went down is floored at zero: a thread that exited took its own with it (Linux)
+    // or the counters' granularity (macOS), and the floor errs toward not starved, so the bound is never lengthened by it.
+    struct Judged {
+        uint64_t wallNs, cpuNs, waitNs;
+    };
+    Judged judged() const {
+        if (!judgedFrom_) return {0, 0, kNoRunWait};
+        const uint64_t wall = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(stalled_ - judgedStall_).count());
+        const uint64_t cpu = cpuNow_ > cpuAtStart_ ? cpuNow_ - cpuAtStart_ : 0;
+        if (!waitKnown_) return {wall, cpu, kNoRunWait};
+        return {wall, cpu, waitNow_ > waitAtStart_ ? waitNow_ - waitAtStart_ : 0};
+    }
 
 private:
-    bool seen_ = false, outstanding_ = false;
-    uint64_t progress_ = 0, cpuAtProgress_ = 0, cpuNow_ = 0;
+    bool seen_ = false, outstanding_ = false, judgedFrom_ = false, waitKnown_ = true;
+    uint64_t progress_ = 0, cpuNow_ = 0, cpuAtStart_ = 0, waitAtStart_ = 0, waitNow_ = 0;
+    Clock::duration judgedStall_{};
     Clock::time_point last_{};
     Clock::duration stalled_{};
 };
@@ -76,8 +148,12 @@ class DeliveryWatch {
 public:
     using Clock = StallClock::Clock;
     static constexpr Clock::duration kRateWindow = std::chrono::seconds(60);
-    // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached, with the
-    // abort's line written to `line`.
+    // `runWait`: where the process's run-queue wait is read (runWaitSource, decided as the watchdog starts; null, none).
+    // It is read on this thread only while a stall runs: an observation with work outstanding and no delivery since the
+    // last.
+    explicit DeliveryWatch(RunWaitSource runWait = runWaitSource()) : runWait_(runWait) {}
+    // One observation. `deviceEnded`: the newest serial the device has ended. True once the bound is reached (for a
+    // stall that reads starved, kStarvedBoundFactor times the bound), with the abort's line written to `line`.
     bool observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line, size_t size,
                  const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
     // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
@@ -90,6 +166,8 @@ public:
                   Clock::duration every = kRateWindow);
 
 private:
+    RunWaitSource runWait_;
+    uint64_t lastDelivered_ = 0;
     StallClock stall_;
     bool marked_ = false;
     Clock::time_point markAt_{};
@@ -137,9 +215,10 @@ private:
 };
 
 // The delivery watchdog's line (`api`: "vulkan", "metal" or "trace"), into `out` (snprintf's return).
+// `bound` is the bound that was reached; `kind` names what the process did over the stall (judgeStall).
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
-                      StallClock::Clock::duration bound);
+                      StallClock::Clock::duration bound, StallKind kind);
 
 // The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort(). On an
 // Apple GPU an abort does not free a command buffer that loops: the process can stay in its exiting state, holding the

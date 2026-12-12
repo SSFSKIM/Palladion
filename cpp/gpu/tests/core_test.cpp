@@ -15,6 +15,7 @@
 #include <chrono>
 #include <mutex>
 #include <random>
+#include <regex>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
@@ -23,6 +24,10 @@
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__linux__)
+#include <sched.h>
+#endif
 
 namespace palladion::gpu {
 namespace {
@@ -1495,9 +1500,16 @@ void closeWithARecordingAlive() {
 // The delivery watchdog (gpu.h, "Nothing blocks without bound"; the plan's residue 48): a submission made and not
 // delivered, with no delivery progress for the bound, ends the process by name, judged on the watchdog's thread. The
 // scripted stall: the pump held in the middle of a delivery (its park point) after the device has ended the
-// submission, on the thread that completed it; and a submission the device never ends. Each line names its case, the
-// CPU time over the stall and delivery's rate.
-void stallDelivery(bool deviceEnds) {
+// submission, on the thread that completed it, asleep; a submission the device never ends; and a hook that spins in
+// its delivery, alone or pinned with three more spinning threads to one CPU (Linux), where its threads wait to run
+// about three quarters of the interval. Each line names its case, what the process did over the stall (from its CPU
+// time and its threads' run-queue wait) and delivery's rate.
+enum class Stall { Parked, NeverEnded, Spinning, SpinningPinned };
+[[noreturn]] void spin() {
+    for (volatile uint64_t i = 0;; i = i + 1) {
+    }
+}
+void stallDelivery(Stall how) {
     auto t = TraceDevice::create(DeviceClass::VulkanCore);
     t->watchDelivery(std::chrono::milliseconds(1000));
     Device& d = t->device();
@@ -1506,28 +1518,93 @@ void stallDelivery(bool deviceEnds) {
     const PassGraph g = b.build();
     auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
     auto r = d.record(frame, g);
+    if (how == Stall::Spinning) r->onSegment([](SegmentEvent&) { spin(); });
+#if defined(__linux__)
+    if (how == Stall::SpinningPinned)
+        r->onSegment([](SegmentEvent&) {
+            // This thread and three more on the first CPU this process may use.
+            cpu_set_t allowed, one;
+            CPU_ZERO(&allowed), CPU_ZERO(&one);
+            if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) std::abort();
+            int cpu = 0;
+            while (!CPU_ISSET(cpu, &allowed)) ++cpu;
+            CPU_SET(cpu, &one);
+            if (sched_setaffinity(0, sizeof one, &one) != 0) std::abort();
+            for (int i = 0; i < 3; ++i) std::thread(spin).detach();  // they inherit the affinity
+            spin();
+        });
+#endif
     Fixture::recordAll(*r, g);
     const SegmentRef ref{r, 0};
     d.submit({&ref, 1});
-    if (deviceEnds) {
-        detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
-        std::thread([&t] { t->complete(); }).detach();  // the device ends it; its delivery is held in the pump
-    }
+    if (how == Stall::Parked) detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
+    if (how != Stall::NeverEnded)
+        std::thread([&t] { t->complete(); }).detach();  // the device ends it; its delivery is held, parked or spinning
     std::this_thread::sleep_for(std::chrono::seconds(30));  // the watchdog ends the process long before
     std::fprintf(stderr, "the watchdog did not fire\n");
 }
+// What a sleeping stall reads as: blocked where the system reports its run-queue wait (Linux, macOS), little CPU
+// where it does not.
+std::string asleep() { return detail::runWaitSource() ? "blocked" : "little CPU"; }
 TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     const auto t0 = std::chrono::steady_clock::now();
-    EXPECT_DEATH(stallDelivery(true),
+    EXPECT_DEATH(stallDelivery(Stall::Parked),
                  "\\[gpu\\]\\[trace\\] watchdog: submission 1 is finished on the device and not delivered, with no "
                  "delivery progress for 1\\.[0-9] s \\(delivered through 0, made through 1, the device ended through "
                  "1; 0 delivered in the last minute, 0 since; bound 1 s; the process used [0-9.]+ s of CPU over the "
-                 "stall\\): aborting");
-    EXPECT_DEATH(stallDelivery(false),
+                 "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " +
+                     asleep() + "\\): aborting");
+    EXPECT_DEATH(stallDelivery(Stall::NeverEnded),
                  "submission 1 is outstanding on the device, with no delivery progress for 1\\.[0-9] s \\(delivered "
-                 "through 0, made through 1, the device ended through 0;");
+                 "through 0, made through 1, the device ended through 0;.*: " +
+                     asleep() + "\\)");
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
+}
+
+// The spinning forms spin a CPU for seconds: they run only where asked (PALLADION_GPU_SCHED_TESTS=1), on a host whose
+// load allows it, never on one driving a display.
+bool schedTestsAsked() {
+    const char* v = std::getenv("PALLADION_GPU_SCHED_TESTS");
+    return v && std::strcmp(v, "1") == 0;
+}
+TEST(DeviceDeathTest, AHookSpinningInItsDeliveryIsNamedWorkingAndEndsAtTheBound) {
+    if (!schedTestsAsked()) GTEST_SKIP() << "spins a CPU: PALLADION_GPU_SCHED_TESTS=1 asks for it";
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(stallDelivery(Stall::Spinning),
+                 "submission 1 is finished on the device and not delivered, with no delivery progress for 1\\.[0-9] s "
+                 ".*bound 1 s; the process used [0-9.]+ s of CPU over the stall and .*: working\\): aborting");
+}
+TEST(DeviceDeathTest, AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimesTheBound) {
+    if (std::getenv("PALLADION_GPU_STARVED_CHILD")) stallDelivery(Stall::SpinningPinned);  // the child below
+    if (!schedTestsAsked()) GTEST_SKIP() << "spins a CPU: PALLADION_GPU_SCHED_TESTS=1 asks for it";
+#if !defined(__linux__)
+    GTEST_SKIP() << "no CPU affinity on this system: the starved arm is shown under a real load (the report)";
+#else
+    // How it runs: on the trace device, four spinning threads pinned to one CPU, judged on the kernel's own figures
+    // (not a loaded host, not made-up figures). It runs as a child of this test whose line is kept and printed.
+    const auto t0 = std::chrono::steady_clock::now();
+    FILE* child = popen("PALLADION_GPU_STARVED_CHILD=1 /proc/self/exe --gtest_filter="
+                        "DeviceDeathTest.AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimesTheBound 2>&1",
+                        "r");
+    ASSERT_TRUE(child);
+    std::string out;
+    char buf[512];
+    while (std::fgets(buf, sizeof buf, child)) out += buf;
+    const int status = pclose(child);
+    const auto took = std::chrono::steady_clock::now() - t0;
+    const size_t at = out.find("[gpu][trace] watchdog:");
+    ASSERT_NE(at, std::string::npos) << out;
+    const std::string line = out.substr(at, out.find('\n', at) - at);
+    std::printf("[gpu] the starved arm (four spinning threads pinned to one CPU, the kernel's figures), %.1f s: %s\n",
+                std::chrono::duration<double>(took).count(), line.c_str());
+    EXPECT_NE(status, 0) << "the child was not ended";
+    EXPECT_TRUE(std::regex_search(line, std::regex("with no delivery progress for 4\\.[0-9] s .*bound 4 s, given to a "
+                                                   "starved process; the process used [0-9.]+ s of CPU over the stall "
+                                                   "and its threads waited [0-9.]+ s to run: starved\\): aborting")))
+        << line;
+    EXPECT_GE(took, std::chrono::seconds(4)) << "not given four times the bound";
+#endif
 }
 
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
@@ -2423,7 +2500,7 @@ TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
 TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate) {
     using detail::DeliveryWatch;
     detail::DeliveryProgress p;
-    DeliveryWatch w;
+    DeliveryWatch w(nullptr);  // no run-queue wait known: a stall of little CPU names neither starved nor blocked
     const auto t0 = DeliveryWatch::Clock::now();
     const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
     constexpr uint64_t s = 1'000'000'000;
@@ -2437,17 +2514,17 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     }
     p.made = serial + 1;  // outstanding from here, and the device has not ended it
     EXPECT_FALSE(w.observe(p, serial, at(60'250), line, sizeof line, "vulkan", bound, 20 * s));
-    EXPECT_FALSE(w.observe(p, serial, at(60'750), line, sizeof line, "vulkan", bound, 20 * s + s / 10));
-    EXPECT_TRUE(w.observe(p, serial, at(61'250), line, sizeof line, "vulkan", bound, 20 * s + s / 4));
+    EXPECT_FALSE(w.observe(p, serial, at(60'750), line, sizeof line, "vulkan", bound, 20 * s));
+    EXPECT_TRUE(w.observe(p, serial, at(61'250), line, sizeof line, "vulkan", bound, 20 * s + s / 10));
     const std::string l = line;
     EXPECT_NE(l.find("[gpu][vulkan] watchdog: submission 242 is outstanding on the device, with no delivery progress "
                      "for 1.0 s (delivered through 241, made through 242, the device ended through 241; 240 delivered "
-                     "in the last minute, 0 since; bound 1 s; the process used 0.2 s of CPU over the stall): aborting "
-                     "(crash-only)"),
+                     "in the last minute, 0 since; bound 1 s; the process used 0.1 s of CPU over the stall and no "
+                     "run-queue wait known: little CPU): aborting (crash-only)"),
               std::string::npos)
         << l;
     // The device ended it: the delivery is what holds.
-    DeliveryWatch w2;
+    DeliveryWatch w2(nullptr);
     p.made = 7, p.delivered = 6;
     EXPECT_FALSE(w2.observe(p, 7, at(0), line, sizeof line, "metal", bound, 0));
     EXPECT_FALSE(w2.observe(p, 7, at(500), line, sizeof line, "metal", bound, 0));
@@ -2455,6 +2532,153 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
         << line;
     EXPECT_GT(detail::processCpuNs(), 0u);
+}
+
+// The judgement on fixed figures (ns over the stall's wall time; CPU and wait are sums over the process's threads): the
+// starved arm's own shape, a spin and many threads working on each system, a sleep, and the boundaries the shares draw.
+TEST(Watchdog, AStallIsJudgedFromItsCpuTimeAndItsThreadsRunQueueWait) {
+    using detail::judgeStall;
+    using K = detail::StallKind;
+    constexpr uint64_t s = 1'000'000'000, ms = 1'000'000;
+    const uint64_t wall = 4 * s;
+    // Linux-shaped (schedstat's run delay is wait alone).
+    EXPECT_EQ(judgeStall(wall, 4 * s, 12 * s), K::Starved) << "four spinners on one CPU: each 1/4 running, 3/4 waiting";
+    EXPECT_EQ(judgeStall(wall, 3980 * ms, 20 * ms), K::Working) << "a spin: CPU about the wall time, little delay";
+    EXPECT_EQ(judgeStall(wall, 64 * s, 300 * ms), K::Working) << "sixteen spinners on sixteen free CPUs";
+    EXPECT_EQ(judgeStall(wall, 19200 * ms, 12800 * ms), K::Working) << "eight threads on a busy host, each 60% running";
+    EXPECT_EQ(judgeStall(wall, 16 * s, 16 * s), K::Starved) << "eight threads given half of what they wanted";
+    // macOS-shaped (runnable time less CPU time: the report's readings).
+    EXPECT_EQ(judgeStall(s, 943'700'000, 56'100'000), K::Working) << "a spin alone for 1 s";
+    EXPECT_EQ(judgeStall(2 * s, 226 * ms, 4054 * ms), K::Starved) << "two spinners at a load of 261";
+    EXPECT_EQ(judgeStall(s, 14'000, 500'000), K::Blocked) << "asleep for 1 s";
+    // The boundaries: a quarter of a thread's worth wanted; half of it waiting.
+    EXPECT_EQ(judgeStall(wall, s / 2, s / 2), K::Starved);
+    EXPECT_EQ(judgeStall(wall, s / 2, s / 2 - 1), K::Blocked);
+    EXPECT_EQ(judgeStall(wall, s, 0), K::Working);
+    EXPECT_EQ(judgeStall(wall, 2 * s, 2 * s - 1), K::Working);
+    EXPECT_EQ(judgeStall(wall, 10 * ms, s / 2), K::Blocked) << "waiting most of what it wanted, but wanting little";
+    // No run-queue wait known: little CPU names neither; much CPU is still working.
+    EXPECT_EQ(judgeStall(wall, 10 * ms, detail::kNoRunWait), K::LittleCpu);
+    EXPECT_EQ(judgeStall(wall, 4 * s, detail::kNoRunWait), K::Working);
+    EXPECT_STREQ(detail::stallKindName(K::Working), "working");
+    EXPECT_STREQ(detail::stallKindName(K::Starved), "starved");
+    EXPECT_STREQ(detail::stallKindName(K::Blocked), "blocked");
+    EXPECT_STREQ(detail::stallKindName(K::LittleCpu), "little CPU");
+}
+
+// Linux's figure as a watchdog reads it: each task's increase since the last read, so a thread that exits does not take
+// back what it waited before (the plain sum would fall by 500 here).
+TEST(Watchdog, AThreadThatExitsDoesNotTakeItsEarlierWaitBack) {
+    detail::TaskWaits w;
+    EXPECT_EQ(w.add({{1, 100}, {2, 500}}), 600u);
+    EXPECT_EQ(w.add({{1, 150}}), 650u) << "2 exited";
+    EXPECT_EQ(w.add({{1, 150}, {3, 20}}), 670u) << "3 is new: counted in full";
+    EXPECT_EQ(w.add({{1, 140}, {3, 30}}), 680u) << "a figure that went down adds nothing";
+    EXPECT_EQ(w.add({}), detail::kNoRunWait) << "nothing read";
+    EXPECT_EQ(detail::TaskWaits().add({{9, 0}}), detail::kNoRunWait) << "a zero figure";
+}
+
+// macOS's run-queue wait from proc_pid_rusage: runnable time counts time on a core, so the wait is it less the CPU
+// time. The probe's readings (MacBook, a real load of 16-24): a thread spinning alone for 1 s read 999.8 ms runnable
+// and 943.7 ms of CPU; asleep for 1 s, 0.514 ms runnable and 0.014 ms of CPU. Taken as the wait, runnable time would
+// call the spin starved.
+TEST(Watchdog, MacOSsRunQueueWaitIsRunnableTimeLessCpuTime) {
+    using detail::judgeStall;
+    using K = detail::StallKind;
+    constexpr uint64_t ms = 1'000'000, us = 1'000;
+    const auto wait = [](uint64_t runnableNs, uint64_t cpuNs) {
+        // In mach units of 125/3 ns (Apple silicon), from one read: what the figure moves by over the interval.
+        const uint64_t a = detail::runWaitFromRusage(24, 24, 125, 3), b = detail::runWaitFromRusage(
+                                                                         24 + runnableNs * 3 / 125, 24 + cpuNs * 3 / 125, 125, 3);
+        return b - a;
+    };
+    const uint64_t spinWait = wait(999'800 * us, 943'700 * us);
+    EXPECT_NEAR(double(spinWait), double(56'100 * us), double(us));
+    EXPECT_EQ(judgeStall(1000 * ms, 943'700 * us, spinWait), K::Working);
+    EXPECT_EQ(judgeStall(1000 * ms, 943'700 * us, 999'800 * us), K::Starved) << "runnable time taken as the wait";
+    EXPECT_EQ(judgeStall(1000 * ms, 14 * us, wait(514 * us, 14 * us)), K::Blocked) << "asleep";
+    // At start-up the CPU time leads: the figure is offset, not negative, and moves by the wait from there.
+    const uint64_t early = detail::runWaitFromRusage(12, 53, 125, 3);  // 0.5 ms runnable, 2.2 ms of CPU
+    EXPECT_NE(early, detail::kNoRunWait);
+    EXPECT_LT(early, detail::kRunWaitOffset);
+    EXPECT_EQ(detail::runWaitFromRusage(0, 53, 125, 3), detail::kNoRunWait) << "no runnable time reported";
+}
+
+// The bound a stall is given, from the figures over it: starved, four times the bound and then the same line; blocked,
+// the bound; a run-queue wait that cannot be read, little CPU at the bound. The wait is read only while a stall runs.
+TEST(Watchdog, AStarvedStallIsGivenFourTimesTheBoundAndABlockedOneEndsAtIt) {
+    using detail::DeliveryWatch;
+    static std::atomic<uint64_t> wait{0}, reads{0};
+    const detail::RunWaitSource source = [] { return ++reads, wait.load(); };
+    const auto t0 = DeliveryWatch::Clock::now();
+    const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    constexpr uint64_t msNs = 1'000'000;
+    const auto bound = std::chrono::seconds(1);
+    char line[1024] = {};
+    // Each case: a second of steady delivery, then a stall in which the process uses `cpuPerS` of CPU and its threads
+    // wait `waitPerS` to run, each per second (ms); the time it ends at, or -1.
+    const auto stall = [&](uint64_t cpuPerS, uint64_t waitPerS, int failFromMs = 1'000'000) {
+        DeliveryWatch w(source);
+        detail::DeliveryProgress p;
+        uint64_t serial = 0;
+        for (int ms = 0; ms <= 1000; ms += 250) {
+            p.made = p.delivered = ++serial, ++p.count;
+            EXPECT_FALSE(w.observe(p, serial, at(ms), line, sizeof line, "trace", bound, 0));
+        }
+        EXPECT_EQ(reads.load(), 0u) << "read while delivery moved";
+        p.made = serial + 1;
+        for (int ms = 0; ms <= 10'000; ms += 250) {
+            wait = waitPerS == ~uint64_t(0) || ms >= failFromMs ? detail::kNoRunWait
+                                                                : 1'000 * msNs + waitPerS * msNs * uint64_t(ms) / 1000;
+            if (w.observe(p, serial, at(1250 + ms), line, sizeof line, "trace", bound, cpuPerS * msNs * uint64_t(ms) / 1000))
+                return ms;
+        }
+        return -1;
+    };
+    EXPECT_EQ(stall(100, 900), 4000) << "starved: given four times the bound";
+    EXPECT_NE(std::string(line).find("with no delivery progress for 4.0 s"), std::string::npos) << line;
+    EXPECT_NE(std::string(line).find("bound 4 s, given to a starved process; the process used 0.4 s of CPU over the "
+                                     "stall and its threads waited 3.4 s to run: starved): aborting"),
+              std::string::npos)
+        << line;
+    EXPECT_GT(reads.load(), 0u);
+    reads = 0;
+    EXPECT_EQ(stall(0, 5), 1000) << "blocked: the bound";
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.0 s of CPU over the stall and its threads waited "
+                                     "0.0 s to run: blocked): aborting"),
+              std::string::npos)
+        << line;
+    reads = 0;
+    EXPECT_EQ(stall(1000, 10), 1000) << "working: the bound";
+    EXPECT_NE(std::string(line).find(": working): aborting"), std::string::npos) << line;
+    reads = 0;
+    EXPECT_EQ(stall(0, ~uint64_t(0)), 1000) << "the wait cannot be read: little CPU, the bound";
+    EXPECT_NE(std::string(line).find("and no run-queue wait known: little CPU): aborting"), std::string::npos) << line;
+    // A stall that read starved at the bound, then a read that failed: the wait is unknown for the rest of the stall,
+    // so little CPU, and the longer bound ends there.
+    reads = 0;
+    EXPECT_EQ(stall(100, 900, 1500), 1500) << "a failed read: no longer bound";
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.1 s of CPU over the stall and no run-queue wait "
+                                     "known: little CPU): aborting"),
+              std::string::npos)
+        << line;
+}
+
+// The run-queue wait as the system reports it for this process (Linux and macOS): present, and near zero while every
+// thread of the process sleeps. A probe of the host's scheduler: only where asked (PALLADION_GPU_SCHED_TESTS=1).
+TEST(Watchdog, ASleepingProcessWaitsNearlyNothingToRun) {
+    if (!schedTestsAsked()) GTEST_SKIP() << "reads the host's scheduler: PALLADION_GPU_SCHED_TESTS=1 asks for it";
+#if !defined(__linux__) && !defined(__APPLE__)
+    GTEST_SKIP() << "no run-queue wait on this system";
+#endif
+    ASSERT_TRUE(detail::runWaitSource()) << "the system reports no run-queue wait for this process";
+    const uint64_t before = detail::processRunWaitNs();
+    std::this_thread::sleep_for(std::chrono::seconds(1));
+    const uint64_t after = detail::processRunWaitNs();
+    ASSERT_NE(after, detail::kNoRunWait);
+    const uint64_t waited = after > before ? after - before : 0;
+    std::printf("[gpu] a sleeping process waited %.3f ms to run over 1 s\n", double(waited) / 1e6);
+    EXPECT_LT(waited, 50'000'000u) << "a twentieth of the interval";
 }
 
 TEST(Watchdog, ThePeriodicLineCountsDeliveryAndAnIdleDeviceStaysSilent) {

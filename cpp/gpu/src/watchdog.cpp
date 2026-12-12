@@ -1,9 +1,16 @@
 #include "watchdog.h"
 
+#include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/stat.h>
 #include <unistd.h>
+
+#if defined(__APPLE__)
+#include <libproc.h>
+#include <mach/mach_time.h>
+#include <sys/resource.h>
+#endif
 
 #include <algorithm>
 #include <cstdarg>
@@ -11,6 +18,7 @@
 #include <cstdlib>
 
 #include <ctime>
+#include <memory>
 
 namespace palladion::gpu::detail {
 
@@ -20,6 +28,103 @@ uint64_t processCpuNs() {
     return uint64_t(ts.tv_sec) * 1'000'000'000ull + uint64_t(ts.tv_nsec);
 }
 
+namespace {
+// Each of this process's tasks' run-queue wait (the second field of its schedstat), as (tid, ns); false where none
+// could be read.
+bool taskWaits(std::vector<std::pair<uint64_t, uint64_t>>& out) {
+    out.clear();
+#if defined(__linux__)
+    DIR* dir = opendir("/proc/self/task");
+    if (!dir) return false;
+    while (const dirent* e = readdir(dir)) {
+        if (e->d_name[0] < '0' || e->d_name[0] > '9') continue;
+        char path[64], text[128];
+        std::snprintf(path, sizeof path, "/proc/self/task/%s/schedstat", e->d_name);
+        const int fd = open(path, O_RDONLY | O_CLOEXEC);
+        if (fd < 0) continue;  // the thread exited after it was listed
+        const ssize_t n = read(fd, text, sizeof text - 1);
+        close(fd);
+        if (n <= 0) continue;
+        text[n] = 0;
+        unsigned long long onCpu = 0, waiting = 0;
+        if (std::sscanf(text, "%llu %llu", &onCpu, &waiting) != 2) continue;
+        out.emplace_back(std::strtoull(e->d_name, nullptr, 10), waiting);
+    }
+    closedir(dir);
+#endif
+    return !out.empty();
+}
+}  // namespace
+
+uint64_t TaskWaits::add(const std::vector<std::pair<uint64_t, uint64_t>>& tidWaits) {
+    if (tidWaits.empty()) return kNoRunWait;
+    std::unordered_map<uint64_t, uint64_t> now;
+    now.reserve(tidWaits.size());
+    for (const auto& [tid, wait] : tidWaits) {
+        const auto it = last_.find(tid);
+        sum_ += it == last_.end() ? wait : wait > it->second ? wait - it->second : 0;
+        now.emplace(tid, wait);
+    }
+    last_ = std::move(now);
+    return sum_ ? sum_ : kNoRunWait;
+}
+
+uint64_t TaskWaits::read() {
+    std::vector<std::pair<uint64_t, uint64_t>> w;
+    return taskWaits(w) ? add(w) : kNoRunWait;
+}
+
+uint64_t processRunWaitNs() {
+    uint64_t sum = 0;
+#if defined(__linux__)
+    std::vector<std::pair<uint64_t, uint64_t>> w;
+    if (!taskWaits(w)) return kNoRunWait;
+    for (const auto& tw : w) sum += tw.second;
+#elif defined(__APPLE__)
+    rusage_info_v4 ri{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t*>(&ri)) != 0) return kNoRunWait;
+    static const mach_timebase_info_data_t tb = [] {
+        mach_timebase_info_data_t t{};
+        mach_timebase_info(&t);
+        return t;
+    }();
+    return runWaitFromRusage(ri.ri_runnable_time, ri.ri_user_time + ri.ri_system_time, tb.numer, tb.denom);
+#endif
+    return sum ? sum : kNoRunWait;
+}
+
+uint64_t runWaitFromRusage(uint64_t runnable, uint64_t onCpu, uint32_t numer, uint32_t denom) {
+    if (runnable == 0 || denom == 0) return kNoRunWait;
+    const auto toNs = [&](uint64_t t) { return int64_t((unsigned __int128)t * numer / denom); };
+    return uint64_t(int64_t(kRunWaitOffset) + toNs(runnable) - toNs(onCpu));
+}
+
+RunWaitSource runWaitSource() {
+    if (processRunWaitNs() == kNoRunWait) return {};
+#if defined(__linux__)
+    return [w = std::make_shared<TaskWaits>()] { return w->read(); };
+#else
+    return &processRunWaitNs;
+#endif
+}
+
+StallKind judgeStall(uint64_t wallNs, uint64_t cpuNs, uint64_t waitNs) {
+    const uint64_t quarter = wallNs / 4;
+    if (waitNs == kNoRunWait) return cpuNs >= quarter ? StallKind::Working : StallKind::LittleCpu;
+    if (cpuNs + waitNs < quarter) return StallKind::Blocked;
+    return waitNs >= cpuNs ? StallKind::Starved : StallKind::Working;
+}
+
+const char* stallKindName(StallKind k) {
+    switch (k) {
+    case StallKind::Working: return "working";
+    case StallKind::Starved: return "starved";
+    case StallKind::Blocked: return "blocked";
+    case StallKind::LittleCpu: return "little CPU";
+    }
+    return "?";
+}
+
 bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clock::time_point now, char* line,
                             size_t size, const char* api, Clock::duration bound, uint64_t cpuNs) {
     const uint64_t delivered = p.delivered.load(std::memory_order_acquire);
@@ -27,8 +132,18 @@ bool DeliveryWatch::observe(const DeliveryProgress& p, uint64_t deviceEnded, Clo
     const uint64_t count = p.count.load(std::memory_order_relaxed);
     if (!marked_) marked_ = true, markAt_ = now, markCount_ = count;
     if (now - markAt_ >= kRateWindow) lastWindow_ = count - markCount_, markAt_ = now, markCount_ = count;
-    if (!stall_.observe(delivered, made > delivered, now, bound, cpuNs)) return false;
-    deliveryStallLine(line, size, api, stall_, delivered, made, deviceEnded, lastWindow_, count - markCount_, bound);
+    // The run-queue wait is read only while a stall runs (work outstanding, nothing delivered since the last wake).
+    const bool stalling = made > delivered && delivered == lastDelivered_;
+    lastDelivered_ = delivered;
+    const uint64_t wait = stalling && runWait_ ? runWait_() : kNoRunWait;
+    if (!stall_.observe(delivered, made > delivered, now, bound, cpuNs, wait)) return false;
+    // Where no run-queue wait is relied on, or a read of it failed in the stall, none is judged: little CPU names
+    // neither starved nor blocked, and the bound is not lengthened.
+    const StallClock::Judged j = stall_.judged();
+    const StallKind kind = judgeStall(j.wallNs, j.cpuNs, runWait_ ? j.waitNs : kNoRunWait);
+    if (kind == StallKind::Starved && stall_.stalled() < bound * kStarvedBoundFactor) return false;
+    deliveryStallLine(line, size, api, stall_, delivered, made, deviceEnded, lastWindow_, count - markCount_,
+                      kind == StallKind::Starved ? bound * kStarvedBoundFactor : bound, kind);
     return true;
 }
 
@@ -58,19 +173,24 @@ bool deliveryLinesAsked() {
 
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
-                      StallClock::Clock::duration bound) {
+                      StallClock::Clock::duration bound, StallKind kind) {
     const uint64_t oldest = delivered + 1;
+    char waited[96];
+    const uint64_t wait = stall.judged().waitNs;
+    if (kind == StallKind::LittleCpu || wait == kNoRunWait) std::snprintf(waited, sizeof waited, "no run-queue wait known");
+    else std::snprintf(waited, sizeof waited, "its threads waited %.1f s to run", double(wait) / 1e9);
     return std::snprintf(
         out, size,
         "[gpu][%s] watchdog: submission %llu is %s, with no delivery progress for %.1f s (delivered through %llu, made "
-        "through %llu, the device ended through %llu; %llu delivered in the last minute, %llu since; bound %.0f s; the "
-        "process used %.1f s of CPU over the stall): aborting (crash-only)\n",
+        "through %llu, the device ended through %llu; %llu delivered in the last minute, %llu since; bound %.0f s%s; the "
+        "process used %.1f s of CPU over the stall and %s: %s): aborting (crash-only)\n",
         api, (unsigned long long)oldest,
         deviceEnded >= oldest ? "finished on the device and not delivered" : "outstanding on the device",
         std::chrono::duration<double>(stall.stalled()).count(), (unsigned long long)delivered,
         (unsigned long long)made, (unsigned long long)deviceEnded, (unsigned long long)lastWindow,
         (unsigned long long)sinceWindow, std::chrono::duration<double>(bound).count(),
-        double(stall.cpuOverStall()) / 1e9);
+        kind == StallKind::Starved ? ", given to a starved process" : "", double(stall.judged().cpuNs) / 1e9, waited,
+        stallKindName(kind));
 }
 
 void stallAbort(const char* format, ...) {
