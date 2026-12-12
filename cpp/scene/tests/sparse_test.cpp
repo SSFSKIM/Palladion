@@ -20,14 +20,16 @@ constexpr std::int64_t kFrames = 24;
 /// What moves over the run: the first glyph of the first copy (the sparse fixture); a group holding
 /// every copy, translated (a pan); or that group marked as the view group, scaled (a zoom). The
 /// last two are measurements of what byte parity with the snapshot costs (every record carries its
-/// world, so a moving ancestor rewrites every record under it), not D9 fixtures.
-enum class Motion { Glyph, Pan, Zoom };
+/// world, so a moving ancestor rewrites every record under it), not D9 fixtures. `Rank`: the sparse
+/// fixture with that glyph's ZIndex animated too, a measurement of the dynamic paint walk (the
+/// review's finding 7: a worker keeps one piece per visible resident draw per step).
+enum class Motion { Glyph, Pan, Zoom, Rank };
 
 /// `count` copies of the tiling's equation in glyph form, `motion` moving over every frame; the
 /// first copy's first glyph in `moving`.
 std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& moving, Motion motion = Motion::Glyph) {
   Package s;
-  const std::uint32_t all = motion == Motion::Glyph ? 0 : s.group();
+  const std::uint32_t all = motion == Motion::Glyph || motion == Motion::Rank ? 0 : s.group();
   const auto eqs = tile(s, ts, count, true);
   if (all)
     for (std::uint32_t e : eqs) s.pkg->composition->nodes[e]->parent = std::int32_t(all);
@@ -38,8 +40,9 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
   EXPECT_NE(moving, 0u);
   const auto run = s.frames(kFrames);
   s.t().root = run;
-  if (motion == Motion::Glyph) {
+  if (motion == Motion::Glyph || motion == Motion::Rank) {
     s.tween(moving, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
+    if (motion == Motion::Rank) s.tween(moving, P::ZIndex, run, constant({0}), constant({1}));
   } else if (motion == Motion::Pan) {
     s.tween(all, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
   } else {
@@ -112,7 +115,8 @@ TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const char* dir = std::getenv("PLD_SPARSE_WRITE");
   ASSERT_TRUE(dir) << "PLD_SPARSE_WRITE names the directory the packages are written to";
   const Typeset ts(kTilingTex);
-  const std::pair<Motion, const char*> motions[] = {{Motion::Glyph, "sparse"}, {Motion::Pan, "pan"}, {Motion::Zoom, "zoom"}};
+  const std::pair<Motion, const char*> motions[] = {
+      {Motion::Glyph, "sparse"}, {Motion::Pan, "pan"}, {Motion::Zoom, "zoom"}, {Motion::Rank, "rank"}};
   for (const auto& [motion, name] : motions) {
     for (int count : {715, 7143}) {
       std::uint32_t moving = 0;
