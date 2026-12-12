@@ -728,25 +728,17 @@ def test_two_succession_members_on_one_object_as_builders_are_refused() -> None:
             s.to_wire()
 
 
-def test_two_succession_members_on_one_object_absolute_without_builders(pld_ir) -> None:
-    """The same acceptance case's windows with no builder (the values are places, so they do
-    not depend on how a member is written): along (0, 0)->(1, 0) in 0.13 s, then (1, 0)->(0, 1)
-    in 0.12 s, one dot, a 0.25 s play."""
+def test_two_succession_members_on_one_object_without_builders_are_refused() -> None:
+    """The same acceptance case with no builder, along (0, 0)->(1, 0) in 0.13 s then (1, 0)->(0, 1)
+    in 0.12 s of one dot: MoveAlongPath then MoveAlongPath is no row of the Succession turns
+    table (C3's cut, 2026-12-12), so under the option it is refused."""
     a = _dot(R)
     lin = P.linear
     g = P.Succession(P.MoveAlongPath(a, P.Line([0.0, 0.0, 0.0], [1.0, 0.0, 0.0]), run_time=0.13, rate_func=lin),
                      P.MoveAlongPath(a, P.Line([1.0, 0.0, 0.0], [0.0, 1.0, 0.0]), run_time=0.12, rate_func=lin))
-    s = _manim(g, TL.Wait(0.1), mobjects=(a,))
-    got = _moved(_centres(pld_ir, s, range(9))["red"])
-    want = []
-    for ag in [k * T30 / 0.25 for k in range(8)] + [1.0]:
-        tau = ag * 0.25
-        if tau < 0.13:
-            want.append((tau / 0.13, 0.0))
-        else:
-            u = min((tau - 0.13) / 0.12, 1.0)
-            want.append((1 - u, u))
-    np.testing.assert_allclose(got, want, atol=1e-5)
+    _refused(_manim(g, TL.Wait(0.1), mobjects=(a,)), _turn_refused(
+        "MoveAlongPath", "MoveAlongPath", "Dot", re.escape("MoveAlongPath then MoveAlongPath in a Succession is no "
+                                                          "pinned pair")))
 
 
 # -- succession()'s refusals under the option (limit (f)) ------------------------------------
@@ -1524,9 +1516,9 @@ def test_a_short_remover_drawn_again_past_its_end_is_refused() -> None:
     s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5, rate_func=lambda t: t * (2 - t)),
                                            P.Indicate(w, run_time=1.0)))
     _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(
-        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function turns back past 1 "
-        "and draws it again. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim draws FadeOut past its end at "
-        "its rate past 1 and keeps Square on screen to the play's end. Taking the remedy changes FadeOut's length, so "
+        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function, given progress "
+        "from 1 on, draws it again. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim draws FadeOut from its end at "
+        "its rate there and keeps Square on screen to the play's end. Taking the remedy changes FadeOut's length, so "
         "its frames move. Give `FadeOut` its play's run time, `run_time=1.0`."))
     s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=1.0, rate_func=lambda t: t * (2 - t)),
                                            P.Indicate(w, run_time=1.0)))
@@ -1615,18 +1607,23 @@ def _resume_scene(item, extra=()):
 def test_a_short_succession_on_an_object_that_follows_builds() -> None:
     """The release resumes the object at the Succession's hand-offs and at its own end, inside
     an AnimationGroup too (resume.out: frame 12 of 30), where this build's freezes end: G1
-    does not refuse it."""
-    _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2))).to_wire()
-    _resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2)),
+    does not refuse it. resume.out's two Indicates of one object are no row of the Succession
+    turns table, so they are refused; one Indicate then a Wait builds."""
+    _resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2))).to_wire()
+    _resume_scene(lambda a: P.AnimationGroup(P.Succession(P.Indicate(a, run_time=0.2), TL.Wait(0.2)),
                                              P.FadeIn(P.Dot(), run_time=0.4))).to_wire()
+    _refused(_resume_scene(lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2))),
+             _turn_refused("Indicate", "Indicate", "Square",
+                           re.escape("Indicate then Indicate in a Succession is no pinned pair")))
 
 
 def test_the_reviews_succession_is_g3s_and_its_wait_builds() -> None:
-    """The review's repro, Succession(Indicate(a, 0.2), ReplacementTransform(a, Circle(), 0.2)),
-    is refused for its end (G3: the target comes on at the play's end), not by G1, and the
-    remedy as worded builds."""
+    """The review's repro with its Indicate made a Wait (an Indicate then a ReplacementTransform
+    of one object is no row of the Succession turns table), Succession(Wait(0.2),
+    ReplacementTransform(a, Circle(), 0.2)), is refused for its end (G3: the target comes on at
+    the play's end), not by G1, and the remedy as worded builds."""
     def make(wait):
-        return lambda a: P.Succession(P.Indicate(a, run_time=0.2), P.ReplacementTransform(a, P.Circle(), run_time=0.2),
+        return lambda a: P.Succession(TL.Wait(0.2), P.ReplacementTransform(a, P.Circle(), run_time=0.2),
                                       *((TL.Wait(0.6),) if wait else ()))
 
     _refused(_resume_scene(make(False)), r"Succession at .* under " + re.escape(
@@ -1653,14 +1650,10 @@ def test_a_lagged_group_around_a_succession_takes_a_wait_for_its_plain_members()
     _resume_scene(make(True)).to_wire()
 
 
-def test_a_follower_under_a_short_succession_follows_from_its_end_as_the_release_draws(pld_ir) -> None:
-    """resume.out's moving case: `a` follows a moving `b` (next_to) under Succession(Indicate(a,
-    0.2), Indicate(a, 0.2)) beside b's 1 s move. From the Succession's end (frame 12) the built
-    follower is the release's. Inside it, a named difference (section 10): the release draws
-    `a` one frame behind `b` (the Indicates' copies carry its updater: 0.018478929 at frame 5,
-    0.028128869 at 6, 0.154240876 at 11), where this build holds it (0.0 to frame 5, then
-    0.04128566, b's frame-6 value, from 6 to 11), as the default clock does."""
-    evaluated, _, _, _ = _parity()
+def test_a_follower_under_two_indicates_in_a_succession_is_refused() -> None:
+    """resume.out's moving case, Succession(Indicate(a, 0.2), Indicate(a, 0.2)) beside b's 1 s move,
+    whose frames this build matched from the Succession's end: two Indicates of one object are no
+    row of the Succession turns table, so it is refused under the option."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square(side_length=3.0, color=R, **SOLID)
     b = P.Circle(radius=1.0, color=G, **SOLID)
@@ -1668,16 +1661,8 @@ def test_a_follower_under_a_short_succession_follows_from_its_end_as_the_release
     s.add(a, b)
     s.timeline = TL.Sequential(TL.Parallel(P.Succession(P.Indicate(a, run_time=0.2), P.Indicate(a, run_time=0.2)),
                                            b.animate(run_time=1).shift(P.RIGHT)))
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    frames, release = [0, 12, 13, 20, 29, 30], [0.0, 0.265806578, 0.3370626, 0.845759124, 0.997341303, 1.0]
-    xs = []
-    for k in frames:
-        ds = [d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["box"] is not None]
-        big = max(ds, key=lambda d: d["box"][2] - d["box"][0])
-        xs.append((big["box"][0] + big["box"][2]) / 2)
-    xs = np.array(xs)
-    np.testing.assert_allclose((xs - xs[0]) / (xs[-1] - xs[0]), release, atol=2e-6)
+    _refused(s, _turn_refused("Indicate", "Indicate", "Square",
+                              re.escape("Indicate then Indicate in a Succession is no pinned pair")))
 
 
 # -- a root child's length is its play's, not its Succession's last finish (re-review R1, R2) ----
@@ -1978,7 +1963,8 @@ def _compare_turns(pld_ir, scene, block: str, read: str) -> None:
     for k, row in enumerate(want):
         ds = evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k)
         for colour, w in row.items():
-            got = [d for d in ds if d["colour"] == names[colour] and d["box"] is not None and d["opacity"] > 1e-6]
+            got = [d for d in ds if d["colour"] == names[colour] and d["box"] is not None and d["opacity"] > 1e-6
+                   and (d["box"][2] - d["box"][0] > 1e-6 or d["box"][3] - d["box"][1] > 1e-6)]
             assert (not got) == (w is None), f"{block}: frame {k}: {colour}: built {got}, the release {w}"
             if w is None:
                 continue
@@ -2092,8 +2078,8 @@ _CONDITIONS = {  # case: (make the play from a square `a`, the refusal's reason,
     "lag": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15), lag_ratio=0.5),
             re.escape("the Succession's lag_ratio is 0.5, not 1")),
     "nested": (lambda a: P.LaggedStart(P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(a, run_time=0.15)),
-                                       rate_func=P.smooth),
-               r"the LaggedStart at .* has the rate smooth, not linear"),
+                                       rate_func=P.smooth), None),  # refused before the pass: a group with a rate
+                                                                    # around a Succession (succession())
     "wrapper": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), _Wrap(P.FadeOut(a, run_time=0.15))),
                 re.escape("a wrapper stands between the play and one of them")),
     "two receivers": (lambda a: P.Succession(P.FadeIn(a, run_time=0.1), P.FadeOut(P.VGroup(a), run_time=0.15)),
@@ -2114,7 +2100,8 @@ def test_a_rows_pair_outside_its_conditions_is_refused(case) -> None:
     make, why = _CONDITIONS[case]
     a = _sq05(R)
     s = _turn_scene(make(a), (a,))
-    _refused(s, _turn_refused("FadeIn", "FadeOut", "Square", why))
+    _refused(s, _turn_refused("FadeIn", "FadeOut", "Square", why) if why is not None else
+             r"LaggedStart with a Succession.*")
 
 
 @pytest.mark.parametrize("case", ["F5a", "5e"])
@@ -2251,7 +2238,9 @@ def _every_exported_animation(a, b):
         "ClockwiseTransform": (P.ClockwiseTransform(a, b), ()), "CounterclockwiseTransform": (P.CounterclockwiseTransform(a, b), ()),
         "TransformMatchingShapes": (P.TransformMatchingShapes(a, b), ()),
         "ReplacementTransform": (P.ReplacementTransform(a, b), ()),
-        "Wait": (TL.Wait(1.0), ()), "AnimationGroup": (P.AnimationGroup(P.Rotate(a)), ()),
+        "Wait": (TL.Wait(1.0), ()), "Hold": (TL.Hold(), ()),
+        "SmoothedVectorizedHomotopy": (P.SmoothedVectorizedHomotopy(lambda x, y, z, t: (x, y, z), a), ()),
+        "AnimationGroup": (P.AnimationGroup(P.Rotate(a)), ()),
         "LaggedStart": (P.LaggedStart(P.Rotate(a)), ()), "Succession": (P.Succession(P.Rotate(a)), ()),
         "LaggedStartMap": (P.LaggedStartMap(P.Rotate, P.VGroup(a)), ()),
         "ChangeSpeed": (P.ChangeSpeed(P.Rotate(a), speedinfo={0.5: 2.0}), ()),
@@ -2281,7 +2270,7 @@ def test_every_exported_animation_writes_its_receivers_family_and_not_what_it_re
     for name, (x, reads) in made.items():
         for leaf in leaves(x):
             fp = Compiler._footprint(leaf)
-            if isinstance(leaf, TL.Wait):
+            if isinstance(leaf, (TL.Wait, TL.Hold)):  # a Hold is a Wait of elastic length
                 assert fp == {}, name
                 continue
             assert fp, name

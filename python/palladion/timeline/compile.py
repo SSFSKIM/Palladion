@@ -658,8 +658,8 @@ class Compiler(PresenceMixin):
 
         roots = self._root_children()[0]
         seen: set = set()
-        for child in roots:
-            for it in tree(child, seen):
+        for top in [*roots, *self.items, *self.__dict__.get("_wrappers", ())]:
+            for it in tree(top, seen):
                 if isinstance(it, ChangeSpeed):
                     raise NotImplementedError(
                         f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under "
