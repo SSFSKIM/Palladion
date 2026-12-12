@@ -36,12 +36,14 @@ s.write_wire(sys.argv[1])
 """
 # The same scene, changing directory to its second argument before it writes.
 MOVING = SCENE.replace("s.write_wire(", "import os\nos.chdir(sys.argv[2])\ns.write_wire(")
+# The same scene, changing directory to its second argument before it imports the SDK.
+EARLY = "import os\nimport sys\nos.chdir(sys.argv[2])\n" + SCENE
 
 
-def built(script, cwd, out: FsPath, *args) -> bytes:
-    """The wire `python3 <script> <out> [args]` writes, started in `cwd`."""
-    p = subprocess.run([sys.executable, str(script), str(out), *map(str, args)], cwd=cwd, capture_output=True,
-                       text=True)
+def built(script, cwd, out: FsPath, *args, options=()) -> bytes:
+    """The wire `python3 [options] <script> <out> [args]` writes, started in `cwd`."""
+    p = subprocess.run([sys.executable, *options, str(script), str(out), *map(str, args)], cwd=cwd,
+                       capture_output=True, text=True)
     assert p.returncode == 0, p.stderr
     return out.read_bytes()
 
@@ -117,12 +119,21 @@ def test_a_name_that_is_no_file_names_no_directory(tmp_path, monkeypatch) -> Non
     assert S._site_path("../local-author/missing.py") == S._site_path(str(tmp_path / "gone" / "missing.py")) \
         == "missing.py"
     assert S._site_path("<generated /some/dir/input.py>") == "input.py>"
+    assert S._site_path("/") == ""  # a name with no component
     names = set()
     for here in ("alpha", "beta"):
         (tmp_path / here).mkdir()
         monkeypatch.chdir(tmp_path / here)
         names.add(S._site_path("gone/.."))
     assert names == {".."}
+
+
+def test_a_directory_is_no_file(tmp_path, monkeypatch) -> None:
+    repo = tmp_path / "repo"
+    (repo / "scratch" / "src").mkdir(parents=True)
+    (repo / ".git").mkdir()
+    monkeypatch.chdir(repo / "scratch")
+    assert S._site_path("src") == S._site_path(str(repo / "scratch" / "src")) == S._site_path("src/") == "src"
 
 
 def test_a_file_named_in_angle_brackets_is_a_file(tmp_path, monkeypatch) -> None:
@@ -194,18 +205,27 @@ def test_another_case_of_a_name_is_the_entry_it_folds_to(tmp_path, monkeypatch) 
     assert S._site_path(str(repo / "d" / "ZZ.PY")) == "d/zz.py"
 
 
+def script_of(wire: bytes) -> bytes:
+    return fb.ScenePackage.GetRootAs(container.read(wire).ir, 0).BuildInfo().Script()
+
+
 def test_the_script_is_the_file_python_started_on_wherever_the_wire_is_written(tmp_path) -> None:
     """`python3 app/scene.py` from the project and `python3 scene.py` from `app/`, each changing
-    directory before it writes: one script, named from the project's root."""
+    directory before it writes, or before it imports the SDK (launched relative or absolute), or
+    started with interpreter options: one script, named from the project's root."""
     proj, away = tmp_path / "proj", tmp_path / "away"
     (proj / "app").mkdir(parents=True)
     (proj / ".git").mkdir()
     away.mkdir()
     (proj / "app" / "scene.py").write_text(MOVING)
+    (proj / "app" / "early.py").write_text(EARLY)
     wires = {"proj": built("app/scene.py", proj, tmp_path / "0.wire", away),
-             "app": built("scene.py", proj / "app", tmp_path / "1.wire", away)}
+             "app": built("scene.py", proj / "app", tmp_path / "1.wire", away),
+             "options": built("app/scene.py", proj, tmp_path / "2.wire", away, options=("-W", "ignore", "-X", "utf8"))}
     assert len(set(digests(wires).values())) == 1, digests(wires)
-    assert fb.ScenePackage.GetRootAs(container.read(wires["app"]).ir, 0).BuildInfo().Script() == b"app/scene.py"
+    assert script_of(wires["app"]) == b"app/scene.py"
+    assert script_of(built("app/early.py", proj, tmp_path / "3.wire", away)) == b"app/early.py"
+    assert script_of(built(proj / "app" / "early.py", proj, tmp_path / "4.wire", away)) == b"app/early.py"
 
 
 def test_a_script_handed_another_names_the_other(tmp_path) -> None:
@@ -220,12 +240,21 @@ def test_a_script_handed_another_names_the_other(tmp_path) -> None:
         "import sys\nsys.argv[:] = [sys.argv[2], sys.argv[1]]\n"
         "exec(compile(open(sys.argv[0]).read(), sys.argv[0], 'exec'), {'__name__': 'handed'})\n")
     (proj / "tools" / "gen.py").write_text(SCENE.replace("s.write_wire(", "sys.argv[:1] = ['gen.py']\ns.write_wire("))
+    assert script_of(built("driver.py", proj, tmp_path / "0.wire", "other.py")) == b"other.py"
+    assert script_of(built("tools/gen.py", proj, tmp_path / "1.wire")) == b"gen.py"
 
-    def script(wire: bytes) -> bytes:
-        return fb.ScenePackage.GetRootAs(container.read(wire).ir, 0).BuildInfo().Script()
 
-    assert script(built("driver.py", proj, tmp_path / "0.wire", "other.py")) == b"other.py"
-    assert script(built("tools/gen.py", proj, tmp_path / "1.wire")) == b"gen.py"
+def test_a_name_set_through_a_link_is_the_file_it_opens(tmp_path) -> None:
+    """`app/link/../driver.py`, set by `app/driver.py` itself, opens `elsewhere/driver.py`."""
+    proj = tmp_path / "proj"
+    (proj / "app").mkdir(parents=True)
+    (proj / "elsewhere" / "sub").mkdir(parents=True)
+    (proj / ".git").mkdir()
+    (proj / "app" / "link").symlink_to(proj / "elsewhere" / "sub")
+    (proj / "elsewhere" / "driver.py").write_text("")
+    (proj / "app" / "driver.py").write_text(
+        SCENE.replace("s.write_wire(", "sys.argv[0] = 'app/link/../driver.py'\ns.write_wire("))
+    assert script_of(built("app/driver.py", proj, tmp_path / "0.wire")) == b"elsewhere/driver.py"
 
 
 def test_the_tree_the_sdk_runs_from_is_a_root_without_git(tmp_path, monkeypatch) -> None:

@@ -576,12 +576,12 @@ def _site_path(file: str) -> str:
     can be searched but not listed, as given.
 
     A relative name is the working directory's, read as the system reads it (a link followed
-    before a `..` after it). A name that is no existing file, or a relative one when there is no
-    working directory to read, is its last non-empty component exactly as given: a label with no
-    separator (`<string>`, call_site's `<unknown>`, `-c`, one a test gives a site) is kept, and no
-    directory, the working directory's included, is written. What a name resolves to is kept for
-    the life of the process: a link retargeted, or a file made, after its first use is still read
-    as then."""
+    before a `..` after it). A name that is no regular file (a directory is none), or a relative
+    one when there is no working directory to read, is its last non-empty component exactly as
+    given, or the empty string when it has none: a label with no separator (`<string>`,
+    call_site's `<unknown>`, `-c`, one a test gives a site) is kept, and no directory, the
+    working directory's included, is written. What a name resolves to is kept for the life of
+    the process: a link retargeted, or a file made, after its first use is still read as then."""
     here = "" if os.path.isabs(file) else _working_directory()
     if not file or here is None:
         return _last(file)
@@ -589,7 +589,7 @@ def _site_path(file: str) -> str:
 
 
 def _last(name: str) -> str:
-    return next((part for part in reversed(name.split(os.sep)) if part), name)
+    return next((part for part in reversed(name.split(os.sep)) if part), "")
 
 
 def _working_directory() -> str | None:
@@ -599,18 +599,15 @@ def _working_directory() -> str | None:
         return None
 
 
-# Where this module was imported: a scene script's start, before it could change directory.
-_IMPORTED_IN = _working_directory()
-
-
 # The repository this SDK runs from, found as `palladion.ir` finds the schema's version.
 _TREE = FsPath(__file__).resolve().parents[3]
 
 
 @functools.cache
 def _site_of(file: str) -> str | None:
-    """The name of the existing file at the absolute path `file`; None when there is none."""
-    if not os.path.exists(file):
+    """The name of the regular file (links followed) at the absolute path `file`; None when
+    there is none there, a directory being none."""
+    if not os.path.isfile(file):
         return None
     # The real path, so a link names its target, and the root found on that path itself, so the
     # two are resolved alike; the names below the root as their directories hold them, so another
@@ -659,21 +656,27 @@ def _same(path: FsPath, st: os.stat_result) -> bool:
 
 
 def _script_name() -> str:
-    """BuildInfo's script. While `sys.argv[0]` is the script as it was typed (joined to the
-    directory this module was imported in, it is `__main__.__file__`, which CPython writes as the
-    startup directory joined to the typed name), the scene script Python was started on
-    (`scene_script`), so a later change of directory changes nothing. Any other `sys.argv[0]` (a
-    name a caller set: a driver handing over to another script, a label that only ends the
-    started file's path) or a process started on no scene script is named by the same rule."""
+    """BuildInfo's script. While `sys.argv[0]` is, as a string, the script as typed (`_typed`),
+    the scene script Python was started on (`scene_script`), so a later change of directory
+    changes nothing. Any other `sys.argv[0]` (a name a caller set: a driver handing over to
+    another script, a label that only ends the started file's path, another spelling), a process
+    started on no scene script, or an interpreter without `sys.orig_argv`, is named by the same
+    rule from `sys.argv[0]`."""
     argv0 = sys.argv[0] if sys.argv else ""
     if not argv0:
         return ""
     started = scene_script()
-    if started is not None and _IMPORTED_IN is not None:
-        typed = os.path.normpath(os.path.join(_IMPORTED_IN, argv0))
-        if typed == os.path.normpath(sys.modules["__main__"].__file__):
-            return _site_path(str(started))
+    if started is not None and argv0 == _typed(sys.modules["__main__"].__file__):
+        return _site_path(str(started))
     return _site_path(argv0)
+
+
+def _typed(main_file: str) -> str | None:
+    """The first argument Python was started with that names `main_file` as a string: equal to
+    it, or its tail after a separator (CPython writes `__main__.__file__` as the startup directory
+    joined to the name typed)."""
+    return next((a for a in getattr(sys, "orig_argv", [])[1:] if a == main_file or main_file.endswith(os.sep + a)),
+                None)
 
 
 class _Emitter:
