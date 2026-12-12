@@ -3,12 +3,10 @@
 #pragma once
 #include "flow.h"
 
-#include <condition_variable>
 #include <cstring>
 #include <deque>
-#include <functional>
 #include <memory>
-#include <mutex>
+#include <vector>
 
 namespace palladion::gpu::battery {
 
@@ -47,21 +45,29 @@ struct Loop {
         if (!failed) why = std::move(w);
         failed = true;
     }
-    // One frame of `s`, submitted; its frame released as soon as it is (it finishes when its recording is done).
-    // `hook`, when given, is its segment's onSegment hook.
-    Serial frame(const Shape& s, std::function<void(SegmentEvent&)> hook = {}) {
-        const PassGraph g = frameGraph(s);
-        Admission a = d.admit(d.frameBudget(), d.need(g));
-        if (!a.frame) return fail("a frame was not admitted: " + a.what), 0;
+    // A frame of `s` before its submission: admitted, its upload's range allocated and its staging taken and written.
+    struct Pending {
+        PassGraph g;
+        Admission a;
+        std::shared_ptr<ResidentRange> range;
+        std::shared_ptr<Staged> staged;
+    };
+    bool prepare(const Shape& s, Pending& f) {
+        f.g = frameGraph(s);
+        f.a = d.admit(d.frameBudget(), d.need(f.g));
+        if (!f.a.frame) return fail("a frame was not admitted: " + f.a.what), false;
         // The upload: a range of its own, staged and committed.
-        auto range = d.allocate(d.residentBudget(), kN * 4, "upload");
-        auto staged = d.stage(range);
-        if (!staged || staged->bytes().empty()) return fail("no staging memory"), 0;
-        std::memset(staged->bytes().data(), int(salt & 0xFF), staged->bytes().size());
-        if (!staged->commit()) return fail("the staged copy was not committed"), 0;
-        auto rec = d.record(a.frame, g);
-        if (hook) rec->onSegment(std::move(hook));
-        const Pin pin = rec->pin(range);
+        f.range = d.allocate(d.residentBudget(), kN * 4, "upload");
+        f.staged = d.stage(f.range);
+        if (!f.staged || f.staged->bytes().empty()) return fail("no staging memory"), false;
+        std::memset(f.staged->bytes().data(), int(salt & 0xFF), f.staged->bytes().size());
+        return true;
+    }
+    // Its copy committed, its graph recorded and submitted.
+    Serial submit(const Shape& s, Pending& f) {
+        if (!f.staged->commit()) return fail("the staged copy was not committed"), 0;
+        auto rec = d.record(f.a.frame, f.g);
+        const Pin pin = rec->pin(f.range);
         List* l = rec->list(0);
         PassEncoder* e = l ? l->compute(0) : nullptr;
         if (!e) return fail("the pass did not open: " + rec->refusal()), 0;
@@ -75,7 +81,14 @@ struct Loop {
         const SegmentRef ref{rec, 0};
         const Serial serial = d.submit({&ref, 1});
         if (!serial) return fail("not submitted: " + rec->refusal()), 0;
-        a.frame->release();
+        return serial;
+    }
+    // One frame of `s`, submitted; its frame released as soon as it is (it finishes when its recording is done).
+    Serial frame(const Shape& s) {
+        Pending f;
+        if (!prepare(s, f)) return 0;
+        const Serial serial = submit(s, f);
+        if (f.a.frame) f.a.frame->release();
         return serial;
     }
     // `n` frames, cycling through `shapes`, with at most `depth` in flight.
@@ -90,29 +103,18 @@ struct Loop {
         drain();
     }
     // `n` frames at once (a burst), then every one waited for. The burst is the loop's peak whatever the device's
-    // speed: the first frame's hook holds every delivery (they are in serial order) until the last frame is submitted,
-    // so no frame's memory, staging or image comes back for a later frame of the burst to reuse.
+    // speed, and without holding the completion thread: every frame is admitted and its staging taken before any copy
+    // is committed, and every frame and range is held until the last is submitted, so nothing of one comes back for a
+    // later frame of the burst to reuse.
     void burst(const Shape& s, uint32_t n) {
-        struct Gate {
-            std::mutex m;
-            std::condition_variable cv;
-            bool open = false;
-        };
-        auto gate = std::make_shared<Gate>();
-        for (uint32_t i = 0; i < n && !failed; ++i) {
-            std::function<void(SegmentEvent&)> hold;
-            if (i == 0 && n > 1)
-                hold = [gate](SegmentEvent&) {
-                    std::unique_lock<std::mutex> l(gate->m);
-                    gate->cv.wait(l, [&] { return gate->open; });
-                };
-            if (const Serial x = frame(s, std::move(hold))) inFlight.push_back(x);
-        }
-        {
-            std::lock_guard<std::mutex> l(gate->m);
-            gate->open = true;
-        }
-        gate->cv.notify_all();
+        std::vector<Pending> fs(n);
+        uint32_t ready = 0;
+        while (ready < n && prepare(s, fs[ready])) ++ready;
+        for (uint32_t i = 0; i < ready && !failed; ++i)
+            if (const Serial x = submit(s, fs[i])) inFlight.push_back(x);
+        for (Pending& f : fs)
+            if (f.a.frame) f.a.frame->release();
+        fs.clear();
         drain();
     }
     void drain() {
