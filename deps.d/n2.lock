@@ -58,14 +58,17 @@ after = ["m4"]
 prefix_path = false
 
 [[dep]]
-# meson, and the Python modules Mesa's generators import.
+# meson, and the Python modules Mesa's build imports: mako (with MarkupSafe) and PyYAML in its generators, packaging
+# in its configure (Version, where Python 3.12 has no distutils), with packaging's one dependency pinned too. The hand
+# probe ran on the machine's Python 3.10 with Ubuntu's packaging 21.3 and pyparsing 2.4.7 (PyYAML 5.4.1 there has no
+# build for 3.12): these pins are the probe's where 3.12 allows, and the cold build by bootstrap is their proof.
 name = "mesa-build-py"
 version = "1"
 platforms = ["linux-x86_64"]
 extra = "cpu-vulkan"
 kind = "venv"
 python = "python"
-packages = ["meson==1.12.1", "mako==1.4.3", "pyyaml==6.0.4", "markupsafe==3.0.4"]
+packages = ["meson==1.12.1", "mako==1.4.3", "pyyaml==6.0.4", "markupsafe==3.0.4", "packaging==21.3", "pyparsing==2.4.7"]
 prefix_path = false
 
 [[dep]]
