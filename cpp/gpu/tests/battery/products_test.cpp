@@ -232,10 +232,20 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     EXPECT_EQ(late->refusal().find("before its producer is submitted"), std::string::npos) << late->refusal();
     std::printf("[gpu-battery] %s: a reader recorded after its product failed: %s\n", testkit::executor().c_str(),
                 late->refusal().c_str());
+    // A second late reader, recorded now (the product Failed) and submitted after the new producer below.
+    auto fl2 = testkit::admit(*d, rd.g);
+    auto late2 = d->record(fl2, rd.g, bindProduct(rd.g, rd.P, P));
+    ASSERT_TRUE(recordList(*late2, rd.g, 0, *fl2, copyAll)) << late2->refusal();
     // Produced again: a reader recorded behind the new producer reads its bytes.
     auto fq = testkit::admit(*d, prod.g);
     auto rq = d->record(fq, prod.g, bindProduct(prod.g, prod.P, P));
     ASSERT_NE(recordAndSubmit(*d, rq, prod.g, 0, *fq, writeWith(*write, 6)), 0u) << rq->refusal();
+    // The second late reader, recorded while the product was Failed, submitted once the new producer has begun: still
+    // refused, as bound to a production the product has moved past.
+    const SegmentRef late2Ref{late2, 0};
+    EXPECT_EQ(d->submit({&late2Ref, 1}), 0u);
+    EXPECT_NE(late2->refusal().find("was produced again after this recording bound it"), std::string::npos)
+        << late2->refusal();
     auto f2 = testkit::admit(*d, rd.g);
     auto r2 = d->record(f2, rd.g, bindProduct(rd.g, rd.P, P));
     auto cap = Captured::on(r2, {rd.RB});
@@ -253,9 +263,9 @@ TEST(Products, AReaderSubmittedAfterItsProducerFailedIsInvalidatedOrRefusedByWhe
     EXPECT_NE(ofRefused->refusal().find("product 'q' was refused: component 'none' has no bytes"), std::string::npos)
         << ofRefused->refusal();
     EXPECT_EQ(ofRefused->refusal().find("before its producer is submitted"), std::string::npos) << ofRefused->refusal();
-    EXPECT_EQ(d->errorCount(), 2u) << "the late reader's refusal and the refused product's reader; a rejection is a "
-                                      "verdict, not an error";
-    for (auto& f : {fp, fa, fl, fq, f2, fr}) f->release();
+    EXPECT_EQ(d->errorCount(), 3u) << "the late readers' two refusals and the refused product's reader; a rejection is "
+                                      "a verdict, not an error";
+    for (auto& f : {fp, fa, fl, fl2, fq, f2, fr}) f->release();
 }
 
 // The producer's recording: segment 0 writes the product; segment 1, a long one, writes a word its owner judges. Once
