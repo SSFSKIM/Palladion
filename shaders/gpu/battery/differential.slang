@@ -74,7 +74,7 @@ VsOut vsDiff(uint vid : SV_VertexID) {
 }
 
 [shader("fragment")]
-uint fsDiff(VsOut i : VsOut) : SV_Target0 {
+uint fsDiff(VsOut i) : SV_Target0 {
     const uint x = uint(i.position.x), y = uint(i.position.y);
     const uint k = y * gDiff.width + x;
     const uint f = gDiff.flags;
