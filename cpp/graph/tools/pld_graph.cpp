@@ -96,6 +96,7 @@ Answer answer_of(const std::string& s) {
 
 struct World {
   Registry registry;
+  std::shared_ptr<const RegistrySnapshot> snapshot;  // what graphs are built and frames run against
   std::optional<Graph> graph;
   std::optional<ResolvedPreset> preset;
 };
@@ -106,10 +107,12 @@ void make(World& w, const std::string& which, std::uint32_t steps, std::uint32_t
   BuildResult b;
   if (which == "test") {
     test::register_exec(w.registry);
-    b = test::test_graph(w.registry, nodes);
+    w.snapshot = w.registry.freeze();
+    b = test::test_graph(*w.snapshot, nodes);
   } else {
     test::register_standins(w.registry);
-    b = which == "2d" ? test::today_2d(w.registry, ids) : test::today_3d(w.registry, steps, ids);
+    w.snapshot = w.registry.freeze();
+    b = which == "2d" ? test::today_2d(*w.snapshot, ids) : test::today_3d(*w.snapshot, steps, ids);
   }
   if (!b.graph) {
     std::fprintf(stderr, "pld-graph: the graph did not build: %s\n", b.errors.empty() ? "?" : b.errors[0].message.c_str());
@@ -166,7 +169,7 @@ int plan_cmd(const Args& a) {
   ctx.graph = &*w.graph;
   ctx.canonical = &p.canonical;
   ctx.plan = p.plan.get();
-  ctx.registry = &w.registry;
+  ctx.registry = w.snapshot;
   ctx.preset = &*w.preset;
   ctx.resolver = &resolver;
   const Instantiated in = instantiate(ctx);
@@ -205,15 +208,16 @@ void cost_row(const char* name, const std::string& which, std::uint32_t steps, s
   const int n = which == "test" ? 50 : 400;
 
   const test::Planned p = test::plan_of(g, *w.preset, w.registry);
+  const std::shared_ptr<const RegistrySnapshot> snap = w.snapshot;
   if (!p.plan) {
     std::fprintf(stderr, "pld-graph: %s: lowering failed: %s\n", name, p.error.c_str());
     std::exit(1);
   }
   const double build = time_it(batches, n, [&](int k) {
     for (int i = 0; i < k; ++i)
-      sink = sink + (which == "test"  ? test::test_graph(w.registry, nodes)
-                     : which == "2d" ? test::today_2d(w.registry)
-                                     : test::today_3d(w.registry, steps))
+      sink = sink + (which == "test"  ? test::test_graph(*snap, nodes)
+                     : which == "2d" ? test::today_2d(*snap)
+                                     : test::today_3d(*snap, steps))
                         .graph->nodes()
                         .size();
   });
@@ -221,16 +225,16 @@ void cost_row(const char* name, const std::string& which, std::uint32_t steps, s
     for (int i = 0; i < k; ++i) sink = sink + canonical(g).shape.nodes.size();
   });
   const double cold = time_it(batches, n, [&](int k) {
-    for (int i = 0; i < k; ++i) sink = sink + lower(p.canonical.shape, *w.preset, w.registry).plan->nodes.size();
+    for (int i = 0; i < k; ++i) sink = sink + lower(p.canonical.shape, *w.preset, *snap).plan->nodes.size();
   });
   PlanMemo memo;
-  memo.get(p.canonical.shape, *w.preset, w.registry);
+  memo.get(p.canonical.shape, *w.preset, *snap);
   const double hit = time_it(batches, n, [&](int k) {
-    for (int i = 0; i < k; ++i) sink = sink + memo.get(p.canonical.shape, *w.preset, w.registry).plan->nodes.size();
+    for (int i = 0; i < k; ++i) sink = sink + memo.get(p.canonical.shape, *w.preset, *snap).plan->nodes.size();
   });
-  memo.get(g, *w.preset, w.registry);
+  memo.get(g, *w.preset, *snap);
   const double order_hit = time_it(batches, n, [&](int k) {
-    for (int i = 0; i < k; ++i) sink = sink + memo.get(g, *w.preset, w.registry).plan->nodes.size();
+    for (int i = 0; i < k; ++i) sink = sink + memo.get(g, *w.preset, *snap).plan->nodes.size();
   });
 
   auto td = gpu::trace::TraceDevice::create(cls);
@@ -241,7 +245,7 @@ void cost_row(const char* name, const std::string& which, std::uint32_t steps, s
     ctx.graph = &g;
     ctx.canonical = &p.canonical;
     ctx.plan = p.plan.get();
-    ctx.registry = &w.registry;
+    ctx.registry = w.snapshot;
     ctx.preset = &*w.preset;
     ctx.resolver = &resolver;
     Instantiated first = instantiate(ctx);
@@ -285,7 +289,7 @@ void cost_row(const char* name, const std::string& which, std::uint32_t steps, s
 
 /// A window of `k` over a window of `j` over place "src" (as temporal_frame's): the host's t.window reads the inner
 /// window's place "w1" at offsets -k..k but 0, and each inner window reads "src" at -j..j but 0.
-BuildResult chained_frame(const Registry& r, std::int64_t f, std::uint32_t k, std::uint32_t j, const SceneFrames& scene,
+BuildResult chained_frame(const RegistrySnapshot& r, std::int64_t f, std::uint32_t k, std::uint32_t j, const SceneFrames& scene,
                           bool still) {
   GraphBuilder b(r);
   std::map<std::int64_t, NodeRef> src, w1;
@@ -337,11 +341,12 @@ void window_row(const char* name, bool standins, std::uint32_t k, bool still, gp
   Registry registry;
   if (standins) test::register_standins(registry);
   else test::register_exec(registry);
+  const std::shared_ptr<const RegistrySnapshot> snapshot = registry.freeze();
   const SceneFrames scene{0, 1000};
   const std::int64_t f = 500;
   const std::uint32_t steps = standins ? 8 : 1;
   const auto build = [&](std::int64_t at, const SceneFrames& sc) {
-    return standins ? test::today_3d_window(registry, steps, at, k, sc, still) : test::temporal_frame(registry, at, k, sc, still);
+    return standins ? test::today_3d_window(*snapshot, steps, at, k, sc, still) : test::temporal_frame(*snapshot, at, k, sc, still);
   };
   BuildResult b = build(f, scene);
   if (!b.graph) {
@@ -356,6 +361,7 @@ void window_row(const char* name, bool standins, std::uint32_t k, bool still, gp
     std::exit(1);
   }
   const test::Planned p = test::plan_of(g, *preset, registry);
+  const std::shared_ptr<const RegistrySnapshot> snap = snapshot;
   if (!p.plan) {
     std::fprintf(stderr, "pld-graph: %s: lowering failed: %s\n", name, p.error.c_str());
     std::exit(1);
@@ -363,15 +369,15 @@ void window_row(const char* name, bool standins, std::uint32_t k, bool still, gp
   const int n = standins ? 100 : 400;
   const PlanSize ps = plan_size(*p.plan);
   const double cold = time_it(batches, n, [&](int c) {
-    for (int i = 0; i < c; ++i) sink = sink + lower(p.canonical.shape, *preset, registry).plan->nodes.size();
+    for (int i = 0; i < c; ++i) sink = sink + lower(p.canonical.shape, *preset, *snap).plan->nodes.size();
   });
   const double key = time_it(batches, n, [&](int c) {
     for (int i = 0; i < c; ++i) sink = sink + build(f, scene).graph->nodes().size();
   });
   PlanMemo memo;
-  memo.get(g, *preset, registry);
+  memo.get(g, *preset, *snap);
   const double lookup = time_it(batches, n, [&](int c) {
-    for (int i = 0; i < c; ++i) sink = sink + memo.get(g, *preset, registry).plan->nodes.size();
+    for (int i = 0; i < c; ++i) sink = sink + memo.get(g, *preset, *snap).plan->nodes.size();
   });
   auto td = gpu::trace::TraceDevice::create(cls);
   const auto instance = [&](Answer a, std::size_t* passes, std::size_t* slots) {
@@ -380,7 +386,7 @@ void window_row(const char* name, bool standins, std::uint32_t k, bool still, gp
     ctx.graph = &g;
     ctx.canonical = &p.canonical;
     ctx.plan = p.plan.get();
-    ctx.registry = &registry;
+    ctx.registry = snapshot;
     ctx.preset = &*preset;
     ctx.resolver = &resolver;
     const Instantiated first = instantiate(ctx);
@@ -403,7 +409,7 @@ void window_row(const char* name, bool standins, std::uint32_t k, bool still, gp
   // A run of frames over a scene of exactly that many: the shapes lowered (misses of the memo by the shape's hash).
   PlanMemo run;
   const SceneFrames short_scene{0, std::int64_t(frames)};
-  for (std::int64_t at = 0; at < short_scene.count; ++at) run.get(*build(at, short_scene).graph, *preset, registry);
+  for (std::int64_t at = 0; at < short_scene.count; ++at) run.get(*build(at, short_scene).graph, *preset, *snap);
   std::printf("%-22s k=%u %-6s | graph %3zu nodes | plan %3zu nodes %4zu passes %4zu slots | lower cold %9.0f | "
               "per frame: key %8.0f lookup %6.0f | read: %4zu passes %4zu slots inst %8.0f | produced: %4zu passes "
               "%4zu slots inst %8.0f | %u frames: %llu shapes, %llu order hits\n",
@@ -421,9 +427,10 @@ int window_cmd(const Args& a) {
   // T10's bound on the closure: a window of k over a window of j reaches k + j frames each way.
   Registry registry;
   test::register_exec(registry);
+  const std::shared_ptr<const RegistrySnapshot> snapshot = registry.freeze();
   for (const auto& [k, j] : {std::pair{1u, 1u}, std::pair{3u, 3u}, std::pair{1u, 3u}})
     for (bool still : {false, true}) {
-      const BuildResult b = chained_frame(registry, 500, k, j, SceneFrames{0, 1000}, still);
+      const BuildResult b = chained_frame(*snapshot, 500, k, j, SceneFrames{0, 1000}, still);
       if (!b.graph) {
         std::fprintf(stderr, "pld-graph: chained: %s\n", b.errors.empty() ? "?" : b.errors[0].to_string().c_str());
         return 1;

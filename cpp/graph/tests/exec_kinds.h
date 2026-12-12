@@ -37,6 +37,9 @@ Fragment generic(std::span<const NodeShape> s, const PlanContext&);
 /// is false), dispatching the module's "main" for every Compute pass.
 Implementation impl(std::string kind, std::string id, std::string group, PortForms forms,
                     std::function<Fragment(std::span<const NodeShape>, const PlanContext&)> plan, bool no_contract = true);
+/// Makes `x` record through module `m`: its record callback dispatches the module's "main" for every Compute pass,
+/// through the one pipeline it declares (made when it is warmed).
+void runs(Executable& x, std::shared_ptr<const gpu::ShaderModule> m);
 /// Registers it, throwing on a refusal.
 void add(Registry& r, Implementation i);
 /// The kind's line on both classes.
@@ -114,21 +117,21 @@ std::optional<ResolvedPreset> preset_for(const Registry& r, gpu::DeviceClass c,
 
 /// Today's 2D-only frame: one overlay, the composite, an encode root; and the ids root and the cache root on the
 /// composite when asked.
-BuildResult today_2d(const Registry& r, bool ids = false, bool cache = false);
+BuildResult today_2d(const RegistrySnapshot& r, bool ids = false, bool cache = false);
 /// Today's 3D frame at `steps` shutter steps: a 3D view per step (the step selector), one overlay in every step, the
 /// composite, an encode root; and the ids root and the cache root when asked.
-BuildResult today_3d(const Registry& r, std::uint32_t steps, bool ids = false, bool cache = false);
+BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids = false, bool cache = false);
 /// Frame `f` of a scene whose place "src" (fill -> t.tint at "tinted", its colour following the frame unless `still` ->
 /// t.offset at "src") is read by t.window over a window of `k`: the window's other frames as nodes of the graph, each
 /// with its own fill and tint, absent outside `scene`. The window is the picture, under an encode root.
-BuildResult temporal_frame(const Registry& r, std::int64_t f, std::uint32_t k, const SceneFrames& scene, bool still = false);
+BuildResult temporal_frame(const RegistrySnapshot& r, std::int64_t f, std::uint32_t k, const SceneFrames& scene, bool still = false);
 /// Frame `f` of today's 3D frame at `steps` steps with t.denoise over each step's view at a window of `k`: each view's
 /// place read at the window's other frames (their views as nodes of the graph, following the frame unless `still`).
-BuildResult today_3d_window(const Registry& r, std::uint32_t steps, std::int64_t f, std::uint32_t k,
+BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std::int64_t f, std::uint32_t k,
                             const SceneFrames& scene, bool still = false);
 /// A test graph of `n` nodes of t.* kinds (fields, fills, grades, tints, offsets, blurs) ending in an encode root; the
 /// same for a given `n` and `shuffle` 0, its nodes added in another topological order for each other `shuffle`.
-BuildResult test_graph(const Registry& r, std::uint32_t n, std::uint32_t shuffle = 0);
+BuildResult test_graph(const RegistrySnapshot& r, std::uint32_t n, std::uint32_t shuffle = 0);
 
 /// What a graph is planned and instantiated against.
 struct Planned {
@@ -161,34 +164,38 @@ class FixedResolver final : public Resolver {
 };
 
 /// Runs an instance on the trace device as N4 would: each unit admitted with its reservation on a frame of its own (a
-/// unit that continues one of the previous run's units on that unit's frame), prepared, recorded, and submitted segment
-/// by segment, the test playing the GPU. Before each segment completes, `before` may write what the GPU would have
-/// (a judged point's readback words); each judged segment's onSegment hook calls `judge` and rejects the segment when
-/// the verdict says so. A segment judged to have overflowed ends the unit's submissions (the recording is dropped),
-/// as do a failure (`fail` names the (unit, segment) to complete as failed) and a refusal.
+/// unit that continues one of the previous run's units on that unit's frame), prepared, recorded with the pipelines the
+/// instance was made against (its lists on `threads` threads at once when above one), and submitted segment by segment,
+/// the test playing the GPU. Before each segment completes, `before` may write what the GPU would have (a judged
+/// point's readback words); each judged segment's onSegment hook calls `judge` and rejects the segment when the verdict
+/// says so. A segment judged to have overflowed ends the unit's submissions (the recording is dropped), as do a failure
+/// (`fail` names the (unit, segment) to complete as failed) and a refusal. A run that stops early, with an error, first
+/// completes what it submitted, so its device can close as the layer's contract asks.
 class Runner {
  public:
   /// Pipelined: every unit's segments are submitted before any completes, then completed in order (a host's segment is
   /// then in flight when its producer's is judged). Otherwise each segment completes before the next is submitted.
   bool pipelined = false;
-  Runner(gpu::trace::TraceDevice& td) : td_(&td), pipelines_(td.device()) {}
-  /// One outcome per unit; empty with `error` set when a unit could not be admitted, prepared or recorded.
+  /// The threads a unit's lists are recorded on (each list by one thread).
+  std::uint32_t threads = 1;
+  Runner(gpu::trace::TraceDevice& td) : td_(&td) {}
+  /// One outcome per unit; empty with `error` set when the instance has no warmed pipelines or a unit could not be
+  /// admitted, prepared or recorded.
   std::vector<UnitOutcome> run(const Instance& inst, const InstanceContext& ctx, std::string* error = nullptr);
   std::function<void(std::uint32_t unit, std::uint32_t segment, gpu::Recording&)> before;
   std::function<bool(std::uint32_t unit, std::uint32_t segment)> fail;
-  /// Writes a judged point's readback words (the pool's: used and refused, 64 bits each) where the GPU would have.
-  void words(gpu::Recording& rec, std::uint32_t slot, std::initializer_list<std::uint64_t> w);
+  /// Writes a pool's header into record `k` of a judged point's readback, in the layer's bump layout, where the GPU
+  /// would have.
+  void words(gpu::Recording& rec, std::uint32_t slot, gpu::BumpCounterWords w, std::size_t k = 0);
   /// Releases the last run's frames (a retry's run first takes the frames it continues).
   void release();
   /// The last run's frames and recordings, per unit.
   std::vector<std::shared_ptr<gpu::Frame>> frames;
   std::vector<std::shared_ptr<gpu::Recording>> recordings;
   gpu::trace::TraceDevice& trace() { return *td_; }
-  PipelineCache& pipelines() { return pipelines_; }
 
  private:
   gpu::trace::TraceDevice* td_;
-  PipelineCache pipelines_;
 };
 
 }  // namespace palladion::graph::test

@@ -4,9 +4,13 @@
 #include <gtest/gtest.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <atomic>
 #include <functional>
 #include <map>
 #include <set>
+#include <thread>
+#include <tuple>
 
 #include "support.h"
 
@@ -19,6 +23,12 @@ using gpu::Outcome;
 
 constexpr std::uint32_t kC = gpu::kStageCompute;
 
+/// An unguarded pool's header that overflowed: its use counter at `used`, past a capacity of 256, and `rest` more
+/// refused (the layer's bump layout), so its demand is used + rest.
+gpu::BumpCounterWords over(std::uint32_t used, std::uint64_t rest) {
+  return {used, 256, std::uint32_t(rest), std::uint32_t(rest >> 32)};
+}
+
 std::string all_completed(const std::vector<UnitOutcome>& out) {
   for (std::size_t u = 0; u < out.size(); ++u)
     for (std::size_t s = 0; s < out[u].size(); ++s) {
@@ -30,7 +40,7 @@ std::string all_completed(const std::vector<UnitOutcome>& out) {
   return {};
 }
 
-Graph surface_graph(const Registry& r) {
+Graph surface_graph(const RegistrySnapshot& r) {
   GraphBuilder b(r);
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef p = b.add("t.pool", seed(1), {{Input::of(f)}});
@@ -45,29 +55,29 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
   struct Case {
     bool standins;
     const char* name;
-    std::function<Graph(const Registry&)> make;
+    std::function<Graph(const RegistrySnapshot&)> make;
     std::uint32_t steps = 1;
     bool surface = false;
   };
   const std::vector<Case> cases = {
-      {false, "test graph of 30", [](const Registry& r) { return built(test_graph(r, 30)); }},
-      {false, "three segments", [](const Registry& r) { return three_segments(r); }},
+      {false, "test graph of 30", [](const RegistrySnapshot& r) { return built(test_graph(r, 30)); }},
+      {false, "three segments", [](const RegistrySnapshot& r) { return three_segments(r); }},
       {false, "shared chain",
-       [](const Registry& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.pool_shared", seed(3)}}); }},
+       [](const RegistrySnapshot& r) { return chain(r, {{"t.tint_shared", tint(0.2f)}, {"t.pool_shared", seed(3)}}); }},
       {false, "surface", surface_graph, 1, true},
-      {true, "today's 2D frame", [](const Registry& r) { return built(today_2d(r)); }},
-      {true, "today's 3D frame at 2 steps", [](const Registry& r) { return built(today_3d(r, 2, true, true)); }, 2},
+      {true, "today's 2D frame", [](const RegistrySnapshot& r) { return built(today_2d(r)); }},
+      {true, "today's 3D frame at 2 steps", [](const RegistrySnapshot& r) { return built(today_3d(r, 2, true, true)); }, 2},
       {false, "a window of 1",
-       [](const Registry& r) { return built(temporal_frame(r, 4, 1, SceneFrames{0, 10})); }},
+       [](const RegistrySnapshot& r) { return built(temporal_frame(r, 4, 1, SceneFrames{0, 10})); }},
       {true, "today's 3D frame at 2 steps under a denoiser's window of 1",
-       [](const Registry& r) { return built(today_3d_window(r, 2, 4, 1, SceneFrames{0, 10})); }, 2},
+       [](const RegistrySnapshot& r) { return built(today_3d_window(r, 2, 4, 1, SceneFrames{0, 10})); }, 2},
   };
   std::size_t runs = 0;
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const Case& c : cases) {
       World w(c.standins, cls);
       w.width = w.height = 160;  // a 64 KiB slot limit cuts the encode's output and the view's pool into parts
-      const Graph g = c.make(w.r);
+      const Graph g = c.make(*w.snapshot());
       for (const TuningField* field : w.r.tuning_fields())
         for (std::uint64_t v : field->sweep) {
           const ResolvedPreset pr = w.preset({{field->name, v}}, c.steps);
@@ -110,7 +120,7 @@ std::string with_tint(std::function<Fragment(std::span<const NodeShape>, const P
   };
   World w(false, DeviceClass::VulkanCore, o);
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
   if (!p.plan) return "lowering: " + p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
@@ -216,7 +226,7 @@ const char* const kEncode = "t.encode#5.t.readback8.bytes";
 TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = three_segments(w.r);
+  const Graph g = three_segments(*w.snapshot());
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
@@ -237,7 +247,7 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
 
   Runner run(*w.td);
   run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
-    if (seg == 1) run.words(rec, second.readbacks[0], {1024, 500});
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
   };
   std::string e;
   const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -268,7 +278,7 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   // The pool that overflowed is sized from its demand.
   const std::int64_t pool = slot_of(r, "t.pool#4.pool");
   ASSERT_GE(pool, 0);
-  EXPECT_EQ(r.graph.slots[std::size_t(pool)].bytes, 1524u);
+  EXPECT_EQ(r.graph.slots[std::size_t(pool)].bytes, 4u * 1524);  // the demand in words, 4 bytes each
   EXPECT_EQ(rt.instance->demands.size(), 1u);
 
   // The layer accepts every carried declaration, on the same frame.
@@ -283,7 +293,7 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Publish);
@@ -307,7 +317,7 @@ TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
   Runner run(*w.td);
   run.pipelined = true;  // the host's segments are in flight when the producer's is judged
   run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
-    if (ui == 0 && seg == 0) run.words(rec, producer.judged[0].readbacks[0], {1024, 1});
+    if (ui == 0 && seg == 0) run.words(rec, producer.judged[0].readbacks[0], over(1024, 1));
   };
   std::string e;
   const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -346,7 +356,7 @@ TEST(Verdict, AFailureInEachSegmentOfAThreeSegmentRecording) {
   for (std::uint32_t failed = 0; failed < 3; ++failed) {
     World w;
     const ResolvedPreset pr = w.preset();
-    const Graph g = three_segments(w.r);
+    const Graph g = three_segments(*w.snapshot());
     const Planned p = plan_of(g, pr, w.r);
     ASSERT_TRUE(p.plan) << p.error;
     FixedResolver res(w.td->device(), Answer::Keep);
@@ -375,7 +385,7 @@ TEST(Verdict, AFailureInEachSegmentOfAThreeSegmentRecording) {
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = surface_graph(w.r);
+  const Graph g = surface_graph(*w.snapshot());
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
@@ -402,7 +412,7 @@ TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
 
   Runner run(*w.td);
   run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
-    if (seg == u.judged[0].segment) run.words(rec, u.judged[0].readbacks[0], {1024, 64});
+    if (seg == u.judged[0].segment) run.words(rec, u.judged[0].readbacks[0], over(1024, 64));
   };
   std::string e;
   const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -427,7 +437,7 @@ TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
 
 /// A frame whose tint (colour `mine`, at "tinted") is read by the other frame at `offset` (+1: the next frame's, -1: the
 /// previous one's), and which reads the other frame's tint (colour `theirs`) through that frame's node, in its graph.
-Graph frame_reading(const Registry& r, float mine, float theirs, std::int32_t offset) {
+Graph frame_reading(const RegistrySnapshot& r, float mine, float theirs, std::int32_t offset) {
   GraphBuilder b(r);
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef t = b.add("t.tint", tint(mine), {{Input::of(f)}}, "tinted");
@@ -453,7 +463,7 @@ TEST(Units, EitherOfTwoFramesThatReadEachOtherProducesWhatItReadsWithNothingPubl
     for (int which = 0; which < 2; ++which) {
       World w;
       const ResolvedPreset pr = w.preset();
-      const Graph g = which == 0 ? frame_reading(w.r, 0.1f, 0.2f, +1) : frame_reading(w.r, 0.2f, 0.1f, -1);
+      const Graph g = which == 0 ? frame_reading(*w.snapshot(), 0.1f, 0.2f, +1) : frame_reading(*w.snapshot(), 0.2f, 0.1f, -1);
       const Planned p = plan_of(g, pr, w.r);
       ASSERT_TRUE(p.plan) << p.error;
       FixedResolver res(w.td->device(), a);
@@ -479,7 +489,7 @@ TEST(Units, EitherOfTwoFramesThatReadEachOtherProducesWhatItReadsWithNothingPubl
 TEST(Units, TwoFramesReadingEachOtherShareWhatTheFirstPublished) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph ga = frame_reading(w.r, 0.1f, 0.2f, +1), gb = frame_reading(w.r, 0.2f, 0.1f, -1);
+  const Graph ga = frame_reading(*w.snapshot(), 0.1f, 0.2f, +1), gb = frame_reading(*w.snapshot(), 0.2f, 0.1f, -1);
   const Planned pa = plan_of(ga, pr, w.r), pb = plan_of(gb, pr, w.r);
   ASSERT_TRUE(pa.plan && pb.plan) << pa.error << pb.error;
   LocalResolver res(w.td->device(), w.td->device().derivedBudget());
@@ -515,7 +525,7 @@ TEST(Units, TwoFramesReadingEachOtherShareWhatTheFirstPublished) {
 TEST(Reads, TheLocalResolverNeverReadsWhatNobodyProducedOrIsProducing) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = frame_reading(w.r, 0.1f, 0.2f, +1);
+  const Graph g = frame_reading(*w.snapshot(), 0.1f, 0.2f, +1);
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   LocalResolver res(w.td->device(), w.td->device().derivedBudget());
@@ -539,7 +549,7 @@ TEST(Reads, TheLocalResolverNeverReadsWhatNobodyProducedOrIsProducing) {
 TEST(Reads, AReadOfAProductNothingProducedIsRefusedByNameBeforeRecording) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = frame_reading(w.r, 0.1f, 0.2f, +1);
+  const Graph g = frame_reading(*w.snapshot(), 0.1f, 0.2f, +1);
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Read);  // a seeded bad resolver: Read with an empty product
@@ -560,7 +570,7 @@ TEST(Reads, AReadOfAProductNothingProducedIsRefusedByNameBeforeRecording) {
 TEST(Reads, NoReuseProducesAndKeepsEveryProductOtherFramesIncluded) {
   World w;
   const ResolvedPreset pr = w.preset({{"no_reuse", 1}});
-  const Graph g = frame_reading(w.r, 0.1f, 0.2f, -1);
+  const Graph g = frame_reading(*w.snapshot(), 0.1f, 0.2f, -1);
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   LocalResolver res(w.td->device(), w.td->device().derivedBudget());
@@ -589,7 +599,7 @@ TEST(Reads, NoReuseProducesAndKeepsEveryProductOtherFramesIncluded) {
 TEST(Reads, ANeighboursNodeIsSizedAndRunOnTheFrameItBelongsTo) {
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = built(temporal_frame(w.r, 4, 1, SceneFrames{0, 10}));
+  const Graph g = built(temporal_frame(*w.snapshot(), 4, 1, SceneFrames{0, 10}));
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   FixedResolver res(w.td->device(), Answer::Keep);
@@ -619,7 +629,7 @@ TEST(Reads, AHitsInstanceHoldsNothingUnderIt) {
   // evicted. The next frame reads B and asks nothing under it: no question, work, slot or unit of A or of the fill.
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.2f)}, {"t.tint_shared", tint(0.4f)}, {"t.blur", amount(1)}});
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.tint_shared", tint(0.4f)}, {"t.blur", amount(1)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   std::vector<std::uint32_t> shared;  // A, then B
@@ -671,7 +681,7 @@ TEST(Reads, TheQuestionsAndTheirOrderAreTheSameWhateverTheBuildOrder) {
   const ResolvedPreset pr = w.preset();
   std::optional<std::vector<ir::Hash>> first;
   for (int order = 0; order < 2; ++order) {
-    GraphBuilder b(w.r);
+    GraphBuilder b(*w.snapshot());
     const NodeRef f = b.add("t.fill", den1());
     NodeRef t[2];
     for (int k = 0; k < 2; ++k) {
@@ -709,7 +719,7 @@ struct SplitWorld {
   SplitWorld() {
     w.width = w.height = 160;
     pr = w.preset({{"slot_bytes_limit", 65536}});
-    g = built(today_3d(w.r, 1, false, false));
+    g = built(today_3d(*w.snapshot(), 1, false, false));
     p = plan_of(g, pr, w.r);
     for (std::uint32_t i = 0; p.plan && i < p.plan->nodes.size(); ++i)
       if (p.plan->nodes[i].shape.kind == "engine.view3d") view = i;
@@ -804,7 +814,7 @@ TEST(Reads, AReadNodesIdsProductionIsSizedAsThisFrameSizesIt) {
   std::string e;
   ASSERT_FALSE(run.run(*made.instance, pc, &e).empty()) << e;
 
-  const Graph gi = built(today_3d(s.w.r, 1, true, false));
+  const Graph gi = built(today_3d(*s.w.snapshot(), 1, true, false));
   const Planned pi = plan_of(gi, s.pr, s.w.r);
   ASSERT_TRUE(pi.plan) << pi.error;
   std::optional<std::uint32_t> view;
@@ -845,7 +855,7 @@ TEST(Verdict, ASharedProductAProducerKeptIsCarriedAndNotAskedAgain) {
   // asking for it again, though the resolver would now answer publish.
   World w;
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.2f)}, {"t.pool", seed(1)}, {"t.pool_shared", seed(2)},
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.pool", seed(1)}, {"t.pool_shared", seed(2)},
                               {"t.offset", amount(0.5f)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
@@ -886,7 +896,7 @@ TEST(Verdict, ASharedProductAProducerKeptIsCarriedAndNotAskedAgain) {
   Runner run(*w.td);
   run.pipelined = true;
   run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
-    if (ui == pu && seg == jb->segment) run.words(rec, jb->readbacks[0], {1024, 1});
+    if (ui == pu && seg == jb->segment) run.words(rec, jb->readbacks[0], over(1024, 1));
   };
   std::string e;
   const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -927,7 +937,7 @@ TEST(Verdict, AnOverflowThatAddsPartsToAPublishedProductPublishesANewOne) {
   Runner run(*s.w.td);
   run.pipelined = true;
   run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
-    if (ui == pu && seg == producer.judged[0].segment) run.words(rec, producer.judged[0].readbacks[1], {2000, 2000});
+    if (ui == pu && seg == producer.judged[0].segment) run.words(rec, producer.judged[0].readbacks[1], over(2000, 2000));
   };
   std::string e;
   const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
@@ -956,7 +966,7 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   // whether read or published into.
   World w;  // 64x64
   const ResolvedPreset pr = w.preset();
-  const Graph g = chain(w.r, {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
   const Planned p = plan_of(g, pr, w.r);
   ASSERT_TRUE(p.plan) << p.error;
   const std::uint32_t usage = w.r.form("t.rgba16")->components[0].usage;
@@ -1021,6 +1031,470 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   const Instantiated no_size = instantiate(w.context(g, p.canonical, *p.plan, *none, keep));
   EXPECT_FALSE(no_size.instance);
   EXPECT_NE(no_size.error.find("no output size"), std::string::npos) << no_size.error;
+}
+
+
+// ---- The layer's threading model (M3, part 1) -------------------------------------------------------------------
+
+/// A device that forwards every call and counts the ones that create a driver object or device memory: what a steady
+/// frame's path must never call (the threading model: Recording creates and frees nothing).
+class CountingDevice final : public gpu::Device {
+ public:
+  explicit CountingDevice(gpu::Device& d) : d_(&d) {}
+  std::uint64_t created = 0;
+  gpu::DeviceClass deviceClass() const override { return d_->deviceClass(); }
+  const gpu::DeviceFacts& facts() const override { return d_->facts(); }
+  const gpu::DeviceOptions& options() const override { return d_->options(); }
+  gpu::Budget& residentBudget() override { return d_->residentBudget(); }
+  gpu::Budget& derivedBudget() override { return d_->derivedBudget(); }
+  gpu::Budget& frameBudget() override { return d_->frameBudget(); }
+  gpu::Budget& surfaceBudget() override { return d_->surfaceBudget(); }
+  gpu::Admission admit(gpu::Budget& b, const gpu::Reservation& r) override { return d_->admit(b, r); }
+  gpu::Reservation need(const gpu::PassGraph& g) override { return d_->need(g); }
+  std::shared_ptr<gpu::Recording> record(const std::shared_ptr<gpu::Frame>& f, const gpu::PassGraph& g,
+                                         const gpu::Bindings& b, const gpu::GraphLabels& l) override {
+    return d_->record(f, g, b, l);
+  }
+  gpu::Serial submit(std::span<const gpu::SegmentRef> s) override { return d_->submit(s); }
+  void onComplete(gpu::Serial s, std::function<void(const gpu::Completion&)> fn) override { d_->onComplete(s, std::move(fn)); }
+  gpu::Serial mark() override { return d_->mark(); }
+  gpu::Completion wait(gpu::Serial s) override { return d_->wait(s); }
+  gpu::Serial finished() const override { return d_->finished(); }
+  std::shared_ptr<gpu::ResidentRange> allocate(gpu::Budget& b, std::uint64_t n, std::string l) override {
+    ++created;
+    return d_->allocate(b, n, std::move(l));
+  }
+  std::shared_ptr<gpu::ResidentRange> allocateTexture(gpu::Budget& b, const gpu::TextureDesc& t, std::string l) override {
+    ++created;
+    return d_->allocateTexture(b, t, std::move(l));
+  }
+  std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r) override { return d_->stage(r); }
+  gpu::Serial flushUploads() override { return d_->flushUploads(); }
+  std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l) override {
+    ++created;
+    return d_->product(b, std::move(c), std::move(l));
+  }
+  std::shared_ptr<gpu::Pipeline> computePipeline(const gpu::ComputePipelineDesc& d) override {
+    ++created;
+    return d_->computePipeline(d);
+  }
+  std::shared_ptr<gpu::Pipeline> renderPipeline(const gpu::RenderPipelineDesc& d) override {
+    ++created;
+    return d_->renderPipeline(d);
+  }
+  std::uint64_t errorCount() const override { return d_->errorCount(); }
+  std::uint64_t tableAddress() const override { return d_->tableAddress(); }
+  gpu::ValidationState validationState() const override { return d_->validationState(); }
+
+ private:
+  gpu::Device* d_;
+};
+
+/// Admits, prepares, records and submits every unit of an instance on the trace device, recording through `rec_dev`,
+/// and leaves its submissions pending; "" or what failed. The caller completes them and releases `frames`.
+std::string submit_all(gpu::trace::TraceDevice& td, gpu::Device& rec_dev, const Instance& inst, const InstanceContext& ctx,
+                       std::vector<std::shared_ptr<gpu::Frame>>& frames,
+                       std::vector<std::shared_ptr<gpu::Recording>>& recordings) {
+  gpu::Device& dev = td.device();
+  for (std::uint32_t ui = 0; ui < inst.units.size(); ++ui) {
+    const Unit& u = inst.units[ui];
+    gpu::Admission adm = dev.admit(dev.frameBudget(), u.reservation);
+    if (!adm.frame) return "unit " + std::to_string(ui) + " was not admitted: " + adm.what;
+    frames.push_back(adm.frame);
+    std::string e;
+    if (!prepare(inst, ui, *adm.frame, ctx, &e)) return e;
+    auto rec = dev.record(adm.frame, u.graph, u.bindings, u.labels);
+    recordings.push_back(rec);
+    if (!record(inst, ui, *rec, rec_dev, ctx, &e)) return e;
+    for (std::uint32_t s = 0; s < u.graph.segments.size(); ++s) {
+      gpu::SegmentRef ref{rec, s};
+      if (!dev.submit(std::span<const gpu::SegmentRef>(&ref, 1))) return "segment " + std::to_string(s) + " was refused";
+    }
+  }
+  return {};
+}
+
+TEST(Threading, RecordingAFrameCreatesNothingItsPipelinesWereWarmedBefore) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  CountingDevice counting(w.td->device());
+  std::string e;
+  const std::shared_ptr<const Pipelines> pipes = Pipelines::warm(*w.snapshot(), counting, nullptr, &e);
+  ASSERT_TRUE(pipes) << e;
+  EXPECT_GT(pipes->size(), 0u);
+  EXPECT_EQ(counting.created, pipes->size());  // every pipeline made here, by an Owner, before any frame
+  EXPECT_EQ(pipes->created(), pipes->size());
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = pipes;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->pipelines, pipes);  // the instance holds the set it was made against
+  counting.created = 0;
+  for (int frame = 0; frame < 3; ++frame) {
+    std::vector<std::shared_ptr<gpu::Frame>> frames;
+    std::vector<std::shared_ptr<gpu::Recording>> recordings;
+    EXPECT_EQ(submit_all(*w.td, counting, *in.instance, ctx, frames, recordings), "");
+    w.td->completeAll();
+    for (auto& f : frames) f->release();
+  }
+  EXPECT_EQ(counting.created, 0u);  // a record callback creates nothing: no pipeline, product or range
+}
+
+TEST(Threading, AnImplementationNotInTheInstancesSetIsRefusedByName) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  // Warmed on a registry without t.blur's implementation: instantiation refuses it, naming it.
+  Registry bare;
+  register_test_forms(bare);
+  register_test_kinds(bare);
+  std::string e;
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.pipelines = Pipelines::warm(*bare.freeze(), w.td->device(), nullptr, &e);
+  ASSERT_TRUE(ctx.pipelines) << e;
+  const Instantiated in = instantiate(ctx);
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("not in the instance's warmed pipelines"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("t.blur"), std::string::npos) << in.error;
+  // An instance made with no set at all (to inspect) is never recorded.
+  ctx.pipelines = nullptr;
+  const Instantiated bare_in = instantiate(ctx);
+  ASSERT_TRUE(bare_in.instance) << bare_in.error;
+  Runner run(*w.td);
+  std::string re;
+  EXPECT_TRUE(run.run(*bare_in.instance, ctx, &re).empty());
+  EXPECT_NE(re.find("no warmed pipelines"), std::string::npos) << re;
+  gpu::Admission adm = w.td->device().admit(w.td->device().frameBudget(), bare_in.instance->units[0].reservation);
+  ASSERT_TRUE(adm.frame);
+  auto rec = w.td->device().record(adm.frame, bare_in.instance->units[0].graph, bare_in.instance->units[0].bindings,
+                                   bare_in.instance->units[0].labels);
+  ASSERT_TRUE(prepare(*bare_in.instance, 0, *adm.frame, ctx, &re)) << re;
+  EXPECT_FALSE(record(*bare_in.instance, 0, *rec, w.td->device(), ctx, &re));
+  EXPECT_NE(re.find("is not in the instance's warmed pipelines"), std::string::npos) << re;
+  rec->drop();
+  rec.reset();
+  adm.frame->release();
+}
+
+TEST(Threading, AUnitsListsRecordedOnSeveralThreadsAtOnce) {
+  for (bool standins : {false, true}) {
+    World w(standins);
+    const Graph g = standins ? built(today_3d(*w.snapshot(), 2, true, true)) : built(test_graph(*w.snapshot(), 30));
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}}, standins ? 2 : 1);
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    std::size_t lists = 0;
+    for (const Unit& u : in.instance->units) lists = std::max(lists, u.graph.lists.size());
+    EXPECT_GE(lists, 4u);
+    for (int round = 0; round < 20; ++round) {
+      Runner run(*w.td);
+      run.threads = 4;
+      std::string e;
+      const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+      ASSERT_FALSE(out.empty()) << e;
+      EXPECT_EQ(all_completed(out), "");
+      run.release();
+    }
+    EXPECT_EQ(w.td->device().errorCount(), 0u);
+    EXPECT_EQ(w.td->lifetimeViolations(), 0u) << w.td->lastLifetimeViolation();
+  }
+}
+
+TEST(Threading, ARunThatStopsEarlyCompletesWhatItSubmittedFirst) {
+  // Two shared products read by the frame: one published from a unit of its own, submitted first (pipelined, so its
+  // submissions are pending); the other answered read though nobody produced it, so the frame unit fails before it is
+  // recorded. The run must not leave the first unit's submissions undelivered (a device closes only with none).
+  World w;
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef a = b.add("t.tint_shared", tint(0.2f), {{Input::of(f)}});
+  const NodeRef c = b.add("t.pool_shared", seed(3), {{Input::of(f)}});
+  const NodeRef m = b.add("t.mix", {}, {{Input::of(a)}, {Input::of(c)}});
+  b.picture(m);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(m)}}));
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Read);
+  int asked = 0;  // the first product asked is published from a unit of its own; the second is read, unproduced
+  res.by = [&asked](const ProductRequest&) { return asked++ == 0 ? Answer::Publish : Answer::Read; };
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  ASSERT_EQ(in.instance->units.size(), 2u) << in.instance->print();
+  Runner run(*w.td);
+  run.pipelined = true;
+  std::string e;
+  EXPECT_TRUE(run.run(*in.instance, ctx, &e).empty());
+  EXPECT_NE(e.find("L5.read"), std::string::npos) << e;
+  EXPECT_TRUE(w.td->pending().empty());  // the producer's segments were completed before the run returned
+  run.release();
+}
+
+// ---- The judge's fixed storage ------------------------------------------------------------------------------------
+
+TEST(Judge, AJudgementReportsEachCapacityOnceAtItsLargestDemandAndDropsNone) {
+  Judgement j;
+  j.overflowed(0, 10);
+  j.overflowed(0, 20);
+  j.overflowed(0, 15);
+  EXPECT_EQ(j.count, 1u);
+  EXPECT_EQ(j.overflows[0].demand, 20u);
+  for (std::uint32_t c = 1; c < kMaxCapacitiesPerFragment; ++c) j.overflowed(c, 100 + c);
+  EXPECT_EQ(j.count, kMaxCapacitiesPerFragment);
+  for (std::uint32_t c = 1; c < kMaxCapacitiesPerFragment; ++c) EXPECT_EQ(j.overflows[c].demand, 100u + c);
+}
+
+/// A tint whose one judged point reports `caps` capacities, each overflowed with demand 100 + its index, over
+/// `readbacks` readback slots.
+Implementation many_capacities(std::uint32_t caps, std::uint32_t readbacks) {
+  Implementation i = impl("t.tint", "t.tint", "", {"t.rgba16", "", {}}, [caps, readbacks](std::span<const NodeShape>, const PlanContext&) {
+    Fragment f;
+    f.slots = {bytes("counter")};
+    std::vector<UseTemplate> report{use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy)};
+    std::vector<std::uint32_t> rbs;
+    for (std::uint32_t r = 0; r < readbacks; ++r) {
+      f.slots.push_back(bytes("rb" + std::to_string(r), gpu::Memory::Readback));
+      rbs.push_back(r + 1);
+    }
+    f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                pass("work", gpu::PassKind::Compute,
+                     {use(SlotRef::input(0), gpu::Access::Read, kC), use(SlotRef::own(0), gpu::Access::ReadWrite, kC),
+                      use(SlotRef::output(), gpu::Access::Write, kC)})};
+    for (std::uint32_t r = 0; r < readbacks; ++r)
+      f.passes.push_back(pass("report" + std::to_string(r), gpu::PassKind::Copy,
+                              {use(SlotRef::own(0), gpu::Access::Read, gpu::kStageCopy),
+                               use(SlotRef::own(r + 1), gpu::Access::Write, gpu::kStageCopy)}));
+    f.judged = {{"point", rbs}};
+    for (std::uint32_t c = 0; c < caps; ++c) f.capacities.push_back("c" + std::to_string(c));
+    return f;
+  });
+  i.exec.judge = [caps](std::uint32_t, std::span<const std::span<const std::byte>>) {
+    Judgement j;
+    for (std::uint32_t c = 0; c < caps; ++c) j.overflowed(c, 100 + c);
+    return j;
+  };
+  return i;
+}
+
+TEST(Judge, EveryCapacityAJudgeReportsReachesTheVerdict) {
+  // Five capacities overflow at one point: M2's Judgement held four and dropped the fifth, whose retry would then be
+  // sized at the capacity that overflowed, and overflow again.
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(5, 1);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const Unit& u = in.instance->units[0];
+  ASSERT_EQ(u.judged.size(), 1u);
+  const Verdict& v = out[0][u.judged[0].segment].verdict;
+  EXPECT_TRUE(v.retry);
+  ASSERT_EQ(v.count, 5u);
+  std::set<std::uint64_t> demands;
+  for (std::size_t k = 0; k < v.count; ++k) demands.insert(v.demands[k].second);
+  EXPECT_EQ(demands, (std::set<std::uint64_t>{100, 101, 102, 103, 104}));
+  run.release();
+}
+
+TEST(Judge, AFragmentPastTheJudgesFixedStorageIsRefusedWhenLowered) {
+  for (const auto& [caps, readbacks, want] :
+       {std::tuple{std::uint32_t(kMaxCapacitiesPerFragment + 1), 1u, "capacities, past the"},
+        std::tuple{1u, std::uint32_t(kMaxReadbacksPerPoint + 1), "readback slots, past the"}}) {
+    ExecOptions o;
+    o.replace = [caps, readbacks](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.tint") return std::nullopt;
+      return many_capacities(caps, readbacks);
+    };
+    World w(false, DeviceClass::VulkanCore, o);
+    const ResolvedPreset pr = w.preset();
+    const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), pr, w.r);
+    EXPECT_FALSE(p.plan);
+    EXPECT_NE(p.error.find(want), std::string::npos) << p.error;
+  }
+  // At the limits, it lowers.
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint") return std::nullopt;
+    return many_capacities(kMaxCapacitiesPerFragment, kMaxReadbacksPerPoint);
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const Planned p = plan_of(chain(*w.snapshot(), {{"t.tint", tint(0.1f)}}), w.preset(), w.r);
+  EXPECT_TRUE(p.plan) << p.error;
+}
+
+// ---- Registry snapshots and warmed sets while frames are in flight -----------------------------------------------
+
+TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
+  World w;
+  const std::shared_ptr<const RegistrySnapshot> A = w.snapshot();
+  const std::shared_ptr<const Pipelines> PA = w.pipelines();
+  // A chain no fused form of A covers, and one B's will: fill -> offset -> tint -> encode.
+  const Graph g = chain(*w.snapshot(), {{"t.offset", amount(0.5f)}, {"t.tint", tint(0.3f)}});
+  const ResolvedPreset pa = w.preset();
+  const Lowered before = lower(canonical(g).shape, pa, *A);
+  ASSERT_TRUE(before.plan) << before.error;
+  for (const PlanChain& c : before.plan->chains) EXPECT_NE(c.id, "t.fuse.offset_tint");
+
+  // Frames lowered, instantiated, recorded and submitted against A on four threads, left in flight...
+  constexpr int kThreads = 4, kFrames = 6;
+  struct Lane {
+    std::vector<std::shared_ptr<gpu::Frame>> frames;
+    std::vector<std::shared_ptr<gpu::Recording>> recordings;
+    std::vector<Instance> instances;
+    std::vector<std::shared_ptr<const Plan>> plans;
+    std::string error;
+  };
+  std::vector<Lane> lanes(kThreads);
+  std::atomic<bool> go{false};
+  std::vector<std::thread> threads;
+  for (int t = 0; t < kThreads; ++t)
+    threads.emplace_back([&, t]() {
+      while (!go) std::this_thread::yield();
+      Lane& lane = lanes[std::size_t(t)];
+      FixedResolver res(w.td->device(), Answer::Keep);
+      for (int k = 0; k < kFrames && lane.error.empty(); ++k) {
+        const Canonical c = canonical(g);
+        const Lowered l = lower(c.shape, pa, *A);
+        if (!l.plan) {
+          lane.error = l.error;
+          break;
+        }
+        lane.plans.push_back(l.plan);
+        InstanceContext ctx;
+        ctx.graph = &g;
+        ctx.canonical = &c;
+        ctx.plan = l.plan.get();
+        ctx.registry = A;
+        ctx.preset = &pa;
+        ctx.resolver = &res;
+        ctx.pipelines = PA;
+        Instantiated in = instantiate(ctx);
+        if (!in.instance) {
+          lane.error = in.error;
+          break;
+        }
+        lane.instances.push_back(std::move(*in.instance));
+        lane.error = submit_all(*w.td, w.td->device(), lane.instances.back(), ctx, lane.frames, lane.recordings);
+      }
+    });
+  // ...while B, A with one kind and one fused form more, is built from A and warmed from A's set.
+  go = true;
+  Registry rb(*A);
+  NodeKind late;
+  late.id = "t.late";
+  late.stage = Stage::Frame;
+  late.inputs = {port("in", display())};
+  late.params = {f32("amount")};
+  late.output = as_port(0);
+  ASSERT_TRUE(rb.add_kind(late));
+  add(rb, impl("t.late", "t.late", "", {"t.rgba16", "", {}}, generic));
+  line(rb, "t.late", {"t.late"});
+  fused(rb, "t.fuse.offset_tint", {{"t.offset", "t.offset", 0}, {"t.tint", "t.tint", 0}});
+  const std::shared_ptr<const RegistrySnapshot> B = rb.freeze();
+  std::string e;
+  const std::shared_ptr<const Pipelines> PB = Pipelines::warm(*B, w.td->device(), PA.get(), &e);
+  ASSERT_TRUE(PB) << e;
+  for (std::thread& t : threads) t.join();
+  for (const Lane& lane : lanes) EXPECT_EQ(lane.error, "");
+
+  // What extending A cost: B shares every item of A by pointer and holds three more; only the preset lines are copied.
+  const auto ca = A->counts(), cb = B->counts();
+  EXPECT_EQ(cb.kinds, ca.kinds + 1);
+  EXPECT_EQ(cb.implementations, ca.implementations + 1);
+  EXPECT_EQ(cb.fused, ca.fused + 1);
+  EXPECT_EQ(cb.lines, ca.lines + 2);  // t.late's line on each class
+  EXPECT_EQ(B->implementation("t.tint", "t.tint"), A->implementation("t.tint", "t.tint"));
+  EXPECT_EQ(B->kind("t.tint"), A->kind("t.tint"));
+  const std::size_t shared_items = ca.kinds + ca.implementations + ca.forms + ca.tuning + ca.fused;
+  std::printf("snapshot extension: %zu items shared (%zu kinds, %zu implementations, %zu forms, %zu tuning fields, %zu "
+              "fused forms), %zu item pointers copied, 3 items added, %zu preset lines copied by value\n",
+              shared_items, ca.kinds, ca.implementations, ca.forms, ca.tuning, ca.fused,
+              shared_items + 3, cb.lines);
+  std::printf("warm from A's set: %zu pipelines shared, %zu created\n", PB->size() - PB->created(), PB->created());
+  EXPECT_EQ(PB->created(), 2u);  // t.late's pipeline and the fused form's: the rest shared with A's set
+  EXPECT_EQ(PB->size(), PA->size() + 2);
+  EXPECT_EQ(*PB->of("t.offset", "t.offset"), *PA->of("t.offset", "t.offset"));
+  EXPECT_FALSE(PA->of("t.late", "t.late"));
+  EXPECT_NE(A->content_hash(), B->content_hash());
+
+  // A's frames complete as they were recorded, holding A and its set; their plans are what A gave before B existed.
+  w.td->completeAll();
+  for (const Lane& lane : lanes) {
+    EXPECT_EQ(lane.instances.size(), std::size_t(kFrames));
+    for (const Instance& i : lane.instances) {
+      EXPECT_EQ(i.registry, A);
+      EXPECT_EQ(i.pipelines, PA);
+      EXPECT_TRUE(i.chains.empty() ||
+                  std::none_of(i.chains.begin(), i.chains.end(), [&](std::uint32_t c) {
+                    return lane.plans[0]->chains[c].id == "t.fuse.offset_tint";
+                  }));
+    }
+    for (const auto& pl : lane.plans) EXPECT_EQ(*pl, *before.plan);
+    for (const auto& f : lane.frames) f->release();
+  }
+  const Lowered after = lower(canonical(g).shape, pa, *A);
+  ASSERT_TRUE(after.plan);
+  EXPECT_EQ(*after.plan, *before.plan);
+
+  // Later frames read B: the chain fuses there, and the new kind runs with its pipeline from B's set.
+  std::string pe;
+  const std::optional<ResolvedPreset> pb = preset_for(rb, w.cls, {}, 1, w.width, w.height, &pe);
+  ASSERT_TRUE(pb) << pe;
+  const Lowered lb = lower(canonical(g).shape, *pb, *B);
+  ASSERT_TRUE(lb.plan) << lb.error;
+  EXPECT_TRUE(std::any_of(lb.plan->chains.begin(), lb.plan->chains.end(),
+                          [](const PlanChain& c) { return c.id == "t.fuse.offset_tint"; }));
+  for (const Graph& gb : {g, chain(*B, {{"t.late", amount(0.25f)}})}) {
+    const Canonical cb = canonical(gb);
+    const Lowered l = lower(cb.shape, *pb, *B);
+    ASSERT_TRUE(l.plan) << l.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx;
+    ctx.graph = &gb;
+    ctx.canonical = &cb;
+    ctx.plan = l.plan.get();
+    ctx.registry = B;
+    ctx.preset = &*pb;
+    ctx.resolver = &res;
+    ctx.pipelines = PB;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run(*w.td);
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &pe);
+    ASSERT_FALSE(out.empty()) << pe;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+    // B's frames with A's set: the fused form, or the new kind, is not warmed there and is refused by name.
+    ctx.pipelines = PA;
+    const Instantiated stale = instantiate(ctx);
+    EXPECT_FALSE(stale.instance);
+    EXPECT_NE(stale.error.find("not in the instance's warmed pipelines"), std::string::npos) << stale.error;
+  }
 }
 
 }  // namespace

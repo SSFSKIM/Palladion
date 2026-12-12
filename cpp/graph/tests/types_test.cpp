@@ -35,6 +35,7 @@ ProductType encoded() { return {Domain::SrgbEncoded, Structure::PerPixel, Covera
 class Types : public ::testing::Test {
  protected:
   void SetUp() override {
+    Registry r;
     register_today_kinds(r);
     register_test_kinds(r);
     const auto add = [&](NodeKind k) {
@@ -183,6 +184,7 @@ class Types : public ::testing::Test {
     k.output = as_port(0);
     k.reach = [](std::span<const Value> p) { return p[0].u; };
     add(k);
+    snapshot = r.freeze();  // graphs are built against the frozen registry, as frames build them
   }
 
   NodeRef fill(GraphBuilder& b, std::uint32_t den = 1) { return b.add("t.fill", {Value::u32(den)}); }
@@ -207,12 +209,14 @@ class Types : public ::testing::Test {
     last = r;
   }
 
-  Registry r;
+  /// The registry as a frame reads it (graph building takes a snapshot, never the builder).
+  const RegistrySnapshot& snap() const { return *snapshot; }
+  std::shared_ptr<const RegistrySnapshot> snapshot;
   BuildResult last;
 };
 
 TEST_F(Types, T1AnEdgeOfAnotherTypeIsRefusedNamingThePort) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(overlay2d(b))}});
   expect(b, blur, {"T1"});
   ASSERT_EQ(last.errors.size(), 1u);
@@ -224,52 +228,52 @@ TEST_F(Types, T1AnEdgeOfAnotherTypeIsRefusedNamingThePort) {
 
 TEST_F(Types, T2ADomainChangesOnlyAcrossAConversionInItsOwnDirection) {
   {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.decode", {}, {{Input::of(b.add("t.stamp", {}))}}), {"T2"});
   }
   {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.composite_samples", {}, {{Input::of(b.add("t.material", {}))}}), {"T2"});
   }
 }
 
 TEST_F(Types, T3StructureIsReducedOnlyByTheViewsResolveAndTheComposite) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   expect(b, b.add("t.spread_resolve", {}, {{Input::of(view3d(b))}}), {"T3"});
 }
 
 TEST_F(Types, T4CoverageTravels) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   expect(b, b.add("t.flatten", {}, {{Input::of(overlay2d(b))}}), {"T4"});
 }
 
 TEST_F(Types, T5AKindWritesItsStagesTypesAndStage3IsRestricted) {
   {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.misstaged", {}), {"T5"});
   }
   {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.free_scene", {}, {{Input::of(view3d(b))}}), {"T5"});
   }
 }
 
 TEST_F(Types, T6InputsShareTheNodesRaster) {
   {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.mix", {}, {{Input::of(fill(b))}, {Input::of(fill(b, 2))}}), {"T6"});
   }
   {
-    GraphBuilder b(r);  // resampled, but no render-to-texture kind on the edge
+    GraphBuilder b(snap());  // resampled, but no render-to-texture kind on the edge
     expect(b, b.add("t.place", {}, {{Input::of(fill(b))}, {Input::of(b.add("t.field", {Value::u32(1)}))}}), {"T6"});
   }
   {
-    GraphBuilder b(r);  // a half-size picture made a texture and placed: accepted
+    GraphBuilder b(snap());  // a half-size picture made a texture and placed: accepted
     const NodeRef texture = b.add("t.texture", {}, {{Input::of(fill(b, 2))}});
     expect(b, b.add("t.place", {}, {{Input::of(fill(b))}, {Input::of(texture)}}), {});
   }
   {
-    GraphBuilder b(r);  // a rendered image at another raster on a Data port not declared resampled
+    GraphBuilder b(snap());  // a rendered image at another raster on a Data port not declared resampled
     const NodeRef texture = b.add("t.texture", {}, {{Input::of(fill(b, 2))}});
     expect(b, b.add("t.grade", {Value::f32(1)}, {{Input::of(fill(b))}, {Input::of(texture)}}), {"T6"});
   }
@@ -287,23 +291,23 @@ TEST_F(Types, T6InputsShareTheNodesRaster) {
 }
 
 TEST_F(Types, T7AnOverlaysPatternIsItsViews) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   const NodeRef v = view3d(b), o = b.add("t.layer", {Value::u32(7)});
   expect(b, b.add("t.composite", {}, {{Input::of(v)}, {Input::of(o)}}), {"T7"});
-  GraphBuilder same(r);
+  GraphBuilder same(snap());
   const NodeRef v2 = view3d(same), o2 = same.add("t.layer", {Value::u32(0)});
   expect(same, same.add("t.composite", {}, {{Input::of(v2)}, {Input::of(o2)}}), {});
 }
 
 TEST_F(Types, T8AnEncodedRootHasExactlyOneEncodeAndNothingAfterIt) {
   {
-    GraphBuilder b(r);  // an output root with no encode
+    GraphBuilder b(snap());  // an output root with no encode
     const NodeRef blur = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
     b.root(RootKind::Output, blur);
     expect(b, blur, {"T8"});
   }
   {
-    GraphBuilder b(r);  // something after the encode
+    GraphBuilder b(snap());  // something after the encode
     const NodeRef pic = fill(b);
     const NodeRef enc = b.add("engine.encode", {Value::enumeration(0)}, {{Input::of(pic)}});
     b.root(RootKind::Output, b.add("t.after", {}, {{Input::of(enc)}}));
@@ -312,22 +316,22 @@ TEST_F(Types, T8AnEncodedRootHasExactlyOneEncodeAndNothingAfterIt) {
 }
 
 TEST_F(Types, T9ANodeAtItsIdentityWithNothingToReadIsRefused) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   expect(b, b.add("t.over", {Value::f32(0)}, {{Input::absent()}, {Input::of(fill(b))}}), {"T9"});
-  GraphBuilder present(r);  // not at its identity: present, and the base may be absent
+  GraphBuilder present(snap());  // not at its identity: present, and the base may be absent
   expect(present, present.add("t.over", {Value::f32(0.5f)}, {{Input::absent()}, {Input::of(fill(present))}}), {});
 }
 
 TEST_F(Types, T10ANodeReadingItselfThroughOtherFramesIsRefused) {
   const auto fill_at = [](GraphBuilder& b, std::int32_t frame) { return b.add("t.fill", {Value::u32(1)}, {}, {}, frame); };
   {
-    GraphBuilder b(r);  // N reads its own output at -1, outside the scene's frames: refused by its place all the same
+    GraphBuilder b(snap());  // N reads its own output at -1, outside the scene's frames: refused by its place all the same
     const NodeRef n = b.add("t.temporal", {Value::f32(1)},
                             {{Input::of(fill(b))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "N");
     expect(b, n, {"T10"});
   }
   {
-    GraphBuilder b(r);  // N reads its own output at -1 through the previous frame's N, which reads the one before it
+    GraphBuilder b(snap());  // N reads its own output at -1 through the previous frame's N, which reads the one before it
     const NodeRef older = b.add("t.temporal", {Value::f32(2)},
                                 {{Input::of(fill_at(b, -1))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "N", -1);
     const NodeRef n = b.add("t.temporal", {Value::f32(1)},
@@ -335,7 +339,7 @@ TEST_F(Types, T10ANodeReadingItselfThroughOtherFramesIsRefused) {
     expect(b, n, {"T10"});
   }
   {
-    GraphBuilder b(r);  // N reads M at -1, M reads P, P reads N at -1
+    GraphBuilder b(snap());  // N reads M at -1, M reads P, P reads N at -1
     const NodeRef p = b.add("t.temporal", {Value::f32(1)},
                             {{Input::of(fill(b))}, {Input::frame(-1, "N", std::nullopt)}, {Input::absent()}}, "P");
     b.add("t.blur", {Value::f32(1)}, {{Input::of(p)}}, "M");  // M reads P
@@ -344,7 +348,7 @@ TEST_F(Types, T10ANodeReadingItselfThroughOtherFramesIsRefused) {
     expect(b, n, {"T10"});
   }
   {
-    GraphBuilder b(r);  // reading another place's earlier product, through that frame's node, is no cycle
+    GraphBuilder b(snap());  // reading another place's earlier product, through that frame's node, is no cycle
     const NodeRef earlier = b.add("t.blur", {Value::f32(2)}, {{Input::of(fill_at(b, -1))}}, "M", -1);
     const NodeRef m = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}}, "M");
     expect(b, b.add("t.temporal", {Value::f32(1)}, {{Input::of(m)}, {Input::frame(-1, "M", earlier)}, {Input::absent()}}, "N"),
@@ -361,60 +365,60 @@ TEST_F(Types, AnotherFramesNodeIsWiredAtItsPlaceAndFrame) {
     return b.add("t.temporal", {Value::f32(1)}, {{Input::of(fill(b))}, {Input::frame(-1, "M", prev)}, {Input::absent()}}, "N");
   };
   {
-    GraphBuilder b(r);  // at its place, at frame -1
+    GraphBuilder b(snap());  // at its place, at frame -1
     expect(b, reading(b, blur_at(b, -1, "M")), {});
   }
   {
-    GraphBuilder b(r);  // another place
+    GraphBuilder b(snap());  // another place
     expect(b, reading(b, blur_at(b, -1, "Q")), {"wiring"});
   }
   {
-    GraphBuilder b(r);  // another frame
+    GraphBuilder b(snap());  // another frame
     expect(b, reading(b, blur_at(b, -2, "M")), {"wiring"});
   }
   {
-    GraphBuilder b(r);  // a node of frame -1 read as a node of this frame
+    GraphBuilder b(snap());  // a node of frame -1 read as a node of this frame
     const NodeRef old = blur_at(b, -1, "M");
     expect(b, b.add("t.blur", {Value::f32(1)}, {{Input::of(old)}}), {"wiring"});
   }
   {
-    GraphBuilder b(r);  // one place twice in one frame is refused; in two frames it is two nodes
+    GraphBuilder b(snap());  // one place twice in one frame is refused; in two frames it is two nodes
     blur_at(b, -1, "M");
     expect(b, reading(b, blur_at(b, -1, "M")), {"wiring"});
   }
   {
-    GraphBuilder b(r);  // the picture is the host's
+    GraphBuilder b(snap());  // the picture is the host's
     expect(b, blur_at(b, -1, "M"), {"wiring"});
   }
 }
 
 TEST_F(Types, T11ANodeWithReachDeclaresAnEntityRule) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   expect(b, b.add("t.smear", {Value::u32(4)}, {{Input::of(fill(b))}}), {"T11"});
-  GraphBuilder pointwise(r);  // a reach of zero needs no rule
+  GraphBuilder pointwise(snap());  // a reach of zero needs no rule
   expect(pointwise, pointwise.add("t.smear", {Value::u32(0)}, {{Input::of(fill(pointwise))}}), {});
 }
 
 TEST_F(Types, T12AParameterIsFiniteAndAnEnumHoldsAListedValue) {
   for (float bad : {std::numeric_limits<float>::quiet_NaN(), std::numeric_limits<float>::infinity()}) {
-    GraphBuilder b(r);
+    GraphBuilder b(snap());
     expect(b, b.add("t.blur", {Value::f32(bad)}, {{Input::of(fill(b))}}), {"T12"});
   }
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   const NodeRef pic = fill(b);
   b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(9)}, {{Input::of(pic)}}));
   expect(b, pic, {"T12"});
-  GraphBuilder c(r);  // a bool is 0 or 1: anything else would hash as one value and mean another
+  GraphBuilder c(snap());  // a bool is 0 or 1: anything else would hash as one value and mean another
   Value two = Value::boolean(true);
   two.u = 256;
   expect(c, c.add("t.switch", {two}, {{Input::of(fill(c))}}), {"T12"});
-  GraphBuilder d(r);
+  GraphBuilder d(snap());
   expect(d, d.add("t.switch", {Value::boolean(true)}, {{Input::of(fill(d))}}), {});
 }
 
 TEST_F(Types, RootsHangOffThePicture) {
   {
-    GraphBuilder b(r);  // the encode reads a node after the declared picture: its bytes would be outside the key
+    GraphBuilder b(snap());  // the encode reads a node after the declared picture: its bytes would be outside the key
     const NodeRef pic = fill(b);
     const NodeRef after = b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}});
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(after)}}));
@@ -426,23 +430,23 @@ TEST_F(Types, RootsHangOffThePicture) {
         << last.errors[0].to_string();
   }
   {
-    GraphBuilder b(r);  // a cache write of another node than the picture
+    GraphBuilder b(snap());  // a cache write of another node than the picture
     const NodeRef pic = fill(b);
     b.root(RootKind::CacheWrite, b.add("t.blur", {Value::f32(1)}, {{Input::of(pic)}}));
     expect(b, pic, {"roots"});
   }
   {
-    GraphBuilder b(r);  // a picture that is no picture
+    GraphBuilder b(snap());  // a picture that is no picture
     expect(b, view3d(b), {"roots"});
   }
   {
-    GraphBuilder b(r);  // an ids root on a node with no ids port
+    GraphBuilder b(snap());  // an ids root on a node with no ids port
     const NodeRef pic = fill(b);
     b.root(RootKind::Ids, pic);
     expect(b, pic, {"roots"});
   }
   {
-    GraphBuilder b(r);  // the encode reads a second copy of the picture: merged, it is the picture
+    GraphBuilder b(snap());  // the encode reads a second copy of the picture: merged, it is the picture
     const NodeRef pic = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
     const NodeRef copy = b.add("t.blur", {Value::f32(1)}, {{Input::of(fill(b))}});
     b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(copy)}}));
@@ -452,7 +456,7 @@ TEST_F(Types, RootsHangOffThePicture) {
     EXPECT_EQ(last.graph->nodes().size(), 3u);
   }
   {
-    GraphBuilder b(r);  // an ids root may hang on any node with an ids port
+    GraphBuilder b(snap());  // an ids root may hang on any node with an ids port
     const NodeRef o = overlay2d(b);
     const NodeRef comp = b.add("engine.composite",
                                {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},
@@ -464,16 +468,16 @@ TEST_F(Types, RootsHangOffThePicture) {
 }
 
 TEST_F(Types, AGraphThatIsNotWellFormedIsRefusedAsWiring) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   expect(b, b.add("t.nothing", {}), {"wiring"});
-  GraphBuilder c(r);
+  GraphBuilder c(snap());
   expect(c, c.add("t.blur", {Value::u32(1)}, {{Input::of(fill(c))}}), {"wiring"});  // a parameter of another type
-  GraphBuilder d(r);
+  GraphBuilder d(snap());
   expect(d, d.add("t.blur", {Value::f32(1)}, {{Input::absent()}}), {"wiring"});  // a required port absent
 }
 
 TEST_F(Types, ATestKindAtEachOfStages1And6And7IsAccepted) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   const NodeRef field = b.add("t.field", {Value::u32(5)});                                       // stage 1
   const NodeRef graded = b.add("t.grade", {Value::f32(1.5f)}, {{Input::of(fill(b))}, {Input::of(field)}});  // stage 6
   const NodeRef blurred = b.add("t.blur", {Value::f32(2)}, {{Input::of(graded)}});              // stage 6
@@ -487,7 +491,7 @@ TEST_F(Types, ATestKindAtEachOfStages1And6And7IsAccepted) {
 }
 
 TEST_F(Types, TodaysKindsTypeCheckAroundATestKindAtStage6) {
-  GraphBuilder b(r);
+  GraphBuilder b(snap());
   const NodeRef v = view3d(b), o = overlay2d(b);
   const NodeRef comp = b.add("engine.composite",
                              {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(std::array<float, 2>{16, 9})},

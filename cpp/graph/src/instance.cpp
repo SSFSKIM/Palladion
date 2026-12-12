@@ -158,6 +158,8 @@ class Build {
       return fail("the preset gives no output size (PresetSettings.output_width and output_height), which is the "
                   "extent of every frame it renders");
     if (carry_) I_.demands = carry_->demands;
+    I_.registry = ctx_.registry;
+    I_.pipelines = ctx_.pipelines;
     const std::size_t N = P.nodes.size(), Q = P.products.size();
     I_.picks.assign(N, 0);
     I_.answers.resize(Q);
@@ -251,6 +253,7 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
+    if (std::string e = warmed(d.w, pn.shape.kind, impl->id); !e.empty()) return who(i) + ": " + e;
     return size(d, pn.shape.kind);
   }
 
@@ -269,9 +272,25 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = ch.nodes;
     d.w.implementation = ch.id;
+    if (std::string e = warmed(d.w, "", ch.id); !e.empty()) return e;
     std::string kind_name;
     for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
     return size(d, kind_name);
+  }
+
+  /// The work's pipelines from the instance's set: an implementation that records and is not in it is refused here,
+  /// since a record callback creates nothing.
+  std::string warmed(Work& w, const std::string& kind, const std::string& id) {
+    if (!ctx_.pipelines) return {};
+    if (const std::vector<gpu::Pipeline*>* p = ctx_.pipelines->of(kind, id)) {
+      w.pipelines = *p;
+      w.warmed = true;
+      return {};
+    }
+    if (!w.exec->record) return {};
+    return (kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'") +
+           " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
+           "creates nothing";
   }
 
   std::uint32_t commit(const Draft& d) {
@@ -1242,6 +1261,17 @@ class Build {
         u.judged.push_back(std::move(js));
       }
     }
+    // The verdict holds each capacity a segment's judges can report in fixed storage (judge allocates nothing), so a
+    // segment whose judged works could report more than it holds is refused here rather than have a demand dropped.
+    for (const JudgedSegment& j : u.judged) {
+      std::set<std::uint32_t> caps;
+      for (const JudgedSegment& k : u.judged)
+        if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
+      if (caps.size() > kMaxCapacitiesPerSegment)
+        return "L5.readback: judged segment " + std::to_string(j.segment) + " can report " + std::to_string(caps.size()) +
+               " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
+               " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
+    }
     u.reservation = gpu::needOf(g, cls_);
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
@@ -1507,72 +1537,92 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   return true;
 }
 
-bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, gpu::Device& device, PipelineCache& pipelines,
-            [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
+bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
+                 [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
   const Unit& u = inst.units[ui];
   const gpu::PassGraph& g = u.graph;
   const auto fail = [&](std::string m) {
     if (error) *error = std::move(m) + (rec.refusal().empty() ? "" : ": " + rec.refusal());
     return false;
   };
-  for (std::uint32_t l = 0; l < g.lists.size(); ++l) {
-    gpu::List* list = rec.list(l);
-    if (!list) return fail("list " + std::to_string(l) + " is not open");
-    for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
-      const PassSite& site = u.passes[p];
-      if (site.kind == PassSite::Kind::HandOff) {
-        if (!list->handOff(p)) return fail(pass_name(u, p) + " was refused");
-        continue;
-      }
-      if (site.kind == PassSite::Kind::Timestamp) {
-        if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
-        continue;
-      }
-      const Work& work = inst.works[site.work];
-      const PassTemplate& pt = work.fragment->passes[site.tmpl];
-      RecordContext rc{*list,           device,          pipelines,   g,           p,         pt,
-                       site.tmpl,       site.repetition, site.count,  site.uses,   work.nodes, work.sizes,
-                       work.width,      work.height,     work.frame};
-      if (work.exec->record) {
-        work.exec->record(rc);
-        continue;
-      }
-      switch (g.passes[p].kind) {
-        case gpu::PassKind::Copy:
-          if (!list->copy(p, 0, 0, 4)) return fail(pass_name(u, p) + " was refused");
-          break;
-        case gpu::PassKind::Fill:
-          if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
-          break;
-        default: {
-          gpu::PassEncoder* enc = rc.open();
-          if (!enc) return fail(pass_name(u, p) + " was refused");
-          enc->end();
-        }
+  if (l >= g.lists.size()) return fail("list " + std::to_string(l) + " is not one of the unit's " + std::to_string(g.lists.size()));
+  gpu::List* list = rec.list(l);
+  if (!list) return fail("list " + std::to_string(l) + " is not open");
+  for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+    const PassSite& site = u.passes[p];
+    if (site.kind == PassSite::Kind::HandOff) {
+      if (!list->handOff(p)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
+    if (site.kind == PassSite::Kind::Timestamp) {
+      if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
+    const Work& work = inst.works[site.work];
+    const PassTemplate& pt = work.fragment->passes[site.tmpl];
+    if (work.exec->record) {
+      // Its pipelines were made before the frame's path, when the implementation was warmed: recording creates none.
+      if (!work.warmed)
+        return fail(pass_name(u, p) + ": implementation '" + work.implementation +
+                    "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
+      RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
+                       site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
+                       work.width, work.height,     work.frame};
+      work.exec->record(rc);
+      continue;
+    }
+    switch (g.passes[p].kind) {
+      case gpu::PassKind::Copy:
+        if (!list->copy(p, 0, 0, 4)) return fail(pass_name(u, p) + " was refused");
+        break;
+      case gpu::PassKind::Fill:
+        if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
+        break;
+      default: {
+        const RecordContext rc{*list,     device,          {},         g,         p,          pt,
+                               site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
+                               work.width, work.height,    work.frame};
+        gpu::PassEncoder* enc = rc.open();
+        if (!enc) return fail(pass_name(u, p) + " was refused");
+        enc->end();
       }
     }
-    if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
   }
-  return rec.state() != gpu::RecordingState::Refused || fail("the recording was refused");
+  if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
+  return true;
+}
+
+bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error) {
+  for (std::uint32_t l = 0; l < inst.units[ui].graph.lists.size(); ++l)
+    if (!record_list(inst, ui, l, rec, device, ctx, error)) return false;
+  if (rec.state() != gpu::RecordingState::Refused) return true;
+  if (error) *error = "the recording was refused: " + rec.refusal();
+  return false;
 }
 
 // ---- The verdict and the retry ------------------------------------------------------------------------------
 
-Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) {
+Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) noexcept {
   Verdict v;
   const Unit& u = inst.units[ui];
   for (const JudgedSegment& j : u.judged) {
     if (j.segment != segment) continue;
     const Work& w = inst.works[j.work];
     if (!w.exec->judge) continue;
-    std::array<std::span<const std::byte>, 8> words{};
+    // A point names at most kMaxReadbacksPerPoint slots (refused when it is lowered otherwise): none is dropped.
+    std::array<std::span<const std::byte>, kMaxReadbacksPerPoint> words{};
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
     for (std::size_t k = 0; k < r.count; ++k) {
       v.retry = true;
-      if (v.count < Verdict::kMax && r.overflows[k].capacity < w.capacities.size())
-        v.demands[v.count++] = {w.capacities[r.overflows[k].capacity], r.overflows[k].demand};
+      if (r.overflows[k].capacity >= w.capacities.size()) continue;
+      const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
+      std::size_t at = 0;
+      while (at < v.count && v.demands[at].first != cap) ++at;
+      if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
+      else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
     }
   }
   if (v.retry)
@@ -1630,7 +1680,11 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       kept[{site.index, site.component, site.part}] = d;
     }
   }
-  return Build(ctx, &carry).run();
+  // A retry is made against its instance's registry snapshot and warmed set, never newer ones a package brought since.
+  InstanceContext same = ctx;
+  if (prev.registry) same.registry = prev.registry;
+  if (prev.pipelines) same.pipelines = prev.pipelines;
+  return Build(same, &carry).run();
 }
 
 // ---- Printing -------------------------------------------------------------------------------------------------
