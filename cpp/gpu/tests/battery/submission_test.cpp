@@ -117,6 +117,52 @@ TEST(Hooks, AFailedSubmissionIsFailedAndCounted) {
     for (Busy& b : keep) b.frame->release();
 }
 
+// Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording), on a device:
+// a render pass is open on a later segment's texture when the device fails the earlier segment and the failure is
+// delivered. The pass's remaining draw and its end record nothing more and touch nothing freed (the sanitize build and
+// validation watch it), the list does not end as one that will run, and only the armed failure is counted.
+TEST(Hooks, AStoppedRecordingFreesNothingUnderAPassStillOpen) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    auto draw = k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint);
+    ASSERT_TRUE(write && draw);
+    constexpr uint32_t n = 4096, w = 64;
+    Builder b;
+    const uint32_t A = b.scratch(n * 4), T = b.texture(kTexColorTarget, Format::R32Uint, w, w);
+    b.compute({{A, W, kStageCompute}});    // 0: segment 0, failed by the device
+    b.render({{T, W, kStageColorTarget}});  // 1: segment 1, open when the failure lands
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, g);
+    PassEncoder* e0 = r->list(0)->compute(0);
+    ASSERT_TRUE(e0);
+    WritePush wp;
+    wp.dst = e0->address(0), wp.n = n, wp.iters = 1;
+    e0->dispatch(write.get(), &wp, sizeof wp, n / 64);
+    e0->end();
+    ASSERT_TRUE(r->list(0)->end());
+    if (!testkit::armNext(*d, testkit::Hook::FailSubmission)) GTEST_SKIP() << "no failure hook on this backend";
+    const SegmentRef ref{r, 0};
+    const Serial s0 = d->submit({&ref, 1});
+    ASSERT_NE(s0, 0u);
+    Attachment a;
+    PassEncoder* e1 = r->list(1)->render(1, {&a, 1});
+    ASSERT_TRUE(e1);
+    DrawPush dp{0, 7, 0};
+    e1->draw(draw.get(), &dp, sizeof dp, 3);
+    EXPECT_THROW(d->wait(s0), SubmissionFailed);
+    EXPECT_EQ(r->state(), RecordingState::Refused) << r->refusal();
+    e1->draw(draw.get(), &dp, sizeof dp, 3);  // records nothing more
+    e1->end();
+    EXPECT_FALSE(r->list(1)->end());
+    r.reset();
+    f->release();
+    EXPECT_EQ(d->errorCount(), 1u) << "the armed failure alone";
+}
+
 TEST(Hooks, LostCommitFeedbackFailsAtItsBound) {
     PLD_GPU_OPEN(d, testkit::options());
     if (d->facts().backend != Backend::Metal) GTEST_SKIP() << "commit feedback is Metal's";
