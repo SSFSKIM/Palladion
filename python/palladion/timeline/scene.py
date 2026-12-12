@@ -61,9 +61,14 @@ class Scene:
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
         Manim's fixed lines for every plane. `frame_clock` is the compile's alone (C3's
         frame-clock plan): "exact", the engine's true time, or "manim", Manim's frame loop
-        for a translation, where each child of the root `Sequential` takes Manim's count of
-        frames and a shorter animation plays on Manim's progress to its play's end
-        (`Compiler.frames`); it adds nothing to the package's schema."""
+        for a translation: each child of the root `Sequential` takes Manim's count of frames,
+        and a shorter animation plays on Manim's progress to its play's end
+        (`Compiler.frames`). Under "manim" the build refuses by name the plays it is known not
+        to draw as Manim CE 0.20.1 does (the frame-clock plan's section 10 lists them). It
+        does not yet promise the release's frames everywhere: a FadeOut of an object never
+        added or introduced draws nothing where Manim shows the object from the play's start
+        (`absent_writer.out`; the same on the default clock). It adds nothing to the
+        package's schema."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
