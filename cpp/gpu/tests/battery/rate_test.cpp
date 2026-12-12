@@ -58,8 +58,24 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                 testkit::executor().c_str(), frames);
     for (uint32_t workers : workerArms())
     for (uint32_t depth : {1u, 2u, 3u, 4u, 6u, 8u}) {
-        L.runWorkers({A}, 2 * depth + 4, depth, workers);  // the warm-up this depth needs
-        ASSERT_FALSE(L.failed) << L.why;
+        // The warm-up this depth needs: blocks of 2 * depth + 4 frames until one makes no driver object on a frame's
+        // path, at most 8. The command sets' pools grow to the most this shape ever holds at once, which depends on how
+        // deliveries interleave with recording (one worker on the L4 on 2026-12-12: 8 to 14 made after one block), so
+        // a fixed block need not reach it; a pool that keeps growing never settles and fails here, a bound reached
+        // late shows as the frames the warm-up took.
+        uint32_t warmed = 0;
+        uint64_t lastBlock = ~0ull;
+        for (uint32_t block = 0; block < 8 && lastBlock != 0; ++block) {
+            testkit::resetDriverCounts();
+            L.runWorkers({A}, 2 * depth + 4, depth, workers);
+            ASSERT_FALSE(L.failed) << L.why;
+            warmed += 2 * depth + 4;
+            lastBlock = testkit::driverCounts().onFramePath();
+        }
+        EXPECT_EQ(lastBlock, 0u) << "depth " << depth << ", workers " << workers << ": the warm-up never settled ("
+                                 << warmed << " frames)";
+        std::printf("[gpu-battery] %s: workers %u, depth %u: warmed in %u frames\n", testkit::executor().c_str(), workers,
+                    depth, warmed);
         testkit::resetDriverCounts();
         testkit::resetInstruments();
         const testkit::Reclaim r0 = testkit::reclaim(*d);
