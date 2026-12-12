@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import tempfile
 from dataclasses import dataclass
@@ -73,7 +74,23 @@ def why_missing(refused: str | None = None) -> str:
 
 class SolveRefused(DiagnosticError):
     """The solve's own diagnostic (`TIMING_CONFLICT`, `GRID_INFEASIBLE`, `PACKAGE_INVALID`),
-    with the code the build gives: the scene's refusal."""
+    with the code the build gives: the scene's refusal. `message` is the diagnostic's own."""
+
+    def __init__(self, code: str, message: str, file: str | None = None, line: int | None = None):
+        super().__init__(code, message, file, line)
+        self.message = message
+
+
+# The container's own version checks (cpp/ir/src/container.cpp): the only refusals that say
+# the solver cannot read the wire at all, as a pld-ir of another schema refuses it.
+_UNREADABLE = re.compile(r"^(schema|container) version \d+, this build reads \d+$")
+
+
+def unreadable(e: SolveRefused) -> bool:
+    """Whether the solver's refusal says it cannot read the wire at all (another schema or
+    container version), so it answered nothing; any other refusal, PACKAGE_INVALID's
+    included, is a refusal of the wire it read."""
+    return e.code == "PACKAGE_INVALID" and bool(_UNREADABLE.match(e.message))
 
 
 def tool() -> str | None:

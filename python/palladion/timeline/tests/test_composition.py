@@ -1982,3 +1982,15 @@ def test_a_group_whose_window_starts_off_the_frame_grid_is_refused_with_the_fact
     assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
                     "Succession is not whole frames (60 frames from frame 16.5 at 30 fps), which Manim samples "
                     "frame by frame: write the Succession as a Sequential.")
+
+
+def test_a_group_handed_control_after_its_lagged_start_is_refused_with_the_facts() -> None:
+    """Under a lag_ratio of 0.5, `Succession(Write(a), Succession(Write(b)))` gives the inner
+    group frames 15 to 45 by its members' times, but hands it control when the first member
+    ends, at 30: whole frames, a linear rate and the default run time, and still not its own
+    leaf."""
+    text = _refused_then_remedied(_succession_with_group(
+        lambda: TL.Succession(Write(subject("b"), 2)), lag_ratio=0.5))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
+                    "Succession runs frames 30 to 45 where its members' times give 15 to 45, which Manim samples "
+                    "frame by frame: write the Succession as a Sequential.")

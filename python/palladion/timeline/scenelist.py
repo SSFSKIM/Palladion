@@ -1072,9 +1072,9 @@ def _solved_windows(node, t, solved: dict) -> list | None:
     end)`. A play's begin is its first leaf's solved start and its end the latest solved
     end among its leaves; a `Succession` member's set-up is the member's own solved start,
     or, where the member has no interval, the window of Manim's frame for it from its
-    play's begin. A play whose events the frames would place out of the play's own order
-    (a set-up outside its play, or before the event the play gives before it) gives None,
-    so the `Par` is ordered as it would be with no solve."""
+    play's begin; a `Succession`'s finish is its last member's solved end. Each event's
+    window is narrowed by the play's own order of its events; where none is left (the
+    solve contradicts the play's order), an internal error names the play."""
     out: list = []
 
     def walk(n, tn) -> bool:
@@ -1091,14 +1091,30 @@ def _solved_windows(node, t, solved: dict) -> list | None:
                     mine.append((ev, e, e))
                 else:
                     j, _, succession, k = ev.data
-                    got = solved.get(id(getattr(succession.animations[k], "item", None))) \
-                        if k < len(succession.animations) else None
-                    mine.append((ev, got[0], got[0]) if got is not None else (ev, b + max(j - 1, 0), min(b + j + 1, e)))
-            for (_, lo0, hi0), (_, lo1, hi1) in zip(mine, mine[1:]):
-                if lo1 < lo0 or hi1 < hi0:
-                    return False
-            if any(lo < b or hi > e or lo > hi for _, lo, hi in mine):
-                return False
+                    members = succession.animations
+                    if k < len(members):  # a member's set-up: its own solved start
+                        got = solved.get(id(getattr(members[k], "item", None)))
+                        got = None if got is None else got[0]
+                    else:  # the Succession's finish: its last member's solved end
+                        got = solved.get(id(getattr(members[-1], "item", None))) if members else None
+                        got = None if got is None else got[1]
+                    mine.append((ev, got, got) if got is not None else (ev, b + max(j - 1, 0), min(b + j + 1, e)))
+            # the play gives its events in this order: each window narrowed by its neighbours'
+            for i in range(1, len(mine)):
+                ev, lo, hi = mine[i]
+                mine[i] = (ev, max(lo, mine[i - 1][1]), hi)
+            for i in range(len(mine) - 2, -1, -1):
+                ev, lo, hi = mine[i]
+                mine[i] = (ev, lo, min(hi, mine[i + 1][2]))
+            bad = next((x for x in mine if x[1] < b or x[2] > e or x[1] > x[2]), None)
+            if bad is not None:
+                what = type(n.item).__name__ if n.item is not None else repr(n)
+                site = getattr(n.item, "site", None)
+                where = f" at {site[0]}:{site[1]}" if site and site[1] > 0 else ""
+                raise RuntimeError(f"Internal error: the solve places the events of the play of {what}{where} out of "
+                                   f"its own order (one of its events, {bad[0].kind}, has no frame from {b} to {e} "
+                                   "that the events before and after it allow); the scene-list model cannot order "
+                                   "them.")
             out.extend(mine)
             return True
         return all(walk(c, tc) for c, tc in zip(n.children, tn, strict=True))
@@ -1309,9 +1325,11 @@ class _Order:
                 src = sources(node, t)
                 evs = flat(node, t)
                 by_solve = id(node) in solved_of
-                if by_solve:  # a source is an event at the Par's first solved frame
+                if by_solve:  # a source is an event at the Par's own solved start (none, where every
+                    # branch starts later: then the solved frames alone order them)
                     at = {id(e): lo for e, lo, hi in evs if lo == hi}
-                    first = min((lo for _, lo, _ in evs), default=0)
+                    own = self.solved.get(id(node.item)) if node.item is not None else None
+                    first = own[0] if own is not None else min((lo for _, lo, _ in evs), default=0)
                     src = [e for e in src if at.get(id(e)) == first]
                 for a, b in zip(src, src[1:]):
                     edge(a, b)

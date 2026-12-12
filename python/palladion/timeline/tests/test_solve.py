@@ -8,6 +8,7 @@ route hide it (`windows_route`)."""
 from __future__ import annotations
 
 import os
+import re
 import stat
 
 import pytest
@@ -274,12 +275,14 @@ def _on_interval(p) -> bool:
     return p[0] in (_START, _END)
 
 
-def _derived_ok(table: dict, k: int) -> bool:
+def _derived_ok(table: dict, k: int, leaves: set) -> bool:
     """B4's shape check of derived row `k` (`_DERIVED`): tied only to the anchor B3 allows
     for its kind, at no cost. A placement or presence step: one equality from an earlier
-    interval's edge to its start. A suspension span: its start equal to one leaf's start,
-    its end at least each other leaf's end, weight 0. Its length costs nothing (weight 0, or
-    a fixed length)."""
+    interval's edge to its start. A suspension span: its start equal to one suspending
+    leaf's start (`leaves`: the indices of the compile's suspending leaves), its end at
+    least each of its run's leaves' ends with no upper bound (so it orders no two of them),
+    the start's leaf among them, weight 0. Its length costs nothing (weight 0, or a fixed
+    length)."""
     ivs = table["intervals"]
     iv = ivs[k]
     grouped = {c for x in ivs for c in x["children"]}
@@ -297,7 +300,9 @@ def _derived_ok(table: dict, k: int) -> bool:
     ends = [c for c in mine if c["b"] == (_END, k)]
     return iv["weight"] == 0 and len(starts) == 1 and len(starts) + len(ends) == len(mine) \
         and old(starts[0]["a"]) and starts[0]["a"][0] == _START and (starts[0]["lo"], starts[0]["hi"]) == (0, 0) \
-        and all(old(c["a"]) and c["a"][0] == _END and c["lo"] == 0 for c in ends)
+        and starts[0]["a"][1] in leaves and starts[0]["a"][1] in {c["a"][1] for c in ends} \
+        and all(old(c["a"]) and c["a"][0] == _END and c["a"][1] in leaves and c["lo"] == 0
+                and c["hi"] == T.INT64_MAX for c in ends)
 
 
 def _kept(table: dict, keep: list) -> dict:
@@ -326,8 +331,10 @@ def _b4_table(monkeypatch, scene, verdicts=None) -> dict:
 
     def check(self, wire):
         table = _table(self.core)
+        index = {id(iv): i for i, iv in enumerate(self.core.intervals())}
+        leaves = {index[id(iv)] for _, iv in getattr(self, "suspending", ()) if id(iv) in index}
         keep = [k for k, iv in enumerate(table["intervals"])
-                if not (iv["label"] in _DERIVED and _derived_ok(table, k))]
+                if not (iv["label"] in _DERIVED and _derived_ok(table, k, leaves))]
         got["table"] = _kept(table, keep)
         return real(self, wire)
 
@@ -398,6 +405,30 @@ def test_b4_a_verdict_that_writes_a_slack_constraint_fails_the_comparison(monkey
         out = _forced(real)(compiler, watch)
         root = compiler.core.timeline
         compiler.core.constrain(root.start, root.children[-1].start, lo=0, label="slack", site=("leak", 1))
+        return out
+
+    leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
+    assert leaked != answered
+
+
+def test_b4_a_verdict_that_writes_a_span_ordering_two_intervals_fails_the_comparison(monkeypatch,
+                                                                                     needs_solver) -> None:
+    """B4's second negative control, an indirect leak: the forced verdict adds a zero-weight
+    row labelled as a suspension span, its start on one interval's start and its end equal
+    to one interval's end and at least another's, so it orders those two ends; the optimum
+    already satisfies it (no frame moves). Its end's upper bound, and its anchors, which
+    are no suspending leaves, fail the shape check, so the row is compared and caught."""
+    answered = _b4_table(monkeypatch, _b4_decided())
+    real = LP.verdicts
+
+    def leaking(compiler, watch=None):
+        out = _forced(real)(compiler, watch)
+        core = compiler.core
+        short, long_ = core.timeline.children[-1].children  # FadeIn(b) for 1 s, FadeOut(a) for 2 s
+        during = core.beat(0, min=0, max=T.Flicks(T.INT64_MAX), weight=0, label="suspension", site=("leak", 1))
+        core.constrain(short.start, during.start, lo=0, hi=0, label="suspension", site=("leak", 1))
+        core.constrain(long_.end, during.end, lo=0, hi=0, label="suspension", site=("leak", 1))
+        core.constrain(short.end, during.end, lo=0, label="suspension", site=("leak", 1))
         return out
 
     leaked = _b4_table(monkeypatch, _b4_decided(), leaking)
@@ -508,7 +539,19 @@ def _root_children():
 
 
 
-@pytest.mark.parametrize("make", [_chain, _timed_par, _root_children], ids=["chain", "timed_par", "root_children"])
+def _lagged_branches():
+    """At 60 fps `LaggedStart(Wait(.5), Succession(Wait(.475)))` is 30 frames by its nominal
+    length, but the compile rounds the Succession's offset from 1.5 frames to 2 and its 28.5
+    frames to 29, so the group ends at 31; beside `Wait(.25)`, then a fade."""
+    s = TL.Scene(fps=60)
+    a = P.Square()
+    s.timeline = TL.Sequential(TL.Parallel(TL.LaggedStart(TL.Wait(0.5), TL.Succession(TL.Wait(0.475))),
+                                           TL.Wait(0.25)), P.FadeIn(a))
+    return s
+
+
+@pytest.mark.parametrize("make", [_chain, _timed_par, _root_children, _lagged_branches],
+                         ids=["chain", "timed_par", "root_children", "lagged_branches"])
 def test_the_windows_route_answers_only_the_frames_the_solve_gives(monkeypatch, needs_solver, make) -> None:
     """Binding: wherever the windows route answers `solved_frame` (the tree proves exactly
     one frame for the point), its answer is the solved frame. Every point of each scene is
@@ -519,7 +562,7 @@ def test_the_windows_route_answers_only_the_frames_the_solve_gives(monkeypatch, 
     monkeypatch.setattr(solve, "tool", lambda: None)
     s2 = make()
     windows, got = _asked_while_compiling(monkeypatch, s2)
-    assert windows.order_route == ("windows" if solved.order_route == "solved" else "none")
+    assert windows.order_route == "windows"  # every point is asked, so a read of the solve found no solver
     answered = 0
     for k, (w, g) in enumerate(zip(want, got, strict=True)):
         if isinstance(g, solve.WindowsRouteUnanswered):
@@ -639,6 +682,62 @@ def test_suspension_spans_give_the_suspension_example_one_span_from_0_to_2_s(mon
     assert probe.got == [((long, short), 0, 60)]
 
 
+def _grouped_suspension_example():
+    """The example's two suspenders in an AnimationGroup's branches instead of a Parallel's:
+    `AnimationGroup(Succession(long), Succession(Wait(.5), short))`."""
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    s, a, b, _, long, short = _suspension_example()
+    return s, a, b, AnimationGroup(Succession(long), Succession(TL.Wait(0.5), short)), long, short
+
+
+def test_the_freeze_holds_the_example_in_an_animation_groups_branches_from_0_to_2_s(monkeypatch,
+                                                                                   needs_solver) -> None:
+    """Suspenders in an AnimationGroup's branches are unordered by the tree as a Parallel's are:
+    step 3 solves (`_needs_solve` sees the group's branches), the route is "solved", and the
+    freeze holds each property over one span from 0 to 60."""
+    s, a, b, group, long, short = _grouped_suspension_example()
+    s.timeline = group
+    written = _recorded_gaps(monkeypatch)
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "solved"
+    assert [(p, items) for p, items, _ in written] == [("trim_start", (long, short)), ("trim_end", (long, short))]
+    for _, _, during in written:
+        assert (comp.solved_frame(during, "start"), comp.solved_frame(during, "end")) == (0, 60)
+
+
+def test_a_build_of_the_example_in_an_animation_groups_branches_with_no_solver_is_refused(monkeypatch,
+                                                                                          windows_route) -> None:
+    """With no solver, a build of that scene is refused at step 3, as any build whose order
+    needs the solve is."""
+    s, a, b, group, long, short = _grouped_suspension_example()
+    s.timeline = group
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    with pytest.raises(solve.NoSolverAnswered):
+        s.to_wire(for_build=True)
+
+
+def test_a_lazy_read_of_the_solve_in_a_build_with_no_solver_is_refused(monkeypatch, windows_route) -> None:
+    """The backstop: where step 3 asked no solve (`_needs_solve` patched to say none is needed)
+    and a later read asks one, a build with no solver is refused all the same, and the
+    route is recorded as "windows"."""
+    s, a, b, group, long, short = _grouped_suspension_example()
+    s.timeline = group
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    monkeypatch.setattr(C, "_needs_solve", lambda root: False)
+    seen = []
+    real = C.Compiler._frames
+
+    def frames(self, need=True):
+        seen.append(self)
+        return real(self, need)
+
+    monkeypatch.setattr(C.Compiler, "_frames", frames)
+    with pytest.raises(solve.NoSolverAnswered):
+        s.to_wire(for_build=True)
+    assert seen and seen[-1].order_route == "windows"
+
+
 def test_two_disjoint_pinned_suspenders_in_reverse_authored_order_give_two_spans_in_time_order(
         monkeypatch, needs_solver) -> None:
     """Two suspenders of `e` in unordered branches, pinned at 2 s and at 0 s (authored in that
@@ -692,6 +791,21 @@ def test_a_build_with_no_solver_is_refused_naming_what_was_looked_for(monkeypatc
         _ordering_scene().to_wire(for_build=True)
     assert str(e.value) == ("No timing solver answered this build. Looked for: the daemon's `solve` job (no daemon "
                             "client); `pld-ir` named by PALLADION_PLD_IR (unset). A build needs one of them to answer.")
+
+
+def test_a_build_with_no_solver_is_refused_before_the_owners_table_could_refuse_a_valid_scene(
+        monkeypatch, windows_route) -> None:
+    """test_owners' `shared(placed=True)`: on the windows route the owners' table cannot order
+    its two branches (OrderRefused), though the solve does. A build with no solver is
+    refused for the missing solver first, so it never tells the author to change the
+    scene; a compile that is not a build keeps trunk's precedence (the OrderRefused)."""
+    from .test_owners import shared
+
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    with pytest.raises(solve.NoSolverAnswered):
+        shared(placed=True)[0].to_wire(for_build=True)
+    with pytest.raises(SL.OrderRefused):
+        shared(placed=True)[0].to_wire()
 
 
 def test_a_build_with_a_solver_of_another_schema_is_refused_naming_its_refusal(monkeypatch, tmp_path) -> None:
@@ -824,3 +938,137 @@ def test_b5_on_the_windows_route_the_two_edits_are_refused_for_their_order(windo
     s, E, write = _b5_scene(into_e=True)
     with pytest.raises(SL.OrderRefused):
         s.to_wire()
+
+
+# -- require_solve: the solver's frames, never a windows answer (V5's bake) -----------------
+def _sequential_probe(ask):
+    """`Sequential(Wait(1), probe)`: nothing to order (route "none"); the probe runs `ask`
+    from its `_check`."""
+    from .test_emitter_surface import _Asks
+
+    a, b = _two_followed()
+    s = TL.Scene(fps=30)
+    s.add(a, b)
+    wait = TL.Wait(1)
+    probe = _Asks(b, "_check", ask)
+    s.timeline = TL.Sequential(wait, probe)
+    return s, wait, probe
+
+
+@pytest.mark.parametrize("build", [False, True], ids=["bare", "for_build"])
+def test_require_solve_with_no_solver_raises_and_gives_no_windows_answer(monkeypatch, windows_route, build) -> None:
+    """With no solver, `require_solve` raises: `SolverMissing` in a compile, `NoSolverAnswered`
+    in a build; it never answers from the windows route."""
+    monkeypatch.delenv("PALLADION_PLD_IR", raising=False)
+    s, wait, probe = _sequential_probe(lambda c: (c.require_solve(), c.solved_frame(wait, "end")))
+    with pytest.raises(solve.SolverMissing) as e:
+        s.to_wire(for_build=build)
+    assert type(e.value) is (solve.NoSolverAnswered if build else solve.SolverMissing)
+    assert probe.got is None
+
+
+def test_require_solve_on_a_scene_with_nothing_to_order_answers_the_solvers_frame(monkeypatch, needs_solver) -> None:
+    """On a scene whose route is "none" (no solve read at step 3), `require_solve` reads one,
+    `solved_frame` then answers the solver's frame, and asked twice it is the same solve."""
+    s, wait, probe = _sequential_probe(lambda c: (c.require_solve(), c.require_solve(), c.order_route,
+                                                  c.solved_frame(wait, "end"), c.solved_frame(probe, "start")))
+    _, comp = _compiled(monkeypatch, s)
+    first, again, route, end, start = probe.got
+    assert first is again and route == "none" and (end, start) == (30, 30)
+
+
+def test_require_solve_writes_nothing(monkeypatch, needs_solver) -> None:
+    """A compile that asks `require_solve` writes the wire a compile that does not ask it
+    writes (every recorded case keeps its bytes: test_base_outcomes)."""
+    s, _, probe = _sequential_probe(lambda c: c.require_solve())
+    asked = s.to_wire()
+    probe.ask = lambda c: None
+    assert s.to_wire() == asked
+
+
+# -- the solver's refusals: one that cannot read the wire, and every other ------------------
+def test_a_timing_table_the_solver_refuses_is_the_scenes_refusal_in_a_build(monkeypatch, needs_solver) -> None:
+    """`Parallel(Wait(400000), Wait(1))` reaches beyond 2^48 Flicks: the solver's own
+    PACKAGE_INVALID ("timing: ...") refuses the table it read, so a build raises it as
+    `SolveRefused` and the route is "refused"; only a wire the solver cannot read at all
+    is "no timing solver answered"."""
+    s = TL.Scene(fps=30)
+    s.timeline = TL.Sequential(TL.Parallel(TL.Wait(400000), TL.Wait(1)), P.FadeIn(P.Square()))
+    with pytest.raises(solve.SolveRefused) as e:
+        s.to_wire(for_build=True)
+    assert e.value.code == "PACKAGE_INVALID" and e.value.message.startswith("timing: "), str(e.value)
+    assert needs_solver[-1].order_route == "refused"
+
+
+def test_a_wire_of_another_schema_version_the_real_solver_cannot_read_is_no_answer_in_a_build(monkeypatch) -> None:
+    """The real `pld-ir`, handed the scene's timing wire with its schema version changed,
+    refuses it in the container's version check; a build reads that as no solver
+    answering (`solve.unreadable`), naming the tool and its code. (No `needs_solver`: the
+    compile it refuses is one no solver answered, which that fixture fails under the job.)"""
+    import struct
+
+    if solve.tool() is None:
+        if os.environ.get("PALLADION_REQUIRE_PLD_IR") == "1":
+            pytest.fail("PALLADION_REQUIRE_PLD_IR=1 and no pld-ir to solve with")
+        pytest.skip("no pld-ir to solve with (build the release preset, or set PALLADION_PLD_IR)")
+
+    from palladion.ir import container, schema_fb as fb
+
+    def skewed(wire: bytes) -> bytes:  # the ScenePackage's schema_version, as base_outcomes.versionless finds it
+        ir_offset = struct.unpack_from("<4sIIIQQQQ", wire, 0)[4]
+        pkg = fb.ScenePackage.GetRootAs(container.read(wire).ir, 0)
+        at = ir_offset + pkg._tab.Pos + pkg._tab.Offset(4)
+        assert struct.unpack_from("<I", wire, at)[0] == pkg.SchemaVersion()
+        return wire[:at] + struct.pack("<I", pkg.SchemaVersion() + 1000) + wire[at + 4:]
+
+    real = solve.solved_frames
+    monkeypatch.setattr(solve, "solved_frames", lambda wire: real(skewed(wire)))
+    with pytest.raises(solve.NoSolverAnswered) as e:
+        _ordering_scene().to_wire(for_build=True)
+    assert f"`pld-ir` named by PALLADION_PLD_IR ({solve.tool()} refused the wire: PACKAGE_INVALID)" in str(e.value)
+    with pytest.raises(solve.SolveRefused) as e:  # outside a build, the tool's refusal, as worded by the C++
+        _ordering_scene().to_wire()
+    assert solve.unreadable(e.value) and re.match(r"schema version \d+, this build reads \d+$", e.value.message)
+
+
+# -- a Parallel whose branches all start after it: no event is its source --------------------
+def test_branches_pinned_after_their_parallels_start_decide_in_authored_order(monkeypatch, needs_solver) -> None:
+    """`Parallel(Add(a).at(1), FadeIn(b).at(1))`: the Parallel starts at frame 0 and both plays
+    begin at 30, so neither begin is the group's source (a source is an event at the
+    group's own solved start); on one frame, the solved frames order them as authored: the
+    Add's begin, its end, then the fade's begin. The scene builds."""
+    from palladion.animation.add import Add
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    add, fade = Add(a).at(1.0), P.FadeIn(b).at(1.0)
+    s.timeline = TL.Parallel(add, fade)
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "solved"
+    frames = comp.model_frames()
+    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
+    ea, ef = _events(order, add), _events(order, fade)
+    assert _before(order, ea["begin"], ea["end"]) and _before(order, ea["end"], ef["begin"])
+
+
+def test_a_succession_finishing_on_the_frame_of_anothers_set_up_keeps_the_solved_order(monkeypatch,
+                                                                                       needs_solver) -> None:
+    """At 30 fps, `AnimationGroup(Succession(Wait(1)), Succession(Wait(1), FadeIn(a)))` beside
+    `FadeIn(b).at(3)`: the first Succession finishes at frame 30, where the second sets up
+    its FadeIn. The finish takes its last member's solved end (30), so the play's events
+    keep their solved frames and the Parallel is ordered by the solve, not the tree."""
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    group = AnimationGroup(Succession(TL.Wait(1)), Succession(TL.Wait(1), P.FadeIn(a)))
+    late = P.FadeIn(b).at(3.0)
+    par = TL.Parallel(group, late)
+    s.timeline = par
+    _, comp = _compiled(monkeypatch, s)
+    assert comp.order_route == "solved"
+    frames = comp.model_frames()
+    order = SL._Order(SL.from_timeline(s.timeline, s.core.frame, solved=frames), 30.0, frames)
+    assert order.solved_pars, "the Parallel fell back to the tree's order"
+    eg, el = _events(order, group), _events(order, late)
+    assert _before(order, eg["end"], el["begin"])
