@@ -77,6 +77,10 @@ class Varies {
   struct Track {  // per Impl::tracks, by N1's clip classes
     std::vector<std::int64_t> bounds;                            // clip starts and ends, sorted, unique
     std::vector<std::pair<std::int64_t, std::int64_t>> moving;  // [start, end) a moving clip runs, merged
+    /// [start, end) of each step clip of a discrete property (D11): its value is sample
+    /// clamp(t - start, 0, end - start) / F (F = frame_start(1), as the evaluator reads it), so it
+    /// changes only where that index does, at a frame's start, and holds inside a frame.
+    std::vector<std::pair<std::int64_t, std::int64_t>> stepped;
   };
   struct ReadDeps {
     bool always = false;                 // a channel N1 has no rule for (D3)

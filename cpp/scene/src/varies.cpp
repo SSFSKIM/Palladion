@@ -9,8 +9,9 @@
 //    (facts_through_reads), which makes a reader of anything with a track vary at every
 //    instant; here a value's own time is its expression's own Time leaf, a read being a leaf.
 // 2. A clip's class is N1's: constant over its run, a ProgressClip for which
-//    progress_clip_varies is false on those own-time facts; moving, every other clip, known or
-//    not (D3). ClipEval::holds is never read.
+//    progress_clip_varies is false on those own-time facts; stepped, a StepClip of a discrete
+//    property (D11: it changes at a frame's start and holds inside a frame); moving, every other
+//    clip, known or not (D3). ClipEval::holds is never read.
 // 3. Over all time it gives the resident set.
 // 4. Between any two instants, in either order, it gives the steps to run again.
 //
@@ -130,7 +131,12 @@ Varies::Varies(const EvalImpl& e, bool every_step) : e_(e), every_step_(every_st
           constant = !eval::progress_clip_varies(*e.pkg, e.graph, own.facts, outputs, tr.components);
         }
       }
-      if (!constant && ce.start < ce.end) out.moving.emplace_back(ce.start, ce.end);
+      const eval::PropertyInfo* info = eval::property_info(tr.property);
+      const bool stepped = ce.kind == S::ClipContent::StepClip && info && info->discrete;
+      if (stepped && ce.start < ce.end)
+        out.stepped.emplace_back(ce.start, ce.end);
+      else if (!constant && ce.start < ce.end)
+        out.moving.emplace_back(ce.start, ce.end);
     }
     std::sort(out.bounds.begin(), out.bounds.end());
     out.bounds.erase(std::unique(out.bounds.begin(), out.bounds.end()), out.bounds.end());
@@ -271,7 +277,17 @@ bool Varies::clips_vary(const Track& tr, Span span) const {
   if (bound != tr.bounds.end() && *bound <= span.t1) return true;
   auto moving = std::upper_bound(tr.moving.begin(), tr.moving.end(), span.t0,
                                  [](std::int64_t t, const auto& run) { return t < run.first; });
-  return moving != tr.moving.begin() && span.t0 < std::prev(moving)->second;
+  if (moving != tr.moving.begin() && span.t0 < std::prev(moving)->second) return true;
+  // A stepped clip: its sample index at either end (scene.cpp step_value's, clamped to its run).
+  const std::int64_t F = e_.grid.frame_start(1);
+  for (const auto& [start, end] : tr.stepped) {
+    const auto index = [&](std::int64_t t) {
+      const std::int64_t local = t <= start ? 0 : t >= end ? end - start : t - start;
+      return local / F;
+    };
+    if (index(span.t0) != index(span.t1)) return true;
+  }
+  return false;
 }
 
 bool Varies::placement_varies(std::uint32_t node, Span span) const {

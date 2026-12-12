@@ -183,6 +183,85 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   EXPECT_EQ(past, frames);
 }
 
+/// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip
+/// reads its package's bake through sample_step. `discrete`: a path whose Visible a StepClip steps
+/// over [2, 6) (samples by hand); else its Translation stepped over [5, 9) between two tweens.
+std::unique_ptr<Built> stepped(bool discrete, bool strip_bakes = false) {
+  Package s;
+  const std::int64_t F = s.frame;
+  const auto a = s.frames(5), b = s.frames(4), c = s.frames(3);
+  s.t().root = s.seq({a, b, c});
+  const auto pre = s.frames(2), v = s.frames(4);
+  s.t().root = s.par({s.t().root, s.seq({pre, v})});
+  const auto node = s.path(0, unit_square());
+  styled(s, node);
+  const auto near = s.path(0, unit_square());  // a constant draw beside it
+  styled(s, near, 0.02);
+  s.base(near, P::Translation, constant({-2, 1, 0}));
+  std::vector<HandBake> bakes;
+  if (discrete) {
+    s.step(node, P::Visible, v, {s.b.param(1).id});  // track 0
+    bakes.push_back({0, 0, F, 1, {1, 0, 1, 1, 0}, {}});
+  } else {
+    s.tween(node, P::Translation, a, constant({0, 0, 0}), constant({1, 0, 0}));  // track 0
+    std::vector<std::uint32_t> prev;
+    for (std::uint32_t j = 0; j < 3; ++j) prev.push_back(s.b.param(1 + j).id);
+    s.step(node, P::Translation, b, prev);
+    s.tween(node, P::Translation, c, from_current(), constant({0, 0, 0}));
+    bakes.push_back({0, 1, F, 3, {1, 0, 0, 1.1, -0.3, 2, 0.7, 0.2, 1e-9, 2.0 / 3, -5, 4, 0.25, 0.5, 0.125}, {}});
+  }
+  return build(s, [&](ir::PackageBuild& pb) {
+    add_bakes(pb, bakes);
+    if (strip_bakes) pb.object().baked->tracks.clear();
+  });
+}
+
+/// Both step clips: all ten modes, the thread deals over 1, 4 and 16 workers in each deal at 1 and 8
+/// steps, and a contact sheet, each equal to production. A discrete step clip holds inside a frame
+/// (D11), so at 8 steps a frame inside it is one scene; a continuous one is eight.
+TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
+  for (bool discrete : {true, false}) {
+    const std::string name = discrete ? "step-clip-visible" : "step-clip-translation";
+    auto built = stepped(discrete);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    for (std::uint32_t threads : {1u, 4u, 16u})
+      for (VerifyMode::Deal deal : {VerifyMode::Deal::Blocks, VerifyMode::Deal::Interleaved, VerifyMode::Deal::Claimed})
+        for (std::uint32_t steps : {1u, 8u}) {
+          VerifyMode m{name + "-deal", steps, VerifyMode::Order::Random};
+          m.threads = threads;
+          m.deal = deal;
+          ir::Diagnostics x;
+          const auto r = verify(built->file, m, 0, 14, x);
+          ASSERT_TRUE(r) << messages(x);
+          EXPECT_TRUE(r->ok()) << summary(*r);
+        }
+    ir::Diagnostics d;
+    for (std::uint32_t steps : {1u, 8u}) {
+      const auto sheet = contact_sheet(built->file, 12, steps, d);
+      ASSERT_TRUE(sheet) << messages(d);
+      EXPECT_TRUE(sheet->ok()) << name;
+    }
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
+    EXPECT_EQ(w.counts().scene_copies, discrete ? 1u : 8u) << name;
+  }
+}
+
+/// A step clip whose bake is missing is refused at open, with the evaluator's message naming it.
+TEST(SceneCorpus, AStepClipWithoutItsBakeIsRefusedAtOpen) {
+  for (bool discrete : {true, false}) {
+    auto built = stepped(discrete, true);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    EXPECT_FALSE(OpenedScene::open(built->file, d));
+    EXPECT_NE(messages(d).find("the StepClip has no bake"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   // The same content under a view group that never moves: its constant draws are resident (their
   // scene maps made at open, the records at first use).
