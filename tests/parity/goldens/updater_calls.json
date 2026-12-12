@@ -7347,6 +7347,248 @@
   {
    "calls": {
     "dt": {
+     "f64le": "AAAAAAAA+H8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA+H8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA+H8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAA+H8RERERERGhPxEREREREaE/AAAAAAAAAAAAAAAAAAD4fwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4fwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4fwAAAAAAAAAAAAAAAAAAAAAAAAAAAAD4fxEREREREaE/ERERERERoT8AAAAAAAD4fxEREREREaE/ERERERERoT8AAAAAAAD4fwAAAAAAAAAAAAAAAAAAAAA=",
+     "shape": [
+      46
+     ]
+    },
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAABAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAhAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAhAAAAAAAAACEAAAAAAAAAIQAAAAAAAAAhAAAAAAAAACEAAAAAAAAAQQAAAAAAAABBAAAAAAAAAEEAAAAAAAAAUQAAAAAAAABRAAAAAAAAAFEAAAAAAAAAYQAAAAAAAABhAAAAAAAAAGEA=",
+     "shape": [
+      46
+     ]
+    },
+    "handle": [
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C",
+     "P plain",
+     "P dt",
+     "C"
+    ],
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8=",
+     "shape": [
+      46
+     ]
+    },
+    "place": [
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "finish",
+     "finish",
+     "finish",
+     "finish",
+     "play_internal",
+     "play_internal",
+     "play_internal",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "update_to_time",
+     "play_internal",
+     "play_internal",
+     "play_internal"
+    ],
+    "role": [
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject member",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject member",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy member",
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject member",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject member",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy member",
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject",
+     "_MethodAnimation.starting_mobject member",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject",
+     "_MethodAnimation.target_mobject member",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy",
+     "_MethodAnimation.target_copy member",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original",
+     "original"
+    ],
+    "value": {
+     "f64le": "AAAAAAAAkD8AAAAAAACgPwAAAAAAAKg/AAAAAABA8D8AAAAAAIDwPwAAAAAAwPA/AAAAAABA8D8AAAAAAIDwPwAAAAAAwPA/AAAAAAAAqD+MiIiIiIi4P4iIiIiIiMQ/AAAAAADA8D+IiIiIiIjxPxIRERERkfI/AAAAAADA8D+IiIiIiIjxPxIRERERkfI/jIiIiIiIvD+MiIiIiIjEP4iIiIiIiNE/iIiIiIjI8T8QEREREZHyPyMiIiIiYvQ/iIiIiIjI8T8QEREREZHyPyMiIiIiYvQ/IyIiIiKi9D8QEREREdHyPxAREREREfM/IyIiIiJi9T8QEREREVHzPxARERERkfM/IyIiIiIi9j8QEREREdHzPxAREREREfQ/IyIiIiLi9j8QEREREVH0P5mZmZmZGfU/NDMzMzOz+D+ZmZmZmVn1PyEiIiIiIvY/RkRERESE+j8hIiIiImL2PyEiIiIiovY/RkRERERE+z8=",
+     "shape": [
+      46
+     ]
+    }
+   },
+   "frames": 6,
+   "items": [
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZuT8=",
+      "shape": [
+       1
+      ]
+     }
+    ],
+    [
+     "play",
+     {
+      "f64le": "mpmZmZmZuT8=",
+      "shape": [
+       1
+      ]
+     }
+    ]
+   ],
+   "name": "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P",
+   "row": 10,
+   "state": {
+    "frame": {
+     "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAABAAAAAAAAACEAAAAAAAAAIQAAAAAAAABBAAAAAAAAAFEAAAAAAAAAYQA==",
+     "shape": [
+      8
+     ]
+    },
+    "item": {
+     "f64le": "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPw==",
+     "shape": [
+      8
+     ]
+    },
+    "objects": {
+     "C": {
+      "f64le": "AAAAAAAAqD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/QN0pZFkj1D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/5Lso2lzq8T8AAAAAAAAAAAAAAAAAAAAAAQAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/IyIiIiIi9j8AAAAAAAAAAAAAAAAAAAAAAgAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/IyIiIiLi9j8AAAAAAAAAAAAAAAAAAAAAAgAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/NDMzMzOz+D8AAAAAAAAAAAAAAAAAAAAAAwAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/RkRERESE+j8AAAAAAAAAAAAAAAAAAAAAAQAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/RkRERERE+z8AAAAAAAAAAAAAAAAAAAAAAQAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/",
+      "shape": [
+       8,
+       15
+      ]
+     },
+     "P": {
+      "f64le": "AAAAAAAAoD8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/HbsHQjcB0D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/0qoXyUsZ8D8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/EBERERGR8z8AAAAAAAAAAAAAAAAAAAAA/////////z8AAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/EBERERER9D8AAAAAAAAAAAAAAAAAAAAA/////////z8AAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/mZmZmZkZ9T8AAAAAAAAAAAAAAAAAAAAA/v///////z8AAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/ISIiIiIi9j8AAAAAAAAAAAAAAAAAAAAA/v///////z8AAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/ISIiIiKi9j8AAAAAAAAAAAAAAAAAAAAA/v///////z8AAAAAAAAAQAAAAAAAAPA/AAAAAAAA8D8AAAAAAADwPwAAAAAAAAAAAAAAAAAA8D8AAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAQQAAAAAAAAPA/",
+      "shape": [
+       8,
+       15
+      ]
+     }
+    },
+    "phase": [
+     "frame",
+     "frame",
+     "frame",
+     "after",
+     "frame",
+     "frame",
+     "frame",
+     "after"
+    ]
+   },
+   "writes": {
+    "f64le": "AAAAAAAAAAAAAAAAAADwPwAAAAAAAPA/AAAAAAAA8D8AAAAAAAAAQAAAAAAAAPA/AAAAAAAACEAAAAAAAADwPwAAAAAAABBAAAAAAAAA8D8AAAAAAAAUQAAAAAAAAPA/",
+    "shape": [
+     6,
+     2
+    ]
+   }
+  },
+  {
+   "calls": {
+    "dt": {
      "f64le": "AAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAABEREREREaE/ERERERERoT8RERERERGhPxEREREREaE/ERERERERoT8RERERERGhPxIREREREaE/EhERERERoT8SERERERGhPxAREREREaE/EBERERERoT8QERERERGhPxAREREREaE/EBERERERoT8QERERERGhPwAAAAAAAAAA",
      "shape": [
       24

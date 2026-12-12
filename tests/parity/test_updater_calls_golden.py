@@ -422,6 +422,14 @@ GRAMMAR = [
         3-5 1 update_to_time: P plain@original, P dt@original
         6 1 play_internal: P plain@original, P dt@original
     """),
+    Case(10, 'resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P',
+         (P(0.1), P(0.1),), ('P plain',), """
+        0-2 0 update_to_time: P plain@M.starting_mobject, P dt@M.starting_mobject, C@M.starting_mobject member, P plain@M.target_mobject, P dt@M.target_mobject, C@M.target_mobject member, P plain@M.target_copy, P dt@M.target_copy, C@M.target_copy member
+        3 0 finish: C@original, P plain@original, P dt@original, C@original
+        3 0 play_internal: P plain@original, P dt@original, C@original
+        3-5 1 update_to_time: P plain@original, P dt@original, C@original
+        6 1 play_internal: P plain@original, P dt@original, C@original
+    """),
     Case(11, 'forked number: n += dt under FadeOut',
          (W(0.1), P(0.2), P(0.1),), (), """
         0 0 compile_animation_data: n@original
@@ -486,6 +494,7 @@ VALUES = {  # per case, the sha256 of its calls' `value` vector as little-endian
     'resume_counts: Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s': "270ccbcc15ce63365b1a97be64a3b18f6e5fde74d944a26703a885a732979f2b",
     'resume_counts: a single .animate on P with suspend_mobject_updating=False (two levels)': "3eb210ba55f1de2b0e8acb66b0aa6689ac24bda6fa2f0332f1c143e9c2b37c0b",
     'resume_counts: a non-dt updater listed before a dt updater on one mobject P (no child)': "d0dcf8ac9bd440469274d4784af52464fb8eb99dd08ad32dfaa7863677ce1547",
+    'resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P': "474b351d13b349f2dc6578575387977531629a951401c216bc451221d6ebec4b",
     'forked number: n += dt under FadeOut': "6bdf2938237b08805d2af42a884fc69c833cad891efa3e05c65512e279af3ffc",
     'forked number: n += dt under .animate.shift': "a39e272ce41d3d172edb5199ea7aaed9a0a9951871970705abee0e50c376f862",
 }
@@ -631,6 +640,9 @@ def test_resume_gives_a_member_at_depth_k_k_plus_1_calls_at_dt_0():
     assert [h for h, _ in fin] == ["G", "C", "G", "P", "C", "G"] and {d for _, d in fin} == {0.0}
     two = "resume_counts: a single .animate on P; P and its child C each have a dt updater (two levels)"
     assert [c[3] for c in calls(two) if c[2] == "finish"] == ["C", "P", "C"]
+    # a holder's updaters in list order inside each recursion level, the child's alone first (V5's family case)
+    fam = "resume_counts: a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P"
+    assert [c[3] for c in calls(fam) if c[2] == "finish"] == ["C", "P plain", "P dt", "C"]
     body = "suspend and resume a two-level holder between plays: waits"
     assert [(c[1], c[3], c[5]) for c in calls(body) if c[2] == "resume_updating"] == [
         (1.5, "C", 0.0), (1.5, "P", 0.0), (1.5, "C", 0.0)]

@@ -416,6 +416,13 @@ def row10(variant):
             p.add_updater(counting("P plain", shift_x, takes_dt=False))
             p.add_updater(counting("P dt", shift_x))
             mobs = [p]
+        elif variant.startswith("a non-dt updater listed before a dt updater on a holder P"):
+            p, c = original("P", Square(2.0)), original("C", Square(1.0))
+            p.add(c)
+            p.add_updater(counting("P plain", shift_x, takes_dt=False))
+            p.add_updater(counting("P dt", shift_x))
+            c.add_updater(counting("C", shift_x))
+            mobs = [p, c]
         else:
             mobs = levels(3 if variant.startswith("the same with three levels") else 2)
         p = mobs[0]
@@ -464,7 +471,8 @@ ROW10 = ["a single .animate on P; P and its child C each have a dt updater (two 
          "AnimationGroup(P.animate.shift, C.animate.shift), P the parent of C",
          "Succession(P.animate.shift(RIGHT), P.animate.shift(UP)), each 0.1 s",
          "a single .animate on P with suspend_mobject_updating=False (two levels)",
-         "a non-dt updater listed before a dt updater on one mobject P (no child)"]
+         "a non-dt updater listed before a dt updater on one mobject P (no child)",
+         "a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single .animate on P"]
 
 CASES = (
     [(1, "dt-off-scene: the only dt updater on an object off the scene; a 0.52 s wait", row1("dt-off-scene"), {}),
