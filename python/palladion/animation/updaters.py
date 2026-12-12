@@ -143,7 +143,10 @@ until the `Transform` cut makes the pair readable. After a `ReplacementTransform
 of the target that a refusal's remedy names follows a later move of the target, where
 Manim's source stays where the target was at the play's end. A foreign write that is
 absolute at every frame, reading the frame period and not its own previous value, shows
-the source's held value during the play, as a stateless follower does.
+the source's held value during the play, as a stateless follower does. A stateful step
+that reads an object a follower of a morph's source writes is not refused: during that
+play it folds in the follower's value, which follows the source's held value and not the
+drawn pair, until the `Transform` cut makes the pair readable.
 
 **Reads of what another node draws.** An updater's read of a handle is a read of that
 handle's own node, and some animations draw a handle through another node, which the read

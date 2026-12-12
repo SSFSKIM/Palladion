@@ -1697,8 +1697,9 @@ def test_a_copys_target_read_during_its_play_by_a_stateful_write_is_refused_and_
     _reads_only(drawn_reads, e, tgt, src)
 
 
-@pytest.mark.xfail(strict=True, reason="a read of the follower is a Read of its own node (V1's read rule), not of "
-                   "its step clip, so the stateful write's reads (`_reads`) never reach the source it follows")
+@pytest.mark.xfail(strict=True, reason="named limit: a read of the follower is a Read of its own node (V1's "
+                   "read rule), so a stateful step that reads it folds in the follower's value, which follows "
+                   "the source's held value, not the drawn pair; the Transform cut makes the pair readable")
 def test_a_stateful_read_of_a_follower_of_a_morphs_source_is_refused(suspending):
     """`g` keeps what it reads of `f`, which follows the morph's source through the play."""
     src, tgt = _ends()
@@ -1713,6 +1714,39 @@ def test_a_stateful_read_of_a_follower_of_a_morphs_source_is_refused(suspending)
     with pytest.raises(UpdaterRefused, match=re.escape(f"reads {src!r} while ReplacementTransform(")):
         scene(src, f, g, timeline=Sequential(AddUpdater(f, follow), AddUpdater(g, grow), ReplacementTransform(src, tgt),
                                              RemoveUpdater(g, grow), RemoveUpdater(f, follow), Wait(0.5))).to_wire()
+
+
+def _remedied(kind):
+    """Each drawn-elsewhere remedy as an author writes it: a chaser whose body reads the
+    target, placed as the refusal's remedy says."""
+    from palladion.morph import ReplacementTransform as RT, TransformFromCopy
+
+    src, tgt = _ends()
+    e = dot("e")
+
+    def chase(m, dt):
+        m.shift((tgt.get_center() - m.get_center()) * dt)
+
+    if kind == "after":
+        e.add_updater(chase)
+        root = Sequential(RT(src, tgt), Wait(0.5))
+    else:
+        play = RT(src, tgt) if kind == "during" else TransformFromCopy(src, tgt)
+        root = Sequential(play, AddUpdater(e, chase), Wait(0.5))
+    return scene(src, e, timeline=root), tgt.get_center()[0]
+
+
+@pytest.mark.parametrize("kind", ["after", "during", "copy"])
+def test_each_drawn_elsewhere_remedy_reads_the_target_frame_by_frame(kind, suspending, pld_ir, tmp_path):
+    """The remedy's read is the target's value: every frame the chaser moves, it moves by
+    (target - itself) times the frame period."""
+    s, tx = _remedied(kind)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    xs = [x(ev, "e", k) for k in range(len(ev.frames))]
+    moved = [(a, b) for a, b in zip(xs, xs[1:]) if b != a]
+    assert len(moved) >= 3
+    for a, b in moved:
+        assert b == pytest.approx(a + (tx - a) * DT, abs=1e-9)
 
 
 def test_a_nested_play_names_the_root_child_to_attach_after_and_the_remedy_builds(suspending):
