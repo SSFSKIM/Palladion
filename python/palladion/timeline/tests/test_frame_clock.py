@@ -1464,6 +1464,9 @@ def test_a_short_remover_drawn_again_past_its_end_is_refused() -> None:
         "and draws it again. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim draws FadeOut past its end at "
         "its rate past 1 and keeps Square on screen to the play's end. Taking the remedy changes FadeOut's length, so "
         "its frames move. Give `FadeOut` its play's run time, `run_time=1.0`."))
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=1.0, rate_func=lambda t: t * (2 - t)),
+                                           P.Indicate(w, run_time=1.0)))
+    s.to_wire()  # the remedy as worded
     s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5), P.Indicate(w, run_time=1.0)))
     s.to_wire()  # smooth holds at 1 past its end
 
