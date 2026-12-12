@@ -8,6 +8,7 @@
 #include <vector>
 
 #include "palladion/eval/reads.h"
+#include "palladion/scene/leaf4.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/verify.h"
 #include "scene_build.h"
@@ -80,6 +81,30 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
   auto e = eval::SceneEvaluator::create(*b.container, d, inputs);
   EXPECT_TRUE(e) << name << "\n" << messages(d);
   if (!e) return out;
+  // The direct-store encoder (leaf4.h) writes the Encoder's bytes for every record of the fixture:
+  // every overlay and card draw of every frame, at 1 and 8 shutter steps.
+  if (const auto o = OpenedScene::open(b.file, d, OpenOptions{inputs})) {
+    Worker w(o);
+    std::size_t records = 0;
+    for (std::uint32_t steps : {1u, 8u})
+      for (std::int64_t f = 0; f < e->duration(); ++f) {
+        ir::Diagnostics x;
+        const auto desc = w.describe(f, steps, x);
+        if (!desc) continue;
+        auto check = [&](const Draw2& r) {
+          std::uint8_t buf[kRecordMax];
+          const std::size_t n = encode_draw2(r, buf);
+          ++records;
+          EXPECT_EQ(Bytes(buf, buf + n), draw2_encoding(r)) << name << ": frame " << f << ", entity " << r.entity;
+        };
+        for (const auto& step : desc->overlay)
+          for (const Draw2* r : step->draws) check(*r);
+        for (const Card& c : desc->scene3->cards)
+          if (c.content)
+            for (const Draw2& r : c.content->draws) check(r);
+      }
+    ::testing::Test::RecordProperty("encoded_records_" + name, std::to_string(records));
+  }
   for (const VerifyMode& m : all_modes()) {
     ir::Diagnostics x;
     const auto r = verify(b.file, m, 0, e->duration() + 2, x, inputs);
