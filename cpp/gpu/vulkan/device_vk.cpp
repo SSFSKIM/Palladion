@@ -66,6 +66,14 @@ namespace {
 constexpr uint32_t kQueriesPerList = 64;  // timestamps a list may write
 constexpr const char* kLostWhat = "the Vulkan device was lost (VK_ERROR_DEVICE_LOST)";
 
+// A driver call that must be made under a backend lock (vkUpdateDescriptorSets: the table's set is externally
+// synchronised) may raise a validation message on this thread, and a message reaches the core, which takes the
+// device's lock: a lock of the layer taken under a backend leaf (the threading model forbids it). While one of these is
+// alive, this thread's messages wait in it, and its destructor raises them, so it is declared before the lock it covers
+// and goes after that lock is let go.
+struct HeldMessages;
+thread_local HeldMessages* tlHeld = nullptr;
+
 // ---------------------------------------------------------------------------------------------------------------------
 // The vulkan_core feature list (NX8, residue 13). `core`: in the class, so required to open and enabled on every device
 // of it; the rest are read into the capability manifest only.
@@ -427,7 +435,8 @@ public:
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
-    void message(const char* text) {
+    void message(const char* text);
+    void raiseNow(const char* text) {
         if (core) return core->raise(text);
         std::lock_guard<std::mutex> l(m);
         if (stopping) {
@@ -512,6 +521,26 @@ private:
 // ---------------------------------------------------------------------------------------------------------------------
 // Validation messages
 // ---------------------------------------------------------------------------------------------------------------------
+
+struct HeldMessages {
+    explicit HeldMessages(VkBackend& b) : b_(b), prev_(tlHeld) { tlHeld = this; }
+    ~HeldMessages() {
+        tlHeld = prev_;
+        for (const std::string& t : held) b_.message(t.c_str());  // to an outer hold, or to the core
+    }
+    HeldMessages(const HeldMessages&) = delete;
+    HeldMessages& operator=(const HeldMessages&) = delete;
+    std::vector<std::string> held;
+
+private:
+    VkBackend& b_;
+    HeldMessages* prev_;
+};
+
+void VkBackend::message(const char* text) {
+    if (tlHeld) return tlHeld->held.emplace_back(text), void();
+    raiseNow(text);
+}
 
 VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT sev, VkDebugUtilsMessageTypeFlagsEXT,
                                          const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
@@ -1235,6 +1264,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     countDriver(DriverOp::Made);
     vkCreateImageView(dev, &vi, nullptr, &t.view);
     {
+        HeldMessages held(*this);  // raised after tableM is let go
         std::lock_guard<std::mutex> l(tableM);
         if (d.usage & kTexSampled) {
             t.sampledSlot = takeSlot();
@@ -1332,19 +1362,31 @@ uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
     return storage ? (t->storageSlot ? t->storageSlot : t->sampledSlot) : (t->sampledSlot ? t->sampledSlot : t->storageSlot);
 }
 
+// The view is made with no lock of the backend's held (the driver may raise a validation message, which reaches the
+// core), then published under viewsM; a thread that lost the race destroys its own.
 VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
-    std::lock_guard<std::mutex> l(viewsM);
-    auto& v = t.attachViews[{level, layer}];
-    if (!v) {
-        VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
-        vi.image = t.image;
-        vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
-        vi.format = toVk(t.desc.format);
-        vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
-        countDriver(DriverOp::Made);
-        vkCreateImageView(dev, &vi, nullptr, &v);
+    {
+        std::lock_guard<std::mutex> l(viewsM);
+        if (auto it = t.attachViews.find({level, layer}); it != t.attachViews.end()) return it->second;
     }
-    return v;
+    VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
+    vi.image = t.image;
+    vi.viewType = VK_IMAGE_VIEW_TYPE_2D;
+    vi.format = toVk(t.desc.format);
+    vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
+    VkImageView made = VK_NULL_HANDLE;
+    countDriver(DriverOp::Made);
+    vkCreateImageView(dev, &vi, nullptr, &made);
+    VkImageView kept;
+    {
+        std::lock_guard<std::mutex> l(viewsM);
+        kept = t.attachViews.emplace(std::pair{level, layer}, made).first->second;
+    }
+    if (kept != made && made) {
+        countDriver(DriverOp::Released);
+        vkDestroyImageView(dev, made, nullptr);
+    }
+    return kept;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
