@@ -206,9 +206,10 @@ enum class InstantState { LeftLimit, StepsApplied };
 
 /// How SceneEvaluator::create takes a package.
 struct EvaluatorOptions {
-  /// For a build stage that runs before the spring and morph bakes (the layout stage),
-  /// never for a package that is rendered. A Spring clip without its bake is then
-  /// accepted at creation instead of refused (PACKAGE_INVALID), and a Morph path source
+  /// For a build stage that runs before the spring, step-clip and morph bakes (the layout
+  /// stage), never for a package that is rendered. A Spring clip or a StepClip (C3 AD13)
+  /// without its bake is then accepted at creation instead of refused (PACKAGE_INVALID),
+  /// and the rest of this comment says of a spring holds of a step clip; a Morph path source
   /// without its bake is deferred as such a spring is, not drawn as the empty path it
   /// is without the option. Each query whose result its value can reach (reads.h
   /// NodeReach: the nodes queried, their ancestors and what their values read) refuses
@@ -224,6 +225,11 @@ struct EvaluatorOptions {
   /// of `evaluate` asks `bakes_available` for the nodes it reads before it trusts their
   /// values.
   bool defer_missing_bakes = false;
+  /// For the step stage alone (step_bake.h), with `defer_missing_bakes`: a StepClip without
+  /// its bake is neither deferred nor masked; its value is read from the samples the stage
+  /// writes as it goes, and its start and end are computed on first need, as a clip that
+  /// reads is.
+  bool step_stage = false;
 };
 
 class SceneEvaluator {

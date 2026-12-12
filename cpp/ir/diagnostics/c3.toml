@@ -124,3 +124,10 @@ fix = "Write the form the message names for the animation and the subject's kind
 severity = "error"
 summary = "A NumberPlane with no ranges runs on without end under the camera, but here a setting of the plane or something in the scene (the message names it) makes it draw as Manim's fixed lines, which have ends, and the scene has a camera call, so its lines can end inside the view."
 fix = "Give the plane x_range and y_range."
+
+# -- V1, the step clip (AD13): a recurrence the build iterates once per frame.
+
+[STEP_NOT_FINITE]
+severity = "error"
+summary = "A step clip's value is not finite at a frame the build stepped it to (its recurrence overflowed, or divided by zero), or, on a property mixed between frames component by component, its change from the frame before overflows. The message names the clip, the frame (the step of how many), the component, its value and the value before it."
+fix = "Bound the recurrence so that every step stays finite (clamp the value, guard a division, or shorten the clip); the message names the clip and its first frame that is not."
