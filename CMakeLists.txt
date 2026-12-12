@@ -16,6 +16,7 @@ set(PALLADION_DIRECTORIES
   cpp/scene                                         # N1 (C12)
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
+  cpp/graph                                         # N3 (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/expr                                   # K8
