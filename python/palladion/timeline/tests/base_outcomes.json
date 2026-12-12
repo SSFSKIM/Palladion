@@ -81,7 +81,7 @@
   "gen0198": "refused:ModelStopped:d71d928126aea3a8",
   "gen0199": "sha256:e482afb001d9afc509e1151c1818e3f78a815d3aa87474f11898486794bdb861",
   "gen0200": "refused:NotImplementedError:60d9508d516d1b8a",
-  "gen0204": "sha256:64d5e7ec4bfe74e890b2ca6f7834d05b6a769057d5ef80294615376654597872",
+  "gen0204": "sha256:7d921019d63857487a3c91a43538a399a7893ae4b0d60ac078baf3a434d30f25",
   "gen0206": "refused:NotImplementedError:9f27b11fb54f7b30",
   "gen0207": "refused:NotImplementedError:8f635b0a811bb9e6",
   "gen0209": "refused:OwnerRefused:d2e0fa30c57425d7",
@@ -248,7 +248,7 @@
   "own0006": "sha256:f3d17387cc21705318e156898785a32083d58e8367184e11cba7fe792ad106cc",
   "own0007": "sha256:6e2176a40daa865ed511e0bac5489586cb289de40ad9689cd3888c67ce02f5cb",
   "own0008": "refused:NotImplementedError:b2fa8e322d8a209f",
-  "own0010": "sha256:145bc1e80402f0c394d7669c5eaec105f9d775c7316195b354bccd1c6dfa23de",
+  "own0010": "sha256:731d4dfa7d5b4c5b6a550461ced609a1b8f3fe79624d8ee5c3ba85cd22be4423",
   "own0013": "sha256:b55a9bbcac762dfa09a264c38adf6e285731b600e8ff1d0bb65974b6a164fb6c",
   "own0015": "refused:NotImplementedError:4b6d573b0924be37",
   "own0018": "refused:NotImplementedError:f92ae05b5778a511",
@@ -337,7 +337,7 @@
   "own0155": "sha256:0bfbf68d4f5c47fff1ef64cfd355e70402f6f10438881e2386cffeb0f5f146b5",
   "own0157": "sha256:8425fb92d7315b6a78655d51e088a379978478580f6b6c3ebc37b38090e08665",
   "own0159": "refused:NotImplementedError:561d235bb05600c3",
-  "own0160": "sha256:0ae90cbcbd22f0bc0acbe2fd10b3834b4d75f15fdf93fbf22a8171c854d3ea01",
+  "own0160": "sha256:8d0ed8c664c3fc7f384743d8766c69f93789017a1b8ab09c25f2f7dcffc4415f",
   "own0161": "sha256:d45d9169279aa759de8331a239ddcac7c11aabda8af8c2086f056b36cbe4ee0c",
   "own0162": "sha256:d71143605eccafe15c72c05abecc6e2502c684697310565b386995d7ab76d53e",
   "own0163": "refused:NotImplementedError:c40aacee9778518a",
@@ -671,7 +671,7 @@
   "own0730": "sha256:be608db6b2cffa916e1ddf935923cceec0f9680a57359cf9c6120f5e0122afdc",
   "own0731": "refused:ValueError:361f03a9348b34ba",
   "own0733": "sha256:a6694f5fcf4bb20f3b17a212b4bcc147ba7f809489edf4e44a97fcc546b1ec10",
-  "own0734": "sha256:65f1e67fc55f960e3d6f12ddc5f74c17483e8b99c1745e595e0fbf9265efbe2e",
+  "own0734": "sha256:c89d31040796f306f985a1e1cbdf9a00e80fabbd0cdc78fbac895a5911740e0d",
   "own0735": "refused:NotImplementedError:ded03e8da95bcfc2",
   "own0736": "sha256:5d887e470cf5e213cdb3ff0f02ea84a09181b22a04303eeb79688c80ab1aac23",
   "own0737": "sha256:d8d4c53feb4a3d25936006e3717b2c5a0adc23002f3d03cb108ed87e395020f5",
@@ -690,7 +690,7 @@
   "own0759": "sha256:6d198441bea8b3d9e6aed3b023fc7ffd03b9382aa7708bf906da685e8aedcf4e",
   "own0760": "refused:NotImplementedError:df62199cf13a955c",
   "own0762": "refused:NotImplementedError:ae95103503baa23b",
-  "own0765": "sha256:897183e55c43f1a20077005473d672e2088d90d0e5cf0b4850cfa36cd96594e2",
+  "own0765": "sha256:ba87a5171ed61d15f1c428c16f31ac4f88d69d85b8afde7742d2685c66c58529",
   "own0766": "sha256:df203da01c83e4c3ead56add778b1cd122f318dd0178485c5c491ce82dda3ea5",
   "own0768": "refused:ValueError:c1cf4a3ae40bc78d",
   "own0769": "refused:ModelStopped:6a3c0f2f05f9f5b7",
@@ -780,5 +780,12 @@
   "row8": "sha256:a3dbbdfc33f1ff4fa3a20aceff825a23b4b948b218d1b025b19ede4f28c4e69b",
   "row9": "sha256:a2f3c58a9b302315da2b8d4b60cfb7df94da16ef301f06cef05a14642a89b70d",
   "row_foreground": "sha256:325d0656631483c1b242e9dcc7b6c7b720d19405759e195145f62ef1df2b8664"
+ },
+ "moved": {
+  "gen0204": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(x0, x1)` then `s.remove(g0)`, `g0 = VGroup(x0, x1)`: drawn before the timeline `[]` -> `[x0, x1]`; each now draws what the pinned Manim's lists hold",
+  "own0010": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): removes `g2` beside a listed `g1` of the same members: `[]` -> `[x0, g1, x2, x1, x0]`; each now draws what the pinned Manim's lists hold",
+  "own0160": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): removes `g0`, whose members are listed: `[x2, x2]` -> `[g1, x2, x0, x1]`; each now draws what the pinned Manim's lists hold",
+  "own0734": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(g2, x1)` then `s.remove(g1)`, `g1 = VGroup(x1, g0)`: `[g2]` -> `[g2, x1]`; each now draws what the pinned Manim's lists hold",
+  "own0765": "544194cd0 (Scene.remove before the timeline takes off by identity at the top level, as Manim's): `s.add(g1, x0)` then `s.remove(g1)`, `g1 = VGroup(x1, x0)`: `[]` -> `[x0]`; each now draws what the pinned Manim's lists hold"
  }
 }
