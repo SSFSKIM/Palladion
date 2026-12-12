@@ -94,14 +94,13 @@ void expect_batched_equals_public(std::size_t records, std::size_t (*len)(std::s
   std::vector<Hash> batched(leaves), want(leaves);
   for (std::size_t l = 0; l < leaves; ++l) want[l] = leaf4(records, l, enc);
   Leaf4Hasher h;
-  if (some.empty())
-    h.hash_all(records, enc, batched.data());
-  else
-    h.hash(records, some, enc, batched.data());
   if (some.empty()) {
+    h.hash_all(records, enc, batched.data());
     for (std::size_t l = 0; l < leaves; ++l) EXPECT_EQ(batched[l], want[l]) << records << " records, leaf " << l;
   } else {
-    for (std::size_t l : some) EXPECT_EQ(batched[l], want[l]) << records << " records, leaf " << l;
+    h.hash(records, some, enc, batched.data());  // leaf some[x] into batched[x]
+    for (std::size_t x = 0; x < some.size(); ++x)
+      EXPECT_EQ(batched[x], want[some[x]]) << records << " records, leaf " << some[x];
   }
   const Leaf4Counts& c = h.counts();
   EXPECT_EQ(c.leaves, some.empty() ? leaves : some.size());
@@ -181,7 +180,7 @@ TEST(SceneLeaf4, Goldens) {
   }
   for (std::size_t records : {0u, 1u, 4u, 5u, 2048u, 2049u, 4097u}) {
     Bytes pre;
-    const Hash h = draw2_list_hash(records, enc, &pre);
+    const Hash h = draw2_list_hash(kDraw2ListDomain, records, enc, &pre);
     // The root by hand: the domain behind its u64 length, the u64 leaf count, the u64 group count,
     // each group's hash over its leaves (leaf-group.v1, 512 leaves by position).
     const std::size_t leaves = leaf4_count(records), groups = (leaves + 511) / 512;

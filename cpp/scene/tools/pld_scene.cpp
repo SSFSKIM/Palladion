@@ -414,36 +414,42 @@ int cost(const Args& a) {
       // 512 (the contract's) and 2,048, and L2 with one group hashed again (one record written in
       // place) at each. For the group size, on a host other than this one.
       constexpr std::size_t sizes[] = {128, scene::kLeafGroup, 2048};
+      // Each record's hash (draw2_hash, what M3 stored as its leaf), made beforehand as M3's were.
+      std::vector<std::vector<scene::Hash>> stored;
+      for (const auto& step : desc->overlay) {
+        stored.emplace_back();
+        for (const scene::Draw2* d : step->draws) stored.back().push_back(scene::draw2_hash(*d));
+      }
       std::vector<scene::Hash> groups;
-      const auto t_flat = [&](const scene::OverlayStep& st) {
+      const auto t_flat = [&](const std::vector<scene::Hash>& lv) {
         scene::Encoder e("palladion.scene.overlay-step.v1");
-        e.count(st.draws);
-        for (const scene::Draw2* d : st.draws) e.hash(d->leaf);
+        e.u64(lv.size());
+        for (const scene::Hash& h : lv) e.hash(h);
         sink += e.done().bytes[0];
       };
-      const auto t_l2 = [&](const scene::OverlayStep& st, std::size_t g) {
-        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
-        sink += scene::list2_hash(scene::kOverlayStepDomain, st.draws.size(), leaf, nullptr, g).bytes[0];
+      const auto t_l2 = [&](const std::vector<scene::Hash>& lv, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
+        sink += scene::list2_hash(scene::kOverlayStepDomain, lv.size(), leaf, nullptr, g).bytes[0];
       };
-      const auto t_one = [&](const scene::OverlayStep& st, std::size_t g) {
-        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return st.draws[i]->leaf; };
-        groups.assign(scene::leaf_groups(st.draws.size(), g), scene::Hash{});
+      const auto t_one = [&](const std::vector<scene::Hash>& lv, std::size_t g) {
+        const auto leaf = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
+        groups.assign(scene::leaf_groups(lv.size(), g), scene::Hash{});
         const auto t = Clock::now();
-        if (!groups.empty()) groups[0] = scene::leaf_group_hash(0, std::min(g, st.draws.size()), leaf);
-        sink += scene::list_root(scene::kOverlayStepDomain, st.draws.size(), groups).bytes[0];
+        if (!groups.empty()) groups[0] = scene::leaf_group_hash(0, std::min(g, lv.size()), leaf);
+        sink += scene::list_root(scene::kOverlayStepDomain, lv.size(), groups).bytes[0];
         return ms(t);
       };
       const int hreps = 10;
       for (int r = 0; r < hreps; ++r)
-        for (const auto& step : desc->overlay) {
+        for (const auto& lv : stored) {
           auto t1 = Clock::now();
-          t_flat(*step);
+          t_flat(lv);
           flat_ms += ms(t1);
           for (std::size_t v = 0; v < 3; ++v) {
             t1 = Clock::now();
-            t_l2(*step, sizes[v]);
+            t_l2(lv, sizes[v]);
             l2_ms[v] += ms(t1);
-            one_ms[v] += t_one(*step, sizes[v]);
+            one_ms[v] += t_one(lv, sizes[v]);
           }
         }
       const double per = hreps * double(desc->overlay.size());
@@ -461,7 +467,7 @@ int cost(const Args& a) {
       std::vector<std::size_t> pre_at;
       for (const scene::Draw2* d : draws) {
         scene::Bytes pre;
-        scene::draw2_leaf(*d, &pre);
+        scene::draw2_hash(*d, &pre);
         pre_at.push_back(pre_all.size());
         pre_all.insert(pre_all.end(), pre.begin(), pre.end());
       }
@@ -504,7 +510,7 @@ int cost(const Args& a) {
       const auto leaf_of = [&](std::size_t i) -> const scene::Hash& { return leaves[i]; };
       for (int r = 0; r < hreps; ++r) {
         auto t = Clock::now();
-        for (const scene::Draw2* d : draws) sink += scene::draw2_leaf(*d).bytes[0];
+        for (const scene::Draw2* d : draws) sink += scene::draw2_hash(*d).bytes[0];
         leaf_ms += ms(t);
         t = Clock::now();
         for (std::size_t i = 0; i < n; ++i) {
@@ -518,7 +524,7 @@ int cost(const Args& a) {
         bare_ms += ms(t);
         // (a) every record remade.
         t = Clock::now();
-        for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_leaf(*draws[i]);
+        for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_hash(*draws[i]);
         sink += scene::list2_hash(scene::kOverlayStepDomain, n, leaf_of).bytes[0];
         all_leaf_ms += ms(t);
         t = Clock::now();
@@ -528,7 +534,7 @@ int cost(const Args& a) {
         // (b) one record changed: record 0 (an empty list has none).
         if (n == 0) continue;
         t = Clock::now();
-        leaves[0] = scene::draw2_leaf(*draws[0]);
+        leaves[0] = scene::draw2_hash(*draws[0]);
         gh[0] = scene::leaf_group_hash(0, std::min(n, scene::kLeafGroup), leaf_of);
         sink += scene::list_root(scene::kOverlayStepDomain, n, gh).bytes[0];
         one_leaf_ms += ms(t);
@@ -679,7 +685,7 @@ int record_form(const Args& a) {
     if (!same) {  // every group, both forms (as built: the pieces differ); not counted
       shifted += prev != nullptr;
       leaves.resize(n);
-      for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_leaf(*now[i]);
+      for (std::size_t i = 0; i < n; ++i) leaves[i] = scene::draw2_hash(*now[i]);
       leaf_groups.resize(scene::leaf_groups(n));
       for (std::size_t g = 0; g < leaf_groups.size(); ++g)
         leaf_groups[g] = scene::leaf_group_hash(g * 512, std::min<std::size_t>(512, n - g * 512), leaf_of);
@@ -693,7 +699,7 @@ int record_form(const Args& a) {
     ++steps_seen;
     changed += at.size();
     auto t = Clock::now();
-    for (std::size_t i : at) leaves[i] = scene::draw2_leaf(*now[i]);
+    for (std::size_t i : at) leaves[i] = scene::draw2_hash(*now[i]);
     std::size_t last_g = ~std::size_t(0);
     for (std::size_t i : at)
       if (i / 512 != last_g) {
@@ -747,13 +753,13 @@ int record_form(const Args& a) {
   const auto lv_of = [&](std::size_t i) -> const scene::Hash& { return lv[i]; };
   for (int r = 0; r < reps; ++r) {
     auto t = Clock::now();
-    for (std::size_t i = 0; i < n; ++i) lv[i] = scene::draw2_leaf(*draws[i]);
+    for (std::size_t i = 0; i < n; ++i) lv[i] = scene::draw2_hash(*draws[i]);
     for (std::size_t g = 0; g < lg.size(); ++g)
       lg[g] = scene::leaf_group_hash(g * 512, std::min<std::size_t>(512, n - g * 512), lv_of);
     sink += scene::list_root(scene::kOverlayStepDomain, n, lg).bytes[0];
     leaf_all += ms(t);
     t = Clock::now();
-    lv[0] = scene::draw2_leaf(*draws[0]);
+    lv[0] = scene::draw2_hash(*draws[0]);
     lg[0] = scene::leaf_group_hash(0, std::min<std::size_t>(512, n), lv_of);
     sink += scene::list_root(scene::kOverlayStepDomain, n, lg).bytes[0];
     leaf_one += ms(t);

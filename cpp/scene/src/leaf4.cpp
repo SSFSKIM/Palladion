@@ -71,13 +71,23 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   };
   *q++ = std::uint8_t(d.geometry.kind);
   put(d.geometry.hash.bytes.data(), 32);
-  put(d.transform.data(), 24);
-  *q++ = d.scene_map ? 1 : 0;
-  if (d.scene_map) put(d.scene_map->data(), 24);
+  *q++ = std::uint8_t(d.place);
+  if (d.place == Place::InView) {
+    put(d.placement.data(), 48);
+  } else {
+    put(d.transform.data(), 24);
+    if (d.place == Place::Own) {
+      const Affine2 m = d.scene_map ? *d.scene_map : Affine2{};
+      put(m.data(), 24);
+    }
+  }
   *q++ = std::uint8_t(d.fill_rule);
   *q++ = d.stroke ? 1 : 0;
   if (d.stroke) {
-    put(&d.stroke->width, 4);
+    if (d.place == Place::InView)
+      put(&d.width_in_view, 8);
+    else
+      put(&d.stroke->width, 4);
     *q++ = std::uint8_t(d.stroke->join);
     *q++ = std::uint8_t(d.stroke->cap);
     put(&d.stroke->miter_limit, 4);
@@ -88,13 +98,6 @@ std::size_t encode_draw2(const Draw2& d, std::uint8_t* out) {
   return std::size_t(q - out);
 }
 
-Bytes draw2_encoding(const Draw2& d) {
-  Bytes tap;
-  draw2_leaf(d, &tap);  // the domain behind its length, then the parts
-  tap.erase(tap.begin(), tap.begin() + std::ptrdiff_t(8 + kDraw2Domain.size()));
-  return tap;
-}
-
 Hash leaf4(std::size_t records, std::size_t leaf, const RecordEncoder& encode, Bytes* preimage) {
   std::uint8_t buf[kLeafMax];
   const std::size_t n = stage_leaf(records, leaf, encode, buf);
@@ -102,34 +105,30 @@ Hash leaf4(std::size_t records, std::size_t leaf, const RecordEncoder& encode, B
   return public_keyed(buf, n);
 }
 
-Hash draw2_list_hash(std::size_t records, const RecordEncoder& encode, Bytes* preimage) {
+Hash draw2_list_hash(std::string_view domain, std::size_t records, const RecordEncoder& encode, Bytes* preimage) {
   const std::size_t leaves = leaf4_count(records);
   std::vector<Hash> q(leaves);
   for (std::size_t l = 0; l < leaves; ++l) q[l] = leaf4(records, l, encode);
-  return list2_hash(kDraw2ListDomain, leaves, [&](std::size_t i) -> const Hash& { return q[i]; }, preimage);
-}
-
-Hash draw2_list_hash(std::span<const Draw2* const> records, Bytes* preimage) {
-  return draw2_list_hash(records.size(), [&](std::size_t r, std::uint8_t* p) { return encode_draw2(*records[r], p); },
-                         preimage);
+  return list2_hash(domain, leaves, [&](std::size_t i) -> const Hash& { return q[i]; }, preimage);
 }
 
 Leaf4Hasher::Leaf4Hasher(Route route) : route_(route), degree_(std::max<std::size_t>(1, blake3_simd_degree())) {
   scratch_.resize(kLeafMax);
 }
 
-void Leaf4Hasher::stage(std::size_t records, std::size_t leaf, const RecordEncoder& encode, Hash* out) {
+void Leaf4Hasher::stage(std::size_t records, std::size_t leaf, std::size_t slot, const RecordEncoder& encode,
+                        Hash* out) {
   ++counts_.leaves;
   const std::size_t n = stage_leaf(records, leaf, encode, scratch_.data());
   const bool short_last = (leaf + 1) * kLeafRecords > records;
   if (route_ == Route::Public || short_last || n > kChunkBytes) {
     ++(route_ == Route::Public ? counts_.public_route : short_last ? counts_.public_short : counts_.public_large);
-    out[leaf] = public_keyed(scratch_.data(), n);
+    out[slot] = public_keyed(scratch_.data(), n);
     return;
   }
   Bucket& b = buckets_[n / 64];
   b.bytes.insert(b.bytes.end(), scratch_.begin(), scratch_.begin() + std::ptrdiff_t(n));
-  b.at.push_back(leaf);
+  b.at.push_back(slot);
 }
 
 void Leaf4Hasher::flush(std::size_t blocks, bool all, Hash* out) {
@@ -162,7 +161,7 @@ void Leaf4Hasher::hash(std::size_t records, std::span<const std::size_t> leaves,
   constexpr std::size_t kWindowLeaves = kWindowRecords / kLeafRecords;
   for (std::size_t w = 0; w < leaves.size(); w += kWindowLeaves) {
     const std::size_t end = std::min(leaves.size(), w + kWindowLeaves);
-    for (std::size_t x = w; x < end; ++x) stage(records, leaves[x], encode, out);
+    for (std::size_t x = w; x < end; ++x) stage(records, leaves[x], x, encode, out);
     for (std::size_t blocks = 1; blocks <= kChunkBytes / 64; ++blocks) flush(blocks, false, out);
   }
   for (std::size_t blocks = 1; blocks <= kChunkBytes / 64; ++blocks) flush(blocks, true, out);

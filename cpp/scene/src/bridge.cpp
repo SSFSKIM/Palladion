@@ -106,7 +106,10 @@ class Reader {
     const S::Affine2f* t = need(d.transform(), path + ".transform");
     if (!t) return std::nullopt;
     r.transform = affine(*t);
-    if (d.scene_map()) r.scene_map = affine(*d.scene_map());
+    if (d.scene_map()) {
+      r.place = Place::Own;
+      r.scene_map = affine(*d.scene_map());
+    }
     r.fill_rule = d.fill_rule();
     if (const S::Stroke* s = d.stroke()) r.stroke = Stroke{s->width(), s->join(), s->cap(), s->miter_limit()};
     if (d.paint_type() != S::Paint2D::SolidPaint) {
@@ -120,7 +123,6 @@ class Reader {
     r.color = vec(*color);
     r.opacity = d.opacity();
     r.entity = d.entity();
-    seal(r);
     return r;
   }
 

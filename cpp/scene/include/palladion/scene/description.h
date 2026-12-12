@@ -3,11 +3,14 @@
 // every section (NX2, hashes.h). The renderer's input on the new path; the snapshot stays the
 // oracle's form, and the two convert both ways (bridge.h).
 //
-// Field for field it is a FrameSnapshot (cpp/ir/schema/snapshot.fbs) with three differences:
+// Field for field it is a FrameSnapshot (cpp/ir/schema/snapshot.fbs) with four differences:
 // a draw's geometry is a reference by content hash (a PathData resource by its package hash,
-// or a generated Path32 by its own); every record and section carries its hash; entity ids sit
-// beside the records and enter no hash. Every one-encoding rule of the snapshot's header holds
-// of it (validate_description).
+// or a generated Path32 by its own); every section carries its hash (a 2D draw has none of its
+// own: its list is hashed four records to a leaf, leaf4.h); entity ids sit beside the records and
+// enter no hash; and a draw under the view group carries its placement in the group's coordinates
+// with the group's transform once per overlay step, in the step's header (the composite's 4.3,
+// D18: compose.h gives the snapshot's transform back). Every one-encoding rule of the snapshot's
+// header holds of it (validate_description).
 //
 // Sections: the view; the 3D scene; one content section per in-world card; one overlay section
 // per shutter step. A boundary is semantic, never a grouping the engine chose.
@@ -36,6 +39,8 @@ using Vec3 = std::array<float, 3>;
 using Vec4 = std::array<float, 4>;
 /// [a b c d e f]: x' = a x + c y + e, y' = b x + d y + f (common.fbs Affine2f).
 using Affine2 = std::array<float, 6>;
+/// The same in binary64 (a placement, a header's transform).
+using Affine2d = std::array<double, 6>;
 /// Column-major 4x4 (common.fbs Mat4f).
 using Mat4 = std::array<float, 16>;
 
@@ -75,19 +80,35 @@ struct Stroke {
 /// Paint2D's members, in the schema's order (a record's paint kind is the union tag less one).
 enum class PaintKind : std::uint8_t { Solid = 0 };
 
-/// A 2D draw (Draw2D): a fill, or a stroke when `stroke` is present. `leaf` is its hash
-/// (draw2_leaf); `entity` is beside it and enters no hash.
+/// How a 2D draw places its points (D18), chosen by structure and never by what varies:
+/// `Direct`, its `transform` (a draw outside the view group, a card's); `InView`, its `placement`
+/// in the view group's coordinates in binary64 (the affine of Impl::relative to the group), the
+/// group's transform being its overlay step's header; `Own`, its `transform` and `scene_map` (a
+/// re-based draw: a lattice's, one past K5.d's switch, one with a scene map through the bridge).
+enum class Place : std::uint8_t { Direct = 0, InView = 1, Own = 2 };
+
+/// A 2D draw (Draw2D): a fill, or a stroke when `stroke` is present. `entity` is beside it and
+/// enters no hash. It has no hash of its own: its list is hashed four records to a leaf over their
+/// encodings (leaf4.h), and draw2_hash makes one on demand.
+///
+/// By `place`: `transform` holds for Direct and Own, `scene_map` exactly for Own, `placement` and
+/// (for a stroke) `width_in_view` for InView, which is the stroke's width without the view group's
+/// factor (StrokeWidth times the StrokeScale of the node and its ancestors below the group,
+/// root-down); the stroke's own `width` holds for Direct and Own. A field a place does not use
+/// holds its default and enters no hash.
 struct Draw2 {
   GeometryRef geometry;
+  Place place = Place::Direct;
   Affine2 transform{};
   std::optional<Affine2> scene_map;
+  Affine2d placement{};
   schema::FillRule fill_rule = schema::FillRule::NonZero;
   std::optional<Stroke> stroke;
+  double width_in_view = 0;
   PaintKind paint = PaintKind::Solid;
   Vec4 color{};  // sRGB-encoded, straight alpha
   float opacity = 0;
   std::uint32_t entity = 0;
-  Hash leaf;
 };
 
 /// An ExprIR surface evaluated on the GPU (KernelGeometry).
@@ -165,11 +186,24 @@ struct Scene3 {
   Hash hash;
 };
 
-/// One shutter step's overlay section: its draws in resolved paint order. The draws live in
-/// record blocks the step holds (`blocks`), which may be shared with other steps and frames.
+/// What a draw in view inherits from the view group at one shutter step (D18): the group's world
+/// transform as a 2D affine and its inherited stroke scale, both binary64.
+struct OverlayHeader {
+  Affine2d transform{};
+  double stroke_scale = 1;
+  bool operator==(const OverlayHeader&) const = default;
+};
+
+/// One shutter step's overlay section: its header, present exactly when the composition has a
+/// view group, and its draws in resolved paint order. The draws live in record blocks the step
+/// holds (`blocks`), which may be shared with other steps and frames. `list` is the draws' list
+/// hash and `hash` the step's (over the header and `list`), so steps that differ only by the
+/// camera have equal lists.
 struct OverlayStep {
+  std::optional<OverlayHeader> header;
   std::vector<const Draw2*> draws;
   std::vector<std::shared_ptr<const void>> blocks;
+  Hash list;
   Hash hash;
 };
 
@@ -219,8 +253,8 @@ class DescriptionBuilder {
   /// A card and its content, in paint order.
   void card(std::vector<Mat4> plane, schema::RadiometricDomain domain, std::vector<Draw2> content,
             std::uint32_t entity = 0);
-  /// The next shutter step's overlay, in resolved paint order.
-  void overlay_step(std::vector<Draw2> draws);
+  /// The next shutter step's overlay, in resolved paint order, with its header.
+  void overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header = std::nullopt);
   void pin(std::shared_ptr<const void> p);
 
   /// The description; the builder is left empty.
@@ -234,16 +268,17 @@ class DescriptionBuilder {
 };
 
 /// Sets a record's hash from its values.
-void seal(Draw2& d);
 void seal(Draw3& d);
 
-/// An overlay step over `draws` (pointers into `blocks`), with its hash.
+/// An overlay step over `draws` (pointers into `blocks`) with `header`, and its hashes.
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks);
-/// The same with its hash already made (a worker's writer, which rehashes only the groups that
-/// changed): `hash` is overlay_step_hash(draws).
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header);
+/// The same with its list hash already made (a worker's writer, which rehashes only the groups
+/// that changed): `list` is overlay_list_hash(draws).
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks, const Hash& hash);
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header, const Hash& list);
 
 /// Whether the description is in the snapshot's one encoding against the preset's
 /// `shutter_steps`, as validate_snapshot states it (its per-step vectors, required fields,

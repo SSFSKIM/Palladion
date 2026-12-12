@@ -560,7 +560,7 @@ TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
   o->empty_slots();
   { Worker w(o); }  // nothing else holds the old generation now
   std::uint64_t seen = 0;
-  for (const Draw2* x : r.draws) seen += x->leaf.bytes[0] + std::uint64_t(x->color[3] > 0);
+  for (const Draw2* x : r.draws) seen += x->geometry.hash.bytes[0] + std::uint64_t(x->color[3] > 0);
   for (const Path32* p : r.paths) seen += p->points.size();
   EXPECT_GT(seen, 0u);
   // The generation itself stays alive while what realized() gave is held.

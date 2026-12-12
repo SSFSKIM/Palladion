@@ -20,6 +20,7 @@
 #include <vector>
 
 #include "memo.h"
+#include "palladion/scene/leaf4.h"
 #include "program.h"
 
 namespace palladion::scene::detail {
@@ -111,6 +112,7 @@ struct FrameContext {
   std::span<Kept* const> kept;     // per scene of the frame
   Memos* memos = nullptr;          // null: no memo
   WorkerCounts* counts = nullptr;
+  Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
   bool check = false;              // the self-check: a memo hit is made again and compared
 };
 

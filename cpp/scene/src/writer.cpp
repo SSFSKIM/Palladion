@@ -393,7 +393,7 @@ const ResidentOverlay& Writer::resident_overlay() {
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) draws.push_back(&d);
   }
-  made->step = *make_overlay_step(std::move(draws), {});  // its draws live in the generation that owns it
+  made->step = *make_overlay_step(std::move(draws), {}, std::nullopt);  // its draws live in the generation that owns it
   return realize(slot, std::move(made), 0, 0);
 }
 
@@ -457,14 +457,16 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
     d.entity = prep(i).entity;
     d.geometry = *line.geometry;
     d.transform = affine2f(rebased(eval::affine2(world), q0));
-    if (to_scene) d.scene_map = affine2f(rebased(*to_scene, q0));
+    if (to_scene) {
+      d.place = Place::Own;
+      d.scene_map = affine2f(rebased(*to_scene, q0));
+    }
     const auto& c = n[P::StrokeColor];
     d.paint = PaintKind::Solid;
     d.color = {f32(c[0]), f32(c[1]), f32(c[2]), f32(clamp01(a))};
     d.opacity = f32(clamp01(n.opacity));
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     d.stroke = Stroke{f32(w), prep(i).join, prep(i).cap, miter_of(prep(i))};
-    seal(d);
     out.push_back(std::move(d));
   }
 }
@@ -504,6 +506,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
     Draw2 d;
     d.entity = prep(i).entity;
     d.geometry = *geom;
+    d.place = to_scene ? Place::Own : Place::Direct;
     d.transform = m;
     d.scene_map = to_scene;
     const auto& c = n[color];
@@ -515,14 +518,12 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   if (fills) {
     Draw2 d = make(P::FillColor, fill);
     d.fill_rule = prep(i).fill_rule;
-    seal(d);
     out.push_back(std::move(d));
   }
   if (strokes) {
     Draw2 d = make(P::StrokeColor, stroke);
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
     d.stroke = Stroke{width, prep(i).join, prep(i).cap, miter_of(prep(i))};
-    seal(d);
     out.push_back(std::move(d));
   }
 }
@@ -819,14 +820,12 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   }
   if (resident) blocks.insert(blocks.begin(), ctx_.resident_pin);
   const auto t1 = std::chrono::steady_clock::now();
-  // L2 over the list (form A): the groups over the stretch between the common prefix and suffix
-  // of this list's pieces and the previous instant's (or from the prefix on, when the length
-  // changed), and those holding a record written again; every group the first time.
-  const std::size_t n = list.size(), groups = leaf_groups(n);
-  const auto leaf = [&](std::size_t i) -> const Hash& { return list[i]->leaf; };
-  const auto group_at = [&](std::size_t g) {
-    return leaf_group_hash(g * kLeafGroup, std::min(kLeafGroup, n - g * kLeafGroup), leaf);
-  };
+  // L2 over the list's leaves of four (form A, D18): the groups over the stretch between the
+  // common prefix and suffix of this list's pieces and the previous instant's (or from the prefix
+  // on, when the length changed), and those holding a record written again; every group the
+  // first time. A group is kGroupRecords records by position.
+  constexpr std::size_t kGroupRecords = kLeafGroup * kLeafRecords;
+  const std::size_t n = list.size(), leaves = leaf4_count(n), groups = leaf_groups(leaves);
   counts.overlay_groups += groups;
   std::vector<std::pair<std::size_t, std::size_t>> stale;  // [first group, last group]
   if (!kept.has_list) {
@@ -835,31 +834,45 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     const std::size_t prefix = common(kept.pieces, pieces, false);
     if (prefix < n || kept.length != n) {
       const std::size_t end = kept.length == n ? n - common(kept.pieces, pieces, true) : n;
-      if (end > prefix) stale.emplace_back(prefix / kLeafGroup, (end - 1) / kLeafGroup);
+      if (end > prefix) stale.emplace_back(prefix / kGroupRecords, (end - 1) / kGroupRecords);
       else if (groups && kept.length != n) stale.emplace_back(groups - 1, groups - 1);  // a shorter last group
     }
-    for (const auto& [at, count] : written) stale.emplace_back(at / kLeafGroup, (at + count - 1) / kLeafGroup);
+    for (const auto& [at, count] : written) stale.emplace_back(at / kGroupRecords, (at + count - 1) / kGroupRecords);
     std::sort(stale.begin(), stale.end());
   }
-  kept.groups.resize(groups);
-  std::size_t done = 0;  // groups below this one are hashed already
+  // The stale groups' leaves, made at once (the many-input routine's batches span groups).
+  std::vector<std::size_t> rehash;  // stale groups, ascending, once each
+  std::vector<std::size_t> at;      // their leaves, in order
+  std::size_t done = 0;             // groups below this one are taken already
   for (const auto& [g0, g1] : stale)
     for (std::size_t g = std::max(done, g0); g <= g1; ++g, done = g) {
-      kept.groups[g] = group_at(g);
-      ++counts.overlay_groups_hashed;
+      rehash.push_back(g);
+      for (std::size_t l = g * kLeafGroup; l < std::min(leaves, (g + 1) * kLeafGroup); ++l) at.push_back(l);
     }
+  std::vector<Hash> made(at.size());
+  const RecordEncoder encode = [&list](std::size_t r, std::uint8_t* out) { return encode_draw2(*list[r], out); };
+  Leaf4Hasher local;
+  (ctx_.leaves ? *ctx_.leaves : local).hash(n, at, encode, made.data());
+  kept.groups.resize(groups);
+  std::size_t from = 0;  // the first of a group's leaves in `made`
+  for (std::size_t g : rehash) {
+    const std::size_t count = std::min(leaves, (g + 1) * kLeafGroup) - g * kLeafGroup;
+    kept.groups[g] = leaf_group_hash(0, count, [&](std::size_t x) -> const Hash& { return made[from + x]; });
+    from += count;
+    ++counts.overlay_groups_hashed;
+  }
   kept.pieces = std::move(pieces);
   kept.length = n;
   kept.has_list = true;
-  const Hash hash = list_root(kOverlayStepDomain, n, kept.groups);
-  if (ctx_.check && hash != overlay_step_hash(list)) {
+  const Hash hash = list_root(kDraw2ListDomain, leaves, kept.groups);
+  if (ctx_.check && hash != overlay_list_hash(list)) {
     std::fprintf(stderr,
-                 "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's hash differs from the one made "
-                 "from scratch (a group not hashed again)\n",
+                 "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's list hash differs from the one "
+                 "made from scratch (a group not hashed again)\n",
                  static_cast<long long>(ctx_.frame), ctx_.steps, k);
     std::abort();
   }
-  auto out = make_overlay_step(std::move(list), std::move(blocks), hash);
+  auto out = make_overlay_step(std::move(list), std::move(blocks), std::nullopt, hash);
   const auto t2 = std::chrono::steady_clock::now();
   counts.overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
   counts.overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());

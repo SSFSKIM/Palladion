@@ -13,6 +13,7 @@
 #include "glyph_tiling.h"
 #include "palladion/ir/self_check.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/leaf4.h"
 
 namespace palladion::scene::test {
 namespace {
@@ -287,7 +288,7 @@ TEST(SceneSparse, ARootMoverCrossingTheListRehashesOnceWhenItCrosses) {
   ASSERT_TRUE(b);
   const InOrder r = in_order(*b, 1, kFrames);
   ASSERT_EQ(r.overlay.size(), std::size_t(kFrames));
-  const std::uint64_t groups = (r.draws[0] + 511) / 512;
+  const std::uint64_t groups = leaf_groups(leaf4_count(r.draws[0]));  // 2,048 records a group
   std::size_t crossings = 0;
   for (std::size_t f = 1; f < r.hashed.size(); ++f) {
     if (r.hashed[f] == groups) ++crossings;

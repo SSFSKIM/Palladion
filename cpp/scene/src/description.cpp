@@ -17,24 +17,24 @@ std::shared_ptr<const Path32> make_path32(std::vector<std::uint8_t> verbs, std::
   return p;
 }
 
-void seal(Draw2& d) { d.leaf = draw2_leaf(d); }
 void seal(Draw3& d) { d.leaf = draw3_leaf(d); }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks) {
-  auto s = std::make_shared<OverlayStep>();
-  s->draws = std::move(draws);
-  s->blocks = std::move(blocks);
-  s->hash = overlay_step_hash(s->draws);
-  return s;
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header) {
+  const Hash list = overlay_list_hash(draws);
+  return make_overlay_step(std::move(draws), std::move(blocks), header, list);
 }
 
 std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
-                                                     std::vector<std::shared_ptr<const void>> blocks, const Hash& hash) {
+                                                     std::vector<std::shared_ptr<const void>> blocks,
+                                                     std::optional<OverlayHeader> header, const Hash& list) {
   auto s = std::make_shared<OverlayStep>();
+  s->header = header;
   s->draws = std::move(draws);
   s->blocks = std::move(blocks);
-  s->hash = hash;
+  s->list = list;
+  s->hash = overlay_step_hash(s->header, s->list);
   return s;
 }
 
@@ -82,7 +82,6 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
                               std::uint32_t entity) {
   auto c = std::make_shared<CardContent>();
   c->draws = std::move(content);
-  for (Draw2& d : c->draws) seal(d);
   c->hash = card_content_hash(c->draws);
   Card card;
   card.plane = std::move(plane);
@@ -93,15 +92,12 @@ void DescriptionBuilder::card(std::vector<Mat4> plane, schema::RadiometricDomain
   scene3_->cards.push_back(std::move(card));
 }
 
-void DescriptionBuilder::overlay_step(std::vector<Draw2> draws) {
+void DescriptionBuilder::overlay_step(std::vector<Draw2> draws, std::optional<OverlayHeader> header) {
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   order.reserve(block->size());
-  for (Draw2& d : *block) {
-    seal(d);
-    order.push_back(&d);
-  }
-  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}));
+  for (const Draw2& d : *block) order.push_back(&d);
+  overlay_.push_back(make_overlay_step(std::move(order), {std::shared_ptr<const void>(std::move(block))}, header));
 }
 
 void DescriptionBuilder::pin(std::shared_ptr<const void> p) { pins_.push_back(std::move(p)); }
@@ -152,7 +148,27 @@ class Integrity {
       fail(path + ".geometry", "kind " + std::to_string(unsigned(g.kind)) + " is not a GeometryRef kind");
     }
     if (d.paint != PaintKind::Solid) fail(path + ".paint", "kind " + std::to_string(unsigned(d.paint)) + " is not a paint kind");
-    check(path, d.leaf, draw2_leaf(d), "leaf");
+    // The fields of its place and no other (description.h Draw2): what a place does not use holds
+    // its default, so no two records that hash differently describe the same draw.
+    switch (d.place) {
+      case Place::Direct:
+        if (d.scene_map) fail(path + ".scene_map", "present on a direct draw");
+        break;
+      case Place::Own:
+        if (!d.scene_map) fail(path + ".scene_map", "absent on an own draw");
+        break;
+      case Place::InView:
+        if (d.scene_map) fail(path + ".scene_map", "present on a draw in view");
+        if (d.transform != Affine2{}) fail(path + ".transform", "set on a draw in view, whose transform is composed");
+        if (d.stroke && d.stroke->width != 0) fail(path + ".stroke.width", "set on a draw in view (width_in_view holds it)");
+        break;
+      default:
+        fail(path + ".place", "kind " + std::to_string(unsigned(d.place)) + " is not a place");
+        return;
+    }
+    if (d.place != Place::InView && d.placement != Affine2d{}) fail(path + ".placement", "set on a draw not in view");
+    if ((d.place != Place::InView || !d.stroke) && d.width_in_view != 0)
+      fail(path + ".width_in_view", "set on a draw that is not a stroke in view");
   }
 
  private:
@@ -208,7 +224,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
       }
       in.draw2(at + ".draws[" + std::to_string(j) + "]", *s->draws[j]);
     }
-    if (whole) in.check(at, s->hash, overlay_step_hash(s->draws), "hash");
+    if (whole) {
+      in.check(at + ".list", s->list, overlay_list_hash(s->draws), "list hash");
+      in.check(at, s->hash, overlay_step_hash(s->header, s->list), "hash");
+    }
+    for (std::size_t j = 0; j < s->draws.size(); ++j)
+      if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)
+        in.fail(at + ".draws[" + std::to_string(j) + "]", "a draw in view in a step with no header");
     steps_whole = steps_whole && whole;
     steps.push_back(s->hash);
   }

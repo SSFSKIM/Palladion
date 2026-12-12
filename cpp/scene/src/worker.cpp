@@ -191,6 +191,7 @@ struct Worker::State {
   std::vector<std::uint32_t> rerun;
   WorkerCounts counts;
   detail::Memos memos;
+  Leaf4Hasher leaves;  // the Draw2 lists' leaves of four (D18), its accumulators kept across frames
   detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
   // The generation of the resident slots this worker last read: weak between frames, so emptied
   // slots are freed once no frame or description pins them (FrameContext and the description hold
@@ -451,6 +452,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.kept = kept;
     ctx.memos = &s.memos;
     ctx.counts = &s.counts;
+    ctx.leaves = &s.leaves;
     ctx.check = ir::self_check();
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);

@@ -48,13 +48,17 @@ Draw2 square(float tx) {
   return d;
 }
 
-/// A copy of `d` whose overlay step `k` holds `draws` as given (their leaves as they are).
-std::shared_ptr<FrameDescription> with_step(const FrameDescription& d, std::size_t k, std::vector<Draw2> draws) {
+/// A copy of `d` whose overlay step `k` holds `draws` as given, under `header`; `after`, when
+/// given, changes the records once the step's hashes are made.
+std::shared_ptr<FrameDescription> with_step(const FrameDescription& d, std::size_t k, std::vector<Draw2> draws,
+                                            std::optional<OverlayHeader> header = std::nullopt,
+                                            void (*after)(std::vector<Draw2>&) = nullptr) {
   auto out = std::make_shared<FrameDescription>(d);
   auto block = std::make_shared<std::vector<Draw2>>(std::move(draws));
   std::vector<const Draw2*> order;
   for (const Draw2& x : *block) order.push_back(&x);
-  out->overlay[k] = make_overlay_step(std::move(order), {block});
+  out->overlay[k] = make_overlay_step(std::move(order), {block}, header);
+  if (after) after(*block);
   std::vector<Hash> steps;
   for (const auto& s : out->overlay) steps.push_back(s->hash);
   out->digest = sections_digest(out->view->hash, out->scene3->hash, steps);
@@ -103,16 +107,28 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   const auto d = b.finish();
   ASSERT_TRUE(validate_description(*d, 1).items().empty());
 
-  // A record changed after it was sealed: its leaf is stale.
-  std::vector<Draw2> stale = {*d->overlay[0]->draws[0], *d->overlay[0]->draws[1]};
-  stale[1].opacity = 0.5f;
-  const ir::Diagnostics v = validate_description(*with_step(*d, 0, stale), 1);
-  EXPECT_TRUE(names(v, "overlay.steps[0].draws[1]: its stored leaf")) << messages(v);
+  // A record changed after its step's hashes were made: the step's list hash is stale.
+  const std::vector<Draw2> two_draws = {*d->overlay[0]->draws[0], *d->overlay[0]->draws[1]};
+  const ir::Diagnostics v =
+      validate_description(*with_step(*d, 0, two_draws, std::nullopt, [](std::vector<Draw2>& x) { x[1].opacity = 0.5f; }), 1);
+  EXPECT_TRUE(names(v, "overlay.steps[0].list: its stored list hash")) << messages(v);
+
+  // Each place's fields and no other (D18), and a draw in view only under a header.
+  std::vector<Draw2> placed = two_draws;
+  placed[0].place = Place::Own;  // an own draw with no scene map
+  placed[0].scene_map.reset();
+  placed[1].place = Place::InView;  // in view, its transform set, in a step with no header
+  placed[1].transform = {1, 0, 0, 1, 0, 0};
+  const ir::Diagnostics p = validate_description(*with_step(*d, 0, placed), 1);
+  EXPECT_TRUE(names(p, "overlay.steps[0].draws[0].scene_map: absent on an own draw")) << messages(p);
+  EXPECT_TRUE(names(p, "overlay.steps[0].draws[1].transform: set on a draw in view")) << messages(p);
+  EXPECT_TRUE(names(p, "overlay.steps[0].draws[1]: a draw in view in a step with no header")) << messages(p);
+  const ir::Diagnostics h = validate_description(*with_step(*d, 0, placed, OverlayHeader{}), 1);
+  EXPECT_FALSE(names(h, "overlay.steps[0].draws[1]: a draw in view")) << messages(h);
 
   // Generated geometry named by a hash that is not its Path32's.
   std::vector<Draw2> misnamed = {*d->overlay[0]->draws[0]};
   misnamed[0].geometry.hash.bytes[0] ^= 1;
-  seal(misnamed[0]);
   const ir::Diagnostics w = validate_description(*with_step(*d, 0, misnamed), 1);
   EXPECT_TRUE(names(w, "overlay.steps[0].draws[0].geometry: names a hash other than its Path32's")) << messages(w);
 

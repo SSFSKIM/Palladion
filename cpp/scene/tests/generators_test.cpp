@@ -13,6 +13,7 @@
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/leaf4.h"
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -432,24 +433,25 @@ TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
 
 // -- the resident slots under their control -----------------------------------------------------------
 
-/// L2's incremental path (the plan's Contracts, Hashes): 701 still paths (1,402 records, three
-/// groups), one in the middle blinking, so that a draw enters and leaves the middle of the list and
-/// every later group shifts, and one near the end whose colour moves in every frame, so that its
-/// group is hashed again in place. Each frame's overlay hash is the one made from scratch; a frame
-/// whose list keeps its pieces hashes again only the groups holding records written again, a frame
-/// where the blinker enters or leaves hashes every group from the blinker's on and not the first,
-/// which the common prefix holds (form A: D6); and every mode is the oracle's bytes, with the
-/// self-check comparing each incremental hash with one made from scratch.
+/// L2's incremental path (the plan's Contracts, Hashes): 2,101 still paths (4,202 records, three
+/// groups of 512 leaves of four), one in the middle blinking, so that a draw enters and leaves the
+/// middle of the list and every later group shifts, and one near the end whose colour moves in
+/// every frame, so that its group is hashed again in place. Each frame's overlay hash is the one
+/// made from scratch; a frame whose list keeps its pieces hashes again only the groups holding
+/// records written again, a frame where the blinker enters or leaves hashes every group from the
+/// blinker's on and not the first, which the common prefix holds (form A: D6); and every mode is
+/// the oracle's bytes, with the self-check comparing each incremental hash with one made from
+/// scratch.
 TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup) {
   Package s;
   Spans span{s, {}};
   std::uint32_t late = 0;
-  for (int k = 0; k < 701; ++k) {
+  for (int k = 0; k < 2101; ++k) {
     const auto n = s.path(0, unit_square());
     styled(s, n);
     s.base(n, P::Translation, constant({(k % 40) * 0.2 - 4, (k / 40) * 0.2 - 2, 0}));
-    if (k == 300) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
-    if (k == 690) late = n;
+    if (k == 1100) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+    if (k == 2090) late = n;
   }
   s.tween(late, P::FillColor, span(0, 24), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
   span.finish(24);
@@ -465,18 +467,20 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
     const auto desc = w.describe(f, 1, d);
     ASSERT_TRUE(desc) << messages(d);
     const OverlayStep& step = *desc->overlay[0];
-    EXPECT_EQ(step.hash, overlay_step_hash(step.draws)) << "frame " << f;
+    EXPECT_EQ(step.list, overlay_list_hash(step.draws)) << "frame " << f;
+    EXPECT_EQ(step.hash, overlay_step_hash(step.header, step.list)) << "frame " << f;
     const std::uint64_t hashed = w.counts().overlay_groups_hashed - before.overlay_groups_hashed;
     const std::size_t size = step.draws.size();
-    ASSERT_GT(size, 1024u);
+    ASSERT_GT(size, 4096u);
     if (f > 0 && size == previous) {
       // The coloured path's group, and the blinker's while it shows (its paint step reads time, so
       // its records are written again in every frame).
-      EXPECT_EQ(hashed, size == 1402 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      EXPECT_EQ(hashed, size == 4202 ? 2u : 1u) << "frame " << f << ": the same pieces";
       ++in_place;
     } else {
-      // The blinker's records are draws 600 and 601, in the second group.
-      EXPECT_EQ(hashed, f == 0 ? leaf_groups(size) : leaf_groups(size) - 1) << "frame " << f;
+      // The blinker's records are draws 2200 and 2201, in the second group (of 2,048 records).
+      const std::size_t groups = leaf_groups(leaf4_count(size));
+      EXPECT_EQ(hashed, f == 0 ? groups : groups - 1) << "frame " << f;
       shifted += f > 0;
     }
     previous = size;
