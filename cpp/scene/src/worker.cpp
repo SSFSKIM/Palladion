@@ -20,6 +20,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
+#include "compare.h"
 #include "program.h"
 #include "writer.h"
 
@@ -399,6 +400,31 @@ std::size_t Worker::state_bytes() const {
   return out;
 }
 
+std::shared_ptr<const FrameDescription> Worker::describe_oracle(std::int64_t frame,
+                                                                std::uint32_t shutter_steps) const {
+  const OpenedScene::Impl& o = s_->o;
+  const eval::SceneEvaluator& ev = *o.evaluator;
+  if (shutter_steps == 0 || !ev.grid().frame_in_range(frame)) return nullptr;
+  const std::vector<std::int64_t> times = ev.step_times(frame, shutter_steps);
+  std::vector<EvaluatedScene> full;
+  full.reserve(times.size());
+  for (std::int64_t t : times) full.push_back(o.e->evaluate(t));
+  std::vector<std::unique_ptr<Scene>> views;
+  std::vector<const Scene*> scenes;
+  for (EvaluatedScene& f : full) {
+    views.push_back(std::make_unique<Scene>(f));
+    scenes.push_back(views.back().get());
+  }
+  WorkerCounts counts;
+  detail::FrameContext ctx;
+  ctx.frame = frame;
+  ctx.steps = shutter_steps;
+  ctx.counts = &counts;
+  ctx.oracle = true;
+  detail::Writer w(o, scenes, times, ctx);
+  return w.run(s_->scene);
+}
+
 std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std::uint32_t shutter_steps,
                                                          ir::Diagnostics& diagnostics) {
   State& s = *s_;
@@ -507,7 +533,18 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       defect(frame, shutter_steps,
              std::string("refused ") + (out ? "by the snapshot only" : (want ? "by N1 only" : "by both, differently")) +
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
-    if (out && to_snapshot(*out) != *want) defect(frame, shutter_steps, "the description's bytes differ from the snapshot's");
+    if (out && want) {
+      // Against production: byte for byte, or after composing where a draw is in view (D18).
+      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter_steps);
+      if (!c.difference.empty()) defect(frame, shutter_steps, c.difference);
+      s_->counts.composed_values += c.composed;
+      s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);
+      // Against the description's oracle (D4, D18): the same writer over the full evaluations with
+      // nothing kept, equal byte for byte (its digest) and entity for entity.
+      const auto oracle = describe_oracle(frame, shutter_steps);
+      if (!oracle) defect(frame, shutter_steps, "the description's oracle refused a frame the worker described");
+      if (const std::string d = detail::compare_with_oracle(*out, *oracle); !d.empty()) defect(frame, shutter_steps, d);
+    }
   }
   for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
   return out;

@@ -119,6 +119,9 @@ struct FrameContext {
   WorkerCounts* counts = nullptr;
   Leaf4Hasher* leaves = nullptr;   // the worker's; null: the writer makes one per step
   bool check = false;              // the self-check: a memo hit is made again and compared
+  /// The description's oracle (D4, D18): every record written from the frame's full evaluations,
+  /// in the sort-everything paint order, with nothing kept, no memo and no resident record.
+  bool oracle = false;
 };
 
 class Writer {
@@ -192,6 +195,8 @@ class Writer {
   /// The overlay of scene k in paint order: resident records by reference to the generation's
   /// slots, a varying node's by reference to its kept block.
   std::shared_ptr<const OverlayStep> overlay_step(std::size_t k);
+  /// The oracle's overlay of scene k (FrameContext::oracle).
+  std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
   /// Scene k's overlay header (D18): the view group's world transform as a 2D affine and its
   /// inherited stroke scale; none without a view group.

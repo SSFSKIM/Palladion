@@ -250,7 +250,7 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
-  if (overlay && o_.constant_geometry[i]) {
+  if (overlay && !ctx_.oracle && o_.constant_geometry[i]) {
     if (!clipped) return constant_geometry(n, i).ref;
     if (memos && memos->narrow.on()) return narrowed(n, i, constant_identity(i), true);
   } else if (memos && memos->narrow.on()) {
@@ -913,6 +913,21 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   return out;
 }
 
+std::shared_ptr<const OverlayStep> Writer::oracle_step(std::size_t k) {
+  const Scene& sc = *scenes_[k];
+  auto block = std::make_shared<std::vector<Draw2>>();
+  paint(sc, e_.roots, [&](std::uint32_t i) {
+    const eval::NodePrep& p = prep(i);
+    if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
+    draws(node(sc, i), i, times_[k], node(sc, i).world, *block, &sc, k);
+  });
+  finite_ = finite_ && finite_draws(*block);
+  std::vector<const Draw2*> list;
+  list.reserve(block->size());
+  for (const Draw2& d : *block) list.push_back(&d);
+  return make_overlay_step(std::move(list), {std::move(block)}, header(k));
+}
+
 std::optional<OverlayHeader> Writer::header(std::size_t k) {
   if (e_.view_group == eval::kWorldFrame) return std::nullopt;
   const EvaluatedNode& g = node(*scenes_[k], e_.view_group);
@@ -922,7 +937,9 @@ std::optional<OverlayHeader> Writer::header(std::size_t k) {
 std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
   std::vector<std::shared_ptr<const OverlayStep>> steps;
   const std::size_t first = unresolved_.size();
-  if (o_.overlay_resident) {
+  if (ctx_.oracle) {
+    for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(oracle_step(k));
+  } else if (o_.overlay_resident) {
     // One realization whatever the instant; its curves named unresolved at the frame's instants.
     const ResidentOverlay& r = resident_overlay();
     for (std::size_t k = 0; k < scenes_.size(); ++k)

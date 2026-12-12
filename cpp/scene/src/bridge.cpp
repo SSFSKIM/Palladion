@@ -6,6 +6,7 @@
 #include <flatbuffers/flatbuffers.h>
 
 #include "palladion/ir/verifier.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/hashes.h"
 
 namespace palladion::scene {
@@ -391,8 +392,14 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   s.overlay = std::make_unique<S::OverlaySectionT>();
   for (const auto& step : d.overlay) {
     auto o = std::make_unique<S::OverlayStepT>();
-    if (step)
-      for (const Draw2* r : step->draws) o->draws.push_back(draw2d(*r));
+    if (step) {
+      for (const Draw2* r : step->draws) {  // a draw in view composed (D18): as production writes it
+        if (r->place != Place::InView)
+          o->draws.push_back(draw2d(*r));
+        else if (const std::optional<Draw2> c = composed_draw(*r, step->header))
+          o->draws.push_back(draw2d(*c));
+      }
+    }
     s.overlay->steps.push_back(std::move(o));
   }
   flatbuffers::FlatBufferBuilder fbb(4096);

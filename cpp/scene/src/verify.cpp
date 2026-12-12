@@ -13,6 +13,7 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/scene_cache.h"
+#include "compare.h"
 
 namespace palladion::scene {
 
@@ -164,9 +165,24 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         }
         return;
       }
-      if (to_snapshot(*got) != *want) {
+      // Against production: byte for byte, or after composing where a draw is in view (D18).
+      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps);
+      if (!c.difference.empty()) {
         ++r.differing;
-        example(at + ": the description's bytes differ from the snapshot's");
+        example(at + ": " + c.difference);
+      }
+      r.composed_values += c.composed;
+      r.largest_composed_ratio = std::max(r.largest_composed_ratio, c.largest_ratio);
+      if (!got->overlay.empty() && got->overlay[0]->header) {
+        // With a view group, the description's own definition is its oracle's (D18): the same
+        // writer over the full evaluations with nothing kept, digest and entities equal.
+        r.view_group = true;
+        const auto oracle = worker.describe_oracle(f, mode.steps);
+        const std::string d = oracle ? detail::compare_with_oracle(*got, *oracle) : "its oracle refused the frame";
+        if (!d.empty()) {
+          ++r.differing;
+          example(at + ": " + d);
+        }
       }
       digests[pos] = got->digest;
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
@@ -212,6 +228,9 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.refused_past_switch += l.r.refused_past_switch;
     r.oracle_frames += l.r.oracle_frames;
     r.shortcut += l.r.shortcut;
+    r.composed_values += l.r.composed_values;
+    r.largest_composed_ratio = std::max(r.largest_composed_ratio, l.r.largest_composed_ratio);
+    r.view_group = r.view_group || l.r.view_group;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);
     r.scene_copies += l.counts.scene_copies;
@@ -237,10 +256,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.merged;
       example("digest " + hex(digest) + " holds frames of " + std::to_string(ks.size()) + " production keys");
     }
+  // With a view group the description's key is finer than production's where a camera moves by
+  // less than a float32 step of every transform, or a group and its content move oppositely
+  // (D18): a split is counted apart and allowed; a merge is not.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
-      ++r.split;
-      example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
+      ++(r.view_group ? r.split_view : r.split);
+      if (!r.view_group)
+        example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
     }
   return r;
 }
@@ -248,6 +271,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
+         (r.view_group ? " (allowed with a view group " + std::to_string(r.split_view) + ")" : std::string()) +
          ", merged " + std::to_string(r.merged) + ", past_switch " + std::to_string(r.refused_past_switch) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
@@ -255,7 +279,8 @@ std::string summary(const VerifyResult& r) {
          ", kept " + std::to_string(r.records_kept) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
          "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
          std::to_string(r.narrow.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
-         std::to_string(r.lattice.misses) + ", largest worker state " + std::to_string(r.max_state_bytes) + " bytes)";
+         std::to_string(r.lattice.misses) + ", composed values " + std::to_string(r.composed_values) +
+         " (largest " + std::to_string(r.largest_composed_ratio) + " of the bound), largest worker state " + std::to_string(r.max_state_bytes) + " bytes)";
 }
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,

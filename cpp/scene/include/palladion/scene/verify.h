@@ -54,6 +54,14 @@ struct VerifyResult {
   /// are never compared, so a dense frame past it costs production nothing.
   std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
+  /// With a view group (D18): such classes, allowed (the description's key is finer where a camera
+  /// moves by less than a float32 step, or a group and its content move oppositely), not in ok().
+  std::uint64_t split_view = 0;
+  bool view_group = false;   // a described frame had an overlay header
+  /// The composed values compared with production under the bound, and the largest difference
+  /// seen over its bound (D18; under 1 when every one is within it).
+  std::uint64_t composed_values = 0;
+  double largest_composed_ratio = 0;
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker

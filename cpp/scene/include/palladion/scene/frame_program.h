@@ -171,6 +171,10 @@ struct WorkerCounts {
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them
   std::uint64_t overlay_groups_hashed = 0;  // of which hashed again: the rest kept from the scene's previous instant
+  /// Under the self-check: the composed values compared with production under the bound (D18),
+  /// and the largest difference seen over its bound.
+  std::uint64_t composed_values = 0;
+  double largest_composed_ratio = 0;
   std::uint64_t overlay_leaves_hashed = 0;  // leaves of four records made (D18): a whole group's, or a record's written again
   /// The overlay steps' paint walks (D6): the items they visited (a run of resident nodes, a node,
   /// a visibility check, a mover's insertion), never one per visible resident draw; the movers (a
@@ -203,6 +207,12 @@ class Worker {
   /// trunk writes (SCHEMA_MEMBER_UNIMPLEMENTED, naming the nodes; counts().refused_past_switch).
   std::shared_ptr<const FrameDescription> describe(std::int64_t frame, std::uint32_t shutter_steps,
                                                    ir::Diagnostics& diagnostics);
+
+  /// The description's oracle (D4, D18): the frame's full evaluation at every shutter step, written
+  /// by the same writer with nothing kept, no memo and no resident record, in the paint order of
+  /// the sort-everything walk. Nothing for a frame describe() refuses before evaluating, or one the
+  /// writer refuses; describe() equals it byte for byte, entities included.
+  std::shared_ptr<const FrameDescription> describe_oracle(std::int64_t frame, std::uint32_t shutter_steps) const;
 
   /// Its counters, the memos' included.
   WorkerCounts counts() const;
