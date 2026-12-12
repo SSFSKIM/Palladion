@@ -1,0 +1,2 @@
+suite {'padding': 26, 'one-frame': 95, 'breaks a group apart': 4, 'cannot find in scene': 2}
+natives {'one-frame': 101, 'padding': 19, 'breaks a group apart': 10, 'cannot find in scene': 17}

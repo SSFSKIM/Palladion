@@ -35,6 +35,9 @@ A case holds:
   carries an updater, and live whether a copy it updated in some frame carried an updater that
   was not suspended. `live` is evidence of the line a case stands for, not a quantity the
   engine reproduces.
+- with `clock` (opt-in, so a golden without it keeps its bytes), per play `written`, the frames the
+  renderer writes (a frame a step; a static wait's frozen frames at once), and `time`, the renderer's
+  clock after the play;
 - `line`: the sentence of the ruling (`AD7`, `AD13`) the case stands for.
 
 A case also has `expect`, a predicate over its own recorded reads (`Reads`), stated before
@@ -140,6 +143,10 @@ class Reads:
     def frames(self, p=0) -> int:
         return self.plays[p]["frames"]
 
+    def written(self, p=0) -> int:
+        """The frames the renderer wrote for play p (a case recorded with `clock`)."""
+        return self.plays[p]["written"]
+
 
 def _settle(media: str) -> None:
     config.dry_run, config.disable_caching, config.media_dir = True, True, media
@@ -148,8 +155,11 @@ def _settle(media: str) -> None:
 
 
 def record(name: str, line: str, steps: list, plays: list, watch: list, expect, add=(), extra=None,
-           fps: int = FPS) -> dict:
-    """Plays one case through a real Scene (the module's docstring) and returns its golden."""
+           fps: int = FPS, clock: bool = False) -> dict:
+    """Plays one case through a real Scene (the module's docstring) and returns its golden. With `clock`,
+    each play also records `written`, the frames the renderer writes for it (`add_frame`'s `num_frames`
+    summed: a frame a step, or a static wait's frozen frames at once), and `time`, the renderer's clock
+    after it."""
     _LIVE.clear()
     CALLS["n"] = 0
     result: dict = {}
@@ -163,6 +173,14 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
             self._watched = watched
             self._units = None
             result["plays"] = []
+            if clock:
+                renderer, add_frame = self.renderer, self.renderer.add_frame
+
+                def counted(frame, num_frames=1):
+                    if not renderer.skip_animations:
+                        self._cur["written"] += num_frames
+                    return add_frame(frame, num_frames=num_frames)
+                renderer.add_frame = counted
             for spec in plays:
                 names = spec["play"] if isinstance(spec, dict) else spec
                 if isinstance(spec, dict) and spec.get("steps"):
@@ -171,7 +189,7 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
                     self.remove(*[objs[n] for n in spec["remove"]])
                 if isinstance(spec, dict) and spec.get("add"):
                     self.add(*[objs[n] for n in spec["add"]])
-                self._cur = {"points": [], "style": [], "present": [], "calls": [], "leaves": None}
+                self._cur = {"points": [], "style": [], "present": [], "calls": [], "leaves": None, "written": 0}
                 CALLS["n"] = 0
                 self.play(*[objs[n] for n in names])
                 self._read()  # after `play` returns: finish, clean-up and the resume of updaters
@@ -181,6 +199,7 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
                 cur["frames"] = len(cur["points"]) - 1
                 cur["run_time"] = float(self.duration)
                 cur["members"] = cur["counts"][0]  # at the play's first read
+                cur["time"] = float(self.renderer.time)
                 result["plays"].append(cur)
 
         def begin_animations(self):
@@ -245,7 +264,8 @@ def record(name: str, line: str, steps: list, plays: list, watch: list, expect, 
             "runs": [{"frames": p["frames"], "run_time": p["run_time"], "members": p["members"],
                       "points": stored(p["points"]),
                       "style": styled(p["style"]), "present": p["present"], "calls": p["calls"],
-                      "live": p["live"]} for p in result["plays"]]}
+                      "live": p["live"], **({"written": p["written"], "time": p["time"]} if clock else {})}
+                     for p in result["plays"]]}
 
 
 def generate(stem: str, cases: list, generator: str) -> None:
