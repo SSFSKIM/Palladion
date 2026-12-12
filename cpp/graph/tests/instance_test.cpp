@@ -1567,6 +1567,90 @@ TEST(Snapshots, APackageRegisteredWhileFramesOfTheOldSnapshotAreInFlight) {
 }
 
 
+TEST(Snapshots, AnImplementationRegisteredAgainUnderItsNameIsNeverGivenAnotherRegistrationsPipelines) {
+  // Two registries, each registering t.offset with one module, its entries "main", "vs" and "fs" and its pipelines in
+  // one order: in A, a render pipeline into RGBA16Float, in B the same entries into RGBA8Unorm with blending. Names,
+  // modules and entries are all the same; the render state is not. A set warmed for B from A's must make B's own, and
+  // neither set serves the other's instance.
+  const std::shared_ptr<const gpu::ShaderModule> m = module("t.offset.shared");
+  const auto offset = [m](gpu::ColorTargetDesc target) {
+    return [m, target](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.offset") return std::nullopt;
+      Implementation i = impl("t.offset", "t.offset", "", {"t.rgba16", "", {}}, generic);
+      i.exec.modules = {m};
+      gpu::RenderPipelineDesc draw;
+      draw.module = m;
+      draw.vertex = "vs";
+      draw.fragment = "fs";
+      draw.colors = {target};
+      draw.label = "t.offset.draw";
+      i.exec.pipelines = {gpu::ComputePipelineDesc{m, "main", "t.offset.main"}, draw};
+      return i;
+    };
+  };
+  ExecOptions oa, ob;
+  oa.replace = offset({gpu::Format::RGBA16Float});
+  ob.replace = offset({gpu::Format::RGBA8Unorm, true, gpu::BlendFactor::SrcAlpha, gpu::BlendFactor::OneMinusSrcAlpha});
+  World w(false, DeviceClass::VulkanCore, oa);
+  const std::shared_ptr<const RegistrySnapshot> A = w.snapshot();
+  const std::shared_ptr<const Pipelines> PA = w.pipelines();
+  Registry rb;
+  register_exec(rb, ob);
+  const std::shared_ptr<const RegistrySnapshot> B = rb.freeze();
+  std::string e;
+  const std::shared_ptr<const Pipelines> PB = Pipelines::warm(*B, w.td->device(), PA.get(), &e);
+  ASSERT_TRUE(PB) << e;
+  // No item of B is one of A's, so nothing is shared, t.offset's pipelines included.
+  EXPECT_EQ(PB->created(), PB->size());
+  const std::vector<gpu::Pipeline*>* a = PA->of("t.offset", "t.offset");
+  const std::vector<gpu::Pipeline*>* b = PB->of("t.offset", "t.offset");
+  ASSERT_TRUE(a && b);
+  ASSERT_EQ(a->size(), 2u);
+  ASSERT_EQ(b->size(), 2u);
+  for (std::size_t k = 0; k < 2; ++k) EXPECT_NE((*a)[k], (*b)[k]) << k;
+  // Each set answers for its own registration of t.offset, and for no other.
+  EXPECT_EQ(PA->of(*A->implementation("t.offset", "t.offset")), a);
+  EXPECT_EQ(PB->of(*B->implementation("t.offset", "t.offset")), b);
+  EXPECT_FALSE(PA->of(*B->implementation("t.offset", "t.offset")));
+  EXPECT_FALSE(PB->of(*A->implementation("t.offset", "t.offset")));
+
+  // A graph of each registry instantiated against the other's set is refused, naming the implementation; with its own,
+  // it instantiates.
+  std::string pe;
+  const std::optional<ResolvedPreset> pb = preset_for(rb, w.cls, {}, 1, w.width, w.height, &pe);
+  ASSERT_TRUE(pb) << pe;
+  const ResolvedPreset pa = w.preset();
+  for (const auto& [reg, preset, own, other] : {std::tuple{A, &pa, PA, PB}, std::tuple{B, &*pb, PB, PA}}) {
+    const Graph g = chain(*reg, {{"t.offset", amount(0.5f)}});
+    const Canonical c = canonical(g);
+    const Lowered l = lower(c.shape, *preset, *reg);
+    ASSERT_TRUE(l.plan) << l.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx;
+    ctx.graph = &g;
+    ctx.canonical = &c;
+    ctx.plan = l.plan.get();
+    ctx.registry = reg;
+    ctx.preset = preset;
+    ctx.resolver = &res;
+    ctx.device = &w.td->device();
+    ctx.pipelines = other;
+    const Instantiated stale = instantiate(ctx);
+    EXPECT_FALSE(stale.instance);
+    EXPECT_NE(stale.error.find("from another registration of it"), std::string::npos) << stale.error;
+    EXPECT_NE(stale.error.find("t.offset"), std::string::npos) << stale.error;
+    ctx.pipelines = own;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    Runner run(*w.td);
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &pe);
+    ASSERT_FALSE(out.empty()) << pe;
+    EXPECT_EQ(all_completed(out), "");
+    run.release();
+  }
+}
+
+
 // ---- Reservations are the device's need; the plan never sees the device -------------------------------------------
 
 TEST(Reservation, EachUnitReservesItsDevicesNeedAndThePlanIsTheSameOnEveryDevice) {

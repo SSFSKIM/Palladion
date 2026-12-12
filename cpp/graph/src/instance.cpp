@@ -280,7 +280,9 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
-    if (std::string e = warmed(d.w, pn.shape.kind, impl->id); !e.empty()) return who(i) + ": " + e;
+    if (std::string e = warmed(d.w, pn.shape.kind, impl->id, ctx_.pipelines ? ctx_.pipelines->of(*impl) : nullptr);
+        !e.empty())
+      return who(i) + ": " + e;
     return size(d, pn.shape.kind);
   }
 
@@ -299,25 +301,30 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = ch.nodes;
     d.w.implementation = ch.id;
-    if (std::string e = warmed(d.w, "", ch.id); !e.empty()) return e;
+    if (std::string e = warmed(d.w, "", ch.id, ctx_.pipelines ? ctx_.pipelines->of(*F) : nullptr); !e.empty()) return e;
     std::string kind_name;
     for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
     return size(d, kind_name);
   }
 
-  /// The work's pipelines from the instance's set: an implementation that records and is not in it is refused here,
-  /// since a record callback creates nothing.
-  std::string warmed(Work& w, const std::string& kind, const std::string& id) {
+  /// The work's pipelines from the instance's set (`p`: what the set made for this very registered item): an
+  /// implementation that records and is not in it is refused here, since a record callback creates nothing; so is one
+  /// the set holds under the same name from another registration (a set warmed from another snapshot), whose pipelines
+  /// may differ in modules, entries, render state or order.
+  std::string warmed(Work& w, const std::string& kind, const std::string& id, const std::vector<gpu::Pipeline*>* p) {
     if (!ctx_.pipelines) return {};
-    if (const std::vector<gpu::Pipeline*>* p = ctx_.pipelines->of(kind, id)) {
+    if (p) {
       w.pipelines = *p;
       w.warmed = true;
       return {};
     }
     if (!w.exec->record) return {};
-    return (kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'") +
-           " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
-           "creates nothing";
+    const std::string what = kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'";
+    if (ctx_.pipelines->of(kind, id))
+      return what + " is in the instance's warmed pipelines from another registration of it (a set warmed from another "
+                    "registry snapshot), and its pipelines are not this one's";
+    return what + " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
+                  "creates nothing";
   }
 
   std::uint32_t commit(const Draft& d) {

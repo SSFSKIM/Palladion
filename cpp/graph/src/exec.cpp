@@ -94,18 +94,17 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
   auto out = std::make_shared<Pipelines>();
   out->device_ = &device;
   const gpu::DeviceClass cls = device.deviceClass();
-  const auto signature = [](const auto& d) {
-    std::string s = std::to_string(reinterpret_cast<std::uintptr_t>(d.module.get())) + ":";
-    if constexpr (std::is_same_v<std::decay_t<decltype(d)>, gpu::ComputePipelineDesc>) s += "c:" + d.entry;
-    else s += "r:" + d.vertex + ":" + d.fragment;
-    return s;
-  };
-  const auto make = [&](const Executable& e, std::string kind, std::string id, const std::string& who) {
+  // What `base` made is shared only for the same registered item: an implementation or fused form is immutable once
+  // registered and shared by pointer between every snapshot made from the builder that registered it, so the item is
+  // the executable's identity (its modules, entries, render state and pipeline order included). A set holds its items,
+  // so an item's address is never another's while a set that names it lives.
+  const auto make = [&](std::shared_ptr<const void> item, const Executable& e, std::string kind, std::string id,
+                        const std::string& who) {
     Entry entry;
-    for (const auto& desc : e.pipelines) entry.signature.push_back(std::visit(signature, desc));
+    entry.item = std::move(item);
     const Entry* old = nullptr;
     if (base)
-      if (auto it = base->entries_.find(std::pair(kind, id)); it != base->entries_.end() && it->second.signature == entry.signature)
+      if (auto it = base->entries_.find(std::pair(kind, id)); it != base->entries_.end() && it->second.item == entry.item)
         old = &it->second;
     if (old) {
       entry.made = old->made;
@@ -131,18 +130,28 @@ std::shared_ptr<const Pipelines> Pipelines::warm(const RegistrySnapshot& registr
     const Implementation& i = *ip;
     if (!i.runs_on(cls)) continue;
     if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
-    if (std::string e = make(i.exec, i.kind, i.id, "implementation '" + i.id + "' of kind '" + i.kind + "'"); !e.empty())
+    if (std::string e = make(ip, i.exec, i.kind, i.id, "implementation '" + i.id + "' of kind '" + i.kind + "'"); !e.empty())
       return fail(e);
   }
-  for (const FusedForm* f : registry.fused_forms())
+  for (const auto& [fid, f] : registry.fused_)
     if (f->runs_on(cls))
-      if (std::string e = make(f->exec, "", f->id, "fused form '" + f->id + "'"); !e.empty()) return fail(e);
+      if (std::string e = make(f, f->exec, "", f->id, "fused form '" + f->id + "'"); !e.empty()) return fail(e);
   return out;
 }
 
 const std::vector<gpu::Pipeline*>* Pipelines::of(std::string_view kind, std::string_view id) const {
   auto it = entries_.find(std::pair(std::string(kind), std::string(id)));
   return it == entries_.end() ? nullptr : &it->second.raw;
+}
+
+const std::vector<gpu::Pipeline*>* Pipelines::of(const Implementation& i) const {
+  auto it = entries_.find(std::pair(i.kind, i.id));
+  return it == entries_.end() || it->second.item.get() != &i ? nullptr : &it->second.raw;
+}
+
+const std::vector<gpu::Pipeline*>* Pipelines::of(const FusedForm& f) const {
+  auto it = entries_.find(std::pair(std::string(), f.id));
+  return it == entries_.end() || it->second.item.get() != &f ? nullptr : &it->second.raw;
 }
 
 std::uint32_t parts_of(std::uint64_t bytes, std::uint32_t record_bytes, std::uint64_t limit) {
