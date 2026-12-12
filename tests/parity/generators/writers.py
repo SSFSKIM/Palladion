@@ -12,9 +12,11 @@ state, which is what the next play's first frame shows of it; its `in_family` is
 scene. The columns:
 
 - `cx, cy, cz`: the centre, from the whole family's points; `width, height`: the family's bounding box;
-- `fill_r .. fill_a`, `stroke_r .. stroke_a`, `stroke_width`: the paint as Cairo draws it, from the object's first
-  family member that has points (the square, for both the square and its parent `VGroup`); the colour is rgb as
-  Manim stores it (sRGB-encoded, 0 .. 1), not linear light;
+- `fill_r .. fill_a`, `stroke_r .. stroke_a`, `stroke_width`: the paint Cairo is handed, from the object's first
+  family member that has points (the square, for both the square and its parent `VGroup`): Manim's stored
+  components, sRGB-encoded (not linear light), before Cairo clamps them, so under an unclamped rate a colour
+  component or an alpha can leave 0 .. 1 (reversed, unclamped `Indicate + animate` holds a blue component of
+  -0.905 at frame 20); compare them unclamped;
 - `in_family`: 1.0 if the object is in the scene's drawn family (`get_mobject_family_members`), else 0.0.
 
 The grammar's cases (`grammar()`): the object is a `Square(1.0, fill_opacity=0.5)` (`sq`) inside a `VGroup` with a
@@ -254,13 +256,13 @@ def play(spec, fps):
             "objects": {name: f64(rows + [STATE["after"][name]]) for name, rows in STATE["rows"].items()}}
 
 
-CHANGESPEED_NOTE = """What these three constructions show (not a rule of ChangeSpeed): a ChangeSpeed shorter than its
-play draws its animation's begin state from its own end to the play's end. Its composed rate is `np.piecewise` over
-the inner rate's value, and when that value is the int 1 the output array is int, truncating the last piece's
-value. Under {0.5: 2} the last piece gives 0.9999999999999999, so the begin state shows after the end, and at the
-finish `smooth(1)` (the int 1) gives 0, the begin state again at row N, while `linear` sees the float 1.0 and row N
-shows the end state. Under {0.5: 1.5} the last piece gives exactly 1, and the smooth inner rate's row N shows the
-end state."""
+CHANGESPEED_NOTE = """What these three constructions show (not a rule of ChangeSpeed), each shorter than its play.
+Its composed rate is `np.piecewise` over the inner rate's value, and when that value is the int 1 (a decorated rate
+at and above 1) the output array is int, truncating the last piece's value. Under {0.5: 2} the last piece gives
+0.9999999999999999, which truncates to 0: from its end to the play's end it draws its begin state, and at the finish
+`smooth(1)` (the int 1) gives 0, the begin state again at row N, while `linear` sees the float 1.0 and row N shows
+the end state. Under {0.5: 1.5} the last piece gives exactly 1: from its end to the play's end, and at row N, the
+smooth inner rate's case draws the end state."""
 
 
 # ---- the case grammar: V1's, from part 1's page (2026-12-12), over the class pairs with five or more owner plays

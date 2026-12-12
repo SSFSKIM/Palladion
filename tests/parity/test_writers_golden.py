@@ -6,7 +6,9 @@ tests compare the compile under `Scene(frame_clock="manim")` with it.
 
 Rows (the generator's docstring): per case, fps and watched object, N + 1 rows of the golden's `columns`; rows
 0 .. N - 1 (phase "frame") after each frame's update, row N (phase "after") the object's state once the play has
-returned, with `in_family` whether the play left it on the scene."""
+returned, with `in_family` whether the play left it on the scene. Paint values are Manim's stored, sRGB-encoded
+components before Cairo clamps them (a colour component or alpha can leave 0 .. 1 under an unclamped rate: a
+blue component of -0.905 in reversed, unclamped `Indicate + animate`): compare them unclamped."""
 from __future__ import annotations
 
 import base64
@@ -128,11 +130,15 @@ def test_golden_holds_exactly_the_grammar_in_order_with_its_specs():
         assert set(c["fps"]) == ({"15", "30", "60"} if i % 4 == 0 else {"30"}), name
 
 
-@pytest.mark.parametrize("name", [n for n, s in EXPECTED if "top" in s], ids=lambda n: n[:60])
+@pytest.mark.parametrize("name", [n for n, _ in EXPECTED], ids=lambda n: n[:60])
 def test_case_decodes_and_counts_are_manims(name):
+    """Every run of every case, counter-cases included: blanking a run or dropping its phase labels must fail this."""
     case = CASES[name]
-    run_time = max(duration(n) for n in case["spec"]["top"])
-    want = {"sq", "parent"} if name.startswith("animate on the parent") else {"sq"}
+    if "counter" in case["spec"]:
+        run_time, want = FRAMES[name] / 30, {o for _, o in V1[name]}
+    else:
+        run_time = max(duration(n) for n in case["spec"]["top"])
+        want = {"sq", "parent"} if name.startswith("animate on the parent") else {"sq"}
     for fps, run in case["fps"].items():
         n = run["frames"]
         assert n == len(np.arange(0, run_time, 1 / int(fps)))
@@ -199,8 +205,10 @@ def test_a_changespeed_shorter_than_its_play(rate, factor, after, last):
     state under {0.5: 2} and the end state under {0.5: 1.5}; row N, the finish's, is checked apart. A recording that
     froze at the begin state, or held the end state after a {0.5: 2} run, must fail this."""
     name = changespeed_name(rate, factor)
-    rt = CASES[name]["changespeed_run_time"]
-    assert X_RT / 2 < rt < X_RT  # the factor 2 or 1.5 over the second half shortens it
+    # The wrapper's run time, pinned here and not taken from the recording, so a wrong inner run time fails: the
+    # release times a speed ramp from 1 at 0 to `factor` at 0.5 by its mean speed, then the second half at `factor`.
+    rt = X_RT * (0.5 * 2.0 / (1.0 + factor) + 0.5 / factor)
+    assert np.isclose(CASES[name]["changespeed_run_time"], rt, rtol=0, atol=1e-12)
     v = rows(name)
     e = int(np.sum(np.arange(len(v) - 1) / 30 < rt))  # the frames inside its run
     assert np.all(np.diff(v[:e, X]) > 0.0) and 0.0 < v[e - 1, X] < 1.0
