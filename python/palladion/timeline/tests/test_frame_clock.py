@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import re
 
+import numpy as np
+
 import pytest
 
 import palladion as P
@@ -532,3 +534,233 @@ def test_f2_a_sequential_reached_only_through_sequentials_is_flattened_not_refus
     a, b = P.FadeIn(d, run_time=0.52), P.FadeIn(e, run_time=0.52)
     c = _compiler(monkeypatch, _manim(TL.Sequential(a, TL.Sequential(b))))
     assert [c.frames(x) for x in (a, b)] == [16, 16] and c.first_frame(b) == 16
+
+
+# -- F1: Manim's alpha over the root child (B4), compared in evaluation ------------------
+
+def _parity():
+    """tests/parity's evaluation and V10's measurement rule (`measure.agree`)."""
+    import sys
+    from pathlib import Path
+
+    here = Path(__file__).resolve().parents[4] / "tests" / "parity"
+    for p in (str(here), str(here / "scenes")):
+        if p not in sys.path:
+            sys.path.insert(0, p)
+    import evaluated
+    import measure
+    import registry
+
+    return evaluated, measure, registry, here
+
+
+def test_short_member_in_a_play_reads_as_manims_at_every_registered_frame(pld_ir) -> None:
+    """The Pictures acceptance: v10_composed.json's ShortMemberInAPlay, built under the option,
+    read by V10's rule (one pixel at 1080p) at each of its 54 registered frames."""
+    import json
+
+    evaluated, measure, registry, here = _parity()
+    golden = next(c for c in json.loads((here / "goldens" / "v10_composed.json").read_text())["cases"]
+                  if c["scene"] == "ShortMemberInAPlay")
+    entry = registry.BY_NAME["ShortMemberInAPlay"]
+    p = pld_ir.build(_short_member_in_a_play())
+    assert p.returncode == 0, p.stderr
+    package = pld_ir.tmp / "scene.pldn"
+    assert pld_ir.spans()[-1][1:] == (0, golden["frames"]) or golden["frames"] == 54
+    for frame, expected in zip(golden["registered"], golden["geometry"], strict=True):
+        got = evaluated.quantities(evaluated.draws(pld_ir.exe, package, frame), entry["quantities"])
+        for q, ours, manims in zip(entry["quantities"], got, expected, strict=True):
+            where = f"frame {frame}, {q.get('name', q['colour'])}"
+            assert (ours is None) == (manims is None), where
+            if manims is not None:
+                assert measure.agree(ours, manims), f"{where}: {measure.worst(ours, manims):.3f} px"
+
+
+T30 = 1 / 30
+
+
+def _centres(pld_ir, scene, frames) -> dict:
+    """Each colour's draw's centre (x, y) at each frame, from evaluation."""
+    evaluated, _, _, _ = _parity()
+    p = pld_ir.build(scene)
+    assert p.returncode == 0, p.stderr
+    out: dict = {}
+    for k in frames:
+        for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k):
+            if d["colour"] is not None and d["box"] is not None and d["opacity"] > 0:
+                x0, y0, x1, y1 = d["box"]
+                out.setdefault(d["colour"], []).append(((x0 + x1) / 2, (y0 + y1) / 2))
+    return {c: np.array(v) for c, v in out.items()}
+
+
+def _dot(colour, at=(0.0, 0.0, 0.0)):
+    return P.Dot(point=list(at), color=colour)
+
+
+def _sq(colour, at=(0.0, 0.0, 0.0)):
+    return P.Square(side_length=0.5, color=colour, **SOLID).move_to(list(at))
+
+
+def _moved(xy, start=None) -> np.ndarray:
+    return xy - (xy[0] if start is None else np.asarray(start))
+
+
+@pytest.mark.parametrize("label", ["t", "t*t"])
+def test_snap_an_undecorated_rate_overshoots_in_the_play_and_shows_f1_on_the_next(pld_ir, label) -> None:
+    """snap.py's scene (V10's `snap` case): a dot's 0.2 s leaf under f(t) = t or t*t beside a
+    0.25 s leaf (8 frames), then a 0.1 s play. Its alpha is k T / 0.2 unclamped, so it
+    overshoots at the play's last frame; the next play's first frame shows f(1) = 1."""
+    f = (lambda t: t) if label == "t" else (lambda t: t * t)
+    a, b, c = _dot(R), _sq(G, (0.0, -1.0, 0.0)), _sq(B, (0.0, -2.0, 0.0))
+    s = _manim(TL.Parallel(a.animate(run_time=0.2, rate_func=f).shift(P.RIGHT),
+                           b.animate(run_time=0.25).shift(P.UP)),
+               c.animate(run_time=0.1).shift(P.UP), mobjects=(a, b, c))
+    x = _moved(_centres(pld_ir, s, range(12))["red"])[:, 0]
+    want = [f(k * T30 / 0.2) for k in range(8)] + [1.0] * 4
+    np.testing.assert_allclose(x, want, atol=1e-5)
+    assert x[7] > 1.0  # the overshoot (1.1667, 1.3611)
+
+
+SUCCESSION_OUT = {  # succession.out: Manim's (x of a, x of b) at frames 0..8, 8 the next play's first frame
+    "linear": [(0.0, 0.0), (0.303030303, 0.0), (0.606060606, 0.0), (0.909090909, 0.0), (1.0, 0.166666667),
+               (1.0, 0.404761905), (1.0, 0.642857143), (1.0, 0.880952381), (1.0, 1.0)],
+    "smooth": [(0.0, 0.0), (0.041997566, 0.0), (0.188216746, 0.0), (0.604105859, 0.0), (1.0, 0.256590111),
+               (1.0, 0.724569864), (1.0, 0.926275608), (1.0, 0.988668179), (1.0, 1.0)],
+}
+
+
+@pytest.mark.parametrize("rate", sorted(SUCCESSION_OUT))
+def test_a_succession_composes_from_its_alpha_on_the_plays_frames(pld_ir, rate) -> None:
+    """succession.py's scene (V10's `succession` cases): a 0.11 s and a 0.14 s linear member in
+    a 0.25 s play (8 frames), under a linear and a smooth group rate function."""
+    a, b, c = _dot(R), _dot(G, (0.0, 1.0, 0.0)), _sq(B, (0.0, -2.0, 0.0))
+    g = P.Succession(a.animate(run_time=0.11, rate_func=P.linear).shift(P.RIGHT),
+                     b.animate(run_time=0.14, rate_func=P.linear).shift(P.RIGHT),
+                     rate_func=P.linear if rate == "linear" else P.smooth)
+    s = _manim(g, c.animate(run_time=0.1).shift(P.UP), mobjects=(a, b, c))
+    got = _centres(pld_ir, s, range(9))
+    xa, xb = _moved(got["red"])[:, 0], _moved(got["green"])[:, 0]
+    np.testing.assert_allclose(np.stack([xa, xb], axis=1), SUCCESSION_OUT[rate], atol=1e-5)
+
+
+def test_a_play_and_waits_shorter_than_a_frame_and_a_zero_length_member(pld_ir, monkeypatch) -> None:
+    """V10's `subframe` case: a 0.02 s play, a 0.02 s static wait and a 0.02 s stepped wait, each
+    one frame; then a group whose zero-length member shows its end from the group's first frame."""
+    a, b = _dot(R), _dot(G, (0.0, -1.0, 0.0))
+    static, stepped = TL.Wait(0.02), TL.Wait(0.02)
+    group = P.AnimationGroup(a.animate(run_time=0, rate_func=P.linear).shift(P.UP),
+                             b.animate(run_time=0.25, rate_func=P.linear).shift(P.RIGHT))
+    s = _manim(a.animate(run_time=0.02, rate_func=P.linear).shift(P.RIGHT), static, stepped, group, TL.Wait(0.1),
+               mobjects=(a, b))
+    _declaring(b, lambda compiler: compiler.declare_steps(b.node, (stepped, stepped)))
+    c = _compiler(monkeypatch, s)
+    assert [c.frames(x) for x in (s.timeline.items[0], static, stepped, group)] == [1, 1, 1, 8]
+    got = _centres(pld_ir, s, range(13))
+    xa, ya = _moved(got["red"])[:, 0], _moved(got["red"])[:, 1]
+    np.testing.assert_allclose(xa, [0.0] + [1.0] * 12, atol=1e-5)  # the play's one frame, then f(1)
+    np.testing.assert_allclose(ya, [0.0] * 3 + [1.0] * 10, atol=1e-5)  # from the group's first frame (3)
+    xb = _moved(got["green"])[:, 0]
+    np.testing.assert_allclose(xb, [0.0] * 3 + [k * T30 / 0.25 for k in range(8)] + [1.0] * 2, atol=1e-5)
+
+
+def test_a_lagged_group_in_a_play_that_is_not_whole_frames(pld_ir) -> None:
+    """V10's `lagged` case: three linear 1 s shifts at lag 0.3 given run_time 0.55 s, 17 frames;
+    each member's alpha clip(alpha_group · 1.6 − start, 0, 1), alpha_group = k T / 0.55."""
+    a, b, c = _dot(R), _dot(G, (0.0, -1.0, 0.0)), _dot(B, (0.0, -2.0, 0.0))
+    g = P.LaggedStart(*(m.animate(rate_func=P.linear).shift(P.RIGHT) for m in (a, b, c)), lag_ratio=0.3, run_time=0.55)
+    s = _manim(g, TL.Wait(0.1), mobjects=(a, b, c))
+    got = _centres(pld_ir, s, range(19))
+    ag = np.array([k * T30 / 0.55 for k in range(17)] + [1.0, 1.0])
+    want = np.clip(ag[:, None] * 1.6 - np.array([0.0, 0.3, 0.6])[None, :], 0.0, 1.0)
+    for col, colour in enumerate(("red", "green", "blue")):
+        np.testing.assert_allclose(_moved(got[colour])[:, 0], want[:, col], atol=1e-5)
+
+
+def test_two_succession_members_on_one_object_absolute(pld_ir) -> None:
+    """V10's `succession_one_object (absolute; part 1's acceptance case)`: move_to (1, 0) in
+    0.13 s, then move_to (0, 1) in 0.12 s, one dot, a 0.25 s play: only the windows are tested."""
+    a = _dot(R)
+    g = P.Succession(a.animate(run_time=0.13, rate_func=P.linear).move_to([1.0, 0.0, 0.0]),
+                     a.animate(run_time=0.12, rate_func=P.linear).move_to([0.0, 1.0, 0.0]))
+    s = _manim(g, TL.Wait(0.1), mobjects=(a,))
+    got = _moved(_centres(pld_ir, s, range(9))["red"])
+    want = []
+    for ag in [k * T30 / 0.25 for k in range(8)] + [1.0]:
+        tau = ag * 0.25
+        if tau < 0.13:
+            want.append((tau / 0.13, 0.0))
+        else:
+            u = min((tau - 0.13) / 0.12, 1.0)
+            want.append((1 - u, u))
+    np.testing.assert_allclose(got, want, atol=1e-5)
+
+
+# -- succession()'s refusals under the option (limit (f)) ------------------------------------
+
+def _swap(r):
+    return P.ReplacementTransform(P.Square(), P.Circle(), run_time=r)
+
+
+def _fade(r):
+    return P.FadeIn(P.Dot(), run_time=r)
+
+
+def _succession(clock, *members):
+    s = TL.Scene(fps=30, frame_clock=clock)
+    s.timeline = TL.Sequential(P.Succession(*members))
+    return s
+
+
+def test_a_successions_elastic_length_or_anchored_member_meets_f2_first() -> None:
+    """The default clock's two wordings (write the members in a Sequential) are never reached
+    under the option: F2 refuses first, with a remedy that builds there."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.timeline = TL.Sequential(P.Succession(_fade(1), _fade(1), run_time=(1, 2)))
+    _refused(s, r"Succession at .*test_frame_clock\.py:\d+ has an elastic run_time \(1, 2\): .* Give it a fixed "
+                r"run_time\.")
+    s.timeline = TL.Sequential(P.Succession(_fade(1), _fade(1), run_time=1))
+    s.to_wire()
+    _refused(_succession("manim", _fade(1), _fade(1).at(2.0)),
+             r"FadeIn at .*test_frame_clock\.py:\d+ is placed by \.at\(2\.0\), .* Remove the \.at\(\.\.\.\) and put a "
+             r"Wait of the gap before it\.")
+    _succession("manim", _fade(1), TL.Wait(1), _fade(1)).to_wire()
+
+
+def test_a_nested_group_whose_window_is_not_its_own_names_the_clock() -> None:
+    """0.1 s members: Manim's hand-offs (t = k T over np.arange, alpha t / R, time alpha ·
+    total) fall a frame from the members' own run times in whole frames, so the nested group's
+    window is not its own. The remedy as worded: the default clock builds it."""
+    def members():
+        return _fade(0.1), P.Succession(_fade(0.1), _fade(0.1)), _fade(0.1)
+
+    _refused(_succession("manim", *members()), re.escape(
+        "Succession: its member 2 (Succession) is a group with intervals of its own, and under Manim's frame clock "
+        "(Scene(frame_clock=\"manim\")) its window, frames 3 to 10 of the play, where Manim's progress hands off "
+        "to it and from it, is not its own run time of 0.2 s in whole frames from a frame, so its "
+        "intervals cannot be placed there. Use the default clock: drop frame_clock=\"manim\"."))
+    _succession("exact", *members()).to_wire()
+
+
+def test_a_member_not_a_value_of_its_progress_whose_window_is_not_its_own_names_the_clock() -> None:
+    """23/30 s: 23 · (1/30) < 23/30 in floats, so Manim hands off a frame late (24, not 23)."""
+    def members():
+        return _fade(23 / 30), _swap(23 / 30), _fade(23 / 30)
+
+    _refused(_succession("manim", *members()), re.escape(
+        "ReplacementTransform in Succession: under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, "
+        "frames 24 to 47 of the play, where Manim's progress hands off to it and from it, is not its own run time "
+        "of 0.7666666666666667 s in whole frames from a frame, and its motion is not a value of its progress, so the "
+        "group's clock cannot be applied to it. Use the default clock: drop frame_clock=\"manim\"."), TypeError)
+    _succession("exact", *members()).to_wire()
+
+
+def test_members_that_take_no_frame_and_fold_name_the_frame_and_the_property_to_reach() -> None:
+    """No single edit builds every fold (a member given a frame is then judged by its window), so
+    the refusal states the property; the test applies its plainest instance."""
+    _refused(_succession("manim", _fade(1), _swap(0), _fade(0), _fade(1)), re.escape(
+        "Succession: members 2 (ReplacementTransform, run_time 0.0 s), 3 (FadeIn, run_time 0.0 s) take no frame of "
+        "their own under Manim's frame clock (Scene(frame_clock=\"manim\")), whose frames are 0.0333333 s, so they "
+        "finish at one frame in member order, and ReplacementTransform is not a value of its progress, so its finish "
+        "cannot be folded with the others into one step. Give ReplacementTransform a window of its own: its whole "
+        "run time on frames of the play, from a frame on."))
+    _succession("manim", _fade(1), _swap(1), _fade(0), _fade(1)).to_wire()
