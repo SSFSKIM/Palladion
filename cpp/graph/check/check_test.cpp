@@ -207,6 +207,11 @@ TEST(Forms, Unorm8EncodeAtEveryHalfCodePoint) {
     ASSERT_EQ(j % 4 < 2, double(x) * 510.0 < double(2 * k + 1)) << j;
     ASSERT_EQ(unorm8_code_exact(x), j % 4 < 2 ? k : k + 1) << j;
     EXPECT_EQ(unorm8_code_fused(x), unorm8_code(x)) << std::hex << word(x);
+    // A deviation exactly at the immediate binary32 predecessor of the point (j % 4 == 1) for k = 0 and k = 128 to 254,
+    // and nowhere else.
+    const bool deviates_here = j % 4 == 1 && (k == 0 || k >= 128);
+    EXPECT_EQ(unorm8_code(x) != unorm8_code_exact(x), deviates_here) << "k " << k << ", input " << j % 4 << ", "
+                                                                    << std::hex << word(x);
     if (unorm8_code(x) != unorm8_code_exact(x)) {
       EXPECT_EQ(unorm8_code(x), unorm8_code_exact(x) + 1) << std::hex << word(x);
       char s[48];

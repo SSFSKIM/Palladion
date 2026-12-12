@@ -393,7 +393,8 @@ constexpr RootsVariant kRootsVariants[] = {{"output", false, false, false},
                                            {"ids", true, false, false},
                                            {"cache", false, true, false},
                                            {"ids+cache", true, true, false},
-                                           {"ids-at-source", false, false, true}};
+                                           {"ids-at-source", false, false, true},
+                                           {"ids+cache+ids-at-source", true, true, true}};
 
 std::vector<Run> roots_runs() {
   std::vector<Run> out;

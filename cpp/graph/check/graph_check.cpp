@@ -10,6 +10,7 @@
 
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <fstream>
 
 #include "arms.h"
@@ -142,11 +143,23 @@ TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// The acceptance runs' captures, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and helper): the
+// oracle and poison passes cross-check every required case.
 testkit::Case whole_job() {
   return [](gpu::Device& d) {
     EXPECT_TRUE(validated(d));
     const Exec ex = exec(d);
-    return ex.device ? job_captures(ex) : testkit::Captures{};
+    if (!ex.device) return testkit::Captures{};
+    testkit::Captures out = job_captures(ex);
+    const std::vector<float> in = unorm8_boundary_inputs();
+    std::string error;
+    const std::vector<std::uint32_t> w = run_unorm8_probe(d, palladion::graph::shaders::unorm8_check(), in, {}, &error);
+    EXPECT_EQ(error, "");
+    EXPECT_EQ(unorm8_mismatches(in, w), "") << "the device's 8-bit encode is not the model's";
+    std::vector<std::uint8_t> bytes(w.size() * 4);
+    if (!w.empty()) std::memcpy(bytes.data(), w.data(), bytes.size());
+    out.push_back(std::move(bytes));
+    return out;
   };
 }
 
