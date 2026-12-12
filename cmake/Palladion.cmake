@@ -12,6 +12,12 @@
 # expression kernels (FD11) is a run-time compiler option and is unaffected.
 
 option(PALLADION_SANITIZE "Build with AddressSanitizer and UndefinedBehaviorSanitizer" OFF)
+# ThreadSanitizer, its own option: it cannot share a binary with AddressSanitizer, and PALLADION_SANITIZE means that
+# pair to the directories that test it for their own setup (the preset thread-sanitize; C12 N2's request 7).
+option(PALLADION_THREAD_SANITIZE "Build with ThreadSanitizer" OFF)
+if(PALLADION_SANITIZE AND PALLADION_THREAD_SANITIZE)
+  message(FATAL_ERROR "PALLADION_SANITIZE and PALLADION_THREAD_SANITIZE cannot be on together: ThreadSanitizer cannot share a binary with AddressSanitizer")
+endif()
 
 set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -55,6 +61,10 @@ if(PALLADION_SANITIZE)
   add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:${_pld_san};-O1>")
   add_link_options(-fsanitize=address,undefined)
 endif()
+if(PALLADION_THREAD_SANITIZE)
+  add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX,OBJC,OBJCXX>:-fsanitize=thread;-fno-omit-frame-pointer;-O1>")
+  add_link_options(-fsanitize=thread)
+endif()
 
 # A lock change moves the install: refuse a build directory configured for another.
 set_property(DIRECTORY "${CMAKE_SOURCE_DIR}" APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
@@ -67,7 +77,7 @@ if(DEFINED CACHE{PALLADION_CONFIGURED_INSTALL} AND NOT PALLADION_CONFIGURED_INST
   # and this project's options stay.
   get_cmake_property(_pld_cache_vars CACHE_VARIABLES)
   foreach(v IN LISTS _pld_cache_vars)
-    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT)$")
+    if(NOT v MATCHES "^CMAKE_" AND NOT v MATCHES "^PALLADION_(SANITIZE|THREAD_SANITIZE|INSTALL|COMPILER|TEST_TIMEOUT)$")
       unset(${v} CACHE)
     endif()
   endforeach()
@@ -128,7 +138,7 @@ endif()
 function(_pld_default_test_timeouts dir)
   set(bound "${PALLADION_TEST_TIMEOUT}")
   if(bound STREQUAL "")
-    if(PALLADION_SANITIZE)
+    if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
       set(bound 1800)
     else()
       set(bound 600)
@@ -148,11 +158,12 @@ function(_pld_default_test_timeouts dir)
 endfunction()
 cmake_language(DEFER DIRECTORY "${CMAKE_SOURCE_DIR}" CALL _pld_default_test_timeouts "${CMAKE_SOURCE_DIR}")
 
-if(PALLADION_SANITIZE)
+if(PALLADION_SANITIZE OR PALLADION_THREAD_SANITIZE)
   # GoogleTest compiled here, with this build's compiler and sanitizer flags
   # (deps.lock, googletest-src): libc++ marks a vector's spare capacity only in
   # instrumented code, so an uninstrumented GoogleTest growing a vector this
-  # binary also instantiates is reported as a container overflow that is not one.
+  # binary also instantiates is reported as a container overflow that is not one;
+  # and ThreadSanitizer sees only the memory accesses of instrumented code.
   if(NOT IS_DIRECTORY "${PALLADION_ENV_PALLADION_GTEST_SOURCE_DIR}")
     message(FATAL_ERROR "The dependency install has no googletest-src: run tools/bootstrap")
   endif()
