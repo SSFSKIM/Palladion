@@ -511,8 +511,9 @@ public:
         uint64_t load = 0;  // unguarded: threads x largest request, saturating
     };
     std::map<std::pair<uint32_t, uint64_t>, BumpState> bumpPools;
-    // The byte ranges fills and copies have written, by slot (an unguarded pool's header is written whole by one of
-    // them before the pool's pass), and the unguarded headers no recorded one covered yet, judged at submit.
+    // The byte ranges fills and copies have written, by slot, for the slots that can hold an unguarded pool's header
+    // (SlotFacts::bumpHeader: a ReadWrite use at kStageCompute alone, which an unguarded pool's use must be), and the
+    // unguarded headers no recorded one covered yet, judged at submit. Other slots' fills and copies cost nothing.
     struct ByteWrite {
         uint32_t pass;
         uint64_t begin, end;
@@ -1712,7 +1713,8 @@ bool ListImpl::copy(uint32_t pass, uint64_t srcOffset, uint64_t dstOffset, uint6
         if (s.kind == SlotKind::Bytes && t.kind == SlotKind::Bytes) {
             if (!size || size % 4 || srcOffset % 4 || dstOffset % 4) return "a copy's offsets and size are multiples of 4";
             if (srcOffset + size > s.bytes || dstOffset + size > t.bytes) return "a copy reaches past its slots";
-            rec->byteWrites[g.uses[pd.firstUse + uint32_t(dst)].slot].push_back({pass, dstOffset, dstOffset + size});
+            if (const uint32_t slot = g.uses[pd.firstUse + uint32_t(dst)].slot; rec->derived->slots[slot].bumpHeader)
+                rec->byteWrites[slot].push_back({pass, dstOffset, dstOffset + size});
             return {};
         }
         const SlotDecl& tex = s.kind == SlotKind::Texture ? s : t;
@@ -1744,7 +1746,8 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
         const SlotDecl& sd = g.slots[g.uses[pd.firstUse].slot];
         if (sd.kind != SlotKind::Bytes) return "a fill writes a byte slot";
         if (!size || offset + size > sd.bytes) return "a fill reaches past its slot";
-        rec->byteWrites[g.uses[pd.firstUse].slot].push_back({pass, offset, offset + size});
+        if (const uint32_t slot = g.uses[pd.firstUse].slot; rec->derived->slots[slot].bumpHeader)
+            rec->byteWrites[slot].push_back({pass, offset, offset + size});
         return {};
     }, [&](PassOpen& po) {
         po.dst = enc.view(0);
@@ -2823,5 +2826,12 @@ std::unique_ptr<Device> makeDevice(std::unique_ptr<BackendImpl> backend, const D
 
 Core& coreOf(Device& d) { return static_cast<DeviceImpl&>(d); }
 BackendImpl& backendOf(Device& d) { return *static_cast<DeviceImpl&>(d).backend_; }
+size_t trackedByteWrites(Recording& r) {
+    auto& ri = static_cast<RecordingImpl&>(r);
+    std::lock_guard<std::recursive_mutex> l(ri.dev->m_);
+    size_t n = 0;
+    for (const auto& [slot, w] : ri.byteWrites) n += w.size();
+    return n;
+}
 
 }  // namespace palladion::gpu::detail

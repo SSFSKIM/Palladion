@@ -258,5 +258,7 @@ public:
 Core& coreOf(Device&);
 // The device's backend, for the battery's hooks.
 BackendImpl& backendOf(Device&);
+// Testing: the fills' and copies' byte ranges a recording tracks for unguarded bump headers.
+size_t trackedByteWrites(Recording&);
 
 }  // namespace palladion::gpu::detail

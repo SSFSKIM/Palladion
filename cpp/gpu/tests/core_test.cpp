@@ -675,6 +675,25 @@ TEST(Recording, AnUnguardedPoolsHeaderIsWrittenWholeByAnEarlierFillOrCopyAndNeve
     }
 }
 
+// The header check costs nothing on a slot no unguarded pool can use: only fills and copies of a slot with a ReadWrite
+// use at kStageCompute alone are tracked (SlotFacts::bumpHeader); a graph of ordinary transfers tracks none.
+TEST(Recording, OnlyASlotThatCanHoldAnUnguardedHeaderTracksItsWrites) {
+    Fixture f;
+    Builder b;
+    const uint32_t plain = b.scratch(64), dst = b.scratch(64), pool = b.scratch(64), rendered = b.scratch(64),
+                   tex = b.texture();
+    b.fill(plain);                                                         // 0: not a header's slot
+    b.copy(plain, dst);                                                    // 1: nor this
+    b.fill(pool);                                                          // 2: a header's slot (pass 4)
+    b.fill(rendered);                                                      // 3: read-written at a fragment stage only
+    b.compute({{pool, RW, kStageCompute}});                                // 4
+    b.render({{rendered, RW, kStageFragment}, {tex, W, kStageColorTarget}});  // 5
+    const PassGraph g = b.build();
+    auto r = f.record(f.admit(), g);
+    ASSERT_EQ(r->refusal(), "");
+    EXPECT_EQ(detail::trackedByteWrites(*r), 1u) << "the fill of the slot an unguarded pool can use, alone";
+}
+
 TEST(Recording, AnUnguardedBumpPoolIsRefusedInANativePass) {
     Fixture f;
     Builder b;
