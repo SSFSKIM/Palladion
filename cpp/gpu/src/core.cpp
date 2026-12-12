@@ -416,6 +416,9 @@ public:
     uint32_t index = 0;
     uint32_t next = 0;  // the next pass to open, relative to the list's first
     bool ended = false;
+    bool recording = false;  // a pass was opened and the list has not finished (RecordingImpl::listsRecording)
+    // The list is no longer recorded (ended, refused, or of a recording that stopped): what its recording holds may go.
+    void finish(Deferred& d);
     std::vector<Command> commands;
     PassImpl enc;
     std::shared_ptr<NativeList> nat;  // the backend's recording of it (null on the trace device), until submitted
@@ -458,6 +461,11 @@ public:
     void refuseMemory(std::string why, Deferred& d);  // memory refused: Refused at once
     void stop(RecordingState st, std::string why, Deferred& d);
     void maybeDone(Deferred& d);
+    // What a done recording held goes back once no list of it is being recorded (gpu.h, Recording): a list counts from
+    // its first opened pass to its end, a refusal at it, or the recording's last handle (abandoned).
+    void releaseHeld(Deferred& d);
+    uint32_t listsRecording = 0;
+    bool releasePending = false;
     int32_t lastSubmitted() const;
     std::string slotName(uint32_t s) const {
         return s < labels.slots.size() && !labels.slots[s].empty() ? "'" + labels.slots[s] + "'" : std::to_string(s);
@@ -1160,13 +1168,9 @@ void RecordingImpl::stop(RecordingState st, std::string why, Deferred& d) {
     maybeDone(d);
 }
 
-void RecordingImpl::maybeDone(Deferred& d) {
-    if (doneFired) return;
-    const bool over = state_ == RecordingState::Refused || state_ == RecordingState::Dropped ||
-                      state_ == RecordingState::Submitted;
-    if (!over || settledCount < submittedCount) return;
-    doneFired = true;
-    if (state_ == RecordingState::Submitted) state_ = RecordingState::Done;
+void RecordingImpl::releaseHeld(Deferred& d) {
+    if (!releasePending || listsRecording > 0) return;
+    releasePending = false;
     // Release what it held: its slots' memory (kept slots stay with the frame, which holds them too), its surfaces,
     // its pins, its hold on stream regions.
     for (uint32_t s = 0; s < slots.size(); ++s) {
@@ -1189,6 +1193,22 @@ void RecordingImpl::maybeDone(Deferred& d) {
     }
     pins.clear();
     uploadingPins.clear();
+    if (counted) {
+        counted = false;
+        --frame->liveRecordings;
+        frame->maybeFinish(d);
+    }
+}
+
+void RecordingImpl::maybeDone(Deferred& d) {
+    if (doneFired) return;
+    const bool over = state_ == RecordingState::Refused || state_ == RecordingState::Dropped ||
+                      state_ == RecordingState::Submitted;
+    if (!over || settledCount < submittedCount) return;
+    doneFired = true;
+    if (state_ == RecordingState::Submitted) state_ = RecordingState::Done;
+    releasePending = true;
+    releaseHeld(d);
     Completion c;
     c.serial = lastSerial;
     c.outcome = Outcome::Completed;
@@ -1200,11 +1220,6 @@ void RecordingImpl::maybeDone(Deferred& d) {
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
     pendingErrors = 0;
     doneCompletion = c;
-    if (counted) {
-        counted = false;
-        --frame->liveRecordings;
-        frame->maybeFinish(d);
-    }
     dev->live_.erase(id_);
     if (doneHook) {
         auto fn = std::move(doneHook);
@@ -1294,8 +1309,10 @@ RecordingImpl::~RecordingImpl() {
     Deferred d;
     {
         std::lock_guard<std::recursive_mutex> l(dev->m_);
+        listsRecording = 0;  // its lists go with it: none is recorded any more
         if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
         else maybeDone(d);
+        releaseHeld(d);
     }
     orphan(d);
 }
@@ -1371,6 +1388,8 @@ bool PassImpl::check(Pipeline* p, uint32_t pushBytes, int indirectUse, const cha
         std::lock_guard<std::recursive_mutex> l(r.dev->m_);
         std::string why;
         const PassDecl& pd = r.graph->passes[pass];
+        // A recording that stopped records nothing more: its refusal (or the failure that stopped it) was counted once.
+        if (!r.live()) return false;
         if (!open) why = "the pass is not open";
         else if (!p) why = "no pipeline";
         else if (pushBytes > kPushBytes) why = "a pushed block of " + std::to_string(pushBytes) + " bytes (at most 128)";
@@ -1401,6 +1420,7 @@ void PassImpl::bump(const BumpPool& b) {
         std::string why;
         const bool guarded = b.form == BumpForm::Guarded;
         const UseDecl* u = b.use < pd.useCount ? &r.graph->uses[pd.firstUse + b.use] : nullptr;
+        if (!r.live()) return;  // a stopped recording records nothing more (its stop was counted once)
         if (!open) why = "the pass is not open";
         else if (!u) why = "use " + std::to_string(b.use) + " is not one of the pass's";
         else if (r.graph->slots[u->slot].kind != SlotKind::Bytes) why = "the pool's header is not in a Bytes slot";
@@ -1576,6 +1596,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                 lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
                 ++next;
                 ok = true;
+                if (!recording) recording = true, ++r.listsRecording;  // nothing it holds goes until the list finishes
                 enc.list = this, enc.pass = pass;
                 enc.pools.clear();
                 enc.open = kind == PassKind::Compute || kind == PassKind::Render || kind == PassKind::Native;
@@ -1734,6 +1755,13 @@ bool ListImpl::fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t valu
 bool ListImpl::handOff(uint32_t pass) { return open(pass, PassKind::HandOff, "handOff"); }
 bool ListImpl::timestamp(uint32_t pass) { return open(pass, PassKind::Timestamp, "timestamp"); }
 
+void ListImpl::finish(Deferred& d) {
+    if (!recording) return;
+    recording = false;
+    --rec->listsRecording;
+    rec->releaseHeld(d);
+}
+
 bool ListImpl::end() {
     RecordingImpl& r = *rec;
     Deferred d;
@@ -1749,18 +1777,24 @@ bool ListImpl::end() {
             ok = true;
             tlRecording = r.id_;  // what ending the native list raises is the recording's
         }
+        if (!ok) finish(d);  // not recorded any more: what a stopped recording held may go
     }
     runAll(d);
     if (ok) {
         if (!nat) nat = std::shared_ptr<NativeList>(r.dev->backend_->list({r.id_, index, r.graph}));  // a list of no pass
         if (nat) nat->end();
-        std::lock_guard<std::recursive_mutex> l(r.dev->m_);
-        if (r.live() && !ended) {
-            ended = true;
-            ++r.segs[r.derived->segmentOfList[index]].listsEnded;
-        } else {
-            ok = false;
+        Deferred d2;
+        {
+            std::lock_guard<std::recursive_mutex> l(r.dev->m_);
+            if (r.live() && !ended) {
+                ended = true;
+                ++r.segs[r.derived->segmentOfList[index]].listsEnded;
+            } else {
+                ok = false;
+            }
+            finish(d2);
         }
+        runAll(d2);
     }
     tlRecording = 0;
     return ok;

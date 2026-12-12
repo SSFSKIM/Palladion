@@ -7,6 +7,7 @@
 #include <cstring>
 #include <deque>
 #include <map>
+#include <set>
 #include <mutex>
 
 namespace palladion::gpu::trace {
@@ -86,6 +87,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::multimap<uint64_t, std::pair<uint64_t, std::unique_ptr<std::byte[]>>> freed;  // size -> id, bytes
     uint64_t nextId = 0, made = 0;
     uint64_t badFrees = 0;                 // frees of an id not live (unknown, or freed already)
+    std::set<uint64_t> placed;             // textures placed and not unplaced
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t clock = 1000;
 
@@ -116,6 +118,17 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         out.bytes = bytes;
         live[id] = std::move(mem);
         return true;
+    }
+
+    uint64_t placeTexture(const detail::Allocation& arena, uint64_t offset, const TextureDesc& d) override {
+        const uint64_t id = detail::BackendImpl::placeTexture(arena, offset, d);
+        std::lock_guard<std::mutex> l(m);
+        placed.insert(id);
+        return id;
+    }
+    void unplaceTexture(uint64_t id) override {
+        std::lock_guard<std::mutex> l(m);
+        placed.erase(id);
     }
 
     void free(const detail::Allocation& a) override {
@@ -262,6 +275,11 @@ std::shared_ptr<const detail::SubmissionRec> TraceDevice::submission(Serial seri
 uint64_t TraceDevice::liveAllocations() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->live.size();
+}
+
+uint64_t TraceDevice::placedTextures() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->placed.size();
 }
 
 uint64_t TraceDevice::badFrees() const {

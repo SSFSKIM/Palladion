@@ -72,6 +72,8 @@ public:
     uint64_t allocationsMade() const;
     // Frees of an allocation that is not alive (never made, or freed already): a core bug; tests check it is zero.
     uint64_t badFrees() const;
+    // Textures placed in arenas (texture slots) and not yet unplaced.
+    uint64_t placedTextures() const;
     // What the device reports as its validation (ValidationState; none by default).
     void setValidationState(const ValidationState&);
     // What the backend answers for a timestamp, as a Metal bracket check would: held, kTimestampNotYet (its check waits

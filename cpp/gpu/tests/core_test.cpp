@@ -13,6 +13,7 @@
 #include <functional>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace palladion::gpu {
@@ -721,6 +722,47 @@ TEST(Submit, NeverBlocksCompletesInSerialOrderAndMarkFollowsEverythingBefore) {
     // A mark with nothing outstanding completes at once.
     const Serial m2 = f.d().mark();
     EXPECT_EQ(f.d().finished(), m2);
+}
+
+// Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording): a render pass is
+// open on a later segment's texture slot, on this thread, when another thread delivers the failure of an earlier
+// segment. The recording stops (its later segments never run), the open pass records nothing more and its end()
+// touches nothing freed, and the texture and the slot's memory go back only once the list has ended.
+TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
+    Fixture f;
+    auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+    Builder b;
+    const uint32_t a = b.scratch(256), s = b.scratch(256), tex = b.texture();
+    b.compute({{a, W, kStageCompute}});                                // 0: segment 0
+    b.render({{s, W, kStageFragment}, {tex, W, kStageColorTarget}});  // 1: segment 1
+    b.lists({1}).segments({1});
+    const PassGraph g = b.build();
+    auto r = f.d().record(f.admit(), g);
+    ASSERT_EQ(r->refusal(), "");
+    PassEncoder* e0 = r->list(0)->compute(0);
+    ASSERT_TRUE(e0);
+    e0->end();
+    ASSERT_TRUE(r->list(0)->end());
+    const Serial s0 = f.submit(r, 0);
+    ASSERT_NE(s0, 0u);
+    PassEncoder* e1 = r->list(1)->render(1, std::array{Attachment{.use = 1}});
+    ASSERT_TRUE(e1);
+    ASSERT_EQ(f.t->placedTextures(), 1u);
+    ASSERT_EQ(f.t->bytes(*r, s).size(), 256u);
+    std::thread deliver([&] { f.t->complete(s0, true, "a fault"); });
+    deliver.join();
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("segment 0"), std::string::npos) << r->refusal();
+    EXPECT_EQ(f.t->placedTextures(), 1u) << "the texture was unplaced under the open pass";
+    EXPECT_EQ(f.t->bytes(*r, s).size(), 256u) << "the slot's memory went back under the open pass";
+    const uint8_t push[16] = {};
+    e1->draw(pipe.get(), push, 16, 3);  // records nothing more, and refuses nothing more
+    e1->end();
+    EXPECT_FALSE(r->list(1)->end()) << "a list of a stopped recording does not end as if it would run";
+    EXPECT_EQ(f.t->placedTextures(), 0u) << "the list has ended: its recording's texture goes back";
+    EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "and its slot's memory";
+    EXPECT_EQ(f.submit(r, 1), 0u) << "its later segment never runs";
+    EXPECT_EQ(f.d().errorCount(), 1u) << "the fault alone: the open pass's calls after it count nothing";
 }
 
 TEST(Submit, WaitThrowsOnAFailedSubmission) {

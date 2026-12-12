@@ -690,6 +690,13 @@ public:
     virtual void reject(std::string why) = 0;
 };
 
+// A recording's lifetime as its lists see it: nothing a recording holds is released while one of its lists is still
+// being recorded. A list is being recorded from its first opened pass until it ends, is refused, or the recording's
+// last handle goes (its lists go with it). When a segment fails or is rejected, or the recording is refused or
+// dropped, while another thread records a later list, what that verdict drops (a kept slot, a slot's memory, a placed
+// texture) goes back only once every such list has finished; until then a pass already open records nothing more
+// (its calls do nothing and count nothing, the stop having been counted once), and its end() and the list's end()
+// touch nothing freed. The list's end() then returns false: the list will not run.
 class Recording {
 public:
     virtual ~Recording() = default;
