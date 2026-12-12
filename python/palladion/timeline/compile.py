@@ -566,22 +566,20 @@ class Compiler(PresenceMixin):
                 old = self.member_clock[mid]
                 self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale)
 
-    # The gap's admitted pairs, closed by evidence: (leaf class, the keys it writes; Succession
-    # member class, the keys it writes), each pinned by a real-Scene run of that pair in the
-    # pinned release (gap_edges.out G2, f(t) = t, and G2c, smooth: a.animate.shift(RIGHT) listed
-    # before Succession(Wait(0.6), Rotate(a, PI/2, about_point=ORIGIN, run_time=0.4))). Every
-    # other pair is refused: from its start the release's member writes the whole object from its
-    # own begin copy toward its own target, so a property only the leaf wrote is pulled back (a
-    # builder's target is the object as it was when the builder was made). writers_partition.out
-    # 686-722's pair is two Transforms to copies, which the SDK writes only as two `.animate`
-    # builders of one object, refused in any placement.
-    _GAP_PAIRS = frozenset({("AnimationBuilder", frozenset({"translation"}), "Rotate", frozenset({"angle", "translation"}))})
+    # Members of one AnimationGroup that write one family in turn (their windows in the group's time
+    # do not overlap) are told apart only for a class pair a real-Scene run pins, every frame, N
+    # and visibility included (`(earlier class, later class)` -> its run). Every other pair of
+    # group members sharing a family is refused, in turn or not: a lagged member's window opens on
+    # its begin copy, taken when the group begins (writers_adversarial.out F2a, writers_partition.out
+    # R6), so a later whole-object writer resets what the earlier one drew. Succession members are
+    # general: each begins at its hand-off.
+    _GROUP_TURNS = {("MoveAlongPath", "MoveAlongPath"): "group_turns.out"}
 
     def _f1_cowrites(self) -> None:
         """Part 1's co-written objects (the frame-clock plan's section 10; page v3): under Manim's
-        frame clock no object two leaves of one play write on one frame is drawn, with one
-        exception, the gap. Each root play is read on its own (never through `_f1_items`, which
-        holds only a play's own leaves and lagged groups: f1_items_path.out). Refused by name,
+        frame clock no object two leaves of one play write on one frame is drawn. Each root play
+        is read on its own (never through `_f1_items`, which holds only a play's own leaves and
+        lagged groups: f1_items_path.out). Refused by name,
         each with the facts and no remedy (none keeps the release's frames): a `ChangeSpeed`
         anywhere (the release's frames for one depend on its speed profile's float rounding and
         its held rate's return type: changespeed_short.out, writers_edge.out C1-C8); two
@@ -595,16 +593,12 @@ class Compiler(PresenceMixin):
         object every frame, from its begin copy toward its target, so the last one listed is the
         object drawn; no per-property composition is that (writers_partition.out, writers_edge.out).
 
-        The gap, admitted only for a pair of `_GAP_PAIRS`: a leaf of the play itself shorter than
-        the play, and a member of a `Succession` of the play listed after it, writing one object
-        from frame S (0 < S < N) to the play's end, the only two writers of its family, each
-        writing exactly its keys of the pair. The release draws the leaf on every frame to S at its
-        alpha past 1 (its rate unclamped where undecorated) and the member from S, from the
-        leaf's value there (gap_edges.out G2, G2c). Here the leaf's clips run over the play's
-        first S frames at its raw alpha, with no snap to 1 at S (`_f1_gap`, read by `change`),
-        and the member's start at S from them (FromCurrent of the abutting clip). Refused where
-        S is the play's end (gap_edges.out G1u) or the member finishes before it, so that the leaf
-        would show again (writers_partition.out 541)."""
+        Members of one group are apart only where their windows in the group's time do not
+        overlap and their class pair is in `_GROUP_TURNS`; otherwise two members writing one
+        family are refused as members of one group. The gap's shape (a short top-level leaf and
+        a later Succession member on one object) was built for one pinned pair and withdrawn
+        (C3, 2026-12-12): gap_edges.out G1, G1u, G2 and G2c are AD18's named cases, and the
+        shape is refused here as any co-write."""
         from palladion.animation.speedmodifier import ChangeSpeed
         from palladion.mobject.animate import AnimationBuilder
 
@@ -615,10 +609,7 @@ class Compiler(PresenceMixin):
                     f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under Manim's "
                     "frame clock; the release's frames for one depend on its speed profile's float rounding and on "
                     "the return type of its held animation's rate function.")
-        f, T_ = self.core.frame, self._period()
         bounds_of = self.__dict__.get("_f1_bounds_of", {})
-        short = {id(a): iv for a, iv in self._f1_items}
-        gap: dict = {}
 
         def props(x) -> dict:
             """`(node id, property) -> node` of what `x` writes; a property of None stands for
@@ -648,7 +639,7 @@ class Compiler(PresenceMixin):
             if isinstance(x, AnimationGroup):
                 starts, ends, _, _ = _manim_timings(x)  # each member's window in the group's time
                 for k, m in enumerate(x.animations):
-                    units(m, entry, offset, "nested", None, out, lag + ((id(x), k, starts[k], ends[k]),))
+                    units(m, entry, offset, "nested", None, out, lag + ((id(x), k, starts[k], ends[k], x),))
                 return
             if isinstance(x, Wait):
                 return
@@ -680,18 +671,23 @@ class Compiler(PresenceMixin):
             def apart(u, w) -> bool:
                 if self._before(u["x"], w["x"]) or self._before(w["x"], u["x"]):
                     return True
-                # members of one group whose windows in the group's time do not meet (handoff_paths.out,
-                # winner: a member finished is applied at its end, and the later one, listed after it and
-                # starting where it ends, is drawn), or the lagged group's members as the compile places them
-                for (gu, ku, su, eu), (gw, kw, sw, ew) in zip(u["lag"], w["lag"]):
+                return turns(u, w) is True
+
+            def turns(u, w):
+                """True where `u` and `w` are members of one group taking turns as a pinned pair of
+                `_GROUP_TURNS`; the group where they are members of one group otherwise; else None."""
+                pair = (type(u["x"]).__name__, type(w["x"]).__name__)
+                pinned = pair in self._GROUP_TURNS or pair[::-1] in self._GROUP_TURNS
+                for (gu, ku, su, eu, g), (gw, kw, sw, ew, _) in zip(u["lag"], w["lag"]):
                     if gu != gw:
                         break
                     if ku != kw:
-                        return eu <= sw or ew <= su
+                        return True if pinned and (eu <= sw or ew <= su) else g
                 mu, mw = self.member_span.get(id(u["x"])), self.member_span.get(id(w["x"]))
-                return mu is not None and mw is not None and \
-                    self.member_group.get(id(u["x"])) is self.member_group.get(id(w["x"])) and \
-                    (mu[1] <= mw[0] or mw[1] <= mu[0])
+                g = self.member_group.get(id(u["x"]))
+                if mu is not None and mw is not None and g is not None and g is self.member_group.get(id(w["x"])):
+                    return True if pinned and (mu[1] <= mw[0] or mw[1] <= mu[0]) else g
+                return None
 
             builders = [u for u in us if isinstance(u["x"], AnimationBuilder)]
             for i, u in enumerate(builders):
@@ -732,42 +728,16 @@ class Compiler(PresenceMixin):
                     if hit is None or apart(u, w):
                         continue
                     n, m, rel = hit
-                    why = ""
-                    rivals = [v for v in writers if v is not u and v is not w and family(u, v) is not None]
-                    ku = {p for (_, p) in u["props"]}
-                    kw = {p for (_, p) in w["props"]}
-                    pair = (type(u["x"]).__name__, frozenset(ku), type(w["x"]).__name__, frozenset(kw))
-                    if rel == "" and len(nodes(u)) == 1 and len(nodes(w)) == 1 and not rivals \
-                            and pair in self._GAP_PAIRS and u["place"] == "top" and id(u["x"]) in short \
-                            and w["place"] == "succ":
-                        own = self.fixed_flicks[id(short[id(u['x'])])] // f
-                        S, end = w["offset"], w["end"]
-                        if own < N and 0 < S < N and end == N:
-                            gap.setdefault(id(u["x"]), (u["x"], child, S, set()))[3].update(u["props"])
-                            continue
-                        if own < N and S >= N:
-                            why = (f" ({type(w['x']).__name__} begins at frame {S}, the play's end, so "
-                                   f"{type(u['x']).__name__} is drawn past its end on every frame of the play)")
-                        elif own < N and end is not None and end < N:
-                            why = (f" ({type(w['x']).__name__} finishes at frame {end}, before the play's end at "
-                                   f"frame {N}, from where {type(u['x']).__name__} would be drawn again)")
+                    g = turns(u, w)
+                    why = "" if g is None else f", members of the {type(g).__name__} at {_line(g)}"
                     A, B = type(u["x"]).__name__, type(w["x"]).__name__
                     who = (f"{A} at {_line(u['x'])} and {B} at {_line(w['x'])} both write {_name(n)}" if rel == ""
                            else f"{A} at {_line(u['x'])} writes {_name(n)} and {B} at {_line(w['x'])} its {rel} "
                                 f"{_name(m)}")
                     raise NotImplementedError(
-                        f"{who} in {play}{why}: {clock_text} this build does not draw an object two animations of "
-                        "one play write on one frame.")
-        clocks = {}
-        for aid, (a, child, S, keys) in gap.items():
-            civ = self.intervals[id(child)]
-            iv = self.core.beat(T.Flicks(S * f), label="gap", site=a.site)
-            self.fixed_flicks[id(iv)] = S * f
-            self.core.constrain(civ.start, iv.start, lo=0, hi=0, label="gap", site=a.site)
-            R = self._run_time(a)
-            scale = (S * T_) / R if R else float("inf")
-            clocks[aid] = (keys, Clock(iv, frames=S, scale=scale, snap=False, own=short[aid]))
-        self.__dict__["_f1_gap"] = clocks
+                        f"{who}{why} in {play}: {clock_text} this build does not draw an object two animations of "
+                        "one play write on one frame" + ("." if g is None else ", nor one two members of one group "
+                                                         "write in turn but for a pair a release run pins."))
 
     def _guard(self) -> None:
         """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
@@ -2019,9 +1989,6 @@ class Compiler(PresenceMixin):
             return
         clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
         if clock is not None:
-            keys, gap = self.__dict__.get("_f1_gap", {}).get(id(self.current), ((), None))
-            if key in keys:  # the gap: to the Succession member's start, at its raw alpha (`_f1_cowrites`)
-                clock = gap
             interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)

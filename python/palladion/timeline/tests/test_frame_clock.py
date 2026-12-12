@@ -1274,6 +1274,18 @@ def _cowrite(a: str, b: str, node: str, why: str = "", rel: str = "", other: str
     return re.escape(f"{a} at ") + ".*" + who + ".*" + why + _COWRITE
 
 
+def _group_cowrite(a: str, b: str, node: str) -> str:
+    """Two members of one group writing one object: refused, in turn or not, but for a pinned pair."""
+    return (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" + re.escape(f" both write {node}, members "
+            "of the AnimationGroup at ") + ".*" + re.escape(" in the play at ") + ".*" + re.escape(
+            f": under {CLOCK} this build does not draw an object two animations of one play write on one frame, nor "
+            "one two members of one group write in turn but for a pair a release run pins."))
+
+
+TURNS_OUT = Path(__file__).resolve().parents[4] / "docs" / "doperpowers" / "ledgers" / \
+    "2026-12-11-p1-c3-frame-clock-runs" / "group_turns.out"
+
+
 def _gap_scene(rate, *, order="leaf, succ", wait=0.6, turn=0.4, tail=0.0, fps=30):
     """gap_edges.py's G2/G2c in the SDK: a 0.5 s a.animate.shift(RIGHT) and
     Succession(Wait(wait), Rotate(a, PI/2, about_point=ORIGIN, run_time=turn)[, Wait(tail)]) in one play,
@@ -1290,41 +1302,13 @@ def _gap_scene(rate, *, order="leaf, succ", wait=0.6, turn=0.4, tail=0.0, fps=30
     return s, leaf, turn_
 
 
-_GAP_FRAMES = [15, 16, 17, 18, 19, 20, 29, 30]
-_GAP = {  # gap_edges.out G2 / G2c: a's centre; frames 15-18 are wp:704-707 (f(t) = t) and wp:740-743 (smooth)
-    "f(t) = t": [(1.0, 0.0), (1.066667, 0.0), (1.133333, 0.0), (1.2, 0.0), (1.199888, 0.016381),
-                 (1.198829, 0.053004), (0.016381, 1.199888), (0.0, 1.2)],
-    "smooth": [(1.0, 0.0)] * 4 + [(0.999907, 0.013651), (0.999024, 0.04417), (0.013651, 0.999907), (0.0, 1.0)],
-}
-
-
-@pytest.mark.parametrize("rate", sorted(_GAP))
-def test_the_gap_draws_the_releases_frames(pld_ir, rate) -> None:
-    """The one co-write admitted: the short leaf drawn to the member's start at its alpha past 1
-    (moving on under f(t) = t, held under smooth), the member from the leaf's value there. Frames
-    against gap_edges.out (G2, G2c), whose gap and hand-off are wp:686's and wp:722's."""
+@pytest.mark.parametrize("rate", ["f(t) = t", "smooth"])
+def test_the_gap_is_refused_as_a_co_write(rate) -> None:
+    """The gap was built for one pinned pair and withdrawn (C3, 2026-12-12): gap_edges.out G2 and
+    G2c (frames 15-18 as wp:704-707 and wp:740-743) are AD18's named cases, and the shape is a
+    co-written object here."""
     s, _, _ = _gap_scene((lambda t: t) if rate == "f(t) = t" else P.smooth)
-    evaluated, _, _, _ = _parity()
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    got = []
-    for k in [0] + _GAP_FRAMES:
-        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
-        x0, y0, x1, y1 = d["box"]
-        got.append(((x0 + x1) / 2, (y0 + y1) / 2))
-    moved = np.array(got[1:]) - np.array(got[0])
-    np.testing.assert_allclose(moved / moved[0][0], np.array(_GAP[rate]), atol=1e-5)
-
-
-def test_writers_names_the_gaps_two_writers(monkeypatch) -> None:
-    """`Compiler.writers` names both writers of the gap's property, the leaf (its clip to the
-    member's start) and the member; a refused co-write builds nothing, so no writer it names is
-    ever answered."""
-    s, leaf, turn = _gap_scene(lambda t: t)
-    compiler = _compiler(monkeypatch, s)
-    node = leaf.mobjects[0].node
-    assert [w is leaf or w is turn for w in compiler.writers(node, "translation")] == [True, True]
-    assert {id(w) for w in compiler.writers(node, "translation")} == {id(leaf), id(turn)}
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square"))
 
 
 @pytest.mark.parametrize("case", ["reversed", "at the end", "finishes early", "two animations"])
@@ -1349,27 +1333,18 @@ def test_writers_never_names_a_refused_writer(monkeypatch, case) -> None:
 
 
 def test_the_gap_listed_the_other_way_is_a_refused_co_write() -> None:
-    """The member listed before the leaf: the leaf, drawn after it on every frame, would hide it."""
+    """The member listed before the leaf."""
     s, _, _ = _gap_scene(lambda t: t, order="succ, leaf")
     _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square"))
 
 
-def test_the_gap_whose_member_begins_at_the_plays_end_is_refused() -> None:
-    """gap_edges.out G1u: at 10 fps a member after Wait(0.96) begins at frame 10, the play's end,
-    so the leaf is drawn past its end on every frame of the play (1.8 at frame 9)."""
-    s, _, _ = _gap_scene(lambda t: t, wait=0.96, turn=0.04, fps=10)
-    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", re.escape(
-        " (Rotate begins at frame 10, the play's end, so AnimationBuilder is drawn past its end on every frame of "
-        "the play)")))
-
-
-def test_the_gap_whose_member_finishes_before_the_plays_end_is_refused() -> None:
-    """wp:541 (R3): after the member's last frame the leaf is drawn again to the play's end."""
-    s, _, _ = _gap_scene(lambda t: t, turn=0.2, tail=0.2)
-    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square",
-                         re.escape(" (Rotate finishes at frame ") + r"\d+" +
-                         re.escape(", before the play's end at frame 30, from where AnimationBuilder would be drawn "
-                                   "again)")))
+@pytest.mark.parametrize("case", ["at the play's end", "finishing early"])
+def test_the_gaps_edges_are_refused_as_co_writes(case) -> None:
+    """gap_edges.out G1u (the member begins at frame 10, the play's end) and wp:541 (R3, the member
+    finishes before the play's end): co-written objects, named as any other."""
+    s, _, _ = (_gap_scene(lambda t: t, wait=0.96, turn=0.04, fps=10) if case == "at the play's end"
+               else _gap_scene(lambda t: t, turn=0.2, tail=0.2))
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square"))
 
 
 @pytest.mark.parametrize("first", ["builder", "Rotate"])
@@ -1440,51 +1415,52 @@ def test_a_writer_of_its_own_clips_with_no_changes_counts_by_its_handles(first) 
     _refused(s, _cowrite(type(pair[0]).__name__, type(pair[1]).__name__, "Square"))
 
 
-def test_a_wait_beside_a_writer_and_members_in_turn_build() -> None:
-    """A Wait writes nothing; members of one Succession, and of a group at lag_ratio 1, hand off
-    and never share a frame."""
+def test_a_wait_beside_a_writer_and_succession_members_in_turn_build() -> None:
+    """A Wait writes nothing; members of one Succession hand off and never share a frame."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square()
     s.add(a)
     s.timeline = TL.Sequential(TL.Parallel(TL.Wait(1.0), a.animate.shift(P.RIGHT)),
                                P.Succession(a.animate(run_time=0.5).shift(P.UP), P.Rotate(a, 1.0, run_time=0.5),
-                                            P.FadeOut(a, run_time=0.5)),
-                               P.AnimationGroup(P.Rotate(a, 1.0, run_time=0.5),
-                                                P.MoveAlongPath(a, P.Line(P.ORIGIN, P.RIGHT), run_time=0.5), lag_ratio=1))
+                                            P.FadeOut(a, run_time=0.5)))
     s.to_wire()
 
 
-def test_members_of_a_group_whose_windows_meet_are_refused() -> None:
-    """At lag_ratio 0.5 the second member starts inside the first's window: one frame, two writers."""
+def test_the_group_turns_table_is_closed_by_runs() -> None:
+    """Each pair of `_GROUP_TURNS` names its run file, which is committed; the table holds only the
+    pairs a run pins (`test_the_member_a_group_shows_where_two_windows_meet_is_the_releases`
+    compares every frame of it, N and visibility included)."""
+    from palladion.timeline.compile import Compiler
+
+    assert Compiler._GROUP_TURNS == {("MoveAlongPath", "MoveAlongPath"): "group_turns.out"}
+    for run in Compiler._GROUP_TURNS.values():
+        assert (TURNS_OUT.parent / run).is_file()
+
+
+@pytest.mark.parametrize("lag", [1.0, 0.5])
+def test_group_members_on_one_object_are_refused_but_for_a_pinned_pair_in_turn(lag) -> None:
+    """Rotate then MoveAlongPath on one square, in turn at lag 1 or overlapping at 0.5: no run pins
+    the pair, so both are refused as members of one group; the pinned pair in turn builds."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square()
     s.add(a)
     s.timeline = TL.Sequential(P.AnimationGroup(P.Rotate(a, 1.0, run_time=0.5),
                                                 P.MoveAlongPath(a, P.Line(P.ORIGIN, P.RIGHT), run_time=0.5),
-                                                lag_ratio=0.5))
-    _refused(s, _cowrite("Rotate", "MoveAlongPath", "Square"))
-
-
-def _gap_pair_scene(leaf: str, member: str):
-    """The scene of each `_GAP_PAIRS` entry: its leaf and member classes in gap_edges.py's G2."""
-    return {("AnimationBuilder", "Rotate"): lambda: _gap_scene(lambda t: t)[0]}[leaf, member]()
-
-
-def test_every_gap_pair_is_admitted_and_pinned() -> None:
-    """The table is closed by evidence: each pair is a real-Scene run's (gap_edges.out G2, G2c,
-    whose frames `test_the_gap_draws_the_releases_frames` pins) and builds; nothing else is in it."""
-    from palladion.timeline.compile import Compiler
-
-    assert {(lc, mc) for lc, _, mc, _ in Compiler._GAP_PAIRS} == {("AnimationBuilder", "Rotate")}
-    for leaf, _, member, _ in Compiler._GAP_PAIRS:
-        _gap_pair_scene(leaf, member).to_wire()
+                                                lag_ratio=lag))
+    _refused(s, _group_cowrite("Rotate", "MoveAlongPath", "Square"))
+    s.timeline = TL.Sequential(P.AnimationGroup(P.MoveAlongPath(a, P.Line(P.ORIGIN, P.RIGHT), run_time=0.5),
+                                                P.MoveAlongPath(a, P.Line(P.ORIGIN, P.UP), run_time=0.5),
+                                                lag_ratio=lag))
+    if lag == 1.0:
+        s.to_wire()
+    else:
+        _refused(s, _group_cowrite("MoveAlongPath", "MoveAlongPath", "Square"))
 
 
 @pytest.mark.parametrize("case", ["MoveAlongPath member", "set_fill leaf", "Rotate writing a fill too"])
-def test_a_gap_shape_outside_the_table_is_refused(case) -> None:
-    """A pair not in `_GAP_PAIRS`, or one of its pairs writing other keys: the release's member
-    writes the whole object from its begin copy toward its own target, so a property only the
-    leaf wrote is pulled back."""
+def test_other_gap_shapes_are_refused(case) -> None:
+    """The gap's shape with other members or leaves: the release's member writes the whole object
+    from its begin copy toward its own target, so a property only the leaf wrote is pulled back."""
     s = TL.Scene(fps=30, frame_clock="manim")
     a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
     c = _sq(G, (3.0, -2.0, 0.0))
@@ -1497,7 +1473,8 @@ def test_a_gap_shape_outside_the_table_is_refused(case) -> None:
     succ = P.Succession(TL.Wait(0.6), member) if not extra else \
         P.Succession(TL.Wait(0.6), P.AnimationGroup(member, *extra))
     s.timeline = TL.Sequential(TL.Parallel(leaf, succ), c.animate(run_time=0.1).shift(P.UP))
-    _refused(s, _cowrite("AnimationBuilder", type(member).__name__, "Square"))
+    _refused(s, (_group_cowrite(type(member).__name__, "_Writes", "Square") if extra
+                 else _cowrite("AnimationBuilder", type(member).__name__, "Square")))
 
 
 @pytest.mark.parametrize("placement", ["top-level", "Succession", "Succession alone"])
@@ -1624,19 +1601,6 @@ def test_a_co_written_visibility_is_refused_in_either_order() -> None:
 
     for before in (True, False):
         _refused(_dropped_scene(make, before), _cowrite("_Writes", "_Writes", "Square"))
-
-
-def test_the_gap_on_a_property_stepped_by_an_updater_is_g2s(monkeypatch) -> None:
-    """In the gap's shape a property stepped by an updater on the leaf's object is refused by G2;
-    with the member listed first it is a co-written object, refused before the guard."""
-    for order in ("leaf, succ", "succ, leaf"):
-        s, leaf, _ = _gap_scene(lambda t: t, order=order)
-        node = leaf.mobjects[0].node
-        monkeypatch.setattr(Mobject, "_plan_updaters",
-                            staticmethod(lambda compiler, _reached, n=node: compiler.stepped(n, "translation")))
-        _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square") if order == "succ, leaf" else
-                 r"AnimationBuilder at .* under " + re.escape(f"{CLOCK}: Square's step would part from Manim's at "
-                                                              "AnimationBuilder's end.") + ".*")
 
 
 # -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------
@@ -1805,7 +1769,8 @@ def _along(d, a, b, r):
 
 
 def test_the_member_a_group_shows_where_two_windows_meet_is_the_releases(pld_ir) -> None:
-    """Re-review R9, written with no two builders on one object (handoff_paths.out, winner):
+    """Re-review R9, written with no two builders on one object (group_turns.out, the run that pins
+    `_GROUP_TURNS`' one pair, with visibility; handoff_paths.out, winner, the same centres):
     AnimationGroup(Wait(0.1), Wait(0.2), a dot along (0, 0)->(1, 0) in 0.3 s, along (0, 0)->(0, 1)
     in 0.4 s, lag_ratio=1). The release's fourth member starts at 0.6000000000000001 (float sums),
     so at frame 18 (group time 0.6) the third still shows, at (1, 0); the fourth from frame 19,
@@ -1820,9 +1785,23 @@ def test_the_member_a_group_shows_where_two_windows_meet_is_the_releases(pld_ir)
     d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
     g = P.AnimationGroup(TL.Wait(0.1), TL.Wait(0.2), _along(d, (0, 0), (1, 0), 0.3), _along(d, (0, 0), (0, 1), 0.4),
                          lag_ratio=1)
-    run = _handoff_run()["winner"]
+    run = _turns_run()
     _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre",
                     range(len(run))), run, "winner")
+
+
+def _turns_run() -> list:
+    """group_turns.out's frames, read in place (absent is a failure): the centre where the dot is on
+    the scene, None where it is off."""
+    import ast
+
+    assert TURNS_OUT.is_file(), f"{TURNS_OUT} is absent"
+    out = []
+    for line in TURNS_OUT.read_text().splitlines():
+        if line.startswith("  frame "):
+            on, rest = line.split(": ", 1)[1].split(" ", 1)
+            out.append(ast.literal_eval(rest.split(" members begun", 1)[0]) if on == "on" else None)
+    return out
 
 
 def test_a_members_read_under_the_default_clock_costs_the_same_at_any_group_size() -> None:
