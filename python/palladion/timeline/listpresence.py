@@ -252,7 +252,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
 
     arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
     out.initial = _drawn(sl, root_node) if arm else []
-    plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True)  # a lone Add of no length: `self.add`
+    solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
+    plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True, solved=solved)  # a lone Add of no length:
+    # `self.add`
     between = {id(a.item) for p in (_plays(plays) if plays is not None else ())
                for a in p.animations if type(a) is SL.SceneRemove}
     for item in compiler.items:  # a Remove the model takes as `Scene.remove` only where no recorded case is missing
@@ -278,13 +280,13 @@ def _verdicts(compiler, watch=None) -> Verdicts:
                     "Manim's frame loop plays in a compile")
         out.fact = f"the plays run {frames:.0f} frames, over the model's limit of {FRAME_LIMIT:,}"
         return out
-    order = SL._Order(plays, fps)
+    order = SL._Order(plays, fps, solved)
     if order.concurrent:
         # a Wait's play runs Manim's `Scene.add` on its empty mobject, which takes the
         # foreground families out and appends them again: with a foreground, an edit
         fg = bool(manim.foreground)
         why = _order_stop(order, [fg or not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
-                                  for e in order.events], plays)
+                                  for e in order.events])
         if why is not None:
             out.stop = out.fact = why  # already a clause naming both plays
             return out
@@ -425,8 +427,9 @@ def _edge(ev, compiler) -> tuple | None:
         member = getattr(succession.animations[k], "item", None)
         return None if member is None else (member, "setup")
     play = ev.play
-    item = play.item if play.item is not None else _together(play, compiler)
-    return None if item is None else (item, "begin" if ev.kind == "begin" else "end")
+    at = "begin" if ev.kind == "begin" else "end"
+    item = play.item if play.item is not None else _together(play, compiler, at)
+    return None if item is None else (item, at)
 
 
 def _reached(ev, compiler) -> set:
@@ -453,10 +456,13 @@ def _step(ev, sl, root_node, compiler, arm: bool = True) -> Step | None:
                 ev.index, _drawn(sl, root_node) if arm else [], _sdk_items(ev.play.animations))
 
 
-def _together(play, compiler):
+def _together(play, compiler, at: str = "begin"):
     """The item whose edges a play of a `Parallel`'s leaves ending together sits on: the
     `Parallel` itself where the play is all of it (so its end is the instant the tree names
-    for what follows it), else its first leaf."""
+    for what follows it), else its first leaf. Where the compile read solved frames, the
+    clean-up ("end") sits on the `Parallel` only where the `Parallel`'s solved end is the
+    play's (the solve page's B6): one held past its leaves' ends (a later pin's hold bought
+    on it) leaves the clean-up on the first leaf, the frame the edit ran."""
     from .animation import played
 
     first = play.animations[0].item
@@ -465,46 +471,33 @@ def _together(play, compiler):
     ids = {id(a.item) for a in play.animations}
     if parent is not None and id(parent) in compiler.intervals and parent._at is None and parent._until is None \
             and {id(played(c)) for c in parent.items} == ids:
+        solved = compiler.model_frames() if at == "end" else None
+        if solved is not None:
+            mine, ends = solved.get(id(parent)), [solved.get(id(a.item)) for a in play.animations]
+            if mine is not None and None not in ends and mine[1] != max(x[1] for x in ends):
+                return first
         return parent
     return first
 
 
-def _shared_frames(plays, order) -> list:
-    """The events each timed Parallel proves on one frame, per frame, in canonical order:
-    every timed Parallel's own windows (`scenelist._windows`, from its start, over all the
-    events under it), not only the innermost's that `_Order.windows` keeps, so two events
-    in inner Parallels of their own that an outer one proves on one frame meet here."""
-    by_play: dict = {}
-    for e in order.events:  # a play's events in its own order: begin, its frame set-ups, end
-        by_play.setdefault(id(e.play), []).append(e)
-
-    def tree(node):
-        if isinstance(node, SL.Play):
-            return by_play.get(id(node), [])
-        return [tree(c) for c in node.children]
-
+def _shared_frames(order) -> list:
+    """The events each Parallel the order times proves on one frame, per frame, in
+    canonical order: every such Parallel's own windows (`_Order.par_windows`: its solved
+    frames where the solve ordered it, else `scenelist._windows` from its start), over all
+    the events under it, not only the innermost's, so two events in inner Parallels of
+    their own that an outer one puts on one frame meet here."""
     rank = {id(e): k for k, e in enumerate(order.events)}
     out: list = []
-    stack = [plays]
-    while stack:
-        node = stack.pop()
-        if isinstance(node, SL.Play):
-            continue
-        stack.extend(node.children)
-        if not (isinstance(node, SL.Par) and node.timed):
-            continue
-        t = tree(node)
-        if sum(1 for _ in SL._flatten(t)) > SL._TIMED_EVENTS:  # `_Order` leaves it untimed
-            continue
+    for got in order.par_windows.values():
         same: dict = {}
-        for e, lo, hi in SL._windows(node, t, node.timed):
+        for e, lo, hi in got:
             if lo == hi:
                 same.setdefault(lo, []).append(e)
         out += [sorted(evs, key=lambda e: rank[id(e)]) for evs in same.values()]
     return out
 
 
-def _order_stop(order, edits: list, plays) -> str | None:
+def _order_stop(order, edits: list) -> str | None:
     """A stop where two events that may edit the lists (`edits`, per event) have no proven
     order, or where a frame proven shared holds a set-up the canonical order takes before
     another play's clean-up (the module's docstring)."""
@@ -518,7 +511,7 @@ def _order_stop(order, edits: list, plays) -> str | None:
             j = (unordered & -unordered).bit_length() - 1
             a, b = order.events[min(i, j)], order.events[max(i, j)]
             return f"two edits with no proven order: {SL._label(a.play)} ({a.kind}) and {SL._label(b.play)} ({b.kind})"
-    for evs in _shared_frames(plays, order):
+    for evs in _shared_frames(order):
         for k, a in enumerate(evs):
             if a.kind == "end" or not edits[a.index]:
                 continue
