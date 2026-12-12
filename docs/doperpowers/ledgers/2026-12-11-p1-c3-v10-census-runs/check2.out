@@ -1,0 +1,5 @@
+# check 2: the narrow figure's three scenes, every frame (lists.py full) against the skipping pass (lists.py census)
+amc10-u2c07-recursion-telescoping/source/scenes.py S02_FirstTerms: plays 42 / 42, Transform begins equal True
+linalg-u2c02-complete-solution/source/scenes.py S03_Solvability: plays 21 / 21, Transform begins equal True
+linalg-u3c03-gram-schmidt/source/scenes.py S09_LeastSquaresQR: plays 33 / 33, Transform begins equal True
+hits: 11 / 11, identical True

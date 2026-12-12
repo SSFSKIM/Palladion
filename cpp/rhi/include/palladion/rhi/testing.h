@@ -21,4 +21,10 @@ void loseCompletionSignal(Device& device, SubmitSerial serial);
 // submission's outcome is a failure.
 void dropFeedback(Device& device, SubmitSerial serial);
 
+// The next `n` allocations of an upload staging chunk fail, as when the device cannot back them (both backends). An
+// upload that needs a new chunk then releases the pool's idle chunks and tries once more, which takes another of the
+// n; failing that it is refused (rhi.h, SyncCounters::stagingBytesHeld). Uploads that fit chunks the pool holds are
+// untouched.
+void failStagingAllocations(Device& device, uint32_t n);
+
 }  // namespace palladion::rhi::testing
