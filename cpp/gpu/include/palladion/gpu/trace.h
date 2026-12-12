@@ -99,8 +99,8 @@ public:
     uint64_t nativeListsAlive() const;
     // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not
     // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
-    // bound"). Once per device.
-    void watchDelivery(std::chrono::milliseconds bound);
+    // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.
+    void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every = std::chrono::seconds(60));
     // Allocations of `kind` the core asked for while its thread held a lock of the layer's (the threading model makes
     // an owner's creating calls outside the device's lock).
     uint64_t allocationsUnderLock(detail::MemKind kind) const;

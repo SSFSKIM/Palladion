@@ -1654,6 +1654,7 @@ void MtlBackend::complete() {
 void MtlBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the shared event's value, read with no lock.
     DeliveryWatch watch;
+    const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
         uint64_t ended = 0;
@@ -1661,7 +1662,9 @@ void MtlBackend::watch() {
             ended = std::max<uint64_t>(event.signaledValue, doneSerial.load());
         }
         char line[1024];
-        if (watch.observe(delivery, ended, DeliveryWatch::Clock::now(), line, sizeof line, "metal")) stallAbort("%s", line);
+        const auto now = DeliveryWatch::Clock::now();
+        if (watch.observe(delivery, ended, now, line, sizeof line, "metal")) stallAbort("%s", line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "metal")) watchdogWrite(line, std::strlen(line));
     }
 }
 

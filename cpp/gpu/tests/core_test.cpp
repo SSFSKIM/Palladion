@@ -2457,6 +2457,77 @@ TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate
     EXPECT_GT(detail::processCpuNs(), 0u);
 }
 
+TEST(Watchdog, ThePeriodicLineCountsDeliveryAndAnIdleDeviceStaysSilent) {
+    using detail::DeliveryWatch;
+    detail::DeliveryProgress p;
+    DeliveryWatch w;
+    const auto t0 = DeliveryWatch::Clock::now();
+    const auto at = [&](int s) { return t0 + std::chrono::seconds(s); };
+    char line[512] = {};
+    EXPECT_FALSE(w.periodic(p, at(0), line, sizeof line, "vulkan"));
+    EXPECT_FALSE(w.periodic(p, at(61), line, sizeof line, "vulkan")) << "idle: nothing made, nothing delivered";
+    p.made = 12, p.delivered = 10, p.count = 10;
+    EXPECT_FALSE(w.periodic(p, at(90), line, sizeof line, "vulkan")) << "a minute has not passed since the last";
+    EXPECT_TRUE(w.periodic(p, at(122), line, sizeof line, "vulkan"));
+    EXPECT_STREQ(line, "[gpu][vulkan] delivery: 10 delivered in the last 61.0 s, through serial 10; 2 outstanding\n");
+    EXPECT_TRUE(w.periodic(p, at(183), line, sizeof line, "vulkan")) << "nothing delivered, and work outstanding";
+    EXPECT_STREQ(line, "[gpu][vulkan] delivery: 0 delivered in the last 61.0 s, through serial 10; 2 outstanding\n");
+    p.delivered = 12, p.count = 12;
+    EXPECT_TRUE(w.periodic(p, at(244), line, sizeof line, "vulkan")) << "delivered since the last line";
+    EXPECT_FALSE(w.periodic(p, at(305), line, sizeof line, "vulkan")) << "idle again: silent";
+}
+
+// The trace device's watchdog prints the periodic line only where PALLADION_GPU_DELIVERY_LINES=1 asks; prints it while
+// the delivering thread is held inside the pump with the device's lock (the line takes no lock the completer or a
+// submitter can hold); and prints nothing while the device is idle.
+TEST(Watchdog, ThePeriodicLineIsAskedForTakesNoLayerLockAndIsSilentWhenIdle) {
+    const auto run = [](bool asked, bool hold) {
+        if (asked) setenv("PALLADION_GPU_DELIVERY_LINES", "1", 1);
+        else unsetenv("PALLADION_GPU_DELIVERY_LINES");
+        ::testing::internal::CaptureStderr();
+        {
+            DeviceOptions o;
+            o.reclaimThread = false;
+            auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
+            t->watchDelivery(std::chrono::seconds(20), std::chrono::milliseconds(200));
+            Device& d = t->device();
+            Builder b;
+            b.compute({{b.scratch(), W, kStageCompute}});
+            const PassGraph g = b.build();
+            for (int i = 0; i < 3; ++i) {
+                auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+                auto r = d.record(frame, g);
+                Fixture::recordAll(*r, g);
+                const SegmentRef ref{r, 0};
+                d.submit({&ref, 1});
+            }
+            std::thread completer;
+            if (hold) {
+                detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
+                completer = std::thread([&t] { t->completeAll(); });  // held in the pump, under the device's lock
+                EXPECT_TRUE(detail::coreOf(d).waitParked(detail::Core::ParkPoint::Delivery, 2000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                detail::coreOf(d).releasePark(detail::Core::ParkPoint::Delivery);
+                completer.join();
+            } else {
+                t->completeAll();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(700));  // delivered: one line, then silence
+        }
+        unsetenv("PALLADION_GPU_DELIVERY_LINES");
+        return ::testing::internal::GetCapturedStderr();
+    };
+    const std::string notAsked = run(false, false);
+    EXPECT_EQ(notAsked.find("delivery:"), std::string::npos) << notAsked;
+    const std::string held = run(true, true);
+    EXPECT_NE(held.find("[gpu][trace] delivery: 0 delivered in the last 0."), std::string::npos) << held;
+    EXPECT_NE(held.find("through serial 0; 3 outstanding"), std::string::npos) << held;
+    EXPECT_NE(held.find("through serial 3; 0 outstanding"), std::string::npos) << held;
+    // After the line that counted the deliveries, an idle device prints nothing more.
+    const size_t last = held.rfind("delivery:");
+    EXPECT_NE(held.substr(last).find("3 delivered"), std::string::npos) << held;
+}
+
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
 
 // needOf is what a frame holding only that graph reserves: slots of odd sizes take the memory they are given.

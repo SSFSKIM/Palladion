@@ -118,15 +118,18 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     std::mutex watchM;
     std::condition_variable watchCv;
     bool watchStop = false;
-    void watchDelivery(std::chrono::milliseconds bound) {
-        watcher = std::thread([this, bound] {
+    void watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
+        watcher = std::thread([this, bound, every] {
             detail::DeliveryWatch watch;
+            const bool lines = detail::deliveryLinesAsked();
             std::unique_lock<std::mutex> l(watchM);
             while (!watchCv.wait_for(l, std::chrono::milliseconds(50), [&] { return watchStop; })) {
                 char line[1024];
-                if (watch.observe(delivery, ended.load(), detail::DeliveryWatch::Clock::now(), line, sizeof line,
-                                  "trace", bound))
+                const auto now = detail::DeliveryWatch::Clock::now();
+                if (watch.observe(delivery, ended.load(), now, line, sizeof line, "trace", bound))
                     detail::stallAbort("%s", line);
+                if (lines && watch.periodic(delivery, now, line, sizeof line, "trace", every))
+                    detail::watchdogWrite(line, std::strlen(line));
             }
         });
     }
@@ -581,7 +584,9 @@ uint64_t TraceDevice::allocationsUnderLock(detail::MemKind kind) const {
     return backend_->madeUnderLock[size_t(kind)];
 }
 
-void TraceDevice::watchDelivery(std::chrono::milliseconds bound) { backend_->watchDelivery(bound); }
+void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::milliseconds every) {
+    backend_->watchDelivery(bound, every);
+}
 
 uint64_t TraceDevice::freesUnderLock() const {
     std::lock_guard<std::mutex> l(backend_->m);

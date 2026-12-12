@@ -2045,13 +2045,16 @@ void VkBackend::watch() {
     // The bound is on delivery (DeliveryWatch). What the device has ended is the timeline semaphore's value, read with
     // no lock; after a loss, what the completion thread has given up on.
     DeliveryWatch watch;
+    const bool lines = deliveryLinesAsked();
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
         uint64_t ended = 0;
         if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS) ended = 0;
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
-        if (watch.observe(delivery, ended, DeliveryWatch::Clock::now(), line, sizeof line, "vulkan")) stallAbort("%s", line);
+        const auto now = DeliveryWatch::Clock::now();
+        if (watch.observe(delivery, ended, now, line, sizeof line, "vulkan")) stallAbort("%s", line);
+        if (lines && watch.periodic(delivery, now, line, sizeof line, "vulkan")) watchdogWrite(line, std::strlen(line));
     }
 }
 

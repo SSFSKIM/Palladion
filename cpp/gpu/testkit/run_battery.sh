@@ -61,6 +61,9 @@ for e in lavapipe kosmickrisp; do
 done
 
 export PALLADION_REQUIRE_GPU=1 PALLADION_GPU_MUTATIONS=1 PALLADION_GPU_ARTIFACTS="$out"
+# The watchdog's periodic delivery line (gpu.h, "Nothing blocks without bound"): a minute's count, so a slow run reads
+# apart from a hung one in its log.
+export PALLADION_GPU_DELIVERY_LINES=1
 rc=0
 runs=0
 # run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs.

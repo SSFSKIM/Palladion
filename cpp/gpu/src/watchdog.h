@@ -81,13 +81,29 @@ public:
                  const char* api, Clock::duration bound = kStallBound, uint64_t cpuNs = processCpuNs());
     // Delivered in the last whole window of kRateWindow before now (delivery's rate), and since that window ended.
     uint64_t lastWindow() const { return lastWindow_; }
+    // The periodic line, from the same wake (only where deliveryLinesAsked()): once `every` has passed since the last
+    // line, the count delivered since it, the serial delivered through, and the count outstanding. Nothing while nothing
+    // is outstanding and nothing was delivered since the last line, so an idle device stays silent. True with the line
+    // written to `line`.
+    bool periodic(const DeliveryProgress& p, Clock::time_point now, char* line, size_t size, const char* api,
+                  Clock::duration every = kRateWindow);
 
 private:
     StallClock stall_;
     bool marked_ = false;
     Clock::time_point markAt_{};
     uint64_t markCount_ = 0, lastWindow_ = 0;
+    bool lined_ = false;
+    Clock::time_point lineAt_{};
+    uint64_t lineCount_ = 0;
 };
+
+// Whether this process asked for the periodic delivery line (PALLADION_GPU_DELIVERY_LINES=1: run_battery.sh and the
+// test wrappers set it; a render's output never carries it otherwise).
+bool deliveryLinesAsked();
+// A watchdog's line on stderr, written only where the write cannot wait on a reader (a regular file, or fd 2 made
+// non-blocking for the write): the watchdog's thread never blocks on a full pipe.
+void watchdogWrite(const char* text, size_t n);
 
 // The delivery watchdog's line (`api`: "vulkan", "metal" or "trace"), into `out` (snprintf's return).
 int deliveryStallLine(char* out, size_t size, const char* api, const StallClock& stall, uint64_t delivered,
