@@ -22,7 +22,8 @@
 //       realized). Exits non-zero when either count is off.
 //   pld-scene record-form <package> [--frames a:b]
 //       A measurement for a proposal, no form of the description: the list hash in the leaf form
-//       against a group hashed over its records' encodings (record_form, below).
+//       against a group hashed over its records' encodings (record_form, below). Frames N1 refuses
+//       are counted and not measured; with one, the run prints "complete": false and exits 1.
 //   pld-scene cost <package> [--steps n] [--frames a:b]
 //       Production (snapshot, and snapshot with ir::frame_key) beside N1's describe over the same
 //       frames in one run, with N1's steps run and records made per frame; the overlay step's cost
@@ -30,7 +31,9 @@
 //       last frame's lists, interleaved: the flat form against L2 at group sizes 128, 512 and
 //       2,048, from scratch and with one group hashed again; and, for proposals and no form of
 //       the description, a leaf against BLAKE3 alone over its preimage, and a group hashed over its
-//       records' encodings with no leaf (every record remade, and one changed). Untimed.
+//       records' encodings with no leaf (every record remade, and one changed). Untimed. A frame
+//       refused on either side is counted there and is not a timing sample; with one, the run
+//       prints "complete": false and exits 1.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -298,7 +301,9 @@ int open_table(const Args& a) {
 
 /// Production beside N1 over the same frames, in order, one thread, in one run: snapshot alone,
 /// snapshot with ir::frame_key, and N1's describe on a fresh worker (its steps run and records made
-/// from the worker's counters). Untimed figures from a steady clock.
+/// from the worker's counters). Untimed figures from a steady clock. A refused frame is counted on
+/// its side and is no timing sample (a frame described with an empty overlay is one); a run with a
+/// refused frame on either side prints "complete": false and exits 1.
 int cost(const Args& a) {
   using Clock = std::chrono::steady_clock;
   auto ms = [](Clock::time_point t0) { return std::chrono::duration<double, std::milli>(Clock::now() - t0).count(); };
@@ -320,29 +325,40 @@ int cost(const Args& a) {
   if (!c) return 1;
   auto prod = eval::SceneEvaluator::create(*c, d);
   if (!prod) return 1;
-  std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0;
-  auto t = Clock::now();
+  std::uint64_t sink = 0, key_refused = 0, snapshot_refused = 0, written = 0, keyed = 0;
+  double snapshot_ms = 0, keyed_ms = 0;  // over the frames production writes (and keys)
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
+    const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
-    sink += s ? s->size() : 0;
-    snapshot_refused += s ? 0 : 1;  // a frame production refuses, counted rather than keyed
+    const double dt = ms(t0);
+    if (!s) {
+      ++snapshot_refused;  // a frame production refuses, counted rather than timed or keyed
+      continue;
+    }
+    snapshot_ms += dt;
+    ++written;
+    sink += s->size();
   }
-  const double snapshot_ms = ms(t);
-  t = Clock::now();
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
+    const auto t0 = Clock::now();
     const auto s = prod->snapshot(f, steps, x);
     if (!s) continue;
-    if (const auto k = ir::frame_key(std::span<const std::uint8_t>(*s)))
-      sink += k->bytes[0];
-    else
+    const auto k = ir::frame_key(std::span<const std::uint8_t>(*s));
+    const double dt = ms(t0);
+    if (!k) {
       ++key_refused;
+      continue;
+    }
+    keyed_ms += dt;
+    ++keyed;
+    sink += k->bytes[0];
   }
-  const double keyed_ms = ms(t);
   scene::Worker w(opened);
-  t = Clock::now();
-  double first_ms = 0;  // the worker's first frame: its scene copies and every varying record
+  std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
+  double n1_ms = 0;     // over the frames N1 describes
+  double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
   double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
@@ -353,23 +369,30 @@ int cost(const Args& a) {
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
+    const auto t0 = Clock::now();
     const auto desc = w.describe(f, steps, x);
-    sink += desc ? desc->digest.bytes[0] : 0;
-    if (f == first) {
-      first_ms = ms(t);
+    const double dt = ms(t0);
+    if (!desc) {
+      ++n1_refused;
       continue;
     }
     const scene::WorkerCounts after = w.counts();
+    n1_ms += dt;
+    sink += desc->digest.bytes[0];
+    steps_run += after.steps_run - before.steps_run;
+    records_made += after.records_made - before.records_made;
+    maps_kept += after.scene_maps_kept - before.scene_maps_kept;
+    if (described++ == 0) {
+      first_ms = dt;
+      continue;
+    }
     overlay_ns += after.overlay_ns - before.overlay_ns;
     hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
     groups_hashed += after.overlay_groups_hashed - before.overlay_groups_hashed;
     groups_all += after.overlay_groups - before.overlay_groups;
-    if (desc) {
-      overlay_steps += desc->overlay.size();
-      for (const auto& step : desc->overlay) draws += step->draws.size();
-    }
+    overlay_steps += desc->overlay.size();
+    for (const auto& step : desc->overlay) draws += step->draws.size();
   }
-  const double n1_ms = ms(t);
   {
     // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
     // list, as the walk pushes them.
@@ -520,10 +543,13 @@ int cost(const Args& a) {
       preimage_bytes = n ? double(pre_all.size()) / double(n) : 0.0;
     }
   }
+  const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
       "\"snapshot_and_frame_key\": %.4f, \"n1_describe\": %.4f, \"n1_first_frame\": %.4f, \"n1_after_first\": %.4f}, "
-      "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, "
+      "\"production_refused\": {\"snapshot\": %llu, \"frame_key\": %llu}, \"n1_refused\": %llu, "
+      "\"frames_timed\": {\"snapshot\": %llu, \"snapshot_and_frame_key\": %llu, \"n1_describe\": %llu}, "
+      "\"complete\": %s, "
       "\"n1_per_frame\": {\"steps_run\": %.1f, \"records_made\": %.1f, "
       "\"scene_maps_kept\": %.1f}, \"n1_scene_copies\": %llu, "
       "\"n1_worker_state_bytes\": %zu, \"n1_overlay_step_ms\": {\"total\": %.4f, \"hash\": %.4f, \"list\": %.4f, "
@@ -534,11 +560,14 @@ int cost(const Args& a) {
       "\"group_over_records_ms\": {\"records\": %zu, \"all_leaf_then_l2\": %.4f, \"all_groups_of_records\": %.4f, "
       "\"all_of_which_encode\": %.4f, \"one_leaf_then_l2\": %.4f, \"one_group_of_records\": %.4f, "
       "\"one_of_which_encode\": %.4f}, \"sink\": %llu}\n",
-      a.pos[0].c_str(), steps, frames, snapshot_ms / frames, keyed_ms / frames, n1_ms / frames, first_ms,
-      frames > 1 ? (n1_ms - first_ms) / (frames - 1) : 0.0, static_cast<unsigned long long>(snapshot_refused),
-      static_cast<unsigned long long>(key_refused),
-      double(w.counts().steps_run) / frames, double(w.counts().records_made) / frames,
-      double(w.counts().scene_maps_kept) / frames,
+      a.pos[0].c_str(), steps, frames, written ? snapshot_ms / double(written) : 0.0,
+      keyed ? keyed_ms / double(keyed) : 0.0, described ? n1_ms / double(described) : 0.0, first_ms,
+      described > 1 ? (n1_ms - first_ms) / double(described - 1) : 0.0,
+      static_cast<unsigned long long>(snapshot_refused), static_cast<unsigned long long>(key_refused),
+      static_cast<unsigned long long>(n1_refused), static_cast<unsigned long long>(written),
+      static_cast<unsigned long long>(keyed), static_cast<unsigned long long>(described), complete ? "true" : "false",
+      described ? double(steps_run) / double(described) : 0.0,
+      described ? double(records_made) / double(described) : 0.0, described ? double(maps_kept) / double(described) : 0.0,
       static_cast<unsigned long long>(w.counts().scene_copies), w.state_bytes(),
       overlay_steps ? overlay_ns * 1e-6 / double(overlay_steps) : 0.0,
       overlay_steps ? hash_ns * 1e-6 / double(overlay_steps) : 0.0, list_ns * 1e-6,
@@ -549,7 +578,7 @@ int cost(const Args& a) {
       one_ms[0], one_ms[1], one_ms[2], records ? leaf_ms * 1e6 / double(records) : 0.0,
       records ? bare_ms * 1e6 / double(records) : 0.0, preimage_bytes, records, all_leaf_ms, all_group_ms,
       all_encode_ms, one_leaf_ms, one_group_ms, one_encode_ms, static_cast<unsigned long long>(sink % 7));
-  return 0;
+  return complete ? 0 : 1;
 }
 
 // -- record-form: a measurement for a proposal, no form of the description ---------------------------
@@ -626,13 +655,16 @@ int record_form(const Args& a) {
   std::vector<scene::Hash> rec_groups[3];
   double leaf_ms = 0, rec_ms[3] = {};
   std::uint64_t steps_seen = 0, changed = 0, touched_leaf = 0, touched_rec[3] = {}, shifted = 0;
+  std::uint64_t described = 0, refused = 0;  // a refused frame breaks the run of frames and is no sample
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const auto desc = w.describe(f, 1, x);
-    if (!desc || desc->overlay.empty()) {
+    if (!desc) {
+      ++refused;
       prev = nullptr;
       continue;
     }
+    ++described;  // its overlay step may hold no draw: that is a list, measured as any other
     const auto& now = desc->overlay[0]->draws;
     const std::size_t n = now.size();
     const bool same = prev && !prev->overlay.empty() && prev->overlay[0]->draws.size() == n;
@@ -686,18 +718,20 @@ int record_form(const Args& a) {
   }
   const double k = steps_seen ? double(steps_seen) : 1.0;
   std::printf(
-      "{\"package\": \"%s\", \"frames_in_order\": {\"steps\": %llu, \"length_changed\": %llu, "
+      "{\"package\": \"%s\", \"described\": %llu, \"refused\": %llu, \"complete\": %s, "
+      "\"frames_in_order\": {\"steps\": %llu, \"length_changed\": %llu, "
       "\"changed_per_step\": %.1f, \"leaf_form_512\": "
       "{\"ms\": %.5f, \"groups\": %.2f}, \"record_form\": {\"128\": {\"ms\": %.5f, \"groups\": %.2f}, \"256\": {\"ms\": "
       "%.5f, \"groups\": %.2f}, \"512\": {\"ms\": %.5f, \"groups\": %.2f}}}, ",
-      a.pos[0].c_str(), static_cast<unsigned long long>(steps_seen), static_cast<unsigned long long>(shifted),
+      a.pos[0].c_str(), static_cast<unsigned long long>(described), static_cast<unsigned long long>(refused),
+      refused ? "false" : "true", static_cast<unsigned long long>(steps_seen), static_cast<unsigned long long>(shifted),
       double(changed) / k, leaf_ms / k,
       double(touched_leaf) / k, rec_ms[0] / k, double(touched_rec[0]) / k, rec_ms[1] / k, double(touched_rec[1]) / k,
       rec_ms[2] / k, double(touched_rec[2]) / k);
   // (a), (b) and the root over the last frame's list, warm (none for an empty list).
   if (!prev || prev->overlay[0]->draws.empty()) {
     std::printf("\"last_list\": null, \"sink\": %llu}\n", static_cast<unsigned long long>(sink % 7));
-    return 0;
+    return refused ? 1 : 0;
   }
   const auto& draws = prev->overlay[0]->draws;
   const std::size_t n = draws.size();
@@ -749,7 +783,7 @@ int record_form(const Args& a) {
       n, bytes[0], bytes[1], per(leaf_all), per(all[0][0]), per(all[0][1]), per(all[0][2]), per(all[1][0]),
       per(all[1][1]), per(all[1][2]), per(leaf_one), per(one[0][0]), per(one[0][1]), per(one[0][2]), per(one[1][0]),
       per(one[1][1]), per(one[1][2]), per(root[0]), per(root[1]), per(root[2]), static_cast<unsigned long long>(sink % 7));
-  return 0;
+  return refused ? 1 : 0;
 }
 
 int sheet(const Args& a) {
