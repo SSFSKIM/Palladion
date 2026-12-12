@@ -23,8 +23,8 @@
 //                 capacity table; and it creates and frees nothing (its pipelines were made when it was warmed:
 //                 Pipelines, below).
 //   Judge         per judged point, from the words its kernels left in its readback slots to "fits" or "overflowed"
-//                 with the capacity and the demand. Pure, non-blocking, no lock, no throw, no allocation: it runs on the
-//                 layer's delivering thread inside onSegment, and every later segment of every frame waits behind it.
+//                 with the capacity and the demand. Pure, non-blocking, no lock, no throw, no allocation: it runs in the
+//                 layer's Delivering role inside onSegment, and every later segment of every frame waits behind it.
 //   CPU work      for an implementation that computes on the CPU: what a worker runs before recording, writing the
 //                 frame's stream regions of its own Stream slots.
 //   Pointwise     optional: the Slang function and the rounding that make the implementation usable in a fused form.
@@ -127,14 +127,14 @@ struct PlanContext {
 
 // ---- The judge's limits ------------------------------------------------------------------------------------------
 //
-// A judge runs on the layer's delivering thread, inside onSegment, where every later segment of every frame waits
+// A judge runs in the layer's Delivering role, inside onSegment, where every later segment of every frame waits
 // behind it, and it allocates nothing: what it is handed and what it returns live in fixed storage. These bound that
 // storage. The lowering refuses, by name, a fragment or a unit past one, so nothing is ever dropped (a dropped demand
 // would size a retry at the capacity that overflowed, and it would overflow again). Raise one, rather than refuse, when
-// a real graph meets it: each costs a few bytes on the delivering thread's stack. M2's and M3's graphs reach 2 of each.
-// What a judge decided is read outside the hook once it has returned: when `wait(serial)` returns, every onSegment
-// hook and every onDone of that serial and of earlier ones has returned (onComplete callbacks of that serial run after
-// the waiters wake; N3 registers none).
+// a real graph meets it: each costs a few bytes on the Delivering role's stack. M2's and M3's graphs reach 2 of each.
+// What a judge decided is read outside the hook once it has returned: when an Owner's `wait(serial)` returns, every
+// onSegment hook and every onDone of that serial and of earlier ones has returned (onComplete callbacks of that serial
+// run after the waiters wake; N3 registers none).
 
 /// The readback slots one judged point names (its judge's `words`).
 inline constexpr std::size_t kMaxReadbacksPerPoint = 8;
@@ -359,8 +359,8 @@ class RegistrySnapshot;  // registry.h
 /// (the layer's threading model: Recording creates and frees nothing, so a kind's pipelines are made when its
 /// implementation is warmed on a device; registration knows no device). An instance holds the set it was instantiated
 /// against (InstanceContext::pipelines), and the threads recording its lists read it at once. Whoever holds an instance
-/// keeps it, and so its set, until every recording made from it is done: `wait` on the last serial of each has
-/// returned, or its onDone has run. That is the layer's rule (it keeps nothing a pipeline names alive, holding a raw
+/// keeps it, and so its set, until every recording made from it is done: an Owner's `wait` on the last serial of each
+/// has returned, or its onDone has run. That is the layer's rule (it keeps nothing a pipeline names alive, holding a raw
 /// pointer): the caller keeps a pipeline until every recording that drew or dispatched with it is done and none of its
 /// lists is still being recorded. Letting go of a Recording handle ends nothing. A package that loads while frames are in flight gets a further set, the old one with its implementations
 /// added, which shares every pipeline the old one made and creates only the new ones; frames recorded against the old

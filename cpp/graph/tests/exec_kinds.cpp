@@ -899,7 +899,9 @@ std::vector<UnitOutcome> Runner::run(const Instance& inst, const InstanceContext
     std::shared_ptr<gpu::Frame> frame;
     if (u.continues && *u.continues < prev.size()) frame = prev[*u.continues];
     if (frame) {
-      // A retry's graph binds while the frame still holds what the previous recording kept: grow first.
+      // A retry's graph binds while the frame still holds what the previous recording kept: grow first (Frame::grow,
+      // the layer's Admitting role). Part 2: N2's M3 replaces key 0 here with kWholeFrame (all ones), since under key 0
+      // a refused growth also refuses stream slots of the default key (the constant does not exist at 4f1287478).
       if (const std::uint64_t more = growth(u, *frame); more && frame->grow(0, more, nullptr) != gpu::Grow::Granted)
         return failed("unit " + std::to_string(ui) + ": the frame did not grow by " + std::to_string(more) + " bytes");
     } else {

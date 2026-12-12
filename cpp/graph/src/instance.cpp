@@ -84,6 +84,16 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit) 
   return scene::Encoder("palladion.graph.stored-layout.v1").u64(form.size()).raw(form.data(), form.size()).u64(slot_bytes_limit).done();
 }
 
+std::optional<std::uint32_t> product_slot_key(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
+                                              bool shadow) {
+  if (node >= kMaxSlotKeyNodes || component >= 8 || part >= 1024) return std::nullopt;
+  return ((node + 1) << 16) | (std::uint32_t(port) << 14) | (std::uint32_t(shadow) << 13) | (component << 10) | part;
+}
+std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl, bool shadow) {
+  if (node >= kMaxSlotKeyNodes || tmpl >= 0x4000) return std::nullopt;
+  return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
+}
+
 namespace {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -91,15 +101,26 @@ constexpr std::uint32_t kFrameUnit = ~0u;
 
 std::uint64_t align256(std::uint64_t b) { return (b + 255) / 256 * 256; }
 
-/// A frame-local slot's key, as instance.h states it (above SlotSite), with its caps; none when past one.
-std::optional<std::uint32_t> product_key_of(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
-                                            bool shadow) {
-  if (node + 1 >= 0x10000 || component >= 8 || part >= 1024) return std::nullopt;
-  return ((node + 1) << 16) | (std::uint32_t(port) << 14) | (std::uint32_t(shadow) << 13) | (component << 10) | part;
-}
-std::optional<std::uint32_t> own_key_of(std::uint32_t node, std::uint32_t tmpl, bool shadow) {
-  if (node + 1 >= 0x10000 || tmpl >= 0x4000) return std::nullopt;
-  return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
+constexpr const char* kPastKeyRoom =
+    " is past the slot key's room (a frame holds at most 65,534 nodes, a form 8 components, a component 1,024 parts, a "
+    "fragment 16,384 slot templates: instance.h, above SlotSite)";
+
+/// The two encoder kinds the apple_tile order prefers between; the preference loop knows only these.
+enum class EncoderKind : int { SharesCompute = 0, OwnEncoder = 1 };
+
+/// The kind of encoder a pass is recorded in on Metal, as the layer states it (gpu.h, Synchronisation): "On Metal a
+/// list is recorded in encoders: consecutive compute, copy and fill passes share one compute encoder, a render or
+/// native pass is an encoder of its own, and a timestamp ends one; so a change of encoder kind starts a new encoder."
+/// The layer's choice, not a necessity: a contract under which a native pass with only compute stages joins the open
+/// compute encoder is being measured (N2's M3); if adopted, that case moves to SharesCompute here. The single
+/// derivation in N3 until the layer exposes one.
+EncoderKind encoder_kind(const gpu::PassDecl& d) {
+  switch (d.kind) {
+    case gpu::PassKind::Compute:
+    case gpu::PassKind::Copy:
+    case gpu::PassKind::Fill: return EncoderKind::SharesCompute;
+    default: return EncoderKind::OwnEncoder;  // Render, Native; HandOff and Timestamp are placed after ordering
+  }
 }
 
 gpu::Access merge(gpu::Access a, gpu::Access b) {
@@ -807,8 +828,8 @@ class Build {
       // A shadow production's main product: frame-local, read by other shadow productions only, never kept.
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
-      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, true);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, true);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
       else d.key = *key;
     } else if (ans.asked && ans.answer != Answer::Keep) {
       d.own = gpu::Ownership::SharedDerived;
@@ -838,8 +859,8 @@ class Build {
     } else {
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
-      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, false);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, false);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
       else d.key = *key;
       if (carry_)
         if (auto it = carry_->units.find(a.id); it != carry_->units.end())
@@ -876,8 +897,8 @@ class Build {
       const auto& ext = work.sizes.extents[t];
       d.texture = {st.format, ext[0] ? ext[0] : work.width, ext[1] ? ext[1] : work.height, 1, 1, st.samples, st.usage};
     }
-    auto key = own_key_of(work.node, t, work.shadow);
-    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + " is past the slot key's room";
+    auto key = own_slot_key(work.node, t, work.shadow);
+    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + kPastKeyRoom;
     else d.key = *key;
     SlotSite s;
     s.role = SlotSite::Role::Own;
@@ -1058,23 +1079,7 @@ class Build {
           late[j] |= late[p];
         }
       }
-      // The encoder kind of each pass: a Render pass, or a Native pass the layer counts as a render encoder
-      // (gpu::nativeIsRender, the layer's definition, asked of the passes in program order before they are ordered).
-      std::vector<int> encoder_of(n, 0);
-      {
-        gpu::PassGraph program;
-        for (std::size_t i = 0; i < n; ++i) {
-          gpu::PassDecl d = prog[i].decl;
-          d.firstUse = std::uint32_t(program.uses.size());
-          d.useCount = std::uint32_t(prog[i].uses.size());
-          program.uses.insert(program.uses.end(), prog[i].uses.begin(), prog[i].uses.end());
-          program.passes.push_back(d);
-        }
-        for (std::size_t i = 0; i < n; ++i)
-          encoder_of[i] = prog[i].decl.kind == gpu::PassKind::Render ||
-                          (prog[i].decl.kind == gpu::PassKind::Native && gpu::nativeIsRender(program, std::uint32_t(i)));
-      }
-      const auto encoder = [&](std::size_t i) -> int { return encoder_of[i]; };
+      const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
       // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference
@@ -1138,7 +1143,9 @@ class Build {
       }
     }
 
-    // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write.
+    // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write. On
+    // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
+    // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
     std::vector<Pending> seq;
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
@@ -1474,7 +1481,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         const gpu::SlotDecl& d = g.slots[s];
         if (!stream_slot(d)) continue;
         const SlotSite& site = u.slots[s];
-        const auto expected = own_key_of(site.node, site.component, site.shadow);
+        const auto expected = own_slot_key(site.node, site.component, site.shadow);
         if (site.role != SlotSite::Role::Own || !expected || *expected != d.key)
           return "L5.stream: " + slot_name(u, s) + " has key " + std::to_string(d.key) +
                  ", which is not the plan's for its node and role";

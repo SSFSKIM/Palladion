@@ -1673,5 +1673,41 @@ TEST(Judge, EveryGraphTheRepositoryBuildsIsWellInsideTheJudgesLimits) {
   EXPECT_LT(most.segment_caps + 2, kMaxCapacitiesPerSegment);
 }
 
+// The slot keys' room (instance.h, above SlotSite): no key is 0 or all ones (the layer's reserved whole-frame growth
+// key), own keys and product keys never meet, and each limit refuses at its own bound.
+TEST(SlotKeys, NoKeyIsZeroOrAllOnesAndEachLimitRefusesAtItsBound) {
+  constexpr std::uint32_t kAllOnes = ~0u, top = kMaxSlotKeyNodes - 1;
+  // The one key that would be all ones: the last node field, a shadow work, the last template. Its node is refused.
+  EXPECT_FALSE(own_slot_key(kMaxSlotKeyNodes, 0x3FFF, true));
+  EXPECT_FALSE(own_slot_key(kMaxSlotKeyNodes, 0, false));
+  EXPECT_FALSE(product_slot_key(kMaxSlotKeyNodes, Port::Main, 0, 0, false));
+  EXPECT_EQ(own_slot_key(top, 0x3FFF, true), 0xFFFEFFFFu);
+  EXPECT_EQ(product_slot_key(top, Port::Ids, 7, 1023, true), 0xFFFE7FFFu);
+  EXPECT_EQ(own_slot_key(0, 0, false), 0x18000u);
+  EXPECT_EQ(product_slot_key(0, Port::Main, 0, 0, false), 0x10000u);
+  EXPECT_FALSE(own_slot_key(0, 0x4000, false));
+  EXPECT_FALSE(product_slot_key(0, Port::Main, 8, 0, false));
+  EXPECT_FALSE(product_slot_key(0, Port::Main, 0, 1024, false));
+  for (std::uint32_t node : {0u, top})
+    for (bool shadow : {false, true}) {
+      for (std::uint32_t t = 0; t < 0x4000; ++t) {
+        const auto k = own_slot_key(node, t, shadow);
+        ASSERT_TRUE(k);
+        ASSERT_NE(*k, 0u);
+        ASSERT_NE(*k, kAllOnes);
+        ASSERT_TRUE(*k & 0x8000);  // an own key
+      }
+      for (Port port : {Port::Main, Port::Ids})
+        for (std::uint32_t c = 0; c < 8; ++c)
+          for (std::uint32_t p = 0; p < 1024; ++p) {
+            const auto k = product_slot_key(node, port, c, p, shadow);
+            ASSERT_TRUE(k);
+            ASSERT_NE(*k, 0u);
+            ASSERT_NE(*k, kAllOnes);
+            ASSERT_FALSE(*k & 0x8000);  // a product key
+          }
+    }
+}
+
 }  // namespace
 }  // namespace palladion::graph
