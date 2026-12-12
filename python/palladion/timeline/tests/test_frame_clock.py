@@ -709,23 +709,23 @@ def test_a_lagged_group_in_a_play_that_is_not_whole_frames(pld_ir) -> None:
         np.testing.assert_allclose(_moved(got[colour])[:, 0], want[:, col], atol=1e-5)
 
 
-def test_two_succession_members_on_one_object_absolute(pld_ir) -> None:
-    """V10's `succession_one_object (absolute; part 1's acceptance case)`: move_to (1, 0) in
-    0.13 s, then move_to (0, 1) in 0.12 s, one dot, a 0.25 s play: only the windows are tested."""
-    a = _dot(R)
-    g = P.Succession(a.animate(run_time=0.13, rate_func=P.linear).move_to([1.0, 0.0, 0.0]),
-                     a.animate(run_time=0.12, rate_func=P.linear).move_to([0.0, 1.0, 0.0]))
-    s = _manim(g, TL.Wait(0.1), mobjects=(a,))
-    got = _moved(_centres(pld_ir, s, range(9))["red"])
-    want = []
-    for ag in [k * T30 / 0.25 for k in range(8)] + [1.0]:
-        tau = ag * 0.25
-        if tau < 0.13:
-            want.append((tau / 0.13, 0.0))
+def test_two_succession_members_on_one_object_as_builders_are_refused() -> None:
+    """V10's `succession_one_object (absolute; part 1's acceptance case)` written with two `.animate`
+    builders of one dot (move_to (1, 0) in 0.13 s, then move_to (0, 1) in 0.12 s): under the option
+    two builders of one object are refused in any placement (C3's floor; the release's builders
+    of one object share one target when both are made before the play, writers_partition.out 924,
+    builders_order.out), so the case is no longer built here; under the default clock it builds."""
+    for clock in ("manim", "exact"):
+        a = _dot(R)
+        g = P.Succession(a.animate(run_time=0.13, rate_func=P.linear).move_to([1.0, 0.0, 0.0]),
+                         a.animate(run_time=0.12, rate_func=P.linear).move_to([0.0, 1.0, 0.0]))
+        s = _manim(g, TL.Wait(0.1), mobjects=(a,))
+        if clock == "manim":
+            _refused(s, re.escape("AnimationBuilder at ") + ".*" + re.escape(
+                " are two .animate builders of Dot in the play at ") + ".*")
         else:
-            u = min((tau - 0.13) / 0.12, 1.0)
-            want.append((1 - u, u))
-    np.testing.assert_allclose(got, want, atol=1e-5)
+            s.frame_clock = "exact"
+            s.to_wire()
 
 
 # -- succession()'s refusals under the option (limit (f)) ------------------------------------
@@ -1236,29 +1236,201 @@ def test_a_succession_two_levels_into_a_lagged_group_names_the_clock() -> None:
     scene("exact").to_wire()
 
 
-# -- a short item whose property a writer of the same play takes from its end (finding 2) -----
-# later_writer.out: what the release draws, per order of the play, at these frames
+# -- co-written properties under the option (the plan's section 10): refused, but for the gap --------
+# Runs in docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/: gap_edges.out, writers_partition.out
+# ("wp"), builders_order.out, changespeed_short.out, f1_items_path.out.
 
-_LATER_FRAMES = [0, 1, 7, 14, 15, 16, 20, 29, 30, 31]
-_LATER = {  # (kind, order): the read value per frame of _LATER_FRAMES
-    ("position", "leaf, succ"): [(0.0, 0.0), (0.00634582, 0.0), (0.416309538, 0.0), (0.99365418, 0.0), (1.0, 0.0),
-                                 (0.99365418, 0.00634582), (0.845759124, 0.154240876), (0.00634582, 0.99365418),
-                                 (0.0, 1.0), (0.0, 1.0)],
-    ("position", "succ, leaf"): [(0.0, 0.0), (0.00634582, 0.0), (0.416309538, 0.0), (0.99365418, 0.0)] +
-                                [(1.0, 0.0)] * 6,
-    ("opacity", "leaf, succ"): [0.5, 0.50317291, 0.708154769, 0.99682709, 1.0, 0.995240635, 0.884319343, 0.254759365,
-                                0.25, 0.25],
-    ("opacity", "succ, leaf"): [0.5, 0.50317291, 0.708154769, 0.99682709] + [1.0] * 6,
-    # the short leaf moves it alone (MoveAlongPath, UpdateFromAlphaFunc in the run); the later one fades it
-    ("move, then fade", "succ, leaf"): [0.5, 0.5, 0.5, 0.5, 0.5, 0.498413545, 0.461439781, 0.251586455, 0.25, 0.25],
+_COWRITE = re.escape(f": under {CLOCK} this build does not draw a property two animations of one play write.")
+
+
+def _cowrite(a: str, b: str, node: str, prop: str, why: str = "") -> str:
+    """A co-written property's refusal: two animations, one property, the play, and why the gap's
+    shape does not hold where it nearly does (`why`, a regular expression)."""
+    return (re.escape(f"{a} at ") + ".*" + re.escape(f" and {b} at ") + ".*" +
+            re.escape(f" both write {node}'s {prop} in the play at ") + ".*" + why + _COWRITE)
+
+
+def _gap_scene(rate, *, order="leaf, succ", wait=0.6, turn=0.4, tail=0.0, fps=30):
+    """gap_edges.py's G2/G2c in the SDK: a 0.5 s a.animate.shift(RIGHT) and
+    Succession(Wait(wait), Rotate(a, PI/2, about_point=ORIGIN, run_time=turn)[, Wait(tail)]) in one play,
+    then a 0.1 s play of another object. Returns the scene, the leaf and the Rotate."""
+    s = TL.Scene(fps=fps, frame_clock="manim")
+    a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
+    c = _sq(G, (3.0, -2.0, 0.0))
+    s.add(a, c)
+    leaf = a.animate(run_time=0.5, **({"rate_func": rate} if rate else {})).shift(P.RIGHT)
+    turn_ = P.Rotate(a, np.pi / 2, about_point=P.ORIGIN, run_time=turn)
+    succ = P.Succession(TL.Wait(wait), turn_, *([TL.Wait(tail)] if tail else []))
+    s.timeline = TL.Sequential(TL.Parallel(*((leaf, succ) if order == "leaf, succ" else (succ, leaf))),
+                               c.animate(run_time=0.1).shift(P.UP))
+    return s, leaf, turn_
+
+
+_GAP_FRAMES = [15, 16, 17, 18, 19, 20, 29, 30]
+_GAP = {  # gap_edges.out G2 / G2c: a's centre; frames 15-18 are wp:704-707 (f(t) = t) and wp:740-743 (smooth)
+    "f(t) = t": [(1.0, 0.0), (1.066667, 0.0), (1.133333, 0.0), (1.2, 0.0), (1.199888, 0.016381),
+                 (1.198829, 0.053004), (0.016381, 1.199888), (0.0, 1.2)],
+    "smooth": [(1.0, 0.0)] * 4 + [(0.999907, 0.013651), (0.999024, 0.04417), (0.013651, 0.999907), (0.0, 1.0)],
 }
 
 
-def _later_scene(kind: str, order: str):
+@pytest.mark.parametrize("rate", sorted(_GAP))
+def test_the_gap_draws_the_releases_frames(pld_ir, rate) -> None:
+    """The one co-write admitted: the short leaf drawn to the member's start at its alpha past 1
+    (moving on under f(t) = t, held under smooth), the member from the leaf's value there. Frames
+    against gap_edges.out (G2, G2c), whose gap and hand-off are wp:686's and wp:722's."""
+    s, _, _ = _gap_scene((lambda t: t) if rate == "f(t) = t" else P.smooth)
+    evaluated, _, _, _ = _parity()
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = []
+    for k in [0] + _GAP_FRAMES:
+        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
+        x0, y0, x1, y1 = d["box"]
+        got.append(((x0 + x1) / 2, (y0 + y1) / 2))
+    moved = np.array(got[1:]) - np.array(got[0])
+    np.testing.assert_allclose(moved / moved[0][0], np.array(_GAP[rate]), atol=1e-5)
+
+
+def test_writers_names_the_gaps_two_writers(monkeypatch) -> None:
+    """`Compiler.writers` names both writers of the gap's property, the leaf (its clip to the
+    member's start) and the member; a refused co-write builds nothing, so no writer it names is
+    ever answered."""
+    s, leaf, turn = _gap_scene(lambda t: t)
+    compiler = _compiler(monkeypatch, s)
+    node = leaf.mobjects[0].node
+    assert [w is leaf or w is turn for w in compiler.writers(node, "translation")] == [True, True]
+    assert {id(w) for w in compiler.writers(node, "translation")} == {id(leaf), id(turn)}
+
+
+def test_the_gap_listed_the_other_way_is_a_refused_co_write() -> None:
+    """The member listed before the leaf: the leaf, drawn after it on every frame, would hide it."""
+    s, _, _ = _gap_scene(lambda t: t, order="succ, leaf")
+    _refused(s, _cowrite("Rotate", "AnimationBuilder", "Square", "translation"))
+
+
+def test_the_gap_whose_member_begins_at_the_plays_end_is_refused() -> None:
+    """gap_edges.out G1u: at 10 fps a member after Wait(0.96) begins at frame 10, the play's end,
+    so the leaf is drawn past its end on every frame of the play (1.8 at frame 9)."""
+    s, _, _ = _gap_scene(lambda t: t, wait=0.96, turn=0.04, fps=10)
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", "translation", re.escape(
+        " (Rotate begins at frame 10, the play's end, so AnimationBuilder is drawn past its end on every frame of "
+        "the play)")))
+
+
+def test_the_gap_whose_member_finishes_before_the_plays_end_is_refused() -> None:
+    """wp:541 (R3): after the member's last frame the leaf is drawn again to the play's end."""
+    s, _, _ = _gap_scene(lambda t: t, turn=0.2, tail=0.2)
+    _refused(s, _cowrite("AnimationBuilder", "Rotate", "Square", "translation",
+                         re.escape(" (Rotate finishes at frame ") + r"\d+" +
+                         re.escape(", before the play's end at frame 30, from where AnimationBuilder would be drawn "
+                                   "again)")))
+
+
+@pytest.mark.parametrize("first", ["builder", "Rotate"])
+def test_a_property_two_animations_of_a_play_write_is_refused(first) -> None:
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    pair = [a.animate.shift(P.RIGHT), P.Rotate(a, 1.0, about_point=P.ORIGIN)]
+    if first == "Rotate":
+        pair.reverse()
+    s.timeline = TL.Sequential(TL.Parallel(*pair))
+    names = ["AnimationBuilder", "Rotate"] if first == "builder" else ["Rotate", "AnimationBuilder"]
+    _refused(s, _cowrite(*names, "Square", "translation"))
+
+
+def test_a_nodes_opacity_and_its_fill_opacity_are_one_drawn_opacity() -> None:
+    """FadeOut writes the node's opacity, a factor on the paint another animation writes."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a), _Writes(a, "fill_opacity", (0.25,), 1.0)))
+    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(" writes Square's opacity and _Writes at ") + ".*" +
+             re.escape(" its fill_opacity, one drawn opacity, in the play at ") + ".*" + _COWRITE)
+
+
+def test_a_property_and_its_ancestors_are_refused() -> None:
+    """A node's fill opacity and its parent's opacity, which it composes with through the tree."""
+    from palladion.core.nodes import Group
+
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    g = Group()
+    g.add(a.node)
+    parent = Mobject(g)
+    s.add(parent)
+    s.timeline = TL.Sequential(TL.Parallel(_Writes(a, "fill_opacity", (0.25,), 1.0),
+                                           _Writes(parent, "opacity", (0.5,), 1.0)))
+    _refused(s, re.escape("_Writes at ") + ".*" + re.escape(" writes Square's fill_opacity and _Writes at ") + ".*" +
+             re.escape(" writes Group's opacity, which Square's composes with, in the play at ") + ".*" + re.escape(
+                 f": under {CLOCK} this build does not draw a property two animations of one play write (here "
+                 "through the tree)."))
+
+
+@pytest.mark.parametrize("placement", ["top-level", "Succession", "Succession alone"])
+def test_two_builders_of_one_object_are_refused_in_any_placement(placement) -> None:
+    """They share one target in the release (wp:906, 924, 1056; builders_order.out). "Succession
+    alone" is a scene of that play only, which the option reads with no leaf of its own on a play
+    (f1_items_path.out)."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a, c = P.Square(), _sq(G, (3.0, -2.0, 0.0))
+    s.add(a, c)
+    one, two = a.animate.shift(P.RIGHT), a.animate.set_fill(opacity=1.0)
+    play = TL.Parallel(one, two) if placement == "top-level" else P.Succession(one, two)
+    observer = [] if placement == "Succession alone" else [c.animate(run_time=0.1).shift(P.UP)]
+    s.timeline = TL.Sequential(play, *observer)
+    _refused(s, re.escape("AnimationBuilder at ") + ".*" + re.escape(" and AnimationBuilder at ") + ".*" + re.escape(
+        " are two .animate builders of Square in the play at ") + ".*" + re.escape(
+        f": under {CLOCK} this build does not draw them (in the release the builders of one object share one "
+        "target)."))
+
+
+@pytest.mark.parametrize("order", ["leaf, succ", "succ, leaf"])
+@pytest.mark.parametrize("kind", ["position", "opacity", "move, then fade"])
+def test_later_writers_two_builders_are_refused_and_build_on_the_default_clock(kind, order) -> None:
+    """later_writer.py's scene written with two builders of one object: refused under the option
+    (the release's builders share one target), built under the default clock as before."""
+    _refused(_later_scene(kind, order), re.escape("AnimationBuilder at ") + ".*" +
+             re.escape(" are two .animate builders of Square in the play at ") + ".*")
+    _later_scene(kind, order, "exact").to_wire()
+
+
+def test_every_change_speed_is_refused() -> None:
+    """changespeed_short.out, writers_edge.out C1-C8 and V10's cs.out: the release's frames for a
+    ChangeSpeed depend on its speed profile's float rounding and its held rate's return type."""
+    s = TL.Scene(fps=30, frame_clock="manim")
+    a = P.Square()
+    s.add(a)
+    s.timeline = TL.Sequential(P.ChangeSpeed(a.animate(run_time=0.35).shift(P.RIGHT), speedinfo={0.5: 2.0}))
+    _refused(s, re.escape("ChangeSpeed at ") + ".*" + re.escape(
+        f" under {CLOCK}: this build does not draw a ChangeSpeed under Manim's frame clock; the release's frames for "
+        "one depend on its speed profile's float rounding and on the return type of its held animation's rate "
+        "function."))
+
+
+def test_a_short_remover_drawn_again_past_its_end_is_refused() -> None:
+    """gap_edges.out R1: FadeOut under t * (2 - t) is drawn again past its end (fill 0.16 at frame 7,
+    0.64 at 9), where this build's presence takes it off at its end (gap_edges_p1.out)."""
+    s = TL.Scene(fps=10, frame_clock="manim")
+    a, w = P.Square(), P.Circle().shift(2 * P.UP)
+    s.add(a, w)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5, rate_func=lambda t: t * (2 - t)),
+                                           P.Indicate(w, run_time=1.0)))
+    _refused(s, re.escape("FadeOut at ") + ".*" + re.escape(
+        f" under {CLOCK}: Square would leave the screen at FadeOut's end, where its rate function turns back past 1 "
+        "and draws it again. FadeOut lasts 0.5 s and its play 1.0 s (10 frames); Manim draws FadeOut past its end at "
+        "its rate past 1 and keeps Square on screen to the play's end. Taking the remedy changes FadeOut's length, so "
+        "its frames move. Give `FadeOut` its play's run time, `run_time=1.0`."))
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeOut(a, run_time=0.5), P.Indicate(w, run_time=1.0)))
+    s.to_wire()  # smooth holds at 1 past its end
+
+
+def _later_scene(kind: str, order: str, clock: str = "manim"):
     """later_writer.py's scene in the SDK: a 0.5 s leaf on `a` and Succession(Wait(0.5), a 0.5 s
     leaf on `a`) in one 1 s play, then a 0.1 s play of another object. Each leaf writes an
     absolute target, as the run's Transform to a copy made when the play is written does."""
-    s = TL.Scene(fps=30, frame_clock="manim")
+    s = TL.Scene(fps=30, frame_clock=clock)
     a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
     c = _sq(G, (3.0, -2.0, 0.0))
     s.add(a, c)
@@ -1272,43 +1444,6 @@ def _later_scene(kind: str, order: str):
     s.timeline = TL.Sequential(TL.Parallel(*((first, succ) if order == "leaf, succ" else (succ, first))),
                                c.animate(run_time=0.1).shift(P.UP))
     return s
-
-
-def _red(pld_ir, scene, read: str) -> list:
-    evaluated, _, _, _ = _parity()
-    p = pld_ir.build(scene)
-    assert p.returncode == 0, p.stderr
-    out = []
-    for k in _LATER_FRAMES:
-        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
-        x0, y0, x1, y1 = d["box"]
-        out.append(((x0 + x1) / 2, (y0 + y1) / 2) if read == "centre" else d["opacity"])
-    return out
-
-
-@pytest.mark.parametrize("order", ["leaf, succ", "succ, leaf"])
-@pytest.mark.parametrize("kind", ["position", "opacity"])
-def test_a_short_leafs_property_written_later_in_its_play_is_the_releases(pld_ir, kind, order) -> None:
-    """Listed after the short leaf, the later writer wins from its start (the leaf's clip of the
-    property ends at its own interval); listed before it, the leaf's end value hides it to the
-    play's end (its clip of the property dropped). The frames are later_writer.out's."""
-    got = _red(pld_ir, _later_scene(kind, order), "centre" if kind == "position" else "opacity")
-    want = _LATER[kind, order]
-    if kind == "position":
-        moved = np.array(got) - np.array(got[0])
-        scale = moved[4][0] if order == "leaf, succ" else moved[4][0]  # the scene's unit, at (1, 0)
-        np.testing.assert_allclose(moved / scale, np.array(want), atol=2e-6)
-    else:
-        np.testing.assert_allclose(got, want, atol=2e-6)
-
-
-def test_the_other_properties_compose_per_property_the_standing_difference(pld_ir) -> None:
-    """The short leaf moves `a`, the writer listed before it fades it: no property is shared, so
-    nothing is dropped and the fade shows, as the release draws for a leaf that moves it alone
-    (MoveAlongPath, UpdateFromAlphaFunc); a Transform-family leaf there would hide the fade too
-    (later_writer.out's "shift, then opacity"), the standing per-property difference."""
-    got = _red(pld_ir, _later_scene("move, then fade", "succ, leaf"), "opacity")
-    np.testing.assert_allclose(got, _LATER["move, then fade", "succ, leaf"], atol=2e-6)
 
 
 class _Writes(Animation):
@@ -1340,105 +1475,35 @@ def _dropped_scene(later, first_before: bool):
     return s
 
 
-def _dropped_text(writer: str, leaf: str, prop: str, why: str) -> str:
-    return (re.escape(f"{writer} at ") + r".*" + re.escape(f" writes Square's {prop} from {leaf}'s end on, in the play "
-            f"{leaf} at ") + r".*" + re.escape(f" is in, and is listed before it: under {CLOCK} Manim applies {leaf} "
-            f"after it on every frame, so it keeps {leaf}'s end value of {prop} to the play's end, which this build "
-            f"draws by dropping {writer}'s clip of {prop}, and cannot here: {why}. List {writer} after {leaf} in the "
-            f"play; the reorder changes what Manim draws ({writer}'s {prop} then shows from its start)."))
-
-
-def test_a_dropped_property_of_a_writer_of_its_own_clips_is_refused_and_the_reorder_builds() -> None:
+def test_a_co_written_property_of_a_writer_of_its_own_clips_is_refused_in_either_order() -> None:
     def make(a, which):
         return (_WritesAndOwnClips if which == "later" else _Writes)(a, "fill_opacity", (0.25,), 0.5)
 
-    _refused(_dropped_scene(make, True), _dropped_text(
-        "_WritesAndOwnClips", "_Writes", "fill_opacity",
-        "_WritesAndOwnClips writes clips of its own, which this build cannot drop one property of"))
-    _dropped_scene(make, False).to_wire()
+    _refused(_dropped_scene(make, True), _cowrite("_WritesAndOwnClips", "_Writes", "Square", "fill_opacity"))
+    _refused(_dropped_scene(make, False), _cowrite("_Writes", "_WritesAndOwnClips", "Square", "fill_opacity"))
 
 
-def test_a_dropped_visibility_is_refused_and_the_reorder_builds() -> None:
+def test_a_co_written_visibility_is_refused_in_either_order() -> None:
     def make(a, which):
         return _Writes(a, "visible", (1.0,), 0.5)
 
-    _refused(_dropped_scene(make, True), _dropped_text(
-        "_Writes", "_Writes", "visible", "visibility is presence's, not a clip of one animation"))
-    _dropped_scene(make, False).to_wire()
+    for before in (True, False):
+        _refused(_dropped_scene(make, before), _cowrite("_Writes", "_Writes", "Square", "visible"))
 
 
-def test_a_dropped_property_stepped_by_an_updater_is_g2s(monkeypatch) -> None:
-    """A property stepped by an updater on the short item's object is refused by G2 in either
-    order, before any clip is dropped (the third case where a property cannot be dropped alone)."""
+def test_the_gap_on_a_property_stepped_by_an_updater_is_g2s(monkeypatch) -> None:
+    """In the gap's shape a property stepped by an updater on the leaf's object is refused by G2;
+    with the member listed first it is a co-written property, refused before the guard."""
     def make(a, which):
-        return a.animate(run_time=0.5).set_fill(opacity=1.0 if which == "leaf" else 0.25)
+        return _Writes(a, "fill_opacity", (1.0 if which == "leaf" else 0.25,), 0.5)
 
     for before in (True, False):
         s = _dropped_scene(make, before)
         node = s.timeline.items[0].items[1 if before else 0].mobjects[0].node
         monkeypatch.setattr(Mobject, "_plan_updaters",
                             staticmethod(lambda compiler, _reached, n=node: compiler.stepped(n, "fill_opacity")))
-        _refused(s, r"AnimationBuilder at .* under " + re.escape(
-            f"{CLOCK}: Square's step would part from Manim's at AnimationBuilder's end.") + ".*")
-
-
-def test_a_gap_before_the_writer_listed_after_under_a_rate_past_1_is_refused() -> None:
-    """Between the short leaf's end and a writer listed after it that starts later, the release
-    draws the leaf's rate past 1 (an undecorated f(t) = t, overshoot.out); this build would hold
-    its end value. A rate that holds at 1 (smooth, the default) builds."""
-    def scene(rate):
-        s = TL.Scene(fps=30, frame_clock="manim")
-        a = P.Square()
-        s.add(a)
-        leaf = a.animate(run_time=0.5, **({"rate_func": rate} if rate else {})).move_to([1.0, 0.0, 0.0])
-        later = P.Succession(TL.Wait(0.7), a.animate(run_time=0.3).move_to([0.0, 1.0, 0.0]))
-        s.timeline = TL.Sequential(TL.Parallel(leaf, later))
-        return s
-
-    _refused(scene(lambda t: t), re.escape("AnimationBuilder at ") + r".*" + re.escape(
-        " ends at frame 15 and AnimationBuilder at ") + r".*" + re.escape(
-        f", listed after it in the play, writes Square's translation from frame 21 under {CLOCK}, and "
-        "AnimationBuilder's rate function moves past 1: Manim draws AnimationBuilder past its end until "
-        "AnimationBuilder starts, and this build would hold AnimationBuilder's end there. Give `AnimationBuilder` a "
-        "rate function that holds at 1 past its end, as smooth does; the remedy changes Manim's frames in the gap."))
-    scene(P.smooth).to_wire()
-
-
-_GAP_FRAMES = [15, 16, 17, 18, 19, 20, 29, 30]
-_GAP = {  # later_writer.out, "gap, ..., smooth [leaf, succ]": the gap 15-17, the hand-off 18, then 19, 20
-    "position": [(1.0, 0.0)] * 4 + [(0.991309367, 0.008690633), (0.971871131, 0.028128869),
-                                    (0.008690633, 0.991309367), (0.0, 1.0)],
-    "opacity": [0.8] * 4 + [0.795220152, 0.784529122, 0.254779848, 0.25],
-}
-
-
-@pytest.mark.parametrize("kind", ["position", "opacity"])
-def test_a_gap_before_the_writer_listed_after_under_a_clamped_rate_builds_the_releases_frames(pld_ir, kind) -> None:
-    """The clamped twin (smooth holds at 1): the short leaf's end held through the gap, the
-    writer starting from it at the hand-off, frames as later_writer.out's."""
-    evaluated, _, _, _ = _parity()
-    s = TL.Scene(fps=30, frame_clock="manim")
-    a = P.Square(side_length=0.5, color=R, fill_opacity=0.5, stroke_width=0)
-    s.add(a)
-    if kind == "position":
-        leaf, later = a.animate(run_time=0.5, rate_func=P.smooth).move_to([1.0, 0.0, 0.0]), \
-            a.animate(run_time=0.4).move_to([0.0, 1.0, 0.0])
-    else:
-        leaf, later = a.animate(run_time=0.5, rate_func=P.smooth).set_fill(opacity=0.8), \
-            a.animate(run_time=0.4).set_fill(opacity=0.25)
-    s.timeline = TL.Sequential(TL.Parallel(leaf, P.Succession(TL.Wait(0.6), later)))
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    got = []
-    for k in [0] + _GAP_FRAMES:
-        d = next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")
-        x0, y0, x1, y1 = d["box"]
-        got.append(((x0 + x1) / 2, (y0 + y1) / 2) if kind == "position" else d["opacity"])
-    if kind == "position":
-        moved = np.array(got[1:]) - np.array(got[0])
-        np.testing.assert_allclose(moved / moved[0][0], np.array(_GAP[kind]), atol=2e-6)
-    else:
-        np.testing.assert_allclose(got[1:], _GAP[kind], atol=2e-6)
+        _refused(s, _cowrite("_Writes", "_Writes", "Square", "fill_opacity") if before else r"_Writes at .* under " +
+                 re.escape(f"{CLOCK}: Square's step would part from Manim's at _Writes's end.") + ".*")
 
 
 # -- G1/G2 and a Succession (review finding 3): resume.out --------------------------------------
@@ -1552,14 +1617,13 @@ def test_a_succession_whose_time_reaches_its_end_a_frame_before_its_play_lasts_i
 
 
 
-def test_a_change_speed_around_a_succession_lasts_its_own_run_time(pld_ir) -> None:
-    """play_length.out, R2: ChangeSpeed(Succession(FadeIn(a, 0.5), Wait(0.5)), speedinfo={0: 2})
-    has run time 0.5 s, 15 frames; the next play starts at 15."""
+def test_a_change_speed_around_a_succession_is_refused() -> None:
+    """play_length.out's R2, ChangeSpeed(Succession(FadeIn(a, 0.5), Wait(0.5)), speedinfo={0: 2}):
+    a ChangeSpeed holding a group is refused under the option like any other."""
     a = _dot(R)
     cs = P.ChangeSpeed(P.Succession(P.FadeIn(a, run_time=0.5), TL.Wait(0.5)), speedinfo={0: 2})
-    x = _next_starts(pld_ir, (cs,), [14, 15, 16], mobjects=(a,))
-    np.testing.assert_allclose(x[:2], 0.0, atol=1e-5)
-    assert x[2] > 1e-3
+    _refused(_manim(cs, mobjects=(a,)), re.escape("ChangeSpeed at ") + ".*" + re.escape(
+        f" under {CLOCK}: this build does not draw a ChangeSpeed") + ".*")
 
 
 def test_g3_on_a_succession_given_another_run_time_drops_it_with_the_wait(monkeypatch) -> None:
@@ -1584,26 +1648,48 @@ def test_g3_on_a_succession_given_another_run_time_drops_it_with_the_wait(monkey
 
 
 # group_winner.out: the release's fill opacity at frames 0-31 (31 the next play's first frame)
-_WINNER = [0.5] * 10 + [0.506773004, 0.526273718, 0.577120438, 0.681369554, 0.818630446, 0.922879562, 0.973726282,
-                        0.993226996, 1.0, 0.496523747, 0.488748452, 0.471958513, 0.438303649, 0.379893139, 0.3,
-                        0.220106861, 0.161696351, 0.128041487, 0.111251548, 0.103476253, 0.1, 0.1]
+HANDOFF_OUT = Path(__file__).resolve().parents[4] / "docs" / "doperpowers" / "ledgers" / \
+    "2026-12-11-p1-c3-frame-clock-runs" / "handoff_paths.out"
+
+
+def _handoff_run() -> dict:
+    """handoff_paths.out, read in place (absent is a failure): per case, per frame, the centre."""
+    import ast
+
+    assert HANDOFF_OUT.is_file(), f"{HANDOFF_OUT} is absent"
+    cases: dict = {}
+    for line in HANDOFF_OUT.read_text().splitlines():
+        if not line.startswith(" "):
+            rows = cases[line.rstrip(":")] = []
+        elif "frame " in line:
+            rows.append(ast.literal_eval(line.split("centre ", 1)[1]))
+    return cases
+
+
+def _along(d, a, b, r):
+    """handoff_paths.py's member: the dot along a Line from a to b, rate smooth."""
+    return P.MoveAlongPath(d, P.Line([*a, 0.0], [*b, 0.0]), run_time=r, rate_func=P.smooth)
 
 
 def test_the_member_a_group_shows_where_two_windows_meet_is_the_releases(pld_ir) -> None:
-    """Re-review R9 (group_winner.out): AnimationGroup(Wait(0.1), Wait(0.2), fill opacity to 1
-    in 0.3 s, to 0.1 in 0.4 s, lag_ratio=1) on one square. The release's fourth member starts at
-    0.6000000000000001 (float sums), so at frame 18 (group time 0.6) the third still shows, at
-    1.0; the fourth from frame 19, from the group's starting 0.5. Every frame is the run's."""
-    evaluated, _, _, _ = _parity()
+    """Re-review R9, written with no two builders on one object (handoff_paths.out, winner):
+    AnimationGroup(Wait(0.1), Wait(0.2), a dot along (0, 0)->(1, 0) in 0.3 s, along (0, 0)->(0, 1)
+    in 0.4 s, lag_ratio=1). The release's fourth member starts at 0.6000000000000001 (float sums),
+    so at frame 18 (group time 0.6) the third still shows, at (1, 0); the fourth from frame 19,
+    whose begin puts the dot at its path's start. Every frame is the run's. group_winner.out's
+    form, two `.animate` builders of one square, is refused under the option (the release's
+    builders of one object share one target: builders_order.out)."""
     a, z = P.Square(color=R, fill_opacity=0.5, stroke_width=0), _sq(B, (0.0, -2.0, 0.0))
     g = P.AnimationGroup(TL.Wait(0.1), TL.Wait(0.2), a.animate(run_time=0.3).set_fill(opacity=1.0),
                          a.animate(run_time=0.4).set_fill(opacity=0.1), lag_ratio=1)
-    s = _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(a, z))
-    p = pld_ir.build(s)
-    assert p.returncode == 0, p.stderr
-    got = [next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")["opacity"]
-           for k in range(32)]
-    np.testing.assert_allclose(got, _WINNER, atol=1e-5)
+    _refused(_manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(a, z)),
+             r"AnimationBuilder at .* and AnimationBuilder at .* are two \.animate builders of Square .*")
+    d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
+    g = P.AnimationGroup(TL.Wait(0.1), TL.Wait(0.2), _along(d, (0, 0), (1, 0), 0.3), _along(d, (0, 0), (0, 1), 0.4),
+                         lag_ratio=1)
+    run = _handoff_run()["winner"]
+    _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre",
+                    range(len(run))), run, "winner")
 
 
 def test_a_members_read_under_the_default_clock_costs_the_same_at_any_group_size() -> None:
@@ -1726,8 +1812,9 @@ def test_a_succession_member_whose_window_is_not_its_own_draws_the_releases_fram
 
 @pytest.mark.xfail(strict=True, reason="a remover member's end restore is placed at its own end, its removal at the "
                    "Succession's clean-up: the build draws it restored in between, where the release keeps its end "
-                   "state until clean_up_from_scene (under either clock); fixed on c3/v1-remover-restore, whose "
-                   "merge makes this pass: then take the mark off")
+                   "state until clean_up_from_scene (under either clock); the defect is issue #2 (comment "
+                   "7649985243), its runs and repros in docs/doperpowers/ledgers/2026-12-12-p1-c3-v1-remover-runs/, "
+                   "and AD18's per-play lifecycle model is its fix: take the mark off when that lands")
 @pytest.mark.parametrize("shape", sorted(_SHAPES))
 @pytest.mark.parametrize("name", ["ShowPassingFlash", "FadeOut"])
 def test_a_succession_remover_whose_window_is_not_its_own_draws_the_releases_frames(pld_ir, name, shape) -> None:
@@ -1739,22 +1826,22 @@ def test_a_succession_remover_whose_window_is_not_its_own_draws_the_releases_fra
 
 
 def test_a_succession_member_of_no_length_shows_its_end_at_its_hand_off(pld_ir) -> None:
-    """V10's zero-length member (nonown_members.out): a dot to (1, 0) in 0.2 s, (1, 1) in 0,
-    (2, 1) in 0.2 s; the second shows at frame 6, where the first hands off."""
+    """V10's zero-length member, written with no two builders on one object (handoff_paths.out):
+    a dot along (0, 0)->(1, 0) in 0.2 s, (1, 0)->(1, 1) in 0, (1, 1)->(2, 1) in 0.2 s; the second
+    shows at frame 6, where the first hands off. Every frame is the run's."""
     d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
-    g = P.Succession(d.animate(run_time=0.2).move_to([1.0, 0.0, 0.0]), d.animate(run_time=0).move_to([1.0, 1.0, 0.0]),
-                     d.animate(run_time=0.2).move_to([2.0, 1.0, 0.0]))
-    run = _nonown_run()["zero-length member [to (1, 0) in 0.2, to (1, 1) in 0, to (2, 1) in 0.2]"]
+    g = P.Succession(_along(d, (0, 0), (1, 0), 0.2), _along(d, (1, 0), (1, 1), 0), _along(d, (1, 1), (2, 1), 0.2))
+    run = _handoff_run()["zero-length"]
     _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre", range(len(run))),
-             [v for _, v in run], "zero-length member")
+             run, "zero-length member")
 
 
 def test_a_succession_under_ease_in_sine_hands_off_as_the_release(pld_ir) -> None:
-    """V10's Succession with a non-linear rate of its own (nonown_members.out): ease_in_sine
-    over a dot to (1, 0) in 0.3 s, then (1, 1) in 0.4 s; every frame is the release's."""
+    """V10's Succession with a non-linear rate of its own, written with no two builders on one
+    object (handoff_paths.out): ease_in_sine over a dot along (0, 0)->(1, 0) in 0.3 s, then
+    (1, 0)->(1, 1) in 0.4 s; every frame is the release's."""
     d, z = _dot(R), _sq(B, (0.0, -2.0, 0.0))
-    g = P.Succession(d.animate(run_time=0.3).move_to([1.0, 0.0, 0.0]), d.animate(run_time=0.4).move_to([1.0, 1.0, 0.0]),
-                     rate_func=P.ease_in_sine)
-    run = _nonown_run()["ease_in_sine [to (1, 0) in 0.3, to (1, 1) in 0.4]"]
+    g = P.Succession(_along(d, (0, 0), (1, 0), 0.3), _along(d, (1, 0), (1, 1), 0.4), rate_func=P.ease_in_sine)
+    run = _handoff_run()["ease_in_sine"]
     _compare(_built(pld_ir, _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(d, z)), "centre", range(len(run))),
-             [v for _, v in run], "ease_in_sine")
+             run, "ease_in_sine")
