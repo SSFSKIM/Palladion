@@ -899,3 +899,30 @@ def test_a_short_item_whose_end_changes_nothing_builds() -> None:
     """Every other short item builds (F1's clamp, accepted by ShortMemberInAPlay)."""
     x = P.Square()
     _short(P.Indicate(x, run_time=0.5), P.FadeIn(P.Dot(), run_time=0.25), mobjects=(x,)).to_wire()
+
+
+# -- the raise rows: what a translation writes under the option for wait_until, pause and a
+# wait's stop_condition (compat/table.py), whose counts are the run's ---------------------
+
+def _lone_wait_frames(monkeypatch, wait) -> int:
+    s = TL.Scene(fps=30, frame_clock="manim")
+    s.timeline = TL.Sequential(wait)
+    return _compiler(monkeypatch, s).frames(wait)
+
+
+@pytest.mark.parametrize("F", [1, 15, 23])
+def test_a_measured_non_static_run_of_f_frames_is_written_as_a_wait_of_f_less_a_half(monkeypatch, F) -> None:
+    """`wait_until`, or a wait with a `stop_condition` (which Manim forces non-static), that ran
+    F frames: `Wait((F - 0.5) / fps, frozen_frame=False)` takes F frames, Manim's `np.arange`
+    count of the run's R. F / fps alone would not: at F = 23 it takes 24 (clock.out:168)."""
+    R = (F - 0.5) / 30
+    assert _lone_wait_frames(monkeypatch, TL.Wait(R, frozen_frame=False)) == F == len(np.arange(0, R, 1 / 30))
+    if F == 23:
+        assert _lone_wait_frames(monkeypatch, TL.Wait(F / 30, frozen_frame=False)) == 24
+
+
+@pytest.mark.parametrize("d", [1 / 30, 0.5, 23 / 30])
+def test_pause_is_written_as_a_frozen_wait_of_its_own_length(monkeypatch, d) -> None:
+    """`pause(d)` is Manim's `wait(d, frozen_frame=True)`: `Wait(d, frozen_frame=True)` takes
+    Manim's static count, `int(d / (1 / fps))` (a covered wait's, B2)."""
+    assert _lone_wait_frames(monkeypatch, TL.Wait(d, frozen_frame=True)) == int(d / (1 / 30))
