@@ -275,8 +275,11 @@ class AnimationGroup(Animation):
     def _composed(self, ws: list):
         """The value of one property under its writers `ws` ((member index, change), in
         listing order), as a function of the group's linear progress and the value at
-        its start."""
+        its start. Windows are compared in the floats `member_progress` reads (the release's
+        under Manim's frame clock: group_winner.out), ties on the exact ends under the default."""
         timings = self.timings
+        starts, ends, _ = self._float_timings()
+        manim = getattr(self, "_frame_clock", "exact") == "manim"
 
         def value(p, cur):
             tau = self.group_time(p)
@@ -286,11 +289,11 @@ class AnimationGroup(Animation):
             last_k, last = ws[-1]
             v = list(last.value(0.0, cur))  # before every window: begin()'s writes, the last listed last
             # where no window is open: the value last written, the latest end (ties: the last listed)
-            for k, c in sorted(ws, key=lambda w: (timings[w[0]][1], w[0])):
-                done = _gt(tau, float(timings[k][1]))
+            for k, c in sorted(ws, key=lambda w: (ends[w[0]] if manim else timings[w[0]][1], w[0])):
+                done = _gt(tau, ends[k])
                 v = [_where(done, a, b) for a, b in zip(c.value(1.0, cur), v, strict=True)]
             for k, c in ws:  # inside its own window, the last listed of those open
-                s, e = (float(x) for x in timings[k])
+                s, e = starts[k], ends[k]
                 inside = _and(_ge(tau, s), _ge(e, tau))
                 v = [_where(inside, a, b) for a, b in zip(c.value(self.member_progress(k, tau), cur), v, strict=True)]
             return tuple(v)

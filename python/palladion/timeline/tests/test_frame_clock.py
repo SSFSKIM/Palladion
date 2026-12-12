@@ -1581,3 +1581,26 @@ def test_g3_on_a_succession_given_another_run_time_drops_it_with_the_wait(monkey
                                                           "its `run_time=0.4` and append `Wait(0.8)` to the "
                                                           "Succession, so that it ends with its play."))
     scene(True).to_wire()
+
+
+# group_winner.out: the release's fill opacity at frames 0-31 (31 the next play's first frame)
+_WINNER = [0.5] * 10 + [0.506773004, 0.526273718, 0.577120438, 0.681369554, 0.818630446, 0.922879562, 0.973726282,
+                        0.993226996, 1.0, 0.496523747, 0.488748452, 0.471958513, 0.438303649, 0.379893139, 0.3,
+                        0.220106861, 0.161696351, 0.128041487, 0.111251548, 0.103476253, 0.1, 0.1]
+
+
+def test_the_member_a_group_shows_where_two_windows_meet_is_the_releases(pld_ir) -> None:
+    """Re-review R9 (group_winner.out): AnimationGroup(Wait(0.1), Wait(0.2), fill opacity to 1
+    in 0.3 s, to 0.1 in 0.4 s, lag_ratio=1) on one square. The release's fourth member starts at
+    0.6000000000000001 (float sums), so at frame 18 (group time 0.6) the third still shows, at
+    1.0; the fourth from frame 19, from the group's starting 0.5. Every frame is the run's."""
+    evaluated, _, _, _ = _parity()
+    a, z = P.Square(color=R, fill_opacity=0.5, stroke_width=0), _sq(B, (0.0, -2.0, 0.0))
+    g = P.AnimationGroup(TL.Wait(0.1), TL.Wait(0.2), a.animate(run_time=0.3).set_fill(opacity=1.0),
+                         a.animate(run_time=0.4).set_fill(opacity=0.1), lag_ratio=1)
+    s = _manim(g, z.animate(run_time=0.1).shift(P.UP), mobjects=(a, z))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    got = [next(d for d in evaluated.draws(pld_ir.exe, pld_ir.tmp / "scene.pldn", k) if d["colour"] == "red")["opacity"]
+           for k in range(32)]
+    np.testing.assert_allclose(got, _WINNER, atol=1e-5)
