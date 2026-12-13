@@ -318,10 +318,42 @@ table StepTrail {
 /// is an appended member, and what a path is does not change.
 union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail }
 
-/// How TrimStart and TrimEnd measure a path (C3 AD8).
+/// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
+/// TrimStart <= 0 and TrimEnd >= 1, and not at all where either is NaN.
 enum TrimMode : ubyte {
-  Proportion = 0,  // Manim's proportion of curves (pointwise_become_partial)
-  ArcLength = 1,   // a proportion of the arc length
+  /// A proportion of the source's own curves: Manim's proportion of curves (pointwise_become_partial), for
+  /// a source whose curves are its verbs (a PathResource, an ExprPath, a Morph, a SampledCurve's segments).
+  ///
+  /// (schema 30) A ParametricCurve has no curves of its own: its chords are the evaluator's (FD11) and
+  /// change with the view. On one, TrimStart and TrimEnd are positions s on its parameter range, in the
+  /// direction the range is given (t_min may exceed t_max):
+  ///   t(s) = t_min where s <= 0 and t_max where s >= 1, the authored numbers themselves; between them
+  ///   t_min + s (t_max - t_min) in binary64 in that order, then held between t_min and t_max.
+  /// Where t_min == t_max every s is that one parameter. The interval is ordered in s, TrimStart <= s <=
+  /// TrimEnd, whichever way the range runs in t, and the visible part is the curve over the parameters from
+  /// t(TrimStart) to t(TrimEnd):
+  /// - evaluated as the untrimmed curve is at that shutter step: the same time, runtime inputs and reads,
+  ///   and the same tolerance (FD11). Nothing of another step or another frame enters it;
+  /// - in the untrimmed curve's pieces: a break of the untrimmed curve inside the interval (a declared one,
+  ///   or where the curve is not finite) is a break of the visible part, and the trim adds none;
+  /// - within the tolerance of the curve: each end of the visible part lies within that tolerance of the
+  ///   curve's own point at t(TrimStart) or t(TrimEnd), and between its ends it meets FD11's bound for the
+  ///   curve over that interval;
+  /// - an end whose parameter falls in a break: TrimEnd takes the last point of the piece before the break
+  ///   and TrimStart the first point of the piece after it; where both fall in one break the visible part
+  ///   is the single point that ends the piece before it (that starts the piece after it, where no piece
+  ///   is before);
+  /// - where TrimEnd = TrimStart, the curve's single point at t(TrimStart): a subpath of coincident points,
+  ///   read as that point and stroked as any such subpath is (a dot under round caps, nothing under butt or
+  ///   square caps).
+  /// Which alpha of an animation is which s (Manim's proportion of curves, for a plot) is the SDK's to state.
+  /// With a Dash, the dashes are laid along the whole curve as with no trim, and the visible part is what
+  /// of them lies between the curve's points at t(TrimStart) and t(TrimEnd): no dash moves as the trim moves.
+  /// Under a Warp clip, active or held, the measure is the same: the visible part is the warp's image of
+  /// the curve over those parameters, through any number of warps and whichever of the trim and the warp
+  /// came first.
+  Proportion = 0,
+  ArcLength = 1,   // a proportion of the arc length (of a ParametricCurve: of its sampling's)
 }
 
 /// A dash pattern (C3 AD8). With `pattern` empty, Manim's DashedVMobject: `count`
