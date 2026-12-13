@@ -5,6 +5,7 @@
 #pragma once
 
 #include "derive.h"
+#include "library_source.h"
 #include "watchdog.h"
 
 #include <condition_variable>
@@ -381,6 +382,7 @@ public:
     struct CacheStats {
         uint64_t hits = 0, misses = 0;
         uint64_t frontEnds = 0, frontEndNs = 0;
+        uint64_t dataLoads = 0, dataLoadNs = 0, dataLoadFailures = 0;
         uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
         uint64_t archiveLookups = 0, archiveLookupNs = 0;
         uint64_t driverNs = 0;
@@ -418,6 +420,9 @@ public:
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
+    // Testing (testkit::useMetallib): a module's library from a metallib's bytes in place of its text. Asked by a
+    // backend that makes libraries (Metal, and the trace device of the Apple class) as it makes one; Vulkan never asks.
+    LibrarySources librarySources;
     // Stored by the core as it makes and delivers submissions; read by the backend's watchdog with no lock (DeliveryWatch).
     DeliveryProgress delivery;
 

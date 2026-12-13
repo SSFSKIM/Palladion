@@ -321,21 +321,56 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
     }
 
-    std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string&) override {
+    std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc& d, std::string& error) override {
+        if (!library(*d.module, error)) {
+            error = "compute pipeline '" + d.label + "': " + error;
+            return nullptr;
+        }
         ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label, groupThreadsOf(*d.module, d.entry));
     }
-    std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string&) override {
+    std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc& d, std::string& error) override {
+        if (!library(*d.module, error)) {
+            error = "render pipeline '" + d.label + "': " + error;
+            return nullptr;
+        }
         ++builds;
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
-    // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing).
+    // The Apple class's module library, as the Metal backend's memo makes it (testkit::useMetallib), with nothing
+    // made: once per module, and again after a failure. Its source is chosen there; a metallib handed in "loads" when
+    // its first four bytes are a metallib's magic ("MTLB"; nothing else of it is read) and fails as Metal's load does,
+    // naming the module, otherwise. A Vulkan device makes no library, so chooses nothing.
+    bool library(const ShaderModule& mod, std::string& error) {
+        if (facts_.backend != gpu::Backend::Metal) return true;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (libraries.count(mod.id)) return true;
+        }
+        if (const auto bytes = librarySources.choose(mod.id)) {
+            ++dataLoads;
+            if (bytes->size() < 4 || std::memcmp(bytes->data(), "MTLB", 4) != 0) {
+                ++dataLoadFailures;
+                error = "module '" + mod.id + "': its metallib does not load: no metallib magic (the trace's check)";
+                return false;
+            }
+        } else {
+            ++frontEnds;
+        }
+        std::lock_guard<std::mutex> l(m);
+        libraries.insert(mod.id);
+        return true;
+    }
+    // testkit::CacheStats: the creations that reached this backend (no cache: every one a miss, timed at nothing), and
+    // the Apple class's libraries by source.
     CacheStats cacheStats() const override {
         CacheStats c;
         c.missBuilds = builds.load();
+        c.frontEnds = frontEnds.load(), c.dataLoads = dataLoads.load(), c.dataLoadFailures = dataLoadFailures.load();
         return c;
     }
-    std::atomic<uint64_t> builds{0};
+    std::atomic<uint64_t> builds{0}, frontEnds{0}, dataLoads{0}, dataLoadFailures{0};
+    std::set<std::string> libraries;  // the Apple class's modules whose library exists, under m
     bool allocateTexture(detail::MemKind kind, const TextureDesc& d, detail::Allocation& out) override {
         if (!allocate(kind, textureBytes(d), out)) return false;
         out.texture = (out.id << 32) | 1;

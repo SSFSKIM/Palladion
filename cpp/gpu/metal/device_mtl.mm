@@ -387,6 +387,7 @@ public:
         CacheStats c;
         c.hits = cacheHits.load(), c.misses = cacheMisses.load();
         c.frontEnds = frontEnds.load(), c.frontEndNs = frontEndNs.load();
+        c.dataLoads = dataLoads.load(), c.dataLoadNs = dataLoadNs.load(), c.dataLoadFailures = dataLoadFailures.load();
         c.hitBuilds = hitBuilds.load(), c.hitBuildNs = hitBuildNs.load();
         c.missBuilds = missBuilds.load(), c.missBuildNs = missBuildNs.load();
         c.archiveLookups = archiveLookups.load(), c.archiveLookupNs = archiveLookupNs.load();
@@ -496,6 +497,8 @@ private:
     // disjoint from hitBuildNs and missBuildNs: a hit costs its lookup plus its build by the compiler.
     std::atomic<uint64_t> frontEnds{0}, frontEndNs{0}, hitBuilds{0}, hitBuildNs{0}, missBuilds{0}, missBuildNs{0};
     std::atomic<uint64_t> archiveLookups{0}, archiveLookupNs{0};
+    // Libraries from a metallib handed in (testkit::useMetallib), and those of them that failed.
+    std::atomic<uint64_t> dataLoads{0}, dataLoadNs{0}, dataLoadFailures{0};
     // A module's library, by module id: compiled once per device whatever the threads asking. The first asker compiles
     // with no lock held; an asker for the same module waits for that compile (bounded by it), one for another module
     // does not; a failed compile is not kept, and every waiter gets its error.
@@ -1010,7 +1013,22 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
     }
     id<MTLLibrary> lib = nil;
     std::string why;
-    if (mod.msl.empty()) {
+    // Testing (testkit::useMetallib): a metallib handed in for the module is loaded in place of its text. The choice
+    // is fixed at the module's first making, so a remaking after a failed load loads again: never the text.
+    if (const std::shared_ptr<const std::vector<uint8_t>> bytes = librarySources.choose(mod.id)) {
+        // Copied into the dispatch data (outside the timer), so the bytes' owner need not outlive the library.
+        dispatch_data_t data =
+            dispatch_data_create(bytes->data(), bytes->size(), nullptr, DISPATCH_DATA_DESTRUCTOR_DEFAULT);
+        NSError* err = nil;
+        const uint64_t t0 = nowNs();
+        lib = [device newLibraryWithData:data error:&err];
+        ++dataLoads, dataLoadNs += nowNs() - t0;
+        if (!lib) {
+            ++dataLoadFailures;
+            why = "module '" + mod.id + "': its metallib does not load: " +
+                  (err ? err.localizedDescription.UTF8String : "unknown");
+        }
+    } else if (mod.msl.empty()) {
         why = "module '" + mod.id + "' has no Metal Shading Language";
     } else {
         MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];

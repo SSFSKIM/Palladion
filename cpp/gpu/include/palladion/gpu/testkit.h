@@ -158,11 +158,26 @@ struct CacheStats {
     // any thread (pipelines are made beside live frames, under no layer lock): read them once creations are done, not
     // as a snapshot while they run.
     uint64_t frontEnds = 0, frontEndNs = 0;
+    // Metal: the libraries loaded from a metallib handed in (useMetallib, below) in place of a front end, and their
+    // time, -[MTLDevice newLibraryWithData:error:] alone; dataLoadFailures of them failed (counted in dataLoads and
+    // dataLoadNs too, so the loads that made a library are dataLoads - dataLoadFailures). frontEnds counts only the
+    // compiles of text, so the two never overlap. 0 elsewhere.
+    uint64_t dataLoads = 0, dataLoadNs = 0, dataLoadFailures = 0;
     uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
     uint64_t archiveLookups = 0, archiveLookupNs = 0;
     uint64_t driverNs = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
+// The metallib measurement's seam (testing only; C12 N2, not for rendering): the device makes the library of module
+// `moduleId` by loading these bytes of a metallib (-[MTLDevice newLibraryWithData:error:]) in place of compiling its
+// Metal text. Hand them in before the module's first pipeline is made on this device; a module given no bytes compiles
+// its text, as always. False, with `why` naming the module, when refused: no bytes, or bytes handed in once the
+// device has begun to make the module's library (its first pipeline was asked for). Bytes handed in again before
+// then replace the earlier ones. Bytes that do not load are not refused here: each pipeline of the module fails as one
+// whose text does not compile fails, its error naming the module ("... its metallib does not load: ..."), and nothing
+// falls back to the text. One load per module per device whatever the threads, as for text (CacheStats::dataLoads).
+// A Vulkan device ignores the bytes (its modules are SPIR-V): kept, never read, never refused as late.
+bool useMetallib(Device&, const std::string& moduleId, std::vector<uint8_t> metallib, std::string* why = nullptr);
 // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it
 // asked the device for, gave back, and lent again; its bound (the frame budget's limit).
 struct FramePool {

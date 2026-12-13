@@ -284,8 +284,9 @@ uint64_t bufferAddress(Device& d, uint64_t buffer) { return detail::backendOf(d)
 
 CacheStats pipelineCacheStats(Device& d) {
     const auto s = detail::backendOf(d).cacheStats();
-    return {s.hits,       s.misses,     s.frontEnds,      s.frontEndNs,      s.hitBuilds, s.hitBuildNs,
-            s.missBuilds, s.missBuildNs, s.archiveLookups, s.archiveLookupNs, s.driverNs};
+    return {s.hits,       s.misses,      s.frontEnds,      s.frontEndNs,      s.dataLoads, s.dataLoadNs,
+            s.dataLoadFailures, s.hitBuilds, s.hitBuildNs, s.missBuilds, s.missBuildNs, s.archiveLookups,
+            s.archiveLookupNs, s.driverNs};
 }
 
 namespace {
@@ -426,6 +427,13 @@ std::vector<std::shared_ptr<Surface>> surfaces(Device& d, Format format, uint32_
         out.push_back(detail::coreOf(d).makeSurface({p}, "test surface " + std::to_string(i)));
     }
     return out;
+}
+
+bool useMetallib(Device& d, const std::string& moduleId, std::vector<uint8_t> metallib, std::string* why) {
+    std::string w;
+    const bool ok = detail::backendOf(d).librarySources.give(moduleId, std::move(metallib), w);
+    if (why) *why = w;
+    return ok;
 }
 
 std::vector<std::pair<double, double>> commitTimes(Device& d, Serial s) { return detail::backendOf(d).commitTimes(s); }

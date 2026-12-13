@@ -96,3 +96,7 @@ foreach(_cls apple vulkan)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
 endforeach()
+
+# testkit::useMetallib's selection (the metallib measurement's seam) on the trace device of each class.
+pld_test(pld_gpu_library_source_test SOURCES library_source_test.cpp DEPS pld_gpu_testkit)
+target_compile_options(pld_gpu_library_source_test PRIVATE ${_pld_gpu_prefix_map})
