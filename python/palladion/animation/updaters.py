@@ -83,12 +83,11 @@ animation that plays on it, and the animation's copies may run them):
   suspend their members' objects for the group's whole span, an introducer's object left
   out where no `group=` is given): every clip of the updater is split around the group's
   span and resumes from its end value.
-- Refused, only under live copies, each ending with its one remedy: a property of one
-  node written both through the argument and through a captured name in one call; a
-  trace that differs between the argument as the object and as a copy (an identity test,
-  a handle from the argument kept for a later frame); an animation that writes a
-  property the step advances from its own old value (Manim adds the two). And under any
-  animation: an updater on a morph's source across its play, or on a
+- Refused, only under live copies and for stateless writes (a stateful one there is the
+  floor's, below), each ending with its one remedy: a property of one node written both
+  through the argument and through a captured name in one call; a trace that differs
+  between the argument as the object and as a copy (an identity test, a handle from the
+  argument kept for a later frame). And under any animation: an updater on a morph's source across its play, or on a
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
   compile places no hold over them (so the updater would step through them; the solve
   route places them); an updater that writes what an animation writes while nothing holds
@@ -97,10 +96,10 @@ animation that plays on it, and the animation's copies may run them):
   its family, any item of the scene suspends, whatever its length and wherever it plays
   (`_refuse_held_state`): this build does not yet place an updater's suspension under a
   play that holds its object, and the change that builds (the holder in a play of its own)
-  changes the author's picture. Exempt only a live animation that is a direct member of a
-  root play (no group of any kind at or above it, a `Succession` included), with a write
-  the trace told apart as an argument write of its animated family or a captured write of
-  another object (`_not_held`). A stateless write split around holds on a timeline that
+  changes the author's picture. Nothing is exempt: four forms of the path classification
+  (which write a play's copies carry) failed open under reading. Where the floor holds the
+  carrier, a refusal that would offer a remedy does not fire (`_floor_first`), so a remedy
+  is offered only where it builds. A stateless write split around holds on a timeline that
   carries any `.at` or `.until` (`_refuse_pinned_gaps`), and one whose pieces the tree does
   not order (`_refuse_unordered`).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
@@ -163,8 +162,8 @@ methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() 
 advance it.
 
 **Limits.** A stateful write builds under no suspender of its carrier or its family
-anywhere in the scene, but for a live animation that is a direct member of a root play: a
-suspender before its attachment or after its removal refuses it too, and so do plays the
+anywhere in the scene, with no exemption (four forms of the path classification failed open
+under reading): a suspender before its attachment or after its removal refuses it too, and so do plays the
 release draws as this build would (a holder spanning its play; the release runs in
 `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, which the release's own spans will
 be held to). A stateless write split around holds refuses on any timeline with an `.at` or
@@ -871,7 +870,6 @@ def _family_views():
             self.log: list = []  # (view, method, (file, line), the updater) the author's code reached
             self.current = None  # the updater running
             self.capture = None  # the trace's `_Capture`, where an attribute the author sets is state
-            self.forks = False  # a play copies the object: what is kept on these views is the play's clone's
 
         def _held_handle(self, h) -> None:
             """The real handle behind `h` (itself, or the handle a view of any family is
@@ -951,7 +949,7 @@ class Trace:
     log: list  # (path, method, (file, line), the updater) of every call the author's code made on a view
 
 
-def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
+def trace(fns, handle, *, dt: float, split: bool = False, state=None, floor=None) -> Trace:
     """Runs `fns` (a handle's updaters, in order) once on views of `handle` and of what
     they capture, with `dt` the frame period, and gives each property of each node they
     write as a `Write`. With `split`, the first parameter's views and the captured names'
@@ -965,29 +963,23 @@ def trace(fns, handle, *, dt: float, split: bool = False, state=None) -> Trace:
     value)` gives the expression that stands for it at the previous frame (a read of a
     value the emitter steps), and the trace is run again on those reads; the number the
     call leaves there is that value's step (a `Write` on the node `state` read). The
-    author's objects are left as they were. Refused here: a number kept on the object or
-    on a bound `self` while a play copies the object (`split`: Manim's copy clones it and
-    drops the clone's changes at the play's end); other state kept in Python (a list
+    author's objects are left as they were. Refused here: other state kept in Python (a list
     grown, an array changed in place wherever it is kept, each component then a tracker of
     its own), or any where `state` is None; an edit of a handle the call
-    reaches by a path the trace does not rebind."""
+    reaches by a path the trace does not rebind. `floor(writes, kept)`, where given, is
+    called with the first run's writes and whether the call keeps state, before any of the
+    refusals of kept state (`_floor_first`)."""
     fns = list(fns) if isinstance(fns, (list, tuple)) else [fns]
     first = _run(fns, handle, dt, split, {})
     kept = first[2].kept()
+    if floor is not None:
+        floor(_traced(*first), bool(kept))
     if not kept:
         return _reached(_traced(*first), first)
     numbers = [k for k in kept if k[0][0] in _VALUED and _scalar(k[2]) and _scalar(k[3])]
     other = next((k for k in kept if k not in numbers), None)
     if other is not None or state is None:
         _refuse_state(other or kept[0], kept)
-    forked = [k for k in kept if k[0] in first[2].forked]
-    if forked:
-        place, label, _, _, fn = forked[0]
-        owner = first[2].owners.get(place, handle)
-        raise UpdaterRefused(
-            f"{_updater_name(fn)} advances {label}, a number it keeps on {owner!r}, while a play copies {handle!r}: "
-            "Manim clones the number for the play and drops the clone's changes at its end. "
-            f"Keep {label} in a ValueTracker the updater reads through a closure.")
     inject = {place: state(place, label, v) for place, label, v, _, _ in numbers}
     again = _run(fns, handle, dt, split, inject)
     out = _traced(*again)
@@ -1086,7 +1078,6 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     cap_family.log = arg_family.log  # one log, in call order (`_parted` compares the order)
     capture = _Capture(cap_family, {k: v[0] for k, v in inject.items()})
     arg_family.capture = cap_family.capture = capture
-    arg_family.forks = split
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
     arg = arg_family.view(handle)
     outer = getattr(_STEPPING, "traces", ())
@@ -1240,7 +1231,7 @@ def _bound(fn, capture, arg_family, split):
     """The updater as the trace runs it: a bound method's `__self__` takes the first
     parameter's path (Manim's copy rebinds it to the play's copy: the plan's path rule),
     a handle as its view in the argument's family, an author's object as a stand-in whose
-    handles are views there and whose numbers a play that copies the object forks."""
+    handles are views there."""
     from palladion.mobject.handle import Mobject
 
     name = getattr(fn, "__name__", "the updater")
@@ -1251,7 +1242,7 @@ def _bound(fn, capture, arg_family, split):
     if isinstance(own, Mobject):
         me = arg_family.view(own)
     elif _author_object(own) or type(own) is types.SimpleNamespace:
-        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family, split)
+        me = capture.made[id(own)][1] if id(own) in capture.made else _Stand(own, capture, "self", arg_family)
         capture.made[id(own)] = (own, me)
     else:
         me = capture.value(own, "self")
@@ -1477,8 +1468,6 @@ class _Capture:
         # (place, label, original value, getter of what is there now, what was put, the updater)
         self.places: list = _Places(self)
         self.current = None  # the updater running, whose places these are
-        self.forked: set = set()  # places a play that copies the object clones (`trace`)
-        self.owners: dict = {}  # place -> the object it is kept on (messages)
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
         self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
@@ -1497,7 +1486,7 @@ class _Capture:
     def view_held(self, view, name: str, val, fam):
         """A container or an array the author's code reads from a handle's attribute (`m.history`,
         `self.v`): the trace's copy of it, as a cell's content is (`value`), its places owned by
-        the handle and forked where `fam` forks; the view holds the copy from then on."""
+        the handle; the view holds the copy from then on."""
         d = view.__dict__
         real = d["_real"]
         if (id(view), name) in self.held:
@@ -1508,19 +1497,14 @@ class _Capture:
             self.check(orig, name)  # before `_held` copies it and `_holds_handle` walks it
         if orig is _GONE or not _held(orig) or _holds_handle(orig):  # set by the trace, or the view's own views
             return val
-        n = len(self.places)
         made = self.value(orig, name)
-        for place, *_ in self.places[n:]:
-            self.owners[place] = real
-            if fam.forks:
-                self.forked.add(place)
         d[name] = made
         return made
 
     def view_attribute(self, view, name: str, fam) -> None:
         """An attribute the author's code sets on a view (`m.t += dt`, `self.t`): a place,
         state like a cell's, recorded with what it held before (the handle's, or what the
-        trace put there); one a play that copies the object forks where `fam` forks."""
+        trace put there)."""
         d = view.__dict__
         real = d["_real"]
         place = ("hattr", id(real), name)
@@ -1528,9 +1512,6 @@ class _Capture:
             return
         self.places.append((place, name, d.get(name, getattr(real, name, _GONE)), lambda: d.get(name, _GONE),
                             d.get(name, _GONE)))
-        self.owners[place] = real
-        if fam.forks:
-            self.forked.add(place)
 
     # An iterator the capture meets is refused by name, before anything iterates or calls it
     # (the module's Limits): `value` checks first whatever it rebinds (a cell, a global, a
@@ -1916,9 +1897,9 @@ class _Stand:
     what the call sets kept here (state, which `_Capture.kept` finds), its methods bound
     to this stand-in."""
 
-    def __init__(self, obj, capture: _Capture, label: str, family=None, forked: bool = False):
+    def __init__(self, obj, capture: _Capture, label: str, family=None):
         d = object.__getattribute__(self, "__dict__")
-        d.update(_obj=obj, _cap=capture, _label=label, _set={}, _family=family, _forked=forked)
+        d.update(_obj=obj, _cap=capture, _label=label, _set={}, _family=family)
 
     def __getattr__(self, name):
         d = object.__getattribute__(self, "__dict__")
@@ -1939,15 +1920,8 @@ class _Stand:
             cap.value(orig, f"{d['_label']}.{name}", _author_site())
         place = ("attr", id(obj), name)
         put = cap._put(place, f"{d['_label']}.{name}", orig, made, lambda name=name: d["_set"].get(name, _GONE))
-        self._mine(place)
         d["_set"][name] = put
         return put
-
-    def _mine(self, place) -> None:
-        d = object.__getattribute__(self, "__dict__")
-        d["_cap"].owners[place] = d["_obj"]
-        if d["_forked"]:
-            d["_cap"].forked.add(place)
 
     def __setattr__(self, name, value):
         d = object.__getattribute__(self, "__dict__")
@@ -1957,7 +1931,6 @@ class _Stand:
             place = ("attr", id(d["_obj"]), name)
             d["_cap"].places.append((place, f"{d['_label']}.{name}", _GONE,
                                      lambda name=name: d["_set"].get(name, _GONE), _GONE))
-            self._mine(place)
         d["_set"][name] = value
 
 
@@ -2706,6 +2679,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     them (`_shown`, `_Lists`), classes it by the animations that suspend `h` there (this
     module's docstring), declares it to the compile and adds it to `out`."""
     fns = [fn for _, fn, _ in entries]
+    own = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
+    plain = trace(fns, h, dt=dt, state=state, floor=_floor_first(compiler, clock, h, fns, entries, dt, state, tops, own))
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
         if _is_transform(it):
@@ -2713,7 +2688,6 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             _refuse_transform(it, h, _updater_name(fn), next(e[2] for e in entries if e[1] is fn), fn)
     live = [(it, iv) for it, iv in sus if _kind(compiler, it, h.node) == "live"]
     frozen = [(it, iv) for it, iv in sus if _kind(compiler, it, h.node) == "frozen"]
-    plain = trace(fns, h, dt=dt, state=state)
     t = plain
     if live:
         t = trace(fns, h, dt=dt, split=True, state=state)
@@ -2735,14 +2709,7 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
                 f"plays on {h!r}: the two traces part at {parted}. Write the updater to do the same with a copy of "
                 f"{h!r} as its first parameter as with {h!r} itself.")
     animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
-    own = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
     timed = _timed_by_dt(fns, h, dt, state, bool(live), t, own)
-    told = t
-    if not live and any(suspenders(compiler, x.node) for x in h.get_family() if x.node is not None):
-        # the floor (`_refuse_held_state`) reads each stateful write's path against every
-        # suspender of the carrier in the scene, so the trace tells the paths apart here too
-        told = trace(fns, h, dt=dt, split=True, state=state)
-    ambiguous = {(id(node), prop) for node, prop, *_ in told.both}
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
@@ -2774,13 +2741,35 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
             for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
         stateful = _stateful(w, timed)
-        if stateful and w.path is None and told is not t:
-            got = told.writes.get((id(w.node), w.prop))
-            if got is not None and (id(w.node), w.prop) not in ambiguous:
-                w = dataclasses.replace(w, path=got.path)
         out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
+
+
+def _floor_first(compiler, clock: _Clock, h, fns: list, entries: list, dt: float, state, tops: set, own: set):
+    """The floor (`_refuse_held_state`) put before every refusal of `h`'s updaters that offers
+    a remedy: where any suspender of `h`'s family is in the scene (`_holder`), the first stateful write (one that keeps state in Python, `kept`, or
+    `_stateful`) of an object on the scene is refused with the floor's facts, before a
+    refusal of kept state, a return, a copy's trace or a morph's source could offer a remedy
+    the floor would then refuse. Given to the first trace (`trace(floor=...)`); None where
+    nothing holds."""
+    s = _holder(compiler, h)
+    if s is None:
+        return None
+
+    def floor(t: Trace, kept: bool) -> None:
+        on = [w for w in t.writes.values() if _top(w.node) in tops] or (list(t.writes.values()) if kept else [])
+        if not on:
+            return
+        timed = set() if kept else _timed_by_dt(fns, h, dt, state, False, t, own)
+        w = next((w for w in on if kept or _stateful(w, timed)), None)
+        if w is None:
+            return
+        fn = w.origin if w.origin is not None else fns[0]
+        site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
+        _raise_held(_who(w, fns), h, site, w, s)
+
+    return floor
 
 
 def _shown(w: Write, own: set, timed: set) -> bool:
@@ -3223,12 +3212,7 @@ def _check_writers(compiler, clock: _Clock, pw: _Planned, w: Write, a: _Pt, b: _
     for other in compiler.writers(w.node, w.prop):
         if not _meets(clock, other, a, b, gaps):
             continue
-        if live:
-            if w.incremental:
-                raise UpdaterRefused(
-                    f"{_play(other)} at {_where(other.site)} writes {w.handle!r}'s {w.prop}, which {upd} "
-                    f"advances from its own old value each frame while {_play(other)} plays: Manim adds "
-                    f"the two. Play {_play(other)} on {w.handle!r} before {upd} is attached.")
+        if live:  # an increment under live copies is stateful, refused by the floor first
             _live_rule(compiler, other, w.node, w.prop, upd)
         fn = w.origin if w.origin is not None else pw.fns[0]
         plays = [o for o in compiler.writers(w.node, w.prop) if any(_meets(clock, o, a2, b2, gaps) for a2, b2 in ivs)]
@@ -3275,55 +3259,33 @@ def _refuse_held_state(compiler, clock: _Clock, pw: _Planned, upd: str) -> None:
     yet place, and the one change that builds (the holder in a play of its own) changes the
     author's picture. The suspenders are V3's `suspenders` read alone, of every node of the
     carrier's family, anywhere in the scene: no attach window, no length (a hold too short to
-    take a frame counts). One is exempt only where the write is not held under it
-    (`_not_held`): a live animation that is a direct member of a root play, with a write the
-    trace told apart as an argument write of that play's animated family or a captured write
-    of another object."""
+    take a frame counts). None is exempt: four forms of the path classification (which write
+    a play's copies carry) failed open under reading. A fact for whoever lifts this: in
+    Manim, `TransformMatchingShapes` is an `AnimationGroup` (frozen copies), while this SDK
+    builds it as a `ManimAnimation`."""
     if not pw.stateful:
         return
-    w = pw.write
-    seen: set = set()
-    nodes = [x.node for x in pw.h.get_family() if getattr(x, "node", None) is not None] or [pw.h.node]
-    for n in nodes:
-        for s, _ in suspenders(compiler, n):
-            if id(s) in seen:
-                continue
-            seen.add(id(s))
-            if _not_held(compiler, clock, s, w):
-                continue
-            raise UpdaterRefused(
-                f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {w.handle!r}'s {w.prop} from state it "
-                f"carries from frame to frame, and {_play(s)} at {_where(s.site)} holds {pw.h!r}'s updaters: this "
-                "build does not yet place an updater's suspension under a play that holds its object.")
+    s = _holder(compiler, pw.h)
+    if s is not None:
+        _raise_held(upd, pw.h, pw.site, pw.write, s)
 
 
-def _not_held(compiler, clock: _Clock, s, w: Write) -> bool:
-    """Whether suspender `s` leaves stateful write `w` unheld, by the path rule narrowed for
-    the floor: `s` is a live animation that is a direct member of a root play (the root
-    child itself, or reached from it through `Parallel`s alone: no group of any kind,
-    `AnimationGroup`, `LaggedStart`, `LaggedStartMap` or `Succession`, at or above it, and no
-    `Sequential` inside the play), and the trace told the write apart (`Write.path`) as an
-    argument write of `s`'s animated family, which steps on through its copies, or a captured
-    write of another object, which lands. Any other path, None included, is held."""
-    from palladion.timeline.animation import Parallel, played
-    from palladion.timeline.composition import AnimationGroup
+def _raise_held(upd: str, h, site, w: Write, s) -> None:
+    """The floor's refusal (`_refuse_held_state`), facts only: stateful write `w` of `upd`,
+    attached to `h` at `site`, and suspender `s` that holds `h`'s updaters."""
+    raise UpdaterRefused(
+        f"{upd}, attached to {h!r} at {_where(site)}, steps {w.handle!r}'s {w.prop} from state it carries from "
+        f"frame to frame, and {_play(s)} at {_where(s.site)} holds {h!r}'s updaters: this build does not yet place "
+        "an updater's suspension under a play that holds its object.")
 
-    if w.path not in ("argument", "captured"):
-        return False
-    x = played(s)
-    if isinstance(x, AnimationGroup):
-        return False
-    try:
-        child = played(compiler.root_child(s))
-    except ValueError:
-        return False
-    while x is not child:
-        p = clock.parent.get(id(x))
-        if not isinstance(p, Parallel):
-            return False
-        x = p
-    ours = id(w.node) in {id(n) for n in suspended(compiler, s)}
-    return (w.path == "argument") == ours
+
+def _holder(compiler, h):
+    """The first suspender of any node of `h`'s family, anywhere in the scene (V3's
+    `suspenders` read alone: no window, no length), or None. Where there is one, the floor
+    refuses every stateful write of `h`'s updaters (`_refuse_held_state`), so the refusals
+    that offer a remedy defer to it (`_floor_first`): their remedy would meet it."""
+    nodes = [x.node for x in h.get_family() if getattr(x, "node", None) is not None] or [h.node]
+    return next((s for n in nodes for s, _ in suspenders(compiler, n)), None)
 
 
 def _pinned(clock: _Clock) -> list:

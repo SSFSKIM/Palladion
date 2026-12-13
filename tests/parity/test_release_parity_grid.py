@@ -26,24 +26,21 @@ from palladion.animation.tests import release_grid as G
 RP = G.grid()
 
 # Per golden: (build and match, refused by the floor, {another named refusal: count}); cases that build and differ
-# are asserted to be none, apart from the pins. Refusals counted with V10's grid at 7d655236c on the MacBook (no
-# pld-ir needed to refuse). PENDING THE HOST RUN: the cases that build (forms_argument 18, exemption 34) are pinned
-# as matching except forms_argument's 12 PROPERTY_CONFLICT; their match is confirmed only by a run with pld-ir.
+# are asserted to be none. The floor has no exemption and runs first, so every case whose write is stateful under a
+# suspender of its carrier refuses there before any later refusal: the 14 introducer cases per forms golden that the
+# scene-list model refused at `_refuse_stopped`, and the `_check_writers` and `_refuse_return` cases, now meet the
+# floor, so the counts are the same with or without the solver. forms_argument's 6 matches and its 12 cases shipped
+# as the engine's PROPERTY_CONFLICT (issue #2, https://github.com/ssfskim/palladion/issues/2#issuecomment-7667974000)
+# are stateful writes under Indicate or FadeIn and refuse at the floor; exemption's Indicate, FadeIn, `.animate` and
+# FadeOut cases all refuse at the floor. Counted with V10's grid at 7d655236c; the test needs pld-ir.
 PINS = {
-    "release_parity_floor_step": (0, 696, {"UpdaterRefused at _check_writers": 16}),
+    "release_parity_floor_step": (0, 712, {}),
     "release_parity_floor_argument": (0, 712, {}),
-    "release_parity_forms_step": (0, 515, {"ValueError at _check_frame_clock": 76,
-                                           "UpdaterRefused at _check_writers": 18,
-                                           "UpdaterRefused at _refuse_stopped": 14}),
-    "release_parity_forms_argument": (6, 553, {"ValueError at _check_frame_clock": 76,
-                                               "UpdaterRefused at _refuse_stopped": 14,
-                                               # Shipped as a named refusal, and AD18's work to build: issue #2,
-                                               # https://github.com/ssfskim/palladion/issues/2#issuecomment-7667974000
-                                               "the engine's PROPERTY_CONFLICT": 12}),
+    "release_parity_forms_step": (0, 547, {"ValueError at _check_frame_clock": 76}),
+    "release_parity_forms_argument": (0, 585, {"ValueError at _check_frame_clock": 76}),
     "release_parity_back_to_back": (0, 96, {}),
-    "release_parity_exemption": (34, 23, {"UpdaterRefused at _refuse_return": 3}),
+    "release_parity_exemption": (0, 60, {}),
 }
-
 
 @pytest.mark.skipif(RP is None, reason="the release-parity grid (tests/parity/release_parity.py and its goldens) is "
                                        "not here yet: it lands ahead of head 1, or set PALLADION_RELEASE_PARITY")

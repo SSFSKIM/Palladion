@@ -1215,10 +1215,6 @@ def test_a_number_kept_on_the_handle_or_a_librarys_object_steps_once_a_frame(kee
         assert x(ev, "d", k) == pytest.approx(0.4 * k, abs=1e-9)
 
 
-KEPT_ON_THE_OBJECT = (r"the updater step advances t, a number it keeps on .*, while a play copies .*: Manim clones "
-                      r"the number for the play and drops the clone's changes at its end\. Keep t in a "
-                      r"ValueTracker the updater reads through a closure\.$")
-
 
 def test_a_list_on_the_handle_grown_is_refused_and_left_as_it_was(emitting):
     """The trace reads a container on a handle's attribute as its copy, as a cell's: a list
@@ -1304,22 +1300,31 @@ def test_an_arrays_remedy_builds(emitting):
 
 
 @pytest.mark.parametrize("keep", [_number_on_the_handle, _number_on_a_bound_self], ids=["handle", "bound self"])
-def test_a_number_kept_on_the_object_under_a_copying_play_is_refused_and_the_remedy_builds(keep, suspending):
+def test_a_number_kept_on_the_object_under_a_copying_play_is_the_floors(keep, suspending):
+    """A play that copies the object suspends it, so a number kept on the object (or a bound
+    `self`) there is a stateful write under a suspender: the floor's facts come first, and
+    nothing offers the ValueTracker remedy, which the floor would refuse as well."""
     d = dot("d")
     s, _ = _fading(d, keep(d))
-    with pytest.raises(UpdaterRefused, match=KEPT_ON_THE_OBJECT):
+    with pytest.raises(UpdaterRefused, match=r"^the updater step, attached to .*, steps .* from state it carries from "
+                                             r"frame to frame, and FadeOut at .* holds .*'s updaters: this build does "
+                                             r"not yet place an updater's suspension under a play that holds its "
+                                             r"object\.$"):
         s.to_wire()
-    d, t = dot("d"), ValueTracker(0.0)
-
-    def step(m, dt):
-        t.increment_value(4.0 * dt)
-        m.set_x(t.get_value())
-
-    d.add_updater(step)
-    scene(d, t, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
 
 
 # -- on Manim's scene lists: where the model puts the object (V3's `on_lists`) ---------------
+
+# Off and on again without a suspender: a fade that does not suspend its object's updaters
+# (`suspend_mobject_updating=False`), so the floor (`_refuse_held_state`), which refuses a
+# stateful write wherever anything suspends its carrier, leaves these scenes to the lists.
+def _on(m):
+    return FadeIn(m, suspend_mobject_updating=False)
+
+
+def _off(m):
+    return FadeOut(m, suspend_mobject_updating=False)
+
 
 @pytest.fixture
 def placed(monkeypatch):
@@ -1384,20 +1389,20 @@ def test_an_updater_set_up_at_the_start_steps_from_when_its_object_first_comes_o
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     d.add_updater(mover())
     _driving(d, e)
-    scene(e, timeline=Sequential(Wait(0.5), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    scene(e, timeline=Sequential(Wait(0.5), Wait(0.5), _on(d), Wait(0.5))).to_wire()
     assert placed and set(placed) == {(1, Fraction(5, 2))}
 
 
 def test_an_updater_set_up_at_the_start_on_an_object_faded_in_later(suspending, pld_ir, tmp_path):
     d = dot("d")
     d.add_updater(mover())
-    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(0.5), Wait(0.5), FadeIn(d), Wait(0.5))), tmp_path)
+    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(0.5), Wait(0.5), _on(d), Wait(0.5))), tmp_path)
     assert [x(ev, "d", k) for k in (10, 15, 20)] == pytest.approx([0.0, 2.0, 4.0], abs=1e-9)
 
 
 def test_an_add_updater_before_its_object_comes_on_starts_with_it(suspending, placed):
     d, f = dot("d"), mover()
-    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5), _on(d), Wait(0.5))).to_wire()
     assert placed == [(1, Fraction(5, 2))]
 
 
@@ -1411,7 +1416,7 @@ def test_an_object_never_on_the_scene_writes_nothing_to_another(emitting, steps)
 def test_an_object_faded_out_for_good_stops_its_writes_and_its_state(suspending, placed, steps):
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
-    scene(d, e, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+    scene(d, e, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5))).to_wire()
     assert len(on(steps, e.node)) == 1 and sum(s[1] == "value" for s in steps) == 1
     assert set(placed) == {(0, Fraction(3, 2))}
 
@@ -1449,13 +1454,19 @@ RETURN = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.p
 
 
 def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending, placed):
+    """Off and on again by fades that hold no updater: the return refusal, and its remedy as
+    worded builds. With fades that suspend the object, the floor's facts come first."""
     d, f = dot("d"), mover()
     d.add_updater(f)
     with pytest.raises(UpdaterRefused, match=RETURN):
-        scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5))).to_wire()
     d = dot("d")
-    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), AddUpdater(d, f), Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), AddUpdater(d, f), Wait(0.5))).to_wire()
     assert placed == [(3, Fraction(7, 2))]
+    d = dot("d")
+    d.add_updater(f)
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>", "FadeOut")):
+        scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
 
 
 def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):
@@ -1463,7 +1474,7 @@ def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):
     d.add_updater(f)
 
     def plays(d, *after):
-        return Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d),
+        return Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), Wait(0.5), _off(d), Wait(0.5), _on(d),
                           *after, Wait(0.5))
 
     with pytest.raises(UpdaterRefused, match=RETURN) as e:
@@ -1488,11 +1499,11 @@ def test_a_stop_before_the_object_comes_on_is_refused_and_the_remedy_builds(susp
     d.add_updater(f)
     entering[d] = stop
     with pytest.raises(UpdaterRefused, match=STOPPED_FIRST):
-        scene(timeline=Sequential(Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+        scene(timeline=Sequential(Wait(0.5), _on(d), Wait(0.5))).to_wire()
     d = dot("d")
     entering.clear()
     entering[d] = stop
-    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), FadeIn(d), Wait(0.5))).to_wire()
+    scene(timeline=Sequential(Wait(0.5), AddUpdater(d, f), _on(d), Wait(0.5))).to_wire()
     assert placed == [(Fraction(1, 2), 2)]
 
 
@@ -1501,7 +1512,7 @@ def test_a_span_open_at_the_models_stop_steps_to_the_scenes_end(suspending, ente
     steps to its removal or the scene's end, through a `FadeOut` Manim stops it at."""
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
-    root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
+    root = Sequential(Wait(0.5), _off(d), Wait(0.5))
     entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), updaters.STOPPED),),
                                    updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     scene(d, e, timeline=root).to_wire()
@@ -1516,7 +1527,7 @@ def test_an_off_that_is_neither_none_nor_an_edge_is_stopped(suspending, entering
 
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     _driving(d, e)
-    root = Sequential(Wait(0.5), FadeOut(d), Wait(0.5))
+    root = Sequential(Wait(0.5), _off(d), Wait(0.5))
     entering[d] = updaters.OnLists((updaters.Span(updaters.Edge(root.items[0], root, "begin"), Elsewhere()),),
                                    updaters.ModelStops("the model does not port Thing at x.py:1", "stopped"))
     scene(d, e, timeline=root).to_wire()
@@ -1532,8 +1543,8 @@ STOP = updaters.ModelStops("the model does not port Thing at x.py:1", "stopped")
 def _out_and_back():
     """`d` faded out, then in again; the read knows the exit and stops before the return."""
     d = dot("d")
-    w, fo = Wait(0.5), FadeOut(d)
-    root = Sequential(w, fo, Wait(0.5), FadeIn(d), Wait(0.5))
+    w, fo = Wait(0.5), _off(d)
+    root = Sequential(w, fo, Wait(0.5), _on(d), Wait(0.5))
     E = updaters.Edge
     return d, root, updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
 
@@ -1604,8 +1615,8 @@ def test_one_updater_gets_a_window_per_property_under_one_updater(suspending, en
     t = _clock()
     a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
     g = VGroup(a, b)
-    w, fo = Wait(0.5), FadeOut(g)
-    root = Sequential(w, fo, Wait(0.5), FadeIn(g), Wait(0.5))
+    w, fo = Wait(0.5), _off(g)
+    root = Sequential(w, fo, Wait(0.5), _on(g), Wait(0.5))
     E = updaters.Edge
     g.add_updater(lambda m, dt: (m[0].shift(C.RIGHT * dt), m[1].set_x(t.get_value())))
     entering[g] = updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
@@ -1668,7 +1679,7 @@ def test_a_follower_and_a_stepper_attached_after_a_return_build(suspending, plac
 
     d = dot("d")
     d.add_updater(follow)
-    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), AddUpdater(d, stepper),
+    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), _on(d), AddUpdater(d, stepper),
                                  Wait(0.5))).to_wire()
     assert sorted(p for s_, p in zip(steps, placed, strict=True) if s_[0] is d.node) == [(0, 3), (3, Fraction(7, 2))]
 
@@ -1685,7 +1696,7 @@ def test_a_dt_updater_writing_a_second_property_of_a_touched_view_is_cut(suspend
     d = dot("d")
     d.add_updater(follow)
     d.add_updater(width)
-    scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5))).to_wire()
     assert _clip(steps, d.node, placed, "stroke_width") == (0, Fraction(3, 2))
     assert _clip(steps, d.node, placed) == (0, 2)
 
@@ -1706,7 +1717,7 @@ def test_a_real_stop_of_the_model_is_quoted_by_its_fact(hooks, monkeypatch):
     d = dot("d")
     d.add_updater(mover())
     with pytest.raises(UpdaterRefused) as e:
-        scene(timeline=Sequential(AnimationGroup(run_time=1), FadeIn(d), Wait(0.5))).to_wire()
+        scene(timeline=Sequential(AnimationGroup(run_time=1), _on(d), Wait(0.5))).to_wire()
     fact = next(x.stop.fact for x in seen if x.stop is not None)
     assert f"({fact})" in str(e.value)
     assert not fact.endswith(".") and "Write" not in fact and "Put" not in fact
@@ -1721,12 +1732,20 @@ def _fading(d, f=None):
 
 
 def test_live_copies_step_through_the_play_unsplit(suspending, steps, pld_ir, tmp_path):
+    """A stateless write through the argument of the play's animated family steps on through
+    the play's copies, one clip. (A stateful one there is the floor's.)"""
+    t = _clock()
     d = dot("d")
-    s, _ = _fading(d)
+    s, _ = _fading(d, lambda m: m.set_x(t.get_value()))
+    s.add(t)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, d.node)) == 1
-    for k in range(5, 15):
-        assert x(ev, "d", k) == pytest.approx(0.4 * k, abs=1e-12)
+    for k in range(5, 15):  # d's updater runs before t's, so it reads t's previous frame
+        assert x(ev, "d", k) == pytest.approx(ev.prop("t", "value", k - 1)[0], abs=1e-12)
+    d = dot("d")
+    s, _ = _fading(d)
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>", "FadeOut")):
+        s.to_wire()
 
 
 def test_a_group_member_holding_the_object_refuses_a_stateful_write(suspending):
@@ -1850,14 +1869,20 @@ def test_an_inner_group_given_group_freezes_its_object_for_a_stateless_write(sus
 # -- the three refusals, each with its remedy applied as worded ---------------------------
 
 def test_a_property_written_both_ways_is_refused_and_the_remedy_builds(suspending):
+    """Stateless writes (a stateful write under the play is the floor's, first)."""
     d = dot("d")
-    s, _ = _fading(d, lambda m, dt: (m.shift(C.RIGHT * dt), d.shift(C.UP * dt)))
+    s, _ = _fading(d, lambda m: (m.set_x(1.0), d.set_y(1.0)))
     with pytest.raises(UpdaterRefused, match=r"Write translation through the updater's first parameter in every "
                                              r"write\.$"):
         s.to_wire()
     d = dot("d")
-    s, _ = _fading(d, lambda m, dt: (m.shift(C.RIGHT * dt), m.shift(C.UP * dt)))
+    s, _ = _fading(d, lambda m: (m.set_x(1.0), m.set_y(1.0)))
     s.to_wire()
+    d = dot("d")
+    s, _ = _fading(d, lambda m, dt: (m.shift(C.RIGHT * dt), d.shift(C.UP * dt)))
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater at @", "<Dot key='d'>",
+                                                    "FadeOut")):
+        s.to_wire()
 
 
 def test_a_refusal_names_the_updater_whose_write_it_is(suspending):
@@ -1865,11 +1890,11 @@ def test_a_refusal_names_the_updater_whose_write_it_is(suspending):
     wrote what it refuses."""
     d = dot("d")
 
-    def first(m, dt):
-        m.shift(C.RIGHT * dt)
+    def first(m):
+        m.set_x(1.0)
 
-    def second(m, dt):
-        d.shift(C.UP * dt)
+    def second(m):
+        d.set_y(1.0)
 
     d.add_updater(first)
     s, _ = _fading(d, second)
@@ -1877,13 +1902,13 @@ def test_a_refusal_names_the_updater_whose_write_it_is(suspending):
         s.to_wire()
     d, t, sq = dot("d"), ValueTracker(0.0), Square(0.5)
 
-    def clock(m, dt):
-        t.increment_value(dt)
+    def other(m):
+        t.set_value(1.0)
 
-    def move(m, dt):
-        m.shift(C.RIGHT * dt)
+    def move(m):
+        m.set_x(1.0)
 
-    d.add_updater(clock)
+    d.add_updater(other)
     d.add_updater(move)
     with pytest.raises(UpdaterRefused, match=r"^the updater move, attached to "):
         scene(d, t, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
@@ -1892,28 +1917,30 @@ def test_a_refusal_names_the_updater_whose_write_it_is(suspending):
 def test_a_trace_that_parts_between_object_and_copy_is_refused_and_the_remedy_builds(suspending):
     d = dot("d")
 
-    def upd(m, dt):
+    def upd(m):
         if m is d:
-            m.shift(C.RIGHT * dt)
+            m.set_x(1.0)
 
     s, _ = _fading(d, upd)
     with pytest.raises(UpdaterRefused, match=r"Write the updater to do the same with a copy of .* as its first "
                                              r"parameter as with .* itself\.$"):
         s.to_wire()
     d = dot("d")
-    s, _ = _fading(d, lambda m, dt: m.shift(C.RIGHT * dt))
+    s, _ = _fading(d, lambda m: m.set_x(1.0))
     s.to_wire()
 
 
-def test_an_animation_of_the_stepped_property_is_refused_and_the_remedy_builds(suspending):
+def test_an_animation_of_the_stepped_property_is_the_floors(suspending):
+    """An animation beside a step that advances the property it writes is a stateful write
+    under a suspender of its carrier: the floor's facts, and nothing else (the refusal that
+    offered to play the animation before the attachment is gone: its remedy kept the
+    suspender in the scene, which the floor refuses too)."""
     d = dot("d")
-    f = mover()
-    d.add_updater(f)
-    a = d.animate.shift(C.RIGHT)
-    with pytest.raises(UpdaterRefused, match=r"Play .* on .* before the updater move is attached\.$"):
-        scene(d, timeline=Sequential(a, Wait(0.5))).to_wire()
-    d = dot("d")
-    scene(d, timeline=Sequential(d.animate.shift(C.RIGHT), AddUpdater(d, f), Wait(0.5))).to_wire()
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused, match=r"^the updater move, attached to <Dot key='d'> at .*, steps <Dot key='d'>'s "
+                                             r"translation from state it carries from frame to frame, and <Dot key='d'>"
+                                             r"\.animate\.shift\(\.\.\.\) at .* holds <Dot key='d'>'s updaters"):
+        scene(d, timeline=Sequential(d.animate.shift(C.RIGHT), Wait(0.5))).to_wire()
 
 
 REPLACED = (r"the updater move, attached to .* at test_updater_emit\.py:\d+, steps .*, which "
@@ -1942,21 +1969,41 @@ def test_an_updater_stepping_a_followed_property_is_refused_and_the_remedy_build
     scene(t, d, timeline=Sequential(Wait(0.5))).to_wire()
 
 
+def _placing():
+    """A stateless updater named `move`: it sets its object's x outright."""
+    def move(m):
+        m.set_x(1.0)
+
+    return move
+
+
 def test_an_updater_on_a_replaced_source_across_its_play_is_refused_and_the_remedy_builds(suspending):
+    """A stateless write (a stateful one on a morph's source is the floor's: the morph
+    suspends it, and its remedy would keep a suspender of the target in the scene)."""
     d, sq = dot("d"), Square(0.5)
-    d.add_updater(mover())
+    d.add_updater(_placing())
     with pytest.raises(UpdaterRefused, match=REPLACED):
         scene(d, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
     d, sq = dot("d"), Square(0.5)
-    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, mover()), Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(sq, _placing()), Wait(0.5))).to_wire()
+    d, sq = dot("d"), Square(0.5)
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>",
+                                                    "ReplacementTransform")):
+        scene(d, timeline=Sequential(ReplacementTransform(d, sq), Wait(0.5))).to_wire()
 
 
 def test_an_updater_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
     """The read knows the source left at the replacement's end: Manim never calls an updater
-    attached to it after the play, and nothing is emitted."""
+    attached to it after the play, and nothing is emitted. A stateful one there is the
+    floor's: the floor reads every suspender of the carrier in the scene, with no window."""
     d, sq = dot("d"), Square(0.5)
-    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
+    scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, _placing()), Wait(0.5))).to_wire()
     assert steps == []
+    d, sq = dot("d"), Square(0.5)
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>",
+                                                    "ReplacementTransform")):
+        scene(d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, mover()), Wait(0.5))).to_wire()
 
 
 def test_a_follower_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
@@ -1982,9 +2029,9 @@ def test_an_updater_on_a_replaced_source_after_its_play_open_at_a_stop_is_refuse
 
     d, sq = dot("d"), Square(0.5)
     with pytest.raises(UpdaterRefused, match=REPLACED):
-        stopped(entering, d, sq, AddUpdater(d, mover())).to_wire()
+        stopped(entering, d, sq, AddUpdater(d, _placing())).to_wire()
     d, sq = dot("d"), Square(0.5)
-    stopped(entering, d, sq, AddUpdater(sq, mover())).to_wire()
+    stopped(entering, d, sq, AddUpdater(sq, _placing())).to_wire()
 
 
 # -- reads of what another node draws: refused where a stateful write keeps them ---------
@@ -2823,18 +2870,19 @@ def test_a_stateless_write_split_on_a_pinned_timeline_is_refused(suspending, rou
         scene(x_, y, timeline=tl).to_wire()
 
 
-def test_a_stateful_write_beside_a_direct_live_play_builds_and_inside_a_succession_refuses(suspending, steps):
-    """The floor's one exemption: a live animation that is a direct member of a root play, with
-    an argument write of its animated family (the copies step it through the play). `FadeIn`
-    alone in its play builds; the same `FadeIn` as a `Succession`'s member is held."""
+@pytest.mark.parametrize("play", ["FadeIn", "FadeOut", "Indicate", "animate", "Succession"])
+def test_a_stateful_write_under_any_live_play_on_its_carrier_is_the_floors(suspending, play):
+    """No exemption: four forms of the path classification (which write a play's copies
+    carry) failed open under reading, so a stateful write under any suspender of its carrier,
+    a direct live member of a root play included, is refused with the floor's facts."""
     x_ = dot("x")
     x_.add_updater(_advance)
-    scene(timeline=Sequential(FadeIn(x_), Wait(1))).to_wire()
-    assert len(on(steps, x_.node)) == 1
-    x_ = dot("x")
-    x_.add_updater(_advance)
-    with pytest.raises(UpdaterRefused, match=_floor(g="FadeIn")):
-        scene(timeline=Sequential(Succession(FadeIn(x_)), Wait(1))).to_wire()
+    p = {"FadeIn": lambda: FadeIn(x_), "FadeOut": lambda: FadeOut(x_), "Indicate": lambda: Indicate(x_),
+         "animate": lambda: x_.animate.set_opacity(0.5), "Succession": lambda: Succession(FadeIn(x_))}[play]()
+    with pytest.raises(UpdaterRefused, match=r"^the updater _advance, attached to <Dot key='x'> at .*, steps <Dot "
+                                             r"key='x'>'s translation from state it carries from frame to frame, and .* "
+                                             r"holds <Dot key='x'>'s updaters: this build does not yet place"):
+        scene(x_, timeline=Sequential(p, Wait(1))).to_wire()
 
 
 def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
@@ -2844,16 +2892,12 @@ def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
     assert len(on(steps, x_.node)) == 1
 
 
-@pytest.mark.parametrize("play, copies", [("Indicate", 3), ("animate", 3), ("FadeIn", 2)])
-def test_a_captured_write_of_another_object_under_live_copies_steps_once_a_frame_where_manim_steps_per_copy(
-        suspending, pld_ir, tmp_path, play, copies):
-    """A named difference: a write the updater makes to another object through a closure, w
-    written by an updater on x, steps on through a live play on x, once a frame here. Manim
-    calls the updater on each of the play's copies of x every frame (`copies` of them,
-    `captured_other.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`: three
-    under `Indicate` and `.animate`, two under `FadeIn`), so the release's w moves `copies`
-    steps a frame through the play. Both are pinned here, the build's and the release's, so
-    the difference is stated, not hidden."""
+@pytest.mark.parametrize("play", ["Indicate", "animate", "FadeIn"])
+def test_a_captured_write_of_another_object_under_live_copies_is_the_floors(suspending, play):
+    """A stateful write the updater makes to another object through a closure, w written by
+    an updater on x, under a live play on x: the floor's, as is every stateful write whose
+    carrier has a suspender (Manim calls the updater on each of the play's copies of x every
+    frame, so its w moves once a copy a frame)."""
     x_, w = dot("x"), dot("w", (0.0, -2.0, 0.0))
 
     def _other(m, dt):
@@ -2862,11 +2906,9 @@ def test_a_captured_write_of_another_object_under_live_copies_steps_once_a_frame
     x_.add_updater(_other)
     p = {"Indicate": lambda: Indicate(x_, run_time=0.5), "animate": lambda: x_.animate(run_time=0.5).shift(C.UP),
          "FadeIn": lambda: FadeIn(x_, run_time=0.5)}[play]()
-    ev = golden.Evaluated(pld_ir, scene(x_, w, timeline=Sequential(p, Wait(0.3))), tmp_path)
-    build = [round(x(ev, "w", k), 4) for k in range(5)]  # the play's frames, t 0.0 .. 0.4
-    release = [round(copies * DT * k, 4) for k in range(5)]  # captured_other.out, the same frames
-    assert build == [round(DT * k, 4) for k in range(5)]
-    assert build != release
+    with pytest.raises(UpdaterRefused, match=r"^the updater _other, attached to <Dot key='x'> at .*, steps <Dot "
+                                             r"key='w'>'s translation from state it carries from frame to frame"):
+        scene(x_, w, timeline=Sequential(p, Wait(0.3))).to_wire()
 
 
 def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspending, steps):
@@ -3091,8 +3133,9 @@ def test_live_is_declared_for_an_absolute_write_through_the_argument_only(suspen
         live(self, node, prop, item)
 
     monkeypatch.setattr(K.Compiler, "live", record)
-    d = dot("d")
-    s, a = _fading(d)
+    d, other = dot("d"), dot("o", (0.0, 1.0, 0.0))
+    s, a = _fading(d, lambda m: other.set_x(1.0))
+    s.add(other)
     s.to_wire()
     assert told == [(d.node, None, a)]
     told.clear()
@@ -3219,6 +3262,7 @@ def _golden_case(name):
 # The golden's cases a stateful write under a suspender of its carrier makes: refused with
 # their facts (`_refuse_held_state`), the release's rows kept for the release's own spans.
 HELD_GOLDEN = {
+    "time step in the mobject under a top-level FadeOut: the ordinary rate",
     "time step in the mobject on an Indicate member of an AnimationGroup beside a FadeIn, then a wait: frozen for "
     "the group's span, then steps from where it stood",
     "time step on the time since it was attached (state outside), frozen across a group's play and live across "
