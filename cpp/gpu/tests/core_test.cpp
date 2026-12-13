@@ -1581,6 +1581,37 @@ TEST(Submit, UnderOracleAnAllEmptySubmissionBehindOutstandingWorkIsDeliveredBySu
     EXPECT_EQ(range->state(), RangeState::Published);
 }
 
+// gpu.h, Device::submit: a submit of an already submitted segment is refused and counted; while the recording is
+// Submitted its error reaches its onDone, and once it is Done the refusal is synchronous only (errorCount, refusal()).
+TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto submitted = f.record(frame, g);
+    Completion seen;
+    submitted->onDone([&](const Completion& c) { seen = c; });
+    ASSERT_NE(f.submitAll(submitted), 0u);
+    EXPECT_EQ(f.submit(submitted, 0), 0u);
+    EXPECT_EQ(submitted->state(), RecordingState::Submitted);
+    f.t->completeAll();
+    EXPECT_EQ(seen.errors, 1u) << "a Submitted recording's refusal reaches its onDone";
+    auto done = f.record(frame, g);
+    ASSERT_NE(f.submitAll(done), 0u);
+    f.t->completeAll();
+    ASSERT_EQ(done->state(), RecordingState::Done);
+    const uint64_t before = f.d().errorCount();
+    EXPECT_EQ(f.submit(done, 0), 0u);
+    EXPECT_EQ(f.d().errorCount(), before + 1);
+    EXPECT_NE(done->refusal().find("already submitted"), std::string::npos) << done->refusal();
+    EXPECT_EQ(done->state(), RecordingState::Done);
+    Completion late;
+    late.errors = 99;
+    done->onDone([&](const Completion& c) { late = c; });
+    EXPECT_EQ(late.errors, 0u) << "an onDone registered after Done gets the delivered completion";
+}
+
 // gpu.h, the Delivering role and Device::submit: a submit whose segments all run nothing, with nothing outstanding
 // before it, runs their hooks on the caller's thread before it returns, under Derived and under Oracle alike.
 TEST(Submit, AnAllEmptySubmissionWithNothingBeforeItIsDeliveredBeforeSubmitReturns) {

@@ -1012,13 +1012,15 @@ public:
     // the caller's thread before it returns (the Delivering role, above). Zero when a segment cannot be submitted. Of a
     // recording that has stopped (Refused or Dropped), no error is counted and nothing changes: its stop said why, and
     // a cancel may race a submit. Otherwise an error is counted against the offending recording and its refusal() names
-    // the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A segment cannot be
-    // submitted out of order, already submitted, with a list not ended, reading a product or carried slot whose last
-    // writing segment has not been submitted (and will be: Synchronisation, above), writing a carried slot before an
-    // earlier graph's reader of what it holds is submitted (Synchronisation, above), or writing a carried Readback slot
-    // before the onSegment hook of the segment holding its last earlier write has returned: the CPU reads that slot
-    // there, between graphs. That refusal names the slot, the refused segment and the earlier writer's segment;
-    // Recording::settled says when it would pass, and a submit from inside that hook is refused.
+    // the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A Done one's refusal is
+    // synchronous only: counted in errorCount() and named by refusal(), it reaches no onDone, which has been delivered
+    // (a Submitted one's reaches its onDone). A segment cannot be submitted out of order, already submitted, with a
+    // list not ended, reading a product or carried slot whose last writing segment has not been submitted (and will be:
+    // Synchronisation, above), writing a carried slot before an earlier graph's reader of what it holds is submitted
+    // (Synchronisation, above), or writing a carried Readback slot before the onSegment hook of the segment holding its
+    // last earlier write has returned: the CPU reads that slot there, between graphs. That refusal names the slot, the
+    // refused segment and the earlier writer's segment; Recording::settled says when it would pass, and a submit from
+    // inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have

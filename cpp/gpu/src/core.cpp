@@ -3926,7 +3926,9 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 // Submitted or Done one counts the error and names it, keeping its state; one still Recording is
                 // Refused.
                 if (st == RecordingState::Submitted || st == RecordingState::Done) {
-                    r->countError("submit: " + why);
+                    // After Done, synchronous only: its onDone has been delivered, so nothing waits for it there.
+                    if (st == RecordingState::Done) ++errors_;
+                    else r->countError("submit: " + why);
                     if (r->refusal_.empty()) r->refusal_ = "submit: " + why;
                 } else {
                     r->refuse("submit: " + why, d);
