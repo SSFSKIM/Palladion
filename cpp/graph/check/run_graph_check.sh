@@ -830,7 +830,8 @@ if [ "$executor" = metal ]; then
   [ -z "$probe_stop" ] || echo "graph-cost $executor eviction probe not run: $probe_stop" | tee -a "$out/graph-cost.log"
 fi
 if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
-  # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
+  # The eviction probe (on this branch the offline archive pair follows it): in the archive arm's folder only (the
+  # same binary and the same
   # checked delete), emptied once before its first process and kept between them, with MTL_SHADER_CACHE_SIZE, an
   # undocumented variable known from strings in the system's binaries and one third-party report, set for these five
   # processes alone to one and a half times what one salt's set left in the folder's com.apple.metal in this run (so one
@@ -978,30 +979,36 @@ if [ "$executor" = metal ]; then
         # MEASUREMENT BRANCH (N2's seam): the archive arm again with these libraries handed to the layer
         # (GraphCostOfflineCold.*, graph-cost-coldcache): Apple's folder emptied by the same checked delete before each
         # of two processes on the offline salt, the layer's cache empty then full, the folder read back after each.
-        offline_layer="$out/graph-cost-offline-layer-cache"
-        rm -rf "$offline_layer"; mkdir -p "$offline_layer"
-        apple_active=1
-        for half in first second; do
-          if ! remove_apple_folder; then rc=1; break; fi
-          echo "graph-cost $executor offline archive arm, before its $half process: Apple's cache emptied, removed:" \
-               "$apple_emptied" | tee -a "$out/graph-cost.log"
-          rc_before="$rc"
-          launch_bin="$coldbin" launch "offline libraries, Apple's cache empty, layer cache $([ $half = first ] &&
-            echo empty || echo full), salted" 'GraphCostOfflineCold.*' off \
-            PALLADION_GRAPH_COST_PIPELINE_CACHE="$offline_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
-            PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}" \
-            PALLADION_GRAPH_COST_METALLIB_DIR="$private/offline-serial" PALLADION_GRAPH_COST_SALT="$offline" \
-            PALLADION_GRAPH_COST_SALT_USE=again
-          [ "$rc" = "$rc_before" ] || break
-          apple_folder_line "the offline archive arm's $half process" record
-        done
-        if remove_apple_folder; then
-          echo "graph-cost $executor offline archive arm, after its processes: Apple's cache emptied, removed:" \
-               "$apple_emptied" | tee -a "$out/graph-cost.log"
+        # Only behind a clean run so far: the pair leans on the isolation the archive arm showed, so after a failed arm
+        # (that arm's open-file assertion that Apple's cache was its own, or any other failure) it would measure nothing
+        # trustworthy, and it deletes nothing and launches nothing then. Its loop stops on its own launch's failure.
+        if [ "$rc" != 0 ]; then
+          echo "graph-cost $executor offline archive arm not run: an earlier arm failed" | tee -a "$out/graph-cost.log"
         else
-          rc=1
+          offline_layer="$out/graph-cost-offline-layer-cache"
+          rm -rf "$offline_layer"; mkdir -p "$offline_layer"
+          apple_active=1
+          for half in first second; do
+            if ! remove_apple_folder; then rc=1; break; fi
+            echo "graph-cost $executor offline archive arm, before its $half process: Apple's cache emptied, removed:" \
+                 "$apple_emptied" | tee -a "$out/graph-cost.log"
+            launch_bin="$coldbin" launch "offline libraries, Apple's cache empty, layer cache $([ $half = first ] &&
+              echo empty || echo full), salted" 'GraphCostOfflineCold.*' off \
+              PALLADION_GRAPH_COST_PIPELINE_CACHE="$offline_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
+              PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}" \
+              PALLADION_GRAPH_COST_METALLIB_DIR="$private/offline-serial" PALLADION_GRAPH_COST_SALT="$offline" \
+              PALLADION_GRAPH_COST_SALT_USE=again
+            [ -n "$launch_ok" ] || break
+            apple_folder_line "the offline archive arm's $half process" record
+          done
+          if remove_apple_folder; then
+            echo "graph-cost $executor offline archive arm, after its processes: Apple's cache emptied, removed:" \
+                 "$apple_emptied" | tee -a "$out/graph-cost.log"
+          else
+            rc=1
+          fi
+          apple_active=""
         fi
-        apple_active=""
       fi
     else
       rc=1

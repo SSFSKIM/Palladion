@@ -77,7 +77,9 @@ timeout = 30
 # the layer's cache empty, then Apple's empty with the layer's cache full, which is what an archive alone buys; it skips
 # only the pipeline step), then the text-to-library step alone in the emptied folder on a salt of its own, the folder
 # read back for the record. THE JOB DELETES A DIRECTORY there: before each of the arm's three processes, before and
-# after the eviction probe, and from its exit trap if the run ends inside either, it removes <user cache
+# after the eviction probe, before each of the offline archive arm's two processes and after both (MEASUREMENT BRANCH;
+# that arm runs only when nothing before it failed), and from its exit trap if the run ends inside any of them, it
+# removes <user cache
 # dir>/org.palladion.graph-cost-cold and nothing else, where <user cache dir> is what `/usr/bin/getconf
 # DARWIN_USER_CACHE_DIR` gives, resolved physically once (a failed or malformed answer refuses the arm); it names that
 # folder in its log before the arm. The output's filter keeps a name relative to <cache dir> whole and still replaces
@@ -102,7 +104,8 @@ timeout = 30
 # at the top of the user's cache directory (that folder only, not its siblings) for metadata only (each
 # file's relative name, size and modification time; nothing read, written or deleted there), keeps the listing in the
 # run's private temporary directory and prints only its count and whether it changed; a changed or unreadable listing is
-# inconclusive, not a failure. Last of the warming arms, on the mini, the eviction probe: five processes of
+# inconclusive, not a failure. Then, on the mini, the eviction probe (on the measurement branch the offline archive
+# arm's pair follows it): five processes of
 # graph-cost-coldcache in the archive arm's folder alone, emptied by the same checked delete before the first and after
 # the last (no other path) and kept between them, with MTL_SHADER_CACHE_SIZE (an undocumented variable, known from
 # strings in the system's binaries and one third-party report) set for those five processes only, to one and a half
@@ -131,7 +134,9 @@ timeout = 30
 # not run, one line says what is missing and nothing of the arm runs or fails. A refused setting (an empty kernel does
 # not compile under it) is printed by name and fails nothing; any other failure to build fails the run. (PLD_XCRUN, the
 # script test's stand-in for xcrun, is honoured only inside the run's TMPDIR.) MEASUREMENT BRANCH (N2's seam): then the
-# offline archive arm, graph-cost-coldcache in two processes on the offline salt (GraphCostOfflineCold.*), Apple's
+# offline archive arm, only when nothing before it failed (it leans on the isolation the archive arm showed; otherwise
+# one line says it did not run, and it deletes and launches nothing), graph-cost-coldcache in two processes on the
+# offline salt (GraphCostOfflineCold.*), a failing first process stopping the second, Apple's
 # folder removed by the same checked delete before each and after both, the layer's cache empty then full, each process
 # handing every salted module its library (testkit::useMetallib) before the warm: the load from data, the pipeline step
 # (the builds and the archive's lookups) and their sum beside both, by the layer's counters, the warm's whole (the first

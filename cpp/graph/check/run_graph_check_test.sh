@@ -109,6 +109,8 @@ while read -r t; do
   [ "$t" = GraphCostColdCache.A ] && [ "${STUB_COLD_FIRST-}" = fail ] &&
     [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
+  [ "$t" = GraphCostOfflineCold.O ] && [ "${STUB_OFFLINE_COLD_FIRST-}" = fail ] &&
+    [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
   case "$t" in
     Sizes/*|GraphCostMemory.*) ;;
     GraphCostMsl.W)
@@ -658,6 +660,10 @@ if [ "$gpu" = metal ]; then
   if o="$(STUB_APPLE_SHARED=1 cost)"; then fail "an arm whose cache was not its own passed: $o"; fi
   [[ "$o" != *"launch: eviction probe"* && "$o" != *mtlsize=[0-9]* && ! -e "$af" ]] || fail "the probe ran behind a failed arm: $o"
   [[ "$o" == *"eviction probe not run: the archive arm failed (its open-file assertion"* ]] || fail "the failed arm's stop line: $o"
+  #   Nor does the offline archive pair run behind it: no delete of its own, no launch, one line saying why.
+  [[ "$o" == *"graph-cost metal offline archive arm not run: an earlier arm failed"* &&
+     "$o" != *"launch: offline libraries, Apple's cache empty"* && "$o" != *"offline archive arm, before its"* ]] \
+    || fail "the offline archive pair ran behind a failed arm: $o"
   pass
 #     A loop that stops on its own launch's failure sees it whatever failed before: an earlier launch failed (a skipped
 #     threaded test) and the archive arm's first process fails, so its second never starts; the probe (which runs only
@@ -671,6 +677,11 @@ if [ "$gpu" = metal ]; then
   if o="$(STUB_PROBE_FAIL=1 cost)"; then fail "a probe whose first process failed passed: $o"; fi
   [[ "$o" == *"launch: eviction probe, salt C"* && "$o" != *"launch: eviction probe, salt C again"* ]] \
     || fail "the probe went on after its first process failed: $o"
+  if o="$(STUB_OFFLINE_COLD_FIRST=fail cost)"; then fail "an offline pair whose first process failed passed: $o"; fi
+  [[ "$o" == *"launch: offline libraries, Apple's cache empty, layer cache empty, salted"* &&
+     "$o" != *"launch: offline libraries, Apple's cache empty, layer cache full, salted"* &&
+     "$o" == *"offline archive arm, after its processes: Apple's cache emptied"* ]] \
+    || fail "the offline archive pair went on after its first process failed: $o"
   pass
 #     The shared folder is listed (metadata only) before and after the arm: unchanged, the probe runs; changed or
 #     unreadable, the probe is skipped as inconclusive and the run still passes; the listing's names are never printed.
