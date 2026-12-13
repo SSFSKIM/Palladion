@@ -987,10 +987,14 @@ void printDevice(const Device& d) {
     std::fflush(stdout);
 }
 
+// NVIDIA's driver version's major number (its driverVersion packs it in bits 22 to 31).
+uint32_t nvidiaMajor(const Device& d) { return (d.props.driverVersion >> 22) & 0x3ffu; }
+
 // Opens a device for the variant (one a run under devicePerRun), runs it p.runs times, prints its one line beside the
-// verdict expected on this driver (lavapipe and KosmicKrisp: right; NVIDIA's: `onL4`; any other: unknown), and records
-// its row. Wrong bytes fail the case, naming the variant; every variant runs whatever the others' verdicts.
-void runVariant(const char* name, const std::string& change, const Plan& p, Expect onL4) {
+// verdict expected on this driver (lavapipe and KosmicKrisp: right; NVIDIA's 615 driver, the L4's: `onL4`; NVIDIA's 570
+// driver, l40s's: `on570`, unknown where a row registered none; any other: unknown), and records its row. Wrong bytes
+// fail the case, naming the variant; every variant runs whatever the others' verdicts.
+void runVariant(const char* name, const std::string& change, const Plan& p, Expect onL4, Expect on570 = Expect::Unknown) {
     if (const std::string why = skipReason(); !why.empty()) GTEST_SKIP() << why;
     std::string words, error, enabled, sameAddr;
     int wrong = 0, done = 0;
@@ -1006,7 +1010,9 @@ void runVariant(const char* name, const std::string& change, const Plan& p, Expe
             enabled = d.enabled;
             const std::string e = executor();
             expected = (e == "lavapipe" || e == "kosmickrisp")             ? Expect::Right
-                       : d.driverId == VK_DRIVER_ID_NVIDIA_PROPRIETARY ? onL4
+                       : d.driverId != VK_DRIVER_ID_NVIDIA_PROPRIETARY ? Expect::Unknown
+                       : nvidiaMajor(d) == 615                         ? onL4
+                       : nvidiaMajor(d) == 570                         ? on570
                                                                          : Expect::Unknown;
             for (int i = p.devicePerRun ? dev : 0; i < (p.devicePerRun ? dev + 1 : p.runs); ++i) {
                 const RunResult rr = runOnce(d, p, runWord(name, i));
@@ -1435,6 +1441,143 @@ TEST(VkCopyOrder, BFirstCopyFromImageProbeIntoScratch) {
     p.cbs[kB][0] = imageToBuffer(R, 0);
     runVariant("BFirstCopyFromImageProbeIntoScratch", "both: B's first command the image copy into R and the probe into scratch S3, read back later (822/2's form)", probeIntoScratch(p),
                E::Right);  // low
+}
+
+// ---- Round 4, the image writer: registered before its first run (2026-12-13), a verdict for each NVIDIA driver ---------
+// On the 570 driver the base reads right and only ImageWriter reads wrong; the layer's fuzz window there failed a graph
+// of ONE command buffer: the target buffer filled, an image copied into it (the writer), one unrelated buffer copy with
+// no barrier, the barrier, then the copy out of it, which read the fill's bytes. The rows separate three candidate
+// rules: (a) the barrier for a write recorded directly after the writing command; (b) a stage-mask rule (never COPY
+// alone, or always wide masks); (c) nothing but first use. IW is ImageWriter's writer: vkCmdCopyImageToBuffer of a
+// 16x16 R32_UINT image, cleared to the run's word in an earlier waited submission, into S [1024,2048). The fill of the
+// target writes kSentinelY, so an early read shows which write it saw: 0x5e7b5e7b the fill's, zero neither.
+// Arguments: the verdict on 615 (the L4), then on 570 (l40s).
+
+// The barrier between the fill of the target and the writer: a write-after-write, so its destination access is
+// TRANSFER_READ|TRANSFER_WRITE (the spec's memory dependency for it; the layer's own masks for it are not reproduced).
+constexpr Bar kFillToWriter{kCopyClear, kCopyClear, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                            VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT};
+constexpr Bar kAllTransferBar{VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT, VK_PIPELINE_STAGE_2_ALL_TRANSFER_BIT,
+                              VK_ACCESS_2_TRANSFER_WRITE_BIT, VK_ACCESS_2_TRANSFER_READ_BIT};
+constexpr Bar kWideBar{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kMemRW, kMemRW};
+constexpr Bar kWideSrcBar{VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, kCopyClear, kMemRW, VK_ACCESS_2_TRANSFER_READ_BIT};
+constexpr Bar kWideDstBar{kCopyClear, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT, kMemRW};
+constexpr Bar kCopyOnlyBar{VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                           VK_ACCESS_2_TRANSFER_READ_BIT};
+
+// One command buffer (and H), one submit.
+Plan oneCB(CB cmds) {
+    Plan p;
+    p.cbs = {std::move(cmds), {barrier(kHostBar)}};
+    p.submits = {{0, 1}};
+    return p;
+}
+// Shape 1, the graph's: [fill S high; barrier; IW -> S high; copy U low -> R low (unrelated, no barrier); barrier;
+// probe S high -> R high]. `bar` is the barrier before the probe.
+CB iwCopyBetween(Bar bar = kLayerBar) {
+    return {fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), copy(U, 0, R, 0), barrier(bar),
+            probe(S, kSlot, R, kSlot)};
+}
+// The two-command-buffer ImageWriter with B's barrier `bar`.
+Plan imageWriter(Bar bar = kLayerBar) {
+    Plan p = base();
+    p.cbs[kA][2] = imageToBuffer(S, kSlot);
+    p.cbs[kB][1] = barrier(bar);
+    return p;
+}
+
+TEST(VkCopyOrder, IWOneCopyBetween) {
+    runVariant("IWOneCopyBetween", "one command buffer, the 570 graph's shape: [fill S high; barrier; IW -> S high; copy U -> R low; barrier; probe S high -> R high]", oneCB(iwCopyBetween()),
+               E::Right, E::Wrong);
+}
+TEST(VkCopyOrder, IWOneCopyBetweenNoFill) {
+    runVariant("IWOneCopyBetweenNoFill", "IWOneCopyBetween without the fill of the target and its barrier: [IW; copy U -> R low; barrier; probe] (whether the fill is needed)", oneCB({imageToBuffer(S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Wrong);  // 570: low
+}
+TEST(VkCopyOrder, IWOneBarrierAfterWriter) {
+    runVariant("IWOneBarrierAfterWriter", "IWOneCopyBetween with the barrier directly after the writer: [fill; barrier; IW; barrier; copy U -> R low; probe] (rule a)",
+               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), barrier(), copy(U, 0, R, 0), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneNothingBetween) {
+    runVariant("IWOneNothingBetween", "IWOneCopyBetween with nothing between the writer and the barrier: [fill; barrier; IW; barrier; probe]",
+               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), barrier(), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneFillBetween) {
+    runVariant("IWOneFillBetween", "IWOneCopyBetween with a fill of U in place of the copy between the writer and the barrier (is it a copy that matters, or any command)",
+               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), fill(U, 0, kOther), barrier(), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneCopyBetweenCopyOnly) {
+    runVariant("IWOneCopyBetweenCopyOnly", "IWOneCopyBetween with the barrier before the probe COPY alone (not COPY|CLEAR), as the graph's", oneCB(iwCopyBetween(kCopyOnlyBar)),
+               E::Right, E::Wrong);
+}
+TEST(VkCopyOrder, IWOneCopyBetweenAllTransfer) {
+    runVariant("IWOneCopyBetweenAllTransfer", "IWOneCopyBetween with the barrier before the probe ALL_TRANSFER on both sides (rule b, never COPY alone)", oneCB(iwCopyBetween(kAllTransferBar)),
+               E::Right, E::Wrong);
+}
+TEST(VkCopyOrder, IWOneCopyBetweenWide) {
+    runVariant("IWOneCopyBetweenWide", "IWOneCopyBetween with the barrier before the probe ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE on both sides (rule b, wide masks)", oneCB(iwCopyBetween(kWideBar)),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneCopyBetweenWideSrc) {
+    runVariant("IWOneCopyBetweenWideSrc", "IWOneCopyBetween with only the barrier's source widened to ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE", oneCB(iwCopyBetween(kWideSrcBar)),
+               E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, IWOneCopyBetweenWideDst) {
+    runVariant("IWOneCopyBetweenWideDst", "IWOneCopyBetween with only the barrier's destination widened to ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE", oneCB(iwCopyBetween(kWideDstBar)),
+               E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, IWOneCopyBetweenPrefilled) {
+    Plan p = oneCB(iwCopyBetween());
+    p.prefill = {S};
+    runVariant("IWOneCopyBetweenPrefilled", "IWOneCopyBetween with S filled by an earlier waited submission (rule c)", p, E::Right, E::Right);
+}
+
+TEST(VkCopyOrder, IWHeadForm) {
+    Plan p = imageWriter();
+    p.cbs[kA].push_back(barrier());
+    p.cbs[kB].erase(p.cbs[kB].begin() + 1);
+    runVariant("IWHeadForm", "ImageWriter with B's barrier moved to A's end, directly after the writer: A = [fill S low; barrier; IW; barrier], B = [copy; probe] (rule a)", p,
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, ImageWriterAllTransfer) {
+    runVariant("ImageWriterAllTransfer", "ImageWriter with B's barrier ALL_TRANSFER on both sides", imageWriter(kAllTransferBar), E::Wrong, E::Wrong);
+}
+TEST(VkCopyOrder, ImageWriterWide) {
+    runVariant("ImageWriterWide", "ImageWriter with B's barrier ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE on both sides", imageWriter(kWideBar), E::Right, E::Right);
+}
+TEST(VkCopyOrder, ImageWriterWideSrc) {
+    runVariant("ImageWriterWideSrc", "ImageWriter with only B's barrier's source widened", imageWriter(kWideSrcBar), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, ImageWriterWideDst) {
+    runVariant("ImageWriterWideDst", "ImageWriter with only B's barrier's destination widened", imageWriter(kWideDstBar), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, ImageWriterPrefilled) {
+    Plan p = imageWriter();
+    p.prefill = {S};
+    runVariant("ImageWriterPrefilled", "ImageWriter with S filled by an earlier waited submission (rule c)", p, E::Right, E::Right);
+}
+TEST(VkCopyOrder, ImageWriterBFillFirst) {
+    Plan p = imageWriter();
+    p.cbs[kB][0] = fill(U, 0, kOther);
+    runVariant("ImageWriterBFillFirst", "ImageWriter with a fill of U in place of B's first copy: nothing but a fill between the writer and B's barrier", p,
+               E::Right, E::Right);
+}
+
+// Controls: the one-command-buffer shapes with a buffer writer (copy S low -> S high after S low is filled).
+TEST(VkCopyOrder, BufOneCopyBetween) {
+    runVariant("BufOneCopyBetween", "control: IWOneCopyBetween with a buffer writer: [fill S low; barrier; copy S low -> S high; copy U -> R low; barrier; probe] (OneCommandBuffer with the copy between from U, not S)",
+               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
+}
+TEST(VkCopyOrder, BufOneBarrierAfterWriter) {
+    runVariant("BufOneBarrierAfterWriter", "control: IWOneBarrierAfterWriter with a buffer writer: [fill S low; barrier; copy S low -> S high; barrier; copy U -> R low; probe]",
+               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), barrier(), copy(U, 0, R, 0), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
+}
+TEST(VkCopyOrder, BufOneNothingBetween) {
+    runVariant("BufOneNothingBetween", "control: IWOneNothingBetween with a buffer writer: [fill S low; barrier; copy S low -> S high; barrier; probe]",
+               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
 }
 
 }  // namespace
