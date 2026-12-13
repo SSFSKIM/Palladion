@@ -22,6 +22,9 @@ the updater writes, is x unless stated:
                  AnimationGroup(Wait(2), group=x)), Wait(1))
   (overlap-dropped) f as in (dropped);
                  Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
+  (pinned-dropped) f as in (dropped); Sequential(Parallel(AnimationGroup(Wait(2), group=x),
+                 Indicate(x, run_time=1).at(0.5)), Wait(1)): the tree does not order the pinned
+                 play's ends against the hold's end, the solve's frames do (needs the solver)
 
 Per case: the refusal it raises, or that it builds; where it builds, the plan's account of
 w's write (the suspensions the clip is split around, the live plays whose clone's write is
@@ -53,11 +56,19 @@ What the .out shows, against the release:
   frame 30 a frame ahead, Manim's zero step at the wait's entry (a named difference).
 - (live-follower) builds; frames 11-19 follow from Indicate's end where Manim holds x to
   2.0 s, equal from there (the named difference of shorter_holder's case (d)).
+- (pinned-dropped) builds only with the solver (the tree cannot order the pinned play's ends
+  against the hold's end; without one it is refused by name): w held to 2.0 s, its one clip
+  from the AnimationGroup's end to the scene's end, and every frame the release draws
+  matches (frames that differ: none). It is the shape the solved frames newly build: before
+  b1541e0ec it reached the timing solve with a backwards piece and failed as infeasible.
 
 Run on a Linux host from the checkout's root, under tools/env, with a pld-ir built:
 PALLADION_PLD_IR=<pld-ir> tools/env python3 <this file> > holder_ends_build.out
 
-holder_ends_build.out: run at the tree of the commit that files it (3a6e4ca8f, head 1
+holder_ends_build.out: rerun whole at b6948886f's tree (this script and holder_ends.py with
+(pinned-dropped) added) on palladion-cpu with that checkout's own build/release pld-ir: every
+earlier case prints as before except the line numbers of this file. Earlier,
+holder_ends_build.out was run at the tree of the commit that files it (3a6e4ca8f, head 1
 reconciled with the solve route with the short-hold refusal reaching live plays, plus the
 remedy for a hold of no frame; branch v5-recon-scratch), before it was committed, on palladion-cpu, with that checkout's existing build/release
 pld-ir (nothing built for the run). holder_ends_build_db6c3f952.out: the same, run at
@@ -111,6 +122,8 @@ TITLES = {
                      "AnimationGroup(Wait(2), group=x)",
     "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
                        "AnimationGroup(Wait(2), group=x)",
+    "pinned-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1).at(0.5) inside "
+                      "AnimationGroup(Wait(2), group=x)",
 }
 
 
@@ -136,6 +149,9 @@ def make(case):
                                 Wait(1))
     elif case == "overlap-dropped":
         s.timeline = Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
+    elif case == "pinned-dropped":
+        s.timeline = Sequential(Parallel(AnimationGroup(Wait(2), group=x), Indicate(x, run_time=1).at(0.5)),
+                                Wait(1))
     elif case == "brief":
         s.timeline = Sequential(Parallel(AnimationGroup(Wait(0.01), group=x), move), Wait(1))
     elif case == "brief-ii":
