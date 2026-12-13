@@ -1465,13 +1465,19 @@ constexpr Bar kWideDstBar{kCopyClear, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, VK_A
 constexpr Bar kCopyOnlyBar{VK_PIPELINE_STAGE_2_COPY_BIT, VK_PIPELINE_STAGE_2_COPY_BIT, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                            VK_ACCESS_2_TRANSFER_READ_BIT};
 
-// One command buffer (and H), one submit.
+// The graph's form: an earlier command buffer of the same submission writes U [0,1024) (the graph's slot 0, which a
+// compute pass of its first list writes), and the command buffer under test begins with a barrier (the graph's pass 2
+// has one) and then `cmds`; H last; one submit. "One command buffer" in the rows below names that second one.
 Plan oneCB(CB cmds) {
     Plan p;
-    p.cbs = {std::move(cmds), {barrier(kHostBar)}};
-    p.submits = {{0, 1}};
+    cmds.insert(cmds.begin(), barrier());
+    p.cbs = {{fill(U, 0, kOther)}, std::move(cmds), {barrier(kHostBar)}};
+    p.submits = {{0, 1, 2}};
     return p;
 }
+// If IWOneCopyBetween reads RIGHT on 570, the reduction lost something of the graph. The registered next step then:
+// the image written in the same command buffer (a clear or a copy into it, with its layout barrier, as the bare program
+// has no compute pipeline) and a reader of the target between its fill and the writer (the graph's pass 5).
 // Shape 1, the graph's: [fill S high; barrier; IW -> S high; copy U low -> R low (unrelated, no barrier); barrier;
 // probe S high -> R high]. `bar` is the barrier before the probe.
 CB iwCopyBetween(Bar bar = kLayerBar) {
@@ -1487,11 +1493,11 @@ Plan imageWriter(Bar bar = kLayerBar) {
 }
 
 TEST(VkCopyOrder, IWOneCopyBetween) {
-    runVariant("IWOneCopyBetween", "one command buffer, the 570 graph's shape: [fill S high; barrier; IW -> S high; copy U -> R low; barrier; probe S high -> R high]", oneCB(iwCopyBetween()),
+    runVariant("IWOneCopyBetween", "the 570 graph's shape: [fill U] then one command buffer [barrier; fill S high; barrier; IW -> S high; copy U -> R low; barrier; probe S high -> R high]", oneCB(iwCopyBetween()),
                E::Right, E::Wrong);
 }
 TEST(VkCopyOrder, IWOneCopyBetweenNoFill) {
-    runVariant("IWOneCopyBetweenNoFill", "IWOneCopyBetween without the fill of the target and its barrier: [IW; copy U -> R low; barrier; probe] (whether the fill is needed)", oneCB({imageToBuffer(S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}),
+    runVariant("IWOneCopyBetweenNoFill", "IWOneCopyBetween without the fill of the target and its barrier: [barrier; IW; copy U -> R low; barrier; probe] (whether the fill is needed)", oneCB({imageToBuffer(S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}),
                E::Right, E::Wrong);  // 570: low
 }
 TEST(VkCopyOrder, IWOneBarrierAfterWriter) {
@@ -1505,8 +1511,8 @@ TEST(VkCopyOrder, IWOneNothingBetween) {
                E::Right, E::Right);
 }
 TEST(VkCopyOrder, IWOneFillBetween) {
-    runVariant("IWOneFillBetween", "IWOneCopyBetween with a fill of U in place of the copy between the writer and the barrier (is it a copy that matters, or any command)",
-               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), fill(U, 0, kOther), barrier(), probe(S, kSlot, R, kSlot)}),
+    runVariant("IWOneFillBetween", "IWOneCopyBetween with a fill of an unrelated new buffer S2 in place of the copy between the writer and the barrier (is it a copy that matters, or any command)",
+               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), fill(S2, 0, kOther), barrier(), probe(S, kSlot, R, kSlot)}),
                E::Right, E::Right);
 }
 TEST(VkCopyOrder, IWOneCopyBetweenCopyOnly) {
@@ -1566,18 +1572,19 @@ TEST(VkCopyOrder, ImageWriterBFillFirst) {
                E::Right, E::Right);
 }
 
-// Controls: the one-command-buffer shapes with a buffer writer (copy S low -> S high after S low is filled).
+// Controls: the one-command-buffer shapes with a buffer writer: S low (its source) and S high (its target, as the image
+// writer's) filled, then copy S low -> S high.
 TEST(VkCopyOrder, BufOneCopyBetween) {
-    runVariant("BufOneCopyBetween", "control: IWOneCopyBetween with a buffer writer: [fill S low; barrier; copy S low -> S high; copy U -> R low; barrier; probe] (OneCommandBuffer with the copy between from U, not S)",
-               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
+    runVariant("BufOneCopyBetween", "control: IWOneCopyBetween with a buffer writer: [fill S low; fill S high; barrier; copy S low -> S high; copy U -> R low; barrier; probe]",
+               oneCB({fill(S, 0), fill(S, kSlot, kSentinelY), barrier(kFillToWriter), copy(S, 0, S, kSlot), copy(U, 0, R, 0), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
 }
 TEST(VkCopyOrder, BufOneBarrierAfterWriter) {
-    runVariant("BufOneBarrierAfterWriter", "control: IWOneBarrierAfterWriter with a buffer writer: [fill S low; barrier; copy S low -> S high; barrier; copy U -> R low; probe]",
-               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), barrier(), copy(U, 0, R, 0), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
+    runVariant("BufOneBarrierAfterWriter", "control: IWOneBarrierAfterWriter with a buffer writer: [fill S low; fill S high; barrier; copy S low -> S high; barrier; copy U -> R low; probe]",
+               oneCB({fill(S, 0), fill(S, kSlot, kSentinelY), barrier(kFillToWriter), copy(S, 0, S, kSlot), barrier(), copy(U, 0, R, 0), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
 }
 TEST(VkCopyOrder, BufOneNothingBetween) {
-    runVariant("BufOneNothingBetween", "control: IWOneNothingBetween with a buffer writer: [fill S low; barrier; copy S low -> S high; barrier; probe]",
-               oneCB({fill(S, 0), barrier(), copy(S, 0, S, kSlot), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
+    runVariant("BufOneNothingBetween", "control: IWOneNothingBetween with a buffer writer: [fill S low; fill S high; barrier; copy S low -> S high; barrier; probe]",
+               oneCB({fill(S, 0), fill(S, kSlot, kSentinelY), barrier(kFillToWriter), copy(S, 0, S, kSlot), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
 }
 
 }  // namespace
