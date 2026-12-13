@@ -396,7 +396,8 @@ bool spring_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned thread
 /// The step clips (C3 AD13; step_bake.h), on the package with the springs baked: adds their
 /// rows to `baked.tracks`. A package with no StepClip does no work here, not even closed_so_far().
 bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads) {
-  if (eval::plan_steps(build.view()).empty()) return true;
+  // An external one too: bake_steps refuses it by name when there is no builder to call.
+  if (eval::plan_steps(build.view()).empty() && eval::plan_external(build.view()).empty()) return true;
   const auto so_far = build.closed_so_far(diagnostics);
   if (!so_far) return false;
   std::optional<Container> package = parse_container(so_far->file, Verify::Structure, diagnostics);

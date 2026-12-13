@@ -312,6 +312,27 @@ class ClipBlend(object):
     None_ = 0
 
 
+# Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
+# the builder at the stage's callouts (the external form below). Shipped values never
+# change meaning.
+class StepSource(object):
+    Traced = 0
+    External = 1
+    Marked = 2
+    MarkedWithEntryCalls = 3
+
+
+# The state a read the builder declares or queries is taken in, at frame k (the stage
+# plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
+# and without the positive-length starts; Shown, what frame k shows; ShownBefore, what
+# frame k - 1 shows. A new state is a new value.
+class ReadState(object):
+    Left = 0
+    Capture = 1
+    Shown = 2
+    ShownBefore = 3
+
+
 class ClipContent(object):
     NONE = 0
     Tween = 1
@@ -3381,7 +3402,8 @@ def SurfaceEnd(builder):
 
 
 # A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
-# expressions read.
+# expressions read. `heartbeat`: the compile's heartbeat of a scene with an external
+# StepClip (its Value a chain of Marked pieces, each sample (j, 0)); nothing reads it.
 class Tracker(object):
     __slots__ = ['_tab']
 
@@ -3404,8 +3426,18 @@ class Tracker(object):
     def Init(self, buf, pos):
         self._tab = flatbuffers.table.Table(buf, pos)
 
+    # Tracker
+    def Heartbeat(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return bool(self._tab.Get(flatbuffers.number_types.BoolFlags, o + self._tab.Pos))
+        return False
+
 def TrackerStart(builder):
-    builder.StartObject(0)
+    builder.StartObject(1)
+
+def TrackerAddHeartbeat(builder, heartbeat):
+    builder.PrependBoolSlot(0, heartbeat, 0)
 
 def TrackerEnd(builder):
     return builder.EndObject()
@@ -4982,6 +5014,32 @@ def WarpClipEnd(builder):
 
 
 
+# A read an external StepClip declares: Composition.reads[`read`] (not captured) in
+# `state`.
+class ExternalRead(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def SizeOf(cls):
+        return 8
+
+    # ExternalRead
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # ExternalRead
+    def Read(self): return self._tab.Get(flatbuffers.number_types.Uint32Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(0))
+    # ExternalRead
+    def State(self): return self._tab.Get(flatbuffers.number_types.Uint8Flags, self._tab.Pos + flatbuffers.number_types.UOffsetTFlags.py_type(4))
+
+def CreateExternalRead(builder, read, state):
+    builder.Prep(4, 8)
+    builder.Pad(3)
+    builder.PrependUint8(state)
+    builder.PrependUint32(read)
+    return builder.Offset()
+
+
 # The property follows a recurrence that the build iterates once per frame (C3 AD13)
 # and bakes: sample 0, at the clip's solved start, is the property's current value on
 # the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
@@ -5007,6 +5065,15 @@ def WarpClipEnd(builder):
 # as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 # property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 # baked: no runtime input may reach it.
+#
+# The external form (C3 AD13 under Y; the stage plan's section 4): in a scene with an
+# external updater every updater is external, and every external StepClip (a piece) is
+# one group, its `order` E. Its samples are the builder's, answered at the step stage's
+# callouts; it has no `step`. A Marked piece is called at its first frame (j = 0) and its
+# answer there is v[0]; an External one starts from v[0] = its start, as a traced clip.
+# MarkedWithEntryCalls marks a piece whose key is written at its first frame by calls
+# before its j = 0 call and has no ending piece there. `reads` are the reads the builder
+# declares for the piece's callouts, each in a state (ReadState), sorted and unique.
 class StepClip(object):
     __slots__ = ['_tab']
 
@@ -5046,14 +5113,53 @@ class StepClip(object):
             return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
         return 0
 
+    # StepClip
+    def Source(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(8))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint8Flags, o + self._tab.Pos)
+        return 0
+
+    # StepClip
+    def Reads(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 8
+            obj = ExternalRead()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # StepClip
+    def ReadsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # StepClip
+    def ReadsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(10))
+        return o == 0
+
 def StepClipStart(builder):
-    builder.StartObject(2)
+    builder.StartObject(4)
 
 def StepClipAddStep(builder, step):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(step), 0)
 
 def StepClipAddOrder(builder, order):
     builder.PrependUint32Slot(1, order, 0)
+
+def StepClipAddSource(builder, source):
+    builder.PrependUint8Slot(2, source, 0)
+
+def StepClipAddReads(builder, reads):
+    builder.PrependUOffsetTRelativeSlot(3, flatbuffers.number_types.UOffsetTFlags.py_type(reads), 0)
+
+def StepClipStartReadsVector(builder, numElems):
+    return builder.StartVector(8, numElems, 4)
 
 def StepClipEnd(builder):
     return builder.EndObject()

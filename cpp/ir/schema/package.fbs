@@ -513,8 +513,11 @@ table Surface {
 enum Projection : ubyte { Perspective = 0, Orthographic = 1 }
 
 /// A value tracker (C3 AD6): a node with no geometry whose one property, Value, other
-/// expressions read.
-table Tracker {}
+/// expressions read. `heartbeat`: the compile's heartbeat of a scene with an external
+/// StepClip (its Value a chain of Marked pieces, each sample (j, 0)); nothing reads it.
+table Tracker {
+  heartbeat:bool (id: 0);
+}
 
 /// A typeset item of its parent Text or Equation as a node of its own (C3 AD9),
 /// declared with the key of the item of that request it stands for: the item's
@@ -777,6 +780,24 @@ table WarpClip {
   smooth_handles:bool (id: 1);
 }
 
+/// Who computes a StepClip's samples (C3 AD13): the step stage from its `step` (Traced), or
+/// the builder at the stage's callouts (the external form below). Shipped values never
+/// change meaning.
+enum StepSource : ubyte { Traced = 0, External = 1, Marked = 2, MarkedWithEntryCalls = 3 }
+
+/// The state a read the builder declares or queries is taken in, at frame k (the stage
+/// plan's head rule 3): Left, the left limit at k; Capture, k with its zero-length writes
+/// and without the positive-length starts; Shown, what frame k shows; ShownBefore, what
+/// frame k - 1 shows. A new state is a new value.
+enum ReadState : ubyte { Left = 0, Capture = 1, Shown = 2, ShownBefore = 3 }
+
+/// A read an external StepClip declares: Composition.reads[`read`] (not captured) in
+/// `state`.
+struct ExternalRead {
+  read:uint;
+  state:ReadState;
+}
+
 /// The property follows a recurrence that the build iterates once per frame (C3 AD13)
 /// and bakes: sample 0, at the clip's solved start, is the property's current value on
 /// the absolute layer, as a ProgressClip's Params 1..n; sample j, at frame start + j, is
@@ -802,9 +823,20 @@ table WarpClip {
 /// as a Tween mixes the property (Rotation along the shorter arc). At the clip's length the value is v[N], copied, and the
 /// property holds it after. Absolute only; a zero-length StepClip is refused. `step` is
 /// baked: no runtime input may reach it.
+///
+/// The external form (C3 AD13 under Y; the stage plan's section 4): in a scene with an
+/// external updater every updater is external, and every external StepClip (a piece) is
+/// one group, its `order` E. Its samples are the builder's, answered at the step stage's
+/// callouts; it has no `step`. A Marked piece is called at its first frame (j = 0) and its
+/// answer there is v[0]; an External one starts from v[0] = its start, as a traced clip.
+/// MarkedWithEntryCalls marks a piece whose key is written at its first frame by calls
+/// before its j = 0 call and has no ending piece there. `reads` are the reads the builder
+/// declares for the piece's callouts, each in a state (ReadState), sorted and unique.
 table StepClip {
   step:ExprRef (id: 0, baked_sink);
   order:uint (id: 1);
+  source:StepSource (id: 2);
+  reads:[ExternalRead] (id: 3);
 }
 
 union ClipContent { Tween, ExprClip, Spring, ProgressClip, WarpClip, StepClip }
