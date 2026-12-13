@@ -12,12 +12,16 @@
 # error, and graph-cost's offline route on the same salt: on the mini, before the battery, the script has the binary
 # write the salted class's Metal text (GraphCostMsl.*) and compiles it with Apple's tools as the cost job's offline arm
 # does (below; all twelve at once), one set per Metal setting the job's line names after <out> (`none`, no -std, when it
-# names none), printing the compiler's version line once, and the case loads each set's twelve libraries from data on
-# a device of its own under validation, with no error and every entry present; a setting the compiler refuses (an
-# empty kernel does not compile under it) is printed by name and fails nothing, any other failure to build fails the
-# run; where the tools check finds no metal or metallib, or a
-# metal that does not run, one line says what is missing and nothing of it runs or fails; the salted case prints
-# each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
+# names none), printing the compiler's version line once, and the case loads each set's twelve libraries from data on a
+# device of its own under validation, with no error and every entry present; a setting the compiler refuses (an empty
+# kernel does not compile under it) is printed by name and fails nothing, any other failure to build fails the run;
+# MEASUREMENT BRANCH (N2's seam, testkit::useMetallib; this branch's line names the three settings none, metal4.1 and
+# metal4.0): each set is also handed to the layer on a validated device of its own before the salted class's first
+# pipeline, the class warmed and dispatched through the runs, and every library must load (twelve loads, none failed, no
+# front end) and the class dispatch with no error; whether its digest equals the text path's is printed with the
+# compiler's version line and fails nothing; where the tools check finds no metal or metallib, or a metal that does not
+# run, one line says what is missing and nothing of it runs or fails; the salted case prints each run's digest, salted
+# against shipped, with its kinds, whether a hardware-rounding
 # kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
 # graph-cost's threaded warming met under validation (the salted class made by the cost arm's own pool on 4 and on 8
 # threads, each on a fixed salt of its own: none refused, all distinct, no backend error, then the snapshot warmed and
@@ -37,7 +41,7 @@
 name = "graph-check"
 hosts = ["mac", "l4"]
 needs = ["build"]
-run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS"'
+run = 'cpp/graph/check/run_graph_check.sh check build/release/bin/graph-check "$PALLADION_ARTIFACTS" none metal4.1 metal4.0'
 timeout = 30
 
 
@@ -49,8 +53,8 @@ timeout = 30
 # thread position compared against a constant that is patched at load, exactly once in each module's SPIR-V and Metal
 # text or the arm fails, with a salt the job draws for the arm, so no cache can have held its code and no result
 # changes); each line says how many of its pipelines were salted. Arms: the caches off (GraphCostWarm.*); the set
-# created on 1, 4 and 8 threads, a salt each (Threads/GraphCostWarmThreads.*; their lines say "module compiles:
-# unknown", on Metal with the bound the layer's memo gives); the layer's persistent cache in a first
+# created on 1, 4 and 8 threads, a salt each (Threads/GraphCostWarmThreads.*; on this measurement branch their lines
+# print the pool's front ends by the layer's counters); the layer's persistent cache in a first
 # process with an empty directory, a second, and a fresh third after both exited, the three on one salt
 # (GraphCostWarmCache.*); the shipped code unsalted, twice, which the system's or driver's cache may hold; on the mini,
 # the text-to-library step alone on a salt of its own (GraphCostText.*: the twelve modules' Metal text compiled into
@@ -116,7 +120,14 @@ timeout = 30
 # text-to-library step's from this run. The tools check gates it: where xcrun finds no metal or metallib, or metal does
 # not run, one line says what is missing and nothing of the arm runs or fails. A refused setting (an empty kernel does
 # not compile under it) is printed by name and fails nothing; any other failure to build fails the run. (PLD_XCRUN, the
-# script test's stand-in for xcrun, is honoured only inside the run's TMPDIR.) Then the kernels (Sizes/GraphCost.*, at
+# script test's stand-in for xcrun, is honoured only inside the run's TMPDIR.) MEASUREMENT BRANCH (N2's seam): then the
+# offline archive arm, graph-cost-coldcache in two processes on the offline salt (GraphCostOfflineCold.*), Apple's
+# folder removed by the same checked delete before each and after both, the layer's cache empty then full, each process
+# handing every salted module its library (testkit::useMetallib) before the warm: the load from data, the pipeline step
+# (the builds and the archive's lookups) and their sum beside both, by the layer's counters, the warm's whole (the first
+# process's, the true-cold total, against the text path's 5,393 ms on the mini), the archive's hits and misses printed,
+# not assumed; no front end and twelve loads required; their digests join the warming launches'. Then the kernels
+# (Sizes/GraphCost.*, at
 # 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
 # rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
