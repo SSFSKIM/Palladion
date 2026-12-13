@@ -656,7 +656,7 @@ The packages, the measurement worktree and its builds on both machines are remov
 - No edit pair holds a mesh, so the mesh matching in `AnEditNamesNewGeometryOnlyForTheDrawsItChanged` is collected but never exercised. This predates round 3 (its finding 6).
 - The scene cache's diagnostics copy can throw. The opening caller copies its opener's diagnostics into its own after the scene is already in the cache and the key's opening has ended. If that copy throws (allocation), the caller and the key's waiters get the exception though the scene is cached, and the next call is a hit. The window is an allocation failure while copying a few strings, and the cache's state stays consistent.
 
-## M3b (in progress; local branch `c12/n1-m3b` from `ecf34e4fc`; before M3 lands)
+## M3b (local branch `c12/n1-m3b` from `ecf34e4fc`, M3 as landed merged at `c8bbe6d96`; head `8776eb142`)
 
 ### Item 1: D6's paint walk under a varying rank (form A, ruled by C12's writer 2026-12-12)
 
@@ -712,6 +712,153 @@ Figures (untimed counts, `palladion-cpu`, at `b68893795`; the self-check off for
 - **The direct-store encoder** equals the Encoder's bytes on 113,551 records over 25 corpus fixtures at 1 and 8 steps. The other nine fixtures refuse every frame or draw only 3D.
 - **Not verified:** the known-answer test on NEON; the accumulator's cost on `adv_g4`; and D18's full table on both machines.
 
-### Item 3: the `decide_rebase` carry (read only)
+### Item 3 (D18): the record, the header, the writer in view, the composing and its comparison
 
-The list went to N1's controller; it is accepted with the order: D18's record and writer first, then the carry on top once the fused bounds are on main. Keeping the cut's bounds beside a memoised cut is part of the carry. Nothing of it is built yet.
+Commits, each green on the MacBook (`ctest -R pld_scene`, then `pld_scene|graph` from `0c0b3a59a` on, self-check on, 4 jobs inside `tools/env`):
+
+| commit | what | seen failing first |
+|---|---|---|
+| `85454a5a9` (a) | `Draw2` v2: three places (direct `transform`; in view `placement` f64×6 and a stroke's `width_in_view`; own `transform` and `scene_map`), no stored hash, `draw2_hash` on demand; every `Draw2` list is L2 over `Q(records)`, four to a leaf, 512 leaves (2,048 records) a group; `overlay-step.v3` = H(opt(header), list), with `list` exposed; goldens for the new kinds | the goldens' new kinds; the sparse root mover's group count |
+| `903e866a7` (b) | the header (the group's world as a 2D affine and its inherited stroke scale, f64, per shutter step); `with_header` shares one order across steps; leaves kept only for the groups holding a rewritten record; the hasher's buffers counted in `state_bytes` | `AnOverlayStepCarriesTheViewGroupsTransformAndStrokeScale` with the header withheld; the kept-leaves assertion in the blinker test (26 leaves hashed with kept leaves disabled) |
+| `9377443bf` (d) | `compose.h` (composed affine, transform, width, shows, scene-unit map, anchor form); `to_snapshot` composes; the description's oracle (`Worker::describe_oracle`); the comparison with production after composing (`compare.cpp`) | written with the code (the compose unit tests); built before (c) so each commit stays green |
+| `0c0b3a59a` (c) | `placement_of`; `width_below_group`; the moved rule (`Kept::moved`, `above_at`, `still_holds`); `moves_only`, `above_view`, `view_depth` at open; finiteness (draws within 2^64, header within 2^60) | the camera fixture with the moved rule disabled (48 records written on a camera frame) |
+| `0214961d6` (e) | fixtures: presence, the finer key, the scene-unit map at two zooms, a path that follows time; the bound derived | not seen failing (each fixture's breaking mutation is below) |
+
+- **`in_view` is fixed at preparation.** It is a structural fact of the package (`NodePrep::in_view`, the view group and the parent chain), so a node never changes its place between frames, and a re-parent cannot happen.
+- **What rewrites a record in view.** The node's own steps: its geometry, its own properties, and its own Transform and Paint steps. The last two mark it `moved`, and the record is kept while all of these hold:
+  - nothing ran on the chain from the node up to just below the group since it was written (`local_at` against `made_at`);
+  - no Opacity or Visible step ran on the group or above (`above_at`);
+  - it keeps K5.d's plain form (`keeps_plain`, item 4).
+  
+  A lattice, a curve cut to the view, and a node with a layout pose or travel on its chain are written again as before (`moves_only` is false for them).
+- **The camera fixture** (`AFrameWhereOnlyTheCameraMovesWritesNoRecord`: a zoom then a pan as the SDK emits them, the stroke scale read live from the scale) writes 0 records on a camera frame, and its list hash holds. A node's own transform tween rewrites its 2 draws; an inner group's motion rewrites its children's 24; the group's opacity rewrites all 48.
+
+#### D6 under the new form: what a worker holds
+
+A worker's bytes are now three terms:
+
+1. **A per-worker constant, new in M3b: the leaf hasher's buffers, 49,152 + 8,192 ≈ 57 KB.** It is fixed by the hasher's 512-record window (`kWindowRecords`, `leaf4.h`). A window stages at most 128 leaves, and the accumulator of one block count keeps its capacity across windows, so the buffer is bounded by the window and not by the list. Measured on sparse 715 and 7,143, at 1 and 8 steps, frames 0–2 (a debug print of `Leaf4Hasher::bytes()`'s parts, not committed):
+   - one accumulator, the 6-block one (a sparse glyph's leaf of four records is 6 blocks): 49,152 B of leaves (128 × 384) and 1,024 B of slots;
+   - `many_out` 4,096 B, the pointer table 1,024 B, the scratch leaf 1,088 B (`kLeafMax`), and the object itself 960 B;
+   - the degree is 4 on the MacBook (NEON).
+   
+   A list mixing block counts keeps one accumulator per count used, each bounded the same way, so the worst case is the window's 128 leaves spread over 16 counts at most. A change to the window shows here first.
+2. **16 KiB per kept group per step:** the 512 leaves of each group that holds a rewritten record (`Kept::leaves`). Groups of resident records keep no leaves.
+3. **The part that follows the varying nodes,** as in M3: their evaluated nodes, record slots, records, and the list's group hashes.
+
+| sparse | steps | M3 (`pld-scene open`, frames 0–11) | M3b (`pld-scene cost`, frames 0–2) |
+|---|---|---|---|
+| 715 | 1 | 4,217 | 77,778 |
+| 715 | 8 | 24,440 | 211,016 |
+| 7,143 | 1 | 9,849 | 80,242 |
+| 7,143 | 8 | 69,496 | 230,728 |
+
+From M3 to M3b at 1 step, 4,217 → 77,778 B is the hasher's ~57 KB plus one kept group's 16 KiB (one moving glyph). At 8 steps it is 8 groups of 16 KiB (131 KB) plus the one hasher. The 715 → 7,143 difference stays what it was in M3 (the group hashes, 32 B per 2,048 draws per step), plus at 8 steps the per-step scene's larger group table. Nothing follows the scene's size. (These figures are at `8776eb142`. Commit (b)'s figures, 77,689 and 210,584, are smaller by what (c) and item 4 added to each kept slot.)
+
+#### For NX1's ledger row: `OverlayStep`
+
+- **`draws` is a span over an order the step does not own.** It is a `std::span<const Draw2* const>` into an order held by the step's `blocks` (`shared_ptr`s). Steps of one frame that differ only by the camera share one order (`with_header`). A resident overlay's order is shared with every frame of the opened scene.
+  - A consumer may no longer assume it owns the draws, or that two steps' spans are distinct storage.
+  - The span and the `Draw2`s it points to stay valid for as long as the step is alive: through a `shared_ptr<const OverlayStep>`, or through the `FrameDescription` holding it, whose `pins` keep the opened scene's resident generation alive.
+  - A consumer that keeps draws past that copies them or keeps the step.
+- **`hash` and `list` do not depend on how the order is held.** `list` is L2 over the records' encodings in the span's order. `hash` is H(opt(header), list). Shared, copied or rebuilt, the same draws in the same order give the same values.
+- **The header's presence rule (the coordinator's ruling, plan D18 and Contracts at `9f5516d95`; built at `ed7f4b1bb`):** a step carries its header exactly when it holds a draw written in view, and a draw in view requires its step's header. Validation refuses each side by name. A consumer may assume that every `Place::InView` draw has `step.header`, and that a step without a header has no draw in view. So N4's composing reads the header only for a draw in view, which always has one.
+- N3 reads `d.overlay[k]->draws.empty()` and `d.overlay[k]->hash` (`cpp/graph/src/today.cpp`). Both names are kept, and `cpp/graph`'s tests pass at every commit from (c) on.
+
+#### What changes against M3's hashes
+
+- **Changes:** every overlay step's hash (overlay-step.v3, over the header and the new list); the list hash (four records to a leaf, `draw2-list.v1`); card content (card-content.v3); and so a card's hash, the 3D section's hash (scene3, over the cards) and the sections' values, `sections_digest`'s output.
+- **Does not change:** the view's hash, the Draw3 leaves, and `sections_digest`'s form (its preimage layout over the section hashes).
+
+#### The tolerance row: the comparison after composing
+
+- **What is compared, and where.** With a view group, every frame that verify or the self-check describes is compared with production's snapshot after `to_snapshot` composes it. Everything is compared byte for byte, except each composed transform component and stroke width of a draw in view, which are compared under the bound below. Steps are compared step for step, with a collapsed side expanded.
+  - The description also equals its oracle (`describe_oracle`: the same writer over the full evaluations, nothing kept, sort-everything order) in digest and entities, on every frame of a package with a view group (`ed7f4b1bb`).
+  - Without a view group the comparison is byte for byte, as in M3.
+- **The bound and its derivation** are in `cpp/scene/src/compare.h` as built:
+  - a transform component: |a − b| ≤ 2^-23·max(|a|,|b|) + 2γ_{4n}·T + 2^-149, where γ_k = ku/(1 − ku) (Higham), u = 2^-53, n is the draw's depth below the group, and T is the component of |W_g||P|;
+  - a stroke width: 2γ_{n+1}·|s_g·w|, with the same float32 term.
+  
+  There is no safety factor. The registered row is restated in this form, so the code compares under the registered text as built.
+- **The deepest n met:** 2, over the corpus's view-group fixtures (1 on 2,118 in-view nodes, 2 on 1,384; a debug count over `pld_scene_corpus_test`, not committed). The palladion-cpu packages' depths are in the table below.
+- **The largest ratios met:** see the corpus table under Checks (largest ratio per package, with its frame and entity). On the MacBook's corpus run the largest was 0.0357 of the bound, at camera-2 (the inner group moving), frame 17, entity 5. Every other view fixture compares bit-equal.
+- **The key against production.** The description's key is finer than production's in exactly one case: a camera that moves by less than a float32 step of every transform, with every frame of the class holding a draw in view. verify counts such a split as `split_view`, allows it, and keeps it out of `ok()`.
+  - Every other split fails, and so does every merge.
+  - Group and content moving oppositely is not finer, since production's scene maps move with the content. Its fixture asserts no split.
+  - Before `ed7f4b1bb`, a camera panning over an empty or HUD-only overlay split keys too (k5d-panned-crossing: 10 digests). The header presence rule removed that case, and its tests assert `split_view == 0`.
+
+#### Each first-pass fixture and the mutation that fails it
+
+- `TheStrokesThatShowAfterComposingAreProductionsDrawForDraw` (presence):
+  - deciding a stroke in view on its width below the group alone, without the header's stroke scale (`composed_shows` → `stroke_shows(width_in_view)`), keeps strokes production drops when the group's stroke scale reaches 0, and the draw-count comparison fails;
+  - writing the NaN-width stroke fails the count of 6 strokes on frames 4–7.
+- `TheSceneUnitMapAndTheJoinsAreTheSameAtTwoZooms`: a scene-unit map taken from the composed transform (header × placement) instead of the placement narrowed once changes its bits between zoom 1 and 100, and the near-closed subpath stops joining at the second zoom.
+- `WithAViewGroupTheKeyIsFinerWhereTheCameraMovesUnseen`:
+  - leaving the header out of `overlay_step_hash` makes the unseen camera split 0 (`EXPECT_GT` fails);
+  - counting every split as `split` fails `ok()`;
+  - storing the placement without the content's motion (a scene map not moving with the content) merges the opposite case.
+- The path that follows time (the camera fixture's `TimePath` variant): marking its geometry step `moved` instead of dirty would keep a stale record, which the oracle comparison and the production comparison would each fail.
+- The compose unit tests (`compose_test.cpp`: the composed affine and its one narrowing, a stroke's composed width and presence at zero, NaN, infinite and underflowing products, the scene-unit map never reading the header, the anchor form) were written with the code and not seen failing.
+
+#### The second relaxed direction
+
+There is none. D18 allowed the key to be coarser than production's for a rounding coincidence. None was met on any package, and verify still fails a merge. The one finer direction is the sub-step camera above.
+
+#### G7's three clips
+
+- `expr_surface` and `vertex_form`, built from `examples/` at this head: see the dump lines under Checks.
+- The third clip is private and cannot be checked here.
+
+#### What reads a node's world, local transform and bounds under the group (D18's report item)
+
+In the evaluator, for nodes under the view group:
+- a world read or a box read in the world's frame;
+- a curve's sampling tolerance (its world scale);
+- a cut to the view (`clipped_curve`, through `drawn_path`: world, local bounds and the box's half extents);
+- a lattice (the group's transform);
+- a capture's embedding frame;
+- a child's transform step (its world is the parent's times its local).
+
+In N1's writer, beyond these:
+- `keeps_plain` reads an in-view draw's world on every frame where the record is written or kept as moved (item 4: K5.d's cheap test, `still_holds`);
+- the cut memo keys on the world's bits;
+- the camera (`view_from_world`);
+- the header (the group's world itself).
+
+The placement and the width below the group are made from the locals below the group (`Impl::relative`, `width_below_group`), not from the world.
+
+**Proposal, not built:** N1's analysis would leave out a transform or paint step under the group whose results nothing in that list reads. This needs no edit under `cpp/eval/`, but it adds a mirrored fact (who reads the results) and an exemption in the self-check's scene comparison. With item 4 in, an in-view draw's world is read by `keeps_plain` on every frame, so the proposal would also need K5.d's cheap test made from the header and the placement (`composed_affine`). That product equals the world only up to the bound above. Production's decision at exactly the switch's magnitude (1,024) could then flip on a rounding, so the test would need a margin and an exact fallback (the world) inside it. Measured with the pan and zoom runs (below) before it is proposed further.
+
+### Item 4: K5.d's re-based form carried (`4f155c8f9`, `77b9f36c6`; cleanup `cf2f10bc9`)
+
+- **Built.** The writer decides K5.d's form the way production's Realizer does, through the shared `decide_rebase`:
+  - the cheap test (`keeps_plain`) on the node's world;
+  - for a draw past it, the decision on the plain form's geometry and bounds. A clipped plot takes its cut's bounds, from `drawn_path` and kept beside the cut in its memo (D11).
+  
+  A Rebased decision writes each Written part as own, its transform and scene map composed with T(q0) in binary64 and narrowed once, its points taken from the decision (no memo). Culled, Empty and Absent write nothing. Impl's rebase counters are not touched.
+- **Removed:** `past_switch` and its bounds pass, every `switched` field, the worker's refusal, `refused_past_switch`, verify's bucket, and `clean()`'s and `expect_same`'s flag.
+- **Fixtures, every frame of every mode equal to production:**
+  - re-based under a zoom to 2,000; culled when the square moves out; culled when the camera pans away (added at `ed7f4b1bb`);
+  - a resident record re-based once;
+  - the two refused alike when not finite;
+  - C3's three clipped plots at the switch (`k5d_clip_fixtures.h`, included from where it is);
+  - `tool_test`'s refused-frame count, now from a scale tween to 1e200.
+- **A defect found after `4f155c8f9` and fixed at `77b9f36c6`.** `Kept::Node::rebased` was taken from "any draw is own". So a record the switch had culled to no draws was kept as moved while the camera came back. Frame 0 at 8 steps then had 0 draws against production's 2, and the self-check aborted. It is now whether the plain test failed where the record was written, which every form decided from the world shares. The camera-pan variant of `AFramePastKFiveDsSwitchIsWrittenReBased` failed on it first.
+- **Also in `4f155c8f9`:**
+  - `to_snapshot` stores once the steps that composing made byte-identical (production's encoding);
+  - the comparison takes Higham's γ;
+  - the presence fixture adds a NaN width below the group (`Select` over exp(1000+t) − exp(1000+t) on frames 4–7).
+
+### The header's presence (`ed7f4b1bb`; the coordinator's ruling, plan at `9f5516d95`)
+
+A step carries its header exactly when it holds a draw written in view, in the resident path too (`Writer::header(k, draws)`). Validation refuses a header over a step with no draw in view, beside its refusal of a draw in view with no header. verify allows a split only where every frame of the class holds a draw in view, and it compares with the oracle on every frame of a package with a view group.
+
+Tests, each seen failing on the old rule:
+- `AHudOnlyOverlayUnderAPanningCameraKeysAsProductionDoes`: every draw outside the group under a camera pan; no split of either kind, and one digest over every frame at 1 and 8 steps. The old rule gave `split_view` 1 and `view_group` true.
+- The camera-pan variant of the past-switch fixture: at the first camera-culled position the step has no header, and its hash and digest differ from the neighbouring position's. The culling depends on the camera, so the header's absence merges nothing (the coordinator's test (a)).
+- The panned crossing's culled frames carry no header and split nothing. The old rule gave `split_view` 1 in each mode.
+- `validate_test` names "a header over a step with no draw in view". Its converse, "a draw in view in a step with no header", was already named (the coordinator's test (b)).
+
+### Checks
+
+(the palladion-cpu corpus run at `8776eb142`: pending)
