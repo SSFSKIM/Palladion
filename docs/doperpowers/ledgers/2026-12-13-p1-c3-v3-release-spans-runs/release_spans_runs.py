@@ -16,7 +16,8 @@ the release's form of the SDK's `Parallel` inside a play. Waits after a play are
 (frozen_frame=False). Output: one JSON object, shape name -> {frames, flags, spans, events}.
 
 Run: env -i HOME="$HOME" PATH=/usr/bin:/bin:/Library/TeX/texbin PYTHONHASHSEED=0 \
-  <pinned Manim CE 0.20.1 venv>/bin/python -P -s release_spans_runs.py > release_spans_runs.json"""
+  <pinned Manim CE 0.20.1 venv>/bin/python -P -s release_spans_runs.py > release_spans_runs.json
+Shape names after the script's name run those alone (their objects merged into the record by hand)."""
 import json
 import sys
 
@@ -87,6 +88,8 @@ def spans(flags, log, name):
 class S(Scene):
     def run(self, title, objs, body):
         global LOG, TRACK, ROWS
+        if sys.argv[1:] and title not in sys.argv[1:]:
+            return
         LOG, TRACK, ROWS = [], dict(objs), []
         flags = {n: [] for n in objs}
         calls = {n: {"pass": [], "zero": [], "copies": []} for n in objs}
@@ -261,6 +264,18 @@ class S(Scene):
         R("animate-target-hand-suspended", x1(), hand_suspended)
         R("animate-after-holder", x1(), adding(lambda x: (P(Succession(H(x, 1), tag(x.animate.shift(RIGHT), "ax"))),
                                                           W())))
+        # -- read afeee00fb1e391826's scenes (C3's consequence rule, 2026-12-13): each outside the forms --------------
+        def vg():
+            a, b = dot(), dot(-1, 0)
+            return {"g": VGroup(a, b), "a": a, "b": b}
+        R("read-c5-rotate-vgroup", vg(), lambda g, a, b: (self.add(g), P(tag(Rotate(g), "rot")), W()))
+        R("read-c5-indicate-vgroup", vg(), lambda g, a, b: (self.add(g), P(tag(Indicate(g), "ind")), W()))
+        R("read-c6-nested-parallel", xy(), adding(lambda x, y: (
+            P(tag(FadeOut(x), "out")), P(AnimationGroup(tag(Indicate(x), "ind"), Wait(1), **STRUCTURAL), Wait(1)),
+            W())))
+        R("read-c7-pinned-root", xy(), lambda x, y: (self.add(y), W(1), P(tag(FadeIn(x), "fade"))))
+        R("read-c8-pinned-first", xy(), adding(lambda x, y: (W(1), P(tag(Indicate(y), "ind")), W())))
+        R("read-c8-pinned-after-wait", xy(), adding(lambda x, y: (W(1), W(1), P(tag(Indicate(y), "ind")), W())))
         # -- the one-frame hole on trunk --------------------------------------------------------------
         R("trunk-hole", x1(), adding(lambda x: (P(H(x, .01)), W(1))))
 

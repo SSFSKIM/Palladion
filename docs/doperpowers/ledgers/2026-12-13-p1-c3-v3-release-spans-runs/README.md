@@ -46,33 +46,48 @@ What the runs show beyond R1–R6:
 
 ## Read a17c742f's scenes (2026-12-13)
 
-Each scene of the read is in the record under `read-*`, run as the reader built it. What the release does there and
-what the read now answers (the admission of C3's ruling on that read):
+Each scene of the read is in the record under `read-*`, run as the reader built it. What the release does there:
 
 - `read-2a`, `FadeOut(x, suspend_mobject_updating=False)` beside `Wait(2)`: the release calls x on 0–19, never
-  suspended; the read is `Unknown` (the flags are not the admitted FadeOut's).
-- `read-2b`, `Parallel(Sequential(FadeOut(x), Wait(1)), Wait(3))`: x is held 0–10 and called 10–29; the read gives the
-  span and the copies (0–10), and the calls on x are `Unknown`, because the scene-list model takes x off at the
-  FadeOut's end, inside the release's play.
-- `read-3`, `Rotate(y, 1)` between waits: y is `Unknown` (Rotate is not admitted); x is answered, and frame 10, the
-  rotation's play's first frame, is a dt-0 frame for x as in the release.
+  suspended.
+- `read-2b`, `Parallel(Sequential(FadeOut(x), Wait(1)), Wait(3))`: x is held 0–10 and called 10–29.
+- `read-3`, `Rotate(y, 1)` between waits: frame 10, the rotation's play's first frame, is a dt-0 frame for x.
 - `read-4`, `ReplacementTransform`, `TransformMatchingShapes`, `FadeTransform(x, y)`: the release calls y's copies
-  during the play; both x and y are `Unknown`.
-- `read-5`, `ChangeSpeed(FadeIn(x), ...)` in a group: the release suspends x over the group and calls no copies; x is
-  `Unknown` (a wrapper is not admitted).
-- `read-6`, a zero-length group with a rate of its own: no copies called; x is `Unknown`.
+  during the play.
+- `read-5`, `ChangeSpeed(FadeIn(x), ...)` in a group: the release suspends x over the group and calls no copies.
+- `read-6`, a zero-length group with a rate of its own: no copies called.
 - The `lagged-animate` shape: the release calls x's copies on 1–11 (the `.animate` target made at construction, live,
-  beside the frozen starting copy); the read's copies of x and y are `Unknown`, its flags and the calls on the
-  objects answered.
-
+  beside the frozen starting copy).
 - `animate-target-hand-suspended`, C3's counter-scene to the `.animate` fence: x suspended by hand, then
   `Succession(Rotate(x), x.animate.shift(RIGHT))`. The target is copied frozen at construction; Rotate's finish
   resumes x, so the starting copy is live, and the release calls copies on 11–19 (the flag is the hand's from frame
-  0, with no animation opening it). The SDK has no hand suspension; its nearest form, `animate-after-holder` (an
-  `.animate` after a holder in a `Succession`), gives the release's span and `Unknown` copies: an `.animate`'s copies
-  are answered only as a play's own member beginning on a live object, the shapes V10's grid pins.
+  0, with no animation opening it). The run models the starting copy alone, which is why an `.animate`'s copies are
+  answered only in a form the grid holds equal. The SDK has no hand suspension; its nearest form,
+  `animate-after-holder`, is no such form.
 
-## V10's grid under the admission (`grid.out`)
+## Read afeee00fb1e391826's scenes (2026-12-13)
+
+Under `read-c*`, as the reader built them (C4's class has no release form; the reader's run holds y over 0–10):
+
+- `read-c5-*`, `Rotate(g)` and `Indicate(g)` on `g = VGroup(Dot(), Dot(LEFT))`, listed: g and both members are held
+  0–10, their copies called 0–9, the objects 11–19 with dt 0 at 10; g's own updaters are called as its members' are.
+- `read-c6-nested-parallel`: `FadeOut(x)`, then a play of `Parallel(Indicate(x), Wait(1))` beside `Wait(1)`. x is held
+  0–20 (opened by the FadeOut, closed by the Indicate) and never called on itself: the structural group adds its own
+  empty group to the scene, not x.
+- `read-c7-pinned-root`, `FadeIn(x).at(1)` with y alone listed: x is held 10–20 and its copies called 10–19.
+- `read-c8-*`, `Indicate(y).at(1)` and `.at(2)` after a wait: x is called every frame, dt 0 at each play's and wait's
+  first frame (0, 10, 20; and 30).
+
+## The forms (C3's consequence rule on read afeee00fb1e391826)
+
+The read answers concretely only for a scene whose every play is a form `python/palladion/timeline/release_forms.py`
+holds, derived from V10's grid by `test_release_spans_grid.py::derive`, and only for objects standing where an equal
+case had x; every other scene is `Unknown` for every object. Of the shapes above, the forms admit `r1a` (c1), `r1b`,
+`live-second`, `fadein-group`, `succession-wait-.9`, `succession-rt-1.9`, `v5-brief` (x), `v5-live` (x),
+`v5-beside-succession` and `read-c5-indicate-vgroup` (its member at x's place); the tests hold each of those to its
+run and every other answer to `Unknown` with its reason.
+
+## V10's grid under the forms (`grid.out`)
 
 `test_release_spans_grid.py` over `tests/parity/release_parity.py` and its goldens at 7d655236c (2,864 scenes), on
 palladion-cpu with trunk's `pld-ir`. The adapter's rule: each case is compiled first with no probe, and only the
