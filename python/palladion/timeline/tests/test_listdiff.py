@@ -100,8 +100,8 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
 RANK_UNSETTLED_ON_WINDOWS = {
     "own0063": "two rank steps of x3 on frame 121",
     "own0108": "two rank steps of x0 on frame 60",
-    "own0259": "two rank steps of x2 on frame 30 (and two presence steps, rejected on both routes)",
-}
+}  # own0259's rank steps are one step since the group's proved window is read (_edge_owner); it stays
+# rejected on both routes for two presence writers of x0 on one frame, which the ratchet lists
 
 
 def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_route, pld_ir) -> None:
