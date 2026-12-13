@@ -53,6 +53,7 @@ import math
 import operator
 import struct
 import sys
+import threading
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -986,22 +987,25 @@ def _libm() -> dict[int, Callable]:
     return out
 
 
-class _Eval(dict):
+class _EvalRules(dict):
     """The value rules by op. The C library's (_libm) are bound at the first op that needs one,
-    so importing the package loads no ctypes."""
+    so importing the package loads no ctypes: under a lock, so a second thread's lookup waits for
+    them, and published whole before they count as bound, so a failed binding is tried again."""
 
     bound = False
+    _lock = threading.Lock()
 
     def __missing__(self, op):
-        if not self.bound:
-            self.bound = True
-            self.update(_libm())
-            if op in self:
-                return self[op]
+        with self._lock:
+            if not self.bound:
+                self.update(_libm())
+                self.bound = True
+        if op in self:
+            return dict.__getitem__(self, op)
         raise KeyError(op)
 
 
-_EVAL = _Eval({
+_EVAL = _EvalRules({
     Op.Add: lambda a, b: _f(a) + _f(b), Op.Sub: lambda a, b: _f(a) - _f(b), Op.Mul: lambda a, b: _f(a) * _f(b),
     Op.Div: lambda a, b: np.true_divide(_f(a), _f(b)), Op.Neg: lambda a: -_f(a),
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,

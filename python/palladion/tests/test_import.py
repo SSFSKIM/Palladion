@@ -41,3 +41,43 @@ def test_the_c_library_rules_bind_at_first_use():
     assert expr._EVAL[expr.Op.Sin](math.pi / 2) == 1.0
     with pytest.raises(KeyError):
         expr._EVAL[-1]
+
+
+def test_a_second_thread_waits_for_the_c_library_rules(monkeypatch):
+    """Two threads asking for a C-library op at once both get it: the second waits while the
+    first binds the rules, and never sees a table marked bound without them. A binding that
+    fails is tried again at the next lookup."""
+    import threading
+    import time
+
+    from palladion import expr
+
+    real, entered, calls = expr._libm, threading.Event(), []
+
+    def slow():
+        calls.append(1)
+        entered.set()
+        time.sleep(0.2)  # the second lookup starts while this one binds
+        return real()
+
+    monkeypatch.setattr(expr, "_libm", slow)
+    rules = expr._EvalRules()
+    out = []
+    first = threading.Thread(target=lambda: out.append(rules[expr.Op.Sin](0.0)))
+    first.start()
+    assert entered.wait(5)
+    second = threading.Thread(target=lambda: out.append(rules[expr.Op.Cos](0.0)))
+    second.start()
+    first.join(5)
+    second.join(5)
+    assert sorted(out) == [0.0, 1.0] and calls == [1]
+
+    def failing():
+        raise OSError("no C library")
+
+    monkeypatch.setattr(expr, "_libm", failing)
+    broken = expr._EvalRules()
+    with pytest.raises(OSError):
+        broken[expr.Op.Sin]
+    monkeypatch.setattr(expr, "_libm", real)
+    assert broken[expr.Op.Sin](0.0) == 0.0
