@@ -15,8 +15,8 @@ leaf's stroke opacity at the first, middle and last frames of each play. The sha
 - L5: a removed object acted on again comes back on top and stays.
 - L6: an earlier play's add holds until a removal.
 
-And one test per route (solved, windows, `frame_clock="manim"`) on `first` and
-`succession`; and two of the third read's kinds, after an earlier play's subject that is a
+And one test per route on `first` and `succession` (solved, windows), every fact's
+shapes under `frame_clock="manim"`; and two of the third read's kinds, after an earlier play's subject that is a
 member of the owner a later play removes: a removal in between, and a remover whose play
 is shorter than a frame (Manim draws its first frame; `PresenceMixin._hold_a_frame`)."""
 
@@ -178,9 +178,12 @@ def test_the_windows_route_draws_the_releases_frames(name, pld_ir, windows_route
     assert not differences(pld_ir, name)
 
 
-@pytest.mark.parametrize("name", ["first", "succession"])
-def test_manims_frame_clock_draws_the_releases_frames(name, pld_ir) -> None:
-    assert not differences(pld_ir, name, frame_clock="manim")
+@pytest.mark.parametrize("fact", sorted(FACTS))
+def test_manims_frame_clock_draws_the_releases_frames(fact, pld_ir) -> None:
+    """Under `frame_clock="manim"` the model's arm draws too (C3 AD17 stage C leaves the option
+    on it: its two-arm ratchet moves no case from a match), every shape of every fact."""
+    wrong = {n: d for n in FACTS[fact] if (d := differences(pld_ir, n, frame_clock="manim"))}
+    assert not wrong, wrong
 
 
 @pytest.mark.parametrize("name", ["member_removed_then_owner", "no_frame_remover"])
