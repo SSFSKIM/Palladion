@@ -1765,6 +1765,8 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                                    d);
             if (r.live()) {
                 const size_t from = commands.size();
+                // The list's head goes with its first pass, so that the backend records it first (derive.h).
+                if (next == 0) lowerListHead(commands, g, *r.derived, index, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
                 lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
                 ++next;
                 ok = true;

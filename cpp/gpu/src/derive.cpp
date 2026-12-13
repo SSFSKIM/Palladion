@@ -237,6 +237,39 @@ Command barrierCommand(Barrier::Kind kind, const Dep& dep) {
 
 }  // namespace
 
+namespace {
+
+// What pass `p` needs of what lies outside its list: earlier lists of the graph, and the seed (what an earlier graph
+// left), resolved; less what the mutation removes.
+Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::vector<Seed>& seeds) {
+    const PassSync& ps = d.passes[p];
+    Dep out = mutation == Mutation::EarlierList ? Dep{} : ps.dep[kEarlierList];
+    for (uint32_t i = ps.firstSeed; i < ps.firstSeed + ps.seedCount; ++i) {
+        const SeedRef& r = d.seeds[i];
+        const Seed& s = seeds[r.slot];
+        if (mutation == Mutation::Product && s.product) continue;
+        if (mutation == Mutation::Carried && !s.product) continue;
+        if (mutation == Mutation::CompletionAsVisibility && s.writerSeen) continue;
+        const uint32_t src = (r.writes ? s.obligations.writeStages : 0) | (r.reads ? s.obligations.readStages : 0);
+        out.merge({src, r.writes ? s.obligations.writeAccess : 0, r.dstStages, r.dstAccess});
+    }
+    return out;
+}
+
+// Whether a list's outside dependencies are recorded at its head (lowerListHead) rather than before each pass.
+bool outsideAtHead(Api api, SyncMode mode) { return api == Api::Vulkan && mode != SyncMode::Oracle; }
+
+}  // namespace
+
+void lowerListHead(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,
+                   Mutation mutation, const std::vector<Seed>& seeds) {
+    if (!outsideAtHead(d.api, mode)) return;
+    const ListDecl& l = g.lists[list];
+    Dep head;
+    for (uint32_t p = l.firstPass; p < l.firstPass + l.passCount; ++p) head.merge(outsideDep(d, p, mutation, seeds));
+    if (head.any()) out.push_back(barrierCommand(Barrier::Pipeline, head));
+}
+
 void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncMode mode, Mutation mutation,
                const std::vector<Seed>& seeds) {
     const PassSync& ps = d.passes[p];
@@ -254,29 +287,16 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
             if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep));
         }
     } else {
-        Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder], earlierList = ps.dep[kEarlierList];
+        Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder];
         if (mutation == Mutation::InList) same = earlierEncoder = {};
-        if (mutation == Mutation::EarlierList) earlierList = {};
-        Dep seeded;
-        for (uint32_t i = ps.firstSeed; i < ps.firstSeed + ps.seedCount; ++i) {
-            const SeedRef& r = d.seeds[i];
-            const Seed& s = seeds[r.slot];
-            if (mutation == Mutation::Product && s.product) continue;
-            if (mutation == Mutation::Carried && !s.product) continue;
-            if (mutation == Mutation::CompletionAsVisibility && s.writerSeen) continue;
-            const uint32_t src = (r.writes ? s.obligations.writeStages : 0) | (r.reads ? s.obligations.readStages : 0);
-            seeded.merge({src, r.writes ? s.obligations.writeAccess : 0, r.dstStages, r.dstAccess});
-        }
-        if (d.api == Api::Vulkan) {
+        if (outsideAtHead(d.api, mode)) {
+            // Vulkan: what lies outside the list is at its head; here only what its own earlier passes did.
             Dep all = same;
             all.merge(earlierEncoder);
-            all.merge(earlierList);
-            all.merge(seeded);
             if (all.any()) out.push_back(barrierCommand(Barrier::Pipeline, all));
         } else {
             Dep prior = earlierEncoder;
-            prior.merge(earlierList);
-            prior.merge(seeded);
+            prior.merge(outsideDep(d, p, mutation, seeds));
             if (prior.any()) out.push_back(barrierCommand(Barrier::Consumer, prior));
             if (same.any()) out.push_back(barrierCommand(Barrier::Encoder, same));
         }
@@ -289,6 +309,7 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
 
 void lowerList(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,
                Mutation mutation, const std::vector<Seed>& seeds) {
+    lowerListHead(out, g, d, list, mode, mutation, seeds);
     const ListDecl& l = g.lists[list];
     for (uint32_t p = l.firstPass; p < l.firstPass + l.passCount; ++p) lowerPass(out, d, p, mode, mutation, seeds);
 }

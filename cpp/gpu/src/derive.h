@@ -189,12 +189,20 @@ struct Seed {
     bool writerSeen = false;  // the last writer's completion has been seen (for Mutation::CompletionAsVisibility)
 };
 
-// The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass. Under
-// Oracle, a full dependency before every pass. A mutation removes its part. `seeds` is indexed by slot (only seeded
-// slots are read).
+// The commands at the head of list `list`, before its first pass: on Vulkan under Derived, every dependency of its passes
+// on what lies outside the list (earlier lists of the graph, and the seed: what an earlier graph left, resolved), merged
+// into one pipeline barrier, its first command; nothing elsewhere (Metal, and the Oracle, record each pass's own). Issue
+// #343: on the L4's driver a copy read too early when that barrier came after the list's first command. It is always
+// valid: everything it names was recorded before the list began. A mutation removes its part. The one place this form
+// is made.
+void lowerListHead(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
+                   const std::vector<Seed>& seeds);
+// The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass (on Vulkan under
+// Derived, only those on its own list's earlier passes: the rest is at the list's head). Under Oracle, a full dependency
+// before every pass. A mutation removes its part. `seeds` is indexed by slot (only seeded slots are read).
 void lowerPass(std::vector<Command>& out, const Derivation&, uint32_t pass, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
-// Every pass of list `list`, in order.
+// The list's head, then every pass of list `list`, in order.
 void lowerList(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
 // The commands after a segment's last list (Vulkan: the host dependency for its Readback slots).

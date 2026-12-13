@@ -24,7 +24,9 @@
 //    stage (gpu.h, kPushBytes: Vulkan's guaranteed maxPushConstantsSize).
 //  * Recording. A list is one primary command buffer from a command pool of its own (pools are externally synchronised;
 //    a list is recorded by one thread), recycled after its submission completed. A dependency is one vkCmdPipelineBarrier2
-//    with one VkMemoryBarrier2, recorded before the pass it guards and outside any render pass instance. A render pass is
+//    with one VkMemoryBarrier2, outside any render pass instance: those on what lies outside the list (earlier lists, an
+//    earlier graph) merged into one as the list's first command (derive.h, lowerListHead; issue #343), the rest before
+//    the pass they guard. A render pass is
 //    one dynamic rendering instance (vkCmdBeginRendering) over the whole of its targets' level and layer, its area a
 //    scissor (a target Write clears or discards the whole level and layer: NX4). The viewport has a negative height, so
 //    that clip space has y up as on Metal and pixel rows match.
