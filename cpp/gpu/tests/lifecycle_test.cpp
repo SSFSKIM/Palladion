@@ -1400,8 +1400,9 @@ private:
                 return disagree("prod" + std::to_string(p) + " is " + psName(st) + ", the model " + psName(mp_[p].st));
             }
         }
-        // Stored histories bounded by what is pending: the readers of a kept slot a frame retains (its kept slots' and
-        // its live recordings' bindings', detail::retainedReaders) are at most the readers that may still be submitted.
+        // Stored histories bounded (the plan's item as ruled): the readers of a kept slot a frame retains (its kept
+        // slots' and its live recordings' bindings', detail::retainedReaders) are at most the readers since the last
+        // write, one per recording, plus those an overwrite binds; the core prunes them at the next record.
         if (w_.frames == Frames::Shared)
             for (size_t f = 0; f < mf_.size(); ++f) {
                 auto fr = weakFrames_[f].lock();
@@ -1422,9 +1423,6 @@ private:
                     return disagree("the frame retains " + std::to_string(held) + " readers of kept slots, more than " +
                                     std::to_string(since) + " since the last write (" + std::to_string(pending) +
                                     " of them pending)");
-                if (held > pending)
-                    finding("a frame retains readers of a kept slot that can no longer be submitted (submitted, or of a "
-                            "recording stopped), beyond those pending");
             }
     }
 
@@ -1457,7 +1455,6 @@ private:
 // Disagreements between the core and gpu.h reported to the design's writer and not yet ruled on: printed, not failed.
 // Each goes when its ruling lands (gpu.h's sentence changes, or the core does).
 const char* const kAwaitingRuling[] = {
-    "a frame retains readers of a kept slot that can no longer be submitted",
     "a reader bound while its producer was Producing, submitted after the producer failed",
     "a reader bound while its producer was Producing, submitted after the producer failed and a new producer began",
 };
