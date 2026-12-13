@@ -3386,6 +3386,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             // The bindings: injective; products and surfaces as the shape needs them.
             std::set<std::pair<const void*, uint32_t>> bound;
             std::map<const SurfaceImpl*, int64_t> handOffOf;
+            std::map<const ProductImpl*, std::set<uint32_t>> producedOf;  // per product produced here: its components
             for (uint32_t s = 0; s < g.slots.size() && why.empty(); ++s) {
                 const SlotDecl& sd = g.slots[s];
                 if (sd.own == Ownership::FrameLocal) continue;
@@ -3413,6 +3414,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                                          std::to_string(b.component) + " of product '" + p->label_ + "'";
                         else if (sd.produced && p->state_ != ProductState::Empty && p->state_ != ProductState::Failed)
                             why = "product '" + p->label_ + "' already has a producer or is complete";
+                        else if (sd.produced)
+                            producedOf[p.get()].insert(b.component);
                     }
                 } else {
                     auto sf = std::static_pointer_cast<SurfaceImpl>(b.surface);
@@ -3460,6 +3463,12 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                 for (uint32_t p = 0; p < sf->planes_.size() && why.empty(); ++p)
                     if (!bound.count({sf, p}))
                         why = "plane " + std::to_string(p) + " of surface '" + sf->label_ + "' is not bound";
+            // A product's components become readable together (gpu.h, Product): its producer produces every one.
+            for (auto& [pr, comps] : producedOf)
+                for (uint32_t c = 0; c < pr->comps_.size() && why.empty(); ++c)
+                    if (!comps.count(c))
+                        why = "product '" + pr->label_ + "' is produced without its component " + std::to_string(c) +
+                              ": a producer binds every component of the product as produced";
             // Keys of frame-local slots are unique in a graph (validate reads no key: it is not in the shape).
             // kWholeFrame is reserved: a growth under it names the frame as a whole and refuses no slot.
             std::set<uint32_t> keys;

@@ -363,6 +363,29 @@ TEST(Record, BindingsAreInjective) {
     EXPECT_NE(r2->refusal().find("two slots are bound to plane 0"), std::string::npos) << "[" << r2->refusal() << "]";
 }
 
+// A product's components become readable together (gpu.h, Product): a recording that produces any of them produces
+// every one, or a reader of one it left out would read memory nothing wrote as Complete (or, after a failed
+// generation, what a dropped retry declared instead of what an abandoned producer still writes). Refused by name.
+TEST(Record, AProducerBindsEveryComponentOfItsProduct) {
+    Fixture f;
+    const std::vector<ComponentDesc> two{{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}};
+    auto p = f.d().product(f.d().derivedBudget(), two, "p");
+    Builder b;
+    const uint32_t x = b.product(true);
+    b.compute({{x, W, kStageCompute}});
+    auto r = f.d().record(f.admit(), b.build(), Bindings{{{p, 0, nullptr, 0}}});
+    EXPECT_EQ(r->state(), RecordingState::Refused) << "a producer of component 0 alone was accepted";
+    EXPECT_NE(r->refusal().find("component 1"), std::string::npos) << r->refusal();
+    // Both components (of another product: the first is being produced when the producer of one is accepted):
+    // accepted.
+    auto q = f.d().product(f.d().derivedBudget(), two, "q");
+    Builder both;
+    const uint32_t y0 = both.product(true), y1 = both.product(true);
+    both.compute({{y0, W, kStageCompute}, {y1, W, kStageCompute}});
+    auto r2 = f.d().record(f.admit(), both.build(), Bindings{{{q, 0, nullptr, 0}, {q, 1, nullptr, 0}}});
+    EXPECT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+}
+
 TEST(Record, ACarriedKeyIsOneThePreviousRecordingKeptAtTheSameSize) {
     Fixture f;
     auto frame = f.admit();
