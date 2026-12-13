@@ -516,3 +516,27 @@ def test_a_real_compile_of_a_golden_case_runs_the_guard(monkeypatch):
     build = next(b for n, b, _ in BUILDS if n.startswith("control:"))
     build().to_wire()
     assert ran == {"admission": 1, "guard": 1}
+
+
+def test_a_raise_of_the_models_reached_read_refuses_rather_than_passes(produced, monkeypatch):
+    """`Compiler.model_reached` raising inside the producer is the compile's error: the scene
+    is refused with it, never built as though the model had reached the play."""
+    def broken(self, item, at="begin"):
+        raise RuntimeError("model_reached broke")
+
+    monkeypatch.setattr(CM.Compiler, "model_reached", broken)
+    _build(next(b for n, b, _ in BUILDS if n.startswith("control:"))())
+    assert isinstance(produced.get("refused"), RuntimeError) and "calls" not in produced
+
+
+def test_a_no_dt_recurrence_over_a_lone_static_wait_is_never_called(produced):
+    """Manim's frame clock: a wait whose updaters take no `dt` is static, and the release calls
+    nothing over it (`Scene.should_update_mobjects`), where the default clock steps such an
+    updater every frame (a named difference there). The boundary golden cases pin the static
+    wait after a play; this is the lone wait."""
+    d = P.Dot()
+    d.add_updater(counting("recur", takes_dt=False))
+    sc = scene(d)
+    sc.timeline = Sequential(Wait(1.0))
+    _build(sc)
+    assert produced["total"] == 30 and produced["calls"] == []

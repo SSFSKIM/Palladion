@@ -814,11 +814,9 @@ class _Loop:
         return len(self.kids)
 
     def _reached(self, child) -> bool:
-        """Whether the scene-list model applied this play's begin (`Compiler.model_reached`)."""
+        """Whether the scene-list model applied this play's begin (`Compiler.model_reached`).
+        A raise of the read is the compile's error and propagates: it never counts as reached."""
         from palladion.timeline.animation import Parallel, played
 
         first = played(child.items[0]) if isinstance(child, Parallel) and child.items else child
-        try:
-            return self.c.model_reached(first, "begin") or self.c.model_reached(child, "begin")
-        except (RuntimeError, ValueError):
-            return True
+        return self.c.model_reached(first, "begin") or self.c.model_reached(child, "begin")
