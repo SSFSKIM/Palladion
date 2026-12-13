@@ -7,16 +7,24 @@ again. Lift 1 covers `PathResource` geometry: a Path2D's path resource, and each
 a glyph. This workload times reveals whose trim changes from frame to frame over a constant source,
 at sizes taken from real scenes.
 
-## What the row shows
+## What the hand figures show
 
+These are hand figures, not rows. They were taken on palladion-cpu, which is not a timed host,
+under `nice -n 10` and the measurement lock, with `measure.py` as below.
+- **The trees:** before is trunk `585696853`; attribution is `a57d9cc69`, a local commit that is
+  never pushed (its diff is below); after is the lift's head, `00273d5be`.
+- **The runs:** 7 runs per per-frame figure and 21 for prepare. The 1-minute load was 3.1 to 3.2.
+- **The orbit's figures** are from a second run, taken after the orbit was corrected to the
+  source's proportion (0.375), at a 1-minute load of 2.2.
+- **The figure per frame** is a difference of medians, as defined under Units.
+
+What they show:
 - At real sizes, lift 1 takes about 16% off a frame of a long curve's reveal at 8 shutter steps
   and about 6% at one, and 2 to 5% off a frame of a `Write` or of a dashed shape's reveal.
 - The plot arms do not change: lift 1 does not reach a plot. They stay here as the baseline for
   the next head, the plot reveal.
 - What lift 1 adds to prepare is within the spread of timing a whole process.
 - The 3,600-cubic figures in #337 are about 15 times the largest real size found here (240 cubics).
-
-These come from hand figures on a machine that is not a timed host; the rows below are main's.
 
 ## The workload
 
@@ -149,10 +157,13 @@ and `pld-measure`. The timed part takes the machine's measurement lock itself, t
         --pld-ir after=build/release/cpp/ir/pld-ir [--arm NAME]... [--runs 7] [--prep-runs 21]
 
 `--check` builds every arm in every tree once, untimed and without the lock, and prints the
-identity checks and the sizes. Either mode stops, naming the arm and the trees, when the wires
+identity checks and the sizes. It refuses a label given twice, or fewer than two trees. Either
+mode stops, naming the arm and the trees, when the wires
 differ apart from `schema_version`, when the reveals' lengths differ, when the attribution and
 after trees build different packages, or when two trees with the same package differ in a
-snapshot.
+snapshot. `--check --fault package` (the after tree given each arm's package of the next arm) and
+`--check --fault snapshot` (the last pair of trees with the same package compared one frame
+apart) show that these gates stop the run: each must exit non-zero, naming the pair.
 
 ## Rows
 

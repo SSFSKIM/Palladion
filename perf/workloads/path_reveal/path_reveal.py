@@ -166,10 +166,16 @@ def sizes(pld_ir: str, package: str) -> dict:
 
 def main() -> None:
     """`<out> <arm>`: writes <out>/<arm>.wire. With `--package`, also builds <out>/<arm>.pldn
-    through the tree's palladiond (its typeset and layout stages; $PALLADION_DAEMON, under
-    $PALLADION_RUNTIME_DIR) and prints the wire's digests and the package's sizes as JSON."""
+    through the tree's palladiond (its typeset and layout stages; $PALLADION_DAEMON) and prints
+    the wire's digests and the package's sizes as JSON. The daemon is one of this process's own:
+    it starts under a private runtime directory made here, whatever $PALLADION_RUNTIME_DIR says,
+    and is stopped and its directory removed before this exits, so no other session's daemon is
+    joined or left running."""
     import hashlib
     import json
+    import os
+    import shutil
+    import tempfile
     from pathlib import Path
 
     out, name = Path(sys.argv[1]), sys.argv[2]
@@ -185,10 +191,25 @@ def main() -> None:
     from palladion.runner import Runner
 
     package = out / f"{name}.pldn"
-    runner = Runner(out=out, stem=name, project=out)
-    if not runner.build(wire, package):
-        raise SystemExit(f"{name}: the build failed: {runner.report['jobs'][-1]}")
-    build = runner.report["jobs"][-1]
+    # Short, under /tmp: the daemon's socket lives in it (macOS allows 103 bytes for its path).
+    runtime = tempfile.mkdtemp(prefix="prd", dir="/tmp")
+    os.environ["PALLADION_RUNTIME_DIR"] = runtime
+    failed = None
+    try:
+        runner = Runner(out=out, stem=name, project=out)
+        if not runner.build(wire, package):
+            failed = f"{name}: the build failed: {runner.report['jobs'][-1]}"
+        build = runner.report["jobs"][-1]
+    finally:
+        try:
+            from palladion.client import Client
+
+            Client().stop(wait=10)
+        except Exception as e:  # noqa: BLE001  (reported, with any build failure before it)
+            failed = "\n".join(filter(None, [failed, f"{name}: stopping its palladiond failed: {e!r}"]))
+        shutil.rmtree(runtime, ignore_errors=True)
+    if failed:
+        raise SystemExit(failed)
     print(json.dumps({"arm": name, "schema_version": fb.ScenePackage.GetRootAs(container.read(wire).ir, 0).SchemaVersion(),
                       "wire_sha256": hashlib.sha256(wire).hexdigest(),
                       "versionless_sha256": hashlib.sha256(versionless(wire)).hexdigest(),
