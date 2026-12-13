@@ -17,7 +17,7 @@ import palladion as P
 from palladion import timeline as TL
 from palladion.animation.add import Add
 
-SILENT = re.compile(r"takes (\w+)(?: '\w+')?(?: \(made at [^)]*:\d+\))? off screen, and nothing puts it on screen before it \(scene.add, an "
+SILENT = re.compile(r"takes (\w+)(?: \(made at [^)]*:\d+\))? off screen, and nothing puts it on screen before it \(scene.add, an "
                     r"introduction\), so here it draws nothing where Manim's play adds it: put an Add of it just "
                     r"before (\w+) at ")
 
@@ -58,7 +58,8 @@ def test_a_remover_of_what_was_never_shown_is_refused_and_an_add_before_it_build
     assert pld_ir.build(_scene(TL.Wait(1), make(a), add=[a]), "shown").returncode == 0
     want = len(pld_ir.entities(45, "shown"))
     a = subject()
-    assert pld_ir.build(_scene(TL.Wait(1), Add(a), make(a))).returncode == 0
+    named = a[1] if leaf == "Circle" else a  # the part the refusal names: the unmatched circle alone
+    assert pld_ir.build(_scene(TL.Wait(1), Add(named), make(a))).returncode == 0
     assert len(pld_ir.entities(45)) == want > 1
 
 
@@ -83,8 +84,8 @@ def test_what_draws_as_manims_does_is_not_refused(remove_class) -> None:
 
 
 def _frames(pld_ir, s, frames) -> list:
-    """Each frame's drawn keys in paint order and `a`'s stroke opacity (its paint's alpha
-    times the draw's opacity), from the built package."""
+    """Each frame's drawn keyed leaves in paint order, each with its stroke's opacity (its
+    paint's alpha times the draw's opacity), from the built package."""
     import json
     import struct
     import subprocess
@@ -100,34 +101,108 @@ def _frames(pld_ir, s, frames) -> list:
     for f in frames:
         snap = json.loads(subprocess.run([pld_ir.exe, "snapshot", pkg, "--frame", str(f)], capture_output=True,
                                          text=True, check=True).stdout)
-        order, alpha = [], None
+        row = []
         for d in (d for st in snap["overlay"]["steps"] for d in st.get("draws", [])):
             k = nodes[ents[d["entity"]]["node"]].get("key")
-            order += [k] if k not in order else []
-            if k == "a" and d.get("stroke"):
-                alpha = round(f32(d["paint"]["value"]["color"]["w"]) * f32(d.get("opacity", "f32:3f800000")), 4)
-        out.append([order, alpha])
+            if k is not None and d.get("stroke"):
+                row.append([k, round(f32(d["paint"]["value"]["color"]["w"]) * f32(d.get("opacity", "f32:3f800000")),
+                                     4)])
+        out.append(row)
     return out
 
 
-@pytest.mark.parametrize("shape", ["first", "earlier"])
+def _shape(shape: str):
+    """`shape`'s scene as authored (refused) and with the remedy as worded, the leaf or owner
+    the refusal names, the play it names, and the frames compared."""
+    def made():
+        a = P.Square(key="a").shift(0.3 * P.RIGHT)
+        p, q = P.Square(key="p").shift(P.LEFT), P.Triangle(key="q").shift(0.5 * P.RIGHT)
+        return a, p, q, P.VGroup(p, q)
+
+    def scene(remedy: bool):
+        a, p, q, g = made()
+        bys = P.Circle(key="bys")
+        add = (lambda *h: [Add(*h)]) if remedy else (lambda *h: [])
+        timeline = {
+            "first": lambda: [TL.Wait(1), *add(a), P.FadeOut(a)],
+            "earlier": lambda: [*add(a), P.Indicate(a), P.FadeOut(a)],
+            "whole": lambda: [*add(g), P.FadeOut(g)],
+            "member": lambda: [P.FadeIn(p), *add(q), P.FadeOut(g)],
+            "alone": lambda: [*add(q), P.FadeOut(q)],
+            "succession": lambda: [*add(a), P.Succession(P.Indicate(a), run_time=2), P.FadeOut(a)],
+            "grouped": lambda: [*add(a), P.AnimationGroup(P.Indicate(bys), P.FadeOut(a))],
+        }[shape]()
+        s = TL.Scene(fps=30)
+        s.add(bys)
+        s.timeline = TL.Sequential(*timeline)
+        return s
+
+    names = {"first": ("Square", "FadeOut"), "earlier": ("Square", "Indicate"), "whole": ("VGroup", "FadeOut"),
+             "member": ("Triangle", "FadeOut"), "alone": ("Triangle", "FadeOut"),
+             "succession": ("Square", "Succession"), "grouped": ("Square", "AnimationGroup")}[shape]
+    frames = {"first": range(30, 60), "earlier": range(60), "whole": range(30), "member": range(60),
+              "alone": range(30), "succession": range(90), "grouped": range(30)}[shape]
+    return scene, names, frames
+
+
+@pytest.mark.parametrize("shape", ["first", "earlier", "whole", "member", "alone", "succession", "grouped"])
 def test_the_remedy_as_worded_draws_the_releases_frames(shape, pld_ir) -> None:
-    """The remedy where the remover is the first play that acts on `a` (after a wait), and
-    where an earlier play does (an Indicate): at every frame of the plays, the drawn order
-    beside an overlapping bystander and `a`'s opacity are the pinned Manim's
-    (`silent_remover_manim.json`, written by `silent_remover_manim.py`)."""
+    """Each shape is refused naming the largest never-shown part the remover names (the
+    owner removed whole; the one member of a shown group nothing showed; a member of an
+    owner never shown, removed alone) and the first play that acts on it (the remover; an
+    earlier Indicate; the Succession holding an Indicate, which the compile emits last, and
+    which Manim plays as one play; the group a remover is a member of); with the Add
+    the text words, at every frame of the plays the drawn leaves beside a bystander, in
+    paint order, and their opacity are the pinned Manim's (`silent_remover_manim.json`,
+    written by `silent_remover_manim.py`)."""
     import json
     from pathlib import Path
 
+    scene, names, frames = _shape(shape)
+    assert _refused(scene(False)) == names
     want = json.loads((Path(__file__).parent / "silent_remover_manim.json").read_text())[shape]
-    s = TL.Scene(fps=30)
-    a, b = P.Square(key="a").shift(0.3 * P.RIGHT), P.Circle(key="b")
-    s.add(b)
-    if shape == "first":
-        s.timeline, frames = TL.Sequential(TL.Wait(1), Add(a), P.FadeOut(a)), range(30, 60)
-    else:
-        s.timeline, frames = TL.Sequential(Add(a), P.Indicate(a), P.FadeOut(a)), range(0, 60)
-    assert _frames(pld_ir, s, frames) == want
+
+    def shown(rows):  # a leaf at opacity 0 draws nothing: the package writes no draw of it
+        return [[x for x in row if x[1] != 0] for row in rows]
+
+    assert shown(_frames(pld_ir, scene(True), frames)) == shown(want)
+
+
+def test_where_the_tree_does_not_order_two_plays_acting_on_it_the_add_is_not_placed() -> None:
+    """Two Indicates of `a` in branches of a `Parallel` the tree leaves unordered, then its
+    FadeOut: where Manim adds `a` is the model's question, so the refusal places no Add and
+    names the order to write; with the two in a Sequential it names the first."""
+    a = P.Square()
+    s = _scene(TL.Parallel(P.Indicate(a), TL.Sequential(TL.Wait(0.5), P.Indicate(a, run_time=0.5))), P.FadeOut(a))
+    with pytest.raises(ValueError, match=r"act on it in an order the timeline does not fix, so where Manim adds it is "
+                                         r"not known: write the two in a Sequential, the one Manim plays first leading$"):
+        s.to_wire()
+    a = P.Square()
+    s = _scene(TL.Sequential(P.Indicate(a), TL.Wait(0.5), P.Indicate(a, run_time=0.5)), P.FadeOut(a))
+    assert _refused(s) == ("Square", "Indicate")
+
+
+def test_trackers_and_nodes_with_no_geometry_are_not_refused() -> None:
+    """A tracker draws nothing: its FadeOut, or an author's remover of it, builds."""
+    from palladion import timeline as TLm
+
+    class Hide(TLm.Animation):
+        def removes(self):
+            return list(self.mobjects)
+
+    _scene(P.FadeOut(P.ValueTracker(1))).to_wire()
+    _scene(Hide(P.ValueTracker(1))).to_wire()
+
+
+def test_a_member_of_an_owner_never_shown_meets_this_refusal_first() -> None:
+    """`FadeOut(axes.x_axis)` with the axes never shown: this refusal, not the older "never
+    on screen" one (whose scene.add of an owned member does not build); its Add builds."""
+    axes = P.Axes()
+    with pytest.raises(ValueError, match=r"FadeOut at .* takes NumberLine \(made at .*\) off screen.*put an Add of it "
+                                         r"just before FadeOut at "):
+        _scene(P.FadeOut(axes.x_axis)).to_wire()
+    axes = P.Axes()
+    _scene(Add(axes.x_axis), P.FadeOut(axes.x_axis)).to_wire()
 
 
 def test_a_play_acting_on_a_node_no_item_shows_or_removes_meets_the_older_refusal_alone() -> None:

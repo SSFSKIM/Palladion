@@ -2689,9 +2689,20 @@ def _add_as_worded(script: Script, text: str, at_line: dict, e: Exception) -> bo
     """The silent remover's remedy as its text words it: an Add of the node made at the line
     it names, just before the play holding the item it names. False where it was added
     already (a second refusal of the same cause)."""
-    made, before = _SILENT.search(str(e)).groups()
+    got = _SILENT.search(str(e))
+    if got is None:  # no Add placed (two plays the tree leaves unordered): not this remedy
+        return False
+    made, before = got.groups()
     var = text.splitlines()[int(made) - 1].split(" = ")[0]  # the script's name made on that line
-    label = at_line[int(before)]
+    label = at_line.get(int(before))
+    if label is None:  # a play written inline on the timeline's line (a Parallel): the one the text names,
+        assert e.first.site[1] == int(before) and f"just before {type(e.first).__name__} at " in str(e), str(e)
+        stack = [e.first]  # found by a leaf of it on a line of its own
+        while label is None and stack:
+            x = stack.pop()
+            label = at_line.get(getattr(x, "site", ("", 0))[1]) if x is not e.first else None
+            stack.extend([*getattr(x, "items", ()), *getattr(x, "animations", ())])
+        assert label is not None, str(e)
     if var in script.added.get(label, ()):
         return False
     script.added.setdefault(label, []).append(var)
@@ -2739,7 +2750,7 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             if not met:
                 raise
             assert _add_as_worded(script, text, at_line, e), f"{name}: refused twice: {e}"
-            met.append((at_line[int(_SILENT.search(str(e)).group(2))], e, ns))
+            met.append((at_line.get(int(_SILENT.search(str(e)).group(2)), "timeline"), e, ns))
             continue
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
