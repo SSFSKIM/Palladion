@@ -65,7 +65,7 @@ struct Plan {
   std::vector<std::uint32_t> outputs;  // products read back after the second timestamp, in order
   std::uint32_t passes = kPasses;      // what the time between the timestamps is divided by
   std::uint32_t strips = 1, strip_rows = 0, halo = 0;
-  std::uint64_t strip_set = 0;         // bands: a strip's working set with its halo, in bytes
+  std::uint64_t strip_set = 0;         // bands: the most bytes one strip touches (each product's rows, its halo in)
   std::uint64_t budget = 0;            // bands: what that working set was sized within
   double bytes = 0;                    // the timed steps' bytes read plus written, each texel a step touches once
 };
@@ -112,9 +112,14 @@ Kernels kernels(gpu::Device&);
 struct Ran {
   double ns = -1;  // between the timestamps, per pass (plan.passes); -1 without timestamps
   std::vector<std::vector<std::uint8_t>> outputs;
-  std::uint64_t digest = 0;  // FNV-1a over the outputs' bytes, in order
+  std::uint64_t digest = 0;  // the form's: FNV-1a over its first output's bytes (form_digest)
   std::string error;
 };
+std::uint64_t digest_of(const std::vector<std::uint8_t>&);
+/// A form's digest: its first output's. `why` names the first later output that differs from the first (the
+/// first-touch arm's distinct form writes one output per dispatch, each the same-buffer form's one), empty when all
+/// agree or there is none.
+std::uint64_t form_digest(const std::vector<std::vector<std::uint8_t>>& outputs, std::string* why);
 /// Records the plan once on `d`, submits it, waits (calling `complete` after the submission, for the trace device),
 /// and reads the outputs back.
 Ran run(gpu::Device& d, const Kernels&, const Plan&, const std::function<void()>& complete = {});

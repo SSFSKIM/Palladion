@@ -121,7 +121,6 @@ Plan bands(std::uint32_t w, std::uint32_t h, Width width, std::uint64_t strip_by
   p.strips = (h + p.strip_rows - 1) / p.strip_rows;
   p.halo = kRadius;
   p.budget = strip_bytes;
-  p.strip_set = std::uint64_t(p.strip_rows + 2 * kRadius) * per_row;
   const std::vector<Step> chain_steps = p.timed;
   p.timed.clear();
   for (std::uint32_t s = 0; s < p.strips; ++s) {
@@ -133,6 +132,27 @@ Plan bands(std::uint32_t w, std::uint32_t h, Width width, std::uint64_t strip_by
       else st.y0 = y0, st.rows = y1 - y0;
       p.timed.push_back(st);
     }
+  }
+  // The most bytes one strip touches: per product, the rows its steps read or write (the filter's reads reach its radius
+  // above and below, clipped), the whole width.
+  for (std::uint32_t s = 0; s < p.strips; ++s) {
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> rows(p.products.size(), {h, 0});
+    const auto touch = [&](std::uint32_t prod, std::uint32_t y0, std::uint32_t y1) {
+      rows[prod].first = std::min(rows[prod].first, y0), rows[prod].second = std::max(rows[prod].second, y1);
+    };
+    for (std::uint32_t k = 0; k < kPasses; ++k) {
+      const Step& st = p.timed[std::size_t(s) * kPasses + k];
+      touch(st.out, st.y0, st.y0 + st.rows);
+      if (st.op == Op::Filter)
+        touch(st.in, st.y0 >= kRadius ? st.y0 - kRadius : 0, std::min(h, st.y0 + st.rows + kRadius));
+      else
+        touch(st.in, st.y0, st.y0 + st.rows);
+    }
+    std::uint64_t bytes = 0;
+    for (std::size_t q = 0; q < rows.size(); ++q)
+      if (rows[q].second > rows[q].first)
+        bytes += std::uint64_t(rows[q].second - rows[q].first) * w * texel_bytes(p.products[q]);
+    p.strip_set = std::max(p.strip_set, bytes);
   }
   total(p);
   return p;
@@ -344,15 +364,32 @@ Ran run(gpu::Device& d, const Kernels& k, const Plan& p, const std::function<voi
       std::lock_guard<std::mutex> lk(taken->m);
       if (taken->read) out.outputs = std::move(taken->outputs);
     }
+    std::string why;
+    out.digest = form_digest(out.outputs, &why);
     if (out.outputs.size() != readbacks.size()) out.error = p.arm + " (" + p.form + "): its outputs were not read back";
-    out.digest = 0xcbf29ce484222325ull;
-    for (const std::vector<std::uint8_t>& o : out.outputs)
-      for (std::uint8_t c : o) out.digest = (out.digest ^ c) * 0x100000001b3ull;
+    else if (!why.empty()) out.error = p.arm + " (" + p.form + "): " + why;
   } catch (const gpu::SubmissionFailed& e) {
     out.error = p.arm + " (" + p.form + "): " + e.what();
   }
   let_go();
   return out;
+}
+
+std::uint64_t digest_of(const std::vector<std::uint8_t>& bytes) {
+  std::uint64_t h = 0xcbf29ce484222325ull;
+  for (std::uint8_t c : bytes) h = (h ^ c) * 0x100000001b3ull;
+  return h;
+}
+
+std::uint64_t form_digest(const std::vector<std::vector<std::uint8_t>>& outputs, std::string* why) {
+  if (why) why->clear();
+  if (outputs.empty()) return 0;
+  for (std::size_t i = 1; i < outputs.size(); ++i)
+    if (outputs[i] != outputs[0]) {
+      if (why) *why = "output " + std::to_string(i) + " differs from output 0";
+      break;
+    }
+  return digest_of(outputs[0]);
 }
 
 std::vector<std::vector<std::array<float, 4>>> model(const Plan& p) {
@@ -438,8 +475,9 @@ std::string line_text(const Line& line, const std::vector<double>& ns, const std
   }
   s += "; bytes read and written " + std::string(per == std::string("a pass") ? "per pass" : "per dispatch") + " ";
   if (p0.arm == "first touch") {
-    s += mb(p0.bytes / p0.passes) + "; every input written before the first timestamp (the distinct form's " +
-         std::to_string(kPasses) + ", so only the last written can still be cached)";
+    s += mb(p0.bytes / p0.passes) + "; every input written before the first timestamp, the distinct form's " +
+         std::to_string(kPasses) + " (" + mb(double(p0.w) * p0.h * 16 * kPasses) +
+         " together) each read once between the timestamps";
   } else if (p0.arm == "chain") {
     s += mb(p0.bytes / p0.passes) + " (the chain's " + mb(p0.bytes) + " over " + std::to_string(kPasses) +
          " passes); products between the source and the last: ";
@@ -455,8 +493,8 @@ std::string line_text(const Line& line, const std::vector<double>& ns, const std
          "), each taken through the " + std::to_string(kPasses) + " passes before the next: " +
          std::to_string(b.timed.size()) + " dispatches against " + std::to_string(p0.timed.size()) + "; halo " +
          std::to_string(b.halo) + " texels above and below (the filter's radius), the passes before the filter " +
-         "covering it, clipped at the frame's edges, where the filter clamps; a strip's working set with its halo " +
-         std::to_string(b.strip_set) + " bytes, within " + std::to_string(b.budget) +
+         "covering it, clipped at the frame's edges, where the filter clamps; the most bytes one strip touches, its halo " +
+         "in, " + std::to_string(b.strip_set) + ", sized within " + std::to_string(b.budget) +
          " (a quarter of the bytes one 1920x1080 g.mad.h16 dispatch reads and writes)";
   }
   s += "; memory apart: each product a slot of its own in one graph, none transient (the layer never puts two slots "

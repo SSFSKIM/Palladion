@@ -49,6 +49,21 @@ TEST(MemoryArms, TheDistinctFormsOutputsEachEqualTheSameForms) {
   }
 }
 
+// A form's digest is its first output's: the first-touch arm's distinct form (twenty outputs) and its same-buffer form
+// (one) compare equal when every output is the same image, and a later output that differs is named.
+TEST(MemoryArms, AFormsDigestIsItsFirstOutputsAndALaterDifferenceIsNamed) {
+  const std::vector<std::uint8_t> image = {1, 2, 3, 4, 5, 6, 7, 8};
+  std::string why;
+  const std::uint64_t one = form_digest({image}, &why);
+  EXPECT_EQ(why, "");
+  std::vector<std::vector<std::uint8_t>> twenty(kPasses, image);
+  EXPECT_EQ(form_digest(twenty, &why), one);
+  EXPECT_EQ(why, "");
+  twenty.back()[3] ^= 1;
+  form_digest(twenty, &why);
+  EXPECT_EQ(why, "output " + std::to_string(kPasses - 1) + " differs from output 0");
+}
+
 // Many thin strips over an odd frame: every strip boundary and both frame edges inside the filter's reach.
 TEST(MemoryArms, ThinStripsOverAnOddFrameWriteTheWholeFramesBytes) {
   for (Width x : {Width::H16, Width::F32}) {
