@@ -2221,6 +2221,8 @@ std::vector<const S::Draw2D*> stroke_draws(const std::vector<std::uint8_t>& byte
       if (d->stroke()) out.push_back(d);
   return out;
 }
+/// The draws point into the snapshot, so a temporary one would leave them dangling.
+std::vector<const S::Draw2D*> stroke_draws(std::vector<std::uint8_t>&&, std::uint32_t = 0) = delete;
 
 /// The subpaths of a draw's inline geometry.
 std::size_t subpaths_of(const S::Draw2D& d) {
@@ -2884,7 +2886,8 @@ TEST(CurveClip, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
     EXPECT_EQ(switched_draws(*e) > before, past);
     return bytes;
   };
-  const auto plain = stroke_draws(frame(false)), rebased = stroke_draws(frame(true));
+  const auto plain_bytes = frame(false), rebased_bytes = frame(true);  // held: the draws point into them
+  const auto plain = stroke_draws(plain_bytes), rebased = stroke_draws(rebased_bytes);
   ASSERT_EQ(plain.size(), 1u);
   ASSERT_EQ(rebased.size(), 1u);
   EXPECT_EQ(subpaths_of(*plain[0]), 2u);
