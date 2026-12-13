@@ -18,6 +18,10 @@ the updater writes, is x unless stated:
   (dropped)      x.other = w, a Dot at (0, -2, 0); f = lambda m, dt: m.other.shift(RIGHT * dt) on
                  x, the timeline of (live)
   (dropped-ii)   the same, the timeline of (live-ii)
+  (overlap-brief) f as in (brief); Sequential(Parallel(AnimationGroup(Wait(0.01), group=x),
+                 AnimationGroup(Wait(2), group=x)), Wait(1))
+  (overlap-dropped) f as in (dropped);
+                 Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
 
 Per case: the refusal it raises, or that it builds; where it builds, the plan's account of
 w's write (the suspensions the clip is split around, the live plays whose clone's write is
@@ -36,8 +40,8 @@ What the .out shows, against the release:
   (y's too). Set against the release's frame k + 1, it matches frames 0-19, and from 20 is a
   frame ahead, Manim's zero step at the wait's entry (a named difference). So it is not the
   remedy offered for a hold of no frame.
-- (brief-1f), the remedy offered for a hold of no frame (on its own, a run time of at least one
-  frame), builds and matches frames 0-20; from frame 21 a frame ahead, Manim's zero step at the
+- (brief-1f), the remedy offered for a hold of no frame (on its own, a run time of one frame),
+  builds and matches frames 0-20; from frame 21 a frame ahead, Manim's zero step at the
   wait's entry (a named difference).
 - (handoff) builds; frames 10-19 a frame behind (the release steps on the hand-off frame, this
   build from the next), level from frame 20 through Manim's zero step at the wait's entry.
@@ -58,7 +62,11 @@ reconciled with the solve route with the short-hold refusal reaching live plays,
 remedy for a hold of no frame; branch v5-recon-scratch), before it was committed, on palladion-cpu, with that checkout's existing build/release
 pld-ir (nothing built for the run). holder_ends_build_db6c3f952.out: the same, run at
 db6c3f952, before the refusal reached the live splits (this script then had a shorter header,
-so its line numbers differ), where (live) and (dropped) still build.
+so its line numbers differ), where (live) and (dropped) still build. (overlap-brief) and
+(overlap-dropped), a short hold inside a two-second hold of x in the same play, were added
+after both runs: the release holds w to 2.0 s in each (holder_ends.out), and their rows here
+await the next run on palladion-cpu, as do the refusals' texts above, whose remedy for a hold
+of no frame now reads "a run time of one frame".
 """
 import json
 import os
@@ -99,13 +107,17 @@ TITLES = {
     "live-follower": "captured follower x.next_to(y, UP), Indicate(x, run_time=1) beside the move",
     "dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move",
     "dropped-ii": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play",
+    "overlap-brief": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside "
+                     "AnimationGroup(Wait(2), group=x)",
+    "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
+                       "AnimationGroup(Wait(2), group=x)",
 }
 
 
 def make(case):
     x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
     w, hs = x, [x, y]
-    if case.startswith("dropped"):
+    if "dropped" in case:
         w = dot("w", (0.0, -2.0, 0.0))
         x.other = w
         hs.append(w)
@@ -119,7 +131,12 @@ def make(case):
     s = Scene(fps=FPS)
     s.add(*hs)
     move = y.animate(run_time=2).shift(C.RIGHT)
-    if case == "brief":
+    if case == "overlap-brief":
+        s.timeline = Sequential(Parallel(AnimationGroup(Wait(0.01), group=x), AnimationGroup(Wait(2), group=x)),
+                                Wait(1))
+    elif case == "overlap-dropped":
+        s.timeline = Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
+    elif case == "brief":
         s.timeline = Sequential(Parallel(AnimationGroup(Wait(0.01), group=x), move), Wait(1))
     elif case == "brief-ii":
         s.timeline = Sequential(AnimationGroup(Wait(0.01), group=x), move, Wait(1))
