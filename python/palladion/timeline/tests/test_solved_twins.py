@@ -346,3 +346,70 @@ def test_rank_steps_of_one_node_on_one_solved_frame_are_one_step(name, needs_sol
     for i in range(model.comp.NodesLength()):
         starts = [spans[c.interval][0] for c in model.clips(i, R)]
         assert len(starts) == len(set(starts)), (model.keys[i], starts)
+
+
+def _compiled_with(monkeypatch, scene, arm=None):
+    """`(compiler, asks)`: the compile of `scene` on `arm`, and how many times it asked the
+    solver (`Compiler._ask_solver`: a read, and the end check's re-solve)."""
+    got, asks = {}, []
+    real_check, real_ask = C.Compiler.check_solve, C.Compiler._ask_solver
+
+    def check(self, wire):
+        got["c"] = self
+        return real_check(self, wire)
+
+    def ask(self, wire):
+        asks.append(None)
+        return real_ask(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    monkeypatch.setattr(C.Compiler, "_ask_solver", ask)
+    scene._to_wire(arm)
+    return got["c"], len(asks)
+
+
+def _replaced_twice(**kw):
+    """A plain `Sequential` (no `Parallel`, so no order asks a solve) that places a square
+    again twice: its rank steps are at instants the tree proves on distinct frames."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    s = TL.Scene(fps=30, **kw)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(a, b)
+    s.timeline = TL.Sequential(P.FadeOut(a), P.FadeIn(a), TL.Wait(0.5), P.FadeOut(a), P.FadeIn(a))
+    return s
+
+
+def test_rank_steps_the_tree_settles_read_no_solve(monkeypatch, needs_solver) -> None:
+    """A compile pays for a solve only where a result depends on it (AD17 stage B'): the
+    rank steps of a node the tree proves on distinct frames need none, so a compile with
+    no order to ask reads none, and its wire still steps the rank."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    s = _replaced_twice()
+    c, asks = _compiled_with(monkeypatch, s)
+    assert asks == 0 and c.order_route == "none"
+    m = Model(s.to_wire())
+    assert m.clips(m.node("a"), fb.PropertyId.PaintRank)
+
+
+def test_under_manims_frame_clock_a_rank_reads_no_solve(monkeypatch, needs_solver) -> None:
+    """The solve page's B1: no solve is read under `frame_clock="manim"`, a rank's frame
+    included."""
+    s = _replaced_twice(frame_clock="manim")
+    _, asks = _compiled_with(monkeypatch, s)
+    assert asks == 0
+
+
+def test_a_rank_step_the_tree_leaves_unsettled_reads_the_solve_as_step_three_does(monkeypatch, needs_solver) -> None:
+    """gen0124 asks no order (its route is "none"), and a node's two rank steps fall at
+    instants the tree does not settle: the rank's frame reads the solve, through the step-3
+    read's entry (`_read_solve`), and the end check re-solves the table and holds what was
+    read (B3), the rank being the compile's first reader."""
+    case = LD.cases()["gen0124"]
+    c, asks = _compiled_with(monkeypatch, LD.scene_of(case))
+    assert c.order_route == "none" and c.model_frames() is None
+    assert c.__dict__.get("_solved") is not None and asks == 2  # the rank's read, then the end check's

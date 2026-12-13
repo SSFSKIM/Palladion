@@ -894,12 +894,7 @@ class PresenceMixin:
         step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
         out a number equal to the value before it."""
         n.paint_rank = base
-        if len({self.canonical(ev) for ev, _ in steps}) > 1:
-            frames = {}
-            for ev, _ in steps:
-                frames.setdefault(self.canonical(ev), self._rank_frame(ev))
-        else:
-            frames = {}
+        frames = self._rank_frames([ev for ev, _ in steps])
         collapsed: dict = {}
         for ev, v in steps:
             c = self.canonical(ev)
@@ -927,26 +922,52 @@ class PresenceMixin:
                 current = v
         self.current = None
 
-    def _rank_frame(self, ev) -> int | None:
-        """The frame of `ev`'s edge for `write_ranks`: the build's solve where a solver is
-        found (read now if no order asked it), else the frame the tree proves for the item's
-        own interval; None where neither answers (no solver and no proof, or Manim's frame
-        clock, which reads no solve). Never asks a solver that is not there, so a compile for
-        a build is refused for a missing solver only where its order needs one, as before."""
+    def _rank_frames(self, evs: list) -> dict:
+        """`canonical instant -> frame` for one node's rank steps at `evs` (`write_ranks`),
+        where the frame decides which of them are one step; an instant missing is a step of
+        its own. A compile pays for a solve only where a result depends on it: a node with one
+        instant needs no frame; where the solve was read already (an order asked it at step 3,
+        or an earlier node), its frames are taken; else the frames the tree proves (each
+        edge's window, `compile._proved_frames`) answer where they settle every pair, two
+        windows apart or both one same frame; only a node with two instants the tree leaves
+        unsettled reads the solve, through the step-3 read's entry (`Compiler._read_solve`,
+        held by the end check, `check_solve`), and only where a solver is found. Under
+        Manim's frame clock no solve is read (the solve page's B1): instants alone."""
         from . import solve
 
-        if self._manim_clock():
+        keys = {}
+        for ev in evs:
+            keys.setdefault(self.canonical(ev), ev)
+        if len(keys) < 2 or self._manim_clock():
+            return {}
+        if self.__dict__.get("_solved") is None:
+            windows = {k: self._rank_window(ev) for k, ev in keys.items()}
+            ws = list(windows.values())
+            settled = all(a is not None and b is not None
+                          and (a[1] < b[0] or b[1] < a[0] or a[0] == a[1] == b[0] == b[1])  # apart, or one frame
+                          for i, a in enumerate(ws) for b in ws[i + 1:])
+            if settled or solve.tool() is None or self.__dict__.get("_solver_missing"):
+                return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
+            try:
+                if self._frames(need=False) is None:
+                    return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
+            except solve.SolverMissing:
+                return {}
+        return {k: self.solved_frame(ev.interval, ev.which) for k, ev in keys.items()}
+
+    def _rank_window(self, ev) -> tuple | None:
+        """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item's own
+        interval (`compile._proved_frames`, the windows route's); None where it proves none."""
+        from .compile import _proved_frames
+
+        if self.__dict__.get("intervals", {}).get(id(ev.item)) is not ev.interval:
             return None
-        try:
-            if self.__dict__.get("_solved") is not None or (solve.tool() is not None
-                                                            and not self.__dict__.get("_solver_missing")):
-                if self._frames(need=False) is not None:
-                    return self.solved_frame(ev.interval, ev.which)
-            if self.__dict__.get("intervals", {}).get(id(ev.item)) is ev.interval:
-                return self._windows_frame(ev.item, ev.interval, ev.which)
-        except solve.SolverMissing:
-            return None
-        return None
+        proved = self.__dict__.get("_proved")
+        if proved is None:
+            proved = self.__dict__["_proved"] = _proved_frames(self.root_item, self.core.frame)
+        got = proved.get(id(self.stood.get(id(ev.item), ev.item)))
+        lo, hi = (None, None) if got is None else got[0 if ev.which == "start" else 1]
+        return None if lo is None else (lo, hi)
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:
         """Where `node`'s presence is written, as `(node, property, value of present,

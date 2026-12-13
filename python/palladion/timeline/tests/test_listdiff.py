@@ -89,3 +89,35 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
 
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
+
+
+# The tree's arm on the windows route: cases whose rank steps fall at instants the tree does not
+# prove on distinct frames, which the build's solve puts on one frame, so the engine rejects the
+# windows route's wire (no build has that wire: a build always has the solve, and on the solved
+# route the steps are one). The ratchet lists them as rejected (`listdiff_windows.json`, or both
+# routes' list where they are rejected on both); `test_the_ratchet_holds_on_the_windows_route_
+# with_every_case_built` fails when one builds.
+RANK_UNSETTLED_ON_WINDOWS = {
+    "own0063": "two rank steps of x3 on frame 121",
+    "own0108": "two rank steps of x0 on frame 60",
+    "own0259": "two rank steps of x2 on frame 30 (and two presence steps, rejected on both routes)",
+}
+
+
+def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_route, pld_ir) -> None:
+    """The windows route's list with every case built, so the cases the engine rejects there
+    (`RANK_UNSETTLED_ON_WINDOWS` among them) stay pinned as rejected."""
+    tmp = pld_ir.tmp
+
+    def build(wire: bytes) -> bool:
+        import subprocess
+
+        (tmp / "case.wire").write_bytes(wire)
+        return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
+                              capture_output=True).returncode == 0
+
+    listed = LD.listed(windows=True)
+    assert all(listed.get(n) == {"rejected": True} for n in RANK_UNSETTLED_ON_WINDOWS), \
+        {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS}
+    wrong = _ratchet(build)
+    assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"

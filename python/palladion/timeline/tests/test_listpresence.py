@@ -27,12 +27,18 @@ from palladion.timeline import listpresence as LP
 from . import arms as A
 from . import listdiff as LD
 
-# Cases the model decides whose model-arm wire the engine rejects on the windows route: own0643,
-# whose two rank steps of one node fall at instants the tree does not prove on distinct frames
-# (on the solved route they are one step, `test_solved_twins`; a build always has the solve), and
-# own0680, which the tree refuses (an Indicate and a FadeTransform move one Dot at once) and the
-# model's arm brings to the engine, which refuses the two clips.
-PROVISIONAL = {"own0643": "paint_rank", "own0680": "translation"}
+# Cases the model decides whose model-arm wire the engine rejects on the windows route, each with
+# the properties the engine names and why (`test_each_provisional_case_is_rejected_as_listed`
+# fails when one builds, so each stays listed only while its reason holds).
+PROVISIONAL = {
+    # two rank steps of one node at instants the tree does not prove on distinct frames, written
+    # as two steps that the build's solve puts on frame 32; on the solved route they are one step
+    # (`test_solved_twins`), and a build always has the solve
+    "own0643": (("paint_rank",), "two rank steps on one frame the tree does not prove apart"),
+    # the tree refuses it (an Indicate and a FadeTransform move one Dot at once); the model's arm
+    # brings both clips to the engine
+    "own0680": (("scale", "translation"), "two absolute clips of one Dot at once"),
+}
 
 
 def _wire(case, arm):
@@ -936,3 +942,20 @@ def test_the_sdks_native_classes_are_exactly_its_list() -> None:
     assert not failed, failed
     assert {c for c in found if LP._native_class(c)} == set(LP.NATIVE_SDK()), \
         sorted(f"{c.__module__}.{c.__qualname__}" for c in found if LP._native_class(c))
+
+
+def test_each_provisional_case_is_rejected_as_listed(windows_route, pld_ir) -> None:
+    """The engine rejects every `PROVISIONAL` case's model's-arm wire on the windows route,
+    naming exactly the listed properties: a change that builds one, or rejects it for another
+    reason, fails here until the list says so."""
+    import json
+
+    for n, (props, _why) in PROVISIONAL.items():
+        case = LD.cases()[n]
+        (pld_ir.tmp / "case.wire").write_bytes(_wire(case, A.MODEL))
+        p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
+                           capture_output=True, text=True)
+        assert p.returncode != 0, n
+        named = {json.loads(line)["message"].split(" (the node")[0].rsplit(".", 1)[-1]
+                 for line in (p.stderr or p.stdout).splitlines() if line.startswith("{")}
+        assert named == set(props), (n, named)
