@@ -2624,13 +2624,14 @@ def _short_scene(timeline_of, fn=_advance):
     return scene(x, y, timeline=timeline_of(x, y))
 
 
-def _short_text(g="AnimationGroup", unordered="", written="<Dot key='x'>"):
+def _short_text(g="AnimationGroup", unordered="", written="<Dot key='x'>", remedy=None):
     """The refusal of a stateful write under frozen holder `g` that Manim finishes at its
     play's end, `unordered` the clause where this build cannot order the two ends."""
+    remedy = remedy or f"Put {g} at @ in a play of its own, a child of the scene's root Sequential."
     return _site(f"the updater _advance, attached to <Dot key='x'> at @, steps {written}'s translation from state it "
                  f"carries from frame to frame, and {g} at @ holds <Dot key='x'>'s updaters, which Manim resumes only "
                  f"at the end of Parallel at @{unordered}: this build does not yet place the updater's suspension "
-                 f"where Manim ends it. Put {g} at @ in a play of its own, a child of the scene's root Sequential.")
+                 f"where Manim ends it. {remedy}")
 
 
 def test_a_stateful_write_under_a_group_shorter_than_its_play_is_refused_and_the_remedy_builds(
@@ -2649,13 +2650,12 @@ def test_a_stateful_write_under_a_group_shorter_than_its_play_is_refused_and_the
     assert x(ev, "x", 30) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
 
 
-@pytest.mark.parametrize("shape", ["nested group", "lagged", "brief", "after a wait inside the play",
+@pytest.mark.parametrize("shape", ["nested group", "lagged", "after a wait inside the play",
                                    "anchored early", "another object's write"])
 def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending, shape, request):
     """Every frozen holder that is no `Succession`'s member is finished at its play's end
-    (R3, R4), whatever it is nested in: a group inside a group, a `LaggedStart`, a hold that
-    rounds to no frames (no span here, two seconds of hold in Manim), a group after a wait in
-    a `Sequential` inside the play, one anchored to end before the play does; and a captured
+    (R3, R4), whatever it is nested in: a group inside a group, a `LaggedStart`, a group after
+    a wait in a `Sequential` inside the play, one anchored to end before the play does; and a captured
     write of another object stops with the carrier's updaters all the same. The anchored one
     is told by its solved frames (the solve needs `pld-ir`)."""
     if shape == "anchored early":
@@ -2663,7 +2663,6 @@ def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending
     def holder(x, y):
         return {"nested group": lambda: AnimationGroup(AnimationGroup(Indicate(x, run_time=1))),
                 "lagged": lambda: LaggedStart(Indicate(x), Wait(0.5), lag_ratio=1),
-                "brief": lambda: AnimationGroup(Wait(0.01), group=x),
                 "anchored early": lambda: AnimationGroup(Indicate(x, run_time=1)).at(0.5)}.get(
             shape, lambda: AnimationGroup(Indicate(x, run_time=1)))()
 
@@ -2685,6 +2684,24 @@ def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending
         return
     with pytest.raises(UpdaterRefused, match=_short_text(g)):
         _short_scene(timeline_of).to_wire()
+
+
+def test_a_hold_of_no_frame_beside_a_longer_member_is_refused_and_the_remedy_builds(suspending, pld_ir, tmp_path):
+    """A hold that rounds to no frame (`Compiler.brief`) beside a two-second move: no span
+    holds x here, Manim holds it to the play's end. Refused, with the remedy for a hold of no
+    frame; the remedy as worded, the hold on its own with a run time of one frame (case
+    (brief-1f) of `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out`
+    and `holder_ends_build.out`), builds and matches the release per frame through the move's
+    end, from which Manim's zero step at the wait's entry, a named difference, keeps it a frame
+    behind."""
+    with pytest.raises(UpdaterRefused, match=_short_text(remedy=(
+            "Play AnimationGroup at @ on its own, with a run time of at least one frame (1/10 s)."))):
+        _short_scene(lambda x_, y: _short(x_, y, AnimationGroup(Wait(0.01), group=x_))).to_wire()
+    ev = golden.Evaluated(pld_ir, _short_scene(lambda x_, y: Sequential(
+        AnimationGroup(Wait(0.01), group=x_, run_time=0.1), y.animate(run_time=2).shift(C.RIGHT), Wait(1))), tmp_path)
+    release = [0.0, 0.0] + [round(0.1 * k, 4) for k in range(1, 20)]  # (brief-1f), t 0.0 .. 2.0
+    assert [round(x(ev, "x", k), 4) for k in range(21)] == release
+    assert x(ev, "x", 21) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
 
 
 @pytest.mark.parametrize("shape", ["as long as its play", "ending its play after a wait", "anchored to the play's end",

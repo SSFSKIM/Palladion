@@ -7,6 +7,7 @@ the updater writes, is x unless stated:
   (brief)        f = lambda m, dt: m.shift(RIGHT * dt) on x;
                  Sequential(Parallel(AnimationGroup(Wait(0.01), group=x), move), Wait(1))
   (brief-ii)     Sequential(AnimationGroup(Wait(0.01), group=x), move, Wait(1))
+  (brief-1f)     Sequential(AnimationGroup(Wait(0.01), group=x, run_time=0.1), move, Wait(1))
   (handoff)      f as in (brief);
                  Sequential(Parallel(Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), move), Wait(1))
   (handoff-end)  the same with no Wait after the Parallel
@@ -30,10 +31,14 @@ differ.
 
 What the .out shows, against the release:
 - (brief) refused: no span holds x (the hold rounds to no frame), Manim holds it to 2.0 s.
-- (brief-ii), the refusal's remedy, builds; Manim's 0.01 s play takes a frame of its own, which
-  the default clock gives it none, so every later release frame is one late here (y's too).
-  Set against the release's frame k + 1, it matches frames 0-19, and from 20 is a frame ahead,
-  Manim's zero step at the wait's entry (a named difference).
+- (brief-ii), the remedy for a hold of frames, builds; Manim's 0.01 s play takes a frame of its
+  own, which the default clock gives it none, so every later release frame is one late here
+  (y's too). Set against the release's frame k + 1, it matches frames 0-19, and from 20 is a
+  frame ahead, Manim's zero step at the wait's entry (a named difference). So it is not the
+  remedy offered for a hold of no frame.
+- (brief-1f), the remedy offered for a hold of no frame (on its own, a run time of at least one
+  frame), builds and matches frames 0-20; from frame 21 a frame ahead, Manim's zero step at the
+  wait's entry (a named difference).
 - (handoff) builds; frames 10-19 a frame behind (the release steps on the hand-off frame, this
   build from the next), level from frame 20 through Manim's zero step at the wait's entry.
 - (handoff-end) builds; the same frames 10-19, and nothing levels them: the scene ends.
@@ -48,8 +53,9 @@ What the .out shows, against the release:
 Run on a Linux host from the checkout's root, under tools/env, with a pld-ir built:
 PALLADION_PLD_IR=<pld-ir> tools/env python3 <this file> > holder_ends_build.out
 
-holder_ends_build.out: run at 3a6e4ca8f (head 1 reconciled with the solve route, with the
-short-hold refusal reaching live plays, branch v5-recon-scratch) on palladion-cpu, with that checkout's existing build/release
+holder_ends_build.out: run at the tree of the commit that files it (3a6e4ca8f, head 1
+reconciled with the solve route with the short-hold refusal reaching live plays, plus the
+remedy for a hold of no frame; branch v5-recon-scratch), before it was committed, on palladion-cpu, with that checkout's existing build/release
 pld-ir (nothing built for the run). holder_ends_build_db6c3f952.out: the same, run at
 db6c3f952, before the refusal reached the live splits (this script then had a shorter header,
 so its line numbers differ), where (live) and (dropped) still build.
@@ -84,6 +90,7 @@ def dot(key, at=(0.0, 0.0, 0.0)):
 TITLES = {
     "brief": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside the move",
     "brief-ii": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) in its own play",
+    "brief-1f": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x, run_time=0.1) in its own play",
     "handoff": "stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1))",
     "handoff-end": "stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), "
                    "no wait after",
@@ -116,6 +123,8 @@ def make(case):
         s.timeline = Sequential(Parallel(AnimationGroup(Wait(0.01), group=x), move), Wait(1))
     elif case == "brief-ii":
         s.timeline = Sequential(AnimationGroup(Wait(0.01), group=x), move, Wait(1))
+    elif case == "brief-1f":
+        s.timeline = Sequential(AnimationGroup(Wait(0.01), group=x, run_time=0.1), move, Wait(1))
     elif case.startswith("handoff"):
         play = Parallel(Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), move)
         s.timeline = Sequential(play) if case == "handoff-end" else Sequential(play, Wait(1))

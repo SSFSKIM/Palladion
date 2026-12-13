@@ -11,6 +11,8 @@ self.wait(1, frozen_frame=False) unless stated. w is x unless stated.
                  self.play(AnimationGroup(Wait(0.01), group=x), <y's move>)
   (brief-ii)     the same, the hold in its own play:
                  self.play(AnimationGroup(Wait(0.01), group=x)); self.play(<y's move>)
+  (brief-1f)     the same, the hold in its own play with a run time of one frame (1/10 s):
+                 self.play(AnimationGroup(Wait(0.01), group=x, run_time=0.1)); self.play(<y's move>)
   (handoff)      f as in (brief), a group a Succession hands off at 1 s:
                  self.play(Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), <y's move>)
   (handoff-end)  (handoff) with no wait after it: the scene ends with the play
@@ -42,6 +44,7 @@ config.frame_rate = 10
 CASES = {
     "brief": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside the move",
     "brief-ii": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) in its own play",
+    "brief-1f": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x, run_time=0.1) in its own play",
     "handoff": "stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1))",
     "handoff-end": "stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), "
                    "no wait after",
@@ -96,6 +99,9 @@ class S(Scene):
                 self.play(AnimationGroup(Wait(0.01), group=x), move)
             elif case == "brief-ii":
                 self.play(AnimationGroup(Wait(0.01), group=x))
+                self.play(move)
+            elif case == "brief-1f":
+                self.play(AnimationGroup(Wait(0.01), group=x, run_time=0.1))
                 self.play(move)
             elif case.startswith("handoff"):
                 self.play(Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), move)

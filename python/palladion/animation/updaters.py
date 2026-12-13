@@ -3224,7 +3224,10 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
     finish or times this build cannot tell is refused too (a holder anchored inside its play,
     on the windows route). The remedy, the holder in a play of its own, ends its play with
     it, and matches the release per frame but for the named zero step at a wait's entry (the
-    same runs, cases (c-ii), (live-ii) and (dropped-ii)). A stateless write is right again
+    same runs, cases (c-ii), (live-ii) and (dropped-ii)). A hold of no frame (`Compiler.brief`)
+    alone in its play still takes a frame in Manim and none here, so its remedy plays it on its
+    own with a run time of at least one frame, which matches the same way (case (brief-1f)).
+    A stateless write is right again
     from the play's end and builds (this module's named differences)."""
     if not pw.stateful:
         return
@@ -3240,11 +3243,15 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
             where = f", which Manim resumes only at the end of {_play(finish.item)} at {_where(finish.item.site)}"
             if not _later(compiler, clock, finish, built):
                 where += f", an instant this build cannot order against the end of {_play(g)}"
+        if id(giv) in compiler.brief:  # a hold of no frame: alone in its play, Manim still draws it a frame
+            remedy = (f"Play {_play(g)} at {_where(g.site)} on its own, with a run time of at least one frame "
+                      f"({Fraction(1) / Fraction(compiler.s.frame_rate)} s).")
+        else:
+            remedy = f"Put {_play(g)} at {_where(g.site)} in a play of its own, a child of the scene's root Sequential."
         raise UpdaterRefused(
             f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {pw.write.handle!r}'s {pw.write.prop} from "
             f"state it carries from frame to frame, and {_play(g)} at {_where(g.site)} holds {pw.h!r}'s "
-            f"updaters{where}: this build does not yet place the updater's suspension where Manim ends it. Put "
-            f"{_play(g)} at {_where(g.site)} in a play of its own, a child of the scene's root Sequential.")
+            f"updaters{where}: this build does not yet place the updater's suspension where Manim ends it. {remedy}")
 
 
 def _and(names: list) -> str:
