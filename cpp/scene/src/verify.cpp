@@ -110,7 +110,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // Per asked frame, the digest with every overlay header left out (its view, its 3D section and
   // its steps' list hashes): two frames that differ only by their headers agree on it (D18).
   std::vector<ir::Hash> contents(count);
+  // Per asked frame, whether a step of it carries a header (holds a draw in view).
+  std::vector<char> in_view(count, 0);
   std::vector<char> described(count, 0);
+  // The view group or one of its ancestors is marked above_view: the package has a view group.
+  const std::vector<char>& above = opened->impl().above_view;
+  const bool has_view_group = std::any_of(above.begin(), above.end(), [](char c) { return c != 0; });
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
   else if (mode.memo_cap) worker_options.memo_entries = mode.memo_cap;
@@ -171,10 +176,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         r.largest_composed_ratio = c.largest_ratio;
         r.largest_composed_at = "frame " + std::to_string(f) + ", entity " + std::to_string(c.largest_entity);
       }
-      if (!got->overlay.empty() && got->overlay[0]->header) {
+      in_view[pos] = std::any_of(got->overlay.begin(), got->overlay.end(), [](const auto& st) { return st->header; });
+      r.view_group = r.view_group || in_view[pos];
+      if (has_view_group) {
         // With a view group, the description's own definition is its oracle's (D18): the same
-        // writer over the full evaluations with nothing kept, digest and entities equal.
-        r.view_group = true;
+        // writer over the full evaluations with nothing kept, digest and entities equal; on every
+        // frame, those whose steps hold no draw in view (and so carry no header) included.
         const auto oracle = worker.describe_oracle(f, mode.steps);
         const std::string d = oracle ? detail::compare_with_oracle(*got, *oracle) : "its oracle refused the frame";
         if (!d.empty()) {
@@ -250,11 +257,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   }
   std::map<ir::Hash, std::set<ir::Hash>> by_digest, by_key;  // digest -> production keys, and back
   std::map<ir::Hash, std::set<ir::Hash>> key_contents;           // production key -> contents
+  std::map<ir::Hash, bool> key_in_view;                             // production key -> every frame in view
   for (std::size_t pos = 0; pos < count; ++pos) {
     if (!described[pos]) continue;
     by_digest[digests[pos]].insert(keys[pos]);
     by_key[keys[pos]].insert(digests[pos]);
     key_contents[keys[pos]].insert(contents[pos]);
+    bool& all = key_in_view.try_emplace(keys[pos], true).first->second;
+    all = all && in_view[pos];
   }
   auto example = [&](std::string s) {
     if (r.examples.size() < 5) r.examples.push_back(std::move(s));
@@ -266,10 +276,11 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     }
   // The description's key is finer than production's in one case (D18): a camera that moves by less
   // than a float32 step of every transform, so that the frames differ by their overlay headers
-  // alone. Such a split is counted apart and allowed; any other split fails, and so does a merge.
+  // alone, every frame holding a draw in view (a header is carried only over one). Such a split is
+  // counted apart and allowed; any other split fails, and so does a merge.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
-      const bool headers_only = key_contents[key].size() == 1;
+      const bool headers_only = key_contents[key].size() == 1 && key_in_view[key];
       ++(headers_only ? r.split_view : r.split);
       if (!headers_only)
         example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");

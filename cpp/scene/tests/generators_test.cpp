@@ -743,6 +743,44 @@ TEST(SceneGenerators, WithAViewGroupTheKeyIsFinerWhereTheCameraMovesUnseen) {
   }
 }
 
+/// A view group the camera pans while every draw lies outside it (a HUD over an empty view): no
+/// step holds a draw in view, so none carries a header, and the description's key is production's,
+/// with no split of either kind; every frame has one digest.
+TEST(SceneGenerators, AHudOnlyOverlayUnderAPanningCameraKeysAsProductionDoes) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({2, 1, 0}));
+  for (int k = 0; k < 2; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({k * 2.0 - 1, 0, 0}));
+  }
+  span.finish(8);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  for (const VerifyResult& x : expect_same("hud-only", *b)) {
+    EXPECT_FALSE(x.view_group) << summary(x);
+    EXPECT_EQ(x.split, 0u) << summary(x);
+    EXPECT_EQ(x.split_view, 0u) << summary(x);
+    EXPECT_EQ(x.merged, 0u) << summary(x);
+  }
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> digests;
+  for (std::uint32_t steps : {1u, 8u})
+    for (std::int64_t f = 0; f < 8; ++f) {
+      const auto desc = w.describe(f, steps, d);
+      ASSERT_TRUE(desc) << messages(d);
+      for (const auto& st : desc->overlay) EXPECT_FALSE(st->header) << "frame " << f << " at " << steps;
+      digests.insert(desc->digest);
+    }
+  EXPECT_EQ(digests.size(), 1u);
+}
+
 /// The scene-unit map (D18, the composite's 4.3): the same bits at two zooms of one package, and
 /// so the stroke's coincidence test (cpp/curve's manim_points_equal_2d on a subpath's ends in scene
 /// units) joins the same subpaths. A path whose ends lie about 5e-7 apart is one closed subpath in

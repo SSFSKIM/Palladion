@@ -211,9 +211,11 @@ class Writer {
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
-  /// Scene k's overlay header (D18): the view group's world transform as a 2D affine and its
-  /// inherited stroke scale; none without a view group.
-  std::optional<OverlayHeader> header(std::size_t k);
+  /// Scene k's overlay header (D18) for a step holding `draws`: the view group's world transform
+  /// as a 2D affine and its inherited stroke scale; none without a view group, and none when no
+  /// draw is in view, so a step the camera cannot change (HUD only, or everything culled) keys
+  /// as it reads.
+  std::optional<OverlayHeader> header(std::size_t k, std::span<const Draw2* const> draws);
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;

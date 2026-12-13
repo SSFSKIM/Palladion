@@ -195,7 +195,8 @@ struct OverlayHeader {
 };
 
 /// One shutter step's overlay section: its header, present exactly when the composition has a
-/// view group, and its draws in resolved paint order. The draws, and the order that lists them,
+/// view group and the step holds a draw in view (a step the camera cannot change keys without
+/// one), and its draws in resolved paint order. The draws, and the order that lists them,
 /// live in blocks the step holds (`blocks`), which may be shared with other steps and frames: steps
 /// that differ only by the camera share one order. `list` is the draws' list hash and `hash` the
 /// step's (over the header and `list`), so steps that differ only by the camera have equal lists.

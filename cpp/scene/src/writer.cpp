@@ -1003,7 +1003,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
                  static_cast<long long>(ctx_.frame), ctx_.steps, k);
     std::abort();
   }
-  auto out = make_overlay_step(std::move(list), std::move(blocks), header(k), hash);
+  std::optional<OverlayHeader> h = header(k, list);
+  auto out = make_overlay_step(std::move(list), std::move(blocks), h, hash);
   const auto t2 = std::chrono::steady_clock::now();
   counts.overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
   counts.overlay_hash_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t1).count());
@@ -1022,11 +1023,14 @@ std::shared_ptr<const OverlayStep> Writer::oracle_step(std::size_t k) {
   std::vector<const Draw2*> list;
   list.reserve(block->size());
   for (const Draw2& d : *block) list.push_back(&d);
-  return make_overlay_step(std::move(list), {std::move(block)}, header(k));
+  std::optional<OverlayHeader> h = header(k, list);
+  return make_overlay_step(std::move(list), {std::move(block)}, h);
 }
 
-std::optional<OverlayHeader> Writer::header(std::size_t k) {
+std::optional<OverlayHeader> Writer::header(std::size_t k, std::span<const Draw2* const> draws) {
   if (e_.view_group == eval::kWorldFrame) return std::nullopt;
+  if (std::none_of(draws.begin(), draws.end(), [](const Draw2* d) { return d->place == Place::InView; }))
+    return std::nullopt;
   const EvaluatedNode& g = node(*scenes_[k], e_.view_group);
   return OverlayHeader{eval::affine2(g.world), g.stroke_scale};
 }
@@ -1043,10 +1047,10 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
       for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && r.finite;
     std::shared_ptr<const OverlayStep> list(ctx_.resident_pin, &r.step);
-    if (e_.view_group == eval::kWorldFrame)
+    if (!header(0, list->draws))
       steps.push_back(std::move(list));
     else  // the list holds still; the camera is the header's, per step
-      for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(with_header(list, header(k)));
+      for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(with_header(list, header(k, list->draws)));
   } else {
     for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(overlay_step(k));
   }

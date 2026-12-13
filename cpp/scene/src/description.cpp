@@ -244,6 +244,10 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     for (std::size_t j = 0; j < s->draws.size(); ++j)
       if (s->draws[j] && s->draws[j]->place == Place::InView && !s->header)
         in.fail(at + ".draws[" + std::to_string(j) + "]", "a draw in view in a step with no header");
+    // The converse: a header over a step with no draw in view would key a camera nothing shows.
+    if (s->header && std::none_of(s->draws.begin(), s->draws.end(),
+                                  [](const Draw2* d) { return d && d->place == Place::InView; }))
+      in.fail(at + ".header", "a header over a step with no draw in view");
     steps_whole = steps_whole && whole;
     steps.push_back(s->hash);
   }

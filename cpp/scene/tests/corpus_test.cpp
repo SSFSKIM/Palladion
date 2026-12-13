@@ -1,6 +1,7 @@
 // N1's corpus (the plan's D9): a named fixture for each branch of the two mirrors (the record
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -133,10 +134,14 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 /// K5.d's re-based form, carried (D11, D18's eighth property). Under a view group that zooms from
 /// 1 to 2,000 over frames 0 to 20, a square at its centre: in view below the switch, and past it
 /// re-based about its anchor, own, per step, as production writes it (its stroke, beyond the frame,
-/// culled). And a square that moves out to 2,000 frame units under a still group, culled past the
-/// switch. Every frame of every mode equals production.
+/// culled). And a square that moves out to 2,000 frame units under a still group, and a still
+/// square under a camera that pans 2,000 frame units away, each culled past the switch. Every frame
+/// of every mode equals production.
 TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
-  for (bool zoom : {true, false}) {
+  enum class Move { Zoom, Out, Pan };
+  for (Move move : {Move::Zoom, Move::Out, Move::Pan}) {
+    const bool zoom = move == Move::Zoom;
+    const char* name = zoom ? "past-switch-zoom" : move == Move::Out ? "past-switch" : "past-switch-pan";
     Package s;
     Spans span{s, {}};
     const auto view = s.group();
@@ -145,12 +150,14 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     styled(s, square);
     if (zoom)
       s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({2000, 2000, 1}));
-    else
+    else if (move == Move::Out)
       s.tween(square, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+    else
+      s.tween(view, P::Translation, span(0, 20), constant({0, 0, 0}), constant({-2000, 0, 0}));
     span.finish(24);
     auto built = build(s);
     ASSERT_TRUE(built);
-    expect_same(zoom ? "past-switch-zoom" : "past-switch", *built);
+    expect_same(name, *built);
     ir::Diagnostics d;
     auto e = eval::SceneEvaluator::create(*built->container, d);
     ASSERT_TRUE(e) << messages(d);
@@ -162,15 +169,35 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
       const auto desc = w.describe(f, 1, x);
       EXPECT_TRUE(desc) << messages(x);
       std::vector<Place> out;
-      if (desc)
+      if (desc) {
         for (const Draw2* r : desc->overlay[0]->draws) out.push_back(r->place);
+        // A step left with no draw in view (culled past the switch) carries no header.
+        const bool in_view = std::count(out.begin(), out.end(), Place::InView) > 0;
+        EXPECT_EQ(desc->overlay[0]->header.has_value(), in_view) << "frame " << f;
+      }
       return out;
     };
     EXPECT_EQ(places(0), std::vector<Place>(2, Place::InView));
     EXPECT_EQ(eval::switched_draws(*e), 0u);
     ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
     EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
-    EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << (zoom ? "zoom" : "out");
+    EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << name;
+    if (move != Move::Pan) continue;
+    // The camera alone culls the square: at the first culled position the step has no header and
+    // its draws differ from the neighbouring position's, so its hash does too (no merge by the
+    // header's absence).
+    std::int64_t culled = 1;
+    for (ir::Diagnostics x; culled < 22; ++culled)
+      if (const auto desc = w.describe(culled, 1, x); desc && desc->overlay[0]->draws.empty()) break;
+    ASSERT_LT(culled, 22);
+    ir::Diagnostics x;
+    const auto before = w.describe(culled - 1, 1, x), at = w.describe(culled, 1, x);
+    ASSERT_TRUE(before && at) << messages(x);
+    EXPECT_FALSE(before->overlay[0]->draws.empty());
+    EXPECT_TRUE(before->overlay[0]->header);
+    EXPECT_FALSE(at->overlay[0]->header);
+    EXPECT_NE(before->overlay[0]->hash, at->overlay[0]->hash);
+    EXPECT_NE(before->digest, at->digest);
   }
 }
 
@@ -187,10 +214,12 @@ TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
     make(s);
     auto built = build(s);
     ASSERT_TRUE(built) << name;
-    expect_same(name, *built);
+    const std::vector<VerifyResult> r = expect_same(name, *built);
     if (std::string_view(name) != "k5d-panned-crossing") continue;
     // The crossing: in view while plain; past the switch the decision is re-based and the plot,
-    // panned off the view, culled: no draw, as production writes none.
+    // panned off the view, culled: no draw, as production writes none. A culled step carries no
+    // header, so the camera panning over it splits no production key.
+    for (const VerifyResult& x : r) EXPECT_EQ(x.split_view, 0u) << summary(x);
     ir::Diagnostics d;
     const auto o = OpenedScene::open(built->file, d);
     ASSERT_TRUE(o) << messages(d);
@@ -199,7 +228,9 @@ TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
     std::size_t empty = 0;
     for (std::int64_t f = 0; f < 21; ++f)
       if (const auto desc = w.describe(f, 1, d)) {
-        empty += desc->overlay[0]->draws.empty();
+        const bool none = desc->overlay[0]->draws.empty();
+        empty += none;
+        if (none) EXPECT_FALSE(desc->overlay[0]->header) << "frame " << f;
         for (const Draw2* r : desc->overlay[0]->draws) seen.insert(r->place);
       }
     EXPECT_EQ(seen, std::set<Place>{Place::InView}) << messages(d);

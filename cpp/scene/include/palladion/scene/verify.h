@@ -48,8 +48,9 @@ struct VerifyResult {
   /// Frames production (the oracle) was asked for.
   std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
-  /// Such classes whose frames differ by their overlay headers alone (D18: a camera that moves by
-  /// less than a float32 step of every transform), allowed and not in ok(); any other is `split`.
+  /// Such classes whose frames differ by their overlay headers alone, each frame holding a draw in
+  /// view (D18: a camera that moves by less than a float32 step of every transform), allowed and
+  /// not in ok(); any other is `split`.
   std::uint64_t split_view = 0;
   bool view_group = false;   // a described frame had an overlay header
   /// The composed values compared with production under the bound, and the largest difference

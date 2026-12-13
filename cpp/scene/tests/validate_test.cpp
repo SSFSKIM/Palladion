@@ -125,6 +125,11 @@ TEST(SceneValidate, EveryHashIsItsRecords) {
   EXPECT_TRUE(names(p, "overlay.steps[0].draws[1]: a draw in view in a step with no header")) << messages(p);
   const ir::Diagnostics h = validate_description(*with_step(*d, 0, placed, OverlayHeader{}), 1);
   EXPECT_FALSE(names(h, "overlay.steps[0].draws[1]: a draw in view")) << messages(h);
+  EXPECT_FALSE(names(h, "overlay.steps[0].header")) << messages(h);
+  // And the converse: a header only over a step holding a draw in view, so a step the camera cannot
+  // change (HUD only, or everything culled) has one key whatever the camera.
+  const ir::Diagnostics hud = validate_description(*with_step(*d, 0, two_draws, OverlayHeader{}), 1);
+  EXPECT_TRUE(names(hud, "overlay.steps[0].header: a header over a step with no draw in view")) << messages(hud);
 
   // Generated geometry named by a hash that is not its Path32's.
   std::vector<Draw2> misnamed = {*d->overlay[0]->draws[0]};
