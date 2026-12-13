@@ -37,18 +37,22 @@
 // them (each coordinate to float32), placed in scene units by the draw's scene map
 // (curve::scene_map: Draw2D.scene_map where the draw carries one, else its transform) in
 // double. That test is not symmetric, and it is taken first then last. Where the clip cuts
-// such a subpath and writes both its first point and its last as they are (its first and
-// last segments kept, not cut at those ends), the run that ends at the last point is
-// written before the run that starts at the first and joined to it: one run, the seam a
-// vertex inside it, so the stroker draws its join there; the new run's ends are cuts on
-// the box, off screen as any cut end is. The clip takes the same test, on the same
-// values: the points it writes, narrowed, through `to_scene` (clip_curve), in
-// stroke_draw's order of operations (curve_clip.cpp stroker_closes). Both ends are kept,
-// the line between them the one the stroker's close draws, unless they are the same
-// doubles (then once). A subpath the clip does not cut is written with its verbs and
-// points as they are, so the stroker decides its closure and its snap itself; nothing is
-// welded across subpaths, and no Close is added or dropped (a path with one is not cut).
-// Where the seam lies outside the box there is no join to keep, and none is made.
+// such a subpath, it cuts the stroker's closing edge too, the line from its last point to
+// its first, as it cuts an authored segment (none where the two are the same doubles: it
+// has no length), so what of that edge the box holds is drawn, whether or not any authored
+// segment reaches the box (TheStrokersClosingEdgeIsCutAsAnAuthoredSegmentIs). Then, where
+// the run that ends at the first point as given (the closing edge's end, or the last
+// segment's when the ends are the same doubles) and the run that starts there are two, the
+// first is written before the second and joined to it: one run, the seam a vertex inside
+// it, so the stroker draws its join there; the new run's ends are cuts on the box, off
+// screen as any cut end is. The clip
+// takes the same test, on the same values: the points it writes, narrowed, through
+// `to_scene` (clip_curve), in stroke_draw's order of operations (curve_clip.cpp
+// stroker_closes). Both ends are kept, the line between them the one the stroker's close
+// draws, unless they are the same doubles (then once). A subpath the clip does not cut is
+// written with its verbs and points as they are, so the stroker decides its closure and its
+// snap itself; nothing is joined across subpaths, and no Close is added or dropped (a path
+// with one is not cut). Where the closing edge lies outside the box, nothing of it is drawn.
 // Limits, named: (1) ends that pass the test but whose device points differ by less than
 // one step of Cairo's 1/256 grid are snapped together by the stroker when the subpath is
 // whole (stroke_draw), and the clip, which never sees device pixels, keeps the line

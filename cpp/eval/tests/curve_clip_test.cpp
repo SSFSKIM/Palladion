@@ -115,6 +115,17 @@ TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
   EXPECT_TRUE(none.empty());
   // A run that leaves and comes back: two runs, one bounds.
   check(polyline({{V::MoveTo, {-5, 0}}, {V::LineTo, {0, 1e9}}, {V::LineTo, {5, 0}}, {V::LineTo, {6, 1}}}), "two runs");
+  // A closed subpath the clip cuts and welds (the closure): its runs are reordered, the run back to
+  // the seam written first, so the bounds are the pass over the welded runs. The first point, -0, is
+  // written first and the last, +0, then (+0, then -0 for the closing edge) once welded: x's
+  // minimum is +0.
+  const auto seam = polyline({{V::MoveTo, {-0.0, 0}}, {V::LineTo, {20, 0}}, {V::LineTo, {0.0, 0}}});
+  const auto out = clip_curve(seam, bounds_of(*seam), kIdentity, half);
+  ASSERT_EQ(out->points, (std::vector<double>{10, 0, 0, 0, -0.0, 0, 10, 0}));
+  EXPECT_FALSE(std::signbit(out->points[2]));
+  EXPECT_TRUE(std::signbit(out->points[4]));
+  const Bounds welded = check(seam, "welded about -0 and +0");
+  EXPECT_FALSE(std::signbit(welded.min[0]));
 }
 
 TEST(CurveClip, AnIncompletePathPassesUntouched) {
@@ -434,6 +445,67 @@ TEST(CurveClip, TheWeldClosesWhereTheStrokerClosesTheUncutCurve) {
     const bool closed = drawn.verbs() != open.verbs() || drawn.points() != open.points();
     EXPECT_EQ(welded, closed);
   }
+}
+
+TEST(CurveClip, TheStrokersClosingEdgeIsCutAsAnAuthoredSegmentIs) {
+  // A subpath the stroker closes draws its closing edge, from its last point to its first, whether or
+  // not any authored edge reaches the box: the clip cuts that edge as it cuts the others. The review's
+  // case: three sides of a square 0.625 across, scaled by 1024 (640 out), against a box of half
+  // extents 512. Its authored edges all lie outside. Its ends, (0, -0.625) and (0, 0.625), are 1.25
+  // apart, which the stroker's test passes under a scene map placing them about y = 131072 (its
+  // relative term there is about 1.31). So the closing edge, x = 0 from y = 640 to -640, is drawn
+  // from 512 to -512, as the stroker draws it from the whole curve; trunk drew it whole.
+  const Mat4 big = {1024, 0, 0, 0, 0, 1024, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const curve::Affine lifted{1, 0, 0, 1, 0, 131072};
+  const std::array<double, 2> half{512, 512};
+  auto sides = [](double x) {
+    return polyline({{V::MoveTo, {x, -0.625}},
+                     {V::LineTo, {x + 0.625, -0.625}},
+                     {V::LineTo, {x + 0.625, 0.625}},
+                     {V::LineTo, {x, 0.625}}});
+  };
+  ASSERT_TRUE(curve::manim_points_equal_2d(0, 131072 - 0.625, 0, 131072 + 0.625));
+  const auto p = sides(0);
+  const auto edge = clip_curve(p, bounds_of(*p), big, lifted, half);
+  EXPECT_EQ(edge->verbs, verbs({V::MoveTo, V::LineTo}));
+  ASSERT_EQ(edge->points.size(), 4u);
+  EXPECT_EQ(edge->points[0], 0);
+  EXPECT_NEAR(edge->points[1], 0.5, 1e-12);
+  EXPECT_EQ(edge->points[2], 0);
+  EXPECT_NEAR(edge->points[3], -0.5, 1e-12);
+  // Ends the stroker keeps apart (its scene map the world's, 1280 apart): nothing reaches the box.
+  EXPECT_TRUE(clip_curve(p, bounds_of(*p), big, half)->verbs.empty());
+  // The closing edge outside the box as well: nothing is drawn.
+  const auto beyond = sides(0.55);
+  EXPECT_TRUE(clip_curve(beyond, bounds_of(*beyond), big, lifted, half)->verbs.empty());
+  // The last point outside and the first inside: the closing edge's piece, from the box to the first
+  // point, is joined to the run that leaves from it, one run through the seam.
+  const double inner = 9.999999, outer = 10.000001;
+  ASSERT_TRUE(curve::manim_points_equal_2d(double(float(inner)), 0, double(float(outer)), 0));
+  ASSERT_TRUE(curve::manim_points_equal_2d(double(float(outer)), 0, double(float(inner)), 0));
+  const auto in_first = polyline(
+      {{V::MoveTo, {inner, 0}}, {V::LineTo, {inner, 1e3}}, {V::LineTo, {outer, 1e3}}, {V::LineTo, {outer, 0}}});
+  const auto a = clip_curve(in_first, bounds_of(*in_first), kIdentity, {10, 10});
+  EXPECT_EQ(a->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+  ASSERT_EQ(a->points.size(), 6u);
+  EXPECT_NEAR(a->points[0], 10, 1e-9);  // the closing edge's crossing
+  EXPECT_EQ(a->points[1], 0);
+  EXPECT_EQ(a->points[2], inner);  // the seam, once
+  EXPECT_EQ(a->points[3], 0);
+  EXPECT_EQ(a->points[4], inner);
+  EXPECT_NEAR(a->points[5], 10, 1e-9);
+  // The last point inside and the first outside: the last run goes on along the closing edge to the box.
+  const auto out_first = polyline(
+      {{V::MoveTo, {outer, 0}}, {V::LineTo, {outer, 1e3}}, {V::LineTo, {inner, 1e3}}, {V::LineTo, {inner, 0}}});
+  const auto b = clip_curve(out_first, bounds_of(*out_first), kIdentity, {10, 10});
+  EXPECT_EQ(b->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+  ASSERT_EQ(b->points.size(), 6u);
+  EXPECT_EQ(b->points[0], inner);
+  EXPECT_NEAR(b->points[1], 10, 1e-9);
+  EXPECT_EQ(b->points[2], inner);  // the last point
+  EXPECT_EQ(b->points[3], 0);
+  EXPECT_NEAR(b->points[4], 10, 1e-9);  // the closing edge's crossing
+  EXPECT_EQ(b->points[5], 0);
 }
 
 /// The world x, y of local (x, y) through a matrix's 2D affine.
@@ -2395,6 +2467,57 @@ TEST(CurveClip, TheWeldReadsTheSplitBetweenTheViewAndTheNode) {
   ASSERT_EQ(stroke_draws(b).size(), 1u);
   EXPECT_EQ(subpaths_of(*stroke_draws(a)[0]), 2u);
   EXPECT_EQ(subpaths_of(*stroke_draws(b)[0]), 1u);
+}
+
+TEST(CurveClip, AClosedCurveWhoseEdgesMissTheBoxDrawsItsClosingEdge) {
+  // The review's case through the snapshot: a 4 x 4 frame (a box of half extents 512); a view group
+  // scaled by 1024 and moved by -2^27 in y over a node moved by 2^17, so the node's world is the scale
+  // alone and its scene map the node's move; three sides of a square 0.625 across (640 out), its
+  // TrimEnd held at 1. Its authored edges all miss the box; its ends, 1.25 apart about y = 2^17, pass
+  // the stroker's test, so its closing edge, x = 0 from y = 640 to -640, runs through the frame. Its
+  // magnitude is below K5.d's switch: the plain form. The draw holds that edge from 512 to -512. With
+  // the square moved to x = 0.55 (563 out) the closing edge misses the box too, and nothing is drawn.
+  auto frame = [](double x) {
+    Package s;
+    s.pkg->composition->frame_size = std::make_unique<S::Vec2>(4, 4);
+    s.t().root = s.frames(2);
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({1024, 1024, 1}));
+    s.base(view, P::Translation, constant({0, -0x1p27, 0}));
+    const auto node = s.group(view);
+    s.base(node, P::Translation, constant({0, 0x1p17, 0}));
+    const auto plot = s.sampled(node, 0, 1, 2, {x, -0.625, x + 0.625, -0.625, x + 0.625, 0.625, x, 0.625});
+    k5d_clip_detail::stroke(s, plot);
+    s.base(plot, P::TrimEnd, constant({1}));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    std::vector<std::uint8_t> bytes;
+    if (!b) return bytes;
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    if (!e) return bytes;
+    EXPECT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+    const std::uint64_t before = switched_draws(*e);
+    bytes = snapshot_of(*e, 0);
+    EXPECT_EQ(switched_draws(*e), before);  // plain
+    return bytes;
+  };
+  ASSERT_TRUE(curve::manim_points_equal_2d(0, 0x1p17 - 0.625, 0, 0x1p17 + 0.625));
+  const auto bytes = frame(0);
+  const auto draws = stroke_draws(bytes);
+  ASSERT_EQ(draws.size(), 1u);
+  const auto* g = draws[0]->geometry_as_InlinePath();
+  ASSERT_TRUE(g);
+  ASSERT_EQ(g->verbs()->size(), 2u);
+  EXPECT_EQ(g->verbs()->Get(0), std::uint8_t(V::MoveTo));
+  EXPECT_EQ(g->verbs()->Get(1), std::uint8_t(V::LineTo));
+  EXPECT_EQ(g->points()->Get(0)->x(), 0.0f);
+  EXPECT_NEAR(g->points()->Get(0)->y(), 0.5f, 1e-6);
+  EXPECT_EQ(g->points()->Get(1)->x(), 0.0f);
+  EXPECT_NEAR(g->points()->Get(1)->y(), -0.5f, 1e-6);
+  const auto none = frame(0.55);
+  EXPECT_TRUE(stroke_draws(none).empty());
 }
 
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {

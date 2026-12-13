@@ -295,29 +295,62 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   // in a finite box is a finite image in it, so neither end is far or extreme); any other segment
   // is passed to cut_line, so the loop's common case is no call.
   const int box_bit = finite(half[0], half[1]) ? 0 : 16;  // folded into the outcodes' test: one branch
-  // The closure (curve_clip.h): the subpath being written starts at input point `sub` and at output
-  // verb `sub_out`; its last run starts at output verb `last_run`; `runs` it has; `from_first`, its
-  // first run starts at its first point as given. When the subpath ends (before `end`), a subpath
-  // the stroker closes that the clip cut, keeping its first point and its last as they are, has its
-  // last run moved before its first and joined to it: one run, the seam inside it. Its last point
-  // and first both stay unless they are the same doubles, and then once.
+  // One segment of the subpath being written, decided alone: a segment not drawn ends the run, and
+  // the next starts after it. `first`: the subpath's first segment. A segment dropped or cut marks
+  // the subpath cut.
+  // The closure (curve_clip.h): the subpath being written starts at input point `sub` (its outcode
+  // `code_first`) and at output verb `sub_out`; its last run starts at output verb `last_run`;
+  // `runs` it has; `from_first`, its first run starts at its first point as given; `cut`, a segment
+  // of it was dropped or cut, so it is not written as it is.
   std::size_t sub = 0, sub_out = 0, last_run = 0, runs = 0;
-  bool from_first = false;
-  auto weld = [&](std::size_t end) {
-    if (runs < 2 || !from_first || !pen ||
-        !stroker_closes(to_scene, pts[2 * sub], pts[2 * sub + 1], pts[2 * end - 2], pts[2 * end - 1]))
+  bool from_first = false, cut = false, welded = false;
+  int code_first = 0;
+  auto segment = [&](double x0, double y0, int code0, double x1, double y1, int code1,
+                     bool first) __attribute__((always_inline)) {
+    std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code1)
+    if (!(code0 | code1 | box_bit)) {
+      if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
+        c = LineCut{{x0, y0}, {x1, y1}, false, false};
+    } else if (!(code0 & code1)) {
+      c = cut_line(m, half, x0, y0, x1, y1, grown_box_drops);
+    }
+    if (!c) {
+      pen = false;
+      cut = true;
       return;
+    }
+    const auto& [p0, p1, c0, c1] = *c;
+    cut = cut || c0 || c1;
+    if (!pen || c0) {
+      if (!runs) from_first = first && !c0;
+      last_run = out->verbs.size();
+      ++runs;
+      put(S::PathVerb::MoveTo, p0[0], p0[1]);
+    }
+    put(S::PathVerb::LineTo, p1[0], p1[1]);
+    pen = !c1;
+  };
+  // When a subpath that draws ends (before input point `end`, its last point's outcode `code_last`):
+  // one the clip cut that the stroker closes has its closing edge, from its last point to its
+  // first, cut as an authored segment is (none where the two are the same doubles: it has no
+  // length); then, where its last run ends at its first point as given and its first run starts
+  // there, the last run is moved before the first and joined to it: one run, the seam inside it,
+  // written once (the last run's last point is the first point's own doubles).
+  auto end_subpath = [&](std::size_t end, int code_last) {
+    if (!cut || end - sub < 2) return;
+    const double fx = pts[2 * sub], fy = pts[2 * sub + 1], lx = pts[2 * end - 2], ly = pts[2 * end - 1];
+    if (!stroker_closes(to_scene, fx, fy, lx, ly)) return;
+    if (std::memcmp(&pts[2 * sub], &pts[2 * end - 2], 2 * sizeof(double)) != 0)
+      segment(lx, ly, code_last, fx, fy, code_first, false);
+    if (runs < 2 || !from_first || !pen) return;
     auto& v = out->verbs;
     auto& q = out->points;
     const std::size_t seam = sub_out + (v.size() - last_run);  // the first run's MoveTo, once moved
     std::rotate(v.begin() + std::ptrdiff_t(sub_out), v.begin() + std::ptrdiff_t(last_run), v.end());
     std::rotate(q.begin() + std::ptrdiff_t(2 * sub_out), q.begin() + std::ptrdiff_t(2 * last_run), q.end());
-    if (std::memcmp(&pts[2 * sub], &pts[2 * end - 2], 2 * sizeof(double)) == 0) {
-      v.erase(v.begin() + std::ptrdiff_t(seam));
-      q.erase(q.begin() + std::ptrdiff_t(2 * seam), q.begin() + std::ptrdiff_t(2 * seam + 2));
-    } else {
-      v[seam] = std::uint8_t(S::PathVerb::LineTo);
-    }
+    v.erase(v.begin() + std::ptrdiff_t(seam));
+    q.erase(q.begin() + std::ptrdiff_t(2 * seam), q.begin() + std::ptrdiff_t(2 * seam + 2));
+    welded = true;
   };
   int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
@@ -325,38 +358,26 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     const int code0 = code;
     code = outcode(m.x(x1, y1), m.y(x1, y1), half);
     if (path->verbs[i] != std::uint8_t(S::PathVerb::LineTo) || i == 0) {
-      if (i) weld(i);
-      sub = i, sub_out = out->verbs.size(), runs = 0, from_first = false;
+      if (i) end_subpath(i, code0);
+      sub = i, sub_out = out->verbs.size(), runs = 0, from_first = false, cut = false, code_first = code;
       // A run's first point: kept alone only where it stays alone and inside.
       pen = false;
       const bool alone = i + 1 == path->verbs.size() || path->verbs[i + 1] != std::uint8_t(S::PathVerb::LineTo);
       if (alone && !code && f32(x1, y1)) put(S::PathVerb::MoveTo, x1, y1);
       continue;
     }
-    // Each segment decided alone: a segment not drawn ends the run, and the next starts after it.
-    const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
-    std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code)
-    if (!(code0 | code | box_bit)) {
-      if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
-        c = LineCut{{x0, y0}, {x1, y1}, false, false};
-    } else if (!(code0 & code)) {
-      c = cut_line(m, half, x0, y0, x1, y1, grown_box_drops);
-    }
-    if (!c) {
-      pen = false;
-      continue;
-    }
-    const auto& [p0, p1, c0, c1] = *c;
-    if (!pen || c0) {
-      if (!runs) from_first = i == sub + 1 && !c0;
-      last_run = out->verbs.size();
-      ++runs;
-      put(S::PathVerb::MoveTo, p0[0], p0[1]);
-    }
-    put(S::PathVerb::LineTo, p1[0], p1[1]);
-    pen = !c1;
+    segment(pts[2 * i - 2], pts[2 * i - 1], code0, x1, y1, code, i == sub + 1);
   }
-  weld(path->verbs.size());
+  end_subpath(path->verbs.size(), code);
+  if (welded) {  // the runs were reordered: the bounds again, as a pass over what is returned takes them
+    lo_x = lo_y = kInf, hi_x = hi_y = -kInf;
+    for (std::size_t k = 0; k < out->points.size(); k += 2) {
+      lo_x = std::min(lo_x, out->points[k]);
+      lo_y = std::min(lo_y, out->points[k + 1]);
+      hi_x = std::max(hi_x, out->points[k]);
+      hi_y = std::max(hi_y, out->points[k + 1]);
+    }
+  }
   if (cut_bounds) {
     *cut_bounds = Bounds{};
     if (!out->points.empty()) {
