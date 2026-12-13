@@ -910,6 +910,7 @@ public:
     virtual bool settled(uint32_t segment) const = 0;
     // Refused: the rule broken, or the slot's or range's label and the budget that refused it.
     virtual std::string refusal() const = 0;
+    // A recording refused at record has none: lists() is 0, and list() is null.
     virtual uint32_t lists() const = 0;
     virtual uint32_t segments() const = 0;
     virtual List* list(uint32_t i) = 0;

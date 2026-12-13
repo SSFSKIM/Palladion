@@ -484,7 +484,7 @@ public:
             if (!m.handle) continue;
             const GraphT& t = w_.graphs[m.graph];
             const bool live = m.stop == Stop::None && !m.failed;
-            if (w_.fine && !m.atRecord) {  // a recording refused at record has no lists to open (below)
+            if (w_.fine && !m.atRecord) {  // a recording refused at record has no lists (gpu.h, Recording::lists)
                 // A list's first pass, on a live recording and (refused, counting nothing) on a stopped one.
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
                     if (!m.begun[l] && !m.ended[l] && int(t.listSeg[l]) >= m.next)
@@ -838,9 +838,9 @@ private:
             // gpu.h, Device::record: "a Recording already Refused with the rule broken (a counted error, delivered by
             // its onDone)"; onDone: "at once when it had submitted none".
             if (refusal.empty()) disagree("a recording refused at record names no rule");
-            if (w_.fine)
-                unstated("the lists of a recording refused at record [the core gives lists() " +
-                         std::to_string(rec->lists()) + ", list(0) " + (rec->list(0) ? "a list" : "null") + "]");
+            // gpu.h, Recording::lists: "A recording refused at record has none: lists() is 0, and list() is null."
+            if (rec->lists() != 0 || rec->list(0) != nullptr)
+                disagree("a recording refused at record has lists (" + std::to_string(rec->lists()) + ")");
             if (d.errorCount() != errs + 1)
                 disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
             m.atRecord = true, m.stop = Stop::Refused;

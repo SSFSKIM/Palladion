@@ -3711,6 +3711,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             }
         }
         if (!r->live() && r->state_ != RecordingState::Done) forgetLive(*r);
+        // gpu.h, Recording::lists: a recording refused at record has none (none has opened a pass: no native list).
+        if (r->state_ == RecordingState::Refused) r->lists_.clear();
     }
     runAll(d);
     // The caller's handle: its last release drops the recording at once (gpu.h, Recording::drop), whatever else holds
