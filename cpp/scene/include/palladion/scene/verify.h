@@ -116,7 +116,7 @@ std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, 
 /// width), whether the two narrowings differ, by one unit in the last place or by more.
 struct ViewFormCounts {
   std::uint64_t frames = 0, instants = 0;  // the frames, and the shutter-step instants evaluated
-  std::uint64_t draws = 0;                 // nodes drawn in view (a fill or a stroke shows), per instant
+  std::uint64_t draws = 0;  // nodes drawn in view (a fill or a stroke shows, with geometry the writer writes), per instant
   std::uint64_t past_switch_world = 0, past_switch_composed = 0;  // decisions past the switch, each way
   std::uint64_t other_form = 0;  // draws whose decision is another form under the composed world
   std::uint64_t values = 0;      // float32 values compared: six per record written plain, and a width per stroke

@@ -671,6 +671,58 @@ TEST(SceneGenerators, TheSecondFigureCountsEachDrawInViewBothWays) {
   EXPECT_EQ(c->draws, 0u);
 }
 
+/// The second figure counts only what the writer writes: a trail before its first held segment and
+/// a plot past K5.d's switch whose parts are all culled are no draws, so per frame its count of
+/// draws in view equals the nodes the description writes in view or own.
+TEST(SceneGenerators, TheSecondFigureCountsOnlyWhatTheWriterWrites) {
+  auto emitted = [](const Built& b, std::int64_t frames) {
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b.file, d);
+    EXPECT_TRUE(o) << messages(d);
+    if (!o) return std::uint64_t(0);
+    Worker w(o);
+    std::uint64_t n = 0;
+    for (std::int64_t f = 0; f < frames; ++f) {
+      const auto desc = w.describe(f, 1, d);
+      EXPECT_TRUE(desc) << messages(d);
+      if (!desc) continue;
+      std::set<std::uint32_t> nodes;
+      for (const Draw2* r : desc->overlay[0]->draws)
+        if (r->place != Place::Direct) nodes.insert(r->entity);
+      n += nodes.size();
+    }
+    return n;
+  };
+  {  // the trails before their first clip (frame 0), under a panning view group
+    auto b = trailed(3, nullptr, false, true);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto c = view_form_counts(b->file, 1, 0, 1, d);
+    ASSERT_TRUE(c) << messages(d);
+    EXPECT_EQ(c->draws, emitted(*b, 1));
+  }
+  {  // a stroke-only plot past the switch, culled (out of the view), beside a square
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.tween(view, P::Translation, span(0, 4), constant({0, 0, 0}), constant({0.25, 0, 0}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(view, t, sin(t * 3.0), -1, 1);
+    styled(s, plot, 0.03, 0);
+    s.base(plot, P::Translation, constant({3000, 0, 0}));
+    styled(s, s.path(view, unit_square()));
+    span.finish(4);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto c = view_form_counts(b->file, 1, 0, 4, d);
+    ASSERT_TRUE(c) << messages(d);
+    EXPECT_EQ(c->draws, emitted(*b, 4));
+    EXPECT_EQ(c->draws, 4u);  // the square alone
+  }
+}
+
 /// Presence (D18): the description decides a stroke in view on its width below the group, and a
 /// stroke that does not show after composing is dropped by trunk's stroke_shows on the composed
 /// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale
@@ -733,7 +785,8 @@ TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw)
       EXPECT_EQ(!a->Get(j)->stroke(), !c->Get(j)->stroke()) << "frame " << f << ", draw " << j;
     }
     // Every stroke in view is in the description while the group's scale is not 0 (in view, or own
-    // where a factor is infinite), but the one whose width is NaN; none once the scale is 0.
+    // where a factor is infinite), but the one whose width is NaN. A group stroke scale of exactly 0
+    // writes every stroke in view own, so absent, as production draws none.
     std::size_t strokes = 0;
     for (const Draw2* r : desc->overlay[0]->draws) strokes += r->stroke.has_value();
     EXPECT_EQ(strokes, f >= 8 ? 0u : f >= 4 ? 6u : 7u) << "frame " << f;

@@ -70,7 +70,26 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
         const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
         const bool strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
         if (!fills && !strokes) continue;
-        ++out.draws;
+        // Only a draw the writer writes (Writer::draws, geometry, rebased_draws): in the plain form,
+        // a resolved path whose geometry (a clipped plot's cut by its world) narrows to something, a
+        // resource, a trail with a held range; re-based, a part written (not culled or empty).
+        bool written = false;
+        switch (n.geometry.kind) {
+          case NodeGeometry::Kind::Path: {
+            if (!n.geometry.path || !n.geometry.path->complete) break;
+            const std::shared_ptr<const eval::EvaluatedPath> drawn = eval::drawn_path(e, n, i);
+            written = drawn && !eval::narrowed_path(*drawn).verbs.empty();
+            break;
+          }
+          case NodeGeometry::Kind::PathResource:
+            written = true;
+            break;
+          case NodeGeometry::Kind::Trail:
+            written = eval::held_range(*p.trail, n.geometry).has_value();
+            break;
+          default:
+            break;
+        }
         const std::array<double, 6> world = eval::affine2(n.world);
         const std::array<double, 6> composed =
             composed_affine(header, eval::affine2(e.relative(sc, i, e.view_group, eval::Activation{})));
@@ -114,10 +133,16 @@ std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> pac
           in.reach = strokes ? eval::stroke_reach(e, n, i) : 0;
           in.frame_size = e.frame_size;
           in.form = form;
-          return eval::decide_rebase(in).form;
+          return eval::decide_rebase(in);
         };
-        const auto by_world = decide(world), by_composed = decide(composed);
         using Form = eval::RebaseDecision::Form;
+        using Part = eval::RebaseDecision::Part;
+        const eval::RebaseDecision world_decision = decide(world);
+        const Form by_world = world_decision.form, by_composed = decide(composed).form;
+        if (by_world == Form::Rebased)
+          written = world_decision.fill.part == Part::Written || world_decision.stroke.part == Part::Written;
+        if (!written) continue;
+        ++out.draws;
         out.past_switch_world += by_world != Form::Plain;
         out.past_switch_composed += by_composed != Form::Plain;
         out.other_form += by_world != by_composed;

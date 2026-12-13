@@ -233,9 +233,10 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     ASSERT_TRUE(built);
     expect_same(name, *built);
     ir::Diagnostics d;
-    // D18's second figure: past the switch both ways, the decision's form the same each way here.
+    // D18's second figure: past the switch both ways, the decision's form the same each way here
+    // (the zoom's square written re-based; the others culled there, and so not counted).
     if (const auto c = view_form_counts(built->file, 1, 0, -1, d)) {
-      if (move != Move::Out) EXPECT_GT(c->past_switch_world, 0u) << name;
+      if (zoom) EXPECT_GT(c->past_switch_world, 0u) << name;
       EXPECT_EQ(c->past_switch_composed, c->past_switch_world) << name;
       EXPECT_EQ(c->other_form, 0u) << name;
     } else {

@@ -525,6 +525,7 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
 
 void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
                    std::vector<Draw2>& out, const Scene* scene, std::size_t k) {
+  drew_by_range_ = false;  // what overlay_step takes into Kept::Node::by_range, whatever returns early
   if (!eval::opacity_shows(n.opacity)) return;
   if (prep(i).lattice) return lattice(n, i, out, scene, k);
   Place place = placement_of(i, scene);

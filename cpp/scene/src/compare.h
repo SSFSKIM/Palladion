@@ -46,8 +46,18 @@
 // written own, and one outside its width budget has its stroke written own):
 //   header (W_g):         up_g + t_up(g) <= kHeaderUp,  dn_g + t_dn(g) <= kHeaderDown;
 //   record (L_1 .. L_n):  Σ up_m + max t_up <= kRecordUp,  Σ dn_m + max t_dn <= kRecordDown,  n <= kRecordDepth.
-// Then every term is at least 2^-(256 + 766) = 2^-1022 (normal) and at most 2^(256 + 448), and a
-// component sums at most 4^(n+1) terms, so every partial sum is below 2^(704 + 2 x 65) = 2^834.
+// Then every term of the fully expanded product is at least 2^-(256 + 766) = 2^-1022 (normal) and at
+// most 2^(256 + 448), and a component sums at most 4^(n+1) terms, so every partial sum is below
+// 2^(704 + 2 x 65) = 2^834. These bound the expanded monomials, not the operands eval::multiply
+// takes: a partial product's entry is a sum, and cancellation inside a prefix can leave it below
+// every monomial it sums. So the normal-product guarantee holds absent cancellation within a prefix;
+// at the extreme of the budgets cancellation can reach gradual underflow (a 45-degree turn at a
+// scale of 2^-255 in the header, another 45-degree turn below it, then a scale of 2^-765: entries
+// near 2^-1072). That needs scales near 2^-1000, which no ordinary scene has. Its size: an
+// underflowing product carries at most 2^-1075 absolute; the later factors inside the budgets
+// magnify it at most 2^(256 + 448) times 4^65 (the terms a component sums) = 2^834, and at most
+// 64 x 65 < 2^13 products can underflow, so the extra error is under 2^(834 + 13 - 1075) = 2^-228,
+// far under the bound's own absolute term (2^-149). The formula is unchanged.
 // The width's terms are products alone: s_g, the n scales below the group and StrokeWidth:
 //   header (s_g):  up <= kScaleUp, dn <= kScaleDown;
 //   record (the n scales and StrokeWidth):  Σ up <= kWidthUp, Σ dn <= kWidthDown,
