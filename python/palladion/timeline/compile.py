@@ -40,7 +40,7 @@ from palladion.core.nodes import FromCurrent
 from palladion.core import timing as T
 from palladion.ir.schema_fb import ExprOp
 
-from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, played
+from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
 from . import owners
 from .presence import PresenceMixin, _Event, _name
@@ -70,20 +70,47 @@ class Clock:
     the group's clock, as `AnimationGroup.begin` begins every member at the group's start:
     what it captures is captured there, and its progress is Manim's member alpha.
     `Compiler.warp` and `Compiler.tween` take one as `during` (a morph's progress clip is
-    a tween of `morph_progress`; its `Morph` node is made `during=clock.interval`)."""
+    a tween of `morph_progress`; its `Morph` node is made `during=clock.interval`).
+
+    Under `Scene(frame_clock="manim")` (F1, the frame-clock plan's B4) a play's leaf, or a
+    lagged group, runs on its root child's frames: `interval` is the child's (the leaf's
+    own where it spans the child), `frames` the child's count, and the clock's progress
+    `p` is first taken to Manim's alpha, `p · scale` with `scale` = the child's length in
+    seconds over the animation's run time, unclamped (the rate function clamps where its
+    decorator does), and exactly 1 at `p` = 1 for a leaf (`snap`: Manim's `finish()`);
+    `own` is then the animation's own interval, what presence and the freeze read. Under
+    the default clock `scale` is None and `own` None."""
 
     interval: T.Interval
     start: Fraction = Fraction(0)
     end: Fraction = Fraction(1)
     frames: int | None = None  # the whole frames the authored length spans at the scene's rate; None where it is not whole
+    scale: float | None = None  # F1: the child's length over the run time (math.inf for a run time of 0)
+    snap: bool = False  # F1: alpha is 1 at progress 1 (a leaf's, never a group's)
+    own: T.Interval | None = None  # F1: the animation's own interval, where `interval` is the child's
+    member: bool = False  # F1: a group member's clock, whose progress Manim clips to [0, 1] (`progress`)
+
+    def alpha(self, p):
+        """Manim's alpha at the clock's progress `p` (F1; `p` itself without a scale)."""
+        if self.scale is None:
+            return p
+        if self.scale == float("inf"):
+            return 1.0
+        from palladion import expr as X
+
+        if isinstance(p, X.Expr):
+            a = p * self.scale
+            return X.where(X.eq(p, 1.0), 1.0, a) if self.snap else a
+        return 1.0 if self.snap and p == 1 else p * self.scale
 
     def progress(self, p):
         """The animation's linear progress at the clock's progress `p` (an expression or a
         number): Manim's `clip((p - start) / (end - start), 0, 1)`; a window of no length
         is 0 before its start and 1 from it, as Manim's group finishes a member of no run
-        time once begun."""
-        if (self.start, self.end) == (0, 1):
-            return p
+        time once begun. Under F1, of the clock's alpha (`alpha`)."""
+        p = self.alpha(p)
+        if (self.start, self.end) == (0, 1) and not (self.member and self.scale is not None):
+            return p  # a leaf played alone keeps its unclipped alpha (Manim's `interpolate(t / run_time)`)
         from palladion import expr as X
 
         s, e = float(self.start), float(self.end)
@@ -227,6 +254,7 @@ class Compiler(PresenceMixin):
             self.places[id(x)] = _Place(parent, index)
         if stand is not item:  # the wrapper's place, anchors and interval are its stand-in's
             self.stood[id(item)] = stand
+            self.__dict__.setdefault("_wrappers", []).append(item)
             item = stand
         self.items.append(item)
         for k, c in enumerate(getattr(item, "items", ())):
@@ -280,7 +308,9 @@ class Compiler(PresenceMixin):
             self.trackers()
             return
         owners.refuse(self)  # the one place the compile reads the owners' table
+        self._check_frame_clock()
         self.present = self._present_now()
+        self._declare()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
@@ -291,11 +321,17 @@ class Compiler(PresenceMixin):
         self.member_group: dict[int, AnimationGroup] = {}  # member id -> the outermost lagged group holding it
         self.clock_writes: list = []  # (node, property, member, its group): a clip on a lagged group's clock
         self.item_of: dict[int, Item] = {}  # core interval id -> the item it is
+        self._f1_items: list = []  # (play, its own interval) whose clock F1 resolves (`_f1_resolve`)
         iv = self.item(root)
         root = played(root)
         if root._at is not None:
             iv = self.at(root, self.core.seq(self.hold(root), iv, label="hold", site=root.site))
         self.core.timeline = iv
+        if self._f1_items:
+            self._f1_resolve()
+        if self.frame_clock == "manim":
+            self._f1_cowrites()  # every root play, read on its own (not through `_f1_items`)
+            self._f1_counts()
         self._emit_base_warps()
         for wid, stand in self.stood.items():  # a pin to a wrapper is one to its stand-in
             if id(stand) in self.intervals:
@@ -319,9 +355,995 @@ class Compiler(PresenceMixin):
         self.presence_trackers: list = []
         self._walk_presence(root, None)
         self.presence()
+        if self.frame_clock == "manim":
+            self._guard()  # once the declarations and `stepped` are closed (G2)
         self.freeze_unwritten()  # after presence: a frozen visibility predicate is the author's, not presence
         self.never_on_screen()
         self.trackers()
+
+    # -- the frame clock (`Scene(frame_clock=...)`; C3's frame-clock plan) ---------------
+    @property
+    def frame_clock(self) -> str:
+        """The scene's frame clock, `"exact"` (the default: the engine's true time) or
+        `"manim"` (Manim's frame loop for a translation: each root child a whole number of
+        Manim's frames, `frames`, and a shorter animation on Manim's progress to its play's
+        end), as `Scene(frame_clock=...)` set it."""
+        return self.s.frame_clock
+
+    def _check_frame_clock(self) -> None:
+        """What the scene's frame clock refuses of the timeline, before anything is made.
+        Under the default clock: a `Wait(frozen_frame=...)`, which means something under
+        Manim's frame clock alone (B8: never accepted and ignored). Under Manim's (F2):
+        what has no fixed count of Manim's frames, or no place in its frame loop: a speech
+        asset, an elastic length, `.at`, `.until`, and a `Sequential` below a `Parallel` or
+        a group. Each names the facts and one thing to do."""
+        for it in self.items:  # a group's timings follow the clock (`_manim_timings` under Manim's)
+            if isinstance(it, AnimationGroup):
+                it._frame_clock = self.frame_clock
+        if self.frame_clock != "manim":
+            for it in self.items:
+                if isinstance(it, Wait) and it.frozen_frame is not None:
+                    raise ValueError(f"Wait(frozen_frame={it.frozen_frame!r}) at {_line(it)}: `Wait(frozen_frame=...)` "
+                                     "takes effect only under Manim's frame clock; this scene uses the default clock. "
+                                     "Set `Scene(frame_clock=\"manim\")`.")
+            return
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+        for n in self.s.narrations:
+            raise NotImplementedError(
+                f"the narration {n.asset_id!r} at {_line(n)} is a speech asset, whose length the build reads from the "
+                f"asset; {clock} plays a translation of Manim's scenes, each child of the root Sequential a fixed "
+                "count of Manim's frames. Build the narrated scene with the default clock: drop "
+                "frame_clock=\"manim\".")
+        _, flat = self._root_children()
+        for it in self.items:
+            name = type(it).__name__
+            if isinstance(it, Animation) and it.length[0] == "elastic":
+                if isinstance(it, Hold):
+                    raise NotImplementedError(
+                        f"Hold() at {_line(it)} is elastic: the solve stretches it, and under {clock} every child of "
+                        "the root Sequential plays a fixed count of Manim's frames. Write a Wait of the seconds it "
+                        "holds in its place.")
+                _, lo, hi = it.length
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} has an elastic run_time ({lo}, {hi}): the solve stretches it, and under "
+                    f"{clock} every animation plays a fixed count of Manim's frames. Give it a fixed run_time.")
+            if it._at is not None:
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} is placed by .at({it._at!r}), which the solve resolves; under {clock} each "
+                    "child of the root Sequential starts where the one before it ends. Remove the .at(...) and put "
+                    "a Wait of the gap before it.")
+            if it._until is not None:
+                raise NotImplementedError(
+                    f"{name} at {_line(it)} is ended by .until({it._until!r}), which the solve resolves; under "
+                    f"{clock} every animation plays a fixed count of Manim's frames. Remove the .until(...) and give "
+                    "it the run_time that ends it there.")
+            if isinstance(it, Sequential) and id(it) not in flat:
+                parent = self.places[id(it)].parent
+                items = ", ".join(_as_member(c) for c in it.items)
+                raise NotImplementedError(
+                    f"the Sequential at {_line(it)} sits below a {type(parent).__name__} (at {_line(parent)}): its "
+                    "later items begin after its root child does, and under " + clock + " every animation of a "
+                    "root child runs on Manim's progress from the child's start. Write it as "
+                    f"`Succession({items})`.")
+        self._admitted_shapes()
+
+    # The groups a play may hold under Manim's frame clock, by exact class (C3's ruling of
+    # 2026-12-12): the four the author composes, and the library's composites each pinned at its
+    # own default parameters by admitted_shapes.out (Blink, whose default is two writers of one
+    # object, is not among them).
+    _ADMITTED_GROUPS = ("AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "Flash",
+                        "ShowPassingFlashWithThinningStrokeWidth", "Circumscribe", "Broadcast")
+
+    def _admitted_shapes(self) -> None:
+        """Under Manim's frame clock, the closed list of what a play may be (C3's rulings of
+        2026-12-12; the frame-clock plan's section 10, page v8), read through `played`, each
+        pinned against the release by admitted_shapes.out: a leaf (a Wait included); a
+        `Parallel` of two leaves or more; an `AnimationGroup`, `LaggedStart` or
+        `LaggedStartMap` of leaves; a `Succession` of leaves in which a remover (`removes()`)
+        is at most its last member; and up to two of these groups as items of that `Parallel`
+        (every pair of the four kinds pinned). A library composite counts as the group it is
+        only where `_ADMITTED_GROUPS` names its class. Everything else is refused by name,
+        failing closed: a group or `Parallel` holding a group or a `Parallel`, another group
+        class, a `Parallel` of three groups or more, a `Parallel` of no item or of one, an
+        empty group, and a `Succession` member before the last that removes or whose removals
+        cannot be read. The first three name the default clock as the way to build the scene
+        today; the next three name the form to write instead; the last names none, since the default clock
+        draws a remover restored at a hand-off too (section 10's known differences, issue #2)."""
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+        today = "Use the default clock to build the scene today: drop frame_clock=\"manim\"."
+
+        def refuse(outer, inner):
+            raise NotImplementedError(
+                f"{type(outer).__name__} at {_line(outer)} holds the {type(inner).__name__} at {_line(inner)}: this "
+                f"build does not yet draw this nesting under {clock}. {today}")
+
+        def admitted(g) -> None:
+            name = type(g).__name__
+            if name not in self._ADMITTED_GROUPS or not type(g).__module__.startswith("palladion."):
+                raise NotImplementedError(
+                    f"{name} at {_line(g)}: this build does not yet draw a {name} under {clock}; the groups it draws "
+                    f"there are {', '.join(self._ADMITTED_GROUPS)}. {today}")
+            if not g.animations:  # before its members are read (the seventh read's finding 3)
+                raise NotImplementedError(
+                    f"{name} at {_line(g)} holds no animation: this build does not draw an empty group under "
+                    f"{clock}, where the release refuses to play one. Give it its animations, or leave it out.")
+            members = [played(m) for m in g.animations]
+            for m in members:
+                if isinstance(m, (AnimationGroup, Parallel, Sequential)):
+                    refuse(g, m)
+            if isinstance(g, Succession):
+                for k, m in enumerate(members[:-1]):
+                    try:
+                        gone = list(m.removes())
+                    except Exception:
+                        gone = None
+                    if gone is None or gone:
+                        h = None if not gone else gone[0]
+                        what = ("its removals cannot be read" if gone is None else
+                                f"it removes {_name(h.node)}" if getattr(h, "node", None) is not None else
+                                f"it removes {type(h).__name__}" if h is not None else "it removes an object it makes")
+                        raise NotImplementedError(
+                            f"{type(m).__name__} at {_line(m)}, member {k + 1} of the {name} at {_line(g)}, is not its "
+                            f"last member and {what}: under {clock} this build does not yet draw a remover inside "
+                            f"a {name} the way the release does (the release keeps what that member removed off "
+                            "the scene from its hand-off on; this build draws it again until the play's end).")
+        for child in self._root_children()[0]:
+            x = played(child)
+            tops = [played(c) for c in x.items] if isinstance(x, Parallel) else [x]
+            if isinstance(x, Parallel) and not tops:  # a play of no animations
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds no item: a Parallel of no item is not among the plays this build "
+                    f"draws under {clock} (Manim refuses a play of no animations). Give it its items, or leave it "
+                    "out.")
+            if isinstance(x, Parallel) and len(tops) == 1:  # the seventh read's finding 1
+                t = tops[0]
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds one item, the {type(t).__name__} at {_line(t)}: a Parallel of one "
+                    f"item is not among the plays this build draws under {clock} (Manim plays a lone animation as "
+                    f"itself, and a lone Wait in a Parallel would come out a frame longer). Write the "
+                    f"{type(t).__name__} itself in place of the Parallel.")
+            for t in tops:
+                if isinstance(t, (Parallel, Sequential)):
+                    refuse(x, t)
+                if isinstance(t, AnimationGroup):
+                    admitted(t)
+            groups = [t for t in tops if isinstance(t, AnimationGroup)]
+            if len(groups) > 2:  # every pair of the four kinds is pinned (admitted_shapes.out); three are not
+                raise NotImplementedError(
+                    f"Parallel at {_line(x)} holds {len(groups)} animation groups ("
+                    + ", ".join(f"the {type(t).__name__} at {_line(t)}" for t in groups)
+                    + f"): this build draws at most two groups in one play under {clock}. {today}")
+
+    # The root's children (B2): the root `Sequential`'s, with every `Sequential` reached only
+    # through `Sequential`s from the root flattened into them (plays in sequence); a root that
+    # is not a `Sequential` is one child. Each as played.
+    def _root_children(self) -> tuple[list, set]:
+        """`(children, flattened)`: the root children in order, and the ids of the root and
+        of each `Sequential` flattened into them (as played)."""
+        got = self.__dict__.get("_root_kids")
+        if got is None:
+            kids: list = []
+            flat: set = set()
+
+            def walk(seq) -> None:
+                flat.add(id(seq))
+                for c in seq.items:
+                    c = played(c)
+                    if isinstance(c, Sequential):
+                        walk(c)
+                    else:
+                        kids.append(c)
+
+            if self.root_item is not None:
+                root = played(self.root_item)
+                if isinstance(root, Sequential):
+                    walk(root)
+                else:
+                    kids.append(root)
+            got = self.__dict__["_root_kids"] = (kids, flat)
+        return got
+
+    def root_child(self, item: Item) -> Item:
+        """The root child that holds `item` (as played): the root `Sequential`'s child, with a
+        `Sequential` reached only through `Sequential`s from the root flattened into its
+        children (B2); the root where it is not a `Sequential`. The root, or a flattened
+        `Sequential`, answers its first root child. It walks `places` upward, so it answers
+        from the compiler's construction on."""
+        kids, flat = self._root_children()
+        x = played(item)
+        if id(x) in flat:
+            while id(x) in flat and x.items:
+                x = played(x.items[0])
+            return x
+        while True:
+            place = self.places.get(id(x))
+            if place is None:
+                raise ValueError(f"{type(item).__name__} is not an item of this scene's timeline")
+            if place.parent is None or id(place.parent) in flat:
+                return x
+            x = place.parent
+
+    def _child_index(self, child, what: str) -> int:
+        kids, _ = self._root_children()
+        c = played(child)
+        for k, x in enumerate(kids):
+            if x is c:
+                return k
+        raise ValueError(f"{what}: {type(child).__name__} is not a root child of the scene's timeline (a child of "
+                         "the root Sequential, with a Sequential reached only through Sequentials flattened into its "
+                         "children)")
+
+    def _period(self) -> float:
+        """Manim's frame period: `1 / fps` with `fps` the float Manim's config holds."""
+        return 1.0 / float(self.s.frame_rate)
+
+    def _run_time(self, item) -> float | None:
+        """Manim's run time of a play (B2): an animation's own, a `Parallel`'s the largest of
+        its children's (Manim's `play` of them), a `Sequential`'s their sum; None where the
+        length is not fixed (an elastic one, a narration's)."""
+        item = played(item)
+        if isinstance(item, Parallel):
+            got = [self._run_time(c) for c in item.items]
+            return None if None in got else max(got, default=0.0)
+        if isinstance(item, Sequential):
+            got = [self._run_time(c) for c in item.items]
+            return None if None in got else sum(got, 0.0)
+        if self.frame_clock == "manim" and isinstance(item, AnimationGroup):
+            return _manim_timings(item)[3]  # the release's float sums, not the exact ones
+        if isinstance(item, Animation) and item.length[0] == "fixed":
+            return float(item.length[1])
+        return None
+
+    def _positive(self, child) -> bool:
+        """Whether a root child has positive length (an unfixed one counts as positive)."""
+        return self._run_time(child) != 0
+
+    @staticmethod
+    def _is_wait(child) -> bool:
+        """A root child that is Manim's wait: a lone `Wait` (`Scene.wait` plays one alone)."""
+        return isinstance(played(child), Wait)
+
+    def _count(self, run_time: float) -> int:
+        """Manim's frames of a play of `run_time` seconds (B2): `len(np.arange(0, R, 1/fps))`,
+        R raised to one frame where shorter (`validate_run_time`); 0 for no length."""
+        return _count_at(run_time, self._period())
+
+    def _on_play(self, item) -> bool:
+        """Whether `item` is a play of its root child (F1): the child itself, or on a branch
+        of `Parallel`s below it (each beginning at the child's start)."""
+        _, flat = self._root_children()
+        x = played(item)
+        while True:
+            parent = self.places[id(x)].parent
+            if parent is None or id(parent) in flat:
+                return True
+            if not isinstance(parent, Parallel):
+                return False
+            x = parent
+
+    def _own_frames(self, item) -> int:
+        """The frames of a play's own interval under Manim's frame clock: a root child's
+        count (`frames`), a branch's its play count, `len(np.arange(0, R, 1/fps))` (F1: the
+        frame on which its alpha reaches 1)."""
+        R = self._run_time(item)
+        if R and any(k is played(item) for k in self._root_children()[0]):
+            return self.frames(item)
+        return self._count(R)
+
+    def _f1_resolve(self) -> None:
+        """F1's clocks (B4), once every interval is made: each play's leaf and lagged group
+        runs on its root child's frames, alpha `p · N·T / R` (a leaf's exactly 1 at `p` = 1),
+        over the child's interval (its own where that spans the child), its own interval
+        kept for presence and the freeze (`Clock.own`); a lagged group's members that write
+        clips of their own run on the group's, windowed. A clip whose alpha is its own
+        progress keeps the default clock."""
+        f, T_ = self.core.frame, self._period()
+        clocks = self.__dict__.setdefault("_f1", {})
+        for a, iv in self._f1_items:
+            child = self.root_child(a)
+            R = self._run_time(a)
+            if R is None or not self._positive(child):
+                continue
+            N = self.frames(child)
+            civ = iv if self.fixed_flicks[id(iv)] == N * f else self.intervals[id(child)]
+            scale = float("inf") if R == 0 else (N * T_) / R
+            if civ is iv and scale == 1.0:
+                continue
+            clocks[id(a)] = Clock(civ, frames=N, scale=scale, snap=not isinstance(a, AnimationGroup), own=iv)
+        for mid, g in self.member_group.items():
+            gc = clocks.get(id(g))
+            if gc is not None:
+                old = self.member_clock[mid]
+                self.member_clock[mid] = Clock(gc.interval, old.start, old.end, gc.frames, scale=gc.scale,
+                                               member=True)
+
+    # The rate functions this build takes as holding their end values outside [0, 1] and rising
+    # monotonically from 0 to 1 within it (`unit_interval` in `palladion.rate`, checked by a test),
+    # matched by identity: a short item that lags several parts is admitted only under one of
+    # these and a positive lag (`_guard`'s G4, short_lagged.out).
+    _PROVED_RATES = ("linear", "smooth", "smoothstep", "smootherstep", "smoothererstep", "rush_into", "rush_from",
+                     "slow_into", "double_smooth", *(f"ease_{w}_{k}" for w in ("in", "out", "in_out")
+                                                    for k in ("sine", "quad", "cubic", "quart", "quint", "expo",
+                                                              "circ")))
+
+    @staticmethod
+    def _footprint(x) -> dict:
+        """`node id -> node` that leaf `x` writes under the co-write rule: the family of each
+        handle the class names as its receiver (`_grouped_mobjects`: the release's `mobject`,
+        `TransformFromCopy`'s target), of each it puts on or takes off screen or replaces (a
+        morph's target, which this build reads at the end where the release copies it at the
+        start), and the nodes its changes name. What it only reads (a source it copies, an
+        argument, a path) is not in it. Empty only for a leaf with no receiver (a Wait).
+        test_frame_clock.py's exported-class ratchet holds each class to what the release
+        writes."""
+        out = {}
+
+        def put(hs):
+            for m in hs:
+                for n in (m.family_nodes() if hasattr(m, "family_nodes") else ()):
+                    out[id(n)] = n
+
+        put(x._grouped_mobjects())
+        for hook in ("introduces", "removes"):
+            try:
+                put(list(getattr(x, hook)()))
+            except Exception:  # known only once it is prepared
+                pass
+        for hook in ("introduces_at_end", "replaces"):
+            try:
+                put([h for pair in getattr(x, hook)() for h in pair if h is not None])
+            except Exception:
+                pass
+        try:
+            for c in x.changes():
+                out[id(c.node)] = c.node
+        except Exception:  # its changes are known only once it is planned: the handles above are its footprint
+            pass
+        return out
+
+    def _f1_cowrites(self) -> None:
+        """Part 1's co-written objects (the frame-clock plan's section 10; page v6): under
+        Manim's frame clock the build draws no object two leaves of one play write. Each root
+        play is read on its own (never through `_f1_items`, which holds only a play's own
+        leaves and lagged groups: f1_items_path.out), before any clip is written. Refused by
+        name, each with the facts and no remedy (none keeps the release's frames):
+
+        - a `ChangeSpeed` anywhere in a play's tree, wrappers included (the release's frames
+          for one depend on its speed profile's float rounding and its held rate's return
+          type: changespeed_short.out, writers_edge.out C1-C8);
+        - two `.animate` builders of one receiver in one play, in any placement (they share one
+          target in the release: writers_partition.out 906, 924, 1056; builders_order.out);
+        - two leaves whose footprints share a family (one node, or one above the other) where
+          both write it (`_footprint`), whatever properties each writes and however they are
+          scheduled, a Succession's members in turn included. What a leaf only reads is no
+          write: a reader beside a writer of what it reads builds (read_rows.out,
+          read_rows_build.out; C3's ruling of 2026-12-12). In the release each leaf of a play writes its
+          whole object on every frame from its begin copy toward its target, so the last one
+          listed is what is drawn (writers_partition.out, writers_edge.out,
+          writers_adversarial.out); members of a group start on the copy taken when the group
+          begins (F2a, R6), a builder's target is made when the builder is (F5a, 5e), and a
+          later member puts its object on the scene from the play's start (absent_writer.out).
+          succession_turns.out's five pairs, which a table once admitted, are refused here."""
+        from palladion.animation.speedmodifier import ChangeSpeed
+        from palladion.mobject.animate import AnimationBuilder
+
+        clock_text = "under Manim's frame clock (Scene(frame_clock=\"manim\"))"
+
+        def tree(x, seen):
+            """Every item under `x`, through groups, wrappers and what each stands for."""
+            if id(x) in seen:
+                return
+            seen.add(id(x))
+            yield x
+            for c in [*getattr(x, "items", ()), *getattr(x, "animations", ())]:
+                yield from tree(c, seen)
+            held = x._stands_for() if isinstance(x, Item) else None
+            if held is not None:
+                yield from tree(held, seen)
+
+        roots = self._root_children()[0]
+        seen: set = set()
+        for top in [*roots, *self.items, *self.__dict__.get("_wrappers", ())]:
+            for it in tree(top, seen):
+                if isinstance(it, ChangeSpeed):
+                    raise NotImplementedError(
+                        f"ChangeSpeed at {_line(it)} {clock_text}: this build does not draw a ChangeSpeed under "
+                        "Manim's frame clock; the release's frames for one depend on its speed profile's float "
+                        "rounding and on the return type of its held animation's rate function.")
+        footprint = self._footprint
+
+        def units(x, out, chain=()) -> None:
+            """Each leaf under `x`: its footprint and the groups above it from the play down."""
+            p = played(x)
+            if isinstance(p, Parallel):  # its branches, at the level it is at
+                for c in p.items:
+                    units(c, out, chain)
+                return
+            if isinstance(p, Sequential):
+                for c in p.items:
+                    units(c, out, chain + (p,))
+                return
+            if not isinstance(p, Animation):
+                return
+            if isinstance(p, AnimationGroup):  # a Succession too
+                for m in p.animations:
+                    units(m, out, chain + (p,))
+                return
+            if isinstance(p, Wait):
+                return
+            fp = footprint(p)
+            out.append({"x": p, "fp": fp, "chain": chain})
+
+        def ancestors(n):
+            q = n.parent
+            while q is not None:
+                yield q
+                q = q.parent
+
+        def related(n, m) -> str | None:
+            """`m` against `n`: "" (the same node), "ancestor", "descendant", or None."""
+            if n is m:
+                return ""
+            if any(a is m for a in ancestors(n)):
+                return "ancestor"
+            if any(a is n for a in ancestors(m)):
+                return "descendant"
+            return None
+
+        def family(u, w):
+            """The first node both `u` and `w` write: (n, m, relation)."""
+            for n in u["fp"].values():
+                for m in w["fp"].values():
+                    r = related(n, m)
+                    if r is not None:
+                        return n, m, r
+            return None
+
+        for child in roots:
+            if not self._positive(child):
+                continue
+            us: list = []
+            units(child, us)
+            play = f"the play at {_line(child)}"
+            builders = [u for u in us if isinstance(u["x"], AnimationBuilder)]
+            for i, u in enumerate(builders):
+                for w in builders[i + 1:]:
+                    same = [h for h in u["x"].mobjects if any(h is g for g in w["x"].mobjects)]
+                    if same:
+                        h = same[0]
+                        n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
+                        raise NotImplementedError(
+                            f"AnimationBuilder at {_line(u['x'])} and AnimationBuilder at {_line(w['x'])} are two "
+                            f".animate builders of {n} in {play}: {clock_text} this build does not draw them (in the "
+                            "release the builders of one object share one target).")
+            for i, u in enumerate(us):
+                for w in us[i + 1:]:
+                    hit = family(u, w)
+                    if hit is None:
+                        continue
+                    n, m, rel = hit
+                    common = None
+                    for g, h in zip(u["chain"], w["chain"]):
+                        if g is not h:
+                            break
+                        common = g
+                    A, B = type(u["x"]).__name__, type(w["x"]).__name__
+                    la, lb = _line(u["x"]), _line(w["x"])
+                    who = (f"{A} at {la} and {B} at {lb} both write {_name(n)}" if rel == "" else
+                           f"{A} at {la} writes {_name(n)} and {B} at {lb} its {rel} {_name(m)}")
+                    if common is not None:
+                        raise NotImplementedError(
+                            f"{who}, members of the {type(common).__name__} at {_line(common)} in {play}: {clock_text} "
+                            "this build does not draw an object two members of one group write.")
+                    if not u["chain"] or not w["chain"]:
+                        raise NotImplementedError(
+                            f"{who} in {play}: {clock_text} this build does not draw an object two animations of one "
+                            "play write on one frame.")
+                    raise NotImplementedError(
+                        f"{who} in {play}, on two of its branches: {clock_text} this build has no order between "
+                        "animations on two branches of a play, so it does not draw an object both write.")
+
+    def _f1_counts(self) -> None:
+        """The option's frame-count property (C3's rulings of 2026-12-12): under Manim's frame
+        clock every root child of positive length comes out exactly Manim's count for it
+        (`frames`), and so does each item on its play (a leaf's or a lagged group's own count,
+        `_own_frames`; a `Succession`'s its frames by Manim's loop, `_f1_bounds`) and each
+        member with an interval of its own (a `Succession`'s from hand-off to hand-off, a
+        lagged group's from its first frame to its last, `member_span`). Every length is fixed
+        under the option (F2 refuses an elastic one and an anchor), so an interval is a tree
+        of fixed beats whose length is its sequences' sums and its parallels' maxima. It fails
+        closed: a length it cannot read, or one that differs, is this build's error, stopped by
+        name before any clip is written (nested_frames.out)."""
+        f = self.core.frame
+        clock = "Manim's frame clock (Scene(frame_clock=\"manim\"))"
+
+        def unreadable(x, why):
+            raise RuntimeError(f"internal error: cannot read the length of {type(x).__name__} at {_line(x)} under "
+                               f"{clock} ({why}), so this build cannot show that it is Manim's count. Report it with "
+                               "the scene.")
+
+        def length(iv, x) -> int:
+            if iv.group == T.LEAF:
+                if iv.min != iv.max:
+                    unreadable(x, "a beat of it is not of a fixed length")
+                return iv.min
+            got = [length(c, x) for c in iv.children]
+            return sum(got) if iv.group == T.SEQUENTIAL else max(got, default=0)
+
+        def check(x, want: int, what: str = "Manim's count for it") -> None:
+            iv = self.intervals.get(id(played(x)))
+            if iv is None:
+                iv = self.intervals.get(id(x))
+            if iv is None:
+                unreadable(x, "it has no interval")
+            got = length(iv, x)
+            if got != want * f:
+                raise RuntimeError(
+                    f"internal error: {type(x).__name__} at {_line(x)} under {clock} comes out {got / f:g} frames "
+                    f"long, where {what} is {want}; this build would shift every later play. Report it with the "
+                    "scene.")
+
+        for child in self._root_children()[0]:
+            if not self._positive(child):
+                continue
+            check(child, self.frames(child))
+            top = played(child)
+            for p in ([played(c) for c in top.items] if isinstance(top, Parallel) else [top]):
+                if isinstance(p, Succession):
+                    n, bounds, _, _ = self._f1_bounds(p, None)
+                    if p is not top:
+                        check(p, n)
+                    for k, m in enumerate(p._played()):
+                        check(m, bounds[k + 1] - bounds[k], f"Manim's count from its hand-off to the next "
+                                                           f"(frames {bounds[k]} to {bounds[k + 1]})")
+                    continue
+                if p is not top and self._run_time(p):
+                    check(p, self._own_frames(p))
+                if isinstance(p, AnimationGroup):
+                    for m in p.animations:
+                        span = self.member_span.get(id(played(m)))
+                        if span is not None:
+                            check(m, span[1] - span[0], f"Manim's count from its first frame to its last "
+                                                        f"(frames {span[0]} to {span[1]})")
+
+    def _guard(self) -> None:
+        """Part 1's guard (the frame-clock plan, section 4): under Manim's frame clock, a
+        play's item whose own interval ends before its root child's (a leaf, a lagged group,
+        a `Succession`, each on a branch of the child) is refused where what is drawn
+        between its end and the child's would differ from Manim's: Manim keeps the play's
+        animations suspended and on screen until the play ends, and this build acts at the
+        item's own end (part 2 moves that end to the child's).
+
+        - G1: a node it suspends or writes has a property that follows an expression (Manim
+          keeps it frozen to the play's end; here it would follow again from the item's end,
+          half frozen).
+        - G2: a node it suspends or writes, or one below either, has a step declared over
+          the child (`declare_steps`) or a property declared stepped (`stepped`).
+        - G3: it introduces or places something at its end, or removes something it does
+          not leave invisible (`Animation._ends_invisible`), or that its rate function draws
+          again from its end on (`_turns_back`).
+        - G4 (checked first): a leaf of it, at any depth, groups giving no exemption, lags
+          more than one part (`_parts`: its handles' family members that paint) under a lag other
+          than a positive one, or under a rate function, as authored, not in `_PROVED_RATES`:
+          the release applies it past its end at each part's own progress
+          (short_lagged.out).
+
+        A `Succession`, and a `Succession`'s member at any depth, is not refused by G1 or G2:
+        the release finishes each member at its hand-off and the last where the time reaches
+        its end, and finish resumes its updating there (resume.out: frame 12 of 30 for a
+        0.4 s Succession, inside an AnimationGroup too), which is its own end here; its
+        clean-up is still the play's (G3). Each refusal states the facts and one remedy
+        (`_short_remedy`)."""
+        from .presence import _subtree
+
+        from palladion import rate as RATE
+
+        f = self.core.frame
+        items = [(a, self.fixed_flicks[id(iv)] // f) for a, iv in self._f1_items] + \
+            list(self.__dict__.get("_f1_successions", ()))
+        stepped = self.__dict__.get("_stepped", set())
+        proved = {id(getattr(RATE, n)) for n in self._PROVED_RATES}
+        rate_name = {id(getattr(RATE, n)): n for n in dir(RATE) if callable(getattr(RATE, n, None))}
+        for a, own in items:
+            child = self.root_child(a)
+            if not self._positive(child) or own >= self.frames(child):
+                continue
+            # G4: a short item's leaf, at any depth, that lags several parts (short_lagged.out)
+            for x in _played_leaves(a):
+                if isinstance(x, AnimationGroup) or not isinstance(x, Animation):
+                    continue
+                lag = getattr(x, "lag_ratio", 0) or 0
+                n = _parts(x)
+                if n > 1 and lag != 0 and not (lag > 0 and id(x.rate_func) in proved):
+                    rf = x.rate_func
+                    X = type(x).__name__
+                    self._refuse_short(
+                        a, child, f"{X} at {_line(x)} lags its {n} parts (lag_ratio {lag!r}) under the rate function "
+                                  f"{rate_name.get(id(rf), getattr(rf, '__name__', repr(rf)))}, and each part would "
+                                  f"hold from {type(a).__name__}'s end what it shows there",
+                        f"Manim applies {X} past its end on each frame to the play's end, each part at its own "
+                        "progress, and only a positive lag under a rate function that holds its ends keeps every "
+                        "part at its end")
+            # G5: a short item holding what another leaf of its play writes (the sixth read's finding 4)
+            self._short_reader(a, child)
+            # a Succession's members are finished at its hand-offs and its last one where the time
+            # reaches its end, its own end here, and finish resumes updating (resume.out): G1 and
+            # G2 read only what the item suspends outside every Succession
+            nodes: dict[int, Node] = {} if isinstance(played(a), Succession) else \
+                {id(n): n for n in self.suspended(a)}
+            mine = {id(x) for x in _suspending_leaves(a)}
+            for (nid, _prop), ws in self.leaf_writers.items():
+                if any(id(w) in mine for w in ws) and nid in self.touched:
+                    nodes.setdefault(nid, self.touched[nid][0])
+            for n in list(nodes.values()):
+                if any(p != "z_index" for p in _followed(n)):
+                    self._refuse_short(
+                        a, child, f"what {_name(n)} follows and {type(a).__name__} does not write would follow "
+                                  f"again from {type(a).__name__}'s end, while what it writes holds",
+                        f"Manim keeps {_name(n)}, rebuilt by always_redraw or written through a captured name, "
+                        "frozen until the play ends")
+            below = {id(m): m for n in nodes.values() for m in _subtree(n)}
+            for n in below.values():
+                if self._declared_over(n, child) or any(nid == id(n) for nid, _ in stepped):
+                    self._refuse_short(a, child, f"{_name(n)}'s step would part from Manim's at "
+                                                 f"{type(a).__name__}'s end",
+                                       f"Manim runs {_name(n)}'s updater to the play's end")
+            ends = _end_presence(a)
+            x = played(a)
+            if ends is None and not isinstance(x, AnimationGroup) and self._turns_back(x, child):
+                ends = "returns", list(x.removes())[0]  # gap_edges.out R1: drawn again past its end
+            if ends is not None:
+                what, h = ends
+                n = _name(h.node) if getattr(h, "node", None) is not None else type(h).__name__
+                differs = {"introduces": f"{n} would come on screen at {type(a).__name__}'s end",
+                           "places": f"{n} would take its paint order at {type(a).__name__}'s end",
+                           "removes": f"{n} would leave the screen at {type(a).__name__}'s end, still drawn",
+                           "returns": f"{n} would leave the screen at {type(a).__name__}'s end, where its rate "
+                                      "function, at progress 1 and past it, gives a value other than 1"}[what]
+                manim = {"introduces": f"Manim puts {n} on screen when the play ends",
+                         "places": f"Manim places {n} in the paint order when the play ends",
+                         "removes": f"Manim keeps {n} on screen to the play's end",
+                         "returns": f"Manim applies {type(a).__name__} at its progress past 1 on each frame to "
+                                    f"the play's end and keeps {n} in the scene until then"}[what]
+                self._refuse_short(a, child, differs, manim, at_end=True)
+
+    def _short_reader(self, a, child) -> None:
+        """G5: short item `a` (a leaf or a lagged group; not into a `Succession`, whose
+        members the release finishes at its hand-offs) refused where a handle a leaf of it
+        holds (`_handles`: its subjects, a path, a source, an argument) is in the family of a
+        node another leaf of its play writes (`_footprint`), or below one. The release applies
+        the short item past its end on each frame to the play's end, reading the object as
+        the play's order leaves it on that frame; this build ends it at its own end
+        (seventh_read_items.out, "sibling reader"). Read from the handles, failing closed: a
+        leaf whose handles cannot be read is refused as one that reads. Every leaf of the
+        play but the reader itself counts as a writer, its siblings in the short item
+        included (the seventh read's finding 2: a MoveAlongPath reading a path its group's
+        other leaf moves)."""
+        writers: list = []
+        stack = [played(child)]
+        while stack:
+            y = played(stack.pop())
+            if isinstance(y, Parallel):
+                stack.extend(y.items)
+            elif isinstance(y, AnimationGroup):
+                stack.extend(y.animations)
+            elif isinstance(y, Animation) and not isinstance(y, Wait):
+                writers.append((y, self._footprint(y)))
+        for x in _suspending_leaves(a):
+            if isinstance(x, AnimationGroup) or not isinstance(x, Animation) or isinstance(x, Wait):
+                continue
+            written: dict[int, tuple] = {}
+            for y, foot in writers:
+                if y is not x:
+                    for nid, n in foot.items():
+                        written.setdefault(nid, (n, y))
+            if not written:
+                continue
+            X = type(x).__name__
+            try:
+                hs = list(x._handles())
+            except Exception:
+                self._refuse_short(a, child, f"what {X} at {_line(x)} reads cannot be read, and another animation "
+                                             "of its play writes",
+                                   f"Manim applies {X} past its end on each frame to the play's end")
+            for h in hs:
+                for n in (h.family_nodes() if hasattr(h, "family_nodes") else ()):
+                    q = n
+                    while q is not None and id(q) not in written:
+                        q = q.parent
+                    if q is None:
+                        continue
+                    m, w = written[id(q)]
+                    W = type(w).__name__
+                    self._refuse_short(
+                        a, child, f"{X} at {_line(x)} reads {_name(n)}, which {W} at {_line(w)} writes in the play "
+                                  f"(its {_name(m)}), and would stop reading it at {type(a).__name__}'s end",
+                        f"Manim applies {X} past its end on each frame to the play's end, reading {_name(n)} as the "
+                        "play's order leaves it on that frame")
+
+    def _turns_back(self, x, child) -> bool:
+        """Whether remover `x`, a leaf of its play that leaves its subjects invisible at its end
+        (`_ends_invisible`), is applied past its end at a value other than its end's: the
+        release applies it at its progress 1 and past it on each frame to the play's end, each
+        part at its own progress under a lag (lag_subalpha.out), and a rate function whose value there is not 1 leaves its subjects
+        in another state than its end's (gap_edges.out R1: `t * (2 - t)` draws them again;
+        past_end.out: `t -> t` takes the opacity below 0, drawn as none). Under a positive lag
+        and a rate function of `_PROVED_RATES` (as authored) it is not asked: such a rate holds
+        1 past 1, so every part is at its end from its own end on (the proof is the rates'
+        test, test_rate_functions_taken_as_proved_hold_their_ends_and_rise), where the float
+        sub-alpha at the play's frames can land a hair below 1 (`1.4 - 0.4`; nested_frames.out,
+        "rigid carrier, lag 0.4")."""
+        from palladion import rate as RATE
+
+        if not list(x.removes()) or not x._ends_invisible():
+            return False
+        if (getattr(x, "lag_ratio", 0) or 0) > 0 and \
+                any(x.rate_func is getattr(RATE, n) for n in self._PROVED_RATES):
+            return False
+        R, T_ = self._run_time(x), self._period()
+        if not R:
+            return False
+        n = max(_parts(x), 1)
+        try:
+            return any(float(x.alpha(k * T_ / R, i, n)) != 1.0 for k in range(self.frames(child))
+                       if k * T_ / R >= 1 for i in range(n))
+        except (TypeError, ValueError):
+            return True
+
+    def _refuse_short(self, a, child, differs: str, manim: str, at_end: bool = False) -> None:
+        """The guard's refusal (section 4's message): what differs, the lengths, what Manim
+        does, and the one remedy (`_short_remedy`)."""
+        name, R = type(a).__name__, self._run_time(child)
+        raise NotImplementedError(
+            f"{name} at {_line(a)} under Manim's frame clock (Scene(frame_clock=\"manim\")): {differs}. "
+            f"{name} lasts {self._run_time(a)!r} s and its play {R!r} s ({self.frames(child)} frames); {manim}. "
+            + self._short_remedy(a, child, at_end))
+
+    def _short_remedy(self, a, child, at_end: bool) -> str:
+        """The guard's one remedy, its text in this one place. A leaf or a group: the play's
+        run time, which changes the item's length. A `Succession` (refused for its end, G3),
+        or a lagged group around one (whose run time of its own the build refuses): a `Wait`
+        appended, so that it ends with its play and its
+        members keep their lengths (its own `run_time` dropped first: where that is not its
+        members', which it paced, the message says their frames move), printed only where the `Succession` it makes ends with the
+        play in the compile's arithmetic: the release's float timings (`_manim_timings`), the
+        play's count unchanged, and its last member finishing on the play's last frame
+        (`_handoffs`); else the property alone, as the folded finish states it."""
+        import numpy as np
+
+        name, R, N = type(a).__name__, self._run_time(child), self.frames(child)
+        g = played(a)
+        # a run time of its own would rescale a Succession, or a lagged group around one, which
+        # the build refuses: a Wait appended lengthens it at its members' pace instead
+        branched = isinstance(g, AnimationGroup) and not isinstance(g, Succession) and \
+            any(isinstance(x, Succession) for x, _, _ in g._branches())
+        if not (isinstance(g, Succession) or branched):
+            return (f"Taking the remedy changes {name}'s length, so its frames move. "
+                    f"Give `{name}` its play's run time, `run_time={R!r}`.")
+        if isinstance(g, Succession) and g.animations:
+            last = played(g.animations[-1])
+            try:
+                gone = bool(list(last.removes()))
+            except Exception:
+                gone = True
+            if gone:  # a Wait appended would leave it a remover before the last member (`_admitted_shapes`)
+                return (f"No Wait appended builds: it would leave {type(last).__name__}, which removes, before the "
+                        f"{name}'s last member, and this build does not yet draw a remover inside a {name} the way "
+                        "the release does.")
+        _, _, M, Rg = _manim_timings(g)
+        given = getattr(g, "_run_time_given", False)
+        # a Wait appended lengthens it, its run time dropped where it has one
+        rts = np.array([_manim_run_time(m) for m in g.animations], dtype=np.float64)
+        start = float(np.add.accumulate(rts * g.lag_ratio)[-1]) if len(rts) else 0.0
+        w = R - start
+        if w > 0:
+            rts = np.append(rts, w)
+            starts = np.zeros(len(rts))
+            starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
+            ends = [float(x) for x in starts + rts]
+            M2 = max(ends)
+            T_ = self._period()
+            if isinstance(g, Succession):
+                end = _handoffs(g.rate_func, M2, ends, lambda k: (k * T_) / M2, N, finish_in_loop=True)[-1]
+            else:  # a lagged group's own frames
+                end = self._count(M2)
+            if self._count(max(M2, R)) == N and end == N:
+                drop = f"Drop its `run_time={g.run_time!r}` and append" if given else "Append"
+                # a run time other than its members' paces them; dropped, they play at their own
+                pace = (f"Taking the remedy changes the {name}'s pace (its members' {M!r} s, not {Rg!r} s), so "
+                        "their frames move. ") if given and Rg != M else ""
+                return f"{pace}{drop} `Wait({w!r})` to the {name}, so that it ends with its play."
+        return (f"End the {name} with its play: give it a last member, a Wait, that makes its run time "
+                f"take the play's {N} frames.")
+
+    def _f1_of(self, during):
+        """The F1 clock of the animation being compiled where `during` is its own interval
+        (what `emit` and `_write_clips` hand on), else None."""
+        if self.current is None:
+            return None
+        got = self.__dict__.get("_f1", {}).get(id(self.current))
+        return got if got is not None and during is got.own else None
+
+    def frames(self, child) -> int:
+        """Manim's frames of a root child of positive length (B2): `len(np.arange(0, R,
+        1/fps))` for a play, and for a wait a declared span covers (`static` false);
+        `int(d / (1/fps))` for a static wait. R is Manim's: a play's largest run time among
+        its animations, a wait's duration, each raised to one frame where shorter. A play's
+        count answers from the declaration pass on, a wait's once the declarations are
+        closed (from `Animation._plan` on). Under the option it is the child's length in
+        frames; under the default clock it is Manim's count beside the solve's length."""
+        what = "frames"
+        k = self._child_index(child, what)
+        child = self._root_children()[0][k]
+        R = self._run_time(child)
+        if R is None:
+            raise ValueError(f"{what}: {type(child).__name__} at {_line(child)} has no fixed length: its frames are "
+                             "the solve's")
+        if R == 0:
+            raise ValueError(f"{what}: {type(child).__name__} at {_line(child)} has no length: a root child of zero "
+                             "length takes no frame and has no count")
+        if self._is_wait(child) and not self.__dict__.get("_declared"):
+            raise RuntimeError("internal: frames of a wait is asked before the frame clock's declarations are closed "
+                               "(its count depends on whether a declared span covers it; ask it from "
+                               "Animation._plan on)")
+        if self._is_wait(child) and self.static(child):
+            return int(max(R, self._period()) / self._period())
+        return self._count(R)
+
+    def first_frame(self, child) -> int:
+        """The frame a root child starts on under `Scene(frame_clock="manim")`: the sum of
+        `frames` over the root children before it (one of zero length takes none). It
+        answers under the option alone, where every child is a fixed length (F2); under the
+        default clock the solve places the children, and it raises."""
+        if self.frame_clock != "manim":
+            raise ValueError("first_frame answers under Scene(frame_clock=\"manim\") alone: under the default clock "
+                             "the solve places the root children")
+        kids, _ = self._root_children()
+        k = self._child_index(child, "first_frame")
+        return sum(self.frames(c) for c in kids[:k] if self._positive(c))
+
+    def static(self, wait) -> bool:
+        """Whether a root child that is a wait is Manim's static wait (`Scene.should_update_mobjects`
+        false, so no updater steps and its count is `int(d / (1/fps))`): the wait's
+        `frozen_frame` where that is not None (Manim's argument), else true iff no span
+        declared by `declare_steps` covers it. Asked once the declarations are closed (from
+        `Animation._plan` on)."""
+        if not self.__dict__.get("_declared"):
+            raise RuntimeError("internal: static is asked before the frame clock's declarations are closed (ask it "
+                               "from Animation._plan on)")
+        k = self._child_index(wait, "static")
+        child = self._root_children()[0][k]
+        if not self._is_wait(child):
+            raise ValueError(f"static: {type(child).__name__} at {_line(child)} is not a wait (a root child that is "
+                             "a lone Wait)")
+        if child.frozen_frame is not None:
+            return child.frozen_frame
+        return not any(i <= k <= j for _, spans in self.__dict__.get("_steps", {}).values() for i, j in spans)
+
+    def declare_steps(self, node, span) -> None:
+        """Declares that an updater with a parameter named `dt` steps `node` over `span`
+        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass, before any
+        interval is made (a call outside the pass is an internal error). `span` is
+        `(start, end)`, each a root child as `root_child` names it, both covered; `end`
+        None is the scene's end.
+
+        - Both ends are covered: the span is every root child from `start` to `end`.
+        - Q4's move is made here and nowhere else: a start on a child of zero length moves
+          to the next child of positive length, an end to the previous one. The caller
+          passes the root child `on_lists` gives it (an `AddUpdater`, a `RemoveUpdater`
+          included) and moves nothing.
+        - A span empty after the move (no child of positive length between its ends)
+          declares nothing and does not raise.
+        - One span has one form: an `end` of None and the same span ended at the last root
+          child are one span, wherever `static` and the guard compare spans.
+
+        A start after the end is refused (a caller's error)."""
+        if not self.__dict__.get("_declaring"):
+            raise RuntimeError("internal: declare_steps is called outside the frame clock's declaration pass (call it "
+                               "from a handle's _declare_steps(compiler), before any interval is made)")
+        start, end = span
+        kids, _ = self._root_children()
+        i = self._child_index(start, "declare_steps")
+        j = len(kids) - 1 if end is None else self._child_index(end, "declare_steps")
+        if i > j:
+            raise ValueError(f"declare_steps: the span starts at root child {i + 1} ({type(kids[i]).__name__}) after "
+                             f"it ends at root child {j + 1} ({type(kids[j]).__name__})")
+        while i < len(kids) and not self._positive(kids[i]):
+            i += 1
+        while j >= 0 and not self._positive(kids[j]):
+            j -= 1
+        if i > j:
+            return
+        self.__dict__.setdefault("_steps", {}).setdefault(id(node), (node, []))[1].append((i, j))
+
+    def _declared_over(self, node, child) -> bool:
+        """Whether a declared span on `node` covers the root child `child` (the guard's G2)."""
+        got = self.__dict__.get("_steps", {}).get(id(node))
+        if got is None:
+            return False
+        k = self._child_index(child, "the guard")
+        return any(i <= k <= j for i, j in got[1])
+
+    def _declare(self) -> None:
+        """The declaration pass (B3): asks each handle the scene reaches that declares steps
+        (`_declare_steps(compiler)`, which calls `declare_steps`), once per compile, in
+        `reachable` order, before any interval is made, so a wait's count (`frames`,
+        `static`) is known when its interval is. From its start `on_lists` answers; once it
+        ends no span is declared."""
+        self.__dict__["_declaration_begun"] = True  # on_lists' guard (and model_reached's, once on this branch)
+        self.__dict__["_declaring"] = True
+        try:
+            for h in self._declaring_handles():
+                declare = getattr(h, "_declare_steps", None)
+                if declare is not None:
+                    declare(self)
+        finally:
+            self.__dict__["_declaring"] = False
+        self.__dict__["_declared"] = True
+
+    def _declaring_handles(self) -> list:
+        """The declaration pass's one family read: every handle the scene and its timeline
+        reach, in Manim's update order. The lens's sixth use, `declare`, reads it through
+        `authoring(handle, "declare")` once the lens is on this branch, here and nowhere else."""
+        from palladion.mobject.membership import reachable
+
+        return reachable(list(self.s._handles) + self.s._timeline_handles())
+
+    def child_bound(self, edge) -> str | None:
+        """Whether an `on_lists` edge's instant is its root child's start ("begin") or end
+        ("end") in every solve, or None: inside the child, or not decidable before the
+        solve (V3's contract, the frame-clock plan's B3). A declared span's caller maps an
+        `on` at "end" to the next child and an `off` at "begin" to the previous one, and
+        otherwise covers `Edge.child`, so None costs at most one extra child: exact for
+        `static` (a wait has no edge inside it), and safe for a step while the guard's G2
+        refuses a declared step on what a short item suspends or writes. It reads the tree,
+        fixed lengths and the frame rate, never the solve, so it answers from the
+        declaration pass on. It follows the scene-list model as it stands, where a
+        `Parallel`'s leaves of different lengths are plays of their own.
+
+        - A root child of zero length: "begin" (Q4's move in `declare_steps` places it).
+        - The root's own begin: "begin".
+        - The begin or end of a play that is the whole child (a leaf, a group, a
+          `Succession`, a `Parallel` that `_together` returns): "begin" or "end".
+        - A play on a `Parallel` branch below the child, with no `.at` or `.until` on it or
+          its path: "begin" at its begin. Its end, under the option alone, is "end" exactly
+          when its frames equal the child's (every branch then a fixed length from the
+          child's start); else None. A branch's frames are a play's count (`_count`), a
+          `Wait` among them too: Manim's static count is a lone `Wait`'s alone.
+        - A `Succession` member's set-up: member 0's answers as its `Succession`'s own begin
+          (no member-0 set-up edge is emitted today: member 0 is set up at the
+          `Succession`'s begin, which the rules above answer; this keeps the read total);
+          a later member's is None.
+        - Anything else: None."""
+        child, item, at = edge
+        if not self._positive(child):
+            return "begin"
+        x = played(item)
+        if at == "begin" and self.root_item is not None and x is played(self.root_item):
+            return "begin"
+        if at == "setup":
+            parent = self.places[id(x)].parent
+            return self.child_bound((child, parent, "begin")) if isinstance(parent, Succession) \
+                and played(parent.animations[0]) is x else None
+        if x is played(child):
+            return at if at in ("begin", "end") else None
+        path, y = [x], x  # the play and every group between it and the child, all Parallels
+        while True:
+            parent = self.places[id(y)].parent
+            if parent is None or parent is played(child):
+                break
+            if not isinstance(parent, Parallel):
+                return None
+            path.append(parent)
+            y = parent
+        if parent is None or any(z._at is not None or z._until is not None for z in path):
+            return None
+        if at == "begin":
+            return "begin"
+        if at == "end" and self.frame_clock == "manim":
+            R = self._run_time(x)
+            return "end" if R is not None and self._count(R) == self.frames(child) else None
+        return None
 
     @staticmethod
     def at(item: Item, made):
@@ -380,7 +1402,11 @@ class Compiler(PresenceMixin):
                               label=label, site=a.site)
 
     def leaf(self, a: Animation) -> T.Interval:
-        iv = self.beat(a)
+        if self.frame_clock == "manim" and self._on_play(a):  # F1: Manim's frames, its clock resolved later
+            iv = self.beat(a, length=("fixed", T.Flicks(self._own_frames(a) * self.core.frame)))
+            self._f1_items.append((a, iv))
+        else:
+            iv = self.beat(a)
         self.leaves.append((a, iv))
         return iv
 
@@ -403,7 +1429,18 @@ class Compiler(PresenceMixin):
         progress is the group's time over its own window (from its lagged start: under a
         lag_ratio below 1 it begins part-way, as Manim's does), so rounding a boundary to a frame never
         rescales a member: the frames show the group's time. Where every boundary is the
-        member's own run time in whole frames, the member is its own leaf."""
+        member's own run time in whole frames, the member is its own leaf.
+
+        Under `Scene(frame_clock="manim")` (B4) the group's clock is its play's frames: its
+        alpha at frame k is `k · T / R` (unclamped, no snap: a group's), its time
+        `rate(alpha) · total`, and each hand-off the first frame at which that time reaches
+        the end of the member before, in Manim's frame loop; a member's progress there is
+        `(tau − start) / run_time`. Its refusals then name a remedy that builds under that
+        clock, or the clock as the cause."""
+        manim = self.frame_clock == "manim"
+        name = g.key or "Succession"
+        # The two refusals below are the default clock's alone: under Manim's, F2 refuses an
+        # elastic length and an anchor first (`_check_frame_clock`).
         if g.length[0] != "fixed":
             raise NotImplementedError(f"{g.key or 'Succession'} has an elastic run_time: its members run on a clock of "
                                       "whole frames fixed at build, which cannot stretch with the solve; give it a "
@@ -414,8 +1451,15 @@ class Compiler(PresenceMixin):
                 raise ValueError(f"{type(a).__name__} is a member of a Succession, which places it after the one "
                                  "before it: anchor the Succession, or write the members in a Sequential")
         f = self.core.frame
-        N, bounds = g.clock(f)
-        exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time)
+        ctx = self.__dict__.get("_succession_ctx", {}).get(id(g)) if manim else None
+        if manim:
+            N, bounds, c, shift = self._f1_bounds(g, ctx)
+            if ctx is None and self._on_play(g):
+                self.__dict__.setdefault("_f1_successions", []).append((g, N))
+        else:
+            N, bounds = g.clock(f)
+        exact = g._linear() and T.to_flicks(g.run_time) == T.to_flicks(g.max_end_time) and \
+            (ctx is None or ctx[0] == "own")
         members = g._played()
         # Members whose windows close on one frame (a lag of 0, a long member outlasting short
         # ones, those a rate never reaches) finish there in member order: their clips are
@@ -431,6 +1475,12 @@ class Compiler(PresenceMixin):
             k = max(j, k + 1)
         folded = {m for r in runs for m in r}
         tokens = [self._new_run() for _ in runs]  # a run's name for the whole compile
+        default_clock = "Use the default clock: drop frame_clock=\"manim\""
+
+        def window(k, a) -> str:  # the facts of a member whose window under Manim's clock is not its own
+            return (f"under Manim's frame clock (Scene(frame_clock=\"manim\")) its window, frames {bounds[k]} to "
+                    f"{bounds[k + 1]} of the play, where Manim's progress hands off to it and from it, is not its "
+                    f"own run time of {float(a.run_time)!r} s in whole frames from a frame")
         parts = []
         for k, a in enumerate(members):
             frames = bounds[k + 1] - bounds[k]
@@ -441,21 +1491,41 @@ class Compiler(PresenceMixin):
             if k in folded and (not a._groupable() or a._writes_own_clips()
                                 or isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession)
                                                                                      or a._branches())):
+                if manim:
+                    run = next(r for r in runs if k in r)
+                    names = ", ".join(f"{i + 1} ({type(members[i]).__name__}, run_time {float(members[i].run_time)!r} s)"
+                                      for i in run)
+                    raise NotImplementedError(
+                        f"{name}: members {names} take no frame of their own under Manim's frame clock "
+                        f"(Scene(frame_clock=\"manim\")), whose frames are 1/{_fps_text(self.s.frame_rate)} s, so they finish "
+                        "at one frame in member order, and " f"{type(a).__name__} is not a value of its progress, "
+                        "so its finish cannot be folded with the others into one step. Give "
+                        f"{type(a).__name__} a window of its own: its whole run time on frames of the play, "
+                        "from a frame on.")
                 names = ", ".join(f"{i + 1} ({type(members[i]).__name__})" for r in runs if k in r for i in r)
                 raise NotImplementedError(
-                    f"{g.key or 'Succession'}: members {names} finish at one frame (Manim finishes them there in "
+                    f"{name}: members {names} finish at one frame (Manim finishes them there in "
                     f"member order), and {type(a).__name__} is not a value of its progress, so its finish cannot be "
                     "folded with the others into one step: write the members in a Sequential, or give them windows "
                     "of their own (a lag_ratio of 1)")
             if isinstance(a, (Succession, AnimationGroup)) and (isinstance(a, Succession) or a._branches()):
                 if not own:
+                    if manim:
+                        raise NotImplementedError(
+                            f"{name}: its member {k + 1} ({type(a).__name__}) is a group with intervals of its own, "
+                            f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}.")
                     raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
                                               "or remaps time, or whose members are not whole frames, is left to "
                                               "Manim's frame sampling, which V5 registers: write the Succession as "
                                               "a Sequential, or give it a linear rate and its members' run time")
+                if manim:  # its own clock: the window is its run time, from a frame
+                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("own", frames)
                 parts.append(self.item(a))
                 continue
             if not own and (not a._groupable() or a._writes_own_clips()):
+                if manim:
+                    raise TypeError(f"{type(a).__name__} in {name}: {window(k, a)}, and its motion is not a value of "
+                                    f"its progress, so the group's clock cannot be applied to it. {default_clock}.")
                 raise TypeError(f"{type(a).__name__} in a Succession that maps its members' time (a rate function "
                                 "other than linear, a run time of its own, a lag_ratio below 1, or members that are "
                                 "not whole frames): "
@@ -467,11 +1537,61 @@ class Compiler(PresenceMixin):
             if own:
                 self.leaves.append((a, ivk))
             else:
-                self.remapped.append((g, k, (bounds[k], bounds[k + 1], N), a, ivk))
+                span = (bounds[k] + shift, bounds[k + 1] + shift, 1.0 / c) if manim else (bounds[k], bounds[k + 1], N)
+                self.remapped.append((g, k, span, a, ivk))
                 if k in folded:
                     self.fold_of[id(a)] = (g, tokens[next(i for i, r in enumerate(runs) if k in r)], k)
             parts.append(ivk)
+        if manim and N > bounds[-1]:  # its last member finished: nothing written to its own end
+            parts.append(self.core.beat(T.Flicks((N - bounds[-1]) * f), label="Succession's end", site=g.site))
         return self.core.seq(*parts, label=g.key or "Succession", site=g.site)
+
+    def _f1_bounds(self, g: Succession, ctx) -> tuple:
+        """`(n, bounds, c, shift)` of a `Succession` under Manim's frame clock: its frames
+        `n`, and `bounds[k]` the frame member k is set up at, by Manim's frame loop in Manim's
+        arithmetic (the release's float64 timings, `_manim_timings`; `t = k · T` over
+        `np.arange`, alpha `t / R`, time `rate(alpha) · max_end_time`, a hand-off where the
+        time reaches the active member's end, `_handoffs`); the last bound is the frame its
+        last member finishes, and `n` that, or for a play's own its own count where that is
+        later (its play lasts it: play_length.out). Its alpha at frame k is `(k + shift) · c` for the members'
+        values. A play's own runs over the play's frames with its alpha unclipped (the
+        release's `update_to_time` passes `t / run_time`), so its members run on past its
+        own length while the time has not reached the last one's end, which then finishes
+        there, or at the play's clean-up. `ctx` places one that is not a play's own:
+        `("own", frames)` inside another `Succession`'s window that is its own run time;
+        `("branch", k0, start, R_group, total_group, window, N)` inside a linear lagged group,
+        from its frame k0, its alpha the group's time over its window (the group clips it),
+        within the group's play of N frames: it ends by the play's last frame even where the
+        float time has not reached its window's end there (the play's clean-up finishes it;
+        nested_frames.out)."""
+        T_ = self._period()
+        _, ends, M, R = _manim_timings(g)
+        play = ctx is None and self._on_play(g)
+        if ctx is None or ctx[0] == "own":
+            if ctx is None:
+                n = self.frames(self.root_child(g)) if play else self._count(R)
+            else:
+                n = ctx[1]
+
+            def alpha_of(k):
+                return (k * T_) / R if R else 1.0
+            c, shift = (T_ / R if R else 1.0), 0.0
+        else:
+            _, k0, start, Rg, Mg, Rm, limit = ctx
+
+            def alpha_of(k):
+                return min(max(((k0 + k) * T_ / Rg * Mg - start) / Rm, 0.0), 1.0) if Rm else 1.0
+            c, shift = (T_ * Mg / (Rg * Rm), k0 - start * Rg / (Mg * T_)) if Rm else (1.0, 0.0)
+            n = 0
+            while alpha_of(n) < 1.0 and n < limit - k0:
+                n += 1
+        # a play's own may finish its last member before the play's end; inside a window
+        # given from outside (`ctx`), the window's end is the last member's (the one around
+        # it finishes it there)
+        bounds = _handoffs(g.rate_func, M, ends, alpha_of, n, finish_in_loop=play)
+        # a play's own lasts its own count at least, where its last member finishes before it
+        # (a rate past 1, an end a hair below the count's last frame: play_length.out)
+        return (max(bounds[-1], self._own_frames(g)) if play else bounds[-1]), bounds, c, shift
 
     def lagged_with_branches(self, g: AnimationGroup) -> T.Interval:
         """A lagged group with members on intervals of their own (`_branches`): the
@@ -492,25 +1612,63 @@ class Compiler(PresenceMixin):
         f = self.core.frame
         M = Fraction(g.max_end_time)
         R = Fraction(g.run_time)
-        N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
-        # `Clock.frames`: N only where the group's length is fixed and whole frames (an
-        # elastic group's run time is its lower bound)
-        whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
+        manim = self.frame_clock == "manim" and self._on_play(g)
+        if manim:  # F1: its play's frames, and a member's frames where Manim's group time reaches its window
+            N = whole = self._own_frames(g)
+            starts_f, ends_f, Mf, Rf = _manim_timings(g)  # the release's float64 timings
+            T_ = self._period()
+            placed = {id(played(a)): (starts_f[k], ends_f[k]) for k, a in enumerate(g.animations)}
+            for a, _, _ in found:  # one inside a nested group: the release divides twice to reach it
+                if id(played(a)) not in placed:
+                    inner = self.places[id(played(a))].parent
+                    raise NotImplementedError(
+                        f"{type(a).__name__} at {_line(a)} is inside the {type(inner).__name__} at {_line(inner)}, a "
+                        f"member of the {type(g).__name__} at {_line(g)}: under Manim's frame clock "
+                        "(Scene(frame_clock=\"manim\")) the release reaches it through the outer group's time over the "
+                        "inner group's window and then the inner group's own time, two divisions this build does not "
+                        "place. Use the default clock: drop frame_clock=\"manim\".")
 
-        def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
-            return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
+            def frame_at(x) -> int:  # the first frame at which the group's time, k · T / R · total, reaches x
+                if not M or (N * T_) / Rf * Mf < float(x):
+                    return N if M else 0
+                lo, hi = 0, N
+                while lo < hi:
+                    mid = (lo + hi) // 2
+                    if (mid * T_) / Rf * Mf >= float(x):
+                        hi = mid
+                    else:
+                        lo = mid + 1
+                return lo
+        else:
+            N = (2 * T.to_flicks(R) + f) // (2 * f)  # the group's clock: its run time in whole frames
+            # `Clock.frames`: N only where the group's length is fixed and whole frames (an
+            # elastic group's run time is its lower bound)
+            whole = N if g.length[0] == "fixed" and T.to_flicks(R) == N * f else None
+
+            def frame_at(x) -> int:  # a time of the group's own, as a frame of its clock
+                return min(N, (2 * T.to_flicks(Fraction(x) / M * R) + f) // (2 * f)) if M else 0
 
         clocked = any(not isinstance(a, Succession) for a, _, _ in found)
-        iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked else self.beat(g)
+        iv = self.beat(g, length=("fixed", T.Flicks(N * f))) if clocked or manim else self.beat(g)
+        if manim:
+            self._f1_items.append((g, iv))
         self.leaves.append((g, iv))
         branches = [iv]
         for a, start, end in found:
             if isinstance(a, Succession):
-                offset = float(start) / float(M) * float(R) if M else 0.0
-                flicks = T.to_flicks(offset)
-                wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
+                if manim:  # its alpha at its own frame j: the group's time over its window (`_f1_bounds`)
+                    s0, e0 = placed[id(played(a))]  # its window in the release's floats
+                    k0 = frame_at(s0)
+                    self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("branch", k0, s0, Rf, Mf, e0 - s0, N)
+                    wait = self.core.beat(T.Flicks(k0 * f), label="lag", site=a.site)
+                else:
+                    offset = float(start) / float(M) * float(R) if M else 0.0
+                    flicks = T.to_flicks(offset)
+                    wait = self.core.beat(T.Flicks((2 * flicks + f) // (2 * f) * f), label="lag", site=a.site)
                 branches.append(self.core.seq(wait, self.item(a), label="lagged Succession", site=a.site))
                 continue
+            if manim:  # its window in the release's floats
+                start, end = placed[id(played(a))]
             b0, b1 = frame_at(start), frame_at(end)
             wait = self.core.beat(T.Flicks(b0 * f), label="lag", site=a.site)
             ivm = self.beat(a, length=("fixed", T.Flicks((b1 - b0) * f)))
@@ -518,8 +1676,12 @@ class Compiler(PresenceMixin):
             self.item_of[id(ivm)] = a
             self.member_clips.append((a, ivm))
             self.member_span[id(a)] = (b0, b1, N)
-            self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
-                                        else Clock(iv, Fraction(0), Fraction(0), whole))
+            if manim:
+                self.member_clock[id(a)] = (Clock(iv, start / Mf, end / Mf, whole) if Mf
+                                            else Clock(iv, Fraction(0), Fraction(0), whole))
+            else:
+                self.member_clock[id(a)] = (Clock(iv, Fraction(start) / M, Fraction(end) / M, whole) if M
+                                            else Clock(iv, Fraction(0), Fraction(0), whole))
             self.member_group[id(a)] = g
             branches.append(self.core.seq(wait, ivm, label="lagged member", site=a.site))
         return self.core.par(*branches, label=g.key or type(g).__name__, site=g.site)
@@ -805,7 +1967,12 @@ class Compiler(PresenceMixin):
         the timeline; it goes off at a play's "end" (the item whose clean-up it is: a
         remover's play, a `Succession`'s or a lagged group's play for a member, Manim
         cleaning members up at the group's end), where a replace edits it out of a listed
-        owner among them. `off` None: to the scene's end. Asked from `Animation._plan` on.
+        owner among them. `off` None: to the scene's end. Each `Edge.child` is the root
+        child as `root_child` names it (a `Sequential` reached only through `Sequential`s
+        from the root flattened), whose start or end the edge's instant is where
+        `child_bound` says so. Asked from the frame clock's declaration pass on (`_declare`):
+        the model reads the tree, the authored handles and flags and the scene's frame,
+        never an interval.
 
         Where the model stops (`stop`, a `listpresence.ModelStops` whose `fact` is the stop
         as a clause), the spans are right up to the stop and nothing after it is known: a
@@ -816,9 +1983,9 @@ class Compiler(PresenceMixin):
         makes the second run unneeded. The lens's `at` does not subsume it: `at` answers
         which nodes a handle stands for, this when Manim's lists hold the authored handle;
         a read needing both calls both."""
-        if "leaves" not in self.__dict__:
-            raise RuntimeError("internal: on_lists is asked before the timeline's intervals are made (ask it from "
-                               "Animation._plan on)")
+        if not self.__dict__.get("_declaration_begun"):
+            raise RuntimeError("internal: on_lists is asked before the frame clock's declaration pass (ask it from "
+                               "a handle's _declare_steps(compiler) on)")
         run = self.__dict__.get("_on_lists_run")
         if run is None:
             from . import listpresence as LP
@@ -878,30 +2045,12 @@ class Compiler(PresenceMixin):
 
         def entry(where):
             item, edge = where
-            return LP.Edge(self._root_child(item), item, edge)
+            return LP.Edge(self.root_child(item), item, edge)
 
         stop = None if verdicts.stop is None else LP.ModelStops(verdicts.fact or verdicts.stop, verdicts.stop)
         out = tuple(LP.Span(entry(on), entry(off) if off is not None else (LP.STOPPED if stop else None))
                     for on, off in spans.get(id(handle), ()))
         return LP.OnLists(out, stop)
-
-    def _root_child(self, item: Item) -> Item:
-        """The child of the timeline's root `Sequential` that holds `item` (the root's first
-        child for the root itself); the root where it is not a `Sequential`. Each as played
-        (`played`: a wrapper's stand-in), as the model's events and `places` name items, so
-        one child has one identity in every `Edge`."""
-        root = self.root_item
-        if not isinstance(played(root), Sequential):
-            return played(root)
-        if item is root or item is played(root):
-            return played(played(root).items[0])
-        top = {id(root), id(played(root))}
-        x = item
-        while True:
-            place = self.places.get(id(x))
-            if place is None or place.parent is None or id(place.parent) in top:
-                return x
-            x = place.parent
 
     def _check_on_lists(self, run) -> None:
         """Every answer `on_lists` gave, against the same read on `presence`'s run of the
@@ -1155,15 +2304,21 @@ class Compiler(PresenceMixin):
         node = c.node
         if _draws_nothing(node):
             return
+        key = (id(node), c.prop)
         self._touch(node)
-        release = self.released(node, c.prop, interval)
+        release = self.released(node, c.prop, interval)  # the animation's own interval, under either clock
         if release is None:
             return
+        clock = self._f1_of(interval)  # F1: over its root child, on Manim's alpha
+        if clock is not None:
+            interval = clock.interval
         self._wrote(node, c.prop, c.stretches, c.from_scene, c.chain, deepens=c.deepens,
                     planar=c.tween is not None and _about_out(c.tween[0]) and _about_out(c.tween[1]), by=c.by)
         site = self.current.site if self.current is not None else None
         if c.tween is not None:
             start, end, rate = c.tween
+            if clock is not None:
+                rate = _rate_on(clock, rate)
             clip = node.tween(c.prop, start=start, to=end, during=interval, rate=rate, release=release, site=site)
             self._exprs(clip)
             self._clip_written(node, c.prop, c.by, None if release else _tween_end(start, end, rate, c.prop),
@@ -1174,8 +2329,10 @@ class Compiler(PresenceMixin):
 
         finish = c.finish
 
+        alpha = clock.alpha if clock is not None else (lambda p: p)
+
         def fn(p, *cur):
-            out = tuple(c.value(p, cur))
+            out = tuple(c.value(alpha(p), cur))
             if finish is not None:  # the clip ends on what finish() leaves (its end value is at p = 1)
                 out = tuple(_select_end(p, f, v) for f, v in zip(finish(cur), out, strict=True))
             if len(out) != n:
@@ -1190,13 +2347,13 @@ class Compiler(PresenceMixin):
         """A tween on `node` for the animation being compiled, at its author's line.
         `during` is an interval or a `Clock`: on a clock, the tween is written over its
         interval, its rate given the animation's progress there (`Clock.progress`)."""
-        clock = kw["during"] if isinstance(kw["during"], Clock) else None
+        clock = kw["during"] if isinstance(kw["during"], Clock) else self._f1_of(kw["during"])
         if clock is not None:
             kw["during"], kw["rate"] = clock.interval, _rate_on(clock, kw.get("rate"))
         if _draws_nothing(node):
             return None
         self._touch(node)
-        release = self.released(node, prop, kw["during"])
+        release = self.released(node, prop, clock.own if clock is not None and clock.own is not None else kw["during"])
         if release is None:
             return None
         self._wrote(node, prop, planar=_about_out(kw.get("start", FROM_CURRENT)) and _about_out(kw.get("to")),
@@ -1230,7 +2387,7 @@ class Compiler(PresenceMixin):
         the animation. `during` is an interval or a `Clock`: on a clock, the warp is
         written over its interval (the points captured at its start) and `fn` is given
         the animation's progress there (`Clock.progress`)."""
-        clock = during if isinstance(during, Clock) else None
+        clock = during if isinstance(during, Clock) else self._f1_of(during)
         if clock is not None:
             during, fn = clock.interval, _on(clock, fn)
         if not hasattr(node, "warp"):
@@ -1238,7 +2395,7 @@ class Compiler(PresenceMixin):
         if _draws_nothing(node):
             return None
         self._touch(node)
-        release = self.released(node, "geometry", during)
+        release = self.released(node, "geometry", clock.own if clock is not None and clock.own is not None else during)
         if release is None:
             return None
         self._wrote(node, "geometry")
@@ -1374,8 +2531,15 @@ class Compiler(PresenceMixin):
         that writes clips of its own (its `_write_clips` is handed its own interval), the
         outermost group's, with the member's exact window on it; else `item`'s own
         interval, with the window (0, 1). Pass it as `during` to `warp` and `tween`, and
-        make a node that captures at its start (a `Morph`) `during=clock.interval`."""
+        make a node that captures at its start (a `Morph`) `during=clock.interval`.
+
+        Under `Scene(frame_clock="manim")` a play's leaf or lagged group answers its F1
+        clock (`Clock`: its root child's frames, Manim's alpha), and a lagged group's member
+        the group's, windowed."""
         got = self.member_clock.get(id(item))
+        if got is not None:
+            return got
+        got = self.__dict__.get("_f1", {}).get(id(item))
         if got is not None:
             return got
         iv = self.intervals[id(item)]
@@ -1850,18 +3014,30 @@ def _values(v) -> list:
     return [v] if isinstance(v, X.Expr) else []
 
 
+def _trivial(clock: Clock) -> bool:
+    """Whether `clock`'s progress is the animation's own (no window, no F1 alpha)."""
+    return (clock.start, clock.end) == (0, 1) and clock.scale is None
+
+
 def _on(clock: Clock, fn):
     """`fn(p, x, y)` of the animation's progress, as a map of `clock`'s progress."""
-    if (clock.start, clock.end) == (0, 1):
+    if _trivial(clock):
         return fn
     return lambda p, x, y: fn(clock.progress(p), x, y)
 
 
 def _rate_on(clock: Clock, rate):
-    """A tween's rate of the animation's progress (None: linear), as a rate of `clock`'s."""
-    if (clock.start, clock.end) == (0, 1):
+    """A tween's rate of the animation's progress (None: linear), as a rate of `clock`'s.
+    Under F1 the progress runs past 1, so linear is Manim's, which clamps there."""
+    if _trivial(clock):
         return rate
-    return clock.progress if rate is None else (lambda p: rate(clock.progress(p)))
+    if rate is None:
+        if clock.scale is None:
+            return clock.progress
+        from palladion.rate import linear
+
+        return lambda p: linear(clock.progress(p))
+    return lambda p: rate(clock.progress(p))
 
 
 def _draws_nothing(node: Node) -> bool:
@@ -2025,6 +3201,159 @@ def _rate_traces(a: Item) -> None:
                 "Write the branch with `where(condition, a, b)` (and `minimum`, `maximum`), which the engine "
                 "evaluates. A rate function that cannot be traced will be sampled at build instead (C3 AD13's "
                 f"`Sampled`, which C1 builds as K1.h) once that lands. ({e})") from None
+
+
+def _as_member(item) -> str:
+    """How an item of a Sequential is written as a member of the Succession F2's remedy
+    names: a Parallel as an AnimationGroup, a Sequential as a Succession, of their items in
+    turn; an `.animate` by its subject; an animation by its class."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    if isinstance(item, Parallel):
+        return f"AnimationGroup({', '.join(_as_member(c) for c in item.items)})"
+    if isinstance(item, Sequential):
+        return f"Succession({', '.join(_as_member(c) for c in item.items)})"
+    if isinstance(item, AnimationBuilder):
+        subject = item.mobjects[0] if item.mobjects else None
+        return f"{type(subject).__name__}.animate" if subject is not None else ".animate"
+    return type(played(item)).__name__
+
+
+def _manim_timings(g) -> tuple:
+    """A group's timings as the pinned release builds them, in float64, under Manim's frame
+    clock: `(starts, ends, max_end_time, run_time)`. `AnimationGroup.build_animations_with_timings`
+    and `init_run_time`: each member's run time (a nested group's its own, in turn), the lags
+    `run_times[:-1] * lag_ratio` summed left to right from 0 (`np.add.accumulate`), each end its
+    start plus its run time, `max_end_time` the largest end, and the group's run time the one
+    given, else that float. The default clock keeps the exact rationals (`_build_timings`)."""
+    import numpy as np
+
+    rts = np.array([_manim_run_time(a) for a in g.animations], dtype=np.float64)
+    starts = np.zeros(len(rts), dtype=np.float64)
+    if len(rts) > 1:
+        starts[1:] = np.add.accumulate(rts[:-1] * g.lag_ratio)
+    ends = starts + rts
+    M = float(max(ends, default=0.0))
+    R = float(g.run_time) if getattr(g, "_run_time_given", True) else M
+    return [float(x) for x in starts], [float(x) for x in ends], M, R
+
+
+def _manim_run_time(a) -> float:
+    """An animation's run time as the release holds it: a group's from `_manim_timings` where
+    none was given, else the float of the one it has."""
+    a = played(a)
+    if isinstance(a, AnimationGroup):
+        return _manim_timings(a)[3]
+    return float(a.run_time)
+
+
+def _count_at(run_time: float, T: float) -> int:
+    """Manim's frames of a play of `run_time` seconds at period `T` (B2): `len(np.arange(0,
+    R, T))`, R raised to one frame where shorter (`validate_run_time`); 0 for no length."""
+    import numpy as np
+
+    if run_time == 0:
+        return 0
+    return len(np.arange(0, max(run_time, T), T))
+
+
+def _handoffs(rate, M: float, ends: list, alpha_of, n: int, finish_in_loop: bool) -> list:
+    """The frames at which Manim's `Succession.interpolate` hands off, over its frames
+    `0 .. n-1`: `bounds[i]` the frame member i is set up at (0 for the first), and last the
+    frame the last member finishes. The time at frame k is `rate(alpha_of(k)) · M`; a hand-off
+    is at the first frame it reaches the active member's end (`ends`, every member's). With
+    `finish_in_loop` (a play's own) the last member finishes at the first frame the time
+    reaches its end, else at `n` (the play's clean-up); without, at `n` (the window around it
+    ends there). A member never set up begins at `n`."""
+    if not ends:
+        return [0, n]
+    last = len(ends) if finish_in_loop else len(ends) - 1
+    bounds, active = [0], 0
+    for k in range(n):
+        if active == last:
+            break
+        tau = float(rate(alpha_of(k))) * M
+        while active < last and tau >= ends[active]:
+            active += 1
+            bounds.append(k)
+    return bounds + [n] * (len(ends) + 1 - len(bounds))
+
+
+def _fps_text(fps) -> str:
+    """A frame rate as a message prints it: `30`, or `(30000/1001)` where it is not whole."""
+    f = Fraction(fps)
+    return str(f.numerator) if f.denominator == 1 else f"({f})"
+
+
+def _parts(x) -> int:
+    """The parts the release lags in animation `x`: the family members of its handles that
+    paint (the release zips `family_members_with_points`, and a group there has no points). A
+    rigid carrier here holds points its members move by but paints nothing (`InWorld`), so it
+    is no part; one that carries members and paints is (nested_frames.out, "rigid carrier")."""
+    out = 0
+    for m in x.mobjects:
+        if not hasattr(m, "family_members_with_points"):
+            continue
+        members = m.family_members_with_points()
+        carriers = set()
+        for h in members:
+            q = h.node.parent
+            while q is not None:
+                carriers.add(id(q))
+                q = q.parent
+        out += sum(1 for h in members if id(h.node) not in carriers or
+                   any(hasattr(h.node, prop) for prop in ("fill_opacity", "stroke_opacity")))
+    return out
+
+
+def _played_leaves(item) -> list:
+    """`item` and, through its groups, every member as it plays."""
+    out, stack = [], [item]
+    while stack:
+        x = played(stack.pop(0))
+        out.append(x)
+        if isinstance(x, (AnimationGroup, Succession)):
+            stack[:0] = list(x.animations)
+    return out
+
+
+def _suspending_leaves(item) -> list:
+    """`item` and its members as they play, through groups but not into a `Succession` (whose
+    members the release finishes, and so resumes, at its own hand-offs and end); none for a
+    `Succession` itself."""
+    out, stack = [], [item]
+    while stack:
+        x = played(stack.pop(0))
+        if isinstance(x, Succession):
+            continue
+        out.append(x)
+        if isinstance(x, AnimationGroup):
+            stack[:0] = list(x.animations)
+    return out
+
+
+def _end_presence(item):
+    """What `item` does at its end that can change a frame (the guard's G3), as `(what,
+    handle)`, or None: an introduction or a placement at its end, or a removal of what its
+    animation does not leave invisible (`_ends_invisible`); a group's members each as it
+    plays (the group's clean-up runs them at its end)."""
+    for x in _played_leaves(item):
+        if isinstance(x, (AnimationGroup, Succession)):
+            continue
+        for h, _ in x.introduces_at_end():
+            return "introduces", h
+        for h, _ in x.places_at_end():
+            return "places", h
+        gone = list(x.removes())
+        if gone and not x._ends_invisible():
+            return "removes", gone[0]
+    return None
+
+
+def _line(item) -> str:
+    """Where `item` was written, as a refusal names it."""
+    site = getattr(item, "site", None)
+    return f"{site[0]}:{site[1]}" if site is not None and site[1] > 0 else "an unknown line"
 
 
 def _seconds_of(v) -> float:
