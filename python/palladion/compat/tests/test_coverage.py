@@ -60,6 +60,32 @@ def _structured(make):
     return run
 
 
+def _grouped(make):
+    """`make` run under a provider that answers a source's structure as one inked item per
+    top-level brace group (each a character's): a number that follows a value names each
+    candidate of its composed source as an item of its own (V6 M2)."""
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    class PerGroup(RecordedStructure):
+        def structure(self, request):
+            src, items, depth, start = request.source.encode(), [], 0, 0
+            for i, b in enumerate(src):
+                if b == ord("{"):
+                    depth += 1
+                    start = i + 1 if depth == 1 else start
+                elif b == ord("}"):
+                    depth -= 1
+                    if depth == 0:
+                        x = float(len(items))
+                        items.append(Item((start, i), None, (x, 0.0, x + 0.5, 1.0), origin=(x, 0.0)))
+            return Structure(tuple(items) or (Item((0, len(src)), None, (0.0, 0.0, 1.0, 1.0)),))
+
+    def run(*args):
+        with using_measure_provider(PerGroup({})):
+            return make(*args)
+    return run
+
+
 def _arrow_tip(cls):
     """Manim's ArrowTip is an abstract base: it refuses construction, and its concrete tip constructs."""
     tip = palladion.ArrowTriangleTip
@@ -81,7 +107,9 @@ SAMPLES = {
     # V6's numbers: digits are parts, so one digit (one item) each
     "DecimalNumber": _structured(lambda cls: cls(0, num_decimal_places=0)),
     "Integer": _structured(lambda cls: cls(0)),
-    "Variable": _structured(lambda cls: cls(0, "x", var_type=palladion.Integer)),
+    "Variable": _grouped(lambda cls: cls(0, "x", var_type=palladion.Integer)),
+    "ChangingDecimal": _grouped(lambda cls: cls(palladion.Integer(0), lambda a: a)),
+    "ChangeDecimalToValue": _grouped(lambda cls: cls(palladion.Integer(0), 5)),
     "CurvesAsSubmobjects": lambda cls: cls(VMobject().set_points_as_corners([(0, 0, 0), (1, 0, 0), (1, 1, 0)])),
     # V6's matrices, tables and brace labels
     "Matrix": _measured(lambda cls: cls([["a", "b"], ["c", "d"]])),
