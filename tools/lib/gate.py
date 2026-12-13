@@ -633,6 +633,10 @@ def detach_node(a) -> int:
     d = node_dir(RUNS_ROOT / a.run_id, a.host, a.job)
     d.mkdir(parents=True, exist_ok=True)
     pid_path, out_path, seen_path = detached_paths(d, a.token)
+    # One start at a time for the run here (never passed to the node): a start of another token, a
+    # driver's that was cut off, finishes first, so stop_earlier then finds its node and its pid.
+    launching = os.open(RUNS_ROOT / a.run_id / ".launch.lock", os.O_RDWR | os.O_CREAT, 0o644)
+    fcntl.flock(launching, fcntl.LOCK_EX)
     fd = os.open(pid_path, os.O_RDWR | os.O_CREAT, 0o644)
     said: list[str] = []
     try:
@@ -660,6 +664,7 @@ def detach_node(a) -> int:
             os.pwrite(fd, f"{p.pid}\n".encode(), 0)
     finally:
         os.close(fd)
+        os.close(launching)
     with contextlib.suppress(OSError):  # a session gone meanwhile: the next call answers instead
         print(*said, f"{DETACHED}{a.token}", sep="\n", flush=True)
     return 0
@@ -1899,23 +1904,23 @@ class Machine:
                                 cur["heard"] = time.time()
                             if not began:  # anything a shell said before the follow's first line is not its
                                 began = head == f"=== follow {token} {offset}\n".encode()
-                                last = time.time() if began else last
                                 if began and down is not None:
                                     print(f"gate: {node.host}: following {node.job} on {self.name} again, "
                                           f"{time.time() - down:.0f} s after the connection broke off", flush=True)
                                     down = None
                                 continue
-                            last = time.time()
                             if head.startswith(b"D ") and head[2:-1].isdigit():
                                 data = proc.stdout.read(int(head[2:-1]))
                                 if len(data) < int(head[2:-1]):
                                     break
                                 offset += len(data)
+                                last = time.time()  # contact is a whole frame: a session that stalls in one is not
                                 feed(data)
                             elif head.startswith(b"E"):
                                 ended, st["missing"] = True, head == b"E missing\n"
                                 break
                             elif head == b"H\n":
+                                last = time.time()
                                 if end_why := heartbeat():
                                     break
                             else:
@@ -1981,10 +1986,10 @@ class Machine:
             return ""
         store = gate_blobs.local_store(root)
         attempt, budget = 0, reconnect_budget()
+        progress, moved, cut = None, time.time(), ""  # what has arrived there, since when, the last cut
         while True:
             r = self.contact([*on, "--no-sync", "tools/gate blobs status " + " ".join(f"{b}:{wanted[b][1]}" for b in todo)],
                              TRANSFER_TIMEOUT, f"reading {self.name}'s blob store")
-            heard = time.time()
             line = next((x for x in r.stdout.splitlines() if x.startswith("gate-blobs: ")), None)
             if r.returncode or line is None:
                 log(r.stdout + r.stderr)
@@ -1994,6 +1999,13 @@ class Machine:
             if not need:
                 self.blobs_there.update(todo)
                 return ""
+            now = (len(todo) - len(need), sum(min(have[b]["partial"], wanted[b][1]) for b in need))
+            if progress is None or now > progress:
+                progress, moved = now, time.time()
+            elif cut and time.time() - moved >= budget:  # cut off again and again, and nothing arriving
+                raise Lost(f"sending blobs to {self.name} broke off, and nothing more arrived there within "
+                           f"{budget:g} s (ssh {cut})")
+            cut = ""
             if attempt == 3:
                 break
             attempt += 1
@@ -2009,16 +2021,12 @@ class Machine:
                 if ssh_lost(r):  # cut off: not an attempt; the next status resumes it from what arrived
                     if said := refusal(r.stderr):
                         raise Refused(f"{self.name} refused the connection: {said}")
-                    why = f"exit {r.returncode}: {last_line(r.stderr, 'no reason given')}"
-                    if time.time() - heard >= budget:
-                        raise Lost(f"sending blobs to {self.name} broke off, and it did not answer again within "
-                                   f"{budget:g} s (ssh {why})")
-                    print(f"gate: {self.name}: sending {name} broke off ({why}); trying again", flush=True)
+                    cut = f"exit {r.returncode}: {last_line(r.stderr, 'no reason given')}"
+                    print(f"gate: {self.name}: sending {name} broke off ({cut}); trying again", flush=True)
                     attempt -= 1
                     STOPPING.wait(min(RECONNECT_GAP_S, budget / 20))
                     break
                 log(r.stdout + r.stderr)
-                heard = time.time()
         return "could not deliver blobs to " + self.ssh + ": " + ", ".join(wanted[b][0] for b in need)
 
 
