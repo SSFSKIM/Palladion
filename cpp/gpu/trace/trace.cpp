@@ -338,15 +338,14 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return std::make_shared<TracePipeline>(d.module, d.label);
     }
     // The Apple class's module library, as the Metal backend's memo makes it (testkit::useMetallib), with nothing
-    // made: once per module, and again after a failure. Its source is chosen there; a metallib handed in "loads" when
-    // its first four bytes are a metallib's magic ("MTLB"; nothing else of it is read) and fails as Metal's load does,
-    // naming the module, otherwise. A Vulkan device makes no library, so chooses nothing.
+    // made: once per module whatever the threads (one maker at a time here, under m), and again after a failure. Its
+    // source is chosen there; a metallib handed in "loads" when its first four bytes are a metallib's magic ("MTLB";
+    // nothing else of it is read) and fails as Metal's load does, naming the module, otherwise. A Vulkan device makes
+    // no library, so chooses nothing.
     bool library(const ShaderModule& mod, std::string& error) {
         if (facts_.backend != gpu::Backend::Metal) return true;
-        {
-            std::lock_guard<std::mutex> l(m);
-            if (libraries.count(mod.id)) return true;
-        }
+        std::lock_guard<std::mutex> l(m);
+        if (libraries.count(mod.id)) return true;
         if (const auto bytes = librarySources.choose(mod.id)) {
             ++dataLoads;
             if (bytes->size() < 4 || std::memcmp(bytes->data(), "MTLB", 4) != 0) {
@@ -357,7 +356,6 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         } else {
             ++frontEnds;
         }
-        std::lock_guard<std::mutex> l(m);
         libraries.insert(mod.id);
         return true;
     }

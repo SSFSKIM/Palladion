@@ -13,6 +13,7 @@
 
 #include <atomic>
 #include <thread>
+#include <vector>
 
 namespace palladion::gpu {
 namespace {
@@ -163,6 +164,25 @@ TEST(Metallib, AHandingInRacingTheFirstPipelineIsTakenOrRefusedNeverDropped) {
         giver.join();
         maker.join();
         EXPECT_EQ(sourceOf(d, "m"), accepted ? Source::Data : Source::Text) << "round " << round;
+    }
+}
+
+// Two makers of a module's first pipeline at once: one library, one load.
+TEST(Metallib, TwoMakersAtOnceLoadOnce) {
+    for (int round = 0; round < 200; ++round) {
+        auto t = trace::TraceDevice::create(DeviceClass::AppleTile);
+        Device& d = t->device();
+        ASSERT_TRUE(testkit::useMetallib(d, "m", kBytes));
+        std::atomic<bool> go{false};
+        std::vector<std::thread> makers;
+        for (int i = 0; i < 2; ++i)
+            makers.emplace_back([&] {
+                while (!go.load()) std::this_thread::yield();
+                EXPECT_TRUE(d.computePipeline({trace::module("m"), "main", "m"}));
+            });
+        go = true;
+        for (std::thread& m : makers) m.join();
+        EXPECT_EQ(testkit::pipelineCacheStats(d).dataLoads, 1u) << "round " << round;
     }
 }
 

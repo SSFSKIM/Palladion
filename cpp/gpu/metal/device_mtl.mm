@@ -1022,11 +1022,12 @@ id<MTLLibrary> MtlBackend::library(const ShaderModule& mod, std::string& error) 
         NSError* err = nil;
         const uint64_t t0 = nowNs();
         lib = [device newLibraryWithData:data error:&err];
-        ++dataLoads, dataLoadNs += nowNs() - t0;
+        const uint64_t ns = nowNs() - t0;
+        ++dataLoads, dataLoadNs += ns;
         if (!lib) {
             ++dataLoadFailures;
-            why = "module '" + mod.id + "': its metallib does not load: " +
-                  (err ? err.localizedDescription.UTF8String : "unknown");
+            const char* what = err ? err.localizedDescription.UTF8String : nullptr;
+            why = "module '" + mod.id + "': its metallib does not load: " + (what ? what : "unknown");
         }
     } else if (mod.msl.empty()) {
         why = "module '" + mod.id + "' has no Metal Shading Language";
