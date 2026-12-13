@@ -585,6 +585,70 @@ TEST(SceneCorpus, CurvesAndExprPaths) {
   expect_same("curves", *built);
 }
 
+TEST(SceneCorpus, ATrimmedPoleCurveUnderAMovingViewIsCut) {
+  // C3 V7's A2: a trimmed curve is cut to the view after its trim (curve_clip.h). 1/x under a view
+  // group that pans while its TrimEnd rises: plain while the view is centred, past K5.d's switch
+  // once it moves.
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+  styled(s, plot, 0.04, 0);
+  s.tween(plot, P::TrimEnd, span(0, 16), constant({0.05}), constant({1}));
+  s.tween(view, P::Translation, span(8, 12), constant({0, 0, 0}), constant({0, 2, 0}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  past_switch_frames("trimmed-pole-moving-view", *built);
+}
+
+TEST(SceneCorpus, AClosedLoopCutToTheViewKeepsItsSeam) {
+  // C3 V7's A2: a loop that leaves the clip's box and comes back to its seam (both ends exactly
+  // (-2, -1)), stroked, is cut into one run through the seam (curve_clip.h, the closure):
+  // untrimmed, and revealed by its TrimEnd, under a parent that pans.
+  Package s;
+  Spans span{s, {}};
+  const auto pan = s.group();
+  s.tween(pan, P::Translation, span(4, 12), constant({0, 0, 0}), constant({1.5, -0.5, 0}));
+  const E t = s.b.param(0);
+  const E u = 1.0 - t * t;
+  for (int k = 0; k < 2; ++k) {
+    const auto loop = s.curve(pan, -2.0 + 1000.0 * u * (1.0 + t), -1.0 + 1000.0 * u * (1.0 - t), -1, 1);
+    styled(s, loop, 0.4, 0);
+    if (k) s.tween(loop, P::TrimEnd, span(0, 10), constant({0}), constant({1}));
+  }
+  span.finish(20);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("closed-loop-seam", *built);
+}
+
+TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
+  // C3 V7's A2 under C12's condition 3: the clip's weld tests a cut loop's seam through the draw's
+  // scene map, so every reuse of a cut keys on the map. Frames 0-1 and 2-3 hold the same world bits
+  // split two ways: the view group at (1, 0) over an unmoved parent, then an unmoved view group over
+  // the parent at (1, 0); the seam's ends, 5e-6 apart, fail the stroker's test at scene x 0 and pass
+  // at scene x 1. Over frame 4 the view pans right by 200 while the parent moves left by as much: the
+  // world keeps its bits within the frame and the map moves, so the weld changes between steps.
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto parent = s.group(view);
+  s.base(view, P::Translation, constant({1, 0, 0}));
+  s.tween(view, P::Translation, span(2, 0), constant({1, 0, 0}), constant({0, 0, 0}));
+  s.tween(parent, P::Translation, span(2, 0), constant({0, 0, 0}), constant({1, 0, 0}));
+  s.tween(view, P::Translation, span(4, 1), constant({0, 0, 0}), constant({200, 0, 0}));
+  s.tween(parent, P::Translation, span(4, 1), constant({0, 0, 0}), constant({-200, 0, 0}));
+  styled(s, s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 5e-6, 3000, 5e-6, 0}), 0.04, 0);
+  span.finish(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("cut-loop-weld-scene-map", *built);
+}
+
 TEST(SceneCorpus, AnInWorldCardWhoseContentHoldsWhileItMoves) {
   Package s;
   Spans span{s, {}};
