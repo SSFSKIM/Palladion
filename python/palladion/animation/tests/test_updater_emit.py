@@ -2628,10 +2628,11 @@ def _short_text(g="AnimationGroup", unordered="", written="<Dot key='x'>", remed
     """The refusal of a stateful write under frozen holder `g` that Manim finishes at its
     play's end, `unordered` the clause where this build cannot order the two ends."""
     remedy = remedy or f"Put {g} at @ in a play of its own, a child of the scene's root Sequential."
+    verdict = "cannot tell that it places" if unordered else "does not yet place"
     return _site(f"the updater _advance, attached to <Dot key='x'> at @, steps {written}'s translation from state it "
-                 f"carries from frame to frame, and {g} at @ holds <Dot key='x'>'s updaters, which Manim resumes only "
-                 f"at the end of Parallel at @{unordered}: this build does not yet place the updater's suspension "
-                 f"where Manim ends it. {remedy}")
+                 f"carries from frame to frame, and {g} at @ holds <Dot key='x'>'s updaters, which Manim resumes "
+                 f"{'' if unordered else 'only '}at the end of Parallel at @{unordered}: this build {verdict} the "
+                 f"updater's suspension where Manim ends it. {remedy}")
 
 
 def test_a_stateful_write_under_a_group_shorter_than_its_play_is_refused_and_the_remedy_builds(
@@ -2873,6 +2874,81 @@ def test_a_short_hold_inside_a_longer_gap_builds_resuming_where_the_release_does
     assert spans == [(2, 3)]
 
 
+def _pinned_inside(route, request, monkeypatch, pinned=True):
+    """x carries `_advance` through its argument, a stateful write of w, dropped under
+    `Indicate(x, run_time=1)` pinned at 0.5 s inside the two-second gap of
+    `AnimationGroup(Wait(2), group=x)` in the same play, then a wait (the scene of the second
+    read's first finding); `pinned` False plays `Indicate` from the play's start. `route`
+    "solve" needs the solver; "windows" has none."""
+    from palladion.timeline import solve
+
+    if route == "solve":
+        request.getfixturevalue("pld_ir")
+    else:
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    x_, _, hs = _live("argument")
+    ind = Indicate(x_, run_time=1)
+    return scene(*hs, timeline=Sequential(Parallel(AnimationGroup(Wait(2), group=x_), ind.at(0.5) if pinned else ind),
+                                          Wait(1)))
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_holds_this_build_orders_by_the_solve_build_and_holds_it_cannot_order_are_refused_by_name(
+        suspending, route, request, monkeypatch):
+    """A live play pinned inside a longer frozen holder's gap: the tree does not order the
+    pinned play's edges against the holder's end. With the solve, its frames do: the write
+    is held over one run of the two gaps, to 2 s, where Manim resumes the updater (R3), and
+    the refusal and the clips read that one run, so it builds with its one clip from 2 s and
+    no backwards piece reaches the timing solve. With no solver (the windows route) nothing
+    orders them: refused by name, never an infeasible-timing error; the remedy as worded,
+    the play without its pin (the evaluated case (overlap-dropped) of
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends_build.out`), builds."""
+    pieces = []
+    real = updaters._span
+
+    def span(compiler, clock, a, b, fn):
+        pieces.append((type(a.item).__name__, a.which, b.item, b.which))
+        return real(compiler, clock, a, b, fn)
+
+    monkeypatch.setattr(updaters, "_span", span)
+    s = _pinned_inside(route, request, monkeypatch)
+    if route == "solve":
+        s.to_wire()
+        assert pieces == [("AnimationGroup", "end", None, "end")]
+        return
+    with pytest.raises(UpdaterRefused, match=_site(
+            "the updater _advance, attached to <Dot key='x'> at @, writes <Dot key='w'>'s translation around the "
+            "holds of <Dot key='x'>'s updaters, and this build cannot order the end of AnimationGroup at @ against the "
+            "start of Indicate at @: it cannot tell where the updater runs between them. Play Indicate at @ "
+            "without .at.")):
+        s.to_wire()
+    _pinned_inside(route, request, monkeypatch, pinned=False).to_wire()
+
+
+def test_the_hold_check_does_work_per_write_that_grows_no_faster_than_its_holders(suspending, monkeypatch):
+    """A chain of consecutive frozen holders, each a play of its own, ahead of a wait: the
+    write is held over one run of their gaps. The runs are taken once per write, and each gap
+    is tried first against the holders it names, so the tree's order (`_Clock.le`) is asked a
+    number of times that grows with the holders, not with their square (counted, not timed):
+    doubling the chain at most a little more than doubles it."""
+    calls = [0]
+    real = updaters._Clock.le
+
+    def le(self, a, b):
+        calls[0] += 1
+        return real(self, a, b)
+
+    monkeypatch.setattr(updaters._Clock, "le", le)
+    counts = []
+    for n in (16, 32, 64):
+        calls[0] = 0
+        x_ = dot("x")
+        x_.add_updater(_advance)
+        scene(x_, timeline=Sequential(*[_holding(x_, 1) for _ in range(n)], Wait(1))).to_wire()
+        counts.append(calls[0])
+    assert all(b <= 2.5 * a for a, b in zip(counts, counts[1:])), counts
+
+
 def test_a_captured_follower_split_around_a_live_play_shorter_than_its_play_builds(suspending, steps):
     """Case (live-follower): a captured follower of what `Indicate` animates carries nothing
     past the play member, follows again from its end, where Manim holds it to the play's end,
@@ -3049,8 +3125,8 @@ def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending, route, re
     with pytest.raises(UpdaterRefused, match=_site(
             "the updater move, attached to <Dot key='e'> at @, steps <Dot key='e'>'s translation from state it "
             "carries from frame to frame, and AnimationGroup at @ holds <Dot key='e'>'s updaters, which Manim "
-            "resumes only at the end of Parallel at @, an instant this build cannot order against the end of "
-            "AnimationGroup: this build does not yet place the updater's suspension where Manim ends it. Play "
+            "resumes at the end of Parallel at @, an instant this build cannot order against the end of "
+            "AnimationGroup: this build cannot tell that it places the updater's suspension where Manim ends it. Play "
             "AnimationGroup at @ on its own, with a run time of one frame (1/10 s).")):
         s.to_wire()
 
