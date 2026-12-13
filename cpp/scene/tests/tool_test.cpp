@@ -112,6 +112,15 @@ long long number_after(const std::string& out, const std::string& from, const st
   return std::atoll(out.c_str() + k + key.size() + 4);
 }
 
+/// The decimal that follows `key` in `out` after `from` (-1 when there is none).
+double decimal_after(const std::string& out, const std::string& from, const std::string& key) {
+  const std::size_t at = out.find(from);
+  if (at == std::string::npos) return -1;
+  const std::size_t k = out.find("\"" + key + "\": ", at);
+  if (k == std::string::npos) return -1;
+  return std::atof(out.c_str() + k + key.size() + 4);
+}
+
 /// cost gives the frame a root mover crosses the whole list on by itself, apart from the average
 /// over every frame after the first: 60 squares at the roots and a 61st whose ZIndex tweens from -1
 /// to 1 over 24 frames, crossing them all once, at the run's middle, where every leaf after its old
@@ -189,10 +198,15 @@ TEST(SceneTool, CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident) {
               std::string::npos)
         << c.out;
     EXPECT_NE(c.out.find(stretch ? "\"stretch_bound\": true" : "\"stretch_bound\": false"), std::string::npos) << c.out;
+    // Per frame after the first, over the frames described only: exactly one stretch, or the eight
+    // squares each on its own bound, at every frame.
     const std::string sw = "\"n1_switch_per_frame\"";
-    EXPECT_EQ(number_after(c.out, sw, "stretches_certified"), stretch ? 1 : 0) << c.out;
-    EXPECT_EQ(number_after(c.out, sw, "node_bound_certified"), stretch ? 0 : 8) << c.out;
-    EXPECT_EQ(number_after(c.out, sw, "exact_written"), 0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "stretches_certified"), stretch ? 1.0 : 0.0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "stretches_not_certified"), 0.0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "node_bound_tests"), stretch ? 0.0 : 8.0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "node_bound_certified"), stretch ? 0.0 : 8.0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "exact_tests"), 0.0) << c.out;
+    EXPECT_EQ(decimal_after(c.out, sw, "exact_written"), 0.0) << c.out;
     EXPECT_EQ(number_after(c.out, "\"n1_frame_split_ms\"", "records_made"), 0) << c.out;
   }
   const std::vector<std::string> open{PLD_SCENE_TOOL, "open", file.path()};

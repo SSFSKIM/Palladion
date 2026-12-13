@@ -137,16 +137,15 @@ std::string d19_json(const scene::OpenCounts& c) {
 
 /// D19's switch on the worker's frames: kept stretches certified by their bound and not, nodes tested
 /// on their own bound and certified, exact worlds made with production's test, and draws written from
-/// them; per frame after `first` (the counters' values at the first frame's end).
-std::string d19_worker_json(const scene::WorkerCounts& c, const scene::WorkerCounts& first, double frames) {
-  const auto per = [&](std::uint64_t a, std::uint64_t b) { return frames > 0 ? double(a - b) / frames : 0.0; };
+/// them; `c` holds their sums over `frames` frames.
+std::string d19_worker_json(const scene::WorkerCounts& c, double frames) {
+  const auto per = [&](std::uint64_t a) { return frames > 0 ? double(a) / frames : 0.0; };
   char buf[512];
   std::snprintf(buf, sizeof buf,
                 "\"n1_switch_per_frame\": {\"stretches_certified\": %.1f, \"stretches_not_certified\": %.1f, "
                 "\"node_bound_tests\": %.1f, \"node_bound_certified\": %.1f, \"exact_tests\": %.1f, \"exact_written\": %.1f}",
-                per(c.stretches_certified, first.stretches_certified), per(c.stretches_tested, first.stretches_tested),
-                per(c.node_bound_tests, first.node_bound_tests), per(c.node_bound_certified, first.node_bound_certified),
-                per(c.exact_tests, first.exact_tests), per(c.exact_written, first.exact_written));
+                per(c.stretches_certified), per(c.stretches_tested), per(c.node_bound_tests),
+                per(c.node_bound_certified), per(c.exact_tests), per(c.exact_written));
   return buf;
 }
 
@@ -413,7 +412,7 @@ int cost(const Args& a) {
   scene::WorkerOptions describing_options;
   describing_options.stretch_bound = !a.has("--no-stretch");
   scene::Worker w(opened, describing_options);
-  scene::WorkerCounts first_counts;  // the describing worker's counters at its first frame's end
+  scene::WorkerCounts switch_after;  // D19's switch counters, summed over the frames described after the first
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
   double n1_ms = 0;     // over the frames N1 describes
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
@@ -494,9 +493,14 @@ int cost(const Args& a) {
     maps_kept += after.scene_maps_kept - before.scene_maps_kept;
     if (described++ == 0) {
       first_ms = dt;
-      first_counts = after;
       return;
     }
+    switch_after.stretches_certified += after.stretches_certified - before.stretches_certified;
+    switch_after.stretches_tested += after.stretches_tested - before.stretches_tested;
+    switch_after.node_bound_tests += after.node_bound_tests - before.node_bound_tests;
+    switch_after.node_bound_certified += after.node_bound_certified - before.node_bound_certified;
+    switch_after.exact_tests += after.exact_tests - before.exact_tests;
+    switch_after.exact_written += after.exact_written - before.exact_written;
     made_after += double(after.records_made - before.records_made);
     steps_after += after.steps_run - before.steps_run;
     varies_ns += after.varies_ns - before.varies_ns;
@@ -787,7 +791,7 @@ int cost(const Args& a) {
   // it, records made), and which test decided K5.d's switch for the nodes not exact.
   std::printf("{%s, \"stretch_bound\": %s, %s}\n", d19_json(opened->counts()).c_str(),
               describing_options.stretch_bound ? "true" : "false",
-              d19_worker_json(w.counts(), first_counts, described > 1 ? double(described - 1) : 0.0).c_str());
+              d19_worker_json(switch_after, described > 1 ? double(described - 1) : 0.0).c_str());
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
