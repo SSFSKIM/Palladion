@@ -301,7 +301,7 @@ from palladion.expr import Expr, call_site
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
 from .schedule import (_PLANS, Schedule, _Clock, _Lists, _Piece, _Planned, _Pt, _between, _gaps, _meets, _span,
-                       check_writers, classify, suspended, suspenders,
+                       _suspension_reads, _unproved, check_writers, classify, suspended, suspenders,
                        suspension_spans)
 
 # -- what V3 has not built: one seam each ------------------------------------------------
@@ -2323,44 +2323,6 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
         f"{_and([f'{_play(g)} at {_where(g.site)}' for g in left])}: these hold {pw.h!r}'s updaters, and this "
         "build places no hold over them. Put the animations listed in one Sequential, in the order they should "
         "play, with no .at or .until on any of them.")
-
-
-def _suspension_reads(compiler, pw: _Planned) -> list:
-    """`(spans, splits)` for each read of `suspension_spans` that `pw`'s clip is split
-    around (`_gaps`): the written node's for the suspensions that hold it, the carrier's
-    (`prop` None) for the rest."""
-    w = pw.write
-    holding = [(g, giv) for g, giv in pw.splits if any(n is w.node for n in suspended(compiler, g))]
-    other = [(g, giv) for g, giv in pw.splits if not any(g is x for x, _ in holding)]
-    out = []
-    if holding:
-        out.append((suspension_spans(compiler, w.node, w.prop), holding))
-    if other:
-        out.append((suspension_spans(compiler, pw.h.node, None), other))
-    return out
-
-
-def _unproved(compiler, spans) -> set:
-    """The ids of the leaves among `spans` (`suspension_spans`) whose cluster, leaves the
-    tree does not order against one another, has two or more leaves whose starts the tree
-    does not prove equal: the clusters `suspension_spans` gave no span before it read the
-    solve, which this build places no hold over (`_refuse_unplaced_hold`). Read from the
-    clusters, never from the solved spans, so no scene builds here that the release run
-    for its hold does not show."""
-    from palladion.timeline.compile import _clusters
-    from palladion.timeline.presence import _Event as _Edge
-
-    if len(spans) < 2 and not any(len(items) > 1 for items, _ in spans):
-        return set()
-    ivs: dict = {}
-    for a, iv in compiler.suspending:
-        ivs.setdefault(id(a), iv)
-    holds = [(x, ivs[id(x)]) for items, _ in spans for x in items if id(x) in ivs]
-    out: set = set()
-    for cluster in _clusters(holds, lambda x, y: not compiler._ordered(x[0], y[0])):
-        if len({compiler.canonical(_Edge(1.0, iv, "start", it, 0)) for it, iv in cluster}) > 1:
-            out |= {id(it) for it, _ in cluster}
-    return out
 
 
 def _release_finish(compiler, clock: _Clock, g):

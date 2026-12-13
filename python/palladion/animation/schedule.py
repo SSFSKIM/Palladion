@@ -828,27 +828,57 @@ def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
     (`suspension_spans(node, None)`, which leave out the plays declared live for it) that
     meet it. Around a live play whose clone's write is dropped (`_Planned.dropped`): the
     play's own interval."""
-    w = pw.write
     out = []
 
     def meets(a, b, its) -> bool:
         return any(not (clock.le(_Pt(g, "end", giv), a) or clock.le(b, _Pt(g, "start", giv))) for g, giv in its)
 
-    holding = [(g, giv) for g, giv in pw.splits if any(n is w.node for n in suspended(compiler, g))]
-    other = [(g, giv) for g, giv in pw.splits if not any(g is x for x, _ in holding)]
-    if holding:
-        for items, iv in suspension_spans(compiler, w.node, w.prop):
+    for spans, its in _suspension_reads(compiler, pw):
+        for items, iv in spans:
             a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
-            if meets(a, b, holding):
-                out.append((a, b, items))
-    if other:
-        for items, iv in suspension_spans(compiler, pw.h.node, None):
-            a, b = _Pt(items[0], "start", iv), _Pt(_last(clock, items), "end", iv)
-            if meets(a, b, other):
+            if meets(a, b, its):
                 out.append((a, b, items))
     out += [(_Pt(it, "start", iv), _Pt(it, "end", iv), (it,)) for it, iv in pw.dropped]
     out.sort(key=functools.cmp_to_key(lambda x, y: -1 if clock.le(x[0], y[0]) and not clock.same(x[0], y[0])
                                       else (1 if clock.le(y[0], x[0]) and not clock.same(x[0], y[0]) else 0)))
+    return out
+
+
+def _suspension_reads(compiler, pw: _Planned) -> list:
+    """`(spans, splits)` for each read of `suspension_spans` that `pw`'s clip is split
+    around (`_gaps`): the written node's for the suspensions that hold it, the carrier's
+    (`prop` None) for the rest."""
+    w = pw.write
+    holding = [(g, giv) for g, giv in pw.splits if any(n is w.node for n in suspended(compiler, g))]
+    other = [(g, giv) for g, giv in pw.splits if not any(g is x for x, _ in holding)]
+    out = []
+    if holding:
+        out.append((suspension_spans(compiler, w.node, w.prop), holding))
+    if other:
+        out.append((suspension_spans(compiler, pw.h.node, None), other))
+    return out
+
+
+def _unproved(compiler, spans) -> set:
+    """The ids of the leaves among `spans` (`suspension_spans`) whose cluster, leaves the
+    tree does not order against one another, has two or more leaves whose starts the tree
+    does not prove equal: the clusters `suspension_spans` gave no span before it read the
+    solve, which this build places no hold over (`_refuse_unplaced_hold`). Read from the
+    clusters, never from the solved spans, so no scene builds here that the release run
+    for its hold does not show."""
+    from palladion.timeline.compile import _clusters
+    from palladion.timeline.presence import _Event as _Edge
+
+    if len(spans) < 2 and not any(len(items) > 1 for items, _ in spans):
+        return set()
+    ivs: dict = {}
+    for a, iv in compiler.suspending:
+        ivs.setdefault(id(a), iv)
+    holds = [(x, ivs[id(x)]) for items, _ in spans for x in items if id(x) in ivs]
+    out: set = set()
+    for cluster in _clusters(holds, lambda x, y: not compiler._ordered(x[0], y[0])):
+        if len({compiler.canonical(_Edge(1.0, iv, "start", it, 0)) for it, iv in cluster}) > 1:
+            out |= {id(it) for it, _ in cluster}
     return out
 
 
