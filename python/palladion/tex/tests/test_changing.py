@@ -344,3 +344,29 @@ def test_a_slot_animated_apart_from_its_number_is_refused(fake, make) -> None:
     with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: FadeIn animates <_SlotGlyph .*> apart from "
                                                   "the number"):
         s.to_wire()
+
+
+def test_a_constant_numbers_glyph_and_a_variables_label_still_animate_alone(fake) -> None:
+    """The slot refusal is a following number's alone: a constant number's `d[i]` is still
+    Manim's i-th character, and a Variable is still its label and its number, so
+    `var[0]` is the label; only a slot inside `var[1]` is refused."""
+    import palladion
+    from palladion.tex import Variable
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(FadeIn(d[0]), palladion.LaggedStartMap(FadeIn, d, lambda m: (m,)))
+    s.to_wire()
+    assert len(d.submobjects) == 4  # "3.25"
+
+    v = Variable(1, "x")
+    assert v[0] is v.label and v[1] is v.value
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(v[0]), v.tracker.animate.set_value(2))
+    s.to_wire()
+    w = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(FadeIn(w[1][0]), w.tracker.animate.set_value(2))
+    with pytest.raises(NotImplementedError, match="FadeIn animates <_SlotGlyph .*> apart from the number"):
+        s.to_wire()
