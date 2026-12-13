@@ -655,7 +655,7 @@ bool Writer::keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
   // Realizer::draws' order (frame_snapshot.cpp keeps_plain): the form (read once a frame there; the
   // tests alone change it), then under Switch the cheap test on the node's own bounds for a
   // resource and a path that is no clipped curve; a kind decide_rebase does not draw is plain.
-  const eval::RebaseForm form = e_.rebase.form.load(std::memory_order_relaxed);
+  const eval::RebaseForm form = form_;
   if (form == eval::RebaseForm::Plain) return true;
   if (form == eval::RebaseForm::Rebased) return false;
   switch (n.geometry.kind) {
@@ -719,7 +719,7 @@ bool Writer::rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::
   in.stroke = stroke.has_value();
   in.reach = stroke ? eval::stroke_reach(e_, n, i) : 0;
   in.frame_size = e_.frame_size;
-  in.form = e_.rebase.form.load(std::memory_order_relaxed);
+  in.form = form_;
   eval::RebaseDecision d = eval::decide_rebase(in);
   if (d.form != eval::RebaseDecision::Form::Rebased) return false;
   using Part = eval::RebaseDecision::Part;

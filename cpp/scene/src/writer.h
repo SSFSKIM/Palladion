@@ -271,6 +271,8 @@ class Writer {
     eval::Bounds bounds;  // the cut's (clip_curve's), which K5.d's decision reads
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
+  // K5.d's form, read once a frame as Realizer reads it (the tests alone change it).
+  const eval::RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);
 };
 
 /// Whether every draw is certainly finite once composed (validate_snapshot's rule): a direct or
