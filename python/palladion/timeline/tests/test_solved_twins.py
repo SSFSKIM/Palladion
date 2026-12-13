@@ -413,3 +413,148 @@ def test_a_rank_step_the_tree_leaves_unsettled_reads_the_solve_as_step_three_doe
     c, asks = _compiled_with(monkeypatch, LD.scene_of(case))
     assert c.order_route == "none" and c.model_frames() is None
     assert c.__dict__.get("_solved") is not None and asks == 2  # the rank's read, then the end check's
+
+
+def _rank_frames_of(wire) -> dict:
+    """`key -> [start frame of each paint_rank clip]` for every node with one, laid out by the
+    tree (`listdiff.solve`)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    m = Model(wire)
+    clips = {m.keys[i] or i: cs for i in range(m.comp.NodesLength()) if (cs := m.clips(i, fb.PropertyId.PaintRank))}
+    if not clips:
+        return {}
+    spans = LD.solve(m, 30)
+    return {k: [spans[c.interval][0] for c in cs] for k, cs in clips.items()}
+
+
+@pytest.fixture
+def counted_solver(monkeypatch):
+    """A solver that is found and is never to be asked: every `_ask_solver` is recorded and
+    answers as a missing one would (no frames), so a test can assert that none was made."""
+    asks: list = []
+    monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+    monkeypatch.setattr(C.Compiler, "_ask_solver", lambda self, wire: asks.append(None))
+    return asks
+
+
+def _squares(*keys):
+    import palladion as P
+
+    return [P.Square(key=k).shift(P.RIGHT * i) for i, k in enumerate(keys)]
+
+
+def test_a_grouped_placements_window_is_the_groups(counted_solver) -> None:
+    """The high read's case: a grouped animation's clean-up sits on the group's interval while
+    its event names the member, so the tree's proved window is the group's (`_edge_owner`):
+    `AnimationGroup(FadeTransform(a, b))`, a wait, then `FadeTransform(b, c)` places b at
+    frames 30 and 60, which the tree proves, and no solver is asked."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.AnimationGroup(P.FadeTransform(a, b)), TL.Wait(1), P.FadeTransform(b, c))
+    got = _rank_frames_of(A.wire(s, A.TREE))  # the tree's writer (since C3 AD17's stage C not the default)
+    assert counted_solver == [] and got["b"] == [30, 60]
+
+
+def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windows_route) -> None:
+    """With the group in a `Parallel` and no wait, the group's clean-up and the next transform's
+    start both place b on frame 30, which the tree proves: one step, on the windows route too."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(TL.AnimationGroup(P.FadeTransform(a, b)), P.Indicate(d)),
+                               P.FadeTransform(b, c), TL.Wait(1))
+    got = _rank_frames_of(s.to_wire())
+    assert all(len(v) == len(set(v)) for v in got.values()), got
+
+
+def test_an_unchanged_model_rank_asks_no_frame(counted_solver) -> None:
+    """The high read's case: on the model's arm one square with `Indicate(square).at(1)` keeps
+    its place at every boundary, so its rank has no change, asks the solver nothing and is
+    written as no clip (the model's values are reduced to changes before frames are asked)."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    (a,) = _squares("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.Indicate(a).at(1))
+    got = _rank_frames_of(A.wire(s, A.MODEL))
+    assert counted_solver == [] and got == {}
+
+
+def _anchored_handoff():
+    """The high read's case for a build: b placed at the end of `FadeTransform(a, b)` and at
+    the start of `FadeTransform(b, c).at(1)`, which only the solve puts on one frame (an
+    anchor: the tree proves neither), in a compile no order asks a solve of."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, b), P.FadeTransform(b, c).at(1), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("solver", ["missing", "no answer", "another schema"])
+def test_a_build_whose_rank_needs_a_solve_none_answers_is_refused(monkeypatch, tmp_path, solver) -> None:
+    """A compile for a build never returns a wire whose rank steps rest on a comparison no
+    solver answered: it raises `NoSolverAnswered`, as an order's does, whether no solver is
+    found, the one found answers nothing, or it is of another schema. A compile not built
+    from keeps the tree's frames and returns its wire."""
+    from .test_solve import _other_schema
+
+    if solver == "missing":
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    elif solver == "no answer":
+        monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+
+        def none(wire):
+            raise solve.SolverMissing("the stand-in answers nothing")
+
+        monkeypatch.setattr(solve, "solved_frames", none)
+    else:
+        monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
+    with pytest.raises(solve.NoSolverAnswered):  # the tree's writer (since C3 AD17's stage C not the default)
+        _anchored_handoff()._to_wire(A.TREE, for_build=True)
+    if solver != "another schema":  # outside a build another schema's refusal is raised (B7)
+        _anchored_handoff()._to_wire(A.TREE)
+
+
+def _clean_up_then_handoff(clock: str):
+    """The high read's case under the option: the first transform's clean-up and the second's
+    start both place b on frame 30, at instants the tree keeps apart."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30, frame_clock=clock)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeTransform(a, b), P.Indicate(d)), P.FadeTransform(b, c), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_rank_steps_of_one_node_on_one_frame_are_one_step_under_either_clock(clock, pld_ir) -> None:
+    """Under `frame_clock="manim"` the frames are the option's own arithmetic (the fixed
+    interval tree, F1), read with no solve; under the default clock the solve's or the tree's.
+    Either way b has one rank step on frame 30, and the engine builds the wire."""
+    for arm in (A.TREE, None):  # the tree's writer, which steps b there, and the default (the model's)
+        wire = A.wire(_clean_up_then_handoff(clock), arm)
+        got = _rank_frames_of(wire)
+        assert all(len(v) == len(set(v)) for v in got.values()), (arm, got)
+        assert arm is None or got["b"] == [30], got
+        (pld_ir.tmp / "case.wire").write_bytes(wire)
+        p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o",
+                            str(pld_ir.tmp / "case.pldn")], capture_output=True, text=True)
+        assert p.returncode == 0, (arm, p.stderr)

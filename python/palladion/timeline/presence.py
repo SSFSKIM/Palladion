@@ -698,8 +698,14 @@ class PresenceMixin:
             for pos, n in enumerate(seq):
                 got[1][id(n)] = float(pos)
         for n in root.children:
-            steps = [(ev, places[id(n)]) for ev, places in by_instant.values() if id(n) in places]
-            self.write_ranks(n, base.get(id(n), -1.0), steps, skip_equal=True)
+            start = base.get(id(n), -1.0)
+            steps, last = [], start
+            for ev, places in by_instant.values():  # in time order: only the boundaries where it changes
+                v = places.get(id(n))
+                if v is not None and v != last:
+                    steps.append((ev, v))
+                    last = v
+            self.write_ranks(n, start, steps, skip_equal=True)  # changes that cancel on one frame drop there
 
     def _band(self, band_of: dict) -> None:
         """A node in an owner's slot (`slot_of`) paints in that owner's band: its
@@ -971,43 +977,104 @@ class PresenceMixin:
         edge's window, `compile._proved_frames`) answer where they settle every pair, two
         windows apart or both one same frame; only a node with two instants the tree leaves
         unsettled reads the solve, through the step-3 read's entry (`Compiler._read_solve`,
-        held by the end check, `check_solve`), and only where a solver is found. Under
-        Manim's frame clock no solve is read (the solve page's B1): instants alone."""
+        held by the end check, `check_solve`). Where no solver answers, a compile for a build
+        is refused (`solve.NoSolverAnswered`, as an order's is) and any other compile keeps the
+        frames the tree proves. Under Manim's frame clock no solve is read (the solve page's
+        B1): the frames are the option's own arithmetic (`_option_frames`)."""
         from . import solve
 
         keys = {}
         for ev in evs:
             keys.setdefault(self.canonical(ev), ev)
-        if len(keys) < 2 or self._manim_clock():
+        if len(keys) < 2:
             return {}
+        if self._manim_clock():  # the option's own arithmetic, no solve (B1)
+            frames = self._option_frames()
+            got = {k: frames.get(id(ev.interval)) for k, ev in keys.items()}
+            return {k: span[0 if keys[k].which == "start" else 1] for k, span in got.items() if span is not None}
         if self.__dict__.get("_solved") is None:
             windows = {k: self._rank_window(ev) for k, ev in keys.items()}
             ws = list(windows.values())
             settled = all(a is not None and b is not None
                           and (a[1] < b[0] or b[1] < a[0] or a[0] == a[1] == b[0] == b[1])  # apart, or one frame
                           for i, a in enumerate(ws) for b in ws[i + 1:])
-            if settled or solve.tool() is None or self.__dict__.get("_solver_missing"):
-                return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
-            try:
-                if self._frames(need=False) is None:
-                    return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
-            except solve.SolverMissing:
-                return {}
+            proved = {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
+            if settled:
+                return proved
+            missing = solve.tool() is None or self.__dict__.get("_solver_missing")
+            if self.for_build:  # a build's wire never rests on a comparison no solver answered, as an order's
+                if missing:
+                    self.__dict__["_asked_solve"] = True
+                    raise solve.NoSolverAnswered(solve.why_missing())
+                self._frames(need=False)  # NoSolverAnswered where none answers (another schema's included)
+            elif missing or self._frames(need=False) is None:
+                return proved  # a compile not built from: the tree's frames, else the instants
         return {k: self.solved_frame(ev.interval, ev.which) for k, ev in keys.items()}
 
+    def _option_frames(self) -> dict:
+        """`id(interval) -> (start frame, end frame)` under Manim's frame clock, for every
+        interval of the timeline's tree: there every length is fixed (F2 refuses an elastic
+        one and an anchor) and is Manim's count (F1: a root child's frames, a play's own, a
+        `Succession` member's from hand-off to hand-off; `Compiler._f1_counts`), so a sequence
+        lays its children end to end and a parallel starts them together, from the scene's
+        start. A subtree with a length that is not fixed is left out."""
+        got = self.__dict__.get("_option_spans")
+        if got is not None:
+            return got
+        f = self.core.frame
+        out: dict = {}
+        lengths: dict = {}
+
+        def length(iv) -> int | None:
+            if id(iv) not in lengths:
+                if iv.group == T.LEAF:
+                    lengths[id(iv)] = iv.min if iv.min == iv.max else None
+                else:
+                    parts = [length(c) for c in iv.children]
+                    lengths[id(iv)] = None if any(x is None for x in parts) else \
+                        (sum(parts) if iv.group == T.SEQUENTIAL else max(parts, default=0))
+            return lengths[id(iv)]
+
+        def place(iv, at: int) -> None:
+            n = length(iv)
+            if n is None:
+                return
+            out[id(iv)] = (at // f, (at + n) // f)
+            t = at
+            for c in iv.children:
+                place(c, t)
+                if iv.group == T.SEQUENTIAL:
+                    t += length(c)
+
+        if self.core.timeline is not None:
+            place(self.core.timeline, 0)
+        self.__dict__["_option_spans"] = out
+        return out
+
     def _rank_window(self, ev) -> tuple | None:
-        """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item's own
-        interval (`compile._proved_frames`, the windows route's); None where it proves none."""
+        """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item whose
+        interval the edge is (`_edge_owner`; `compile._proved_frames`, the windows route's);
+        None where it proves none."""
         from .compile import _proved_frames
 
-        if self.__dict__.get("intervals", {}).get(id(ev.item)) is not ev.interval:
+        owner = self._edge_owner(ev)
+        if owner is None:
             return None
         proved = self.__dict__.get("_proved")
         if proved is None:
             proved = self.__dict__["_proved"] = _proved_frames(self.root_item, self.core.frame)
-        got = proved.get(id(self.stood.get(id(ev.item), ev.item)))
+        got = proved.get(id(self.stood.get(id(owner), owner)))
         lo, hi = (None, None) if got is None else got[0 if ev.which == "start" else 1]
         return None if lo is None else (lo, hi)
+
+    def _edge_owner(self, ev):
+        """The item whose interval `ev`'s edge lies on (`item_of`): the event's own item, or the
+        group whose interval a member's placement carries (a grouped animation's clean-up sits
+        on the group's end); None for an interval no item owns."""
+        owner = self.item_of.get(id(ev.interval))
+        if owner is None and self.__dict__.get("intervals", {}).get(id(ev.item)) is ev.interval:
+            owner = ev.item
+        return owner
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:
         """Where `node`'s presence is written, as `(node, property, value of present,
