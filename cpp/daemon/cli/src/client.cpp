@@ -223,18 +223,18 @@ fs::path default_daemon() {
 namespace {
 
 // The remembered build id, by the rule and in the format of the Python client's
-// (python/palladion/client/client.py, after build_id_of, which states why each part holds):
-// an entry `build-id-<FNV-1a 64 of the binary's resolved path, 16 hex>` in the runtime
-// directory, holding the line
+// (python/palladion/client/client.py, after build_id_of, which states why each part holds and
+// its limits): an entry `build-id-<FNV-1a 64 of the binary's resolved path, 16 hex>` in the
+// runtime directory, holding the line
 //
 //     palladion-build-id 1 <st_dev> <st_ino> <st_size> <st_mtime_ns> <st_ctime_ns> <id> <resolved path>
 //
-// trusted only when the directory is this user's and mode 700, the entry a regular file of this
-// user's, its path the binary's resolved path, its id 64 lowercase hex, the binary's key now the
-// recorded one, and the binary's mtime and ctime both older than the entry's own mtime by
-// kRacyMarginNs. That last comparison is between file-system stamps, the entry's set by the
-// kernel when it wrote the entry, never a clock read here; a clock stepped backwards changes the
-// binary's key when it next changes, and so cannot make a stale entry match.
+// written only when the binary's key read the same before and after the hash and its mtime and
+// ctime were older by kRacyMarginNs than the entry's temporary, created before the hash; trusted
+// only when the directory is this user's and mode 700, the entry a regular file of this user's,
+// its path the binary's resolved path, its id 64 lowercase hex, the binary's key now the recorded
+// one, and the binary's mtime and ctime older than the entry's own mtime by the margin. Each
+// comparison is between file-system stamps the kernel set, never a clock read here.
 constexpr long long kRacyMarginNs = 2'000'000'000;
 constexpr std::string_view kEntryMagic = "palladion-build-id 1";
 
@@ -290,7 +290,8 @@ bool lower_hex_id(std::string_view s) {
 
 std::optional<std::string> remembered_id(const std::string& resolved, const fs::path& directory) {
   if (!private_dir(directory)) return std::nullopt;
-  const int fd = ::open(build_id_entry(resolved, directory).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  // O_NONBLOCK: a FIFO planted at the name must not block the open
+  const int fd = ::open(build_id_entry(resolved, directory).c_str(), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
   if (fd < 0) return std::nullopt;
   struct stat st {};
   std::string data;
@@ -327,27 +328,58 @@ std::optional<std::string> remembered_id(const std::string& resolved, const fs::
   return std::string(fields[7]);
 }
 
-// By an exclusive temporary and an atomic rename; any failure leaves no entry, and the id is
-// hashed again next time.
-void remember_id(const std::string& resolved, const fs::path& directory, const BinaryKey& key, const std::string& id) {
-  if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) return;
-  if (!private_dir(directory)) return;
-  const fs::path entry = build_id_entry(resolved, directory);
-  const fs::path tmp = entry.string() + ".tmp." + std::to_string(getpid()) + "." +
-                       std::to_string(Clock::now().time_since_epoch().count());
-  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-  if (fd < 0) return;
-  const std::string line = std::string(kEntryMagic) + ' ' + key.text + ' ' + id + ' ' + resolved + '\n';
-  std::size_t done = 0;
-  while (done < line.size()) {
-    const ssize_t n = ::write(fd, line.data() + done, line.size() - done);
-    if (n < 0 && errno == EINTR) continue;
-    if (n <= 0) break;
-    done += std::size_t(n);
+// An entry being written: its temporary, created before the hash so that its creation stamp
+// dates the hash's start; published by a rename, or removed. Any failure leaves no entry, and the
+// id is hashed again next time.
+class EntryWrite {
+ public:
+  EntryWrite(const std::string& resolved, const fs::path& directory) : resolved_(resolved) {
+    if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) return;
+    if (!private_dir(directory)) return;
+    entry_ = build_id_entry(resolved, directory);
+    tmp_ = entry_.string() + ".tmp." + std::to_string(getpid()) + "." +
+           std::to_string(Clock::now().time_since_epoch().count());
+    fd_ = ::open(tmp_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd_ < 0) return;
+    struct stat st {};
+    if (::fstat(fd_, &st) != 0) {
+      discard();
+      return;
+    }
+    started_ns_ = mtime_ns(st);
   }
-  const bool closed = ::close(fd) == 0;
-  if (done != line.size() || !closed || ::rename(tmp.c_str(), entry.c_str()) != 0) ::unlink(tmp.c_str());
-}
+  EntryWrite(const EntryWrite&) = delete;
+  EntryWrite& operator=(const EntryWrite&) = delete;
+  ~EntryWrite() { discard(); }
+
+  void publish(const std::optional<BinaryKey>& before, const std::optional<BinaryKey>& after, const std::string& id) {
+    if (fd_ < 0 || !before || !(after == before) || before->newest > started_ns_ - kRacyMarginNs) return;
+    const std::string line = std::string(kEntryMagic) + ' ' + before->text + ' ' + id + ' ' + resolved_ + '\n';
+    std::size_t done = 0;
+    while (done < line.size()) {
+      const ssize_t n = ::write(fd_, line.data() + done, line.size() - done);
+      if (n < 0 && errno == EINTR) continue;
+      if (n <= 0) return;
+      done += std::size_t(n);
+    }
+    const bool closed = ::close(fd_) == 0;
+    fd_ = -1;
+    if (closed && ::rename(tmp_.c_str(), entry_.c_str()) == 0) tmp_.clear();
+  }
+
+ private:
+  void discard() {
+    if (fd_ >= 0) ::close(fd_);
+    fd_ = -1;
+    if (!tmp_.empty()) ::unlink(tmp_.c_str());
+    tmp_.clear();
+  }
+
+  const std::string& resolved_;
+  fs::path entry_, tmp_;
+  int fd_ = -1;
+  long long started_ns_ = 0;
+};
 
 }  // namespace
 
@@ -360,9 +392,16 @@ std::string build_id_of(const fs::path& daemon) {
     std::free(r);
   }
   const fs::path directory = runtime_dir();
-  if (!resolved.empty())
+  const bool remember = !resolved.empty();  // an unresolvable path is hashed, never remembered
+  if (remember)
     if (auto id = remembered_id(resolved, directory)) return *id;
-  const auto before = resolved.empty() ? std::nullopt : binary_key(resolved);
+  std::optional<EntryWrite> entry;  // before the hash: its stamp dates the hash's start
+  std::optional<BinaryKey> before;
+  if (remember) {
+    entry.emplace(resolved, directory);
+    before = binary_key(resolved);
+  }
+  const std::string exe = remember ? resolved : daemon.string();
   // Both ends close on exec and sit above 0..2, so the child's dup2 onto stdout cannot meet one
   // (with stdout closed, pipe() would hand out 1).
   int p[2];
@@ -376,7 +415,9 @@ std::string build_id_of(const fs::path& daemon) {
   }
   if (pid == 0) {
     dup2(p[1], 1);
-    execl(daemon.c_str(), daemon.c_str(), "--print-build-id", static_cast<char*>(nullptr));
+    // the resolved path, whose key is the one recorded: a symbolic link switched meanwhile cannot
+    // make another binary's id stand for this one
+    execl(exe.c_str(), exe.c_str(), "--print-build-id", static_cast<char*>(nullptr));
     _exit(127);
   }
   ::close(p[1]);
@@ -391,7 +432,7 @@ std::string build_id_of(const fs::path& daemon) {
   while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || !std::regex_match(out, std::regex("[0-9a-f]{64}")))
     throw DaemonError(daemon.string() + " --print-build-id failed: " + out);
-  if (before && binary_key(resolved) == before) remember_id(resolved, directory, *before, out);
+  if (entry) entry->publish(before, binary_key(resolved), out);
   return out;
 }
 

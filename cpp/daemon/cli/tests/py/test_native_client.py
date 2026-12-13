@@ -907,8 +907,9 @@ def test_the_native_client_starts_the_daemon_with_the_machines_idle_limit(rt, mo
 
 def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkeypatch):
     """Each client accepts the entry the other wrote, writes the very bytes the other writes,
-    rewrites on a miss an entry the other then accepts, and refuses an entry written within the
-    margin of the binary's last change (client.py, after build_id_of, states the rule)."""
+    rewrites on a miss an entry the other then accepts, and remembers nothing of a binary changed
+    within the margin (client.py, after build_id_of, states the rule). The margin is the real one:
+    the test waits it out once."""
     from palladion.client import client as py
 
     runtime = rt.dir / "bid"
@@ -929,40 +930,40 @@ def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkey
         return out.stdout.strip()
 
     def settle() -> None:
-        far = time.time_ns() + 10 * py.RACY_MARGIN_NS
-        os.utime(entry, ns=(far, far))
+        probe = rt.dir / "now"
+        while True:
+            probe.write_bytes(b"")
+            st = exe.stat()
+            if probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS:
+                return
+            time.sleep(0.05)
 
     def corrupt() -> None:
         entry.write_text(entry.read_text().replace(the_id, the_id.upper()))
-        settle()
 
-    # Python writes, C++ reads
-    assert build_id_of(exe) == the_id and runs() == 1
-    written_by_python = entry.read_bytes()
-    assert native() == the_id and runs() == 2  # within the margin: C++ refuses it too, and rewrites
+    # just written: neither remembers it
+    assert native() == the_id and build_id_of(exe) == the_id and runs() == 2
+    assert not entry.exists()
     settle()
-    assert native() == the_id and runs() == 2
+    # Python writes, C++ reads
+    assert build_id_of(exe) == the_id and runs() == 3
+    written_by_python = entry.read_bytes()
+    assert native() == the_id and runs() == 3
     # C++ writes the same bytes, Python reads
     entry.unlink()
-    assert native() == the_id and runs() == 3
+    assert native() == the_id and runs() == 4
     assert entry.read_bytes() == written_by_python
-    settle()
-    assert build_id_of(exe) == the_id and runs() == 3
+    assert build_id_of(exe) == the_id and runs() == 4
     # a miss in either rewrites an entry the other accepts
     corrupt()
-    assert native() == the_id and runs() == 4
-    settle()
-    assert build_id_of(exe) == the_id and runs() == 4
-    corrupt()
-    assert build_id_of(exe) == the_id and runs() == 5
-    settle()
     assert native() == the_id and runs() == 5
-    # a rebuild in place: both hash again
-    with open(exe, "r+b") as f:
-        f.seek(0, os.SEEK_END)
-        f.write(b"# rebuilt\n")
+    assert build_id_of(exe) == the_id and runs() == 5
+    corrupt()
+    assert build_id_of(exe) == the_id and runs() == 6
     assert native() == the_id and runs() == 6
-    settle()
+    # a rebuild in place: each hashes again, and neither remembers the fresh binary
     with open(exe, "ab") as f:
-        f.write(b"# again\n")
-    assert build_id_of(exe) == the_id and runs() == 7
+        f.write(b"# rebuilt\n")
+    assert native() == the_id and runs() == 7
+    assert build_id_of(exe) == the_id and runs() == 8
+    assert entry.read_bytes() == written_by_python  # the stale entry stays, refused by its key
