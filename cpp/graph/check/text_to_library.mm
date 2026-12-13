@@ -16,7 +16,8 @@ TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::Shade
       return out;
     }
     NSError* err = nil;
-    id<MTL4Compiler> compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&err];
+    // Precise lifetime: under ARC an ordinary local may be released after its last use, before while_open runs.
+    __attribute__((objc_precise_lifetime)) id<MTL4Compiler> compiler = [device newCompilerWithDescriptor:[MTL4CompilerDescriptor new] error:&err];
     if (!compiler) {
       out.error = std::string("no MTL4Compiler: ") + (err ? err.localizedDescription.UTF8String : "unknown");
       return out;
@@ -24,7 +25,7 @@ TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::Shade
     MTLCompileOptions* co = [MTLCompileOptions new];
     co.mathMode = MTLMathModeSafe;  // as the layer's MtlBackend::library
     co.preserveInvariance = YES;
-    NSMutableArray<id<MTLLibrary>>* made = [NSMutableArray array];  // kept alive until while_open has run
+    __attribute__((objc_precise_lifetime)) NSMutableArray<id<MTLLibrary>>* made = [NSMutableArray array];
     const auto t0 = std::chrono::steady_clock::now();
     for (const auto& m : modules) {
       if (m->msl.empty()) {
@@ -46,7 +47,6 @@ TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::Shade
     }
     out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
     if (while_open) while_open();
-    (void)made;
   }
   return out;
 }

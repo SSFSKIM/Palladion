@@ -416,11 +416,15 @@ remove_apple_folder() {
   # Only the listed entries recursively, from inside the folder once its physical path is shown to be the checked one
   # (so a link swapped in since the checks is not followed: rm does not follow links below its argument); then the
   # folder itself by rmdir from its parent, which leaves it, and fails the arm, if anything else appeared there.
-  # Each entry is checked again there, a link before anything that follows one, all of them before any is removed.
+  # The folder is listed again there and every entry checked again (a link before anything that follows one): an entry
+  # that appeared or changed since the first listing refuses, by name, before any is removed.
   if ! ( cd -P -- "$f" && [ "$(pwd -P)" = "$f" ] &&
-         for n in ${kept[@]+"${kept[@]}"}; do
-           if [ -L "$n" ] || [ ! -d "$n" ]; then echo "$n is no longer a real directory" >&2; exit 1; fi
-         done &&
+         find . -mindepth 1 -maxdepth 1 -print0 > "$private/apple-relist" &&
+         bad="" && while IFS= read -r -d '' n; do
+           n="${n#./}"
+           if [[ " ${kept[*]-} " != *" $n "* ]] || [ -L "$n" ] || [ ! -d "$n" ]; then bad+=" $(printf '%q' "$n")"; fi
+         done < "$private/apple-relist" &&
+         { [ -z "$bad" ] || { echo "entries changed since the checks:$bad" | tr '\n' ' ' >&2; exit 1; }; } &&
          for n in ${kept[@]+"${kept[@]}"}; do rm -rf -- "$n" || exit 1; done ) 2>"$private/apple-err"; then
     echo "run_graph_check.sh: <cache dir>/$apple_id's entries could not be removed from the checked folder;" \
          "nothing more removed" >&2

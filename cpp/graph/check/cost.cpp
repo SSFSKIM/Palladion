@@ -499,13 +499,20 @@ std::string apple_cache_open() {
   return out.empty() ? "no file of Apple's cache open in the arm's folder" : "open: " + out;
 }
 /// Whether Apple's cache is this binary's alone: at least one file open under <cache dir>/<identifier>/com.apple.metal/
-/// (unless `need_metal` is false: the text-to-library step alone makes no pipeline), and no file open under any of the entries the script names anywhere else in the cache directory (the shared root's
+/// and no file open under any of the entries the script names anywhere else in the cache directory (the shared root's
 /// same entries, another identifier's). `what` says how many under which entry.
-bool apple_cache_isolated(std::string& what, bool need_metal = true) {
+/// One scan's verdicts: `alone` (no file open under the entries outside the arm's folder) and `shown` (at least one
+/// open under its com.apple.metal), from the same snapshot of the descriptors.
+struct Isolation {
+  bool alone = false, shown = false;
+  std::string what;
+};
+Isolation apple_isolation() {
+  Isolation r;
   const AppleScan s = apple_scan();
   if (!s.error.empty()) {
-    what = s.error;
-    return false;
+    r.what = s.error;
+    return r;
   }
   std::size_t inside = 0, metal = 0;
   std::string per;
@@ -514,10 +521,17 @@ bool apple_cache_isolated(std::string& what, bool need_metal = true) {
     if (s.parts[i] == "com.apple.metal") metal = s.open.inside[i];
     per += (per.empty() ? "" : ", ") + s.parts[i] + " " + std::to_string(s.open.inside[i]);
   }
-  what = std::to_string(inside) + " Apple cache files open under <cache dir>/" + s.id + "/ (" + per + "), " +
-         std::to_string(s.open.outside) + " under the same entries elsewhere in the cache directory" +
-         (s.open.outside ? " (the first: " + s.open.first_outside + ")" : "");
-  return s.open.outside == 0 && (metal > 0 || !need_metal);
+  r.what = std::to_string(inside) + " Apple cache files open under <cache dir>/" + s.id + "/ (" + per + "), " +
+           std::to_string(s.open.outside) + " under the same entries elsewhere in the cache directory" +
+           (s.open.outside ? " (the first: " + s.open.first_outside + ")" : "");
+  r.alone = s.open.outside == 0;
+  r.shown = metal > 0;
+  return r;
+}
+bool apple_cache_isolated(std::string& what) {
+  const Isolation i = apple_isolation();
+  what = i.what;
+  return i.alone && i.shown;
 }
 #endif
 
@@ -779,17 +793,13 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
   // Scanned while the compiler and the libraries are alive. No file of Apple's cache open elsewhere is required; one
   // open under the arm's com.apple.metal is what shows the step used the arm's folder, and without it the line says
   // the folder's use is unproven rather than claiming it.
-  std::string isolated;
-  bool shown = false, alone = false;
-  const TextToLibrary r = text_to_library(mods, [&] {
-    alone = apple_cache_isolated(isolated, false);
-    shown = apple_cache_isolated(isolated);
-  });
-  EXPECT_TRUE(alone) << "Apple's cache is not the arm's alone: " << isolated;
+  Isolation iso;
+  const TextToLibrary r = text_to_library(mods, [&] { iso = apple_isolation(); });
+  EXPECT_TRUE(iso.alone) << "Apple's cache is not the arm's alone: " << iso.what;
   const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
   const std::string where = "in the archive arm's folder, every entry of it (" + std::string(parts ? parts : "") +
-                            ") removed by the script before this process; " + isolated +
-                            (shown ? "" : "; that this step used the arm's folder is UNPROVEN (no file open under its "
+                            ") removed by the script before this process; " + iso.what +
+                            (iso.shown || !iso.alone ? "" : "; that this step used the arm's folder is UNPROVEN (no file open under its "
                                           "com.apple.metal)");
 #else
   const TextToLibrary r = text_to_library(mods);
