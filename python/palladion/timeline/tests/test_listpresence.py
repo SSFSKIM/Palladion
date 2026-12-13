@@ -252,14 +252,16 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
 
 
-def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch, windows_route) -> None:
+def test_an_add_of_no_length_beside_a_longer_animation_begins_with_it(tmp_path, monkeypatch, windows_route) -> None:
     """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
     longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
-    `Parallel` makes the `Add` a play of its own beside the other's, with no proven order
-    between them, and in `zero_beside_indicate` the lists come out otherwise in authored
-    order. The model's replay of Manim's one play leaves Manim's lists; the compile's model
-    stops at each (the owners' refusal, which the replacement after meets first on the
-    default path, turned off)."""
+    `Parallel` makes the `Add` a play of its own beside the other's (their ends differ). The
+    model begins the two as Manim's one play (`scenelist._CoBegin`: its two phases over the
+    animations in authored order), so it decides each case, where it stopped at "two edits
+    with no proven order" before C3 AD17 stage C's fix wave (the two begins are one edit, and
+    the `Add`'s end edits nothing). `zero_beside_indicate` compiles to Manim's lists on the
+    default path, and every case does with the owners' refusal, which the replacement after
+    meets first, turned off."""
     import runpy
 
     import palladion.timeline.owners as owners
@@ -269,16 +271,17 @@ def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monke
 
     for case in TO.ROWS["zero"]:
         Replay(case).run(guard=True)
-    with pytest.raises(AssertionError):  # the SDK's plays, unordered, in authored order: not Manim's lists
-        TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
+    TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
     monkeypatch.setattr(owners, "refuse", lambda compiler: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
         path.write_text(TO.Script(case).source()[0])
-        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
-    assert len(stops) == 4 and all(v.startswith("two edits with no proven order: ") for v in stops.values()), stops
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
+    assert len(stops) == 4 and not any(stops.values()), stops
+    for case in TO.ROWS["zero"]:
+        TO._compiled_as_in_manim(case, tmp_path)
 
 
 def test_a_succession_holding_a_succession_is_a_stop() -> None:

@@ -238,10 +238,12 @@ def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(m
     assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
 
 
-def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, needs_solver) -> None:
-    """test_an_add_of_no_length_beside_…'s four rows: the solve puts the `Add` of no length on
-    the frame the animation beside it begins, after that begin in authored order, so each
-    reaches P4's one-frame stop (Manim's one play adds before the Add's set-up)."""
+def test_the_zero_length_adds_are_decided_by_the_solve_as_manims_one_play(tmp_path, monkeypatch, needs_solver) -> None:
+    """test_an_add_of_no_length_beside_…'s four rows on the solved route: the solve puts the
+    `Add` of no length on the frame the animation beside it begins, which reached P4's
+    one-frame stop (the begin before the `Add`'s end) before C3 AD17 stage C's fix wave. The
+    two begins are one (`scenelist._CoBegin`, Manim's one play) and the `Add`'s end edits
+    nothing, so the model decides each, with Manim's lists after every play."""
     import palladion.timeline.owners as owners
 
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
@@ -250,9 +252,10 @@ def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, ne
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
         path.write_text(TO.Script(case).source()[0])
-        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
-    assert len(stops) == 4 and all(v.startswith("on one frame the model takes a begin before an end: ")
-                                   and "before Add at " in v for v in stops.values()), stops
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"])
+    assert len(stops) == 4 and not any(stops.values()), stops
+    for case in TO.ROWS["zero"]:
+        TO._compiled_as_in_manim(case, tmp_path)
 
 
 def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -> None:

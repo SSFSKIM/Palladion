@@ -338,8 +338,25 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         # a Wait's play runs Manim's `Scene.add` on its empty mobject, which takes the
         # foreground families out and appends them again: with a foreground, an edit
         fg = bool(manim.foreground)
-        why = _order_stop(order, [fg or not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
-                                  for e in order.events])
+        edits = [fg or not all(isinstance(a, SL.Wait) for a in SL._all_animations(e.play.animations))
+                 for e in order.events]
+        for e in order.events:  # an `Add` begun with the play beside it (`SL._CoBegin`) ends with no
+            # edit: its finish steps nothing and its clean-up does nothing (`SL.Add`); kept to that
+            # shape, the one the recorded rows pin (`rows.json`'s `zero`)
+            if e.kind == "end" and getattr(e.play, "co", None) is not None \
+                    and all(type(a) is SL.Add for a in e.play.animations):
+                edits[e.index] = False
+        first: dict = {}  # id(_CoBegin) -> the first of its plays' begins: they begin together (`SL._CoBegin`)
+        together: dict = {}  # that first begin's index -> every one of the plays' begin indices
+        for e in order.events:
+            co = getattr(e.play, "co", None) if e.kind == "begin" else None
+            if co is not None:
+                i = first.setdefault(id(co), e.index)
+                together.setdefault(i, []).append(e.index)
+                edits[i] = edits[i] or edits[e.index]
+                if i != e.index:
+                    edits[e.index] = False
+        why = _order_stop(order, edits, together)
         if why is not None:
             out.stop = out.fact = why  # already a clause naming both plays
             return out
@@ -606,16 +623,27 @@ def _shared_frames(order) -> list:
     return out
 
 
-def _order_stop(order, edits: list) -> str | None:
+def _order_stop(order, edits: list, together: dict | None = None) -> str | None:
     """A stop where two events that may edit the lists (`edits`, per event) have no proven
     order, or where a frame proven shared holds a set-up the canonical order takes before
-    another play's clean-up (the module's docstring)."""
+    another play's clean-up (the module's docstring). `together` maps the first begin of
+    plays that begin together (`SL._CoBegin`, applied whole at that event, the others'
+    begins editing nothing) to all their begins: one instant, so what any of them is
+    proven before or after, that event is too."""
     n = len(order.events)
     mask = sum(1 << i for i in range(n) if edits[i])
+    known = [order.anc[i] | order.desc[i] | (1 << i) for i in range(n)]
+    for i, js in (together or {}).items():
+        group = sum(1 << j for j in js)
+        for j in js:
+            known[i] |= known[j]
+        for x in range(n):
+            if known[x] & group:
+                known[x] |= 1 << i
     for i in range(n):
         if not edits[i]:
             continue
-        unordered = mask & ~(order.anc[i] | order.desc[i] | (1 << i))
+        unordered = mask & ~known[i]
         if unordered:
             j = (unordered & -unordered).bit_length() - 1
             a, b = order.events[min(i, j)], order.events[max(i, j)]
