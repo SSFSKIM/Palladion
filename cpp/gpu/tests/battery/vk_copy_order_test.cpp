@@ -876,7 +876,7 @@ void runVariant(const char* name, const std::string& change, const Plan& p, Expe
 // ---- The variants: each one change from base() ----------------------------------------------------------------------
 // The last argument is the verdict expected on the L4's driver, registered before any run there: from issue #343
 // where it says (the base, one command buffer, two submits, the barrier first in B, the barrier first in A, a command
-// buffer between, B's first copy between another pair), otherwise a guess, marked "guess".
+// buffer between, empty or not, B's first copy between another pair), otherwise a guess, marked "guess".
 using E = Expect;
 
 TEST(VkCopyOrder, Base) { runVariant("Base", "the base", base(), E::Wrong); }
@@ -1008,6 +1008,13 @@ TEST(VkCopyOrder, EmptyCommandBufferBetween) {
     p.cbs.insert(p.cbs.begin() + 1, CB{});
     p.submits = {{0, 1, 2, 3}};
     runVariant("EmptyCommandBufferBetween", "an empty command buffer between A and B", p, E::Right);
+}
+TEST(VkCopyOrder, BusyCommandBufferBetween) {
+    Plan p = base();
+    p.cbs.insert(p.cbs.begin() + 1, CB{fill(U, 0, kOther)});
+    p.submits = {{0, 1, 2, 3}};
+    runVariant("BusyCommandBufferBetween", "a command buffer holding one fill of an unrelated buffer U between A and B (a driver may drop an empty one)", p,
+               E::Right);  // seed 391's graph 4 had work between
 }
 TEST(VkCopyOrder, TwoSubmits) {
     Plan p = base();
