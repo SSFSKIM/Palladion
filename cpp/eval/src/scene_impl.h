@@ -20,6 +20,7 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/curve/path.h"
 #include "palladion/eval/captures.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
@@ -629,11 +630,20 @@ inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
 /// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
-/// curve for every reader; only the drawing is cut.
+/// curve for every reader; only the drawing is cut. `to_scene`: the draw's scene map
+/// (draw_scene_map), which the clip's weld tests a cut subpath's ends through (curve_clip.h).
 /// Where `bounds` is given, it receives the drawn path's bounds (clip_curve's `cut_bounds`;
 /// the node's local bounds for a path drawn as it is).
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i, Bounds* bounds = nullptr);
+                                                std::uint32_t i, const curve::Affine& to_scene,
+                                                Bounds* bounds = nullptr);
+/// The map the stroker's coincidence test reads for an overlay draw (curve::scene_map), as each
+/// snapshot writer writes it: the draw's scene map where it carries one (a node under the view
+/// group: `relative`, the locals below the group composed, Impl::relative), else its transform;
+/// either one's 2D affine narrowed once to float32. Both writers write Draw2D.scene_map from it
+/// and pass it to drawn_path, so what the clip's weld tests and what the stroker reads cannot
+/// drift; and every reuse of a cut keys on it by its bits.
+curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative);
 /// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).

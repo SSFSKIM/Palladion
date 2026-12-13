@@ -3,9 +3,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <vector>
+
+#include "palladion/curve/stroke.h"
 
 namespace palladion::eval {
 namespace {
@@ -208,6 +211,20 @@ std::optional<LineCut> cut_line(const Affine& m, const std::array<double, 2>& ha
   return out;
 }
 
+/// Whether the stroker closes a subpath of the draw from local `first` to local `last`
+/// (curve::stroke_draw): its test, curve::manim_points_equal_2d(first, last), on the points as the
+/// snapshot narrows them (each coordinate to float32, frame_snapshot.cpp narrowed_path) placed in
+/// scene units by the draw's scene map in double, in stroke_draw's order of operations.
+bool stroker_closes(const curve::Affine& s, double first_x, double first_y, double last_x, double last_y) {
+  auto scene = [&](double x, double y) {
+    const double px = double(float(x)), py = double(float(y));
+    return std::array<double, 2>{double(s.a) * px + double(s.c) * py + double(s.e),
+                                 double(s.b) * px + double(s.d) * py + double(s.f)};
+  };
+  const std::array<double, 2> f = scene(first_x, first_y), l = scene(last_x, last_y);
+  return curve::manim_points_equal_2d(f[0], f[1], l[0], l[1]);
+}
+
 }  // namespace
 
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size) {
@@ -227,10 +244,21 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
   return {std::max(kBoxFrames * w, w / 2 + r), std::max(kBoxFrames * h, h / 2 + r)};
 }
 
+curve::Affine narrowed_transform(const Mat4& world) {
+  return {float(world[0]), float(world[1]), float(world[4]), float(world[5]), float(world[12]), float(world[13])};
+}
+
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half, std::size_t* grown_box_drops,
                                                 Bounds* cut_bounds) {
+  return clip_curve(path, local_bounds, world, narrowed_transform(world), half, grown_box_drops, cut_bounds);
+}
+
+std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
+                                                const Bounds& local_bounds, const Mat4& world,
+                                                const curve::Affine& to_scene, const std::array<double, 2>& half,
+                                                std::size_t* grown_box_drops, Bounds* cut_bounds) {
   if (cut_bounds) *cut_bounds = local_bounds;  // until a cut is made
   if (!path || !path->complete || local_bounds.empty()) return path;
   const Affine m(world);
@@ -267,12 +295,38 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   // in a finite box is a finite image in it, so neither end is far or extreme); any other segment
   // is passed to cut_line, so the loop's common case is no call.
   const int box_bit = finite(half[0], half[1]) ? 0 : 16;  // folded into the outcodes' test: one branch
+  // The closure (curve_clip.h): the subpath being written starts at input point `sub` and at output
+  // verb `sub_out`; its last run starts at output verb `last_run`; `runs` it has; `from_first`, its
+  // first run starts at its first point as given. When the subpath ends (before `end`), a subpath
+  // the stroker closes that the clip cut, keeping its first point and its last as they are, has its
+  // last run moved before its first and joined to it: one run, the seam inside it. Its last point
+  // and first both stay unless they are the same doubles, and then once.
+  std::size_t sub = 0, sub_out = 0, last_run = 0, runs = 0;
+  bool from_first = false;
+  auto weld = [&](std::size_t end) {
+    if (runs < 2 || !from_first || !pen ||
+        !stroker_closes(to_scene, pts[2 * sub], pts[2 * sub + 1], pts[2 * end - 2], pts[2 * end - 1]))
+      return;
+    auto& v = out->verbs;
+    auto& q = out->points;
+    const std::size_t seam = sub_out + (v.size() - last_run);  // the first run's MoveTo, once moved
+    std::rotate(v.begin() + std::ptrdiff_t(sub_out), v.begin() + std::ptrdiff_t(last_run), v.end());
+    std::rotate(q.begin() + std::ptrdiff_t(2 * sub_out), q.begin() + std::ptrdiff_t(2 * last_run), q.end());
+    if (std::memcmp(&pts[2 * sub], &pts[2 * end - 2], 2 * sizeof(double)) == 0) {
+      v.erase(v.begin() + std::ptrdiff_t(seam));
+      q.erase(q.begin() + std::ptrdiff_t(2 * seam), q.begin() + std::ptrdiff_t(2 * seam + 2));
+    } else {
+      v[seam] = std::uint8_t(S::PathVerb::LineTo);
+    }
+  };
   int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
     const double x1 = pts[2 * i], y1 = pts[2 * i + 1];
     const int code0 = code;
     code = outcode(m.x(x1, y1), m.y(x1, y1), half);
     if (path->verbs[i] != std::uint8_t(S::PathVerb::LineTo) || i == 0) {
+      if (i) weld(i);
+      sub = i, sub_out = out->verbs.size(), runs = 0, from_first = false;
       // A run's first point: kept alone only where it stays alone and inside.
       pen = false;
       const bool alone = i + 1 == path->verbs.size() || path->verbs[i + 1] != std::uint8_t(S::PathVerb::LineTo);
@@ -293,10 +347,16 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       continue;
     }
     const auto& [p0, p1, c0, c1] = *c;
-    if (!pen || c0) put(S::PathVerb::MoveTo, p0[0], p0[1]);
+    if (!pen || c0) {
+      if (!runs) from_first = i == sub + 1 && !c0;
+      last_run = out->verbs.size();
+      ++runs;
+      put(S::PathVerb::MoveTo, p0[0], p0[1]);
+    }
     put(S::PathVerb::LineTo, p1[0], p1[1]);
     pen = !c1;
   }
+  weld(path->verbs.size());
   if (cut_bounds) {
     *cut_bounds = Bounds{};
     if (!out->points.empty()) {

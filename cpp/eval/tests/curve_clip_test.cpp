@@ -16,6 +16,7 @@
 
 #include "../src/scene_impl.h"
 #include "k5d_clip_fixtures.h"
+#include "palladion/curve/stroke.h"
 #include "palladion/eval/curve_clip.h"
 #include "palladion/ir/self_check.h"
 #include "scene_build.h"
@@ -225,6 +226,214 @@ TEST(CurveClip, APointThatIsNotFiniteBreaksTheRunAsTheSnapshotWould) {
   const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
   EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
   EXPECT_EQ(out->points, (std::vector<double>{0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 10, 4}));
+}
+
+// ------------------------------------------------------------------ the closure through the clip
+// The stroker (curve::stroke_draw) closes a subpath that draws when manim_points_equal_2d(first,
+// last) passes on its points as the snapshot narrows them, placed in scene units by the draw's
+// scene map in double. Where the clip cuts such a subpath and keeps its first and last segments,
+// it writes the run that comes back to the seam and the run that leaves it as one run, the seam an
+// interior vertex (curve_clip.h). One case for each item of cpp/curve's closure contract, (i) to (iv).
+
+std::size_t runs_of(const EvaluatedPath& p) {
+  return std::size_t(std::count(p.verbs.begin(), p.verbs.end(), std::uint8_t(V::MoveTo)));
+}
+
+/// A loop from `first` that leaves the box of half extents 10 upward (to y = `far`), comes back
+/// from the right (x = `far`) and ends at `last`: the clip cuts it at y = 10 and x = 10 and drops
+/// its far chord, which passes outside the box.
+std::shared_ptr<const EvaluatedPath> far_loop(std::array<double, 2> first, std::array<double, 2> last,
+                                              double far = 1e3) {
+  return polyline({{V::MoveTo, first}, {V::LineTo, {first[0], far}}, {V::LineTo, {far, last[1]}}, {V::LineTo, last}});
+}
+
+/// `a` then `b`, as one path.
+std::shared_ptr<const EvaluatedPath> joined(const EvaluatedPath& a, const EvaluatedPath& b) {
+  auto p = std::make_shared<EvaluatedPath>(a);
+  p->verbs.insert(p->verbs.end(), b.verbs.begin(), b.verbs.end());
+  p->points.insert(p->points.end(), b.points.begin(), b.points.end());
+  return p;
+}
+
+TEST(CurveClip, AClosedLoopThatLeavesTheBoxIsOneRunThroughItsSeam) {
+  // Closure (i): the ends are one point, so the stroker joins them. The run back to the seam and the
+  // run away from it are written as one, the seam once, between them; the run's ends are cuts on the
+  // box, which the stroker leaves open. Today's two runs both ended at the seam, two caps there.
+  const auto p = far_loop({-2, -1}, {-2, -1});
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{10, -1, -2, -1, -2, 10}));
+  EXPECT_FALSE(curve::manim_points_equal_2d(10, -1, -2, 10));
+  // Ends the stroker keeps apart: two runs, as before.
+  const auto open = far_loop({-2, -1}, {-2, -0.5});
+  const auto two = clip_curve(open, bounds_of(*open), kIdentity, {10, 10});
+  EXPECT_EQ(two->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+  EXPECT_EQ(two->points, (std::vector<double>{-2, -1, -2, 10, 10, -0.5, -2, -0.5}));
+}
+
+TEST(CurveClip, TheWeldTestsTheFirstPointAgainstTheLast) {
+  // Closure (i): manim_points_equal_2d takes its relative term against its second point, so it is
+  // not symmetric, and the stroker passes the first point then the last. At x = 1.0000049997e-6 (a
+  // float32 exactly), (0, 0) then (x, 0) passes and (x, 0) then (0, 0) does not.
+  const double x = 0x1.0c6fd2p-20;
+  ASSERT_EQ(double(float(x)), x);
+  ASSERT_TRUE(curve::manim_points_equal_2d(0, 0, x, 0));
+  ASSERT_FALSE(curve::manim_points_equal_2d(x, 0, 0, 0));
+  const auto closes = far_loop({0, 0}, {x, 0});
+  const auto one = clip_curve(closes, bounds_of(*closes), kIdentity, {10, 10});
+  // Both ends kept, the line between them the one the stroker's close would draw.
+  EXPECT_EQ(one->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo}));
+  EXPECT_EQ(one->points, (std::vector<double>{10, 0, x, 0, 0, 0, 0, 10}));
+  const auto apart = far_loop({x, 0}, {0, 0});
+  EXPECT_EQ(runs_of(*clip_curve(apart, bounds_of(*apart), kIdentity, {10, 10})), 2u);
+}
+
+TEST(CurveClip, TheWeldTestsTheNarrowedPointsInSceneUnits) {
+  // Closure (i): the test runs on the draw's float32 points placed in scene units by its scene map,
+  // in double. (a) Ends 2e-6 apart in local units are 5e-7 apart under a map that scales by 1/4,
+  // which passes, and not under the identity. Without a view group the scene map is the draw's
+  // transform, its world narrowed: clip_curve's own when none is given.
+  const Mat4 quarter = {0.25, 0, 0, 0, 0, 0.25, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  const auto loop = far_loop({0, 0}, {2e-6, 0}, 1e5);
+  EXPECT_EQ(runs_of(*clip_curve(loop, bounds_of(*loop), quarter, {10, 10})), 1u);
+  EXPECT_EQ(runs_of(*clip_curve(loop, bounds_of(*loop), kIdentity, {10, 10})), 2u);
+  // (b) The map is the draw's scene map, not its world: under a view group the view is left out
+  // (curve::scene_map). The same world under two maps.
+  EXPECT_EQ(runs_of(*clip_curve(loop, bounds_of(*loop), kIdentity, curve::Affine::scale(0.25f), {10, 10})), 1u);
+  EXPECT_EQ(runs_of(*clip_curve(loop, bounds_of(*loop), quarter, curve::Affine{}, {10, 10})), 2u);
+  // (c) The points as float32 holds them: (2, 0) then (x, 0) fails in double, and x narrows to
+  // 0x1.0000bp+1, which passes.
+  const double x = 0x1.0000b0fffffffp+1;
+  ASSERT_FALSE(curve::manim_points_equal_2d(2, 0, x, 0));
+  ASSERT_TRUE(curve::manim_points_equal_2d(2, 0, double(float(x)), 0));
+  const auto narrowed = far_loop({2, 0}, {x, 0});
+  const auto out = clip_curve(narrowed, bounds_of(*narrowed), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{10, 0, x, 0, 2, 0, 2, 10}));
+}
+
+TEST(CurveClip, ACircleClosedToRoundingIsWelded) {
+  // A unit circle sampled from t = 0 to 2 pi ends at (1, sin 2 pi) = (1, -2.4e-16), which float32
+  // holds, so its narrowed ends differ; in scene units they pass, and the stroker closes it. Cut by
+  // a box 0.3 high, its right-hand arcs become one run through the seam, both ends kept there, and
+  // its left-hand arc a run of its own.
+  auto p = std::make_shared<EvaluatedPath>();
+  for (int k = 0; k <= 64; ++k) {
+    const double t = 2 * std::numbers::pi * k / 64;
+    p->verbs.push_back(std::uint8_t(k ? V::LineTo : V::MoveTo));
+    p->points.insert(p->points.end(), {std::cos(t), std::sin(t)});
+  }
+  const double ly = p->points.back();
+  ASSERT_EQ(p->points[128], 1.0);
+  ASSERT_NE(float(ly), 0.0f);
+  ASSERT_TRUE(curve::manim_points_equal_2d(1, 0, 1, double(float(ly))));
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {1.2, 0.3});
+  EXPECT_EQ(runs_of(*out), 2u);
+  // The seam: the last point, then the first, in one run.
+  std::size_t seams = 0;
+  for (std::size_t k = 1; k + 1 < out->verbs.size(); ++k)
+    if (out->points[2 * k] == 1 && out->points[2 * k + 1] == ly) {
+      ++seams;
+      EXPECT_EQ(out->verbs[k + 1], std::uint8_t(V::LineTo));
+      EXPECT_EQ(out->points[2 * k + 2], 1.0);
+      EXPECT_EQ(out->points[2 * k + 3], 0.0);
+    }
+  EXPECT_EQ(seams, 1u);
+}
+
+TEST(CurveClip, TheWeldNeitherDropsNorAddsAClose) {
+  // Closure (ii): a path with a Close is passed whole (only an open polyline is cut), so no Close
+  // is dropped; a welded run is written with MoveTo and LineTo alone, so none is added.
+  auto closed = std::make_shared<EvaluatedPath>(*far_loop({-2, -1}, {-2, -1}));
+  closed->verbs.push_back(std::uint8_t(V::Close));
+  EXPECT_EQ(clip_curve(closed, bounds_of(*closed), kIdentity, {10, 10}).get(), closed.get());
+  const auto p = far_loop({-2, -1}, {-2, -1});
+  for (std::uint8_t v : clip_curve(p, bounds_of(*p), kIdentity, {10, 10})->verbs)
+    EXPECT_TRUE(v == std::uint8_t(V::MoveTo) || v == std::uint8_t(V::LineTo)) << int(v);
+}
+
+TEST(CurveClip, TheWeldJoinsTheEndsOfOneSubpathOnly) {
+  // Closure (iii): a Move starts a subpath, and the stroker tests each subpath's own ends. Two open
+  // subpaths whose ends meet crosswise (the first ends where the second starts, and the second ends
+  // where the first starts) are not welded to each other: they are cut as each alone.
+  const auto a = far_loop({3, 3}, {4, 4}), b = far_loop({4, 4}, {3, 3});
+  const auto ab = joined(*a, *b);
+  const auto ca = clip_curve(a, bounds_of(*a), kIdentity, {10, 10});
+  const auto cb = clip_curve(b, bounds_of(*b), kIdentity, {10, 10});
+  const auto cab = clip_curve(ab, bounds_of(*ab), kIdentity, {10, 10});
+  EXPECT_EQ(runs_of(*cab), 4u);
+  EXPECT_EQ(cab->verbs, joined(*ca, *cb)->verbs);
+  EXPECT_EQ(cab->points, joined(*ca, *cb)->points);
+  // A closed loop, then a subpath that starts at its seam and leaves the box: the loop is welded
+  // within itself, and the second keeps its own run from the seam.
+  const auto tail = polyline({{V::MoveTo, {-2, -1}}, {V::LineTo, {-2, -1e3}}});
+  const auto loop_tail = joined(*far_loop({-2, -1}, {-2, -1}), *tail);
+  const auto out = clip_curve(loop_tail, bounds_of(*loop_tail), kIdentity, {10, 10});
+  EXPECT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo, V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points, (std::vector<double>{10, -1, -2, -1, -2, 10, -2, -1, -2, -10}));
+}
+
+TEST(CurveClip, ASubpathTheClipDoesNotCutReachesTheStrokerAsItIs) {
+  // Closure (iv): the stroker decides a closed subpath's snap from its exact points, so a subpath
+  // the clip does not cut is written with its verbs and points as they are, a closed one included,
+  // beside one it cuts and welds. A cut piece's ends are its crossings, on the box, and the stroker
+  // closes it only if they pass (i): these do not.
+  const auto square = polyline({{V::MoveTo, {0.1, 0.1}},
+                                {V::LineTo, {0.1, 2.3}},
+                                {V::LineTo, {2.3, 2.3}},
+                                {V::LineTo, {2.3, 0.1}},
+                                {V::LineTo, {0.1, 0.1}}});
+  const auto p = joined(*square, *far_loop({-2, -1}, {-2, -1}));
+  const auto out = clip_curve(p, bounds_of(*p), kIdentity, {10, 10});
+  ASSERT_EQ(out->verbs.size(), 8u);
+  EXPECT_TRUE(std::equal(square->verbs.begin(), square->verbs.end(), out->verbs.begin()));
+  EXPECT_EQ(std::memcmp(out->points.data(), square->points.data(), square->points.size() * sizeof(double)), 0);
+  EXPECT_EQ(std::vector<double>(out->points.begin() + 10, out->points.end()),
+            (std::vector<double>{10, -1, -2, -1, -2, 10}));
+  EXPECT_FALSE(curve::manim_points_equal_2d(10, -1, -2, 10));
+  // A closed loop whose seam lies outside the box has no join in it to keep: its pieces are cut as
+  // before, each its own run.
+  const auto outside = polyline({{V::MoveTo, {50, 0}}, {V::LineTo, {-50, 2}}, {V::LineTo, {50, 0}}});
+  const auto pieces = clip_curve(outside, bounds_of(*outside), kIdentity, {10, 10});
+  EXPECT_EQ(pieces->verbs, verbs({V::MoveTo, V::LineTo, V::MoveTo, V::LineTo}));
+}
+
+TEST(CurveClip, TheWeldClosesWhereTheStrokerClosesTheUncutCurve) {
+  // The weld's test is the stroker's own: for each pair of ends and scene map, the clip welds a loop
+  // that leaves the box exactly where curve::stroke_draw, given an uncut subpath with those ends
+  // under that map, strokes it closed (its outline then differs from the open stroke's).
+  struct Case {
+    std::array<double, 2> first, last;
+    curve::Affine map;
+    const char* what;
+  };
+  const double sin2pi = std::sin(2 * std::numbers::pi);
+  const Case cases[] = {
+      {{-2, -1}, {-2, -1}, {}, "equal"},
+      {{1, 0}, {1, sin2pi}, {}, "the circle's"},
+      {{0, 0}, {0x1.0c6fd2p-20, 0}, {}, "first then last passes"},
+      {{0x1.0c6fd2p-20, 0}, {0, 0}, {}, "first then last fails"},
+      {{2, 0}, {0x1.0000b0fffffffp+1, 0}, {}, "passes as float32"},
+      {{0, 0}, {2e-6, 0}, {}, "2e-6 apart"},
+      {{0, 0}, {2e-6, 0}, curve::Affine::scale(0.25f), "2e-6 apart under 1/4"},
+      {{0, 3}, {0, 3.5}, {}, "apart"},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.what);
+    const auto loop = far_loop(c.first, c.last);
+    const bool welded = runs_of(*clip_curve(loop, bounds_of(*loop), kIdentity, c.map, {10, 10})) == 1;
+    const curve::Point f{float(c.first[0]), float(c.first[1])}, l{float(c.last[0]), float(c.last[1])};
+    const curve::Path local = curve::Path().move_to(f).line_to({f.x, f.y + 1}).line_to({f.x + 1, f.y}).line_to(l);
+    const curve::Affine to_px = curve::Affine::scale(135);
+    curve::Path device;
+    device.move_to(to_px.apply(f)).line_to(to_px.apply({f.x, f.y + 1})).line_to(to_px.apply({f.x + 1, f.y}));
+    device.line_to(to_px.apply(l));
+    const curve::StrokeStyle style{8, curve::Cap::Butt, curve::Join::Miter, 4};
+    const curve::Path open = curve::stroke(device, style, 0.1f);
+    const curve::Path drawn = curve::stroke_draw(local, c.map, device, style, 0.1f);
+    const bool closed = drawn.verbs() != open.verbs() || drawn.points() != open.points();
+    EXPECT_EQ(welded, closed);
+  }
 }
 
 /// The world x, y of local (x, y) through a matrix's 2D affine.
@@ -1613,10 +1822,10 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
 
 // ------------------------------------------------------------------ through the evaluator
 
-/// Node `node`'s path as the snapshot draws it, before narrowing (drawn_path): the scene
-/// itself holds the whole curve.
+/// Node `node`'s path as the snapshot draws it, before narrowing (drawn_path), for a draw that
+/// carries no scene map (its transform's: draw_scene_map): the scene itself holds the whole curve.
 std::shared_ptr<const EvaluatedPath> drawn(const SceneEvaluator& e, const EvaluatedScene& sc, std::uint32_t node) {
-  return drawn_path(impl_of(e), sc.nodes[node], node);
+  return drawn_path(impl_of(e), sc.nodes[node], node, draw_scene_map(sc.nodes[node].world, nullptr));
 }
 
 /// The largest |x| and |y| of a path's points through a world matrix's 2D affine.
@@ -1711,7 +1920,7 @@ FixtureForms fixture_forms(K5dClipFixture (*make)(Package&)) {
     const EvaluatedScene sc = e->evaluate(t);
     const EvaluatedNode& n = sc.nodes[f.plot];
     Bounds got;
-    const auto cut = drawn_path(impl_of(*e), n, f.plot, &got);
+    const auto cut = drawn_path(impl_of(*e), n, f.plot, draw_scene_map(n.world, nullptr), &got);
     EXPECT_TRUE(cut) << k;
     if (!cut) return out;
     const Bounds want = cut == n.geometry.path ? n.local_bounds : bounds_of(*cut);
@@ -1825,6 +2034,367 @@ TEST(CurveClip, ADashedPoleKeepsItsDashesAsTheViewMoves) {
   EXPECT_EQ(p0.points, p1.points);
   // Not clipped: its points reach far beyond the box (1/x near its pole).
   EXPECT_GT(world_reach(p0, at0.nodes[plot].world)[1], 1e6);
+}
+
+// ---- a trimmed curve is cut after its trim, and the closure holds through the evaluator
+
+/// The overlay's stroke draws at step `k` of a snapshot.
+std::vector<const S::Draw2D*> stroke_draws(const std::vector<std::uint8_t>& bytes, std::uint32_t k = 0) {
+  std::vector<const S::Draw2D*> out;
+  for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(k)->draws())
+    if (d->stroke()) out.push_back(d);
+  return out;
+}
+
+/// The subpaths of a draw's inline geometry.
+std::size_t subpaths_of(const S::Draw2D& d) {
+  const auto* g = d.geometry_as_InlinePath();
+  if (!g) return 0;
+  return std::size_t(std::count(g->verbs()->begin(), g->verbs()->end(), std::uint8_t(V::MoveTo)));
+}
+
+/// How often `p` holds the point `q` as a vertex inside a run, and as a run's end.
+std::pair<int, int> seam_in(const EvaluatedPath& p, std::array<double, 2> q) {
+  int inner = 0, ends = 0;
+  for (std::size_t b = 0; b < p.verbs.size();) {
+    std::size_t e = b + 1;
+    while (e < p.verbs.size() && p.verbs[e] == std::uint8_t(V::LineTo)) ++e;
+    for (std::size_t k = b; k < e; ++k)
+      if (p.points[2 * k] == q[0] && p.points[2 * k + 1] == q[1]) ++(k == b || k + 1 == e ? ends : inner);
+    b = e;
+  }
+  return {inner, ends};
+}
+
+TEST(CurveClip, ATrimmedPoleCurveIsCutAfterItsTrimAndADashedOneIsNot) {
+  // The plot-reveal note's trap (6.3): a reveal tracks a plot's trim, and the clip left every
+  // trimmed curve whole, so 1/x's far points (about 1e8 units) reached the snapshot, past what the
+  // CPU reference draws. A trimmed curve is cut after its trim: nothing drawn passes the box while
+  // the trimmed curve itself reaches 1e7. A dashed one, trimmed or not, stays whole
+  // (ADashedPoleKeepsItsDashesAsTheViewMoves).
+  auto make = [](Package& s, bool dashed) {
+    const auto iv = s.frames(10, "reveal");
+    s.t().root = s.seq({iv, s.frames(2)});
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+    k5d_clip_detail::stroke(s, plot);
+    s.tween(plot, P::TrimEnd, iv, constant({0}), constant({1}));
+    if (dashed) {
+      S::DashT dash;
+      dash.count = 40;
+      dash.ratio = 0.5;
+      s.pkg->composition->nodes[plot]->kind.AsPath2D()->dash = std::make_unique<S::DashT>(std::move(dash));
+    }
+    return plot;
+  };
+  Package s;
+  const auto plot = make(s, false);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  EXPECT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+  for (std::uint32_t k : {3u, 6u, 9u, 10u, 11u}) {
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(k));
+    const auto held = drawn(*e, sc, plot);
+    EXPECT_LE(world_reach(*held, sc.nodes[plot].world)[1], 128 * 8.0) << k;
+    if (k >= 6) EXPECT_GT(world_reach(*sc.nodes[plot].geometry.path, sc.nodes[plot].world)[1], 1e7) << k;
+    ir::Diagnostics d;
+    EXPECT_TRUE(e->snapshot(k, 1, d)) << k << ": " << messages(d);
+  }
+  Package dashed;
+  const auto dplot = make(dashed, true);
+  auto db = build(dashed);
+  ASSERT_TRUE(db);
+  auto de = evaluator(*db);
+  ASSERT_TRUE(de);
+  EXPECT_FALSE(impl_of(*de).nodes[dplot].clipped_curve);
+}
+
+/// The plot-reveal note's closed loop (6.4): from its seam (-2, -1) up and out to about k units, back
+/// from the right, and ending on the seam, which both ends are exactly (u = 1 - t^2 is 0 at t = -1
+/// and at 1). At k = 1000 it leaves the box.
+std::uint32_t seam_loop(Package& s, std::uint32_t parent, double k) {
+  const E t = s.b.param(0);
+  const E u = 1.0 - t * t;
+  const auto n = s.curve(parent, -2.0 + k * u * (1.0 + t), -1.0 + k * u * (1.0 - t), -1, 1);
+  k5d_clip_detail::stroke(s, n);
+  return n;
+}
+
+TEST(CurveClip, AClosedLoopKeepsItsSeamThroughTheClipInEveryMode) {
+  // The closing join (the plot-reveal note's 6.4), stroked, in each mode: untrimmed; under a trim
+  // held whole after a reveal; under a partial trim whose visible part ends on its start (a sampled
+  // square traced twice, trimmed to its first half); a circle whose ends are one point only to
+  // rounding (sin 2 pi); and under a view group panned off the plot's origin, where the draw is
+  // re-based (K5.d) and its seam in the frame. The drawn path holds the seam as a vertex inside one
+  // run and ends at no seam, and the stroke draw is one subpath, so the stroker joins the corner.
+  auto check = [](Package& s, std::uint32_t plot, std::int64_t frame, std::array<double, 2> seam, bool rebased,
+                  const char* what, int seam_vertices = 1) {
+    SCOPED_TRACE(what);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    ASSERT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(frame));
+    const EvaluatedPath& whole = *sc.nodes[plot].geometry.path;
+    ASSERT_GE(whole.points.size(), 4u);
+    ASSERT_TRUE(curve::manim_points_equal_2d(whole.points[0], whole.points[1], whole.points[whole.points.size() - 2],
+                                             whole.points.back()));
+    if (seam_vertices == 2) {
+      const std::size_t n = whole.points.size();
+      ASSERT_EQ(whole.points[n - 4], whole.points[n - 2]);
+      ASSERT_EQ(whole.points[n - 3], whole.points[n - 1]);
+    }
+    const auto held = drawn(*e, sc, plot);
+    EXPECT_NE(held, sc.nodes[plot].geometry.path);  // cut
+    const auto [inner, ends] = seam_in(*held, seam);
+    EXPECT_EQ(inner, seam_vertices);
+    EXPECT_EQ(ends, 0);
+    const std::uint64_t before = switched_draws(*e);
+    const auto bytes = snapshot_of(*e, frame);
+    EXPECT_EQ(switched_draws(*e) > before, rebased);
+    const auto draws = stroke_draws(bytes);
+    ASSERT_EQ(draws.size(), 1u);
+    EXPECT_EQ(subpaths_of(*draws[0]), 1u);
+  };
+  {
+    Package s;
+    s.t().root = s.frames(2);
+    check(s, seam_loop(s, 0, 1000), 0, {-2, -1}, false, "untrimmed");
+  }
+  {
+    Package s;
+    const auto iv = s.frames(10, "reveal");
+    s.t().root = s.seq({iv, s.frames(5)});
+    const auto plot = seam_loop(s, 0, 1000);
+    s.tween(plot, P::TrimEnd, iv, constant({0}), constant({1}));
+    check(s, plot, 12, {-2, -1}, false, "a trim held whole after a reveal");
+  }
+  {
+    Package s;
+    s.t().root = s.frames(2);
+    std::vector<double> xy;
+    const double square[5][2] = {{0, 0}, {0, 2048}, {2048, 2048}, {2048, 0}, {0, 0}};
+    for (int lap = 0; lap < 2; ++lap)
+      for (int k = lap; k < 5; ++k) xy.insert(xy.end(), {square[k][0] - 2, square[k][1] - 1});
+    const auto plot = s.sampled(0, 0, 1, 2, xy);
+    k5d_clip_detail::stroke(s, plot);
+    s.base(plot, P::TrimEnd, constant({0.5}));
+    // The trim ends on a vertex and writes it twice (its last piece is of zero length, which the
+    // stroker skips), so the seam is two coincident vertices inside the run.
+    check(s, plot, 0, {-2, -1}, false, "a partial trim ending on its start", 2);
+  }
+  {
+    Package s;
+    s.t().root = s.frames(2);
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, (1.0 - 2000.0) + 2000.0 * cos(t), 2000.0 * sin(t), 0, 2 * std::numbers::pi);
+    k5d_clip_detail::stroke(s, plot);
+    check(s, plot, 0, {1, 0}, false, "a circle closed to rounding");
+  }
+  {
+    Package s;
+    s.t().root = s.frames(2);
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Translation, constant({0.5, 1.5, 0}));
+    check(s, seam_loop(s, view, 1000), 0, {-2, -1}, true, "under a panned view group");
+  }
+}
+
+TEST(CurveClip, ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrimmed) {
+  // The plot-reveal note's A2e, by its E6b method: 1/x under a view group panned up 1,000 units over
+  // 20 frames while its TrimEnd rises from 0.05 to 1, so its cut moves with the trim and crosses
+  // K5.d's switch (plain, then re-based). At every frame the snapshot draws what that frame draws
+  // of a SampledCurve holding the frame's trimmed polyline, untrimmed (a NaN row between runs).
+  auto make = [](Package& s, const std::vector<double>* xy) {
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto pan = s.frames(20);
+    s.t().root = s.seq({pan, s.frames(1)});
+    s.tween(view, P::Translation, pan, constant({0, 0, 0}), constant({0, 1000, 0}));
+    std::uint32_t plot;
+    if (xy) {
+      plot = s.sampled(view, 0, 1, 2, *xy);
+    } else {
+      const E t = s.b.param(0);
+      plot = s.curve(view, t * (12.0 / 14.0), (1.0 / t) * 0.75, -7, 7);
+      s.tween(plot, P::TrimEnd, pan, constant({0.05}), constant({1}));
+    }
+    k5d_clip_detail::stroke(s, plot);
+    return plot;
+  };
+  Package a;
+  const auto plot = make(a, nullptr);
+  auto ba = build(a);
+  ASSERT_TRUE(ba);
+  auto ea = evaluator(*ba);
+  ASSERT_TRUE(ea);
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  std::size_t rebased = 0, plain = 0;
+  for (std::uint32_t k = 0; k <= 20; ++k) {
+    SCOPED_TRACE(k);
+    const EvaluatedScene at = ea->evaluate(ea->grid().frame_start(k));
+    const EvaluatedPath& trimmed = *at.nodes[plot].geometry.path;
+    std::vector<double> xy;
+    for (std::size_t q = 0; q < trimmed.verbs.size(); ++q) {
+      if (q && trimmed.verbs[q] == std::uint8_t(V::MoveTo)) xy.insert(xy.end(), {nan, nan});
+      xy.insert(xy.end(), {trimmed.points[2 * q], trimmed.points[2 * q + 1]});
+    }
+    Package u;
+    make(u, &xy);
+    auto bu = build(u);
+    ASSERT_TRUE(bu);
+    auto eu = evaluator(*bu);
+    ASSERT_TRUE(eu);
+    const EvaluatedScene untrimmed = eu->evaluate(eu->grid().frame_start(k));
+    EXPECT_EQ(untrimmed.nodes[plot].geometry.path->points, trimmed.points);
+    const std::uint64_t before = switched_draws(*ea);
+    const auto got = snapshot_of(*ea, k), want = snapshot_of(*eu, k);
+    ++(switched_draws(*ea) > before ? rebased : plain);
+    const auto g = stroke_draws(got), w = stroke_draws(want);
+    ASSERT_EQ(g.size(), w.size());
+    for (std::size_t d = 0; d < g.size(); ++d) {
+      const auto *gp = g[d]->geometry_as_InlinePath(), *wp = w[d]->geometry_as_InlinePath();
+      ASSERT_TRUE(gp && wp);
+      EXPECT_TRUE(std::equal(gp->verbs()->begin(), gp->verbs()->end(), wp->verbs()->begin(), wp->verbs()->end()));
+      ASSERT_EQ(gp->points()->size(), wp->points()->size());
+      EXPECT_EQ(std::memcmp(gp->points()->data(), wp->points()->data(), gp->points()->size() * sizeof(S::Vec2f)), 0);
+      EXPECT_EQ(std::memcmp(g[d]->transform(), w[d]->transform(), sizeof(S::Affine2f)), 0);
+      ASSERT_TRUE(g[d]->scene_map() && w[d]->scene_map());
+      EXPECT_EQ(std::memcmp(g[d]->scene_map(), w[d]->scene_map(), sizeof(S::Affine2f)), 0);
+    }
+  }
+  EXPECT_GT(rebased, 0u);
+  EXPECT_GT(plain, 0u);
+}
+
+TEST(CurveClip, AClippedCurveTrimmedToAPointKeepsItsRoundCapDot) {
+  // V1's case: a SampledCurve with round caps and equal trim ends, inside the box, draws as the same
+  // curve left whole (a FillOpacity track keeps it so). Its trimmed path is a MoveTo and coincident
+  // LineTos, which the stroker draws as a round dot; a path inside the box is returned whole, so the
+  // dot survives the clip.
+  auto snapshot = [](bool clipped) {
+    Package s;
+    const auto iv = s.frames(2);
+    s.t().root = iv;
+    const auto plot = s.sampled(0, 0, 1, 2, {-1, -1, 0, 0.5, 1, -1, 2, 1});
+    k5d_clip_detail::stroke(s, plot);
+    s.pkg->composition->nodes[plot]->kind.AsPath2D()->cap = S::LineCap::Round;
+    s.base(plot, P::TrimStart, constant({0.4}));
+    s.base(plot, P::TrimEnd, constant({0.4}));
+    if (!clipped) s.tween(plot, P::FillOpacity, iv, constant({0}), constant({0}));
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    EXPECT_EQ(impl_of(*e).nodes[plot].clipped_curve, clipped);
+    const EvaluatedScene sc = e->evaluate(0);
+    const EvaluatedPath& path = *sc.nodes[plot].geometry.path;
+    EXPECT_GE(path.verbs.size(), 2u);
+    for (std::size_t k = 2; k < path.points.size(); ++k) EXPECT_EQ(path.points[k], path.points[k % 2]);
+    return snapshot_of(*e, 0);
+  };
+  const auto cut = snapshot(true), whole = snapshot(false);
+  const auto c = stroke_draws(cut), w = stroke_draws(whole);
+  ASSERT_EQ(c.size(), 1u);
+  ASSERT_EQ(w.size(), 1u);
+  EXPECT_EQ(c[0]->stroke()->cap(), S::LineCap::Round);
+  const auto *cp = c[0]->geometry_as_InlinePath(), *wp = w[0]->geometry_as_InlinePath();
+  ASSERT_TRUE(cp && wp);
+  ASSERT_GE(cp->points()->size(), 2u);
+  EXPECT_TRUE(std::equal(cp->verbs()->begin(), cp->verbs()->end(), wp->verbs()->begin(), wp->verbs()->end()));
+  ASSERT_EQ(cp->points()->size(), wp->points()->size());
+  EXPECT_EQ(std::memcmp(cp->points()->data(), wp->points()->data(), cp->points()->size() * sizeof(S::Vec2f)), 0);
+}
+
+TEST(CurveClip, UnderAViewGroupTheWeldReadsTheDrawsSceneMap) {
+  // Under a view group the stroker reads the draw's scene map, which leaves the view out, and the
+  // snapshot passes the clip that map (draw_scene_map); through the world the weld would differ. A loop
+  // under a view zoomed by 4 whose ends are 5e-7 apart in scene units passes the stroker's test
+  // there (drawn whole, it is closed), and they are 2e-6 apart through the world, which fails.
+  Package s;
+  s.t().root = s.frames(2);
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::Scale, constant({4, 4, 1}));
+  const double gap = 5e-7;
+  ASSERT_TRUE(curve::manim_points_equal_2d(0.01, 0, 0.01, double(float(gap))));
+  ASSERT_FALSE(curve::manim_points_equal_2d(double(4 * 0.01f), 0, double(4 * 0.01f), double(4 * float(gap))));
+  const auto plot = s.sampled(view, 0, 1, 2, {0.01, 0, 0.01, 1000, 1000, gap, 0.01, gap});
+  k5d_clip_detail::stroke(s, plot);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const auto bytes = snapshot_of(*e, 0);  // held: the draws point into it
+  const auto draws = stroke_draws(bytes);
+  ASSERT_EQ(draws.size(), 1u);
+  EXPECT_EQ(subpaths_of(*draws[0]), 1u);
+}
+
+TEST(CurveClip, UnderAViewGroupTheWeldIsDecidedAtEachStep) {
+  // drawn_once's reuse within a frame keys on the draw's scene map: a weld served from one shutter
+  // step to another while the map changes and the world does not would fail this. The view pans
+  // right by 200 units over the frame while the plot's parent moves left by as much, so the plot's
+  // world stays the identity, bit for bit, and its scene map (the parent's translation) moves from
+  // 0 to -200 at x. Seam ends 1e-5 apart at x = 0 fail the stroker's test at the shutter's opening
+  // (1e-6 there) and pass once the scene x is past about 1 (1e-6 + 1e-5 |x|).
+  Package s;
+  const auto iv = s.frames(1, "pan");
+  s.t().root = s.seq({iv, s.frames(1)});
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto parent = s.group(view);
+  s.tween(view, P::Translation, iv, constant({0, 0, 0}), constant({200, 0, 0}));
+  s.tween(parent, P::Translation, iv, constant({0, 0, 0}), constant({-200, 0, 0}));
+  const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1e-5, 3000, 1e-5, 0});
+  k5d_clip_detail::stroke(s, plot);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const EvaluatedScene a = e->evaluate(0), later = e->evaluate(e->grid().frame_start(1) / 4);
+  ASSERT_EQ(std::memcmp(&a.nodes[plot].world, &later.nodes[plot].world, sizeof(Mat4)), 0);
+  ASSERT_NE(a.nodes[parent].local[12], later.nodes[parent].local[12]);
+  const auto bytes = snapshot_of(*e, 0, 8);
+  const auto& steps = *root(bytes).overlay()->steps();
+  ASSERT_GT(steps.size(), 1u);
+  EXPECT_EQ(subpaths_of(*stroke_draws(bytes, 0)[0]), 2u);
+  EXPECT_EQ(subpaths_of(*stroke_draws(bytes, steps.size() - 1)[0]), 1u);
+}
+
+TEST(CurveClip, TheWeldReadsTheSplitBetweenTheViewAndTheNode) {
+  // The same world bits split two ways between the view group and the node: the view group at
+  // (1, 0) over an unmoved parent, against an unmoved view group over the parent at (1, 0). The
+  // seam's ends, 5e-6 apart at local x = 0, fail the stroker's test at scene x 0 (1e-6) and pass at
+  // scene x 1 (about 1.1e-5), so the first loop is two runs and the second one.
+  auto make = [](bool view_moved) {
+    Package s;
+    s.t().root = s.frames(2);
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto parent = s.group(view);
+    s.base(view_moved ? view : parent, P::Translation, constant({1, 0, 0}));
+    const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 5e-6, 3000, 5e-6, 0});
+    k5d_clip_detail::stroke(s, plot);
+    auto b = build(s);
+    EXPECT_TRUE(b);
+    auto e = evaluator(*b);
+    EXPECT_TRUE(e);
+    return std::pair{e->evaluate(0).nodes[plot].world, snapshot_of(*e, 0)};
+  };
+  const auto [world_a, a] = make(true);
+  const auto [world_b, b] = make(false);
+  ASSERT_EQ(std::memcmp(&world_a, &world_b, sizeof(Mat4)), 0);
+  ASSERT_FALSE(curve::manim_points_equal_2d(0, 0, double(5e-6f), 0));
+  ASSERT_TRUE(curve::manim_points_equal_2d(1, 0, double(5e-6f) + 1, 0));
+  ASSERT_EQ(stroke_draws(a).size(), 1u);
+  ASSERT_EQ(stroke_draws(b).size(), 1u);
+  EXPECT_EQ(subpaths_of(*stroke_draws(a)[0]), 2u);
+  EXPECT_EQ(subpaths_of(*stroke_draws(b)[0]), 1u);
 }
 
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {

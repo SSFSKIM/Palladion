@@ -339,29 +339,32 @@ class Realizer {
   }
 
   /// Node i's Path as drawn (drawn_path), a clipped curve cut once within the frame while its
-  /// path, local bounds, world matrix and box (drawn_half_extents: a stroke scale can change
-  /// while the rest holds) are bit-identical from one shutter step to the next
+  /// path, local bounds, world matrix, box (drawn_half_extents: a stroke scale can change
+  /// while the rest holds) and the draw's scene map (draw_scene_map: the clip's weld reads it)
+  /// are bit-identical from one shutter step to the next
   /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
   /// Where `bounds` is given, it receives the drawn path's (drawn_path's), kept with the cut.
-  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
+  std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map,
                                                   Bounds* bounds = nullptr) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) return drawn_path(e_, n, i, bounds);
+    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed))
+      return drawn_path(e_, n, i, map, bounds);
     Cut& c = cuts_[i];
     const std::array<double, 2> half = drawn_half_extents(e_, n, i);
     if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
-          same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))) {
-      c = {n.geometry.path.get(), n.world, n.local_bounds, half, nullptr, {}};
-      c.drawn = drawn_path(e_, n, i, &c.bounds);
+          same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
+      c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}};
+      c.drawn = drawn_path(e_, n, i, map, &c.bounds);
     }
     if (bounds) *bounds = c.bounds;
     return c.drawn;
   }
 
-  /// Node i's geometry as a snapshot union, or nothing when it has none to draw.
-  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i) const {
+  /// Node i's geometry as a snapshot union, or nothing when it has none to draw. `map`: the
+  /// draw's scene map (draw_scene_map).
+  std::optional<S::Geometry2DUnion> geometry(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map) const {
     S::Geometry2DUnion u;
     const std::shared_ptr<const EvaluatedPath> drawn =
-        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i) : nullptr;  // a plot cut to the view
+        n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i, map) : nullptr;  // a plot cut to the view
     const EvaluatedPath* path = drawn.get();
     std::shared_ptr<const EvaluatedPath> trail;  // a trail shown partly, materialised (trail.h)
     if (n.geometry.kind == NodeGeometry::Kind::Trail) {
@@ -449,12 +452,12 @@ class Realizer {
   /// false for the plain form. `fill` and `stroke`: the alphas of the draws that show.
   bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const Mat4& transform,
                      std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene& scene, std::optional<float> fill,
-                     std::optional<float> stroke, float width, float opacity) const {
+                     std::optional<float> stroke, float width, float opacity, const curve::Affine& map) const {
     RebaseInput in;
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
       if (prep(i).clipped_curve) {
-        cut = drawn_once(n, i, &in.bounds);
+        cut = drawn_once(n, i, map, &in.bounds);
         if (!cut) return false;
         in.path = cut.get();
       } else {
@@ -560,23 +563,24 @@ class Realizer {
       unresolved_.emplace_back(i, time);
       return;
     }
+    // Under the view group, by structure: the locals below it composed in double as the world
+    // transform composes them (relative), narrowed once; the identity included. The map the
+    // stroker reads for the draw, which the clip's weld reads too: that, else the transform.
+    const Mat4* relative = scene && prep(i).in_view ? &e_.relative(*scene, i, e_.view_group, Activation{}) : nullptr;
+    const curve::Affine map = draw_scene_map(transform, relative);
     if (scene && prep(i).in_view && form_ != RebaseForm::Plain &&
         !(form_ == RebaseForm::Switch && keeps_plain(n, i, transform)) &&
         rebased_draws(n, i, transform, out, *scene, fills ? std::optional<float>(fill) : std::nullopt,
-                      strokes ? std::optional<float>(stroke) : std::nullopt, width, opacity))
+                      strokes ? std::optional<float>(stroke) : std::nullopt, width, opacity, map))
       return;
-    const auto geom = geometry(n, i);
+    const auto geom = geometry(n, i, map);
     if (!geom) return;
     const std::array<double, 6> a = affine2(transform);
     float m[6];
     for (int k = 0; k < 6; ++k) m[k] = f32(a[k]);
-    // Under the view group, by structure: the locals below it composed in double as the world
-    // transform composes them (relative), narrowed once; the identity included.
     std::optional<S::Affine2f> to_scene;
-    if (scene && prep(i).in_view) {
-      const std::array<double, 6> s = affine2(e_.relative(*scene, i, e_.view_group, Activation{}));
-      float v[6];
-      for (int k = 0; k < 6; ++k) v[k] = f32(s[k]);
+    if (relative) {
+      const float v[6] = {map.a, map.b, map.c, map.d, map.e, map.f};
       to_scene.emplace(flatbuffers::span<const float, 6>(v));
     }
     auto make = [&](S::PropertyId color, float alpha) {
@@ -836,6 +840,7 @@ class Realizer {
     Mat4 world{};
     Bounds local_bounds;
     std::array<double, 2> half{};
+    curve::Affine map;
     std::shared_ptr<const EvaluatedPath> drawn;
     Bounds bounds;  // drawn's (drawn_path's)
   };
@@ -1000,8 +1005,12 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
   return g;
 }
 
+curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative) {
+  return narrowed_transform(relative ? *relative : transform);
+}
+
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i, Bounds* bounds) {
+                                                std::uint32_t i, const curve::Affine& to_scene, Bounds* bounds) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
   if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
@@ -1009,7 +1018,8 @@ std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, c
     return n.geometry.path;
   }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
-  return clip_curve(n.geometry.path, n.local_bounds, n.world, drawn_half_extents(e, n, i), nullptr, bounds);
+  return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, i), nullptr,
+                    bounds);
 }
 
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {

@@ -220,17 +220,19 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
   }
 }
 
-std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const EvaluatedNode& n, std::uint32_t i) {
-  // Cut once within the frame while the path, local bounds, world and box hold from one shutter
-  // step to the next (the steps' scenes hold every path alive while the frame is written). The
-  // evaluator's switch to cut at every step (set_clip_reuse) gives the same bytes; N1 always reuses.
-  if (!prep(i).clipped_curve) return eval::drawn_path(e_, n, i);
+std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const EvaluatedNode& n, std::uint32_t i,
+                                                              const curve::Affine& map) {
+  // Cut once within the frame while the path, local bounds, world, box and the draw's scene map
+  // (eval::draw_scene_map, which the clip's weld reads) hold from one shutter step to the next (the
+  // steps' scenes hold every path alive while the frame is written). The evaluator's switch to cut
+  // at every step (set_clip_reuse) gives the same bytes; N1 always reuses.
+  if (!prep(i).clipped_curve) return eval::drawn_path(e_, n, i, map);
   Cut& c = cuts_[i];
   const std::array<double, 2> half = eval::drawn_half_extents(e_, n, i);
   if (c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
-      same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))
+      same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))
     return c.drawn;
-  c = {n.geometry.path.get(), n.world, n.local_bounds, half, eval::drawn_path(e_, n, i)};
+  c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, eval::drawn_path(e_, n, i, map)};
   return c.drawn;
 }
 
@@ -238,7 +240,8 @@ bool Writer::drawn_inline(std::uint32_t i) const {
   return !inline_.empty() && std::binary_search(inline_.begin(), inline_.end(), i);
 }
 
-std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k) {
+std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k,
+                                            const curve::Affine& map) {
   const bool overlay = k < scenes_.size();  // a frame's scene: the memos and the constant slots serve it
   Memos* memos = overlay ? ctx_.memos : nullptr;
   if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
@@ -246,7 +249,7 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
     // Another step of the frame draws it cut: inline here too.
     const std::shared_ptr<const eval::EvaluatedPath>& source = prep(i).ops_source_at(n);
     if (!source) return std::nullopt;
-    if (memos && memos->narrow.on()) return narrowed(n, i, resource_identity(n.geometry.resource), false);
+    if (memos && memos->narrow.on()) return narrowed(n, i, resource_identity(n.geometry.resource), false, map);
     return generated(*source);
   }
   if (n.geometry.kind == NodeGeometry::Kind::Trail) {
@@ -261,23 +264,23 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
   if (overlay && o_.constant_geometry[i]) {
     if (!clipped) return constant_geometry(n, i).ref;
-    if (memos && memos->narrow.on()) return narrowed(n, i, constant_identity(i), true);
+    if (memos && memos->narrow.on()) return narrowed(n, i, constant_identity(i), true, map);
   } else if (memos && memos->narrow.on()) {
     const std::int32_t g = o_.geometry_slot[i];
     if (g >= 0 && k < ctx_.kept.size() && !ctx_.kept[k]->identity[std::size_t(g)].is_zero())
-      return narrowed(n, i, ctx_.kept[k]->identity[std::size_t(g)], clipped);
+      return narrowed(n, i, ctx_.kept[k]->identity[std::size_t(g)], clipped, map);
   }
-  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(n, i);
+  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(n, i, map);
   if (!drawn) return std::nullopt;
   return generated(*drawn);
 }
 
 std::optional<GeometryRef> Writer::narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
-                                            bool clipped) {
+                                            bool clipped, const curve::Affine& map) {
   // The narrowing to float32, with the cut to the view where the writer cuts (drawn_path): keyed by
   // the source's identity (the geometry memo's key of the step that made it, a constant node's, or a
   // resource's hash) and, for a cut, everything drawn_path reads besides the path: the world, the
-  // local bounds and the box's half extents, by their bits.
+  // local bounds, the box's half extents and the draw's scene map (the clip's weld), by their bits.
   Encoder h("palladion.scene.memo.narrow.v1");
   h.hash(identity).u8(clipped ? 1 : 0);
   if (clipped) {
@@ -285,12 +288,13 @@ std::optional<GeometryRef> Writer::narrowed(const EvaluatedNode& n, std::uint32_
     h.raw(n.world.data(), sizeof(eval::Mat4))
         .raw(n.local_bounds.min.data(), sizeof(double) * 3)
         .raw(n.local_bounds.max.data(), sizeof(double) * 3)
-        .raw(half.data(), sizeof half);
+        .raw(half.data(), sizeof half)
+        .raw(&map, sizeof map);
   }
   const ir::Hash key = h.done();
   auto make = [&]() -> std::optional<GeometryRef> {
     std::shared_ptr<const eval::EvaluatedPath> drawn =
-        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(n, i);
+        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(n, i, map);
     if (!drawn) return std::nullopt;
     return generated(*drawn);
   };
@@ -497,17 +501,22 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // Until M3b carries it, a draw trunk's writer takes past the switch is not written and refuses
   // its frame by name (past_switch), never written in the plain form. M3b's carry removes this
   // guard.
-  if (scene && prep(i).in_view && past_switch(n, i, transform)) {
+  // Under the view group, by structure: the locals below it composed in double as the world
+  // transform composes them (relative), narrowed once; the identity included. The map the stroker
+  // reads for the draw, which the clip's weld reads too (eval::draw_scene_map): that, else the
+  // transform.
+  std::optional<eval::Mat4> relative;
+  if (scene && prep(i).in_view) relative = view_map(*scene, i, k);
+  const curve::Affine map = eval::draw_scene_map(transform, relative ? &*relative : nullptr);
+  if (scene && prep(i).in_view && past_switch(n, i, transform, map)) {
     switched_.push_back(i);
     return;
   }
-  const auto geom = geometry(n, i, k);
+  const auto geom = geometry(n, i, k, map);
   if (!geom) return;
   const Affine2 m = affine2f(eval::affine2(transform));
-  // Under the view group, by structure: the locals below it composed in double as the world
-  // transform composes them (relative), narrowed once; the identity included.
   std::optional<Affine2> to_scene;
-  if (scene && prep(i).in_view) to_scene = affine2f(eval::affine2(view_map(*scene, i, k)));
+  if (relative) to_scene = Affine2{map.a, map.b, map.c, map.d, map.e, map.f};
   auto make = [&](P color, float alpha) {
     Draw2 d;
     d.entity = prep(i).entity;
@@ -535,7 +544,8 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
 }
 
-bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) {
+bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform,
+                         const curve::Affine& map) {
   // Realizer::draws' order: the form (read once a frame there; the tests alone change it), the
   // kinds keeps_plain draws, the bounds decide_rebase reads, then trunk's own switch, before any
   // validation: a world past it that is not finite (an infinite scale) is past the switch here,
@@ -547,7 +557,7 @@ bool Writer::past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
   if (n.geometry.kind == NodeGeometry::Kind::Path) {
     if (!n.geometry.path) return false;
     if (prep(i).clipped_curve) {  // its cut's bounds, which drawn_once keeps for the frame
-      const std::shared_ptr<const eval::EvaluatedPath> cut = drawn_once(n, i);
+      const std::shared_ptr<const eval::EvaluatedPath> cut = drawn_once(n, i, map);
       if (!cut) return false;
       if (cut.get() != n.geometry.path.get()) bounds = finite_point_bounds(*cut);
     }

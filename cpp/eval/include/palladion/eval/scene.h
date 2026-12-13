@@ -122,9 +122,9 @@ struct NodeGeometry {
     Path,          // evaluated for this instant: a ParametricCurve, a SampledCurve, an ExprPath, a morph or
                    // a warp, or a path trimmed or dashed; a LatticeLines' constant read path (its drawn
                    // lines are the snapshot's, lattice_lines.h). A Screen curve that cannot show a fill and has
-                   // no trim or dash has its drawn points cut to a box about the view through its world
-                   // transform (curve_clip.h): by the snapshot alone, never here, so every reader of the
-                   // scene sees the whole curve
+                   // no dash has its drawn points, after any trim, cut to a box about the view through its
+                   // world transform (curve_clip.h): by the snapshot alone, never here, so every reader of
+                   // the scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
     Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not

@@ -134,12 +134,15 @@ class Writer {
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i);
+  /// `map`, here and below: the draw's scene map (eval::draw_scene_map), which the clip's weld reads.
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
+                                                        const curve::Affine& map);
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
-  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
+  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k,
+                                      const curve::Affine& map);
   std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
-                                      bool clipped);
+                                      bool clipped, const curve::Affine& map);
   void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
   /// card's content) into `out`.
@@ -184,12 +187,13 @@ class Writer {
   /// K5.d's switch guard (D11): whether trunk's writer takes node i's draw at `transform` past the
   /// switch (re-based, or plain past it), by trunk's own test, overlay_keeps_plain, on the bounds
   /// it reads. M3b's carry of the re-based form removes it.
-  bool past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform);
+  bool past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform, const curve::Affine& map);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
     eval::Bounds local_bounds;
     std::array<double, 2> half{};
+    curve::Affine map;
     std::shared_ptr<const eval::EvaluatedPath> drawn;
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;

@@ -27,8 +27,39 @@
 // segment is dropped, as the snapshot, which narrows local points to float32, would
 // leave it out. A dropped segment, for any of these reasons, ends the run: the subpath
 // before it ends at its last written point and the next one starts after it, and
-// nothing joins across the gap (ACutTheArithmeticPutsBeyondTheGrownBoxIsDropped). The
-// 2D camera is the content group's transform, so the box follows the view.
+// nothing joins across the gap (ACutTheArithmeticPutsBeyondTheGrownBoxIsDropped), except
+// at a closed subpath's seam (the closure, below). The 2D camera is the content group's
+// transform, so the box follows the view.
+//
+// The closure: a subpath the stroker would close keeps its join through the clip.
+// The stroker (curve::stroke_draw) closes a subpath that draws when
+// curve::manim_points_equal_2d(first, last) passes on its points as the snapshot narrows
+// them (each coordinate to float32), placed in scene units by the draw's scene map
+// (curve::scene_map: Draw2D.scene_map where the draw carries one, else its transform) in
+// double. That test is not symmetric, and it is taken first then last. Where the clip cuts
+// such a subpath and writes both its first point and its last as they are (its first and
+// last segments kept, not cut at those ends), the run that ends at the last point is
+// written before the run that starts at the first and joined to it: one run, the seam a
+// vertex inside it, so the stroker draws its join there; the new run's ends are cuts on
+// the box, off screen as any cut end is. The clip takes the same test, on the same
+// values: the points it writes, narrowed, through `to_scene` (clip_curve), in
+// stroke_draw's order of operations (curve_clip.cpp stroker_closes). Both ends are kept,
+// the line between them the one the stroker's close draws, unless they are the same
+// doubles (then once). A subpath the clip does not cut is written with its verbs and
+// points as they are, so the stroker decides its closure and its snap itself; nothing is
+// welded across subpaths, and no Close is added or dropped (a path with one is not cut).
+// Where the seam lies outside the box there is no join to keep, and none is made.
+// Limits, named: (1) ends that pass the test but whose device points differ by less than
+// one step of Cairo's 1/256 grid are snapped together by the stroker when the subpath is
+// whole (stroke_draw), and the clip, which never sees device pixels, keeps the line
+// between them, shorter than a step (the stroker's own note: such a line can bevel a
+// mitred corner). (2) A draw past K5.d's switch tests re-based points; the weld tests the
+// plain form's, which agree with them except within float32's rounding of the threshold.
+// (3) Past K5.d's switch the clip's cut, welded, is cut again by the view cut of a re-based
+// draw (view_cut, below), which welds only across an explicit Close: a subpath closed by
+// coincident ends that it cuts and the clip did not loses its join (issue #2,
+// issuecomment-7667151283; older than the weld).
+// TheWeldClosesWhereTheStrokerClosesTheUncutCurve and the cases beside it.
 //
 // The far and extreme ratios and the grown box concern a segment that needs cutting,
 // and each segment is decided alone: a path whose bounds lie in the box is returned
@@ -169,9 +200,12 @@
 // What the clip reads is the node's world matrix, the polyline as displayed (the cached
 // sampling, or its warp at this time) with its local bounds, and the half extents (from
 // the composition's frame size and the stroke the snapshot writes: its width and its
-// join's and cap's reach); and one fact fixed at preparation, whether the node
-// can show a fill or carries a trim or a dash (scene.cpp `clips_curve`). The result is
-// a function of those, in binary64 with a fixed order of operations. The snapshot's
+// join's and cap's reach), and for the closure the draw's scene map (`to_scene`: the
+// snapshot's writers pass scene_impl.h's draw_scene_map, the map they write on the draw and
+// key every reuse of a cut on); and one fact fixed at
+// preparation, whether the node can show a fill or carries a dash (scene.cpp
+// `clips_curve`). The result is a function of those, in binary64 with a fixed order of
+// operations. The snapshot's
 // writer calls it (frame_snapshot.cpp drawn_path) on the evaluated scene's path, after
 // its warp, for each draw: the scene itself keeps the whole curve, and every reader of
 // it (a box or point read, a capture, a morph's or warp's endpoint, the node's bounds,
@@ -180,15 +214,17 @@
 // curve sampled once at rest is cut afresh under each view.
 //
 // Cut, where drawn: Screen content whose FillOpacity is a constant not above 0 with no
-// track, and that has no trim and no dash. The snapshot closes an outline to fill it, so
+// track, and that has no dash. The snapshot closes an outline to fill it, so
 // a curve that can show a fill keeps its whole polyline: a filled plot with a pole reaches the
 // renderer whole, as it did before the clip. Nothing refuses it: through the CPU mirror
 // a filled 1/x on default axes draws, its outline closed from its end to its start (V7
-// M2's report). A trim and a dash are measured along the whole curve, so a trimmed or
-// dashed curve keeps its whole polyline too: cut first, its dashes would be laid along
-// the remainder in the box and slide as the view moves (ADashedPoleKeepsItsDashesAsTheViewMoves).
-// Left whole, then: a curve that can show a fill, a trimmed or dashed curve, and a
-// warped one (below).
+// M2's report). A dash is laid along the whole curve, so a dashed curve keeps its whole
+// polyline too: cut first, its dashes would be laid along the remainder in the box and
+// slide as the view moves (ADashedPoleKeepsItsDashesAsTheViewMoves). A trim is taken on
+// the whole curve before the cut (the evaluator trims, the snapshot cuts), so a trimmed
+// curve is cut after its trim and its ends do not slide
+// (ATrimmedCurveUnderAMovingViewDrawsAsTheSameVisiblePolylineUntrimmed). Left whole,
+// then: a curve that can show a fill, a dashed curve, and a warped one (below).
 //
 // Open polylines only (MoveTo and LineTo): a path with any other verb passes as it is,
 // and a filled region is clipped where it is built (python/palladion/plot/graphing.py).
@@ -206,6 +242,7 @@
 #include <cstdint>
 #include <memory>
 
+#include "palladion/curve/path.h"
 #include "palladion/eval/scene.h"
 
 namespace palladion::eval {
@@ -227,18 +264,35 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
 /// their corners lie in the box through `world`, `path` itself is returned. An
 /// incomplete path (PLOT_UNRESOLVED) is returned as it is: the clip never makes one
-/// drawable. A run that leaves the box and comes back becomes two runs. Where
+/// drawable. A run that leaves the box and comes back becomes two runs, except across a
+/// closed subpath's seam (the closure, above). Where
 /// `grown_box_drops` is given, it counts the segments dropped because a cut imaged beyond
 /// the grown box (for the sweep, which asserts there are none in the ordinary range).
 /// Where `cut_bounds` is given, it receives the bounds of what is returned, as the snapshot's
 /// K5.d switch reads them (RebaseInput::bounds): `local_bounds` when `path` itself is
 /// returned, else the bounds of the cut's points, taken as each is written (every point the
 /// clip writes is finite), in a z of 0; an empty cut's are empty.
+/// The scene map is the draw's (`to_scene`, below); this overload takes it as a draw not under the
+/// view group carries it, its transform: narrowed_transform(world).
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half,
                                                 std::size_t* grown_box_drops = nullptr,
                                                 Bounds* cut_bounds = nullptr);
+/// `to_scene`: the map the stroker's coincidence test reads for the draw of `path`
+/// (curve::stroke_draw, through curve::scene_map: Draw2D.scene_map where the draw carries one,
+/// else Draw2D.transform), as the snapshot writes it, float32. The weld (above) tests a cut
+/// subpath's ends through it.
+std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
+                                                const Bounds& local_bounds, const Mat4& world,
+                                                const curve::Affine& to_scene, const std::array<double, 2>& half,
+                                                std::size_t* grown_box_drops = nullptr,
+                                                Bounds* cut_bounds = nullptr);
+
+/// The transform the snapshot writes for an overlay draw through `world` (Draw2D.transform,
+/// frame_snapshot.cpp draws): the world's 2D affine, each coefficient narrowed to float32. It is
+/// the scene map of a draw not under the view group.
+curve::Affine narrowed_transform(const Mat4& world);
 
 // -- The view cut of a re-based overlay draw (C3 V7, K5.d) ------------------------------
 // A draw under the view group whose magnitude passes the switch (frame_snapshot.cpp, the
