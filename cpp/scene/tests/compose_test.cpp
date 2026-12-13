@@ -4,6 +4,11 @@
 #include <cmath>
 #include <limits>
 
+#include <flatbuffers/flatbuffers.h>
+
+#include "compare.h"
+#include "palladion/ir/schema.h"
+#include "palladion/scene/bridge.h"
 #include "palladion/scene/compose.h"
 
 namespace palladion::scene {
@@ -100,6 +105,33 @@ TEST(SceneCompose, TheAnchorFormIsTheComposedProductAboutTheAnchor) {
   for (std::size_t k = 0; k < 4; ++k) EXPECT_EQ(f.linear[k], static_cast<float>(m[k]));
   EXPECT_EQ(f.b[0], m[0] * double(a[0]) + m[2] * double(a[1]) + m[4]);
   EXPECT_EQ(f.b[1], m[1] * double(a[0]) + m[3] * double(a[1]) + m[5]);
+}
+
+/// The comparison after composing repacks the view and 3D sections, and a step, to compare them:
+/// with defaults forced, so a signed zero outside the composed fields still differs (review #6).
+TEST(SceneCompose, TheComparisonKeepsASignedZeroOutsideTheComposedFields) {
+  DescriptionBuilder b;
+  View v;
+  v.frame_size = {16, 9};
+  CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  v.steps.push_back(c);
+  b.view(v);
+  Draw2 d = in_view(false);
+  d.geometry = GeometryRef::generated(make_path32({0, 1, 1, 4}, {{0, 0}, {1, 0}, {1, 1}, {0, 0}}));
+  b.overlay_step({d}, kHeader);
+  const auto desc = b.finish();
+  const std::vector<std::uint8_t> mine = to_snapshot(*desc);
+  const std::uint32_t depth[] = {1};
+  ASSERT_TRUE(detail::compare_with_production(*desc, mine, 1, depth).difference.empty());
+  std::unique_ptr<schema::FrameSnapshotT> t(flatbuffers::GetRoot<schema::FrameSnapshot>(mine.data())->UnPack());
+  ASSERT_TRUE(t->view);
+  t->view->exposure_ev100 = -0.0f;  // +0.0 in the description
+  flatbuffers::FlatBufferBuilder fb;
+  fb.ForceDefaults(true);
+  fb.Finish(schema::FrameSnapshot::Pack(fb, t.get()));
+  const std::vector<std::uint8_t> want(fb.GetBufferPointer(), fb.GetBufferPointer() + fb.GetSize());
+  EXPECT_FALSE(detail::compare_with_production(*desc, want, 1, depth).difference.empty());
 }
 
 }  // namespace

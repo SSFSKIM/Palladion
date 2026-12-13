@@ -51,6 +51,7 @@ std::array<double, 6> terms_of(const Affine2d& h, const Affine2d& p) {
 
 std::vector<std::uint8_t> pack_step(const S::OverlayStepT& step) {
   flatbuffers::FlatBufferBuilder b;
+  b.ForceDefaults(true);  // a field at its default stays, so a signed zero is kept (review #6)
   b.Finish(S::OverlayStep::Pack(b, &step));
   return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
 }
@@ -125,6 +126,8 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
   a->overlay->steps.clear();
   b->overlay->steps.clear();
   flatbuffers::FlatBufferBuilder fa, fb;
+  fa.ForceDefaults(true);
+  fb.ForceDefaults(true);
   fa.Finish(S::FrameSnapshot::Pack(fa, a.get()));
   fb.Finish(S::FrameSnapshot::Pack(fb, b.get()));
   if (fa.GetSize() != fb.GetSize() || std::memcmp(fa.GetBufferPointer(), fb.GetBufferPointer(), fa.GetSize()) != 0)
