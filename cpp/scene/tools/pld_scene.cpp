@@ -776,6 +776,7 @@ int cost(const Args& a) {
   // worker holds and makes at its start once the shared records exist).
   double second_first_ms = 0;
   std::size_t second_state = 0;
+  bool second_refused = false;
   {
     scene::Worker w2(opened, describing_options);
     ir::Diagnostics x;
@@ -783,10 +784,12 @@ int cost(const Args& a) {
     const auto desc = w2.describe(first, steps, x);
     second_first_ms = ms(t0);
     if (desc) sink += desc->digest.bytes[0];
+    second_refused = !desc;
     second_state = w2.state_bytes();
   }
-  std::printf("{\"n1_second_worker_first_frame\": {\"ms\": %.4f, \"state_bytes\": %zu, \"first_worker_first_ms\": %.4f}}\n",
-              second_first_ms, second_state, first_ms);
+  std::printf("{\"n1_second_worker_first_frame\": {\"ms\": %.4f, \"refused\": %s, \"state_bytes\": %zu, "
+              "\"first_worker_first_ms\": %.4f}}\n",
+              second_first_ms, second_refused ? "true" : "false", second_state, first_ms);
   // D19 (property 1 reads these after the first frame: steps run under the group, owned nodes under
   // it, records made), and which test decided K5.d's switch for the nodes not exact.
   std::printf("{%s, \"stretch_bound\": %s, %s}\n", d19_json(opened->counts()).c_str(),

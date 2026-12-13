@@ -208,6 +208,9 @@ TEST(SceneTool, CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident) {
     EXPECT_EQ(decimal_after(c.out, sw, "exact_tests"), 0.0) << c.out;
     EXPECT_EQ(decimal_after(c.out, sw, "exact_written"), 0.0) << c.out;
     EXPECT_EQ(number_after(c.out, "\"n1_frame_split_ms\"", "records_made"), 0) << c.out;
+    // A second worker's first frame, after the first worker made the shared records.
+    EXPECT_NE(c.out.find("\"n1_second_worker_first_frame\": {\"ms\": "), std::string::npos) << c.out;
+    EXPECT_NE(c.out.find("\"refused\": false, \"state_bytes\": "), std::string::npos) << c.out;
   }
   const std::vector<std::string> open{PLD_SCENE_TOOL, "open", file.path()};
   const Ran o = run_program(open);
