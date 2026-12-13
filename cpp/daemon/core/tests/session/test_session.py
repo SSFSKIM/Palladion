@@ -289,9 +289,11 @@ def test_session_turn_before_its_grant_is_flushed(rt):
 # --------------------------------------------------------------------- 5
 
 
-def stall_the_reader(rt, release: Path):
-    """Stalls the daemon's loop (test.stall_loop's verifier runs in it) until `release` exists."""
-    staller = Raw(rt)
+def stall_the_reader(rt, release: Path, staller: Raw | None = None):
+    """Stalls the daemon's loop (test.stall_loop's verifier runs in it) until `release` exists.
+    A test timing a client's interval passes a `staller` connected beforehand: connecting and
+    the handshake (which hashes the daemon binary for its build id) would be the client's time."""
+    staller = staller or Raw(rt)
     staller.submit(1, "test.stall_loop", str(release).encode())
     wait_for(Path(str(release) + ".entered").exists, "the daemon's reader to stall")
     return staller
@@ -325,12 +327,15 @@ def test_session_timeout_is_cumulative(rt):
 
     # The reader stalled past the deadline, the turn already written whole: read, and on time.
     # The turn is a query, so the call goes on after it: the loop's lateness must not have been
-    # charged to the client, or the answer after the value would be late.
+    # charged to the client, or the answer after the value would be late. The client's time runs
+    # from the Call until the query is sent, stalling the reader included: the staller connects
+    # first, and the budget leaves that submit room on a slow (sanitizer) runner.
     release = rt.dir / "release-1"
-    raw, c1 = session(rt, script("timeout_ms 1000", STATES, *serve_lines((R1, A)), "call 01"))
-    staller = stall_the_reader(rt, release)
+    staller = Raw(rt)
+    raw, c1 = session(rt, script("timeout_ms 3000", STATES, *serve_lines((R1, A)), "call 01"))
+    stall_the_reader(rt, release, staller)
     raw.send(query(1, c1, 0, R1, A))
-    time.sleep(1.5)  # past the deadline, with the loop not reading
+    time.sleep(3.5)  # past the deadline, with the loop not reading
     release.write_text("go")
     v = raw.recv()
     assert isinstance(v, protocol.Value), v
@@ -342,11 +347,12 @@ def test_session_timeout_is_cumulative(rt):
 
     # The same, with only part of the turn arrived: late.
     release = rt.dir / "release-2"
-    raw, c1 = session(rt, script("timeout_ms 1000", "call 01"))
-    staller = stall_the_reader(rt, release)
+    staller = Raw(rt)
+    raw, c1 = session(rt, script("timeout_ms 3000", "call 01"))
+    stall_the_reader(rt, release, staller)
     turn = answer(1, c1, writes(b"x"))
     raw.send(turn[:10])
-    time.sleep(1.5)
+    time.sleep(3.5)
     release.write_text("go")
     refused(raw, 1, "past the per-call timeout")
     staller.close()
