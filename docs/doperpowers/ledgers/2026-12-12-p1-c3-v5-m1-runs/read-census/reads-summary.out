@@ -1,0 +1,804 @@
+scenes in the pick 557; with a reads line 557; units run 184, late 0, nonzero exit 0
+missing (no reads line: the unit timed out or crashed) 0; raised inside the scene 0
+
+scenes with a reads line 557: with at least one refused read 368 (66.1%); reads 61389836, refused 255153; updater calls 3655249
+
+scenes carrying each row or rule (a scene counts once per row):
+   rule 6 (updater-written, working value)   540 scenes
+   3                                  520 scenes
+   7                                  499 scenes
+   1                                  430 scenes
+   5                                  340 scenes
+   2                                  317 scenes
+   rule 4                             259 scenes   REFUSED
+   rule 3                             168 scenes   REFUSED
+   4                                   57 scenes   REFUSED
+   interpolate older than k-1          49 scenes   REFUSED
+   rule 2                              17 scenes   REFUSED
+
+refused scenes by the set of refused rows and rules they carry:
+     144  rule 4
+      58  rule 3
+      53  rule 3, rule 4
+      22  4, rule 3, rule 4
+      21  interpolate older than k-1
+      13  4, rule 3
+      12  interpolate older than k-1, rule 4
+      10  4, rule 4
+       6  rule 2, rule 4
+       5  interpolate older than k-1, rule 3, rule 4
+       4  interpolate older than k-1, rule 3
+       4  4, interpolate older than k-1, rule 3
+       3  4
+       3  rule 2, rule 3, rule 4
+       2  4, interpolate older than k-1, rule 3, rule 4
+       2  rule 2
+       2  rule 2, rule 3
+       1  4, rule 2
+       1  interpolate older than k-1, rule 2, rule 4
+       1  4, rule 2, rule 3, rule 4
+       1  4, rule 2, rule 3
+
+the rule-4 line (reads of an object whose animation's copies an updater advances), on its own:
+   scenes 259; reads 202971; of which the only refusal in the scene: 144
+   phase A relation scene    other key 459
+   phase A relation scene    own key   6556
+   phase C relation earlier  other key 1032
+   phase C relation own      other key 164795
+   phase F relation earlier  other key 20
+   phase F relation own      other key 2142
+   phase F relation own      own key   20645
+   phase N relation scene    other key 163
+   phase N relation scene    own key   9
+   phase O relation scene    other key 6622
+   phase O relation scene    own key   528
+
+reads by row, phase, relation and key (all scenes):
+   1                                        C   earlier  other key    15547
+   1                                        N   scene    other key     6193
+   1                                        N   scene    own key        381
+   1                                        O   scene    other key   549647
+   1                                        O   scene    own key       8638
+   1                                        Z   scene    other key      108
+   1                                        Z   scene    own key          2
+   2                                        C   later    other key     4835
+   2                                        C   own      other key   553166
+   2                                        F   later    other key       70
+   2                                        O   scene    other key      288
+   2                                        O   scene    own key          1
+   3                                        A   ended    other key    46265
+   3                                        A   ended    own key     121754
+   3                                        A   scene    other key     6769
+   3                                        A   scene    own key      10592
+   3                                        B   ended    own key         17
+   3                                        C   ended    other key    76384
+   3                                        C   ended    own key         55
+   3                                        E   ended    other key    15858
+   3                                        E   ended    own key      50101
+   3                                        F   earlier  other key      207
+   3                                        F   ended    other key     1277
+   3                                        F   ended    own key          2
+   3                                        F   own      other key       62
+   3                                        F   own      own key      13941
+   3                                        N   ended    other key    45967
+   3                                        N   ended    own key     125219
+   3                                        O   ended    other key  2619071
+   3                                        O   ended    own key    7038956
+   3                                        other ended    other key       93
+   3                                        other ended    own key          7
+   4                                        A   ended    other key        1
+   4                                        A   scene    other key        6
+   4                                        C   ended    other key        2
+   4                                        C   ended    own key         31
+   4                                        F   earlier  other key       73
+   4                                        O   ended    other key       55
+   4                                        O   ended    own key         12
+   5                                        A   ended    other key        1
+   5                                        A   ended    own key          6
+   5                                        C   ended    other key       11
+   5                                        C   later    other key      150
+   5                                        C   own      other key    23816
+   5                                        E   ended    other key        2
+   5                                        E   ended    own key          1
+   5                                        N   ended    other key        3
+   5                                        N   ended    own key          6
+   5                                        N   scene    other key      203
+   5                                        O   ended    other key      233
+   5                                        O   ended    own key        338
+   5                                        O   scene    other key     8585
+   5                                        Z   scene    other key       61
+   7                                        A   ended    other key    14742
+   7                                        A   ended    own key       2414
+   7                                        A   scene    other key      412
+   7                                        A   scene    own key        416
+   7                                        A   updater  other key    86084
+   7                                        A   updater  own key     136885
+   7                                        B   updater  own key         64
+   7                                        C   earlier  other key     7473
+   7                                        C   ended    other key     5913
+   7                                        C   ended    own key        651
+   7                                        C   later    other key     3739
+   7                                        C   own      other key   420519
+   7                                        C   updater  other key   194498
+   7                                        C   updater  own key     348674
+   7                                        E   ended    other key     5417
+   7                                        E   ended    own key       1662
+   7                                        E   updater  other key    23273
+   7                                        E   updater  own key      48803
+   7                                        F   earlier  other key       68
+   7                                        F   earlier  own key          8
+   7                                        F   ended    other key       75
+   7                                        F   ended    own key         27
+   7                                        F   later    other key       38
+   7                                        F   later    own key          6
+   7                                        F   own      other key      435
+   7                                        F   own      own key        902
+   7                                        F   updater  other key     4190
+   7                                        F   updater  own key       2656
+   7                                        N   ended    other key    14115
+   7                                        N   ended    own key       3774
+   7                                        N   scene    other key        5
+   7                                        N   scene    own key         99
+   7                                        N   updater  other key    45531
+   7                                        N   updater  own key     125206
+   7                                        O   ended    other key  1417008
+   7                                        O   ended    own key     137051
+   7                                        O   scene    other key    23285
+   7                                        O   scene    own key       2605
+   7                                        O   updater  other key  5017870
+   7                                        O   updater  own key   11668803
+   7                                        Z   updater  other key        5
+   7                                        Z   updater  own key        693
+   7                                        other ended    other key        4
+   7                                        other updater  other key       59
+   7                                        other updater  own key        107
+   interpolate older than k-1               A   ended    other key       53
+   interpolate older than k-1               A   ended    own key        157
+   interpolate older than k-1               A   scene    other key       20
+   interpolate older than k-1               A   scene    own key        100
+   interpolate older than k-1               C   earlier  other key       40
+   interpolate older than k-1               C   ended    other key      651
+   interpolate older than k-1               C   later    other key       37
+   interpolate older than k-1               C   own      other key     5779
+   interpolate older than k-1               E   ended    other key       24
+   interpolate older than k-1               E   ended    own key         91
+   interpolate older than k-1               F   ended    other key        5
+   interpolate older than k-1               F   ended    own key          6
+   interpolate older than k-1               F   own      other key       77
+   interpolate older than k-1               F   own      own key         90
+   interpolate older than k-1               N   ended    other key       44
+   interpolate older than k-1               N   ended    own key        179
+   interpolate older than k-1               O   ended    other key     3686
+   interpolate older than k-1               O   ended    own key      10591
+   interpolate older than k-1               O   scene    other key     9007
+   interpolate older than k-1               O   scene    own key        157
+   rule 3                                   A   ended    other key        1
+   rule 3                                   A   ended    own key          1
+   rule 3                                   C   ended    other key        6
+   rule 3                                   C   ended    own key         11
+   rule 3                                   E   ended    own key          2
+   rule 3                                   F   own      other key      273
+   rule 3                                   F   own      own key       6817
+   rule 3                                   O   ended    other key       23
+   rule 3                                   O   ended    own key        160
+   rule 4                                   A   scene    other key      459
+   rule 4                                   A   scene    own key       6556
+   rule 4                                   C   earlier  other key     1032
+   rule 4                                   C   own      other key   164795
+   rule 4                                   F   earlier  other key       20
+   rule 4                                   F   own      other key     2142
+   rule 4                                   F   own      own key      20645
+   rule 4                                   N   scene    other key      163
+   rule 4                                   N   scene    own key          9
+   rule 4                                   O   scene    other key     6622
+   rule 4                                   O   scene    own key        528
+   rule 6 (updater-written, working value)  A   updater  other key    18306
+   rule 6 (updater-written, working value)  A   updater  own key     341512
+   rule 6 (updater-written, working value)  B   updater  own key         48
+   rule 6 (updater-written, working value)  C   updater  other key    16756
+   rule 6 (updater-written, working value)  C   updater  own key     803877
+   rule 6 (updater-written, working value)  E   updater  other key     5774
+   rule 6 (updater-written, working value)  E   updater  own key     122984
+   rule 6 (updater-written, working value)  F   updater  other key      358
+   rule 6 (updater-written, working value)  F   updater  own key       1582
+   rule 6 (updater-written, working value)  N   updater  other key    13200
+   rule 6 (updater-written, working value)  N   updater  own key     312862
+   rule 6 (updater-written, working value)  O   updater  other key  1524339
+   rule 6 (updater-written, working value)  O   updater  own key   26874596
+   rule 6 (updater-written, working value)  Z   updater  other key        8
+   rule 6 (updater-written, working value)  Z   updater  own key       1049
+   rule 6 (updater-written, working value)  other updater  other key       17
+   rule 6 (updater-written, working value)  other updater  own key        176
+
+own-key reads (the reading updater's own object family) by row:
+   1                                            9021
+   2                                               1
+   3                                         7360644
+   4                                              43
+   5                                             351
+   7                                        12481506
+   interpolate older than k-1                  11371
+   rule 3                                       6991
+   rule 4                                      27738
+   rule 6 (updater-written, working value)  28458686
+
+reads tagged 5b (an object read after its last frame and before the begin that starts it), by row:
+   phase A row 3: 6142
+   phase A row 7: 4436
+   phase A row rule 4: 9
+   phase A row rule 6 (updater-written, working value): 10573
+   phase A row static: 5663
+   phase F row 2: 10
+   phase F row 3: 29
+   phase F row 7: 6
+   phase F row rule 3: 121
+   phase F row rule 4: 18
+   phase F row rule 6 (updater-written, working value): 2
+   phase F row static: 270
+   phase other row 3: 72
+   phase other row 7: 113
+   phase other row rule 6 (updater-written, working value): 157
+   phase other row static: 938
+
+rule 2 by phase: {'O': 10979, 'N': 137, 'C': 2798}
+static reads (objects with no event yet): 27071611
+instrument errors: {}
+
+per scene: reads, refused, then the reads per row and rule
+   amc10-u4c03-geometric-expected / scenes.py / S01_Hook: 17008 27 1 2108, 3 1624, 7 13249, rule 4 27
+   amc10-u5c03-parity / repair/scenes.py / S08_PolySolve: 12244 0 1 960, 2 391, 3 5314, 5 23, 7 581, rule 6 (updater-written, working value) 4975
+   amc10-u5c03-parity / scenes.py / S08_PolySolve: 12237 0 1 960, 2 391, 3 5314, 5 23, 7 574, rule 6 (updater-written, working value) 4975
+   ap1-u2c03-second-law / repair/scenes.py / S01_Hook: 9017 9 2 391, 5 27, 7 392, rule 3 9, rule 6 (updater-written, working value) 8198
+   ap1-u2c03-second-law / repair/scenes.py / S02_Law: 275095 480 1 2287, 2 391, 3 50598, 5 27, 7 153500, rule 3 9, rule 4 471, rule 6 (updater-written, working value) 67812
+   ap1-u2c03-second-law / repair/scenes.py / S03_FlatFBD: 27550 0 2 230, 3 8343, 5 10, 7 144, rule 6 (updater-written, working value) 18823
+   ap1-u2c03-second-law / repair/scenes.py / S04_Incline: 28186 0 2 312, 3 11134, 5 12, 7 216, rule 6 (updater-written, working value) 16512
+   ap1-u2c03-second-law / repair/scenes.py / S05_WholeTrain: 26867 0 2 350, 3 8435, 5 10, 7 216, rule 6 (updater-written, working value) 17856
+   ap1-u2c03-second-law / repair/scenes.py / S06_PerCart: 16038 9 2 391, 5 27, 7 392, rule 3 9, rule 6 (updater-written, working value) 15219
+   ap1-u2c03-second-law / repair/scenes.py / S07_Stacked: 25041 0 2 290, 3 9323, 5 10, 7 180, rule 6 (updater-written, working value) 15238
+   ap1-u2c03-second-law / repair/scenes.py / S08_PulleySetup: 55193 17 1 1008, 2 1555, 3 36759, 5 97, 7 847, rule 3 17, rule 6 (updater-written, working value) 14910
+   ap1-u2c03-second-law / repair/scenes.py / S09_PulleySolve: 107366 17 1 2188, 2 750, 3 23450, 5 74, 7 42587, rule 3 17, rule 6 (updater-written, working value) 38300
+   ap1-u2c03-second-law / repair/scenes.py / S10_Payoff: 61558 0 2 2905, 3 50025, 5 83, 7 1764, rule 6 (updater-written, working value) 6781
+   ap1-u2c03-second-law / scenes.py / S01_Hook: 9017 9 2 391, 5 27, 7 392, rule 3 9, rule 6 (updater-written, working value) 8198
+   ap1-u2c03-second-law / scenes.py / S02_Law: 279231 480 1 2287, 2 391, 3 50553, 5 27, 7 157702, rule 3 9, rule 4 471, rule 6 (updater-written, working value) 67791
+   ap1-u2c03-second-law / scenes.py / S03_FlatFBD: 27550 0 2 230, 3 8343, 5 10, 7 144, rule 6 (updater-written, working value) 18823
+   ap1-u2c03-second-law / scenes.py / S04_Incline: 32154 0 1 48, 2 462, 3 14904, 5 18, 7 216, rule 6 (updater-written, working value) 16506
+   ap1-u2c03-second-law / scenes.py / S05_WholeTrain: 26867 0 2 350, 3 8435, 5 10, 7 216, rule 6 (updater-written, working value) 17856
+   ap1-u2c03-second-law / scenes.py / S06_PerCart: 16038 9 2 391, 5 27, 7 392, rule 3 9, rule 6 (updater-written, working value) 15219
+   ap1-u2c03-second-law / scenes.py / S07_Stacked: 25041 0 2 290, 3 9323, 5 10, 7 180, rule 6 (updater-written, working value) 15238
+   ap1-u2c03-second-law / scenes.py / S08_PulleySetup: 56447 17 1 1008, 2 1555, 3 37728, 5 97, 7 847, rule 3 17, rule 6 (updater-written, working value) 15195
+   ap1-u2c03-second-law / scenes.py / S09_PulleySolve: 107177 17 1 2188, 2 750, 3 23474, 5 74, 7 42374, rule 3 17, rule 6 (updater-written, working value) 38300
+   ap1-u2c03-second-law / scenes.py / S10_Payoff: 61558 0 2 2905, 3 50025, 5 83, 7 1764, rule 6 (updater-written, working value) 6781
+   ap1-u2c05-friction-springs / patch/2026-11-03-t195/scenes.py / S01_Hook: 44717 222 1 3618, 2 31, 3 6156, 5 6, 7 21676, rule 3 17, rule 4 205, rule 6 (updater-written, working value) 13008
+   ap1-u2c05-friction-springs / patch/2026-11-03-t195/scenes.py / S04_TheCeiling: 127830 140 1 3825, 2 219, 3 55104, 5 14, 7 49497, rule 3 1, rule 4 139, rule 6 (updater-written, working value) 19031
+   ap1-u2c05-friction-springs / patch/2026-11-03-t195/scenes.py / S06_KineticModel: 100501 563 1 798, 3 8263, 4 4, 5 3, 7 70008, rule 3 12, rule 4 547, rule 6 (updater-written, working value) 20866
+   ap1-u2c05-friction-springs / patch/2026-11-03-t195/scenes.py / S08_DirectionOfKinetic: 102349 1022 2 988, 3 20322, 5 69, 7 51552, rule 3 13, rule 4 1009, rule 6 (updater-written, working value) 28396
+   ap1-u2c05-friction-springs / repair/scenes.py / S01_Hook: 44924 216 1 3618, 2 31, 3 6156, 4 3, 5 6, 7 21889, rule 3 8, rule 4 205, rule 6 (updater-written, working value) 13008
+   ap1-u2c05-friction-springs / repair/scenes.py / S04_TheCeiling: 128096 144 1 3825, 2 219, 3 55108, 4 3, 5 14, 7 49734, rule 3 2, rule 4 139, rule 6 (updater-written, working value) 19052
+   ap1-u2c05-friction-springs / repair/scenes.py / S06_KineticModel: 99641 569 1 798, 3 8279, 5 3, 7 69121, rule 3 22, rule 4 547, rule 6 (updater-written, working value) 20871
+   ap1-u2c05-friction-springs / repair/scenes.py / S08_DirectionOfKinetic: 102135 1019 2 988, 3 20340, 4 1, 5 69, 7 51250, rule 3 9, rule 4 1009, rule 6 (updater-written, working value) 28469
+   ap1-u2c05-friction-springs / scenes.py / S01_Hook: 44006 205 1 3618, 2 31, 3 6156, 5 6, 7 20982, rule 4 205, rule 6 (updater-written, working value) 13008
+   ap1-u2c05-friction-springs / scenes.py / S04_TheCeiling: 126614 140 1 3825, 2 219, 3 55115, 5 14, 7 48228, rule 3 1, rule 4 139, rule 6 (updater-written, working value) 19073
+   ap1-u2c05-friction-springs / scenes.py / S06_KineticModel: 99321 559 1 798, 3 8274, 5 3, 7 68826, rule 3 12, rule 4 547, rule 6 (updater-written, working value) 20861
+   ap1-u2c05-friction-springs / scenes.py / S08_DirectionOfKinetic: 100230 1025 2 988, 3 20339, 4 3, 5 69, 7 49341, rule 3 13, rule 4 1009, rule 6 (updater-written, working value) 28468
+   ap1-u3c02-potential-energy / repair/scenes.py / S03_Drop: 75098 44 1 486, 2 2414, 3 35770, 5 191, 7 1566, rule 3 44, rule 6 (updater-written, working value) 34627
+   ap1-u3c02-potential-energy / repair/scenes.py / S12_Payoff: 34624 0 1 54, 2 1013, 3 20868, 5 37, 7 360, rule 6 (updater-written, working value) 12292
+   ap1-u3c02-potential-energy / scenes.py / S03_Drop: 75096 44 1 486, 2 2414, 3 35769, 5 191, 7 1565, rule 3 44, rule 6 (updater-written, working value) 34627
+   ap1-u3c02-potential-energy / scenes.py / S12_Payoff: 34624 0 1 54, 2 1013, 3 20868, 5 37, 7 360, rule 6 (updater-written, working value) 12292
+   ap1-u3c03-energy-conservation-power / scenes.py / S09_Friction_Inside: 36268 60 1 2214, 2 1767, 3 12636, 5 75, 7 1207, rule 3 14, rule 4 46, rule 6 (updater-written, working value) 18309
+   ap1-u4c01-momentum-impulse / scenes.py / S01_Hook: 840 0 1 21, 3 1, 7 818
+   ap1-u4c01-momentum-impulse / scenes.py / S03_BriefEvents: 46230 0 2 23, 3 11433, 5 1, 7 32006, rule 6 (updater-written, working value) 2767
+   ap1-u4c01-momentum-impulse / scenes.py / S06_BounceVsStop: 12074 27 1 27, 3 4, 4 1, 7 4440, rule 2 26, rule 6 (updater-written, working value) 7602
+   ap1-u4c01-momentum-impulse / scenes.py / S11_Echo: 678 0 3 53, 7 625
+   ap1-u5c01-rotational-kinematics / scenes.py / S06_AngularAcceleration: 105054 47 2 145, 3 9626, 5 5, 7 76391, rule 4 47, rule 6 (updater-written, working value) 18840
+   ap1-u6c01-rotational-energy-rolling / repair/scenes.py / S03_WorkByTorque: 33918 25 1 468, 3 10187, 7 10928, interpolate older than k-1 10, rule 4 15, rule 6 (updater-written, working value) 12310
+   ap1-u6c01-rotational-energy-rolling / scenes.py / S03_WorkByTorque: 33716 15 1 468, 3 10187, 7 10736, rule 4 15, rule 6 (updater-written, working value) 12310
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S01_Hook: 19512 0 1 3370, 2 88, 3 2063, 5 3, 7 13041, rule 6 (updater-written, working value) 947
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S03_PairFormula: 8800 0 1 540, 3 2019, 7 6241
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S07_Landscape: 1686 1 1 210, 3 3, 4 1, 7 1113, rule 6 (updater-written, working value) 359
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S09_SlopeIsField: 12065 0 1 1476, 3 4314, 7 6135, rule 6 (updater-written, working value) 140
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S10_MovingCharge: 17425 4 7 16154, rule 4 4, rule 6 (updater-written, working value) 1267
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S11_AnyPath: 7155 0 7 3017, rule 6 (updater-written, working value) 4138
+   ap2-u10c03-potential-energy-potential / repair/scenes.py / S12_Echo: 1164 0 7 838, rule 6 (updater-written, working value) 326
+   ap2-u10c03-potential-energy-potential / scenes.py / S01_Hook: 19505 0 1 3370, 2 88, 3 2063, 5 3, 7 13055, rule 6 (updater-written, working value) 926
+   ap2-u10c03-potential-energy-potential / scenes.py / S03_PairFormula: 9103 0 1 540, 3 2021, 7 6542
+   ap2-u10c03-potential-energy-potential / scenes.py / S07_Landscape: 1569 1 1 210, 3 3, 4 1, 7 1048, rule 6 (updater-written, working value) 307
+   ap2-u10c03-potential-energy-potential / scenes.py / S09_SlopeIsField: 11963 0 1 1476, 3 4314, 7 6043, rule 6 (updater-written, working value) 130
+   ap2-u10c03-potential-energy-potential / scenes.py / S10_MovingCharge: 17091 4 3 1, 7 15822, rule 4 4, rule 6 (updater-written, working value) 1264
+   ap2-u10c03-potential-energy-potential / scenes.py / S11_AnyPath: 6926 0 7 2788, rule 6 (updater-written, working value) 4138
+   ap2-u10c03-potential-energy-potential / scenes.py / S12_Echo: 1141 0 7 815, rule 6 (updater-written, working value) 326
+   ap2-u10c04-capacitors / scenes.py / S12_Deflection: 77294 0 2 1435, 3 15103, 5 65, 7 2231, rule 6 (updater-written, working value) 58460
+   ap2-u11c04-capacitors-in-circuits / scenes.py / S01_Hook: 5993 103 1 508, 3 4219, 5 2, 7 600, rule 4 103, rule 6 (updater-written, working value) 561
+   ap2-u11c04-capacitors-in-circuits / scenes.py / S03_FillingUp: 122546 1137 1 5034, 2 5549, 3 13087, 5 226, 7 95204, interpolate older than k-1 1020, rule 3 117, rule 6 (updater-written, working value) 2309
+   ap2-u11c04-capacitors-in-circuits / scenes.py / S04_InBetween: 49286 680 1 3704, 2 158, 3 13255, 5 28, 7 26430, rule 2 408, rule 3 6, rule 4 266, rule 6 (updater-written, working value) 5439
+   ap2-u11c04-capacitors-in-circuits / scenes.py / S12_Payoff: 20279 1592 1 1944, 2 38, 3 3564, 5 12, 7 13072, rule 2 1105, rule 4 487, rule 6 (updater-written, working value) 1162
+   ap2-u12c03-induction-faraday / scenes.py / S02_ThreeKnobs: 882234 865 1 1746, 2 80690, 3 215633, 5 3051, 7 112422, rule 3 856, rule 4 9, rule 6 (updater-written, working value) 467827
+   ap2-u12c03-induction-faraday / scenes.py / S13_Payoff: 32422 0 1 450, 2 528, 3 14721, 5 31, 7 1080, rule 6 (updater-written, working value) 15612
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S01_Hook: 20950 0 1 240, 3 1186, rule 6 (updater-written, working value) 19524
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S02_Diffraction: 26501 31 1 1694, 2 2706, 3 11124, 5 129, 7 1948, rule 3 31, rule 6 (updater-written, working value) 8869
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S03_TwoWavesOverlap: 11519 8 1 439, 2 399, 3 3895, 4 1, 5 25, 7 314, rule 3 7, rule 6 (updater-written, working value) 6439
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S04_PathDifference: 56480 0 1 3648, 2 1474, 3 26915, 5 56, 7 378, rule 6 (updater-written, working value) 24009
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S05_BrightDarkRule: 4927 32 2 2408, 5 96, 7 952, rule 3 32, rule 6 (updater-written, working value) 1439
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S07_FringeSpacing: 62189 120 1 1390, 2 7854, 3 31935, 4 2, 5 258, 7 2596, interpolate older than k-1 14, rule 3 104, rule 6 (updater-written, working value) 18036
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S09_SingleSlitPairing: 85791 132 1 1459, 2 10856, 3 24211, 5 589, 7 6384, rule 3 132, rule 6 (updater-written, working value) 42160
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S10_SingleSlitRule: 773 3 1 270, 3 114, 7 8, interpolate older than k-1 3, rule 6 (updater-written, working value) 378
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S11_Envelope: 10257 0 1 852, 2 1309, 3 5616, 5 45, 7 368, rule 6 (updater-written, working value) 2067
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S12_ManySlits: 11428 7 1 474, 2 1006, 3 2473, 5 43, 7 2950, rule 3 7, rule 6 (updater-written, working value) 4475
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S13_WhiteLight: 2348 4 1 443, 2 280, 3 498, 4 1, 5 13, 7 202, rule 3 3, rule 6 (updater-written, working value) 908
+   ap2-u14c04-diffraction-double-slit / patch/2026-12-01-s04-delta-label/scenes.py / S14_WaveEvidence: 2275 3 1 408, 2 164, 3 1037, 5 8, 7 80, rule 3 3, rule 6 (updater-written, working value) 575
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S01_Hook: 20950 0 1 240, 3 1186, rule 6 (updater-written, working value) 19524
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S02_Diffraction: 26501 31 1 1694, 2 2706, 3 11124, 5 129, 7 1948, rule 3 31, rule 6 (updater-written, working value) 8869
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S03_TwoWavesOverlap: 11521 8 1 439, 2 399, 3 3896, 4 1, 5 25, 7 315, rule 3 7, rule 6 (updater-written, working value) 6439
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S04_PathDifference: 56480 0 1 3648, 2 1474, 3 26915, 5 56, 7 378, rule 6 (updater-written, working value) 24009
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S05_BrightDarkRule: 4927 32 2 2408, 5 96, 7 952, rule 3 32, rule 6 (updater-written, working value) 1439
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S07_FringeSpacing: 62047 106 1 1390, 2 7854, 3 31935, 4 2, 5 258, 7 2469, rule 3 104, rule 6 (updater-written, working value) 18035
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S09_SingleSlitPairing: 85791 132 1 1459, 2 10856, 3 24211, 5 589, 7 6384, rule 3 132, rule 6 (updater-written, working value) 42160
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S10_SingleSlitRule: 762 0 1 270, 3 114, rule 6 (updater-written, working value) 378
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S11_Envelope: 10244 0 1 852, 2 1309, 3 5616, 5 45, 7 356, rule 6 (updater-written, working value) 2066
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S12_ManySlits: 11438 9 1 474, 2 1006, 3 2473, 4 2, 5 43, 7 2958, rule 3 7, rule 6 (updater-written, working value) 4475
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S13_WhiteLight: 2348 4 1 443, 2 280, 3 498, 4 1, 5 13, 7 202, rule 3 3, rule 6 (updater-written, working value) 908
+   ap2-u14c04-diffraction-double-slit / repair/scenes.py / S14_WaveEvidence: 2275 3 1 408, 2 164, 3 1037, 5 8, 7 80, rule 3 3, rule 6 (updater-written, working value) 575
+   ap2-u14c04-diffraction-double-slit / scenes.py / S01_Hook: 20950 0 1 240, 3 1186, rule 6 (updater-written, working value) 19524
+   ap2-u14c04-diffraction-double-slit / scenes.py / S02_Diffraction: 26501 31 1 1694, 2 2706, 3 11124, 5 129, 7 1948, rule 3 31, rule 6 (updater-written, working value) 8869
+   ap2-u14c04-diffraction-double-slit / scenes.py / S03_TwoWavesOverlap: 11524 9 1 439, 2 399, 3 3895, 4 2, 5 25, 7 318, rule 3 7, rule 6 (updater-written, working value) 6439
+   ap2-u14c04-diffraction-double-slit / scenes.py / S04_PathDifference: 56480 0 1 3648, 2 1474, 3 26915, 5 56, 7 378, rule 6 (updater-written, working value) 24009
+   ap2-u14c04-diffraction-double-slit / scenes.py / S05_BrightDarkRule: 4927 32 2 2408, 5 96, 7 952, rule 3 32, rule 6 (updater-written, working value) 1439
+   ap2-u14c04-diffraction-double-slit / scenes.py / S07_FringeSpacing: 62126 118 1 1390, 2 7854, 3 31935, 4 2, 5 258, 7 2536, interpolate older than k-1 12, rule 3 104, rule 6 (updater-written, working value) 18035
+   ap2-u14c04-diffraction-double-slit / scenes.py / S09_SingleSlitPairing: 85791 132 1 1459, 2 10856, 3 24211, 5 589, 7 6384, rule 3 132, rule 6 (updater-written, working value) 42160
+   ap2-u14c04-diffraction-double-slit / scenes.py / S10_SingleSlitRule: 763 0 1 270, 3 114, 7 1, rule 6 (updater-written, working value) 378
+   ap2-u14c04-diffraction-double-slit / scenes.py / S11_Envelope: 10244 0 1 852, 2 1309, 3 5616, 5 45, 7 356, rule 6 (updater-written, working value) 2066
+   ap2-u14c04-diffraction-double-slit / scenes.py / S12_ManySlits: 11418 7 1 474, 2 1006, 3 2473, 5 43, 7 2939, rule 3 7, rule 6 (updater-written, working value) 4476
+   ap2-u14c04-diffraction-double-slit / scenes.py / S13_WhiteLight: 2348 4 1 443, 2 280, 3 498, 4 1, 5 13, 7 202, rule 3 3, rule 6 (updater-written, working value) 908
+   ap2-u14c04-diffraction-double-slit / scenes.py / S14_WaveEvidence: 2275 3 1 408, 2 164, 3 1037, 5 8, 7 80, rule 3 3, rule 6 (updater-written, working value) 575
+   ap2-u15c01-blackbody-photoelectric / repair/scenes.py / S01_Hook: 67510 28 1 249, 2 1499, 3 11193, 5 71, 7 18194, rule 3 11, rule 4 17, rule 6 (updater-written, working value) 36276
+   ap2-u15c01-blackbody-photoelectric / repair/scenes.py / S08_PhotoSetup: 57785 15 1 47, 3 7050, 4 3, 7 30533, rule 4 12, rule 6 (updater-written, working value) 20140
+   ap2-u15c01-blackbody-photoelectric / repair/scenes.py / S09_Experiment: 93514 24 1 3179, 2 78, 3 13167, 5 3, 7 51107, rule 4 24, rule 6 (updater-written, working value) 25956
+   ap2-u15c01-blackbody-photoelectric / repair/scenes.py / S12_StoppingPotential: 137527 27 1 3114, 3 12537, 7 78746, rule 4 27, rule 6 (updater-written, working value) 43103
+   ap2-u15c01-blackbody-photoelectric / scenes.py / S01_Hook: 66827 28 1 249, 2 1499, 3 11194, 5 71, 7 17510, rule 3 11, rule 4 17, rule 6 (updater-written, working value) 36276
+   ap2-u15c01-blackbody-photoelectric / scenes.py / S08_PhotoSetup: 58748 12 1 47, 3 7050, 7 31499, rule 4 12, rule 6 (updater-written, working value) 20140
+   ap2-u15c01-blackbody-photoelectric / scenes.py / S09_Experiment: 94904 24 1 3179, 2 78, 3 13174, 5 3, 7 52490, rule 4 24, rule 6 (updater-written, working value) 25956
+   ap2-u15c01-blackbody-photoelectric / scenes.py / S12_StoppingPotential: 137351 27 1 3114, 3 12541, 7 78566, rule 4 27, rule 6 (updater-written, working value) 43103
+   ap2-u15c02-photons-compton-matter-waves / scenes.py / S11_ElectronFringes: 5152 0 1 202, 2 210, 3 2755, 5 15, 7 129, rule 6 (updater-written, working value) 1841
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S01_Hook: 45710 0 2 795, 3 18620, 5 33, 7 252, rule 6 (updater-written, working value) 26010
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S02_OneMolecule: 22157 0 1 1017, 2 29, 3 5736, 5 1, 7 536, rule 6 (updater-written, working value) 14838
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S03_AverageForce: 13880 9 1 49, 2 457, 3 5214, 5 15, 7 74, rule 3 9, rule 6 (updater-written, working value) 8062
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S04_ManyMolecules: 113120 2188 1 763, 2 144, 3 20985, 5 29, 7 11332, interpolate older than k-1 80, rule 4 2108, rule 6 (updater-written, working value) 77679
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S08_GasLawFallsOut: 131569 0 3 1298, 7 13337, rule 6 (updater-written, working value) 116934
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S09_SpeedDistribution: 138423 14 1 1076, 2 1233, 3 31077, 4 3, 5 67, 7 529, rule 3 11, rule 6 (updater-written, working value) 104427
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S11_PVGraph: 154524 0 1 3092, 2 4769, 3 80944, 5 103, 7 1056, rule 6 (updater-written, working value) 64560
+   ap2-u9c01-kinetic-theory-ideal-gas / scenes.py / S12_Payoff: 78370 67 1 432, 2 4618, 3 25570, 5 188, 7 1308, rule 3 67, rule 6 (updater-written, working value) 46187
+   ap2-u9c02-heat-specific-heat-conduction / scenes.py / S11_ConductionRate: 88752 969 1 1170, 2 6508, 3 40990, 5 250, 7 21851, interpolate older than k-1 969, rule 6 (updater-written, working value) 17014
+   ap2-u9c02-heat-specific-heat-conduction / scenes.py / S12_ThicknessMaterial: 97292 1127 1 1260, 2 8248, 3 17743, 5 306, 7 44601, interpolate older than k-1 1049, rule 3 72, rule 4 6, rule 6 (updater-written, working value) 24007
+   ap2-u9c02-heat-specific-heat-conduction / scenes.py / S13_Window: 376 0 1 60, 3 314, 7 2
+   ap2-u9c02-heat-specific-heat-conduction / scenes.py / S15_Payoff: 3961 0 1 180, 2 107, 3 3529, 5 5, 7 140
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S01_Hook: 71380 680 1 357, 2 140, 3 6592, 5 18, 7 10568, rule 4 680, rule 6 (updater-written, working value) 53025
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S02_InternalEnergy: 218847 4450 1 1127, 2 1320, 3 23012, 4 1, 5 144, 7 30657, interpolate older than k-1 1, rule 3 21, rule 4 4427, rule 6 (updater-written, working value) 158137
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S04_FirstLaw: 127536 20 1 658, 2 755, 3 10737, 4 2, 5 48, 7 698, rule 3 9, rule 4 9, rule 6 (updater-written, working value) 114620
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S09_ConstantVolume: 78701 453 1 660, 2 1897, 3 12814, 5 89, 7 19798, interpolate older than k-1 453, rule 6 (updater-written, working value) 42990
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S10_ConstantPressure: 137631 1 1 1462, 2 221, 3 12725, 5 7, 7 45241, rule 3 1, rule 6 (updater-written, working value) 77974
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S11_Isothermal: 123139 487 1 2038, 2 772, 3 12357, 5 39, 7 35609, interpolate older than k-1 487, rule 6 (updater-written, working value) 71837
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S12_Cycle: 101942 1938 1 1270, 2 2445, 3 18029, 5 119, 7 15296, interpolate older than k-1 827, rule 3 14, rule 4 1097, rule 6 (updater-written, working value) 62845
+   ap2-u9c03-first-law-pv-diagrams / repair/scenes.py / S13_Adiabatic: 169518 2701 1 1319, 2 1839, 3 25700, 5 146, 7 49388, interpolate older than k-1 812, rule 4 1889, rule 6 (updater-written, working value) 88425
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S01_Hook: 71101 680 1 357, 2 140, 3 6592, 5 18, 7 10259, rule 4 680, rule 6 (updater-written, working value) 53055
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S02_InternalEnergy: 219320 4453 1 1127, 2 1320, 3 23001, 4 1, 5 144, 7 31221, interpolate older than k-1 4, rule 3 21, rule 4 4427, rule 6 (updater-written, working value) 158054
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S04_FirstLaw: 127745 20 1 658, 2 755, 3 10737, 4 2, 5 48, 7 884, rule 3 9, rule 4 9, rule 6 (updater-written, working value) 114643
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S09_ConstantVolume: 78241 456 1 660, 2 1897, 3 12815, 5 66, 7 19357, interpolate older than k-1 456, rule 6 (updater-written, working value) 42990
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S10_ConstantPressure: 135833 1 1 1462, 2 221, 3 12725, 5 7, 7 43443, rule 3 1, rule 6 (updater-written, working value) 77974
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S11_Isothermal: 123511 294 1 2038, 2 772, 3 12366, 5 30, 7 36174, interpolate older than k-1 294, rule 6 (updater-written, working value) 71837
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S12_Cycle: 102690 1880 1 1270, 2 2445, 3 18023, 5 122, 7 16105, interpolate older than k-1 749, rule 3 14, rule 4 1117, rule 6 (updater-written, working value) 62845
+   ap2-u9c03-first-law-pv-diagrams / scenes.py / S13_Adiabatic: 169791 2771 1 1319, 2 1839, 3 25704, 5 137, 7 49596, interpolate older than k-1 865, rule 4 1906, rule 6 (updater-written, working value) 88425
+   apchem-u1c01-moles-mass-spectra / scenes.py / S03_Spectrometer: 12324 0 3 15, 7 437, rule 6 (updater-written, working value) 11872
+   apchem-u2c01-bonds-potential-energy / scenes.py / S10_ElectronSea: 18565 0 1 210, 3 1885, rule 6 (updater-written, working value) 16470
+   apchem-u2c01-bonds-potential-energy / scenes.py / S14_Payoff: 12118 21 1 84, 3 3970, rule 4 21, rule 6 (updater-written, working value) 8043
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S06_Metal: 275181 7 1 243, 2 439, 3 2644, 5 29, 7 94174, rule 3 7, rule 6 (updater-written, working value) 177645
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S07_SlipQuestion: 136322 0 1 90, 3 1348, 7 65378, rule 6 (updater-written, working value) 69506
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S08_SlipReveal: 238528 218 1 78, 2 7437, 3 1514, 5 347, 7 108029, rule 3 218, rule 6 (updater-written, working value) 120905
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S09_Interstitial: 436638 262 1 201, 2 9046, 3 2903, 5 436, 7 182150, rule 3 262, rule 6 (updater-written, working value) 241640
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S10_Substitutional: 380272 269 1 673, 2 9138, 3 1841, 5 410, 7 168448, rule 3 269, rule 6 (updater-written, working value) 199493
+   apchem-u2c02-ionic-solids-metals-alloys / scenes.py / S12_Payoff: 156943 0 1 189, 3 1930, 7 67317, rule 6 (updater-written, working value) 87507
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S01_Hook: 88102 0 1 294, 3 5187, 7 76830, rule 6 (updater-written, working value) 5791
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S02_Domains: 47688 0 1 138, 3 2860, 7 43214, rule 6 (updater-written, working value) 1476
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S03_Repulsion: 35269 0 1 1012, 3 4766, 7 23786, rule 6 (updater-written, working value) 5705
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S04_Tetrahedron: 25410 0 1 1693, 3 5015, 7 14877, rule 6 (updater-written, working value) 3825
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S05_HiddenCorners: 186848 0 1 990, 3 16053, 7 148446, rule 6 (updater-written, working value) 21359
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S07_FiveAndSix: 64235 0 1 642, 3 11698, 7 48561, rule 6 (updater-written, working value) 3334
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S08_Hybridization: 66150 0 1 297, 3 8395, 7 50926, rule 6 (updater-written, working value) 6532
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S09_SigmaPi: 71120 0 1 366, 3 6308, 7 55617, rule 6 (updater-written, working value) 8829
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S10_Rotation: 60768 0 1 1845, 3 7569, 7 48268, rule 6 (updater-written, working value) 3086
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S11_Dipoles: 58320 0 1 1758, 3 5302, 7 47122, rule 6 (updater-written, working value) 4138
+   apchem-u2c04-vsepr-hybridization / repair/scenes.py / S13_Payoff: 116283 0 1 102, 3 6612, 7 105529, rule 6 (updater-written, working value) 4040
+   apchem-u2c04-vsepr-hybridization / scenes.py / S01_Hook: 89137 0 1 294, 3 5187, 7 77865, rule 6 (updater-written, working value) 5791
+   apchem-u2c04-vsepr-hybridization / scenes.py / S02_Domains: 49173 0 1 138, 3 2860, 7 44699, rule 6 (updater-written, working value) 1476
+   apchem-u2c04-vsepr-hybridization / scenes.py / S03_Repulsion: 34628 0 1 1012, 3 4766, 7 23119, rule 6 (updater-written, working value) 5731
+   apchem-u2c04-vsepr-hybridization / scenes.py / S04_Tetrahedron: 25337 0 1 1693, 3 5015, 7 14765, rule 6 (updater-written, working value) 3864
+   apchem-u2c04-vsepr-hybridization / scenes.py / S05_HiddenCorners: 189594 0 1 990, 3 16053, 7 150746, rule 6 (updater-written, working value) 21805
+   apchem-u2c04-vsepr-hybridization / scenes.py / S07_FiveAndSix: 65881 0 1 642, 3 11698, 7 50206, rule 6 (updater-written, working value) 3335
+   apchem-u2c04-vsepr-hybridization / scenes.py / S08_Hybridization: 67006 0 1 297, 3 8395, 7 51792, rule 6 (updater-written, working value) 6522
+   apchem-u2c04-vsepr-hybridization / scenes.py / S09_SigmaPi: 73229 0 1 366, 3 6308, 7 57747, rule 6 (updater-written, working value) 8808
+   apchem-u2c04-vsepr-hybridization / scenes.py / S10_Rotation: 63076 0 1 1845, 3 7569, 7 50499, rule 6 (updater-written, working value) 3163
+   apchem-u2c04-vsepr-hybridization / scenes.py / S11_Dipoles: 58850 0 1 1758, 3 5302, 7 47699, rule 6 (updater-written, working value) 4091
+   apchem-u2c04-vsepr-hybridization / scenes.py / S13_Payoff: 117058 0 1 102, 3 6612, 7 106304, rule 6 (updater-written, working value) 4040
+   apchem-u3c02-solids-liquids-gases / scenes.py / S08_Metallic: 489633 612 1 261, 2 352, 3 4165, 5 12, rule 4 612, rule 6 (updater-written, working value) 484231
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S01_Hook: 142293 936 1 2886, 3 36459, 7 102948, rule 2 936
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S02_InsideTheFlask: 96953 1762 1 4970, 2 25, 3 26574, 5 4, 7 64237, rule 2 1584, rule 3 5, rule 4 173, rule 6 (updater-written, working value) 965
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S03_MoreMolecules: 40605 244 1 1152, 3 8408, 7 27010, rule 2 216, rule 4 28, rule 6 (updater-written, working value) 4007
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S04_Squeeze: 78100 654 1 2175, 2 212, 3 10750, 5 4, 7 46831, rule 2 564, rule 4 90, rule 6 (updater-written, working value) 18038
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S05_HeatAndAbsoluteZero: 82674 37 1 2180, 2 119, 3 13059, 5 9, 7 42634, rule 3 3, rule 4 34, rule 6 (updater-written, working value) 24636
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S06_KelvinAndKineticEnergy: 29156 0 7 23069, rule 6 (updater-written, working value) 6087
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S07_SpeedDistribution: 66321 215 1 1042, 2 1105, 3 18138, 5 102, 7 31241, rule 3 25, rule 4 190, rule 6 (updater-written, working value) 14478
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S08_SameTemperatureDifferentGas: 140318 2595 1 4929, 3 34644, 5 1, 7 99529, rule 2 1590, rule 4 1005, rule 6 (updater-written, working value) 210
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S09_MassCancels: 220447 1902 1 2816, 2 88, 3 62447, 5 14, 7 152122, interpolate older than k-1 14, rule 2 470, rule 4 1418, rule 6 (updater-written, working value) 1528
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S11_DaltonPartialPressures: 59339 301 1 1534, 2 378, 3 20759, 5 16, 7 36642, rule 2 292, rule 3 9, rule 6 (updater-written, working value) 1
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S12_SizeMatters: 122906 2851 1 3267, 2 220, 3 31886, 5 19, 7 73591, rule 2 1232, rule 4 1619, rule 6 (updater-written, working value) 12304
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S13_AttractionMatters: 131447 738 1 4144, 2 1067, 3 26277, 4 5, 5 64, 7 71186, rule 2 608, rule 3 48, rule 4 77, rule 6 (updater-written, working value) 28579
+   apchem-u3c03-ideal-gas-kmt-real-gases / scenes.py / S15_Payoff: 226946 2074 1 6976, 2 208, 3 59468, 5 10, 7 149929, rule 2 1908, rule 4 166, rule 6 (updater-written, working value) 10189
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S02_Homogeneous: 214883 0 1 864, 2 105, 3 57223, 5 3, 7 7185, rule 6 (updater-written, working value) 149503
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S03_Heterogeneous: 160929 503 1 558, 2 145, 3 34190, 4 1, 5 9, 7 2840, rule 3 502, rule 6 (updater-written, working value) 122684
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S05_Molecular: 553680 26 1 558, 3 146787, rule 4 26, rule 6 (updater-written, working value) 406309
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S06_Molarity: 716759 57 1 1950, 2 93, 3 193841, 5 4, 7 20955, rule 3 2, rule 4 55, rule 6 (updater-written, working value) 499859
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S09_Ions: 233490 0 1 180, 3 69194, rule 6 (updater-written, working value) 164116
+   apchem-u3c04-solutions-molarity-representations / repair/scenes.py / S11_Payoff: 225268 0 1 660, 3 59095, rule 6 (updater-written, working value) 165513
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S02_Homogeneous: 211755 0 1 864, 2 105, 3 60446, 5 3, 7 6121, rule 6 (updater-written, working value) 144216
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S03_Heterogeneous: 159228 493 1 558, 2 145, 3 33239, 4 1, 5 9, 7 2722, rule 3 492, rule 6 (updater-written, working value) 122062
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S05_Molecular: 553680 26 1 558, 3 146787, rule 4 26, rule 6 (updater-written, working value) 406309
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S06_Molarity: 720271 57 1 1950, 2 93, 3 195498, 5 4, 7 21451, rule 3 2, rule 4 55, rule 6 (updater-written, working value) 501218
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S09_Ions: 233490 0 1 180, 3 69194, rule 6 (updater-written, working value) 164116
+   apchem-u3c04-solutions-molarity-representations / scenes.py / S11_Payoff: 225268 0 1 660, 3 59095, rule 6 (updater-written, working value) 165513
+   apchem-u3c05-separations-solubility / repair/scenes.py / S06_Escape: 699157 10 1 45, 3 101172, 7 330564, rule 4 10, rule 6 (updater-written, working value) 267366
+   apchem-u3c05-separations-solubility / repair/scenes.py / S09_SaltDissolves: 11575 0 2 840, 3 24, 5 45, 7 843, rule 6 (updater-written, working value) 9823
+   apchem-u3c05-separations-solubility / scenes.py / S06_Escape: 699528 10 1 45, 3 101172, 7 330935, rule 4 10, rule 6 (updater-written, working value) 267366
+   apchem-u3c05-separations-solubility / scenes.py / S09_SaltDissolves: 11575 0 2 840, 3 24, 5 45, 7 843, rule 6 (updater-written, working value) 9823
+   apchem-u5c01-rates-rate-law / scenes.py / S06_SurfaceArea: 69343 0 1 54, 3 1447, 7 33030, rule 6 (updater-written, working value) 34812
+   apchem-u5c01-rates-rate-law / scenes.py / S07_TempCatalyst: 45353 2 1 492, 2 414, 3 7403, 5 18, 7 17586, rule 4 2, rule 6 (updater-written, working value) 19438
+   apchem-u5c03-collisions-energy-profile / repair/scenes.py / S01_Hook: 47576 0 3 539, 7 47037
+   apchem-u5c03-collisions-energy-profile / repair/scenes.py / S07_EnergySpread: 112484 23 1 321, 2 690, 3 2283, 5 30, 7 74962, rule 4 23, rule 6 (updater-written, working value) 34175
+   apchem-u5c03-collisions-energy-profile / repair/scenes.py / S08_Heat: 138276 47 1 1666, 3 10493, 7 84858, rule 4 47, rule 6 (updater-written, working value) 41212
+   apchem-u5c03-collisions-energy-profile / repair/scenes.py / S11_Payoff: 87283 0 3 1371, 7 85912
+   apchem-u5c03-collisions-energy-profile / scenes.py / S01_Hook: 47450 0 3 538, 7 46912
+   apchem-u5c03-collisions-energy-profile / scenes.py / S07_EnergySpread: 114764 23 1 321, 2 690, 3 2283, 5 30, 7 77242, rule 4 23, rule 6 (updater-written, working value) 34175
+   apchem-u5c03-collisions-energy-profile / scenes.py / S08_Heat: 135848 47 1 1666, 3 10486, 7 82437, rule 4 47, rule 6 (updater-written, working value) 41212
+   apchem-u5c03-collisions-energy-profile / scenes.py / S11_Payoff: 84138 0 3 1371, 7 82767
+   apchem-u5c05-multistep-profiles-catalysis / repair/scenes.py / S01_Hook: 175167 0 1 75, 3 2508, 7 86292, rule 6 (updater-written, working value) 86292
+   apchem-u5c05-multistep-profiles-catalysis / repair/scenes.py / S02_TwoSteps: 219768 230 1 7463, 3 38871, 7 66505, rule 4 230, rule 6 (updater-written, working value) 106699
+   apchem-u5c05-multistep-profiles-catalysis / repair/scenes.py / S03_Receipt: 477 0 1 153, 3 155, 7 6, rule 6 (updater-written, working value) 163
+   apchem-u5c05-multistep-profiles-catalysis / repair/scenes.py / S09_Enzyme: 112318 0 1 2292, 3 9115, 7 48137, rule 6 (updater-written, working value) 52774
+   apchem-u5c05-multistep-profiles-catalysis / repair/scenes.py / S11_Payoff: 42841 0 3 3506, 7 17656, rule 6 (updater-written, working value) 21679
+   apchem-u5c05-multistep-profiles-catalysis / scenes.py / S01_Hook: 175167 0 1 75, 3 2508, 7 86292, rule 6 (updater-written, working value) 86292
+   apchem-u5c05-multistep-profiles-catalysis / scenes.py / S02_TwoSteps: 223216 230 1 7463, 3 38871, 7 70611, rule 4 230, rule 6 (updater-written, working value) 106041
+   apchem-u5c05-multistep-profiles-catalysis / scenes.py / S03_Receipt: 477 0 1 153, 3 155, 7 6, rule 6 (updater-written, working value) 163
+   apchem-u5c05-multistep-profiles-catalysis / scenes.py / S09_Enzyme: 112318 0 1 2292, 3 9115, 7 48137, rule 6 (updater-written, working value) 52774
+   apchem-u5c05-multistep-profiles-catalysis / scenes.py / S11_Payoff: 42841 0 3 3506, 7 17656, rule 6 (updater-written, working value) 21679
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer / repair/scenes.py / S04_Contact: 102758 0 2 46, 3 3643, 5 2, 7 2274, rule 6 (updater-written, working value) 96793
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer / repair/scenes.py / S05_WhyItStops: 131337 116 1 306, 2 760, 3 1479, 5 47, 7 4206, rule 3 116, rule 6 (updater-written, working value) 124423
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer / scenes.py / S04_Contact: 102755 0 2 46, 3 3643, 5 2, 7 2271, rule 6 (updater-written, working value) 96793
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer / scenes.py / S05_WhyItStops: 131162 116 1 306, 2 760, 3 1479, 5 47, 7 4031, rule 3 116, rule 6 (updater-written, working value) 124423
+   apchem-u6c02-calorimetry-phase-changes / scenes.py / S01_Hook: 71802 773 1 2160, 3 12032, 5 1, 7 16608, rule 4 773, rule 6 (updater-written, working value) 40228
+   apchem-u6c02-calorimetry-phase-changes / scenes.py / S02_HeatIsNotTemperature: 289438 3854 1 1044, 2 50, 3 40704, 5 17, 7 130311, rule 3 47, rule 4 3807, rule 6 (updater-written, working value) 113458
+   apchem-u6c02-calorimetry-phase-changes / scenes.py / S08_ThePlateau: 327798 1008 1 4415, 2 46, 3 39008, 5 7, 7 152692, rule 3 49, rule 4 959, rule 6 (updater-written, working value) 130622
+   apchem-u6c02-calorimetry-phase-changes / scenes.py / S10_Payoff: 194065 1922 1 300, 3 21569, 4 1, 5 9, 7 72573, rule 4 1921, rule 6 (updater-written, working value) 97692
+   apchem-u6c04-formation-enthalpies-hess / scenes.py / S01_Hook: 99923 259 1 237, 2 1, 3 14744, 4 1, 5 3, 7 47369, rule 4 258, rule 6 (updater-written, working value) 37310
+   apchem-u6c04-formation-enthalpies-hess / scenes.py / S11_Recap: 111730 293 3 18497, 5 1, 7 53128, rule 4 293, rule 6 (updater-written, working value) 39811
+   apchem-u7c01-dynamic-equilibrium-direction / repair/scenes.py / S02_Surface: 535451 357 1 216, 2 270, 3 56979, 4 2, 5 10, 7 248368, rule 3 3, rule 4 352, rule 6 (updater-written, working value) 229251
+   apchem-u7c01-dynamic-equilibrium-direction / repair/scenes.py / S05_Flask: 273934 0 1 137, 3 8358, 7 149524, rule 6 (updater-written, working value) 115915
+   apchem-u7c01-dynamic-equilibrium-direction / repair/scenes.py / S11_Echo: 254556 5 2 310, 3 883, 5 9, 7 126187, rule 3 5, rule 6 (updater-written, working value) 127162
+   apchem-u7c01-dynamic-equilibrium-direction / scenes.py / S02_Surface: 534521 357 1 216, 2 270, 3 56979, 4 2, 5 10, 7 247438, rule 3 3, rule 4 352, rule 6 (updater-written, working value) 229251
+   apchem-u7c01-dynamic-equilibrium-direction / scenes.py / S05_Flask: 270056 0 1 137, 3 8354, 7 145650, rule 6 (updater-written, working value) 115915
+   apchem-u7c01-dynamic-equilibrium-direction / scenes.py / S11_Echo: 254623 5 2 310, 3 883, 5 9, 7 126254, rule 3 5, rule 6 (updater-written, working value) 127162
+   apchem-u7c02-reaction-quotient-k / repair/scenes.py / S01_Hook: 319389 6 1 360, 3 2361, 7 158608, rule 3 6, rule 6 (updater-written, working value) 158054
+   apchem-u7c02-reaction-quotient-k / repair/scenes.py / S05_QTravels: 399965 1543 1 2776, 2 29, 3 17351, 5 1, 7 212899, rule 4 1543, rule 6 (updater-written, working value) 165366
+   apchem-u7c02-reaction-quotient-k / repair/scenes.py / S09_PureLiquid: 198702 214 1 120, 2 41, 3 2874, 5 1, 7 96593, rule 4 214, rule 6 (updater-written, working value) 98859
+   apchem-u7c02-reaction-quotient-k / repair/scenes.py / S10_Limestone: 31227 0 1 180, 2 82, 3 489, 5 2, 7 15136, rule 6 (updater-written, working value) 15338
+   apchem-u7c02-reaction-quotient-k / repair/scenes.py / S11_Payoff: 676823 0 3 590, 7 338482, rule 6 (updater-written, working value) 337751
+   apchem-u7c02-reaction-quotient-k / scenes.py / S01_Hook: 355172 6 1 360, 2 12276, 3 2179, 5 9, 7 182311, rule 3 6, rule 6 (updater-written, working value) 158031
+   apchem-u7c02-reaction-quotient-k / scenes.py / S05_QTravels: 411317 1190 1 2776, 2 6593, 3 16274, 5 1, 7 224437, rule 4 1190, rule 6 (updater-written, working value) 160046
+   apchem-u7c02-reaction-quotient-k / scenes.py / S09_PureLiquid: 198779 214 1 120, 2 41, 3 2874, 5 1, 7 96670, rule 4 214, rule 6 (updater-written, working value) 98859
+   apchem-u7c02-reaction-quotient-k / scenes.py / S10_Limestone: 31229 0 1 180, 2 82, 3 489, 5 2, 7 15138, rule 6 (updater-written, working value) 15338
+   apchem-u7c02-reaction-quotient-k / scenes.py / S11_Payoff: 735102 0 2 19404, 3 411, 7 377236, rule 6 (updater-written, working value) 338051
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S01_Hook: 92728 0 3 2126, 7 2042, rule 6 (updater-written, working value) 88560
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S02_RatioIsK: 53372 12 3 1049, 7 6319, rule 4 12, rule 6 (updater-written, working value) 45992
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S03_Dial: 103789 35 1 1356, 2 29, 3 7743, 5 1, 7 37245, rule 4 35, rule 6 (updater-written, working value) 57380
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S04_Air: 158735 32 1 132, 3 25872, 7 76365, rule 4 32, rule 6 (updater-written, working value) 56334
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S05_Reverse: 120120 0 7 60060, rule 6 (updater-written, working value) 60060
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S06_Scale: 157867 0 1 240, 2 17, 3 618, 5 1, 7 78081, rule 6 (updater-written, working value) 78910
+   apchem-u7c03-magnitude-properties-of-k / scenes.py / S07_TwoSteps: 15240 0 7 7620, rule 6 (updater-written, working value) 7620
+   apchem-u7c04-ice-tables-representations / scenes.py / S01_Hook: 23450 0 rule 6 (updater-written, working value) 23450
+   apchem-u7c04-ice-tables-representations / scenes.py / S04_ParticleCheck: 21026 0 3 7823, 7 3, rule 6 (updater-written, working value) 13200
+   apchem-u7c04-ice-tables-representations / scenes.py / S11_SameDestination: 54502 342 3 18094, 7 6, rule 4 342, rule 6 (updater-written, working value) 36060
+   apchem-u7c05-le-chatelier-q-vs-k / repair/scenes.py / S02_Inside: 190737 18 7 95631, rule 4 18, rule 6 (updater-written, working value) 95088
+   apchem-u7c05-le-chatelier-q-vs-k / repair/scenes.py / S06_Squeeze: 710863 542 1 735, 2 5965, 3 41192, 4 13, 5 25, 7 407496, rule 3 5, rule 4 524, rule 6 (updater-written, working value) 254908
+   apchem-u7c05-le-chatelier-q-vs-k / repair/scenes.py / S07_Argon: 307159 14487 2 52, 3 1013, 5 5, 7 137770, rule 4 14487, rule 6 (updater-written, working value) 153832
+   apchem-u7c05-le-chatelier-q-vs-k / repair/scenes.py / S08_Dilution: 495224 23301 1 270, 2 3412, 3 16529, 5 514, 7 8773, rule 4 23301, rule 6 (updater-written, working value) 442425
+   apchem-u7c05-le-chatelier-q-vs-k / repair/scenes.py / S09_Heat: 231278 126 1 744, 2 129, 3 20781, 4 5, 5 8, 7 90516, rule 4 121, rule 6 (updater-written, working value) 118974
+   apchem-u7c05-le-chatelier-q-vs-k / scenes.py / S02_Inside: 190717 18 7 95709, rule 4 18, rule 6 (updater-written, working value) 94990
+   apchem-u7c05-le-chatelier-q-vs-k / scenes.py / S06_Squeeze: 719024 544 1 735, 2 5965, 3 41193, 4 15, 5 25, 7 411651, rule 3 5, rule 4 524, rule 6 (updater-written, working value) 258911
+   apchem-u7c05-le-chatelier-q-vs-k / scenes.py / S07_Argon: 307201 14487 2 52, 3 1013, 5 5, 7 137814, rule 4 14487, rule 6 (updater-written, working value) 153830
+   apchem-u7c05-le-chatelier-q-vs-k / scenes.py / S08_Dilution: 427497 11751 1 270, 2 2117, 3 16529, 5 19, 7 206205, rule 4 11751, rule 6 (updater-written, working value) 190606
+   apchem-u7c05-le-chatelier-q-vs-k / scenes.py / S09_Heat: 230890 124 1 744, 2 129, 3 20781, 4 3, 5 8, 7 90434, rule 4 121, rule 6 (updater-written, working value) 118670
+   apchem-u7c06-ksp-common-ion / repair/scenes.py / S02_DynamicDissolving: 351788 63 3 134879, 7 17474, rule 4 63, rule 6 (updater-written, working value) 199372
+   apchem-u7c06-ksp-common-ion / repair/scenes.py / S03_WriteKsp: 174229 2172 3 54778, 7 179, rule 4 2172, rule 6 (updater-written, working value) 117100
+   apchem-u7c06-ksp-common-ion / repair/scenes.py / S07_CommonIonParticles: 556683 5492 3 198408, 7 6461, rule 4 5492, rule 6 (updater-written, working value) 346322
+   apchem-u7c06-ksp-common-ion / scenes.py / S02_DynamicDissolving: 318342 63 3 120084, 7 18271, rule 4 63, rule 6 (updater-written, working value) 179924
+   apchem-u7c06-ksp-common-ion / scenes.py / S03_WriteKsp: 157791 622 3 48480, 7 304, rule 4 622, rule 6 (updater-written, working value) 108385
+   apchem-u7c06-ksp-common-ion / scenes.py / S07_CommonIonParticles: 497455 1582 3 175038, 7 5637, rule 4 1582, rule 6 (updater-written, working value) 315198
+   apchem-u8c05-buffers-henderson-hasselbalch-capacity / scenes.py / S02_TwoMembers: 95026 2 1 90, 3 10618, 7 986, rule 4 2, rule 6 (updater-written, working value) 83330
+   apchem-u8c05-buffers-henderson-hasselbalch-capacity / scenes.py / S07_Capacity: 158395 105 1 96, 3 14930, 7 14302, rule 3 27, rule 4 78, rule 6 (updater-written, working value) 128962
+   apchem-u8c06-ph-and-solubility / scenes.py / S02_Suspension: 146540 805 1 336, 3 2077, 7 1727, rule 4 805, rule 6 (updater-written, working value) 141595
+   apchem-u8c06-ph-and-solubility / scenes.py / S03_Equilibrium: 356134 12 3 305311, 7 4695, rule 4 12, rule 6 (updater-written, working value) 46116
+   apchem-u8c06-ph-and-solubility / scenes.py / S04_AcidArrives: 163981 14 3 1562, 7 27016, rule 4 14, rule 6 (updater-written, working value) 135389
+   apchem-u8c06-ph-and-solubility / scenes.py / S06_OtherBases: 14166 3441 1 351, 3 34, 5 4, 7 5274, rule 4 3441, rule 6 (updater-written, working value) 5062
+   apchem-u8c06-ph-and-solubility / scenes.py / S07_ChlorideTest: 340166 17 3 192497, 7 14774, rule 4 17, rule 6 (updater-written, working value) 132878
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S01_Hook: 51983 43 1 576, 2 313, 3 4682, 5 16, 7 16048, rule 3 3, rule 4 40, rule 6 (updater-written, working value) 30305
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S02_FourMolecules: 6084 0 rule 6 (updater-written, working value) 6084
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S03_ScaleUp: 14949 75 3 545, 7 32, rule 4 75, rule 6 (updater-written, working value) 14297
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S04_Boltzmann: 28796 60 1 300, 2 956, 3 7290, 5 50, 7 642, rule 3 9, rule 4 51, rule 6 (updater-written, working value) 19498
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S05_Phases: 152793 0 3 23100, 7 52605, rule 6 (updater-written, working value) 77088
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S10_GasMoles: 14497 0 1 69, 2 460, 3 16, 7 13952
+   apchem-u9c01-entropy / patch/2026-11-03-t195/scenes.py / S14_Payoff: 34473 53 1 120, 2 267, 3 2612, 5 13, 7 152, rule 3 3, rule 4 50, rule 6 (updater-written, working value) 31256
+   apchem-u9c01-entropy / scenes.py / S01_Hook: 51965 43 1 576, 2 313, 3 4688, 5 16, 7 16024, rule 3 3, rule 4 40, rule 6 (updater-written, working value) 30305
+   apchem-u9c01-entropy / scenes.py / S02_FourMolecules: 6084 0 rule 6 (updater-written, working value) 6084
+   apchem-u9c01-entropy / scenes.py / S03_ScaleUp: 14945 75 3 545, 7 28, rule 4 75, rule 6 (updater-written, working value) 14297
+   apchem-u9c01-entropy / scenes.py / S04_Boltzmann: 28677 60 1 300, 2 956, 3 7290, 5 50, 7 523, rule 3 9, rule 4 51, rule 6 (updater-written, working value) 19498
+   apchem-u9c01-entropy / scenes.py / S05_Phases: 152793 0 3 23100, 7 52605, rule 6 (updater-written, working value) 77088
+   apchem-u9c01-entropy / scenes.py / S10_GasMoles: 14497 0 1 69, 2 460, 3 16, 7 13952
+   apchem-u9c01-entropy / scenes.py / S14_Payoff: 34473 53 1 120, 2 267, 3 2612, 5 13, 7 152, rule 3 3, rule 4 50, rule 6 (updater-written, working value) 31256
+   apchem-u9c02-gibbs-favorability-kinetic-control / repair/scenes.py / S01_Hook: 46556 56 1 195, 3 6779, 7 18980, rule 4 56, rule 6 (updater-written, working value) 20546
+   apchem-u9c02-gibbs-favorability-kinetic-control / repair/scenes.py / S02_IceInRoom: 102998 106 1 570, 2 140, 3 16626, 5 4, 7 41980, rule 4 106, rule 6 (updater-written, working value) 43572
+   apchem-u9c02-gibbs-favorability-kinetic-control / repair/scenes.py / S03_RoomEntropy: 62465 152 1 1530, 2 2065, 3 12144, 5 68, 7 1871, rule 4 152, rule 6 (updater-written, working value) 44635
+   apchem-u9c02-gibbs-favorability-kinetic-control / scenes.py / S01_Hook: 46512 56 1 195, 3 6779, 7 18936, rule 4 56, rule 6 (updater-written, working value) 20546
+   apchem-u9c02-gibbs-favorability-kinetic-control / scenes.py / S02_IceInRoom: 103053 106 1 570, 2 140, 3 16626, 5 4, 7 42035, rule 4 106, rule 6 (updater-written, working value) 43572
+   apchem-u9c02-gibbs-favorability-kinetic-control / scenes.py / S03_RoomEntropy: 62156 153 1 1530, 2 2065, 3 12144, 4 1, 5 68, 7 1561, rule 4 152, rule 6 (updater-written, working value) 44635
+   apchem-u9c03-free-energy-equilibrium-coupling / scenes.py / S03_SignSweep: 95511 67 1 1030, 2 4374, 3 20748, 4 1, 5 178, 7 26492, rule 2 36, rule 3 30, rule 6 (updater-written, working value) 42658
+   apchem-u9c03-free-energy-equilibrium-coupling / scenes.py / S04_RTRuler: 76590 72 1 1702, 2 2547, 3 6916, 5 123, 7 27223, rule 3 72, rule 6 (updater-written, working value) 38007
+   apchem-u9c03-free-energy-equilibrium-coupling / scenes.py / S08_EntropyOfDissolving: 58294 1224 1 1944, 2 5984, 3 9818, 5 340, 7 16520, rule 2 1080, rule 3 144, rule 6 (updater-written, working value) 23544
+   apchem-u9c04-galvanic-electrolytic-cells-potential / patch/2026-11-03-t195/scenes.py / S02_Surface: 107060 325 1 75, 3 18584, 7 21844, rule 4 325, rule 6 (updater-written, working value) 66232
+   apchem-u9c04-galvanic-electrolytic-cells-potential / scenes.py / S02_Surface: 117571 585 1 75, 3 18499, 7 23554, rule 4 585, rule 6 (updater-written, working value) 74858
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S01_Hook: 43008 0 1 614, 3 8081, 7 17416, rule 6 (updater-written, working value) 16897
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S02_StandardMeansQ1: 92309 112 1 48, 2 9836, 3 39311, 5 352, 7 5404, rule 3 112, rule 6 (updater-written, working value) 37246
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S08_ConcentrationCell: 156754 84 1 1946, 2 711, 3 22694, 4 2, 5 27, 7 112909, rule 3 6, rule 4 76, rule 6 (updater-written, working value) 18383
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S09_RunItUphill: 25859 20 1 1111, 2 603, 3 7158, 4 1, 5 23, 7 980, rule 3 5, rule 4 14, rule 6 (updater-written, working value) 15964
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S10_CountingElectrons: 14066 11 2 2362, 3 5829, 5 80, 7 1056, rule 3 11, rule 6 (updater-written, working value) 4728
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday / scenes.py / S12_Payoff: 29920 20 1 1248, 2 369, 3 7979, 5 9, 7 13518, rule 4 20, rule 6 (updater-written, working value) 6777
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S04_OneWayEdge.py / S04_OneWayEdge: 368 0 1 96, 3 1, rule 6 (updater-written, working value) 271
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S07_TowerReveal.py / S07_TowerReveal: 29376 36 2 1780, 3 24069, 5 132, 7 1736, rule 3 36, rule 6 (updater-written, working value) 1623
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S09_RippleRings.py / S09_RippleRings: 338540 3 7 169260, rule 4 3, rule 6 (updater-written, working value) 169277
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S10_SweptIn.py / S10_SweptIn: 388947 0 1 21, 3 9, 7 192919, rule 6 (updater-written, working value) 195998
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S11_RocketProbe.py / S11_RocketProbe: 442035 0 1 57, 3 881, 7 215510, rule 6 (updater-written, working value) 225587
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S14_WatchersView.py / S14_WatchersView: 357092 31 1 1044, 2 254, 3 2757, 5 30, 7 170956, rule 3 31, rule 6 (updater-written, working value) 182020
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S16_Fountain.py / S16_Fountain: 431089 21 1 210, 2 349, 3 2241, 5 25, 7 217739, rule 3 6, rule 4 15, rule 6 (updater-written, working value) 210504
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8 / S17_SameFromAfar.py / S17_SameFromAfar: 168891 4 1 156, 3 614, 7 82500, rule 4 4, rule 6 (updater-written, working value) 85617
+   c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1 / S08_BriefBurst.py / S08_BriefBurst: 118308 174 1 270, 3 5938, 7 71719, rule 4 174, rule 6 (updater-written, working value) 40207
+   c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1 / S13_RiverTurns.py / S13_RiverTurns: 161152 1632 1 108, 2 490, 3 4141, 5 14, 7 82988, rule 4 1632, rule 6 (updater-written, working value) 71779
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 / S07_FairValue.py / S07_FairValue: 141896 751 1 1047, 2 588, 3 45686, 4 4, 5 31, 7 4053, rule 3 51, rule 4 696, rule 6 (updater-written, working value) 89740
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 / S09_Competition.py / S09_Competition: 35873 0 1 1069, 2 496, 3 8660, 5 21, 7 2562, rule 6 (updater-written, working value) 23065
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 / S14_CreateRedeem.py / S14_CreateRedeem: 56621 1128 1 498, 2 178, 3 12693, 5 38, 7 22350, rule 4 1128, rule 6 (updater-written, working value) 19736
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 / S16_Signal.py / S16_Signal: 21520 171 1 1229, 2 133, 3 4215, 5 8, 7 13939, rule 3 1, rule 4 170, rule 6 (updater-written, working value) 1825
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1 / S21_KnightCapital.py / S21_KnightCapital: 42335 0 1 2072, 2 692, 3 9964, 5 34, 7 234, rule 6 (updater-written, working value) 29339
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 / S05_BreakEvenSpread.py / S05_BreakEvenSpread: 7006 272 1 660, 2 16, 3 3505, 5 12, rule 4 272, rule 6 (updater-written, working value) 2541
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 / S07_Inventory.py / S07_Inventory: 24529 94 1 2641, 2 103, 3 11296, 4 3, 5 12, 7 244, rule 3 46, rule 4 45, rule 6 (updater-written, working value) 10139
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9 / S24_Knight.py / S24_Knight: 10729 706 1 1125, 2 47, 3 2098, 5 8, 7 1, rule 4 706, rule 6 (updater-written, working value) 6744
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S02_TheOldBondsPrice.py / S02_TheOldBondsPrice: 3101 0 1 750, 3 948, 7 302, rule 6 (updater-written, working value) 1101
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S03_DiscountTheTimeline.py / S03_DiscountTheTimeline: 990 1 1 252, 3 737, rule 3 1
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S06_EffectiveLength.py / S06_EffectiveLength: 10662 1 1 2640, 2 278, 3 3260, 7 280, rule 3 1, rule 6 (updater-written, working value) 4203
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S07_DurationOnAFactsheet.py / S07_DurationOnAFactsheet: 4704 0 1 1170, 2 88, 3 2619, 5 2, 7 90, rule 6 (updater-written, working value) 735
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S09_TwoWaysToLend.py / S09_TwoWaysToLend: 6615 0 1 747, 3 280, 7 423, rule 6 (updater-written, working value) 5165
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S10_TermPremium.py / S10_TermPremium: 26439 70 1 1176, 2 2954, 3 8212, 5 249, 7 3166, rule 3 70, rule 6 (updater-written, working value) 10612
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S13_PricedIn.py / S13_PricedIn: 7794 0 1 990, 2 35, 3 1518, 5 1, 7 85, rule 6 (updater-written, working value) 5165
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S18_TheLag.py / S18_TheLag: 1014 2 1 416, 3 28, 7 297, rule 4 2, rule 6 (updater-written, working value) 271
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S20_GrowthIsALongBond.py / S20_GrowthIsALongBond: 33653 2 1 900, 2 3034, 3 17217, 5 74, 7 2982, rule 4 2, rule 6 (updater-written, working value) 9444
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S21_RealRateRules.py / S21_RealRateRules: 8050 0 1 1410, 3 3264, rule 6 (updater-written, working value) 3376
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S27_StrongDollarTightens.py / S27_StrongDollarTightens: 40713 56 1 2455, 3 17893, 4 3, 7 1422, rule 3 18, rule 4 35, rule 6 (updater-written, working value) 18887
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S28_TheBanksChair.py / S28_TheBanksChair: 3732 2 1 240, 3 2851, rule 4 2, rule 6 (updater-written, working value) 639
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S32_QEandQT.py / S32_QEandQT: 10200 0 1 1275, 2 487, 3 3313, 5 17, 7 444, rule 6 (updater-written, working value) 4664
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90 / S35_SVB.py / S35_SVB: 22047 30 1 1080, 2 71, 3 13592, 5 1, 7 72, rule 3 14, rule 4 16, rule 6 (updater-written, working value) 7201
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd / S11_Competition.py / S11_Competition: 126307 25 1 1878, 2 3868, 3 36953, 5 116, 7 12596, rule 4 25, rule 6 (updater-written, working value) 70871
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd / S18_Signal.py / S18_Signal: 1030 0 1 300, 3 2, rule 6 (updater-written, working value) 728
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd / S23_SharedRisk.py / S23_SharedRisk: 9519 204 1 1176, 3 4909, 5 4, 7 484, rule 4 204, rule 6 (updater-written, working value) 2742
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S04_ManyMolecules: 53287 0 1 75, 3 1394, 7 8275, rule 6 (updater-written, working value) 43543
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S06_SpeedCountsTwice: 45304 42 3 2253, 7 17752, rule 4 42, rule 6 (updater-written, working value) 25257
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S09_TemperatureIsEnergy: 8866 0 rule 6 (updater-written, working value) 8866
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S10_SpeedDistribution: 193078 0 3 7777, 7 25990, rule 6 (updater-written, working value) 159311
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S12_PVGraph: 168413 81 1 3131, 2 169, 3 19662, 5 5, 7 107130, rule 4 81, rule 6 (updater-written, working value) 38235
+   c43ctl-u9c01-kinetic-theory-ideal-gas / scenes.py / S14_Payoff: 30015 1 1 135, 2 81, 3 1612, 5 4, 7 261, rule 3 1, rule 6 (updater-written, working value) 27921
+   c43fork-u9c01-kinetic-theory-ideal-gas / S01_Hook.py / S01_Hook: 39617 43 1 393, 2 1402, 3 1736, 5 102, 7 2203, rule 3 43, rule 6 (updater-written, working value) 33738
+   c43fork-u9c01-kinetic-theory-ideal-gas / S03_RoundTrip.py / S03_RoundTrip: 927 0 3 25, rule 6 (updater-written, working value) 902
+   c43fork-u9c01-kinetic-theory-ideal-gas / S04_ManyMolecules.py / S04_ManyMolecules: 576545 121 1 258, 2 345, 3 6328, 5 33, 7 6397, interpolate older than k-1 121, rule 6 (updater-written, working value) 563063
+   c43fork-u9c01-kinetic-theory-ideal-gas / S06_Squeeze.py / S06_Squeeze: 151064 23 1 1304, 2 400, 3 5859, 4 2, 5 21, 7 8299, rule 3 5, rule 4 16, rule 6 (updater-written, working value) 135158
+   c43fork-u9c01-kinetic-theory-ideal-gas / S08_TemperatureIsEnergy.py / S08_TemperatureIsEnergy: 22270 0 1 204, 2 20, 3 1360, 5 1, 7 23, rule 6 (updater-written, working value) 20662
+   c43fork-u9c01-kinetic-theory-ideal-gas / S09_IdealGasLaw.py / S09_IdealGasLaw: 8568 0 rule 6 (updater-written, working value) 8568
+   c43fork-u9c01-kinetic-theory-ideal-gas / S10_SpeedDistribution.py / S10_SpeedDistribution: 66976 35 1 576, 2 470, 3 4676, 5 45, 7 3651, rule 3 15, rule 4 20, rule 6 (updater-written, working value) 57523
+   c43fork-u9c01-kinetic-theory-ideal-gas / S12_TirePayoff.py / S12_TirePayoff: 67358 0 1 251, 2 2070, 3 31410, 5 76, 7 1707, rule 6 (updater-written, working value) 31844
+   c46val-higgs-mass-d0 / S03_HangingShove.py / S03_HangingShove: 9335 177 1 568, 3 3791, 7 4976, rule 2 177
+   c46val-higgs-mass-d0 / S05_FieldInTheGap.py / S05_FieldInTheGap: 52120 0 1 285, 3 152, 7 1054, rule 6 (updater-written, working value) 50629
+   c46val-higgs-mass-d0 / S06_WiggleMagnet.py / S06_WiggleMagnet: 66485 0 7 1646, rule 6 (updater-written, working value) 64839
+   c46val-higgs-mass-d0 / S07_LampClicks.py / S07_LampClicks: 20728 146 1 1548, 2 134, 3 6036, 5 1, 7 4030, rule 4 146, rule 6 (updater-written, working value) 8833
+   c46val-higgs-mass-d0 / S08_ElectronRipple.py / S08_ElectronRipple: 127386 584 1 218, 3 24919, 7 4716, rule 4 584, rule 6 (updater-written, working value) 96949
+   c46val-higgs-mass-d0 / S09_BeadRow.py / S09_BeadRow: 190202 595 1 461, 2 68, 3 27762, 5 4, 7 11434, rule 3 83, rule 4 512, rule 6 (updater-written, working value) 149878
+   c46val-higgs-mass-d0 / S10_CannotStandStill.py / S10_CannotStandStill: 125779 36 1 173, 3 4610, 7 1478, rule 4 36, rule 6 (updater-written, working value) 119482
+   c46val-higgs-mass-d0 / S12_MirrorBox.py / S12_MirrorBox: 45562 126 1 96, 2 145, 3 4872, 5 8, 7 17631, rule 4 126, rule 6 (updater-written, working value) 22684
+   c46val-higgs-mass-d0 / S13_HeliumScale.py / S13_HeliumScale: 1473 0 1 60, 3 379, 7 370, rule 6 (updater-written, working value) 664
+   c46val-higgs-mass-d0 / S14_SpringyRow.py / S14_SpringyRow: 291658 0 1 6625, 3 27122, 7 130800, rule 6 (updater-written, working value) 127111
+   c46val-higgs-mass-d0 / S15_SpeedingUp.py / S15_SpeedingUp: 297529 421 1 461, 2 31, 3 61279, 5 3, 7 42500, rule 3 1, rule 4 420, rule 6 (updater-written, working value) 192834
+   c46val-higgs-mass-d0 / S16_HiggsDial.py / S16_HiggsDial: 322241 503 1 382, 2 450, 3 121405, 5 62, 7 9959, rule 3 20, rule 4 483, rule 6 (updater-written, working value) 189480
+   c46val-higgs-mass-d0 / S17_NothingSticks.py / S17_NothingSticks: 233902 0 1 48, 3 118649, 7 2768, rule 6 (updater-written, working value) 112437
+   c46val-higgs-mass-d0 / S18_ThreeRows.py / S18_ThreeRows: 795701 438 1 202, 3 487486, 7 11396, rule 4 438, rule 6 (updater-written, working value) 296179
+   c46val-higgs-mass-d0 / S19_PondOnTrial.py / S19_PondOnTrial: 72115 364 1 2966, 2 1696, 3 24909, 5 108, 7 2686, rule 3 32, rule 4 332, rule 6 (updater-written, working value) 39386
+   c46val-higgs-mass-d0 / S20_StillHasMass.py / S20_StillHasMass: 40331 216 1 38, 3 20109, 7 1596, rule 4 216, rule 6 (updater-written, working value) 18372
+   c46val-higgs-mass-d0 / S21_Answer.py / S21_Answer: 227254 5212 1 3093, 3 55153, 5 48, 7 112593, rule 2 1682, rule 3 23, rule 4 3507, rule 6 (updater-written, working value) 52837
+   calcab-u5c03-first-derivative-test / patch/2026-12-02-s12-one-verdict/scenes.py / S01_Hook: 4190 0 1 711, 3 2549, rule 6 (updater-written, working value) 930
+   calcab-u5c03-first-derivative-test / patch/2026-12-02-s12-one-verdict/scenes.py / S12_Payoff: 14672 2 1 5157, 2 159, 3 6902, 5 3, rule 4 2, rule 6 (updater-written, working value) 2449
+   calcab-u5c03-first-derivative-test / scenes.py / S01_Hook: 4190 0 1 711, 3 2549, rule 6 (updater-written, working value) 930
+   calcab-u5c03-first-derivative-test / scenes.py / S12_Payoff: 14672 2 1 5157, 2 159, 3 6902, 5 3, rule 4 2, rule 6 (updater-written, working value) 2449
+   fleetval-u1c01-moles-mass-spectra / scenes.py / S01_Hook: 75125 166 1 162, 3 10028, 4 1, 7 40288, rule 4 165, rule 6 (updater-written, working value) 24481
+   fleetval-u1c01-moles-mass-spectra / scenes.py / S13_Payoff: 88332 862 1 246, 3 10961, 4 1, 5 4, 7 47686, rule 3 25, rule 4 836, rule 6 (updater-written, working value) 28573
+   leanval-u1c01-vectors-1d-motion / scenes.py / S11_SameSpeed: 56759 175 1 680, 2 4746, 3 25999, 4 4, 5 225, 7 1942, rule 3 54, rule 4 117, rule 6 (updater-written, working value) 22992
+   linalg-u6c02-engineering / scenes.py / S01_Hook: 58185 84 1 585, 2 296, 3 29553, 5 16, 7 5245, rule 3 20, rule 4 64, rule 6 (updater-written, working value) 22406
+   linalg-u6c02-engineering / scenes.py / S05_Stiffness: 7782 0 2 232, 3 5025, 5 8, 7 1096, rule 6 (updater-written, working value) 1421
+   linalg-u6c02-engineering / scenes.py / S07_FixedFree: 13004 61 2 184, 3 7542, 4 30, 5 8, 7 2146, rule 3 10, rule 4 21, rule 6 (updater-written, working value) 3063
+   linalg-u6c02-engineering / scenes.py / S09_Solvability: 19593 255 1 1317, 2 394, 3 3193, 5 15, 7 10937, rule 4 255, rule 6 (updater-written, working value) 3482
+   local-apcmp1-u12c03-induction-faraday / S02_CountTheLines.py / S02_CountTheLines: 74941 17 1 756, 3 33016, 7 2290, rule 4 17, rule 6 (updater-written, working value) 38862
+   local-apcmp1-u12c03-induction-faraday / forks/work/S01_Hook/dbg.py / T: 216 0 1 108, 3 2, 7 53, rule 6 (updater-written, working value) 53
+   local-apcmp2-u12c03-induction-faraday / S04_FluxSign.py / S04_FluxSign: 52863 0 1 2664, 2 483, 3 21460, 5 21, 7 264, rule 6 (updater-written, working value) 27971
+   local-chemcmp3-u8c04-structure-strength-ph-pka / S11_Indicators.py / S11_Indicators: 33771 48 1 2292, 3 14049, 7 5556, rule 4 48, rule 6 (updater-written, working value) 11826
+   local-chemcmp4-u8c04-structure-strength-ph-pka / S01_Hook.py / S01_Hook: 191487 166 3 33212, 7 81212, rule 4 166, rule 6 (updater-written, working value) 76897
+   osc-fr / scenes.py / S02_Spine: 7770 0 rule 6 (updater-written, working value) 7770
+   osc-fr / scenes.py / S04_FR1_Watch: 42153 0 2 1014, 3 16345, 5 39, 7 340, rule 6 (updater-written, working value) 24415
+   osc-fr / scenes.py / S05_FR1_Graphs: 10294 0 3 4424, rule 6 (updater-written, working value) 5870
+   osc-fr / scenes.py / S06_FR1_Energy: 5677 0 rule 6 (updater-written, working value) 5677
+   osc-fr / scenes.py / S07_FR1_Formula: 4074 0 rule 6 (updater-written, working value) 4074
+   osc-fr / scenes.py / S17_FR4_Statement: 2178 0 rule 6 (updater-written, working value) 2178
+   osc-fr / scenes.py / S18_FR4_SinTheta: 5743 0 1 42, 3 1364, rule 6 (updater-written, working value) 4337
+   osc-fr / scenes.py / S19_FR4_Divergence: 14309 0 rule 6 (updater-written, working value) 14309
+   osc-fr / scenes.py / S21_FR5_Inertia: 9495 0 rule 6 (updater-written, working value) 9495
+   osc-fr / scenes.py / S22_FR6_Statement: 5628 0 rule 6 (updater-written, working value) 5628
+   osc-fr / scenes.py / S23_FR6_Pendulum: 7299 0 1 131, 3 433, rule 6 (updater-written, working value) 6735
+   osc-fr / scenes.py / S24_FR6_Spring: 10969 0 rule 6 (updater-written, working value) 10969
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 71077 1396 3 7738, 5 16, 7 50803, rule 4 1396, rule 6 (updater-written, working value) 11124
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S02_ParallelPart: 65928 475 1 5400, 3 5749, 5 8, 7 53200, rule 4 475, rule 6 (updater-written, working value) 1096
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S03_WhatANewtonDoes: 102124 1446 1 810, 2 12, 3 17027, 7 80307, rule 4 1446, rule 6 (updater-written, working value) 2522
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S04_SamePushTwoBlocks: 65302 2640 1 774, 3 11269, 5 24, 7 48402, rule 4 2640, rule 6 (updater-written, working value) 2193
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S05_WhySquares: 4203 2 1 216, 3 2542, 4 2, 7 1443
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S06_EnergyLedger: 1750 0 1 66, 3 241, 7 1154, rule 6 (updater-written, working value) 289
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S07_KineticEnergy: 74255 1856 1 1626, 3 13151, 4 4, 5 12, 7 54696, rule 4 1852, rule 6 (updater-written, working value) 2914
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S08_FramesDisagree: 104930 1063 3 12772, 5 20, 7 86690, rule 4 1063, rule 6 (updater-written, working value) 4385
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S09_WorkAtAnAngle: 47401 786 1 4020, 3 10999, 5 12, 7 30829, rule 4 786, rule 6 (updater-written, working value) 755
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S10_WorkAsArea: 26696 774 1 894, 3 5407, 5 4, 7 19515, rule 4 774, rule 6 (updater-written, working value) 102
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S11_NetWork: 57596 2234 1 215, 3 12352, 5 18, 7 42535, rule 4 2234, rule 6 (updater-written, working value) 242
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S12_ConservativeOrNot: 26959 472 1 780, 3 7187, 5 8, 7 18266, rule 4 472, rule 6 (updater-written, working value) 246
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S13_WhereItGoes: 104042 302 1 600, 3 11595, 5 4, 7 89187, rule 4 302, rule 6 (updater-written, working value) 2354
+   pilot-holda-u3c01-kinetic-energy-work-k1 / scenes.py / S14_Payoff: 183628 1336 3 19773, 5 6, 7 147605, rule 4 1336, rule 6 (updater-written, working value) 14908
+   pilot-holda-u3c01-kinetic-energy-work-k2 / scenes.py / S08_SignOfWork: 55352 136 1 1500, 2 8755, 3 18345, 5 355, 7 3167, rule 3 136, rule 6 (updater-written, working value) 23094
+   pilot-holda-u3c01-kinetic-energy-work-k2 / scenes.py / S12_ThermalEnergy: 132040 0 1 780, 2 3990, 3 33688, 5 120, 7 5620, rule 6 (updater-written, working value) 87842
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 103578 832 2 1269, 3 4907, 5 43, 7 24191, interpolate older than k-1 832, rule 6 (updater-written, working value) 72336
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S02_VSquared: 65058 146 1 510, 2 466, 3 25597, 5 26, 7 15530, interpolate older than k-1 136, rule 4 10, rule 6 (updater-written, working value) 22783
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S08_WorkEnergyTheorem: 240370 457 1 420, 2 3368, 3 83227, 5 50, 7 92667, interpolate older than k-1 447, rule 4 10, rule 6 (updater-written, working value) 60181
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S09_AreaUnderGraph: 735555 89 1 384, 2 932, 3 64477, 5 52, 7 32647, interpolate older than k-1 77, rule 4 12, rule 6 (updater-written, working value) 636974
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S13_WhereItGoes: 292020 58 1 386, 2 1124, 3 44760, 5 51, 7 163156, interpolate older than k-1 58, rule 6 (updater-written, working value) 82485
+   pilot-holdb-u3c01-kinetic-energy-work-k1 / scenes.py / S14_Payoff: 109111 868 1 24, 2 4523, 3 15374, 5 183, 7 48199, interpolate older than k-1 789, rule 3 79, rule 6 (updater-written, working value) 39940
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S01_Hook: 90862 1546 1 45, 2 2848, 3 12295, 5 137, 7 41315, interpolate older than k-1 1546, rule 6 (updater-written, working value) 32676
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S02_DeriveWork: 4262 0 1 293, 3 891, rule 6 (updater-written, working value) 3078
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S04_Frames: 192899 1990 1 7840, 2 3571, 3 24048, 5 150, 7 100964, interpolate older than k-1 1990, rule 6 (updater-written, working value) 54336
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S05_ForceAtAngle: 115080 114 1 2248, 2 805, 3 23218, 5 23, 7 6061, interpolate older than k-1 114, rule 6 (updater-written, working value) 82611
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S06_Perpendicular: 111773 1105 1 6756, 2 5381, 3 12870, 5 229, 7 56400, interpolate older than k-1 1018, rule 3 87, rule 6 (updater-written, working value) 29032
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S07_StoppingDistance: 6318 0 1 376, 3 202, rule 6 (updater-written, working value) 5740
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S08_AreaUnderGraph: 24544 305 1 388, 2 1160, 3 6087, 5 48, 7 13099, interpolate older than k-1 305, rule 6 (updater-written, working value) 3457
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S09_NetWork: 2517 0 1 60, 3 47, rule 6 (updater-written, working value) 2410
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S11_WhereEnergyGoes: 49307 559 1 960, 2 1003, 3 7073, 5 73, 7 27228, interpolate older than k-1 559, rule 6 (updater-written, working value) 12411
+   pilot-holdb-u3c01-kinetic-energy-work-k2 / scenes.py / S12_Payoff: 99887 373 2 682, 3 13528, 5 47, 7 52019, interpolate older than k-1 373, rule 6 (updater-written, working value) 33238
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 108851 89 2 217, 3 13668, 5 5, 7 64193, rule 4 89, rule 6 (updater-written, working value) 30679
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S04_WorkDefined: 84941 273 1 39, 2 160, 3 13430, 5 8, 7 57696, rule 4 273, rule 6 (updater-written, working value) 13335
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S05_AngleSweep: 289106 75 1 5885, 3 21455, 7 223375, rule 4 75, rule 6 (updater-written, working value) 38316
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S06_WorkEnergyTheorem: 153422 271 2 572, 3 22192, 5 22, 7 93934, interpolate older than k-1 64, rule 4 207, rule 6 (updater-written, working value) 36431
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S08_Conservative: 212712 114 2 1127, 3 19350, 5 49, 7 103378, rule 4 114, rule 6 (updater-written, working value) 88694
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S09_Thermal: 183603 309 1 120, 2 1165, 3 21690, 5 41, 7 118965, rule 4 309, rule 6 (updater-written, working value) 41313
+   pilot-r1a-u3c01-kinetic-energy-work-k1 / scenes.py / S10_Payoff: 275602 391 2 369, 3 48114, 5 15, 7 185291, rule 4 391, rule 6 (updater-written, working value) 41422
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 43025 362 2 1945, 3 15382, 5 125, 7 1077, rule 3 28, rule 4 334, rule 6 (updater-written, working value) 24134
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S03_Frames: 77636 0 1 2652, 2 2530, 3 33087, 5 110, 7 823, rule 6 (updater-written, working value) 38434
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S04_WorkAlongMotion: 106159 16 1 198, 2 1638, 3 57929, 5 68, 7 877, rule 3 2, rule 4 14, rule 6 (updater-written, working value) 45433
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S06_ZeroWork: 76214 28 2 629, 3 20131, 5 37, 7 371, rule 4 28, rule 6 (updater-written, working value) 55018
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S08_WorkEnergyTheorem: 89761 24 2 2366, 3 60782, 5 91, 7 755, rule 4 24, rule 6 (updater-written, working value) 25743
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S09_SameAreaSameSpeed: 50368 73 3 20829, 7 371, rule 4 73, rule 6 (updater-written, working value) 29095
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S10_RoundTrip: 124320 65 1 459, 2 8903, 3 62139, 5 274, 7 3823, rule 4 65, rule 6 (updater-written, working value) 48657
+   pilot-r1b-u3c01-kinetic-energy-work-k1 / scenes.py / S11_WhereItGoes: 194544 2 2 6809, 3 122242, 5 270, 7 22286, rule 4 2, rule 6 (updater-written, working value) 42935
+   pilot-spot55b-u3c01-kinetic-energy-work-k1 / scenes.py / S08_HookPayoff: 71008 0 1 910, 2 725, 3 5584, 5 25, 7 454, rule 6 (updater-written, working value) 63310
+   pilot-spot55b-u3c01-kinetic-energy-work-k2 / scenes.py / S01_Hook: 29148 0 7 3, rule 6 (updater-written, working value) 29145
+   pilot-spot55b-u3c01-kinetic-energy-work-k2 / scenes.py / S13_Echo: 118606 0 2 2553, 3 44365, 5 111, 7 725, rule 6 (updater-written, working value) 70852
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 46839 156 2 984, 3 11265, 5 24, 7 22981, rule 4 156, rule 6 (updater-written, working value) 11429
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S02_EveryMeter: 34831 244 1 487, 2 1358, 3 9794, 4 3, 5 65, 7 12109, rule 3 15, rule 4 226, rule 6 (updater-written, working value) 10774
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S05_Frames: 65371 368 1 540, 2 423, 3 11344, 5 15, 7 38797, rule 4 368, rule 6 (updater-written, working value) 13884
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S07_Area: 18689 174 1 311, 2 1337, 3 9001, 5 47, 7 4419, rule 3 6, rule 4 168, rule 6 (updater-written, working value) 3400
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S08_NetWork: 13119 343 1 121, 2 654, 3 3223, 5 36, 7 5878, rule 3 10, rule 4 333, rule 6 (updater-written, working value) 2864
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S09_RoundTrip: 82885 168 1 1170, 2 327, 3 14404, 5 13, 7 47798, rule 4 168, rule 6 (updater-written, working value) 19005
+   pilot-spot55d-u3c01-kinetic-energy-work-k1 / scenes.py / S11_Payoff: 58340 340 1 152, 2 684, 3 11870, 5 18, 7 29622, rule 3 8, rule 4 332, rule 6 (updater-written, working value) 15654
+   pilot-spot55d-u3c01-kinetic-energy-work-k2 / scenes.py / S01_Hook: 72030 131 1 2, 2 1190, 3 9126, 5 54, 7 46020, rule 3 14, rule 4 117, rule 6 (updater-written, working value) 15507
+   pilot-spot55d-u3c01-kinetic-energy-work-k2 / scenes.py / S02_PushAlongLine: 37775 30 3 15634, 7 14958, rule 4 30, rule 6 (updater-written, working value) 7153
+   pilot-spot55d-u3c01-kinetic-energy-work-k2 / scenes.py / S07_HookResolved: 111534 54 1 108, 2 860, 3 8873, 5 52, 7 74222, rule 3 10, rule 4 44, rule 6 (updater-written, working value) 27365
+   pilot-spot55d-u3c01-kinetic-energy-work-k2 / scenes.py / S13_Payoff: 55186 59 2 609, 3 9308, 5 21, 7 28920, rule 4 59, rule 6 (updater-written, working value) 16269
+   pilot-spot55e-u3c01-kinetic-energy-work-k1 / scenes.py / S10_Payoff: 257870 2931 1 7526, 2 11089, 3 60273, 5 711, 7 146019, interpolate older than k-1 2586, rule 3 319, rule 4 26, rule 6 (updater-written, working value) 29321
+   pilot-spot55e-u3c01-kinetic-energy-work-k2 / scenes.py / S02_ForceTimesDistance: 36101 111 2 3746, 3 17725, 5 117, 7 1684, interpolate older than k-1 84, rule 3 27, rule 6 (updater-written, working value) 12718
+   pilot-spot55f-u3c01-kinetic-energy-work-k2 / scenes.py / S08_AreaGraph: 32332 871 1 939, 2 4964, 3 7977, 4 12, 5 215, 7 13029, interpolate older than k-1 811, rule 3 48, rule 6 (updater-written, working value) 4337
+   pilot-spot55f-u3c01-kinetic-energy-work-k2 / scenes.py / S09_FrictionExample: 25503 2184 1 62, 2 1512, 3 11034, 5 106, 7 4118, interpolate older than k-1 266, rule 3 4, rule 4 1914, rule 6 (updater-written, working value) 6487
+   pilot-spot55f-u3c01-kinetic-energy-work-k2 / scenes.py / S11_Conservative: 72304 1380 1 1167, 2 3690, 3 15104, 4 2, 5 222, 7 37872, interpolate older than k-1 1334, rule 3 44, rule 6 (updater-written, working value) 12869
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S01_Hook: 75311 2198 1 1359, 3 1222, 7 52743, rule 4 2198, rule 6 (updater-written, working value) 17789
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S02_PushAlong: 33330 384 1 946, 2 620, 3 5286, 5 16, 7 18063, rule 4 384, rule 6 (updater-written, working value) 8015
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S05_FrameDependence: 146763 1205 1 4107, 2 668, 3 16051, 5 70, 7 89210, rule 3 16, rule 4 1189, rule 6 (updater-written, working value) 35452
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S07_AreaUnderGraph: 40938 52 1 463, 2 1025, 3 2449, 5 160, 7 22632, rule 3 52, rule 6 (updater-written, working value) 14157
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S08_WorkEnergyTheorem: 53321 117 1 176, 2 205, 3 5447, 5 5, 7 10217, rule 4 117, rule 6 (updater-written, working value) 37154
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S10_FrictionDissipates: 18722 271 1 1384, 2 402, 3 4560, 4 2, 5 25, 7 7106, rule 3 4, rule 4 265, rule 6 (updater-written, working value) 4974
+   pilot-spot55g-u3c01-kinetic-energy-work-k1 / scenes.py / S11_Payoff: 77089 2955 1 1215, 3 3482, 7 47740, rule 4 2955, rule 6 (updater-written, working value) 21697
+   pilot-walka-u3c01-kinetic-energy-work-k2 / scenes.py / S09_AreaIdea: 13019 20 1 320, 2 420, 3 3077, 5 12, 7 5212, rule 4 20, rule 6 (updater-written, working value) 3958
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S01_Hook: 115232 326 1 710, 2 2088, 3 13611, 5 119, 7 20596, rule 4 326, rule 6 (updater-written, working value) 77782
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S03_HowOften: 26197 6 1 306, 2 321, 3 7173, 4 1, 5 15, 7 204, rule 3 5, rule 6 (updater-written, working value) 18172
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S04_ManyMolecules: 129460 62 2 3979, 3 3448, 5 239, 7 19019, rule 3 62, rule 6 (updater-written, working value) 102713
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S06_HeatTheCan: 91098 298 1 3018, 2 3114, 3 17131, 5 402, 7 29660, rule 3 92, rule 4 206, rule 6 (updater-written, working value) 37475
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S07_AbsoluteZero: 106113 4102 1 665, 3 3034, 5 4, 7 36143, rule 4 4102, rule 6 (updater-written, working value) 62165
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S08_TemperatureIsEnergy: 25758 54 2 2970, 3 728, 5 257, 7 4225, rule 3 54, rule 6 (updater-written, working value) 17524
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S09_SpeedDistribution: 142492 103 1 711, 2 4250, 3 12930, 5 343, 7 25399, rule 3 103, rule 6 (updater-written, working value) 98756
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S10_IdealGasLaw: 97766 6178 1 450, 2 1426, 3 13951, 5 157, 7 23613, rule 4 6178, rule 6 (updater-written, working value) 51991
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S11_PVGraph: 140112 91 1 2077, 2 4634, 3 28767, 5 289, 7 4471, rule 3 91, rule 6 (updater-written, working value) 99783
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S13_Payoff: 413366 11636 1 3312, 2 1892, 3 51134, 5 217, 7 181003, interpolate older than k-1 179, rule 4 11457, rule 6 (updater-written, working value) 164172
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S01_Hook: 28818 12 1 239, 3 1463, 7 2760, rule 4 12, rule 6 (updater-written, working value) 24344
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S03_HitsPerSecond: 25862 31 2 522, 3 7041, 5 93, 7 819, rule 3 31, rule 6 (updater-written, working value) 17356
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S04_ManyMolecules: 20826 15 1 498, 2 379, 3 1237, 5 15, 7 2341, rule 3 9, rule 4 6, rule 6 (updater-written, working value) 16341
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S06_SqueezeTheBox: 138616 33 1 1645, 2 399, 3 23546, 4 1, 5 7, 7 61493, rule 4 32, rule 6 (updater-written, working value) 51493
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S07_HeatTheFlask: 13006 237 1 468, 2 88, 3 2733, 5 3, 7 3835, rule 4 237, rule 6 (updater-written, working value) 5642
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S08_AbsoluteZero: 27017 10 1 1268, 2 456, 3 3077, 5 20, 7 242, rule 3 10, rule 6 (updater-written, working value) 21944
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S11_SpeedSpread: 98970 12 1 1709, 3 7950, 7 22572, rule 4 12, rule 6 (updater-written, working value) 66727
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S12_LightAndHeavy: 43603 0 1 90, 3 2897, rule 6 (updater-written, working value) 40616
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S14_Payoff: 32865 0 3 973, rule 6 (updater-written, working value) 31892
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S01_Hook: 53168 210 1 841, 2 52, 3 8197, 5 7, 7 17532, rule 4 210, rule 6 (updater-written, working value) 26329
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S02_OneMolecule: 77122 27 1 30, 2 1385, 3 21400, 5 69, 7 957, rule 3 27, rule 6 (updater-written, working value) 53254
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S03_ManyMolecules: 97248 401 1 754, 2 480, 3 6947, 5 16, 7 10461, rule 3 9, rule 4 392, rule 6 (updater-written, working value) 78189
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S05_AbsoluteZero: 173411 1404 1 4373, 2 343, 3 36769, 5 12, 7 101456, rule 4 1404, rule 6 (updater-written, working value) 29054
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S08_SpeedDistribution: 126387 604 1 3096, 2 773, 3 13427, 5 85, 7 25999, rule 3 28, rule 4 576, rule 6 (updater-written, working value) 82403
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S11_Isotherms: 276202 3219 1 4064, 2 181, 3 38059, 4 6, 5 17, 7 150563, rule 4 3213, rule 6 (updater-written, working value) 80099
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S12_TirePayoff: 75817 1614 1 408, 3 14125, 5 12, 7 22899, rule 4 1614, rule 6 (updater-written, working value) 36759
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S13_Echo: 24186 0 1 75, 3 1245, 7 154, rule 6 (updater-written, working value) 22712
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S02_IntoTheTire: 30746 65 2 207, 3 959, 5 12, 7 430, rule 3 3, rule 4 62, rule 6 (updater-written, working value) 29073
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S04_HitRate: 2875 0 1 37, 3 981, rule 6 (updater-written, working value) 1857
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S05_TwiceAsFast: 1602 0 3 24, rule 6 (updater-written, working value) 1578
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S06_ManyMolecules: 79016 52 3 7668, 7 159, rule 4 52, rule 6 (updater-written, working value) 71137
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S08_WhereIsTemperature: 17951 774 1 1148, 3 5873, 5 7, 7 7677, rule 4 774, rule 6 (updater-written, working value) 2472
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S10_TemperatureIsEnergy: 36308 518 1 310, 3 6950, 5 6, 7 8241, interpolate older than k-1 9, rule 4 509, rule 6 (updater-written, working value) 20283
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S11_SpeedSpread: 77756 315 1 1213, 2 274, 3 8748, 5 11, 7 12094, rule 3 1, rule 4 314, rule 6 (updater-written, working value) 55101
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S14_Isotherms: 55217 1348 1 1350, 2 58, 3 11754, 5 8, 7 24452, rule 4 1348, rule 6 (updater-written, working value) 16247
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S15_TirePayoff: 54591 1215 1 434, 3 12856, 5 7, 7 20956, rule 4 1215, rule 6 (updater-written, working value) 19123
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S01_Hook: 59470 39 1 314, 3 2805, 7 18550, rule 4 39, rule 6 (updater-written, working value) 37762
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S04_ManyMolecules: 691501 6 1 118, 3 4044, 7 3058, rule 4 6, rule 6 (updater-written, working value) 684275
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S09_SpeedDistribution: 59078 33 1 975, 2 1210, 3 7792, 5 74, 7 12801, rule 3 13, rule 4 20, rule 6 (updater-written, working value) 36193
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S10_PVGraph: 209054 62 1 2920, 2 1229, 3 21866, 5 10, 7 101137, rule 4 62, rule 6 (updater-written, working value) 81830
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1 / scenes.py / S11_TirePayoff: 88285 44 1 150, 3 6262, 7 35847, rule 4 44, rule 6 (updater-written, working value) 45982
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S01_Hook: 40995 0 7 15, rule 6 (updater-written, working value) 40980
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S03_RoundTrip: 3068 0 1 74, 3 1447, rule 6 (updater-written, working value) 1547
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S04_ManyMolecules: 245321 0 7 2589, rule 6 (updater-written, working value) 242732
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S06_Boyle: 86089 0 1 1724, 2 670, 3 19248, 5 26, 7 1925, rule 6 (updater-written, working value) 62496
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S07_AbsoluteZero: 86624 0 1 799, 2 658, 3 16619, 5 26, 7 6878, rule 6 (updater-written, working value) 61644
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S08_TemperatureIsEnergy: 49652 0 1 551, 2 1015, 3 15814, 5 29, 7 1246, rule 6 (updater-written, working value) 30997
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S09_SpeedDistribution: 128782 0 1 1138, 2 290, 3 15676, 5 10, 7 180, rule 6 (updater-written, working value) 111488
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S10_LightAndHeavy: 53100 0 rule 6 (updater-written, working value) 53100
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2 / scenes.py / S13_TirePayoff: 71236 38 1 807, 2 2425, 3 15177, 5 149, 7 2598, rule 3 38, rule 6 (updater-written, working value) 50042
+   precalc-unit-circle-voiceB / scenes.py / S07_WrapTheLine: 43516 100 1 3822, 3 23947, 7 262, rule 4 100, rule 6 (updater-written, working value) 15385
+   regress-c414-04b306b4-eval75-es6jwg / scene.py / HeatSpeedsReaction: 115319 12 1 243, 3 16151, 7 13818, rule 4 12, rule 6 (updater-written, working value) 85095
+   regress-c416-581d9246-eval23-4wqm8h / S01_Hook.py / S01_Hook: 23001 32 1 2062, 2 245, 3 14822, 5 14, 7 3531, rule 3 3, rule 4 29, rule 6 (updater-written, working value) 2295
+   regress-c416-581d9246-eval23-4wqm8h / S06_CosineCheck.py / S06_CosineCheck: 4010 0 1 957, 3 989, rule 6 (updater-written, working value) 2064
+   regress-c416-581d9246-eval23-4wqm8h / S07_Payoff.py / S07_Payoff: 55902 3 1 8240, 2 484, 3 20328, 4 1, 5 20, 7 12326, rule 3 2, rule 6 (updater-written, working value) 14501
+   regress-cand-91f7c536-eval69-dw8zpk / scene.py / S07_TestCharge: 1039 0 1 195, 3 3, rule 6 (updater-written, working value) 841
+   regress-cand-abdfd910-eval75-qs1fut / scene.py / S01_Hook: 6210 0 1 1709, 3 458, 7 1474, rule 6 (updater-written, working value) 2569
+   regress-cand-abdfd910-eval75-qs1fut / scene.py / S06_Payoff: 1734 0 7 41, rule 6 (updater-written, working value) 1693
+   regress-g2-w3-eval921-kjdll9 / scene.py / OctreeScene: 89243 0 1 31824, 3 2101, 7 23644, rule 6 (updater-written, working value) 31674
+   regress-g2-w5-eval926-94e87j / S02_CountTheBox.py / S02_CountTheBox: 83643 4805 1 5366, 2 156, 3 65685, 5 5279, 7 80, interpolate older than k-1 4805, rule 6 (updater-written, working value) 2272
+   regress-g2-w5-eval926-94e87j / S03_RepeatingBox.py / S03_RepeatingBox: 48662 901 1 3541, 2 31, 3 41187, 5 462, interpolate older than k-1 827, rule 4 74, rule 6 (updater-written, working value) 2540
+   regress-g2-w5-eval926-94e87j / S04_SimpleCubic.py / S04_SimpleCubic: 32551 226 1 4029, 2 7, 3 23751, 5 247, 7 1659, interpolate older than k-1 226, rule 6 (updater-written, working value) 2632
+   regress-g2-w5-eval926-94e87j / S05_BodyCentred.py / S05_BodyCentred: 3021 0 1 135, 3 1288, rule 6 (updater-written, working value) 1598
+   regress-g2-w5-eval926-94e87j / S06_FaceCentred.py / S06_FaceCentred: 33031 833 1 2266, 2 34, 3 26081, 5 935, interpolate older than k-1 833, rule 6 (updater-written, working value) 2882
+   regress-g2-w5-eval926-94e87j / S07_EdgeShare.py / S07_EdgeShare: 10208 0 1 1425, 3 6863, rule 6 (updater-written, working value) 1920
+   regress-g2-w5-eval926-94e87j / S08_Checkerboard.py / S08_Checkerboard: 62957 2071 1 5272, 2 50, 3 50453, 5 1687, interpolate older than k-1 2071, rule 6 (updater-written, working value) 3424
+   regress-g2-w5-eval926-94e87j / S09_SaltCounts.py / S09_SaltCounts: 59559 0 1 6714, 3 50421, rule 6 (updater-written, working value) 2424
+   regress-g2-w5-eval926-94e87j / S10_Recap.py / S10_Recap: 39088 172 1 2616, 2 5, 3 30477, 5 240, interpolate older than k-1 172, rule 6 (updater-written, working value) 5578
+   regress-g2-w5-eval927-tz2rpp / S07_WaterSorts.py / S07_WaterSorts: 1373068 10 1 2726, 3 22999, 7 540614, rule 3 7, rule 4 3, rule 6 (updater-written, working value) 806719
+   regress-g2-w7-eval934-8yldrw / S07_FourthElectron.py / S07_FourthElectron: 67498 71 1 188, 2 23, 3 785, 5 3, 7 124, rule 3 1, rule 4 70, rule 6 (updater-written, working value) 66304
+   regress-g2-w7-eval934-8yldrw / scene.py / S07_FourthElectron: 67498 71 1 188, 2 23, 3 785, 5 3, 7 124, rule 3 1, rule 4 70, rule 6 (updater-written, working value) 66304
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S03_WhereSineLives: 42055 0 1 6654, 3 12631, 7 2, rule 6 (updater-written, working value) 22768
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S04_Nudge: 9216 8 1 504, 3 4760, 7 41, rule 4 8, rule 6 (updater-written, working value) 3903
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S05_TangentStep: 45978 0 1 5348, 3 10351, 7 7376, rule 6 (updater-written, working value) 22903
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S06_SimilarTriangles: 126344 42 1 6602, 3 30735, 7 21607, interpolate older than k-1 42, rule 6 (updater-written, working value) 67358
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S07_Formalize: 48524 19 1 6845, 3 6192, 7 10642, interpolate older than k-1 1, rule 4 18, rule 6 (updater-written, working value) 24826
+   regress-pin-e3a922fd-eval23-wqm4jl / scenes.py / S08_Echo: 136015 18 1 5278, 2 58, 3 26235, 5 2, 7 10945, rule 4 18, rule 6 (updater-written, working value) 93479

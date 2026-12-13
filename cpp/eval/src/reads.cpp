@@ -490,7 +490,13 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
       Taint t;
       each_source(
           *comp, *reads->Get(r), children, warped, [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
-          [&](std::uint32_t node) { of_roots(roots.of_geometry(node), t); },
+          [&](std::uint32_t node) {
+            of_roots(roots.of_geometry(node), t);
+            // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
+            if (const S::Path2D* path = comp->nodes()->Get(node)->kind_as_Path2D();
+                path && path->source_type() == S::PathSource::StepTrail)
+              t.time = true;
+          },
           [&](std::uint32_t node) { placed(node, t); });
       if (!(t == taint[r])) {
         taint[r] = t;
@@ -895,6 +901,7 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
                              const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
                              const std::function<const Mat4&(std::uint32_t)>& in_frame) {
   constexpr double inf = std::numeric_limits<double>::infinity();
+  constexpr double nan = std::numeric_limits<double>::quiet_NaN();
   std::array<double, 3> lo{inf, inf, inf}, hi{-inf, -inf, -inf};
   auto add = [&](double x, double y, double z) {
     if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z)) return;
@@ -905,6 +912,30 @@ std::array<double, 6> box_of(std::uint32_t node, bool anchors, const NodeAt& at,
   subtree(node, children, sub);
   for (std::uint32_t m : sub) {
     const EvaluatedNode& n = at(m);
+    if (n.geometry.kind == NodeGeometry::Kind::Trail) {  // C3 V7: its drawn window's points (trail.h)
+      const Bounds& b = n.geometry.window_bounds;
+      if (std::isnan(b.min[0])) return {nan, nan, nan, nan, nan, nan};  // not baked yet: nothing stands in
+      const Mat4& w = in_frame ? in_frame(m) : n.world;
+      // Where each output coordinate takes one input coordinate, the window's box carried through is
+      // the box of its points carried through (O(1) at keep 0). Else its points, one by one: the
+      // range's, then its head (`path` gives the whole polyline's points).
+      const bool aligned = (w[0] == 0 || w[4] == 0) && (w[1] == 0 || w[5] == 0) && (w[2] == 0 || w[6] == 0);
+      const auto p = aligned ? std::nullopt : path(m);
+      auto put = [&](double x, double y) {
+        add(w[0] * x + w[4] * y + w[12], w[1] * x + w[5] * y + w[13], w[2] * x + w[6] * y + w[14]);
+      };
+      if (p && n.geometry.last > 0) {
+        for (std::uint64_t j = n.geometry.first - 1; j <= n.geometry.last && 2 * j + 1 < p->points.size(); ++j)
+          put(p->points[2 * j], p->points[2 * j + 1]);
+        if (n.geometry.head) put(n.geometry.head_point[0], n.geometry.head_point[1]);
+      } else if (!p) {
+        if (const Bounds wb = world_bounds(b, w); !wb.empty()) {
+          add(wb.min[0], wb.min[1], wb.min[2]);
+          add(wb.max[0], wb.max[1], wb.max[2]);
+        }
+      }
+      continue;
+    }
     if (const auto p = path(m)) {
       const Mat4& w = in_frame ? in_frame(m) : n.world;
       auto put = [&](std::size_t k) {

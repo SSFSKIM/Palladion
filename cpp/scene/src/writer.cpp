@@ -24,6 +24,7 @@
 
 #include "palladion/eval/curve_clip.h"
 #include "palladion/eval/lattice_lines.h"
+#include "palladion/eval/trail.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
 
@@ -245,6 +246,14 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
     if (!source) return std::nullopt;
     if (memos && memos->narrow.on()) return narrowed(n, i, resource_identity(n.geometry.resource), false);
     return generated(*source);
+  }
+  if (n.geometry.kind == NodeGeometry::Kind::Trail) {
+    // C3 V7's trail (Realizer::geometry): shown whole, its polyline's hash as a resource; else the
+    // range materialised, generated. No range: no draw. Neither memo nor constant slot serves it.
+    const std::optional<eval::TrailRange> range = eval::held_range(*prep(i).trail, n.geometry);
+    if (!range) return std::nullopt;
+    if (range->whole()) return GeometryRef::resource(range->resource);
+    return generated(*eval::materialise_trail(*range));
   }
   if (n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) return std::nullopt;
   const bool clipped = prep(i).clipped_curve;  // a plot cut to the view
@@ -574,6 +583,7 @@ bool Writer::keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Ma
       if (prep(i).clipped_curve) return false;
       break;
     case NodeGeometry::Kind::PathResource:
+    case NodeGeometry::Kind::Trail:  // C3 V7: as a resource, its whole polyline's bounds
       break;
     default:
       return true;
@@ -607,6 +617,19 @@ bool Writer::rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::
     else
       in.data = prep(i).path_data_at(n);
     if (!in.path && !in.data) return false;
+    in.bounds = n.local_bounds;
+  } else if (n.geometry.kind == NodeGeometry::Kind::Trail) {
+    // C3 V7's trail, as Realizer::rebased_draws: no held range draws nothing (no decision); shown
+    // whole, its polyline as a resource; else the range materialised. Its bounds are the whole
+    // polyline's (the switch's and the cull's superset).
+    const std::optional<eval::TrailRange> range = eval::held_range(*prep(i).trail, n.geometry);
+    if (!range) return false;
+    if (range->whole()) {
+      in.data = range->data;
+    } else {
+      cut = eval::materialise_trail(*range);
+      in.path = cut.get();
+    }
     in.bounds = n.local_bounds;
   } else {
     return false;

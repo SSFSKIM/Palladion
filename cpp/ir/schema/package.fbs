@@ -295,9 +295,28 @@ table LatticeLines {
   ratios:[uint] (id: 10);
 }
 
+/// A path drawn from a track of StepClips' baked samples (C3 V7: Manim's TracedPath, and any
+/// stepped state's history). `track` holds only StepClips (two or more components), in time
+/// order: the trail's points are components 0 and 1 of samples 1.. of each, in this node's
+/// local units, joined across clips (a gap between clips is one straight segment, as Manim's
+/// trail crosses a play that suspends it). The build writes them as one open polyline, the first
+/// point doubled (Manim's degenerate first curve), a hash-addressed PathData named in
+/// Baked.trails. At time t the path is its segments max(1, c - keep + 1)..c, with c the samples
+/// reached by t (k = floor((t - start) / frame) in integer Flicks within a clip, capped at its N;
+/// held across a gap); nothing when c = 0; `keep` = 0 keeps every segment. At a shutter step
+/// inside a clip a final LineTo goes to the holder's playback value there (sample c mixed with
+/// sample c + 1, as the clip's own playback mixes them). The whole polyline's bounds are K5.d's
+/// switch's. Refused: a track with a clip that is not a StepClip, or with fewer than 2
+/// components; a track of this node; a step or spring that reads this node's geometry or box
+/// (BAKE_INPUT_UNAVAILABLE).
+table StepTrail {
+  track:uint (id: 0);
+  keep:uint (id: 1);
+}
+
 /// Geometry sources are an extensible union (FD4): a path deformed through ExprIR
 /// is an appended member, and what a path is does not change.
-union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines }
+union PathSource { PathResource, ParametricCurve, SampledCurve, ExprPath, Morph, LatticeLines, StepTrail }
 
 /// How TrimStart and TrimEnd measure a path (C3 AD8).
 enum TrimMode : ubyte {
@@ -1094,6 +1113,14 @@ table MorphBake {
   data:ResourceRef (id: 1);
 }
 
+/// A StepTrail node's polyline, written by the build's trail stage from its track's baked
+/// samples (package.fbs StepTrail): `path` names a PathData resource, one MoveTo then LineTos,
+/// in the node's local units.
+table BakedTrail {
+  node:uint (id: 0);
+  path:ResourceRef (id: 1);
+}
+
 /// A node's travel between layout slots over a declared span (C3 Z6). At a time t
 /// with `start` <= frame(t) < `until`, the node's layout origin is
 ///   from + (to - from) * rate(p),   p = (t - t(start)) / (t(end) - t(start)),
@@ -1123,6 +1150,7 @@ table Baked {
   layout:[LayoutBox] (id: 4);
   morphs:[MorphBake] (id: 5);        // by node
   layout_travel:[LayoutTravel] (id: 6);  // by node, then start
+  trails:[BakedTrail] (id: 7);           // by node, unique, as morphs
 }
 
 table BuildInfo {

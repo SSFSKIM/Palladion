@@ -4,7 +4,10 @@
 #pragma once
 #include <gtest/gtest.h>
 
+#include <cstdint>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "palladion/eval/reads.h"
@@ -62,6 +65,61 @@ inline void styled(Package& s, std::uint32_t n, double width = 0.05, double fill
   s.base(n, P::StrokeColor, constant({0.9, 0.9, 0.9}));
   s.base(n, P::StrokeWidth, constant({width}));
   s.base(n, P::StrokeOpacity, constant({1}));
+}
+
+/// C3 V7's trail as the SDK writes it (python/palladion/plot/trail.py): StepTrails whose hidden
+/// holder, a Tracker, is the first trail's child, stepped over two clips with a gap between them
+/// (frames [1, 6) and [9, 12) of 16), every sample moving on. One trail keeps every segment and one
+/// keeps `keep`; a square is placed at their boxes (box reads, so each trail's window is kept).
+/// `clips`, when given, takes the clips' frames. With `far`, the trails are under a view group, in
+/// a group 2,000 units out, so every frame they draw in is past K5.d's switch. With `pan`, they are
+/// under a view group that pans over the scene's 16 frames, in view and not past the switch. The
+/// first trail sets its TrimEnd at its default, which is no trim (and no path operation).
+inline std::unique_ptr<Built> trailed(std::uint32_t keep = 3,
+                                      std::vector<std::pair<std::int64_t, std::int64_t>>* clips = nullptr,
+                                      bool far = false, bool pan = false) {
+  Package s;
+  Spans span{s, {}};
+  std::uint32_t parent = 0, frame = eval::kWorldFrame;  // the box reads framed at the view group, if any
+  if (far || pan) {
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    frame = view;
+    parent = s.group(view);
+    if (far) s.base(parent, P::Translation, constant({2000, 0, 0}));
+    if (pan) s.tween(view, P::Translation, span(0, 16), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
+  }
+  auto trail = [&](std::uint32_t k) {
+    S::StepTrailT st;
+    st.keep = k;
+    S::Path2DT path;
+    path.source.Set(std::move(st));
+    S::NodeKindUnion u;
+    u.Set(std::move(path));
+    const std::uint32_t n = s.add(std::move(u), parent, "TracedPath");
+    styled(s, n, 0.04, 0);
+    return n;
+  };
+  const std::uint32_t all = trail(0), last = trail(keep);
+  s.base(all, P::TrimEnd, constant({1}));
+  const std::uint32_t holder = tracker(s, all);
+  s.base(holder, P::Value, constant({0.25, -0.5}));
+  const E progress = s.b.param(0), x = s.b.param(1), y = s.b.param(2), dt = s.b.param(4);
+  for (const auto& [from, length] : {std::pair<std::int64_t, std::int64_t>{1, 5}, {9, 3}}) {
+    s.step(holder, P::Value, span(from, length), {(x + dt + 0.125 * progress).id, (0.5 * y + progress).id});
+    if (clips) clips->emplace_back(from, from + length);
+  }
+  for (std::uint32_t t = 0; t < s.pkg->composition->tracks.size(); ++t)  // the trails name the holder's track
+    if (s.pkg->composition->tracks[t]->node == holder)
+      for (std::uint32_t n : {all, last}) s.pkg->composition->nodes[n]->kind.AsPath2D()->source.AsStepTrail()->track = t;
+  const auto dot = s.path(0, unit_square());
+  styled(s, dot, 0.02);
+  s.base(dot, P::Scale, constant({0.1, 0.1, 1}));
+  s.base(dot, P::Translation,
+         expr({read(s, last, C::AnchorBox, 3, P::Translation, false, frame).id,
+               read(s, all, C::AnchorBox, 4, P::Translation, false, frame).id, s.b.constant(0).id}));
+  span.finish(16);
+  return build(s);
 }
 
 /// A direct check's bar: ok() (no differing frame, no one-sided refusal, no class split or merged).

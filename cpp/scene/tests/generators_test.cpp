@@ -356,6 +356,7 @@ std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
   }
   out.emplace_back("lattice-zoom", lattice(true));
   out.emplace_back("trim", cut(P::TrimEnd));
+  out.emplace_back("step-trail", trailed());  // C3 V7's trail, once in the thread-deal grid
   return out;
 }
 
