@@ -986,15 +986,29 @@ def _libm() -> dict[int, Callable]:
     return out
 
 
-_EVAL = {
+class _Eval(dict):
+    """The value rules by op. The C library's (_libm) are bound at the first op that needs one,
+    so importing the package loads no ctypes."""
+
+    bound = False
+
+    def __missing__(self, op):
+        if not self.bound:
+            self.bound = True
+            self.update(_libm())
+            if op in self:
+                return self[op]
+        raise KeyError(op)
+
+
+_EVAL = _Eval({
     Op.Add: lambda a, b: _f(a) + _f(b), Op.Sub: lambda a, b: _f(a) - _f(b), Op.Mul: lambda a, b: _f(a) * _f(b),
     Op.Div: lambda a, b: np.true_divide(_f(a), _f(b)), Op.Neg: lambda a: -_f(a),
-    **_libm(),
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
-}
+})
 
 
 def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
