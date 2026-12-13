@@ -283,12 +283,58 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
             continue;
           }
           const auto bytes = read_metallibs(dir, mods, &e);
-          ASSERT_EQ(bytes.size(), mods.size()) << "setting " << setting << ": " << e;
+          EXPECT_EQ(bytes.size(), mods.size()) << "setting " << setting << ": " << e;
+          if (bytes.size() != mods.size()) continue;  // non-fatal: every setting's lines print
           const DataToLibrary l = data_to_library(mods, bytes);
           EXPECT_EQ(l.error, "") << "setting " << setting;
           EXPECT_EQ(l.libraries, mods.size()) << "setting " << setting;
           std::printf("graph-check library from data under validation, salt 0x%08x, setting %s: %zu of %zu modules' "
                       "metallibs loaded, every entry present\n", kFixedSalt, setting.c_str(), l.libraries, mods.size());
+          // MEASUREMENT BRANCH (N2's seam, testkit::useMetallib): the same libraries through the layer, on a device of
+          // their own under the same validation, each salted module handed its library before its first pipeline, then
+          // the salted class warmed and dispatched through the runs the text path's dispatched above. Required, by
+          // non-fatal expectations so every setting's line prints: every library loads (every module a load, none
+          // failed, no front end) and the class dispatches with no error. Printed and failing nothing: whether the
+          // digest equals the text path's (v.digest), with the compiler's version line the script recorded.
+          {
+            std::string why;
+            std::unique_ptr<gpu::Device> ld = testkit::open(testkit::options(), &why);
+            EXPECT_TRUE(ld) << "setting " << setting << ": no device for the layer's load: " << why;
+            if (!ld) continue;
+            testkit::Drained ld_drained(ld);
+            EXPECT_TRUE(validated(*ld)) << "setting " << setting;
+            std::size_t handed = 0;
+            for (std::size_t i = 0; i < mods.size(); ++i) {
+              std::string w;
+              if (testkit::useMetallib(*ld, mods[i]->id, bytes[i], &w)) ++handed;
+              else ADD_FAILURE() << "setting " << setting << ": " << w;
+            }
+            Exec lx;
+            lx.device = ld.get();
+            lx.kernels = true;
+            lx.registry = salted_snapshot;
+            std::string we;
+            lx.pipelines = Pipelines::warm(*salted_snapshot, *ld, nullptr, &we);
+            EXPECT_TRUE(lx.pipelines) << "setting " << setting << ": " << we;
+            Dispatched lv;
+            if (lx.pipelines) lv = dispatch_every(lx);
+            const testkit::CacheStats c = testkit::pipelineCacheStats(*ld);
+            EXPECT_EQ(c.frontEnds, 0u) << "setting " << setting << ": a module compiled its text";
+            EXPECT_EQ(c.dataLoadFailures, 0u) << "setting " << setting;
+            EXPECT_EQ(c.dataLoads - c.dataLoadFailures, mods.size()) << "setting " << setting;
+            EXPECT_EQ(lv.error, "") << "setting " << setting;
+            EXPECT_TRUE(lx.pipelines && lv.undispatched.empty()) << "setting " << setting;
+            EXPECT_TRUE(testkit::noErrors(*ld)) << "setting " << setting;
+            const std::string compiler = read(std::string(root) + "/compiler");
+            std::printf("graph-check metallib through the layer under validation, salt 0x%08x, setting %s (%s): %zu of "
+                        "%zu modules' libraries handed in; %llu loaded, %llu failed, %llu front ends; %zu of %zu "
+                        "pipelines dispatched; digest %016llx, %s the text path's %016llx%s%s\n",
+                        kFixedSalt, setting.c_str(), compiler.empty() ? "compiler version not recorded" : compiler.c_str(),
+                        handed, mods.size(), (unsigned long long)c.dataLoads, (unsigned long long)c.dataLoadFailures,
+                        (unsigned long long)c.frontEnds, lv.by_all, lv.held, (unsigned long long)lv.digest,
+                        lv.digest == v.digest ? "EQUAL to" : "NOT equal to", (unsigned long long)v.digest,
+                        we.empty() ? "" : "; the warm failed: ", we.c_str());
+          }
         }
         EXPECT_GT(settings, 0u) << "the offline-library directory names no setting";
       } else {
