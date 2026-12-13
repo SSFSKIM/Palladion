@@ -356,6 +356,7 @@ class Preparer {
   void ops_on_resource(std::uint32_t i) {
     NodePrep& p = e_.nodes[i];
     p.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*p.path_data));
+    prepare_ops_source(p.ops, p.ops_source);  // its spline, made here and not per frame (C3 V7's lift 1)
     const bool varies = path_ops_tracked_.count(i) || p.base[std::size_t(S::PropertyId::TrimStart)].program ||
                         p.base[std::size_t(S::PropertyId::TrimEnd)].program;
     if (!p.ops.dash && varies) e_.ops_on_resources.push_back(i);  // nodes are prepared in order
@@ -765,7 +766,8 @@ bool Preparer::geometry(std::uint32_t i) {
                 e && e->source_type() == S::PathSource::LatticeLines)
               return invalid(name + ": a Morph names a LatticeLines path, whose drawn lines are not its points",
                              std::int32_t(i));
-      if (declared && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
+      // A trail takes none (check_trails refuses any off its default): its range is its geometry.
+      if (declared && !p.trail && !prepare_path_ops(path, n, tracked, p.ops, name, std::int32_t(i), d_)) return false;
       if (p.ops.any && p.geometry.kind == NodeGeometry::Kind::PathResource) ops_on_resource(i);
       return true;
     }
@@ -797,7 +799,8 @@ bool Preparer::geometry(std::uint32_t i) {
         }
         if (chooses) {
           NodePrep::GlyphItem item{hash, k == 0 ? p.local_bounds : path_data_bounds(*data), data, nullptr};
-          if (p.ops.any) item.ops_source = k == 0 ? p.ops_source : std::make_shared<EvaluatedPath>(evaluated_path(*data));
+          if (p.ops.any && k == 0) item.ops_source = p.ops_source;
+          if (p.ops.any && k) prepare_ops_source(p.ops, item.ops_source = std::make_shared<EvaluatedPath>(evaluated_path(*data)));
           p.choice_items.push_back(std::move(item));
         }
       }
@@ -961,8 +964,26 @@ bool Preparer::source(std::uint32_t i, const S::Path2D& path) {
       p.lattice = std::move(spec);
       return true;
     }
+    case S::PathSource::StepTrail: {  // C3 V7 (trail.h; package.fbs StepTrail): a range of its polyline
+      TrailProblem why;
+      auto trail = prepare_trail(
+          *e_.container, i, e_.grid,
+          [&](std::uint32_t t, std::uint32_t c) {
+            auto it = bakes_.find({t, c});
+            return it == bakes_.end() ? nullptr : it->second;
+          },
+          e_.defer_missing_bakes, why);
+      if (!trail) {
+        add(*why.code, name + ": " + why.message, std::int32_t(i));
+        return false;
+      }
+      p.local_bounds = trail->whole;
+      p.geometry = {NodeGeometry::Kind::Trail, trail->resource, nullptr};
+      p.trail = std::make_shared<const TrailPrep>(std::move(*trail));
+      return true;
+    }
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Preparer::source: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Preparer::source: a new PathSource member");
       return invalid(name + ": a Path2D with no source", std::int32_t(i));
   }
 }
@@ -1610,6 +1631,9 @@ void SceneEvaluator::Impl::take_reads(std::span<const std::uint32_t> reads, cons
             [&](std::uint32_t m) -> std::optional<LocalPath> {
               const NodeGeometry& g = scene.node(m).geometry;
               if (g.kind == NodeGeometry::Kind::Path && g.path) return LocalPath{g.path->verbs, g.path->points};
+              if (g.kind == NodeGeometry::Kind::Trail && nodes[m].trail && nodes[m].trail->baked)
+                return LocalPath{{}, nodes[m].trail->points};  // its whole polyline; the box takes the range's
+
               if (const S::PathData* data = nodes[m].path_data_at(scene.node(m));
                   g.kind == NodeGeometry::Kind::PathResource && data) {
                 const S::PathData& d = *data;
@@ -1838,6 +1862,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
     n.geometry.path = realize_expr_path(p.expr_path, seconds, inputs, scene.reads);
     local_bounds = path_bounds(*n.geometry.path);
+  } else if (p.trail) {  // C3 V7: its range at t, O(log clips); its bounds the whole polyline's (trail.h)
+    set_trail_geometry(*p.trail, trail_range(*p.trail, t), n.geometry);
   }
   if (p.morph && !p.morph_prep.data && defer_missing_bakes) {
     // Not baked yet (EvaluatorOptions::defer_missing_bakes): nothing stands in for it, not

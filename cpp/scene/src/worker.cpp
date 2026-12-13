@@ -116,6 +116,10 @@ std::string effect_difference(const eval::EvaluatedNode& a, const eval::Evaluate
        std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
                    a.geometry.path->points.size() * sizeof(double)) != 0))
     return "points";
+  if (a.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window
+      (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
+       !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
+    return "trail";
   if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
   return {};
 }
@@ -152,6 +156,11 @@ std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedS
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
+        (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
+         x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
+         !same_bounds(x.geometry.window_bounds, y.geometry.window_bounds)))
+      return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          x.geometry.path->complete != y.geometry.path->complete))
