@@ -9,7 +9,14 @@
 # the oracle and twice under the poison mode, and graph-cost's salted copy of the class (a fixed salt) dispatched
 # through the job's runs to the shipped class's bytes, so it meets validation before graph-cost runs it unvalidated,
 # and on Metal graph-cost's text-to-library step alone on the same salt, which must make all twelve libraries with no
-# error; the salted case prints each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
+# error, and graph-cost's offline route on the same salt: on the mini, before the battery, the script has the binary
+# write the salted class's Metal text (GraphCostMsl.*) and compiles it with Apple's tools as the cost job's offline arm
+# does (below; all twelve at once), one set per Metal setting the job's line names after <out> (`none`, no -std, when it
+# names none), printing the compiler's version line once, and the case loads each set's twelve libraries from data on
+# a device of its own under validation, with no error and every entry present; a setting the compiler refuses is
+# printed by name and fails nothing, but `none` must compile; where the tools check finds no metal or metallib, or a
+# metal that does not run, one line says what is missing and nothing of it runs or fails; the salted case prints
+# each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
 # kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
 # graph-cost's threaded warming met under validation (the salted class made by the cost arm's own pool on 4 and on 8
 # threads, each on a fixed salt of its own: none refused, all distinct, no backend error, then the snapshot warmed and
@@ -98,7 +105,17 @@ timeout = 30
 # real directory after a process stops the probe before the next one is given the small size. The script clears any
 # inherited MTL_SHADER_CACHE_SIZE, so no other launch sees one. Every warming launch then dispatches each pipeline it
 # holds through the job's runs and the coverage runs and prints the digest of what they wrote, one across all launches
-# or the run fails. Then the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
+# or the run fails. Then, on the mini, the offline arm: the twelve salted modules' Metal text on a salt of its own,
+# written by the binary (GraphCostMsl.*), compiled as a build would by `xcrun -sdk macosx metal -c
+# -fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast [-std=<setting>]` then `metallib`, one
+# library per module (the setting is the job line's argument after <out>; none given, no -std), timed serially, which
+# compares with the text-to-library step, and with all twelve at once, what a build pays; the compiler's version line
+# printed once; then the libraries loaded with newLibraryWithData: on a device of the binary's own, in a process of
+# their own (GraphCostOffline.*: nothing of the layer's used, no pipeline made), and that time set beside the
+# text-to-library step's from this run. The tools check gates it: where xcrun finds no metal or metallib, or metal does
+# not run, one line says what is missing and nothing of the arm runs or fails. A refused setting is printed by name and
+# fails nothing; the default must compile. (PLD_XCRUN, the script test's stand-in for xcrun, is honoured only inside the
+# run's TMPDIR.) Then the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
 # rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
 # case, and each case prints the modules it used. Every warming line gives modules, pipelines, the time, its salt and
