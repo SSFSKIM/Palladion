@@ -483,6 +483,7 @@ struct Counters {
     std::vector<int> rejected;  // per segment: the hook rejected it
     std::vector<int> settledInHook;  // per segment: Recording::settled said true inside its own hook
     int doneOutcome = -1;            // onDone's outcome
+    bool notDelivering = false;      // a segment's hook ran on a thread not in the Delivering role
 };
 
 struct Failure {
@@ -890,6 +891,10 @@ private:
                 c->outcome[s] = int(e.completion().outcome);
                 // gpu.h, Recording::settled: "completed, and its onSegment hook returned (false inside it)".
                 c->settledInHook[s] = raw->settled(s) ? 1 : 0;
+                // gpu.h, the Delivering role: an empty submission delivered inside its submit is delivering too (an
+                // Oracle submit from its hook is refused by name: core_test's
+                // Submit.ABlockingSubmitOnTheDeliveringThreadIsRefusedByName).
+                if (detail::role() != detail::Role::Delivering) c->notDelivering = true;
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
@@ -1602,6 +1607,7 @@ private:
                     return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
                                     (m.out[s] != NotYet ? " is not settled after its event" : " is settled before its event"));
             }
+            if (c.notDelivering) return disagree(recName(int(r)) + "'s segment hook ran outside the Delivering role");
             // gpu.h, Recording::onDone: "its outcome is the recording's worst" (Failed over Invalidated over
             // Completed), for one that was not stopped.
             if (c.done == 1 && m.stop == Stop::None && m.next > 0) {

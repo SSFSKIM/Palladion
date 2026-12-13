@@ -1525,6 +1525,64 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     // From an owner's thread the same submit goes.
     auto third = f.record(frame, g);
     EXPECT_NE(f.submitAll(third), 0u);
+    f.t->completeAll();
+    // A submission of empty segments alone with nothing outstanding before it is delivered inside its submit, on the
+    // caller's thread, which is then the delivering thread: a submit from its hook is refused by name too.
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+    auto reader = f.record(frame, rd.build());
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    writer->drop();  // the slot's last write will never be submitted: the reader's segment is empty
+    auto fourth = f.record(frame, g);
+    Serial fromEmpty = ~Serial(0);
+    reader->onSegment([&](SegmentEvent&) { fromEmpty = f.submit(fourth, 0); });
+    ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
+    EXPECT_EQ(fromEmpty, 0u) << "a submit from an empty segment's hook, delivered inside its submit, was not refused";
+    EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
+}
+
+// gpu.h, the Delivering role and Device::submit: a submit whose segments all run nothing, with nothing outstanding
+// before it, runs their hooks on the caller's thread before it returns, under Derived and under Oracle alike.
+TEST(Submit, AnAllEmptySubmissionWithNothingBeforeItIsDeliveredBeforeSubmitReturns) {
+    for (SyncMode mode : {SyncMode::Derived, SyncMode::Oracle}) {
+        DeviceOptions o;
+        o.sync = mode;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto frame = f.admit();
+        Builder w;
+        const uint32_t k = w.scratch(256, 9);
+        w.slot(k).kept = true;
+        w.compute({{k, W, kStageCompute}});
+        auto writer = f.record(frame, w.build());
+        Builder rd;
+        const uint32_t c = rd.scratch(256, 9);
+        rd.slot(c).carried = true;
+        rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+        auto reader = f.record(frame, rd.build());
+        ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+        writer->drop();
+        const std::thread::id caller = std::this_thread::get_id();
+        int events = 0, dones = 0;
+        bool onCaller = true;
+        reader->onSegment([&](SegmentEvent& e) {
+            ++events;
+            onCaller &= std::this_thread::get_id() == caller;
+            EXPECT_EQ(e.completion().outcome, Outcome::Invalidated);
+        });
+        reader->onDone([&](const Completion&) { ++dones; });
+        ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
+        EXPECT_EQ(events, 1) << (mode == SyncMode::Oracle ? "Oracle" : "Derived");
+        EXPECT_EQ(dones, 1) << (mode == SyncMode::Oracle ? "Oracle" : "Derived");
+        EXPECT_TRUE(onCaller);
+        EXPECT_TRUE(f.t->pending().empty());
+    }
 }
 
 // A budget's room waiter is called once memory comes back, by the time the layer call that gave it back returns, and

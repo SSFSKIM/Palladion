@@ -4098,6 +4098,9 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 }
 
 void DeviceImpl::pump() {
+    // Whoever pumps delivers (gpu.h, the Delivering role): the completion thread, and a caller's thread whose call
+    // completes work itself (mark, Oracle, a submit whose segments all run nothing).
+    RoleScope role_(Role::Delivering);
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
