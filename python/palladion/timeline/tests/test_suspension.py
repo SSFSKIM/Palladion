@@ -732,3 +732,34 @@ def test_an_introducing_member_leaves_its_group_out_of_the_outer_groups_family(m
     else:
         assert named == [group]
         assert held == [("trim_start", (group,), frames), ("trim_end", (group,), frames)]
+
+
+def _plain_introducing(which, introducer, d, path):
+    from palladion.animation.fading import FadeIn
+    from palladion.animation.movement import MoveAlongPath
+    from palladion.animation.rotation import Rotate
+
+    if which == "leaf":  # a leaf that does not suspend itself; its non-introducing twin a Rotate
+        return FadeIn(d, suspend_mobject_updating=False) if introducer else Rotate(d, suspend_mobject_updating=False)
+    return _KwGroup(MoveAlongPath(d, path), introducer=introducer, suspend_mobject_updating=False)
+
+
+@pytest.mark.parametrize(("which", "introducer", "frames"), [
+    ("leaf", True, None), ("leaf", False, (5, 15)), ("nested group", True, None), ("nested group", False, (5, 15))])
+def test_an_introducing_member_that_does_not_suspend_itself_is_no_part_of_the_outer_groups_family(
+        monkeypatch, needs_solver, which, introducer, frames) -> None:
+    """introducing.out: `AnimationGroup(FadeIn(d, suspend_mobject_updating=False))` and
+    `AnimationGroup(AnimationGroup(MoveAlongPath(d, path), introducer=True, suspend_mobject_updating=False))`
+    leave `d`'s updater running on 1-19 but 5 and 15 (zero steps): nothing suspends `d`. Their non-introducing
+    twins (`Rotate(d, suspend_mobject_updating=False)`, the nested group without `introducer`) suspend it over
+    5 to 15, through the outer group's group. The freeze holds `d` exactly there."""
+    d, path = _two_followed()
+    s = TL.Scene(fps=10)
+    s.add(d, path)
+    group, s.timeline = _nested_play(_plain_introducing(which, introducer, d, path))
+    held, named = _held(monkeypatch, s, d.node)
+    if frames is None:
+        assert (held, named) == ([], [])
+    else:
+        assert named == [group]
+        assert held == [("trim_start", (group,), frames), ("trim_end", (group,), frames)]

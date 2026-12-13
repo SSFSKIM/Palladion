@@ -563,19 +563,22 @@ __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEF
 
 def _unsequenced(g: AnimationGroup) -> list:
     """The handles of a group with no `group=`, as the release builds its group from its
-    non-introducing members' `mobject` (a nested group's is its own group): a leaf's handles;
-    a nested group's explicit `group=` (an `AnimationGroup`'s or a `Succession`'s), whatever
-    that group's own suspension, unless the member as authored introduces (`manim_flags`:
-    a wrapper's flag, though its stand-in gives the group); else a nested `AnimationGroup`'s
-    members', recursively; else, for a `Succession`, none: its members are their own leaves
-    (a named difference: the release's group holds them from the outer group's start)."""
+    non-introducing members' `mobject` (a nested group's is its own group). A member that
+    introduces as authored (`manim_flags`: a wrapper's flag, whatever its stand-in) gives
+    none, at every level; otherwise a leaf gives its handles; a nested group its explicit
+    `group=` (an `AnimationGroup`'s or a `Succession`'s), whatever that group's own
+    suspension; else a nested `AnimationGroup` its members', recursively; else, for a
+    `Succession`, none: its members are their own leaves (a named difference: the release's
+    group holds them from the outer group's start). What a member suspends itself is its
+    own answer (`_suspends_nodes`), not this."""
     from .animation import manim_flags
 
     out = []
     for authored, a in zip(g.animations, g._played(), strict=True):
+        if manim_flags(authored)[0]:
+            continue
         if isinstance(a, AnimationGroup) and a.group is not None:
-            if not manim_flags(authored)[0]:
-                out.append(a.group)
+            out.append(a.group)
         elif isinstance(a, Succession):
             continue
         elif isinstance(a, AnimationGroup):

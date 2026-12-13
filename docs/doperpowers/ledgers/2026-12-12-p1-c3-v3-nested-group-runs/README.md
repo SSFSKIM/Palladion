@@ -16,6 +16,8 @@ An updater counts only calls on the object itself: a leaf's `update_mobjects` al
   `Blink(x, group=d, introducer=True)` and `ChangeSpeed(Succession(Wait(1), group=d), {0: 1}, introducer=True)`
   leave `d` running, where without `introducer` it is suspended over the play. The same holds for an
   introducing leaf that does not suspend itself (`FadeIn(d, suspend_mobject_updating=False)`) and a nested
-  introducing group with suspension off: `d` runs in the release.
+  introducing group with suspension off (`AnimationGroup(MoveAlongPath(d, path), introducer=True,
+  suspend_mobject_updating=False)`): `d` runs in the release, where their non-introducing twins
+  (`Rotate(d, suspend_mobject_updating=False)`, the nested group without `introducer`) suspend it over 5 to 15.
 
 The SDK's tests: `python/palladion/timeline/tests/test_suspension.py`, the nested group's section.
