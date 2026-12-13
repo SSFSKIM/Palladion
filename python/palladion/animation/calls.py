@@ -180,10 +180,12 @@ def run_frames(schedule, run) -> tuple[int, int]:
 # -- V3's scene-list model, read here alone --------------------------------------------------------
 
 class _Model:
-    """Every read of V3's scene-list model's own names (`listpresence`, `scenelist`), in one
-    place: what the producer drives the lists with until V3 gives a public seam for them. Its
-    public names (`Play`, `Wait`, `SceneAdd`, `SceneRemove`, `animation_of`, the model's
-    animation classes and its two raises) are read through it as well."""
+    """Every read of V3's scene-list model (`listpresence`, `scenelist`), in one place: its
+    public seam (`initial_lists`, `SceneList.apply_event`, `Event`, `is_scene_add`,
+    `is_scene_remove`) and its public names (`Play`, `Wait`, `SceneAdd`, `SceneRemove`,
+    `animation_of`, the model's animation classes and its two raises). One private read is
+    left (`lists`): the seam starts the lists unguarded, and the compile's own run of the
+    model is guarded."""
 
     def __init__(self):
         from palladion.timeline import listpresence as LP, scenelist as SL
@@ -191,9 +193,10 @@ class _Model:
         self.LP, self.SL = LP, SL
 
     def lists(self, scene):
-        """The lists before the timeline, as the model's own run starts from them, set up as its
-        run sets them up (guards on, no order check)."""
-        sl = self.LP._lists(scene)
+        """The lists before the timeline, set up as the compile's run of the model sets them up
+        (`scenelist.run(..., guard=True)`, no order check): the guard's state is the one read of
+        the model's privates, until the seam starts guarded lists itself."""
+        sl = self.LP.initial_lists(scene)
         sl._guarded = True
         sl._open = set()
         sl._pads, sl._reversed = {}, {}
@@ -202,18 +205,18 @@ class _Model:
         return sl
 
     def apply(self, kind: str, play, data, sl, plans: dict, fps: float) -> None:
-        """One event of a play on the lists (`scenelist._apply`): "begin" (the add pass, the
-        set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame, order,
-        succession, k)`) or "end" (the finishes and clean-ups)."""
-        self.SL._apply(self.SL._Event(kind, play, play, data), sl, plans, fps)
+        """One event of a play on the lists (`SceneList.apply_event`): "begin" (the add pass,
+        the set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame,
+        order, succession, k)`) or "end" (the finishes and clean-ups)."""
+        sl.apply_event(self.SL.Event(kind, play, play, data), plans, fps)
 
     def between(self, item) -> bool:
         """An `Add` of no length between plays: Manim's `Scene.add`."""
-        return self.SL._between(item)
+        return self.SL.is_scene_add(item)
 
     def scene_remove(self, item) -> bool:
         """V5's `Remove` between plays: Manim's `Scene.remove`."""
-        return self.SL._scene_remove(item, True)
+        return self.SL.is_scene_remove(item, True)
 
 
 # -- the trace: one per schedule ----------------------------------------------------------------

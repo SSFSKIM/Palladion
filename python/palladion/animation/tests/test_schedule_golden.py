@@ -327,8 +327,7 @@ def row10(variant):
     elif variant.startswith("Succession"):
         first = P.Succession(shift(p, 0.1, C.RIGHT), shift(p, 0.1, C.UP))
     elif "suspend_mobject_updating=False" in variant:
-        first = shift(p, 0.1, C.RIGHT)
-        first.suspend_mobject_updating = False  # Manim's `.animate(suspend_mobject_updating=False)`
+        first = p.animate(run_time=0.1, suspend_mobject_updating=False).shift(C.RIGHT)
     else:
         first = shift(p, 0.1, C.RIGHT)
     sc.timeline = Sequential(first, shift(P.Triangle(), 0.1, C.UP))
