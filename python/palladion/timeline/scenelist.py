@@ -148,6 +148,13 @@ class Made:
         return f"<{self.kind} {self.label}>" if self.label is not None else f"<{self.kind}>"
 
 
+def list_update(l1, l2) -> list:
+    """Manim's `list_update` (by identity): `l1` without what `l2` holds, then `l2`; its
+    renderer draws `list_update(mobjects, foreground_mobjects)`."""
+    held = {id(x) for x in l2}
+    return [e for e in l1 if id(e) not in held] + list(l2)
+
+
 def _remove_list_redundancies(items) -> list:
     """Manim's `remove_list_redundancies`: each object once, at its last place (identity)."""
     seen, out = set(), []
@@ -987,6 +994,17 @@ class TransformMatchingShapes(AnimationGroup):
 
 
 # -- plays and their order -------------------------------------------------------------
+class _CoBegin:
+    """Plays a `Parallel` split from one Manim play by their ends (`from_timeline`): they begin
+    together as that play does, in Manim's two phases over the animations in authored order
+    (`Scene.add_mobjects_from_animations`, then each one's `_setup_scene` and `begin`), at the
+    first of their begins (`_apply`)."""
+
+    def __init__(self, plays: list, animations: list):
+        self.plays, self.animations = plays, animations
+        self.play_of = {id(a): p for p in plays for a in p.animations}
+
+
 class Play:
     """One `Scene.play` of `animations`; `item` is what it stands for, for messages."""
 
@@ -1497,25 +1515,49 @@ def _topological(events: list, preds: dict) -> list:
     return out
 
 
+def _bind_all(play, scene) -> None:
+    """At a play's begin, before its additions: the groups its matching transforms (and
+    `ShowSubmobjectsOneByOne`) build from the members as they stand."""
+    for a in _all_animations(play.animations):
+        if isinstance(a, (TransformMatchingShapes, ShowSubmobjectsOneByOne)):
+            a._bind(scene)
+        if isinstance(a, TransformMatchingShapes) and getattr(scene, "_guarded", False):
+            # its own `Transform` aligns the groups of the source's parts with the target's
+            # (`_guard`'s record of what it groups, with no pairing; a step through a group
+            # the model does not know is refused as it is)
+            for x in scene.get_family(a.mobject):
+                if isinstance(x, Made) and x.opaque:
+                    continue
+                scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": a.source,
+                                               "target": a.to_add, "fact": "unknown"})
+
+
 def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
     play = ev.play
     scene._play = play  # the play a guard's record names as its own (`_guard`, `SceneList._padded_edit`)
     plan = plans.setdefault(id(play), _Plan())
+    co = getattr(play, "co", None) if ev.kind == "begin" else None
+    if co is not None:
+        if ("co", id(co)) in plans:  # begun with the first of its plays
+            return
+        plans[("co", id(co))] = True
+        for p in co.plays:
+            plans[id(p)] = _Plan()
+            scene._play = p
+            _guard(p, scene)
+            _bind_all(p, scene)
+        scene._play = play
+        scene._doing = (None, "start")
+        scene.add_mobjects_from_animations(co.animations)
+        for a in co.animations:
+            scene._doing = (a, "start")
+            a._setup_scene(scene)
+            a.begin(scene, plans[id(co.play_of[id(a)])])
+        return
     if ev.kind == "begin":
         plans[id(play)] = plan = _Plan()
         _guard(play, scene)
-        for a in _all_animations(play.animations):
-            if isinstance(a, (TransformMatchingShapes, ShowSubmobjectsOneByOne)):
-                a._bind(scene)
-            if isinstance(a, TransformMatchingShapes) and getattr(scene, "_guarded", False):
-                # its own `Transform` aligns the groups of the source's parts with the target's
-                # (`_guard`'s record of what it groups, with no pairing; a step through a group
-                # the model does not know is refused as it is)
-                for x in scene.get_family(a.mobject):
-                    if isinstance(x, Made) and x.opaque:
-                        continue
-                    scene._pads.setdefault(id(x), {"item": a.item, "play": play, "source": a.source,
-                                                   "target": a.to_add, "fact": "unknown"})
+        _bind_all(play, scene)
         scene._doing = (None, "start")  # what a stop names as its cause: the play's adding its subjects
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
@@ -2543,11 +2585,17 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                 kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False, solved)
                 if kid is not None:
                     out.append(kid)
-        kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)
-                if isinstance(k, list) else k
+        made = {id(a): animation_of(a, classify=classify) for k in out if isinstance(k, list) for a in k}
+        kids = [Play(*(made[id(a)] for a in k), item=k[0] if len(k) == 1 else None) if isinstance(k, list) else k
                 for k in out]
         if not kids:
             return None
+        groups = [p for p, k in zip(kids, out, strict=True) if isinstance(k, list)]
+        if scene_adds and len(groups) > 1:  # plays of one Manim play, split by their ends: one begin
+            # (the model's verdicts only: the owners' table keeps the base's plays)
+            co = _CoBegin(groups, [made[id(played(c))] for c in item.items if id(played(c)) in made])
+            for p in groups:
+                p.co = co
         timed = _TIMED and frame is not None and path and _allowed(item) and \
             not any(id(x) in _targets for x in _subtree(item))
         return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if timed else None)

@@ -495,6 +495,7 @@ class PresenceMixin:
                     c.visible = 0.0
         model = self.model_verdicts
         if arm not in (None, listpresence.TREE_ONLY, listpresence.TREE) and model is not None and model.stop is None:
+            self.__dict__["_model_drew"] = True
             self._model_presence(model, arm, events, own, targets, removed, after, band_of)
         else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
             for nid in own:
@@ -503,6 +504,53 @@ class PresenceMixin:
             self.paint_order(slots, after)
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
+
+    def hold_sub_frame_removers(self) -> None:
+        """Before the first timing solve, on the model's arm and the default clock: a play of a
+        remover shorter than a frame lasts one frame (Manim's frame loop draws a play's first
+        frame, t = 0, before its clean-up), so the model's lists at its begin hold a frame and
+        its end comes after it, whatever came on at that begin (L1) or just before it (an
+        earlier clean-up's introduction). Held only where nothing anchors into or inside it and
+        it is a timeline leaf (not a group's member), so the frame is always feasible; any other
+        such remover is in `_sub_frame`, where the model stops (`listpresence._verdicts`).
+        `_held` lists the held ones: a compile that holds one and is not drawn by the model is
+        compiled again on the tree's arm (`compile.wire`), so a scene the model stops on is the
+        tree's, byte for byte."""
+        from . import listpresence
+        from .animation import Animation as SdkAnimation, played
+        from .scenelist import _anchor_targets, _subtree
+
+        held, unheld = [], []
+        self.__dict__["_held"], self.__dict__["_sub_frame"] = held, unheld
+        if getattr(self, "arm", None) in (None, listpresence.TREE, listpresence.TREE_ONLY) or self._manim_clock():
+            return
+        root = self.root_item
+        if root is None:
+            return
+        fps = float(self.s.frame_rate)
+        targets = _anchor_targets(root)
+        fixed_out: set = set()  # items an anchor reaches: their frames are the solve's to settle
+        for x in _subtree(root):
+            if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None or id(x) in targets \
+                    or id(played(x)) in targets:
+                fixed_out.update(id(y) for y in _subtree(x))
+                fixed_out.update(id(played(y)) for y in _subtree(x))
+        for it in self.items:
+            if not isinstance(it, SdkAnimation) or it.length[0] != "fixed":
+                continue
+            d = float(it.length[1])
+            if not 0 < d * fps < 1:
+                continue
+            removes = getattr(it, "removes", None)
+            if removes is None or not list(removes()):
+                continue
+            iv = self.intervals.get(id(it))
+            if iv is None or id(it) in fixed_out or id(it) in self.member_group or id(it) in self.fold_of \
+                    or not any(it is a for a, _ in self.leaves):
+                unheld.append(it)
+                continue
+            self.core.constrain(iv.start, iv.end, lo=T.Flicks(self.core.frame), label="presence", site=it.site)
+            held.append(it)
 
     def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict,
                         band_of: dict | None = None) -> None:
@@ -584,22 +632,9 @@ class PresenceMixin:
                                       span=v))
                     cur = v
             if evs:
-                self._hold_a_frame(self.write_presence(target, evs, True))
+                self.write_presence(target, evs, True)
         self.paint_order({}, after)  # the root's order, as the tree's: the ranks the arm writes decide
         arm.write_order(self, self._model_order(model, events, named, after, band_of or {}))
-
-    def _hold_a_frame(self, kept: list) -> None:
-        """A play that puts a node on at its start and takes it off at its end (a remover
-        of what nothing showed, L1) draws it on the play's first frame in Manim, whose
-        frame loop draws every play's start: the end is held at or after the frame the
-        introduction holds. It binds only a play shorter than a frame, whose interval the
-        solve may otherwise end on its start frame, which would put the node on there with
-        nothing after it to take it off."""
-        for (on, held), (off, _) in zip(kept, kept[1:]):
-            if (on.value == 1.0 and off.value == 0.0 and on.item is off.item and on.which == "start"
-                    and off.which == "end" and on.interval is off.interval
-                    and id(on.interval) not in self.instant_ivs):
-                self.core.constrain(held.end, off.interval.end, lo=0, label="presence", site=off.item.site)
 
     def _model_order(self, model, events: dict, named: dict, after: dict, band_of: dict | None = None) -> ModelOrder:
         """The paint order before the timeline and at each boundary (`_model_presence`):
@@ -626,7 +661,16 @@ class PresenceMixin:
             for it in (s.play if s.kind != "frame" else [s.item]):
                 at_step.setdefault((id(it), s.edge), k)
         tops = list(root.children)
+        copied: dict = {}  # id(a fade's copy's top node) -> its source: Manim's group (source, copy) of the fade
+        for it in self.items:
+            copies = getattr(it, "_copies", None)
+            if copies is None or getattr(it, "mobject", None) is None:
+                continue
+            for top in family_nodes(list(copies()), type(it).__name__):
+                if top.parent is root:
+                    copied.setdefault(id(top), it.mobject.node)
         intro: dict = {}  # id(node) -> the step a play brings it on at
+        outro: dict = {}  # id(node) -> the first step after that where it goes off: it leaves the order there
         anchor: dict = {}  # id(node) -> the top node whose slot it takes
         for c in tops:
             if id(c) in named or id(c) not in events:
@@ -635,7 +679,12 @@ class PresenceMixin:
                 k = at_step.get((id(ev.item), ev.which)) if ev.value == 1.0 else None
                 if k is not None:
                     intro.setdefault(id(c), k)
-            src = after.get(id(c))
+            if id(c) in intro:
+                offs = [at_step.get((id(ev.item), ev.which)) for ev in events[id(c)].events if ev.value == 0.0]
+                offs = [k for k in offs if k is not None and k > intro[id(c)]]
+                if offs:
+                    outro[id(c)] = min(offs)
+            src = after.get(id(c), copied.get(id(c)))
             while src is not None and src.parent is not None and src.parent is not root:
                 src = src.parent
             if src is not None:
@@ -643,6 +692,7 @@ class PresenceMixin:
         out = ModelOrder(initial=list(model.initial))
         active: list = []
         for k, s in enumerate(model.steps):
+            active = [c for c in active if outro.get(id(c), len(model.steps)) > k]  # a finished stand-in leaves
             active += [c for c in tops if intro.get(id(c)) == k]
             seq = list(s.drawn)
             for c in active:
@@ -667,8 +717,9 @@ class PresenceMixin:
         for nid, (_, owner) in (band_of or {}).items():  # one in an owner's slot (a part's target): the owner's
             if nid in band:
                 band[nid] = owner
-        for c in active:
-            band[id(c)] = anchor.get(id(c), c)  # one in an owner's slot orders by the owner's z_index
+        for c in tops:
+            if id(c) in intro:
+                band[id(c)] = anchor.get(id(c), c)  # one in an owner's slot orders by the owner's z_index
         out.band = band
         return out
 

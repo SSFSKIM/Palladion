@@ -138,11 +138,12 @@ class _Place:
 def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
-    default, is the tree's, with the scene-list model's verdicts computed beside it.
+    default, is the scene-list model's (C3 AD17 stage C), the tree's where the model stops.
     `for_build`: the compile refuses where its order needs a solver and none answers
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
+    compiler = None
     try:
         compiler = Compiler(scene, arm, for_build=for_build)
         core = scene.core
@@ -153,14 +154,31 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
 
             emit(scene, compiler)
             out = core.to_wire()
+            if compiler.__dict__.get("_held") and not compiler.__dict__.get("_model_drew"):
+                raise _Retree()  # a held frame the model does not draw: the tree's compile, unchanged
             compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
             compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
             raise _Rollback(out)
     except _Rollback as done:
         return done.wire
+    except _Retree:
+        pass
+    except solve.SolveRefused:
+        if compiler is None or not compiler.__dict__.get("_held"):
+            raise
     finally:
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
+    # A scene whose sub-frame remover was held a frame for the model (`hold_sub_frame_removers`)
+    # that the model then does not draw, or whose timing that frame made infeasible, is the
+    # tree's: compiled again on its arm, as if never held
+    from .listpresence import TREE
+
+    return wire(scene, TREE, for_build=for_build)
+
+
+class _Retree(BaseException):
+    """`wire`'s: the compile is the tree's after all (`hold_sub_frame_removers`)."""
 
 
 def _placed_at(parent, index: int, item):
@@ -592,6 +610,7 @@ class Compiler(PresenceMixin):
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
+        self.hold_sub_frame_removers()  # before the first solve: a sub-frame remover's frame (presence)
         # The solve page's B1: on the default clock the solve of the table as it stands, then
         # the owners' table (the model's first order question) and its refusal, the one place
         # the compile reads that table. (Manim's frame clock asks no solve: `_will_solve`.)

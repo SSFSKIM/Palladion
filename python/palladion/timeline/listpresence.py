@@ -279,6 +279,11 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         if why is not None:
             out.stop, out.fact = why, f"{why}, at {_at(item)}"
             return out
+    for item in compiler.__dict__.get("_sub_frame", ()):  # a frame the compile cannot hold before the solve
+        out.stop = (f"the model stops: {type(item).__name__} at {_at(item)} is a remover shorter than a frame "
+                    "that an anchor or its group times, so the compile cannot give its play the frame Manim draws")
+        out.fact = f"a remover shorter than a frame whose frame the compile cannot settle, at {_at(item)}"
+        return out
     manim = scene._manim
     sl = _lists(scene)
     if manim.unfollowed:
@@ -434,7 +439,7 @@ def _part_alone(sl, root_node):
     on the list); presence draws an owner's node whole, below it today's visibility (AD17
     binding 1), so it would draw the owner's other members and not the part: a stop."""
     fam: list = []
-    for m in [*sl.mobjects, *[f for f in sl.foreground_mobjects if f not in sl.mobjects]]:
+    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
         fam.extend(sl.get_family(m))
     whole, parts = set(), {}
     for h in fam:
@@ -457,9 +462,11 @@ def _part_alone(sl, root_node):
 
 
 def _drawn(sl, root_node) -> list:
-    """The top nodes the model's lists draw now, in paint order (each at its last place)."""
+    """The top nodes the model's lists draw now, in paint order (each at its last place):
+    Manim's renderer draws `list_update(mobjects, foreground_mobjects)`, the scene list
+    without its foreground entries and then the whole foreground in its order."""
     fam: list = []
-    for m in [*sl.mobjects, *[f for f in sl.foreground_mobjects if f not in sl.mobjects]]:
+    for m in SL.list_update(sl.mobjects, sl.foreground_mobjects):
         fam.extend(sl.get_family(m))
     place: dict = {}
     for k, h in enumerate(SL._remove_list_redundancies(fam)):
