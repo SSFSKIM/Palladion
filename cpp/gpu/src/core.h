@@ -494,6 +494,10 @@ bool deviceLockHeld(Device&);
 // what the mutation drops on the way to it. Only on a trace device, which runs no kernel: on any other device it ends
 // the process by name.
 void waiveIndirectHangRule(Device&);
+// Testing, for the life-cycle check's comparison run alone (tests/lifecycle_test.cpp): off, a reader bound to a product
+// generation the product's state marks Failed is no longer empty at submit unless that generation was replaced or its
+// last write is known bad, so it runs on the path a dependency found bad at completion takes.
+void setFailedGenerationEmpty(Device&, bool);
 
 // The encoder cost row's stand-in for a Native pass's own work (tests/battery/encoder_cost_test.cpp, which alone calls
 // it): the list's own dispatch of `p`, `groups` wide, recorded into the open Native pass `e`'s borrowed encoder exactly

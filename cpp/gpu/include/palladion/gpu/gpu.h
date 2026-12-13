@@ -56,11 +56,12 @@
 //      writes, and the reads since); the graph's uses of the slot meet them as they meet the graph's own, so a first
 //      use that reads names the writes, and a write names them all, the earlier graph's readers included. Neither is
 //      a full barrier;
-//    - a segment that reads a product, or a carried slot, whose last writing segment has not been submitted is
-//      refused at submit (submission order puts the producer first; arranging it is N4's); so is one that writes a
-//      carried slot before the slot's last writing segment and every earlier graph's segment that reads what the slot
-//      holds are submitted, since no dependency orders a read that comes later in submission order (a reader whose
-//      recording stopped before submitting it never runs, and does not count);
+//    - a segment that reads a product, or a carried slot, whose last writing segment has not been submitted is refused
+//      at submit (submission order puts the producer first; arranging it is N4's), but when that segment failed or will
+//      never be submitted the reader is accepted and Invalidated (Outcome). A segment that writes a carried slot before
+//      the slot's last writing segment and every earlier graph's segment that reads what the slot holds are submitted
+//      is refused too, since no dependency orders a read that comes later in submission order (a reader whose recording
+//      stopped before submitting it never runs, and does not count);
 //    - resident memory: nothing after a mapped write; after a staged copy, one dependency at the head of the submission
 //      that carries the upload batch, or one wait on the transfer queue;
 //    - an encoder surface: the hand-off (below).
@@ -174,6 +175,13 @@ struct DeviceOptions {
 // on another recording's later failure or stop is never an error against the dependent: it is accepted and Invalidated.
 // (A frame loop stops a job's output on a counted error; with frames in flight, a cancelled or failed frame must not
 // turn its neighbours into counted errors, nor leave them waiting for something that will never be submitted.)
+// A segment whose dependency failed or stopped is Invalidated: it delivers onSegment and onDone in serial order, gives
+// no bytes to a capture or a readback, reports no timestamp and returns its budgets, whether or not anything ran on the
+// device; what is bound to its writes is in turn Invalidated (a product it would have produced is Failed, a slot it
+// would have kept is not kept). The layer may run nothing on the device for a segment it knows at submit will be
+// Invalidated. A recording so stopped with segments left is Refused, with no error counted; refusal() names the
+// segment. A caller's mistake in the same submit is still refused and counted (Device::submit), as it would be without
+// the dependency.
 enum class Outcome : uint8_t {
     Completed,
     // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission
@@ -182,8 +190,8 @@ enum class Outcome : uint8_t {
     // Failed over Invalidated over Completed.
     Failed,
     Invalidated,  // it read a product or an upload, or used a carried slot (read it or wrote it), whose last writer
-                  // failed, was rejected or was invalidated; or an earlier segment of its own recording failed or was
-                  // rejected
+                  // failed, was rejected, was invalidated or will never run (its recording stopped before submitting
+                  // it); or an earlier segment of its own recording failed, was rejected or was invalidated
 };
 const char* outcomeName(Outcome);
 
@@ -324,7 +332,8 @@ enum class ProductState : uint8_t {
     Refused,    // its budget refused its memory
 };
 // A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
-// submitted after the producer failed it is accepted and Invalidated, and gets no bytes. A reader recorded while the
+// submitted after the producer failed it is accepted and Invalidated, and gets no bytes, whether or not a new producer
+// has begun; so is one whose producer stopped before submitting the product's last write. A reader recorded while the
 // product is Failed names no producer, so its segment is refused at submit, by the product's name and as having failed
 // when the reader bound it (not as a producer not yet submitted); one such reader first submitted after a new producer
 // has begun is refused instead as bound before the product was produced again. A reader recorded while the product is
@@ -999,11 +1008,11 @@ public:
     // changes: its stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending
     // recording and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its
     // state. A segment cannot be submitted out of order, already submitted, with a list not ended, reading a product or
-    // carried slot whose last writing segment has not been submitted, writing a carried slot before an earlier graph's
-    // reader of what it holds is submitted (Synchronisation, above), or writing a carried Readback slot before the
-    // onSegment hook of the segment holding its last earlier write has returned: the CPU reads that slot there, between
-    // graphs. That refusal names the slot, the refused segment and the earlier writer's segment; Recording::settled
-    // says when it would pass, and a submit from inside that hook is refused.
+    // carried slot whose last writing segment has not been submitted (and will be: Synchronisation, above), writing a
+    // carried slot before an earlier graph's reader of what it holds is submitted (Synchronisation, above), or writing
+    // a carried Readback slot before the onSegment hook of the segment holding its last earlier write has returned: the
+    // CPU reads that slot there, between graphs. That refusal names the slot, the refused segment and the earlier
+    // writer's segment; Recording::settled says when it would pass, and a submit from inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have

@@ -4230,6 +4230,45 @@ TEST(Surface, ARejectedSegmentsSurfaceIsNotGiven) {
     EXPECT_EQ(f.record(frame, c.g, Bindings{{{nullptr, 0, s, 0}}})->state(), RecordingState::Recording);
 }
 
+// A segment accepted as already Invalidated (gpu.h, Outcome) runs nothing, and its hand-off is still the graph's use of
+// the surface ending: Finished at its serial, never given (it is not Completed), back to Free with the frame, not Held.
+// Its submission was of empty segments alone, so it reached no queue and was delivered in serial order all the same.
+TEST(Surface, AnEmptySegmentsSurfaceIsNotGivenAndGoesBackToFree) {
+    Fixture f;
+    auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    auto frame = f.admit(8 * KiB, 0, 0, 0, {s});
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    const uint32_t surf = rd.surface(Format::R8Unorm, 16, 16);
+    rd.compute({{c, R, kStageCompute}, {surf, W, kStageCompute}});
+    rd.handOff({surf});
+    Bindings b;
+    b.slots.resize(2);
+    b.slots[surf].surface = s;
+    auto reader = f.record(frame, rd.build(), b);
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    std::vector<std::pair<uint32_t, Outcome>> seen;
+    reader->onSegment([&](SegmentEvent& e) { seen.push_back({e.segment(), e.completion().outcome}); });
+    writer->drop();  // the slot's last write will never be submitted
+    const size_t before = f.t->pending().size();
+    const Serial serial = f.submitAll(reader);
+    ASSERT_NE(serial, 0u) << reader->refusal();
+    EXPECT_EQ(f.t->pending().size(), before) << "an empty segment's submission reached the queue";
+    EXPECT_EQ(outcomes(seen), "0:invalidated ") << "delivered at submit, there being nothing before it";
+    EXPECT_EQ(s->state(), SurfaceState::Finished);
+    EXPECT_EQ(s->finishedBy(), serial);
+    EXPECT_FALSE(s->give()) << "its segment did not complete";
+    frame->release();
+    f.t->completeAll();
+    EXPECT_EQ(s->state(), SurfaceState::Free);
+}
+
 // ---- Release at the completion of the last submitted segment --------------------------------------------------------
 
 TEST(Release, WhatARecordingHoldsGoesAtItsLastSubmittedSegmentsCompletion) {

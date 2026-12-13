@@ -150,6 +150,8 @@ struct World {
     bool fine = false;  // record leaves the lists to Begin and End
     std::set<K> alphabet;
     int depth = 4;
+    bool failedGenerationEmpty = true;  // off: the comparison run (detail::setFailedGenerationEmpty)
+    std::vector<std::string> mustReach;  // situations every run of the world reaches (Shared::reached)
 };
 
 Config lifecycleConfig(sc::Api api) {
@@ -194,6 +196,11 @@ World carriedWorld(sc::Api api) {
     }
     w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::SubmitPair, K::Drop, K::Release, K::Complete, K::Fail};
     w.depth = 6;
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "empty through an earlier empty segment of the same submission",
+                   "a submission of empty segments alone, delivered on its own in serial order",
+                   "a submission of empty and non-empty segments",
+                   "precedence: a counted refusal in a submission where a segment would have been empty"};
     return w;
 }
 
@@ -241,6 +248,8 @@ World retryWorld(sc::Api api) {
     }
     w.alphabet = {K::Record, K::Submit, K::Drop, K::Complete};
     w.depth = 7;
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "a submission of empty segments alone, delivered on its own in serial order"};
     return w;
 }
 
@@ -259,6 +268,8 @@ World componentsWorld(sc::Api api) {
     w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::Release, K::Complete, K::Fail, K::Resize,
                   K::ReleaseProduct, K::Reclaim};
     w.depth = 6;
+    // A failure with the producer's last write still in flight: the Failed generation's key.
+    w.mustReach.push_back("a reader of a generation Failed in the product's state, not replaced: empty");
     return w;
 }
 
@@ -321,6 +332,7 @@ World mixedWorld(sc::Api api) {
     }
     w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail};
     w.depth = 6;
+    w.mustReach = {"a segment accepted as already Invalidated", "a submission of empty segments alone, delivered on its own in serial order", "a reader of a producer emptied at an earlier submit, submitted alone: empty"};
     return w;
 }
 
@@ -385,7 +397,8 @@ struct MRec {
     bool failed = false;  // a segment of it failed or was invalidated: no more of it is submitted
     int next = 0, completed = 0;
     std::vector<int8_t> out;   // per segment
-    std::vector<int8_t> pred;  // per segment: OInvalidated when accepted reading a failed producer
+    std::vector<uint8_t> empty;       // per segment: accepted as already Invalidated (runs nothing)
+    std::vector<uint8_t> wouldFire;   // per segment: the comparison run's reads
     int onDone = 0;
     bool stateAdopted = false;
     std::vector<uint8_t> begun, ended;
@@ -393,6 +406,11 @@ struct MRec {
     Tri carriedValid = No;
     std::vector<SegRef> carriedReaders;
     std::vector<std::tuple<PS, int, int>> bound;  // per product: state, producer, generation when recorded
+};
+
+struct MSub {
+    std::vector<SegRef> refs;
+    bool allEmpty = false;  // reaches no backend: delivered on its own in serial order
 };
 
 struct Counters {
@@ -411,6 +429,11 @@ struct Shared {
     std::vector<Failure> failures;
     std::map<std::string, std::pair<size_t, std::string>> failureKinds;  // first line -> (count, shortest sequence)
     std::map<std::string, std::pair<size_t, std::string>> findings;      // case -> (count, shortest sequence)
+    struct Reach {
+        size_t count = 0, ops = ~size_t(0);
+        std::string shortest;
+    };
+    std::map<std::string, Reach> reached;  // situation -> how often, and the shortest sequence that reaches it
     std::atomic<uint64_t> sequences{0}, maxOps{0};
 };
 
@@ -436,6 +459,7 @@ public:
         Budget* b[4] = {&d.residentBudget(), &d.derivedBudget(), &d.frameBudget(), &d.surfaceBudget()};
         for (int i = 0; i < 4; ++i) used0_[i] = b[i]->used();
         live0_ = h_->trace().liveAllocations() - h_->trace().framePool().chunks;
+        if (!w.failedGenerationEmpty) detail::setFailedGenerationEmpty(d, false);
         for (const auto& comps : w.products) {
             prods_.push_back(d.product(d.derivedBudget(), comps, "prod" + std::to_string(prods_.size())));
             mp_.push_back({});
@@ -673,9 +697,11 @@ private:
         std::vector<std::string> names;  // texts the refusal may name, one of them (empty: unchecked)
         std::string notNamed;            // a text the refusal must not hold
         std::string unstated;  // the case, when Unstated
-        std::string ifRefused;  // a finding against the core when it refuses what gpu.h accepts (adopted)
-        int ifRefusedRec = -1;  // the recording whose segment it concerns
-        std::vector<SegRef> invalidated;
+        std::vector<SegRef> empty;      // accepted as already Invalidated (gpu.h, Outcome)
+        bool cascade = false;           // one of them empty through an earlier empty segment of this submission
+        bool emptyBeforeRefusal = false;  // refused for a caller's mistake where a segment would have been empty
+        bool failedGenKey = false;      // empty by the Failed generation's key alone
+        std::vector<SegRef> wouldFire;  // the comparison run: readers that key would have emptied
     };
 
     // ---- Bookkeeping ----
@@ -701,6 +727,14 @@ private:
             ++it->second.first;
             if (s.size() < it->second.second.size()) it->second.second = s;
         }
+    }
+    // A situation the check must show it reaches, with the shortest sequence that does.
+    void reached(const std::string& what) {
+        const std::string s = sequence();
+        std::lock_guard<std::mutex> l(sh_.m);
+        Shared::Reach& r = sh_.reached[what];
+        ++r.count;
+        if (seq_.size() < r.ops || (seq_.size() == r.ops && s < r.shortest)) r.ops = seq_.size(), r.shortest = s;
     }
     bool closed(const MRec& m) const {
         return m.stop != Stop::None || m.failed || m.next == int(w_.graphs[m.graph].segs);
@@ -789,7 +823,8 @@ private:
         MRec m;
         m.graph = gi, m.frame = fi;
         m.out.assign(t.segs, NotYet);
-        m.pred.assign(t.segs, NotYet);
+        m.empty.assign(t.segs, 0);
+        m.wouldFire.assign(t.segs, 0);
         m.begun.assign(t.g.lists.size(), 0);
         m.ended.assign(t.g.lists.size(), 0);
         m.bound.assign(mp_.size(), {PS::Empty, -1, 0});
@@ -984,121 +1019,107 @@ private:
     }
 
     // ---- submit ----
+    // Whether the core's state at submit says segment `w` failed or will never be written: it completed Failed or
+    // Invalidated, it will never be submitted, it was found empty (now, or at an earlier submit not yet delivered).
+    bool knownBad(const SegRef& w, const std::vector<int>& next, const std::set<std::pair<int, int>>& emptyHere) const {
+        if (w.rec < 0) return false;
+        const MRec& x = mr_[w.rec];
+        const int8_t o = x.out[w.seg];
+        return o == OFailed || o == OInvalidated || (closedEarly(x) && next[w.rec] <= w.seg) || x.empty[w.seg] ||
+               emptyHere.count({w.rec, w.seg});
+    }
+
     Prediction predictSubmit(const std::vector<SegRef>& refs) const {
         Prediction pr;
         std::vector<int> next(mr_.size());
         for (size_t r = 0; r < mr_.size(); ++r) next[r] = mr_[r].next;
+        std::set<std::pair<int, int>> emptyHere;
+        std::set<int> emptyRecs;
         auto refuse = [&](int r, std::string name = {}) {
-            pr.verdict = Verdict::Refuse, pr.offender = r;
+            if (pr.verdict != Verdict::Refuse) pr.verdict = Verdict::Refuse, pr.offender = r;
             if (!name.empty()) pr.names.push_back(std::move(name));
         };
         for (const SegRef& ref : refs) {
             const MRec& m = mr_[ref.rec];
             const GraphT& t = w_.graphs[m.graph];
             const uint32_t s = uint32_t(ref.seg);
-            // gpu.h, Device::submit: refused "when a segment cannot be submitted (out of order, already submitted, of a
-            // recording no longer recording, ...)"; SegmentEvent: after a failure "no more are submitted".
+            // What the caller could know comes first, and is a counted refusal (gpu.h, beside Outcome). Device::submit:
+            // out of order, already submitted, of a recording that has stopped; "with a list not ended".
             if (m.stop != Stop::None || m.failed || next[ref.rec] >= int(t.segs) || ref.seg != next[ref.rec]) {
                 refuse(ref.rec);
+                pr.emptyBeforeRefusal = !emptyHere.empty();
                 return pr;
             }
             if (w_.fine)
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
-                    if (t.listSeg[l] == s && !m.ended[l]) {  // gpu.h, Device::submit: "with a list not ended"
-                        refuse(ref.rec);
-                        return pr;
-                    }
-            // gpu.h, Device::submit: "reading a product or carried slot whose last writing segment has not been
-            // submitted".
-            if (t.readsCarried(s)) {
+                    if (t.listSeg[l] == s && !m.ended[l]) refuse(ref.rec);
+            // gpu.h, Outcome: a segment the layer knows at submit will be Invalidated runs nothing. The check's set
+            // (one principle: the core's state at submit says a thing it is bound to is failed or will never be
+            // written): a dependency's segment completed Failed or Invalidated, will never be submitted, or is empty
+            // earlier in this submission; an earlier segment of its own recording is empty in this submission; a
+            // product it reads was bound in a generation the product's state marks Failed (replaced or not).
+            bool empty = emptyRecs.count(ref.rec) > 0;
+            bool viaHere = empty;  // empty through an earlier empty segment of this submission
+            const bool usesCarried = t.carries && (t.rd[s][t.kept] || t.wr[s][t.kept]);
+            if (usesCarried) {
                 const SegRef wtr = m.carriedWriter;
-                if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg) {
-                    if (closedEarly(mr_[wtr.rec])) {
-                        pr.verdict = Verdict::Unstated;
-                        pr.unstated = "submit of a reader of a carried slot whose last writing segment's recording "
-                                      "stopped before submitting it";
-                        return pr;
-                    }
-                    refuse(ref.rec, "carried slot");
-                }
+                // Device::submit: "reading a product or carried slot whose last writing segment has not been submitted
+                // (and will be)". The carried side has no failed state for a write still in flight: such a dependent
+                // runs, and is Invalidated at its completion.
+                if (knownBad(wtr, next, emptyHere)) empty = true, viaHere |= emptyHere.count({wtr.rec, wtr.seg}) > 0;
+                else if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg) refuse(ref.rec, "carried slot");
             }
-            // gpu.h, Synchronisation: a segment "that writes a carried slot before the slot's last writing segment and
-            // every earlier graph's segment that reads what the slot holds are submitted" is refused; "a reader whose
+            // Synchronisation: a segment "that writes a carried slot before the slot's last writing segment and every
+            // earlier graph's segment that reads what the slot holds are submitted is refused"; "a reader whose
             // recording stopped before submitting it never runs, and does not count".
-            if (t.carries && t.keptFirstWrite == int(s)) {
-                const SegRef wtr = m.carriedWriter;
-                if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg) {
-                    if (closedEarly(mr_[wtr.rec])) {
-                        pr.verdict = Verdict::Unstated;
-                        pr.unstated = "submit of an overwrite of a carried slot whose last writing segment's recording "
-                                      "stopped before submitting it";
-                        return pr;
-                    }
-                    refuse(ref.rec, "carried slot");
-                }
+            if (pr.verdict != Verdict::Refuse && t.carries && t.keptFirstWrite == int(s))
                 for (const SegRef& q : m.carriedReaders)
-                    if (!closedEarly(mr_[q.rec]) && next[q.rec] <= q.seg) {
+                    if (!closedEarly(mr_[q.rec]) && next[q.rec] <= q.seg && !emptyHere.count({q.rec, q.seg})) {
                         refuse(ref.rec, recs_[q.rec] ? "recording " + std::to_string(recs_[q.rec]->id()) : "carried slot");
                         break;
                     }
-            }
             for (int p : t.readsProd[s]) {
                 const auto [bst, x, gen] = m.bound[p];
                 const std::string label = "prod" + std::to_string(p);
                 if (bst == PS::Complete) continue;
-                // gpu.h, ProductState: "A reader recorded while the product is Empty names no producer: its segment is
-                // refused at submit, by the product's name" (and the text names no producer).
+                // ProductState: "A reader recorded while the product is Empty names no producer ...: its segment is
+                // refused at submit by the product's name".
                 if (bst == PS::Empty) {
                     refuse(ref.rec, label);
                     pr.notNamed = "before its producer";
                     continue;
                 }
-                if (bst == PS::Unknown) {
-                    pr.verdict = Verdict::Unstated;
-                    pr.unstated = "submit of a reader bound while its product's state was unstated";
-                    return pr;
-                }
-                // gpu.h, ProductState: "A reader recorded while the product is Failed names no producer, so its segment
-                // is refused at submit, by the product's name".
+                // "A reader recorded while the product is Failed names no producer, so its segment is refused at
+                // submit, by the product's name".
                 if (bst == PS::Failed) {
                     refuse(ref.rec, label);
                     continue;
                 }
-                // Producing: "A reader recorded while the product was Producing names that producer, so submitted after
-                // the producer failed it is accepted and Invalidated".
-                const MRec& xm = mr_[x];
-                const int last = w_.graphs[xm.graph].lastProdSeg;
-                // The producer failed where it matters: the segment holding the product's last write failed, was
-                // invalidated, or never runs (gpu.h, SegmentEvent: "A rejection does not reach back").
-                const int8_t lo = xm.out[last];
-                // (a segment of a failed recording not yet complete ends Invalidated, or never runs).
-                const bool producerFailed = lo == OFailed || lo == OInvalidated || (xm.failed && lo == NotYet);
-                if (producerFailed) {
-                    pr.invalidated.push_back(ref);
-                    pr.ifRefusedRec = ref.rec;
-                    if (mp_[p].gen != gen)
-                        pr.ifRefused = "a reader bound while its producer was Producing, submitted after the producer "
-                                       "failed and a new producer began, is refused at submit as bound before the "
-                                       "product was produced again; gpu.h, ProductState: \"submitted after the producer "
-                                       "failed it is accepted and Invalidated\" (the refusal is stated only for a reader "
-                                       "recorded while the product is Failed)";
-                    else if (next[x] <= last)
-                        pr.ifRefused = "a reader bound while its producer was Producing, submitted after the producer "
-                                       "failed before submitting the product's last write, is refused at submit as read "
-                                       "before its producer is submitted; gpu.h, ProductState: \"submitted after the "
-                                       "producer failed it is accepted and Invalidated\"";
+                // Producing: "submitted after the producer failed it is accepted and Invalidated, ... whether or not a
+                // new producer has begun; so is one whose producer stopped before submitting the product's last
+                // write" (empty: the bound generation is Failed in the product's state, or its last write known bad).
+                const int last = w_.graphs[mr_[x].graph].lastProdSeg;
+                const bool failedGen = mp_[p].gen != gen || (w_.failedGenerationEmpty && mp_[p].st == PS::Failed);
+                if (failedGen || knownBad({x, last}, next, emptyHere)) {
+                    empty = true;
+                    viaHere |= !failedGen && emptyHere.count({x, last}) > 0;
+                    if (mp_[p].gen == gen && mp_[p].st == PS::Failed && !knownBad({x, last}, next, emptyHere))
+                        pr.failedGenKey = true;
                     continue;
                 }
-                if (next[x] > last) continue;
-                if (xm.stop != Stop::None) {
-                    pr.verdict = Verdict::Unstated;
-                    pr.unstated = "submit of a reader whose producer stopped (dropped or refused) before submitting the "
-                                  "product's last write";
-                    return pr;
-                }
-                refuse(ref.rec, label);
+                if (mp_[p].gen == gen && mp_[p].st == PS::Failed) pr.wouldFire.push_back(ref);  // comparison run
+                if (next[x] <= last) refuse(ref.rec, label);
             }
-            if (pr.verdict == Verdict::Refuse) return pr;
+            if (pr.verdict == Verdict::Refuse) {
+                pr.emptyBeforeRefusal = !emptyHere.empty() || empty;
+                return pr;
+            }
+            if (empty) {
+                if (viaHere) pr.cascade = true;
+                emptyHere.insert({ref.rec, ref.seg});
+                emptyRecs.insert(ref.rec);
+                pr.empty.push_back(ref);
+            }
             ++next[ref.rec];
         }
         return pr;
@@ -1119,9 +1140,6 @@ private:
         if (v == Verdict::Unstated) {
             unstated(pr.unstated + (accepted ? " [the core accepts]" : " [the core refuses: " + generic(refusalOf(refs)) + "]"));
             v = accepted ? Verdict::Accept : Verdict::Refuse;
-        } else if (!accepted && v == Verdict::Accept && !pr.ifRefused.empty()) {
-            finding(pr.ifRefused);
-            v = Verdict::Refuse;
         } else if (accepted != (v == Verdict::Accept)) {
             disagree(std::string("submit ") + (accepted ? "accepted" : "refused (" + refusalOf(refs) + ")") +
                      ", the model " + (v == Verdict::Accept ? "accepts" : "refuses"));
@@ -1133,9 +1151,7 @@ private:
                 if (before[i] == RecordingState::Recording && recs_[refs[i].rec]->state() == RecordingState::Refused)
                     actual = refs[i].rec;
             if (actual >= 0 && actual != off) {
-                if (pr.verdict == Verdict::Refuse && !pr.ifRefused.empty() && pr.ifRefusedRec == actual)
-                    finding(pr.ifRefused);
-                else if (pr.verdict != Verdict::Unstated && off >= 0)
+                if (pr.verdict != Verdict::Unstated && off >= 0)
                     return disagree("submit refused " + recName(actual) + ", the model refuses " + recName(off) + " (" +
                                     refusalOf(refs) + ")");
                 off = actual;
@@ -1180,13 +1196,40 @@ private:
                 m.stop = Stop::Refused;
                 stopped(off);
             }
+            if (pr.emptyBeforeRefusal && !stoppedBefore)
+                reached("precedence: a counted refusal in a submission where a segment would have been empty");
             deliverDone();
             return;
         }
         if (d.errorCount() != errs) return disagree("an accepted submit counted an error");
         for (const SegRef& r : refs) ++mr_[r.rec].next;
-        for (const SegRef& r : pr.invalidated) mr_[r.rec].pred[r.seg] = OInvalidated;
-        mpending_.push_back(refs);
+        // gpu.h, Outcome: an empty segment's consequences are known at submit: a product it would have produced is
+        // Failed, a slot it would have kept is not kept, its recording with segments left is Refused (no error).
+        for (const SegRef& r : pr.empty) {
+            mr_[r.rec].empty[r.seg] = 1;
+            const bool left = mr_[r.rec].next < int(w_.graphs[mr_[r.rec].graph].segs);
+            markBad(r.rec, uint32_t(r.seg));
+            reached("a segment accepted as already Invalidated");
+            if (left) reached("an empty segment with segments left: its recording Refused, no error counted");
+        }
+        for (const SegRef& r : pr.wouldFire) mr_[r.rec].wouldFire[r.seg] = 1;
+        if (pr.cascade) reached("empty through an earlier empty segment of the same submission");
+        if (pr.failedGenKey) reached("a reader of a generation Failed in the product's state, not replaced: empty");
+        for (const SegRef& r : pr.empty)
+            if (refs.size() == 1 && w_.graphs[mr_[r.rec].graph].readsProd[r.seg].size() &&
+                [&] {
+                    for (int p : w_.graphs[mr_[r.rec].graph].readsProd[r.seg]) {
+                        const int x = std::get<1>(mr_[r.rec].bound[p]);
+                        if (x >= 0 && std::count(mr_[x].empty.begin(), mr_[x].empty.end(), 1)) return true;
+                    }
+                    return false;
+                }())
+                reached("a reader of a producer emptied at an earlier submit, submitted alone: empty");
+        const bool allEmpty = pr.empty.size() == refs.size();
+        if (allEmpty) reached("a submission of empty segments alone, delivered on its own in serial order");
+        else if (!pr.empty.empty()) reached("a submission of empty and non-empty segments");
+        mpending_.push_back({refs, allEmpty});
+        deliverEmpty();
     }
     std::string refusalOf(const std::vector<SegRef>& refs) const {
         std::string s;
@@ -1196,13 +1239,49 @@ private:
     }
 
     // ---- completion ----
+    // A segment that failed or was invalidated, at its completion or (empty) at its submit. gpu.h, SegmentEvent: "a
+    // product whose last write lies in that segment or a later one of the recording is Failed, and a kept slot whose
+    // last write lies there is no longer kept; ... no more are submitted"; RecordingState: Refused when it has segments
+    // not yet submitted (no error counted).
+    void markBad(int r, uint32_t s) {
+        MRec& m = mr_[r];
+        const GraphT& t = w_.graphs[m.graph];
+        m.failed = true;
+        if (m.stop == Stop::None && m.next < int(t.segs)) m.stop = Stop::Refused;
+        if (t.producedProduct >= 0) {
+            MProduct& p = mp_[t.producedProduct];
+            if (p.producer == r && (p.st == PS::Producing || p.st == PS::Unknown) && int(s) <= t.lastProdSeg)
+                p.st = PS::Failed;
+        }
+        if (w_.frames == Frames::Shared) {
+            MKept& k = mf_[m.frame].kept;
+            if (k.writer.rec == r && k.writer.seg >= int(s)) k.valid = No;
+        }
+        stopped(r);
+    }
+
     void complete(bool fail) {
-        const std::vector<SegRef> refs = mpending_.front();
+        const MSub sub = mpending_.front();
         mpending_.pop_front();
         h_->complete(fail, fail ? "the device's verdict" : "");
         // gpu.h, trace.h: a failed completion is "counted as one error against it".
         if (fail) ++errors_;
-        for (const SegRef& ref : refs) {
+        deliver(sub, fail);
+        deliverEmpty();
+        deliverDone();
+    }
+    // A submission of empty segments alone is delivered on its own, in serial order, once every earlier one is.
+    void deliverEmpty() {
+        while (!mpending_.empty() && mpending_.front().allEmpty) {
+            const MSub sub = mpending_.front();
+            mpending_.pop_front();
+            deliver(sub, false);
+        }
+        deliverDone();
+    }
+
+    void deliver(const MSub& sub, bool fail) {
+        for (const SegRef& ref : sub.refs) {
             MRec& m = mr_[ref.rec];
             const GraphT& t = w_.graphs[m.graph];
             const uint32_t s = uint32_t(ref.seg);
@@ -1210,52 +1289,44 @@ private:
             auto worse = [&](const SegRef& wr) -> int8_t {  // what a read of a write's result makes of this segment
                 if (wr.rec < 0) return OCompleted;
                 const int8_t o = mr_[wr.rec].out[wr.seg];
-                if (o == OFailed || o == OInvalidated) return OInvalidated;
+                if (o == OFailed || o == OInvalidated || mr_[wr.rec].empty[wr.seg]) return OInvalidated;
                 if (o == NotYet && mr_[wr.rec].failed && mr_[wr.rec].next <= wr.seg) return OInvalidated;  // never runs
                 if (o == OUnknown || o == NotYet) return OUnknown;
                 return OCompleted;
             };
+            bool ownBad = false;  // an earlier segment of its own recording failed, was invalidated, or was empty
+            for (uint32_t s2 = 0; s2 < s; ++s2) ownBad |= m.out[s2] == OFailed || m.out[s2] == OInvalidated || m.empty[s2];
             // gpu.h, Outcome: Invalidated: "it read a product or an upload, or used a carried slot (read it or wrote
-            // it), whose last writer failed, was rejected or was invalidated; or an earlier segment of its own
-            // recording failed or was rejected".
+            // it), whose last writer failed, was rejected, was invalidated or will never run ...; or an earlier
+            // segment of its own recording failed, was rejected or was invalidated"; and an empty segment.
             if (fail) out = OFailed;
-            else if (m.failed) out = OInvalidated;
+            else if (m.empty[s] || ownBad) out = OInvalidated;
             else {
-                if (t.readsCarried(s)) out = std::max<int8_t>(out, worse(m.carriedWriter));
+                if (t.carries && (t.rd[s][t.kept] || t.wr[s][t.kept])) out = std::max<int8_t>(out, worse(m.carriedWriter));
                 for (int p : t.readsProd[s]) {
                     const auto [bst, x, gen] = m.bound[p];
                     if (bst != PS::Producing) continue;
                     out = std::max<int8_t>(out, worse({x, w_.graphs[mr_[x].graph].lastProdSeg}));
                 }
-                if (m.pred[s] == OInvalidated && out == OCompleted) out = OInvalidated;
-                // "or used a carried slot (read it or wrote it)": an overwrite too.
-                if (t.carries && t.keptFirstWrite == int(s) && !t.readsCarried(s))
-                    out = std::max<int8_t>(out, worse(m.carriedWriter));
                 if (out == OUnknown || m.stateAdopted) out = OUnknown;
             }
             // Where the model cannot say, the core's outcome is adopted (it was delivered inside the completion).
             if (out == OUnknown && ctr_[ref.rec]->outcome[s] >= 0) out = int8_t(ctr_[ref.rec]->outcome[s]);
             m.out[s] = out;
             ++m.completed;
+            // The comparison run: a read the Failed generation's key would have emptied ends Invalidated on the path
+            // a dependency found bad at completion takes.
+            if (m.wouldFire[s]) {
+                reached("comparison: a read the Failed generation's key would have emptied, run instead");
+                if (ctr_[ref.rec]->outcome[s] != int(Outcome::Invalidated))
+                    return disagree(recName(ref.rec) + "'s segment " + std::to_string(s) +
+                                    ", which the Failed generation's key would have emptied, ran and ended " +
+                                    (ctr_[ref.rec]->outcome[s] < 0 ? std::string("without an event")
+                                                                   : outcomeName(Outcome(ctr_[ref.rec]->outcome[s]))));
+            }
             if (out == OFailed || out == OInvalidated) {
-                // gpu.h, SegmentEvent: "a product whose last write lies in that segment or a later one of the recording
-                // is Failed, and a kept slot whose last write lies there is no longer kept; the recording's later
-                // segments are Invalidated and no more are submitted"; ProductState::Failed: "its producing segment
-                // failed, was rejected or invalidated".
-                m.failed = true;
-                // gpu.h, RecordingState: Refused when it has segments not yet submitted.
-                if (m.stop == Stop::None && m.next < int(t.segs)) m.stop = Stop::Refused;
-                if (t.producedProduct >= 0) {
-                    MProduct& p = mp_[t.producedProduct];
-                    if (p.producer == ref.rec && (p.st == PS::Producing || p.st == PS::Unknown) &&
-                        int(s) <= t.lastProdSeg)
-                        p.st = PS::Failed;
-                }
-                if (w_.frames == Frames::Shared) {
-                    MKept& k = mf_[m.frame].kept;
-                    if (k.writer.rec == ref.rec && k.writer.seg >= int(s)) k.valid = No;
-                }
-                stopped(ref.rec);
+                if (!m.empty[s]) markBad(ref.rec, s);  // an empty one's consequences were settled at its submit
+                else m.failed = true;
             } else if (out == OCompleted && t.producedProduct >= 0 && int(s) == t.lastProdSeg) {
                 // gpu.h, ProductState::Producing: "complete when the segment holding its last write settles".
                 MProduct& p = mp_[t.producedProduct];
@@ -1264,7 +1335,6 @@ private:
                 mp_[t.producedProduct].st = PS::Unknown;
             }
         }
-        deliverDone();
     }
 
     // ---- drop and release ----
@@ -1272,7 +1342,6 @@ private:
         MRec& m = mr_[r];
         const GraphT& t = w_.graphs[m.graph];
         const uint64_t errs = h_->d().errorCount();
-        const RecordingState before = recs_[r]->state();
         if (release) {
             recs_[r].reset();
             for (auto& e : enc_[r]) e = nullptr;  // its lists go with it
@@ -1313,7 +1382,7 @@ private:
     // "A recording's lifetime as its lists see it": its lists go with its last handle, "their native recordings
     // discarded first").
     void allowLists(const Op& o) {
-        allowed_ = submittedLists();
+        allowed_ = submittedLists(true);
         for (size_t r = 0; r < mr_.size(); ++r) {
             const MRec& m = mr_[r];
             if (!m.handle || (o.k == K::Release && o.a == int(r))) continue;
@@ -1321,11 +1390,16 @@ private:
             for (size_t l = 0; l < t.g.lists.size(); ++l) allowed_ += int(t.listSeg[l]) >= m.next;
         }
     }
-    uint64_t submittedLists() const {
+    // The lists of submitted segments the device's records hold: an empty segment's are held by the core until its
+    // delivery (`undelivered`), never by the device.
+    uint64_t submittedLists(bool undelivered = false) const {
         uint64_t n = 0;
         for (const MRec& m : mr_) {
             const GraphT& t = w_.graphs[m.graph];
-            for (size_t l = 0; l < t.g.lists.size(); ++l) n += int(t.listSeg[l]) < m.next;
+            for (size_t l = 0; l < t.g.lists.size(); ++l) {
+                const int s = int(t.listSeg[l]);
+                if (s < m.next && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
+            }
         }
         return n;
     }
@@ -1355,9 +1429,11 @@ private:
         if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
         if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
         if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
-        if (t.pending().size() != mpending_.size())
-            return disagree(std::to_string(t.pending().size()) + " submissions pending, the model has " +
-                            std::to_string(mpending_.size()));
+        const size_t realPending = size_t(std::count_if(mpending_.begin(), mpending_.end(),
+                                                         [](const MSub& m) { return !m.allEmpty; }));
+        if (t.pending().size() != realPending)
+            return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
+                            std::to_string(realPending));
         if (h_->d().errorCount() != errors_)
             return disagree("the device counted " + std::to_string(h_->d().errorCount()) + " errors, the model " +
                             std::to_string(errors_));
@@ -1478,7 +1554,7 @@ private:
     std::vector<MRec> mr_;
     std::vector<MFrame> mf_;
     std::vector<MProduct> mp_;
-    std::deque<std::vector<SegRef>> mpending_;
+    std::deque<MSub> mpending_;
     uint64_t errors_ = 0;
     uint64_t used0_[4] = {};
     uint64_t live0_ = 0;
@@ -1494,10 +1570,7 @@ private:
 
 // Disagreements between the core and gpu.h reported to the design's writer and not yet ruled on: printed, not failed.
 // Each goes when its ruling lands (gpu.h's sentence changes, or the core does).
-const char* const kAwaitingRuling[] = {
-    "a reader bound while its producer was Producing, submitted after the producer failed",
-    "a reader bound while its producer was Producing, submitted after the producer failed and a new producer began",
-};
+const std::vector<std::string> kAwaitingRuling = {};
 
 // Replays `prefix` on a new device, checks the end of the sequence, and returns the operations that extend it (none
 // when the replay failed before its end: the failure is recorded, and its extensions share it).
@@ -1622,10 +1695,16 @@ void explore(const World& w) {
                 (unsigned long long)sh.sequences.load(), (unsigned long long)sh.maxOps.load(), secs, threads);
     for (const auto& [what, v] : sh.unstated)
         std::printf("[lifecycle]   unstated by gpu.h: %s\n[lifecycle]     shortest: %s\n", what.c_str(), v.second.c_str());
+    for (const auto& [what, v] : sh.reached)
+        std::printf("[lifecycle]   reached (%zu sequences): %s\n[lifecycle]     shortest: %s\n", v.count, what.c_str(),
+                    v.shortest.c_str());
+    if (depth >= w.depth)  // a shallower run (a sanitizer's) need not reach them
+        for (const std::string& want : w.mustReach)
+            EXPECT_TRUE(sh.reached.count(want)) << "world " << w.name << " never reached: " << want;
     std::string unruled;
     for (const auto& [what, v] : sh.findings) {
         bool known = false;
-        for (const char* k : kAwaitingRuling) known |= what.find(k) != std::string::npos;
+        for (const std::string& k : kAwaitingRuling) known |= what.find(k) != std::string::npos;
         std::printf("[lifecycle]   finding%s (%zu sequences): %s\n[lifecycle]     shortest: %s\n",
                     known ? " awaiting a ruling" : "", v.first, what.c_str(), v.second.c_str());
         if (!known) unruled += "  " + what + "\n    shortest: " + v.second + "\n";
@@ -1654,6 +1733,23 @@ TEST(Lifecycle, TheComponentsOfAProductOnVulkan) { explore(componentsWorld(sc::A
 TEST(Lifecycle, AListLeftUnendedOnVulkan) { explore(listWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, ThreeRecordingsMixedOnVulkan) { explore(mixedWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, ThreeRecordingsMixedOnMetal) { explore(mixedWorld(sc::Api::Metal)); }
+
+// The comparison run for the Failed generation's key: with the key off (detail::setFailedGenerationEmpty), every read
+// it would have emptied runs on the path a dependency found bad at completion takes, and ends Invalidated.
+World comparison(World w) {
+    w.name += "-comparison";
+    w.failedGenerationEmpty = false;
+    w.mustReach = {"comparison: a read the Failed generation's key would have emptied, run instead"};
+    return w;
+}
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInTheComponents) {
+    explore(comparison(componentsWorld(sc::Api::Vulkan)));
+}
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInThreeRecordings) {
+    World w = comparison(mixedWorld(sc::Api::Vulkan));
+    w.mustReach.clear();  // where a failure leaves a producer's last write in flight, if any; required in the components
+    explore(w);
+}
 
 }  // namespace
 }  // namespace palladion::gpu
