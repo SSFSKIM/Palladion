@@ -1031,6 +1031,42 @@ Leaf table, ns per record, the whole list rewritten at 100,002 records: adv3 (th
 | create_plot_sampled s1 | 0.027–0.028 | 0.025–0.026 | 0.036–0.042 | 1 | 0 / 0 |
 | create_plot_sampled s8 | 0.172–0.174 | 0.178–0.183 | 0.11–0.125 | 8 | 0 / 0 |
 
+### C-A′ on palladion-cpu (`09983751b`; START 07:45:28Z load 14.07, END 07:49:05Z load 5.24; exit 0, 14 of 14 runs complete)
+
+**root_rank, the control against C-A** (3 rounds):
+
+| | snapshot | n1 first frame | n1 after | C-A's n1 after | the crossing frame (frame 12) |
+|---|---|---|---|---|---|
+| 715 | 7.43–7.67 ms | 1.03–1.30 ms | 0.0163–0.0167 ms | 0.0161–0.0165 ms | 0.188–0.195 ms; 2,503 leaves, 5 of 5 groups |
+| 7,143 | 109.9–111.6 ms | 10.27–10.44 ms | 0.123–0.129 ms | 0.121–0.128 ms | 2.16–2.25 ms; 25,001 leaves, 49 of 49 groups |
+
+The control equals C-A within its spread, so `09983751b`'s counters show no visible cost. D6's worst case at 100,004 draws is 2.2 ms (estimated at about 2 ms; nearly all of it is the hash, 2.13–2.21 ms).
+
+**vzoom, the SDK's zoom** (2 rounds; steps under the group per frame, count and ms):
+
+| | snapshot | n1 after | n1 first frame | transform steps | paint steps | worker bytes |
+|---|---|---|---|---|---|---|
+| 715 s1 | 9.03–9.21 ms | 1.28–1.29 ms | 5.98–6.10 ms | 10,725, 0.68–0.70 | 10,725, 0.12–0.15 | 21.75 MB |
+| 7,143 s1 | 136.9–137.8 ms | 23.8–24.1 ms | 120.1–120.8 ms | 107,145, 7.44–7.52 | 107,145, 6.38–6.54 | 215.9 MB |
+| 715 s8 | 80.5–81.3 ms | 15.4–15.7 ms | 94.8–95.2 ms | 85,800, 5.74–5.75 | 85,800, 4.57–4.98 | 172.0 MB |
+| 7,143 s8 | 1,098–1,131 ms | 184.7–189.5 ms | 808–818 ms | 857,160, 58.4–58.7 | 857,160, 50.3–51.3 | 1,713 MB |
+
+Records made after the first frame: 0 in every run. The paint steps nearly double the step time of C-B's `zoom` rows (7.2 ms at 7,143 s1). N1's frame is 5.7–6 times faster than production's at 7,143, against about 10 times on C-B's `zoom` rows.
+
+**The whole camera frame, vzoom 7,143** (`n1_frame_split_ms`):
+
+| | total | steps | Varies::steps | walk | list hash | sections | rest |
+|---|---|---|---|---|---|---|---|
+| 1 step | 23.8–24.1 ms | 13.75–13.91 ms (64–65 ns per step run) | 4.53–4.60 ms (21 ns per step run) | 5.12–5.63 ms (51–56 ns per draw) | 0.18 ms | 0.003 ms | 0.005 ms |
+| 8 steps | 184.7–189.5 ms | 109.3 ms (64 ns) | 31.9–32.3 ms (19 ns) | 39.2–44.5 ms (49–56 ns) | 1.46 ms | 0.003 ms | 2.4 ms |
+
+- `still_holds` runs once per moved record (107,145 calls a frame at 1 step); its `keeps_plain` takes 1.01–1.02 ms of that (9.5 ns a call).
+- `still_holds`' own time on the timed worker (7.9–9.0 ms) is above the whole walk on the untimed one: the clocks around each call cost more than the one read taken out, so that figure is an upper bound. The walk's 51–56 ns per draw is the figure to use: `still_holds`, the presence read and the list push.
+- At 715 every per-unit cost is lower (37 ns per step run and 27 ns per draw at 1 step): the working set fits in cache.
+- The three per-frame time terms under a camera, in order: the steps (58%), the walk (22%), Varies::steps (19%). The not-built proposal removes all three for nodes owned only because the camera moves them.
+
+**The state's parts** (`n1_worker_state_parts`, the same at every size and step count): 1,552 B per owned node per step scene for the evaluated node, 186 B for its slot, 248 B per kept record, and 29.0 (7,143) or 34.2 (715) B per listed draw. The fixed part is 1.97 MB at 7,143 and 0.28 MB at 715 (Varies' scratch grows with the nodes). Check at 7,143, 1 step: 107,146 × 1,738 + 100,002 × (248 + 29) + 1.97 MB = 215.9 MB, the measured figure.
+
 ### Residue
 
 - **K5.d's form switched between snapshots** (test-only: the tests alone change the form). A record kept from a frame under one form into a frame under another keeps its earlier decision. Within a frame the form is now read once (`5907657ff`). Across frames this is left as it is, because no package or preset can switch the form.
@@ -1051,16 +1087,15 @@ Leaf table, ns per record, the whole list rewritten at 100,002 records: adv3 (th
 3. **N1's hashes against M3** ("What changes against M3's hashes"): `overlay-step.v3`, `card-content.v3` and every `Draw2` list (`draw2-list.v1`, four records to a leaf) change value, and with them a card's, the 3D section's (over its cards) and `sections_digest`'s output; the view's hash, a Draw3's leaf and `sections_digest`'s form do not. **N3's derived hashes change once with the landing:** `engine.overlay2d` is keyed by the overlay step's hash, so every frame with an overlay draw gets a new key; `engine.view3d` is keyed by the view's and the 3D section's hashes, so it changes where the frame holds a card; the graph's frame key, composed from them, changes with them (`cpp/graph/src/today.cpp`).
 4. **G7** ("G7's three clips" and Checks): `expr_surface` and `vertex_form` carry the no-group sentinel (`view_group: 4294967295`), so their verify rows compare byte for byte with 0 composed values; the third clip is private and was not checked.
 5. **M3's two dated gaps, closed in M3b:**
-   - D6's paint walk under a varying rank (item 1): a worker's walk and state follow the movers, not the visible draws (walk visits a frame 3 against 10,726 and 107,146 before; groups hashed 1 a step once the order holds; movers placed only inside a rank's interval, fix 10 included). Its worst case under the four-to-a-leaf form, the crossing frame, is C-A′'s row (given apart by `e344d7abe`; about 2.4–2.5 ms at 7,143 by inference from C-A's mean).
+   - D6's paint walk under a varying rank (item 1): a worker's walk and state follow the movers, not the visible draws (walk visits a frame 3 against 10,726 and 107,146 before; groups hashed 1 a step once the order holds; movers placed only inside a rank's interval, fix 10 included). Its worst case under the four-to-a-leaf form, the crossing frame, is 2.16–2.25 ms at 100,004 draws and 0.19 ms at 10,012 (C-A′).
    - The K5.d guard (item 4): removed with the refusal, `refused_past_switch` and verify's bucket; the writer carries `decide_rebase`, and the past-switch fixtures (zoom to 2,000, out, camera pan away, the resident record, the two refused alike, C3's three clipped plots, the trails past the switch) equal production in every mode.
 6. **The scene cache's hook fix:** `b1b3627a6` (the test, seen failing: a waiter never woken when the published hook throws) and `fae3b36b3` (the hook runs inside the opening's try, so its exception wakes the waiters).
 7. **Production code no independent review read:** `09983751b` adds counters to the worker and the writer: `varies_ns` around Varies::steps and the reads' clearing in `Worker::advance`, `sections_ns` around the view and 3D sections in `Writer::run`, counts of `still_holds` and its `keeps_plain` with their time under `WorkerOptions::time_steps` only, and `Worker::state_parts()`, of which `state_bytes()` is now the sum. Nothing a description holds changes, and the suite passes with the self-check on and off. They had the dispatcher's read and the coordinator's, and no independent review: they came after the re-review at high, for C-A′'s row, and the coordinator accepted C-A′ at `09983751b` with them (the root_rank rows as the control against C-A).
    **`09983751b` is the head M3b proposes for landing**, if the Phase 1 writer agrees.
 8. **The residue:** the list under "Residue" above, plus M3's two items still open ("Residue, logged" in M3's section: the mesh matching never exercised; the scene cache's diagnostics copy that can throw after caching).
 9. **Not verified yet:**
-   - C-A′ on palladion-cpu at `09983751b`: the crossing frame at 715 and 7,143, vzoom at both sizes at 1 and 8 steps with its paint steps, the frame's whole split and the state's parts (awaiting the coordinator's start word);
    - the mini's M-0′ and M-A at `09983751b` (after about 10:45Z, on the coordinator's word);
-   - the palladion-cpu untimed tail at `09983751b` (launched 07:38:58Z, pid 3539043, waiting at its gate on a load of 54): release ctest, the vzoom packages, `view-forms` on C3's cut-plot packages, all modes over the 28 packages, the trails and vzoom and vpan (with `own_by_range`, `split_view` and the largest ratio per package), sanitize, TSan;
+   - the palladion-cpu untimed tail at `09983751b` (launched 07:38:58Z, stopped for C-A′ at 07:43:15Z, restarted 07:49:23Z; resumable by step): release ctest, the vzoom packages, `view-forms` on C3's cut-plot packages, all modes over the 28 packages, the trails and vzoom and vpan (with `own_by_range`, `split_view` and the largest ratio per package), sanitize, TSan;
    - the macOS-only figures: the mini's NEON rows (the MacBook runs the suite, the census and the library identity on macOS at every suite run).
 
 ### Checks
