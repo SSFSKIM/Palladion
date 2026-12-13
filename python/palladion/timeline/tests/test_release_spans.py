@@ -393,3 +393,21 @@ def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solve
     x = sh.tracked["x"]
     (got,) = asked(monkeypatch, sh.scene, lambda c: c.release_parity(x.node))
     assert got.verdict == "unknown" and "the release draws 1 frames" in got.why
+
+
+@pytest.mark.parametrize("suspends", [True, False])
+def test_a_class_no_run_admits_makes_its_objects_answer_unknown(monkeypatch, needs_solver, suspends) -> None:
+    """AD18 B7: no recorded run pins `Rotate`'s phases, so the read does not guess them, whether or not its begin
+    suspends its object (a starting copy is made either way). The play is not run, so every object it reaches is
+    `Unknown` with that reason over the whole scene (a class the run does not know may edit what other members
+    hold); an object the play does not reach keeps its answer."""
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    s = TL.Scene(fps=10)
+    s.add(x, y)
+    s.timeline = TL.Sequential(TL.Parallel(P.Rotate(x, 1.0, suspend_mobject_updating=suspends), H(y, 1)), H(y, 1),
+                               P.Wait(1))
+    z = P.Dot()
+    s.add(z)
+    got = asked(monkeypatch, s, lambda c: [c.release_spans(n.node) for n in (x, y, z)])
+    assert all(isinstance(v, RUN.Unknown) and "Rotate's phases are not admitted" in v.reason for v in got[:2])
+    assert got[2] == []

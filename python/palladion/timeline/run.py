@@ -484,8 +484,8 @@ class _Runner:
         if name == "Wait":
             return _Wait(self, x, rt)
         suspend = bool(getattr(x, "suspend_mobject_updating", True))
-        fam = self.family(x._grouped_mobjects(), name) if suspend else frozenset()
-        leaf = _A(self, x, rt, fam, suspend)
+        # its object's family, which its starting copy copies whether or not its begin suspends it
+        leaf = _A(self, x, rt, self.family(x._grouped_mobjects(), name), suspend)
         leaf.admitted = name in ADMITTED
         return leaf
 
