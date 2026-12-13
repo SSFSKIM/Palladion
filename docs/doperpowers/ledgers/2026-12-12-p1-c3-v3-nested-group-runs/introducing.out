@@ -1,0 +1,8 @@
+blink_introducer                d dt>0 [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 21, 22, 23, 24] zero [0, 5, 20, 25]
+blink                           d dt>0 [1, 2, 3, 4, 21, 22, 23, 24] zero [0, 5, 20, 25]
+changespeed_introducer          d dt>0 [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] zero [0, 5, 15, 20]
+changespeed                     d dt>0 [1, 2, 3, 4, 16, 17, 18, 19] zero [0, 5, 15, 20]
+leaf_introducer_unsuspending    d dt>0 [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] zero [0, 5, 15, 20]
+leaf_unsuspending               d dt>0 [1, 2, 3, 4, 16, 17, 18, 19] zero [0, 5, 15, 20]
+nested_introducer_unsuspending  d dt>0 [1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 18, 19] zero [0, 5, 15, 20]
+nested_unsuspending             d dt>0 [1, 2, 3, 4, 16, 17, 18, 19] zero [0, 5, 15, 20]

@@ -700,3 +700,35 @@ def test_a_nested_succession_without_group_keeps_its_members_to_their_own_leaves
     a, b = square(), square(at=(2.0, 0.0))
     nodes = AnimationGroup(Succession(Fade(a)), Fade(b))._suspends_nodes()
     assert a.node not in nodes and b.node in nodes
+
+
+# introducing.out: an introducing member is no part of the release's group (`AnimationGroup.__init__` gathers
+# `anim.mobject` only `if not anim.is_introducer()`), a wrapper's flag counting though what it holds gives the group
+def _introducing(which, introducer, d, x):
+    from palladion.animation.indication import Blink
+    from palladion.animation.speedmodifier import ChangeSpeed
+    from palladion.timeline.composition import Succession
+
+    if which == "Blink":  # a Succession of 1.5 s that suspends nothing itself
+        return Blink(x, group=d, introducer=introducer)
+    return ChangeSpeed(Succession(TL.Wait(1), group=d), {0: 1}, introducer=introducer)
+
+
+@pytest.mark.parametrize(("which", "introducer", "frames"), [
+    ("Blink", True, None), ("Blink", False, (5, 20)), ("ChangeSpeed", True, None), ("ChangeSpeed", False, (5, 15))])
+def test_an_introducing_member_leaves_its_group_out_of_the_outer_groups_family(monkeypatch, needs_solver, which,
+                                                                               introducer, frames) -> None:
+    """introducing.out: in `AnimationGroup(Blink(x, group=d, introducer=True))` `d`'s updater runs on every frame
+    1-24 but 5 and 20 (the group's ends, zero steps), and in `AnimationGroup(ChangeSpeed(Succession(Wait(1),
+    group=d), {0: 1}, introducer=True))` on 1-19 but 5 and 15: `d` is not suspended. Not introducing, `d` is
+    suspended over the group's play, 5 to 20 and 5 to 15. The freeze holds `d` exactly there."""
+    d, x = _two_followed()
+    s = TL.Scene(fps=10)
+    s.add(x, d)
+    group, s.timeline = _nested_play(_introducing(which, introducer, d, x))
+    held, named = _held(monkeypatch, s, d.node)
+    if frames is None:
+        assert (held, named) == ([], [])
+    else:
+        assert named == [group]
+        assert held == [("trim_start", (group,), frames), ("trim_end", (group,), frames)]
