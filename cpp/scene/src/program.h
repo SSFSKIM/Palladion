@@ -298,6 +298,12 @@ struct OpenedScene::Impl {
   std::vector<std::int32_t> scene_map_at;
   std::vector<eval::Mat4> scene_maps;
 
+  /// D19: per node, whether its world transform, world bounds and stroke scale in a worker's or the
+  /// resident scene can differ from the full evaluation's: a node under a moving view group that is
+  /// no read node, whose transform and paint steps run only where something other than what the
+  /// header carries varies. Empty: none (readers.h reads every node's).
+  std::vector<char> inexact;
+
   /// D6: per node, its place in a worker scene's own nodes (a node with a step that can vary), or
   /// -1, read from the resident scene; and the nodes a worker scene owns, in place order. Shared by
   /// every worker scene of the opened scene.

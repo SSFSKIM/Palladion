@@ -23,6 +23,7 @@
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
 #include "program.h"
+#include "readers.h"
 
 namespace palladion::scene::detail {
 
@@ -168,6 +169,10 @@ class Writer {
   /// the other). A worker's scene owns the nodes that can vary and reads the rest from the
   /// resident scene (D6).
   static const EvaluatedNode& node(const Scene& sc, std::uint32_t i) { return sc.node(i); }
+  /// Node i of a scene as the readers of D19's table read it: exact unless it is under a moving view
+  /// group, not a read node, and read from a worker's or the resident scene (readers.h).
+  NodeRef at(const Scene& sc, std::uint32_t i) const { return {sc.node(i), i, exact(i)}; }
+  bool exact(std::uint32_t i) const { return ctx_.oracle || o_.inexact.empty() || !o_.inexact[i]; }
   /// Whether `sc` is the shared resident scene (whole), which the writer never writes.
   bool is_resident(const Scene& sc) const { return &sc == ctx_.resident_view; }
   eval::Mat4 relative(const eval::Mat4& m) const;
@@ -177,22 +182,20 @@ class Writer {
   /// A clipped curve's cut to the view, with its bounds: within the frame from the last cut while
   /// what drawn_path reads holds; across frames from the worker's cut memo when the path's value
   /// is known (`identity`: source_identity's). Any other path's drawn_path.
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
-                                                        eval::Bounds* bounds = nullptr,
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const NodeRef& r, eval::Bounds* bounds = nullptr,
                                                         const std::optional<ir::Hash>& identity = std::nullopt);
   /// The value of node i's path in scene `k` as the memos key it (a constant path's, or the geometry
   /// memo's key of the step that made it), when known.
   std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
-  std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
-  std::optional<GeometryRef> narrowed(const EvaluatedNode& n, std::uint32_t i, const ir::Hash& identity,
-                                      bool clipped);
-  void lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
-  /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene, or a
-  /// card's content) into `out`.
-  void draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, const eval::Mat4& transform,
-             std::vector<Draw2>& out, const Scene* scene, std::size_t k);
+  std::optional<GeometryRef> geometry(const NodeRef& r, std::size_t k);
+  std::optional<GeometryRef> narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped);
+  void lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
+  /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene) into `out`,
+  /// placed by its world; or a card's content's (`frame`: its transform in the card's frame).
+  void draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
+             const eval::Mat4* frame = nullptr);
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
   /// the writer's one write into a scene. The resident scene is never written: its products were
   /// made at open.
@@ -206,7 +209,7 @@ class Writer {
   const NodeRecords& resident_records(std::uint32_t i);
   const ResidentOverlay& resident_overlay();
   const RunRecords& resident_run(std::uint32_t run);
-  const ConstantGeometry& constant_geometry(const EvaluatedNode& n, std::uint32_t i);
+  const ConstantGeometry& constant_geometry(const NodeRef& r);
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
@@ -255,14 +258,13 @@ class Writer {
   bool finite_ = true;
   /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
   /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
-  bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) const;
+  bool keeps_plain(const NodeRef& r, const eval::Mat4& transform) const;
   /// K5.d's re-based form (Realizer::rebased_draws, decide_rebase): true when node i's draws at
   /// `transform` are past the switch and written own into `out` (or culled, or empty); false for
   /// the plain form. `fill` and `stroke`: the alphas of the draws that show, as production gates
   /// them (stroke_shows on the width with the group's factor).
-  bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform, std::vector<Draw2>& out,
-                     const Scene& sc, std::size_t k, std::optional<float> fill, std::optional<float> stroke,
-                     float width, float opacity);
+  bool rebased_draws(const NodeRef& r, const eval::Mat4& transform, std::vector<Draw2>& out, const Scene& sc,
+                     std::size_t k, std::optional<float> fill, std::optional<float> stroke, float width, float opacity);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
