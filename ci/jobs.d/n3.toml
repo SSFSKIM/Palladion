@@ -64,7 +64,9 @@ timeout = 30
 # created on 1, 4 and 8 threads, a salt each (Threads/GraphCostWarmThreads.*; on this measurement branch their lines
 # print the pool's front ends by the layer's counters); the layer's persistent cache in a first
 # process with an empty directory, a second, and a fresh third after both exited, the three on one salt
-# (GraphCostWarmCache.*); the shipped code unsalted, twice, which the system's or driver's cache may hold; on the mini,
+# (GraphCostWarmCache.*; on Vulkan a first process expects one hit for each pipeline the declarations name a second
+# time, the same module, entry and layout, today g.encode and g.tobytes, both kinds::csToBytes, and its line names
+# them); the shipped code unsalted, twice, which the system's or driver's cache may hold; on the mini,
 # the text-to-library step alone on a salt of its own (GraphCostText.*: the twelve modules' Metal text compiled into
 # libraries through a compiler and device of the binary's own with the layer's two compile options, nothing of the
 # layer's used, no pipeline made); on the L4,
@@ -139,7 +141,8 @@ timeout = 30
 # 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
 # rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
-# case, and each case prints the modules it used.
+# case, and each case prints the modules it used and, per side, the bytes read and written per repetition (from the
+# formats and the size) and the rate they imply.
 # Last, the memory arms (GraphCostMemory.*, cpp/graph/check/memory_arms.h), on the shipped modules:
 # first touch, at 1280x720 and 1920x1080, 20 dispatches of g.mad.h16 each with its own input and
 # output, every input written before the first timestamp, beside today's same-buffer form; a chain of 20 passes, each
