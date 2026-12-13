@@ -1,0 +1,11 @@
+load 14.71
+==== T7: what a reader of a path under a reversed range (no points) and under an interior equal range reads on trunk
+  line    trim (0.25, 0.0): geometry Path 0 points first [] last [] | dot at (0.1500, 0.0000)
+  line    trim (0.5, 0.5): geometry Path 4 points first [-0.5, -0.0] last [-0.5, -0.0] | dot at (-0.3500, -0.0000)
+  line    trim (0.25, 0.75): geometry Path 4 points first [-1.75, -0.5] last [0.75, 0.5] | dot at (0.9000, -0.0000)
+  sampled trim (0.25, 0.0): geometry Path 0 points first [] last [] | dot at (0.1500, 0.0000)
+  sampled trim (0.5, 0.5): geometry Path 2 points first [-3.9111, -1.9389] last [-3.9111, -1.9389] | dot at (-3.7611, -1.9389)
+  sampled trim (0.25, 0.75): geometry Path 22 points first [-5.1556, -2.7722] last [-2.6667, -0.55] | dot at (-2.5167, -1.6611)
+  traced  trim (0.25, 0.0): geometry Path 0 points first [] last [] | dot at (0.1500, 0.0000)
+  traced  trim (0.5, 0.5): geometry Path 2 points first [-4.5917, -2.4634] last [-4.5917, -2.4634] | dot at (-4.4417, -2.4634)
+  traced  trim (0.25, 0.75): geometry Path 84 points first [-5.6076, -2.9374] last [-3.0069, -0.9849] | dot at (-2.8569, -1.9611)

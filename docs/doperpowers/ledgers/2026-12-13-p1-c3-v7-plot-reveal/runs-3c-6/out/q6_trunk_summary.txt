@@ -1,0 +1,30 @@
+== out/q6_trunk.json
+  x2/shear/uncreate alpha 0.25 frame 120: whole-box worst vs release 267.85 px; end windows start: 0.00 px, end: 39.13 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/shear/uncreate alpha 0.5 frame 180: whole-box worst vs release 435.72 px; end windows start: 0.00 px, end: 41.00 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/shear/uncreate alpha 0.75 frame 240: whole-box worst vs release 462.21 px; end windows start: 0.00 px, end: 40.15 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/shear/flash alpha 0.25 frame 120: whole-box worst vs release 462.21 px; end windows start: 0.00 px, end: 37.98 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/shear/flash alpha 0.5 frame 180: whole-box worst vs release 339.79 px; end windows start: 39.84 px, end: 38.65 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/shear/flash alpha 0.75 frame 240: whole-box worst vs release 155.17 px; end windows start: 39.35 px, end: 0.00 px; engine path 697 pts from [-0.214, 3.0] to [3.214, 3.0]; trim 0x0p+0..0x1p+0
+  x2/pointwise/uncreate: REFUSED: builtins.NotImplementedError: ApplyPointwiseFunction: <ParametricFunction key='plot'> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carries each with its anchor (the two agree for an affine map only): give the members in a VGroup
+  x2/pointwise/flash: REFUSED: builtins.NotImplementedError: ApplyPointwiseFunction: <ParametricFunction key='plot'> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carries each with its anchor (the two agree for an affine map only): give the members in a VGroup
+  sin/shear/uncreate alpha 0.25 frame 120: whole-box worst vs release 132.05 px; end windows start: 0.01 px, end: 40.84 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/shear/uncreate alpha 0.5 frame 180: whole-box worst vs release 355.06 px; end windows start: 0.01 px, end: 39.85 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/shear/uncreate alpha 0.75 frame 240: whole-box worst vs release 580.21 px; end windows start: 0.01 px, end: 40.00 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/shear/flash alpha 0.25 frame 120: whole-box worst vs release 499.11 px; end windows start: 0.01 px, end: 39.90 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/shear/flash alpha 0.5 frame 180: whole-box worst vs release 339.30 px; end windows start: 40.45 px, end: 40.45 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/shear/flash alpha 0.75 frame 240: whole-box worst vs release 499.11 px; end windows start: 39.90 px, end: 0.02 px; engine path 685 pts from [-2.624, -0.106] to [2.624, 0.106]; trim 0x0p+0..0x1p+0
+  sin/pointwise/uncreate: REFUSED: builtins.NotImplementedError: ApplyPointwiseFunction: <ParametricFunction key='plot'> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carries each with its anchor (the two agree for an affine map only): give the members in a VGroup
+  sin/pointwise/flash: REFUSED: builtins.NotImplementedError: ApplyPointwiseFunction: <ParametricFunction key='plot'> is not a VMobject, so Manim's apply_function maps its members' handles as points, where the warp carries each with its anchor (the two agree for an affine map only): give the members in a VGroup
+== out/q6_trunk_nowarp.json
+  x2/none/uncreate alpha 0.25 frame 60: whole-box worst vs release 0.02 px; end windows start: 0.01 px, end: 0.02 px; engine path 195 pts from [-1.714, 3.0] to [0.857, 0.75]; trim 0x0p+0..0x1p+0
+  x2/none/uncreate alpha 0.5 frame 120: whole-box worst vs release 0.01 px; end windows start: 0.00 px, end: 0.01 px; engine path 117 pts from [-1.714, 3.0] to [0.0, 0.0]; trim 0x0p+0..0x1p+0
+  x2/none/uncreate alpha 0.75 frame 180: whole-box worst vs release 0.04 px; end windows start: 0.01 px, end: 0.03 px; engine path 65 pts from [-1.714, 3.0] to [-0.857, 0.75]; trim 0x0p+0..0x1p+0
+  x2/none/flash alpha 0.25 frame 60: whole-box worst vs release 0.02 px; end windows start: 0.01 px, end: 0.03 px; engine path 66 pts from [-1.714, 3.0] to [-0.514, 0.27]; trim 0x0p+0..0x1p+0
+  x2/none/flash alpha 0.5 frame 120: whole-box worst vs release 0.02 px; end windows start: 0.06 px, end: 0.04 px; engine path 129 pts from [-0.686, 0.48] to [0.686, 0.48]; trim 0x0p+0..0x1p+0
+  x2/none/flash alpha 0.75 frame 180: whole-box worst vs release 0.02 px; end windows start: 0.02 px, end: 0.01 px; engine path 66 pts from [0.514, 0.27] to [1.714, 3.0]; trim 0x0p+0..0x1p+0
+  sin/none/uncreate alpha 0.25 frame 60: whole-box worst vs release 0.02 px; end windows start: 0.05 px, end: 0.01 px; engine path 197 pts from [-2.571, -0.106] to [1.286, 0.748]; trim 0x0p+0..0x1p+0
+  sin/none/uncreate alpha 0.5 frame 120: whole-box worst vs release 0.02 px; end windows start: 0.05 px, end: 0.03 px; engine path 116 pts from [-2.571, -0.106] to [0.0, 0.0]; trim 0x0p+0..0x1p+0
+  sin/none/uncreate alpha 0.75 frame 180: whole-box worst vs release 0.01 px; end windows start: 0.05 px, end: 0.02 px; engine path 65 pts from [-2.571, -0.106] to [-1.286, -0.748]; trim 0x0p+0..0x1p+0
+  sin/none/flash alpha 0.25 frame 60: whole-box worst vs release 0.02 px; end windows start: 0.05 px, end: 0.03 px; engine path 109 pts from [-2.571, -0.106] to [-0.771, -0.587]; trim 0x0p+0..0x1p+0
+  sin/none/flash alpha 0.5 frame 120: whole-box worst vs release 0.03 px; end windows start: 0.02 px, end: 0.15 px; engine path 97 pts from [-1.029, -0.699] to [1.029, 0.699]; trim 0x0p+0..0x1p+0
+  sin/none/flash alpha 0.75 frame 180: whole-box worst vs release 0.02 px; end windows start: 0.02 px, end: 0.05 px; engine path 109 pts from [0.771, 0.587] to [2.571, 0.106]; trim 0x0p+0..0x1p+0

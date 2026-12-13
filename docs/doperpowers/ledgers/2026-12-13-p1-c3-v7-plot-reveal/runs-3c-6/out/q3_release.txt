@@ -1,0 +1,132 @@
+== x2/create_then_move_one_play/linear: N=40 frames=31 final dot=[1.7143, 3.0] final curves=40
+  alpha 0.000 rate 0.000 curves   1 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.100 curves   5 dot [-1.682, 2.89] | px from partial-curve point     0.00 | from whole-curve point    82.04 | from drawn end   137.54
+  alpha 0.233 rate 0.233 curves  10 dot [-1.56, 2.486] | px from partial-curve point     0.00 | from whole-curve point   154.58 | from drawn end   237.02
+  alpha 0.267 rate 0.267 curves  11 dot [-1.519, 2.354] | px from partial-curve point     0.00 | from whole-curve point   168.34 | from drawn end   249.27
+  alpha 0.500 rate 0.500 curves  21 dot [-1.128, 1.298] | px from partial-curve point     0.00 | from whole-curve point   232.10 | from drawn end   232.10
+  alpha 0.733 rate 0.733 curves  30 dot [-0.168, 0.029] | px from partial-curve point     0.00 | from whole-curve point   229.74 | from drawn end   155.50
+  alpha 0.767 rate 0.767 curves  31 dot [0.158, 0.026] | px from partial-curve point     0.00 | from whole-curve point   231.58 | from drawn end   151.32
+  alpha 0.900 rate 0.900 curves  37 dot [1.151, 1.353] | px from partial-curve point     0.00 | from whole-curve point   137.65 | from drawn end    82.16
+  alpha 1.000 rate 1.000 curves  40 dot [1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  max px from partial-curve point 1.5e-14; max px from whole-curve point 232
+== x2/create_then_move_one_play/smooth: N=40 frames=31 final dot=[1.7143, 3.0] final curves=40
+  alpha 0.000 rate 0.000 curves   1 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.011 curves   1 dot [-1.714, 2.998] | px from partial-curve point     0.00 | from whole-curve point    11.02 | from drawn end    18.77
+  alpha 0.233 rate 0.059 curves   3 dot [-1.703, 2.96] | px from partial-curve point     0.00 | from whole-curve point    52.08 | from drawn end    88.48
+  alpha 0.267 rate 0.083 curves   4 dot [-1.692, 2.923] | px from partial-curve point     0.00 | from whole-curve point    69.76 | from drawn end   118.11
+  alpha 0.500 rate 0.500 curves  21 dot [-1.128, 1.298] | px from partial-curve point     0.00 | from whole-curve point   232.10 | from drawn end   232.10
+  alpha 0.733 rate 0.917 curves  37 dot [1.252, 1.601] | px from partial-curve point     0.00 | from whole-curve point   118.42 | from drawn end    70.07
+  alpha 0.767 rate 0.941 curves  38 dot [1.388, 1.968] | px from partial-curve point     0.00 | from whole-curve point    88.42 | from drawn end    52.03
+  alpha 0.900 rate 0.989 curves  40 dot [1.652, 2.787] | px from partial-curve point     0.00 | from whole-curve point    18.73 | from drawn end    10.98
+  alpha 1.000 rate 1.000 curves  40 dot [1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  max px from partial-curve point 7.49e-15; max px from whole-curve point 232
+== x2/move_then_create_one_play/linear: N=40 frames=31 final dot=[1.6, 2.6131] final curves=40
+  alpha 0.000 rate 0.000 curves   1 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.100 curves   5 dot [-1.692, 2.924] | px from partial-curve point     4.79 | from whole-curve point    86.83 | from drawn end   142.33
+  alpha 0.233 rate 0.233 curves  10 dot [-1.578, 2.542] | px from partial-curve point     7.91 | from whole-curve point   162.48 | from drawn end   244.91
+  alpha 0.267 rate 0.267 curves  11 dot [-1.538, 2.414] | px from partial-curve point     8.43 | from whole-curve point   176.76 | from drawn end   257.67
+  alpha 0.500 rate 0.500 curves  21 dot [-1.15, 1.35] | px from partial-curve point     7.68 | from whole-curve point   239.43 | from drawn end   239.43
+  alpha 0.733 rate 0.733 curves  30 dot [-0.304, 0.094] | px from partial-curve point    20.40 | from whole-curve point   237.94 | from drawn end   167.05
+  alpha 0.767 rate 0.767 curves  31 dot [-0.015, 0.0] | px from partial-curve point    23.68 | from whole-curve point   248.79 | from drawn end   170.32
+  alpha 0.900 rate 0.900 curves  37 dot [1.031, 1.085] | px from partial-curve point    39.56 | from whole-curve point   177.14 | from drawn end   121.68
+  alpha 1.000 rate 1.000 curves  40 dot [1.6, 2.613] | px from partial-curve point    54.46 | from whole-curve point    54.46 | from drawn end    54.46
+  max px from partial-curve point 54.5; max px from whole-curve point 249
+== x2/move_then_create_one_play/smooth: N=40 frames=31 final dot=[1.7052, 2.9686] final curves=40
+  alpha 0.000 rate 0.000 curves   1 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.011 curves   1 dot [-1.714, 2.999] | px from partial-curve point     0.10 | from whole-curve point    11.11 | from drawn end    18.87
+  alpha 0.233 rate 0.059 curves   3 dot [-1.706, 2.972] | px from partial-curve point     1.62 | from whole-curve point    53.70 | from drawn end    90.10
+  alpha 0.267 rate 0.083 curves   4 dot [-1.698, 2.944] | px from partial-curve point     2.91 | from whole-curve point    72.66 | from drawn end   121.02
+  alpha 0.500 rate 0.500 curves  21 dot [-1.187, 1.437] | px from partial-curve point    20.42 | from whole-curve point   251.60 | from drawn end   251.60
+  alpha 0.733 rate 0.917 curves  37 dot [1.141, 1.33] | px from partial-curve point    39.52 | from whole-curve point   157.90 | from drawn end   109.57
+  alpha 0.767 rate 0.941 curves  38 dot [1.306, 1.74] | px from partial-curve point    32.76 | from whole-curve point   121.17 | from drawn end    84.79
+  alpha 0.900 rate 0.989 curves  40 dot [1.628, 2.706] | px from partial-curve point    11.37 | from whole-curve point    30.11 | from drawn end    22.35
+  alpha 1.000 rate 1.000 curves  40 dot [1.705, 2.969] | px from partial-curve point     4.42 | from whole-curve point     4.42 | from drawn end     4.42
+  max px from partial-curve point 48.3; max px from whole-curve point 263
+== x2/half_create_then_move/linear: N=40 frames=31 final dot=[0.0, 0.0] final curves=21 after half create: curves=21 end=[0.0, 0.0]
+  alpha 0.000 rate 0.000 curves  21 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end   466.46
+  alpha 0.100 rate 0.100 curves  21 dot [-1.612, 2.653] | px from partial-curve point     0.00 | from whole-curve point    48.68 | from drawn end   419.14
+  alpha 0.233 rate 0.233 curves  21 dot [-1.467, 2.196] | px from partial-curve point     0.00 | from whole-curve point   113.52 | from drawn end   356.54
+  alpha 0.267 rate 0.267 curves  21 dot [-1.428, 2.082] | px from partial-curve point     0.00 | from whole-curve point   129.61 | from drawn end   340.80
+  alpha 0.500 rate 0.500 curves  21 dot [-1.128, 1.298] | px from partial-curve point     0.00 | from whole-curve point   232.10 | from drawn end   232.10
+  alpha 0.733 rate 0.733 curves  21 dot [-0.737, 0.554] | px from partial-curve point     0.00 | from whole-curve point   259.57 | from drawn end   124.50
+  alpha 0.767 rate 0.767 curves  21 dot [-0.669, 0.456] | px from partial-curve point     0.00 | from whole-curve point   280.00 | from drawn end   109.28
+  alpha 0.900 rate 0.900 curves  21 dot [-0.335, 0.115] | px from partial-curve point     0.00 | from whole-curve point   386.56 | from drawn end    47.83
+  alpha 1.000 rate 1.000 curves  21 dot [0.0, 0.0] | px from partial-curve point     0.00 | from whole-curve point   466.46 | from drawn end     0.00
+  max px from partial-curve point 1.5e-14; max px from whole-curve point 466
+== x2/half_create_then_move/smooth: N=40 frames=31 final dot=[0.0, 0.0] final curves=21 after half create: curves=21 end=[0.0, 0.0]
+  alpha 0.000 rate 0.000 curves  21 dot [-1.714, 3.0] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end   466.46
+  alpha 0.100 rate 0.011 curves  21 dot [-1.703, 2.96] | px from partial-curve point     0.00 | from whole-curve point     5.61 | from drawn end   461.00
+  alpha 0.233 rate 0.059 curves  21 dot [-1.654, 2.795] | px from partial-curve point     0.00 | from whole-curve point    28.83 | from drawn end   438.44
+  alpha 0.267 rate 0.083 curves  21 dot [-1.63, 2.714] | px from partial-curve point     0.00 | from whole-curve point    40.25 | from drawn end   427.38
+  alpha 0.500 rate 0.500 curves  21 dot [-1.128, 1.298] | px from partial-curve point     0.00 | from whole-curve point   232.10 | from drawn end   232.10
+  alpha 0.733 rate 0.917 curves  21 dot [-0.282, 0.081] | px from partial-curve point     0.00 | from whole-curve point   401.39 | from drawn end    39.69
+  alpha 0.767 rate 0.941 curves  21 dot [-0.206, 0.043] | px from partial-curve point     0.00 | from whole-curve point   420.95 | from drawn end    28.43
+  alpha 0.900 rate 0.989 curves  21 dot [-0.041, 0.002] | px from partial-curve point     0.00 | from whole-curve point   458.15 | from drawn end     5.54
+  alpha 1.000 rate 1.000 curves  21 dot [0.0, 0.0] | px from partial-curve point     0.00 | from whole-curve point   466.46 | from drawn end     0.00
+  max px from partial-curve point 8.38e-15; max px from whole-curve point 466
+== sin/create_then_move_one_play/linear: N=60 frames=31 final dot=[2.5714, 0.1058] final curves=60
+  alpha 0.000 rate 0.000 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.100 curves   7 dot [-2.522, -0.148] | px from partial-curve point     0.00 | from whole-curve point    71.92 | from drawn end    79.21
+  alpha 0.233 rate 0.233 curves  15 dot [-2.323, -0.314] | px from partial-curve point     0.00 | from whole-curve point   141.98 | from drawn end   141.26
+  alpha 0.267 rate 0.267 curves  17 dot [-2.25, -0.371] | px from partial-curve point     0.00 | from whole-curve point   154.14 | from drawn end   150.21
+  alpha 0.500 rate 0.500 curves  31 dot [-1.266, -0.747] | px from partial-curve point     0.00 | from whole-curve point   198.43 | from drawn end   198.43
+  alpha 0.733 rate 0.733 curves  45 dot [0.189, 0.164] | px from partial-curve point     0.00 | from whole-curve point   152.82 | from drawn end   157.00
+  alpha 0.767 rate 0.767 curves  47 dot [0.405, 0.341] | px from partial-curve point     0.00 | from whole-curve point   140.92 | from drawn end   141.65
+  alpha 0.900 rate 0.900 curves  55 dot [1.573, 0.724] | px from partial-curve point     0.00 | from whole-curve point    78.81 | from drawn end    71.58
+  alpha 1.000 rate 1.000 curves  60 dot [2.571, 0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  max px from partial-curve point 3e-14; max px from whole-curve point 198
+== sin/create_then_move_one_play/smooth: N=60 frames=31 final dot=[2.5714, 0.1058] final curves=60
+  alpha 0.000 rate 0.000 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.011 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     9.13 | from drawn end    10.37
+  alpha 0.233 rate 0.059 curves   4 dot [-2.554, -0.121] | px from partial-curve point     0.00 | from whole-curve point    44.55 | from drawn end    50.06
+  alpha 0.267 rate 0.083 curves   5 dot [-2.537, -0.135] | px from partial-curve point     0.00 | from whole-curve point    60.77 | from drawn end    67.56
+  alpha 0.500 rate 0.500 curves  31 dot [-1.266, -0.747] | px from partial-curve point     0.00 | from whole-curve point   198.43 | from drawn end   198.43
+  alpha 0.733 rate 0.917 curves  56 dot [1.754, 0.667] | px from partial-curve point     0.00 | from whole-curve point    67.42 | from drawn end    60.66
+  alpha 0.767 rate 0.941 curves  57 dot [1.996, 0.545] | px from partial-curve point     0.00 | from whole-curve point    50.06 | from drawn end    44.56
+  alpha 0.900 rate 0.989 curves  60 dot [2.461, 0.2] | px from partial-curve point     0.00 | from whole-curve point    10.37 | from drawn end     9.14
+  alpha 1.000 rate 1.000 curves  60 dot [2.571, 0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  max px from partial-curve point 1.5e-14; max px from whole-curve point 198
+== sin/move_then_create_one_play/linear: N=60 frames=31 final dot=[2.4, 0.2512] final curves=60
+  alpha 0.000 rate 0.000 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.100 curves   7 dot [-2.538, -0.135] | px from partial-curve point     2.83 | from whole-curve point    74.74 | from drawn end    82.03
+  alpha 0.233 rate 0.233 curves  15 dot [-2.354, -0.289] | px from partial-curve point     5.42 | from whole-curve point   147.25 | from drawn end   146.52
+  alpha 0.267 rate 0.267 curves  17 dot [-2.286, -0.343] | px from partial-curve point     6.19 | from whole-curve point   160.00 | from drawn end   156.10
+  alpha 0.500 rate 0.500 curves  31 dot [-1.379, -0.749] | px from partial-curve point    15.31 | from whole-curve point   211.93 | from drawn end   211.93
+  alpha 0.733 rate 0.733 curves  45 dot [0.091, 0.08] | px from partial-curve point    17.46 | from whole-curve point   170.01 | from drawn end   174.16
+  alpha 0.767 rate 0.767 curves  47 dot [0.302, 0.259] | px from partial-curve point    17.80 | from whole-curve point   158.14 | from drawn end   158.85
+  alpha 0.900 rate 0.900 curves  55 dot [1.397, 0.749] | px from partial-curve point    24.06 | from whole-curve point   102.06 | from drawn end    94.93
+  alpha 1.000 rate 1.000 curves  60 dot [2.4, 0.251] | px from partial-curve point    30.35 | from whole-curve point    30.35 | from drawn end    30.35
+  max px from partial-curve point 30.3; max px from whole-curve point 213
+== sin/move_then_create_one_play/smooth: N=60 frames=31 final dot=[2.5578, 0.1176] final curves=60
+  alpha 0.000 rate 0.000 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end     0.00
+  alpha 0.100 rate 0.011 curves   1 dot [-2.571, -0.106] | px from partial-curve point     0.05 | from whole-curve point     9.19 | from drawn end    10.42
+  alpha 0.233 rate 0.059 curves   4 dot [-2.559, -0.117] | px from partial-curve point     0.93 | from whole-curve point    45.48 | from drawn end    50.99
+  alpha 0.267 rate 0.083 curves   5 dot [-2.547, -0.127] | px from partial-curve point     1.70 | from whole-curve point    62.47 | from drawn end    69.26
+  alpha 0.500 rate 0.500 curves  31 dot [-1.545, -0.73] | px from partial-curve point    37.79 | from whole-curve point   230.73 | from drawn end   230.73
+  alpha 0.733 rate 0.917 curves  56 dot [1.587, 0.721] | px from partial-curve point    23.68 | from whole-curve point    90.72 | from drawn end    84.00
+  alpha 0.767 rate 0.941 curves  57 dot [1.871, 0.614] | px from partial-curve point    19.26 | from whole-curve point    69.24 | from drawn end    63.75
+  alpha 0.900 rate 0.989 curves  60 dot [2.425, 0.231] | px from partial-curve point     6.34 | from whole-curve point    16.71 | from drawn end    15.48
+  alpha 1.000 rate 1.000 curves  60 dot [2.558, 0.118] | px from partial-curve point     2.44 | from whole-curve point     2.44 | from drawn end     2.44
+  max px from partial-curve point 44.2; max px from whole-curve point 234
+== sin/half_create_then_move/linear: N=60 frames=31 final dot=[0.0, 0.0] final curves=31 after half create: curves=31 end=[0.0, 0.0]
+  alpha 0.000 rate 0.000 curves  31 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end   347.44
+  alpha 0.100 rate 0.100 curves  31 dot [-2.342, -0.298] | px from partial-curve point     0.00 | from whole-curve point    40.37 | from drawn end   318.76
+  alpha 0.233 rate 0.233 curves  31 dot [-2.019, -0.531] | px from partial-curve point     0.00 | from whole-curve point    92.99 | from drawn end   281.79
+  alpha 0.267 rate 0.267 curves  31 dot [-1.933, -0.581] | px from partial-curve point     0.00 | from whole-curve point   105.35 | from drawn end   272.46
+  alpha 0.500 rate 0.500 curves  31 dot [-1.266, -0.747] | px from partial-curve point     0.00 | from whole-curve point   198.43 | from drawn end   198.43
+  alpha 0.733 rate 0.733 curves  31 dot [-0.622, -0.498] | px from partial-curve point     0.00 | from whole-curve point   293.28 | from drawn end   107.59
+  alpha 0.767 rate 0.767 curves  31 dot [-0.54, -0.442] | px from partial-curve point     0.00 | from whole-curve point   303.40 | from drawn end    94.18
+  alpha 0.900 rate 0.900 curves  31 dot [-0.226, -0.196] | px from partial-curve point     0.00 | from whole-curve point   327.21 | from drawn end    40.38
+  alpha 1.000 rate 1.000 curves  31 dot [0.0, 0.0] | px from partial-curve point     0.00 | from whole-curve point   347.44 | from drawn end     0.00
+  max px from partial-curve point 1.5e-14; max px from whole-curve point 347
+== sin/half_create_then_move/smooth: N=60 frames=31 final dot=[0.0, 0.0] final curves=31 after half create: curves=31 end=[0.0, 0.0]
+  alpha 0.000 rate 0.000 curves  31 dot [-2.571, -0.106] | px from partial-curve point     0.00 | from whole-curve point     0.00 | from drawn end   347.44
+  alpha 0.100 rate 0.011 curves  31 dot [-2.545, -0.128] | px from partial-curve point     0.00 | from whole-curve point     4.62 | from drawn end   344.07
+  alpha 0.233 rate 0.059 curves  31 dot [-2.437, -0.221] | px from partial-curve point     0.00 | from whole-curve point    23.84 | from drawn end   330.33
+  alpha 0.267 rate 0.083 curves  31 dot [-2.382, -0.266] | px from partial-curve point     0.00 | from whole-curve point    33.45 | from drawn end   323.60
+  alpha 0.500 rate 0.500 curves  31 dot [-1.266, -0.747] | px from partial-curve point     0.00 | from whole-curve point   198.43 | from drawn end   198.43
+  alpha 0.733 rate 0.917 curves  31 dot [-0.187, -0.162] | px from partial-curve point     0.00 | from whole-curve point   329.86 | from drawn end    33.44
+  alpha 0.767 rate 0.941 curves  31 dot [-0.133, -0.116] | px from partial-curve point     0.00 | from whole-curve point   333.99 | from drawn end    23.86
+  alpha 0.900 rate 0.989 curves  31 dot [-0.026, -0.023] | px from partial-curve point     0.00 | from whole-curve point   344.41 | from drawn end     4.62
+  alpha 1.000 rate 1.000 curves  31 dot [0.0, 0.0] | px from partial-curve point     0.00 | from whole-curve point   347.44 | from drawn end     0.00
+  max px from partial-curve point 7.49e-15; max px from whole-curve point 347

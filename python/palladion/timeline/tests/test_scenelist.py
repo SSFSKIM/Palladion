@@ -714,3 +714,24 @@ def test_the_scenes_replace_searches_each_entry_in_full_before_the_next() -> Non
     s2.add(g, u)
     s2.replace(q, u)  # `u` leaves the scene's list and g's members, then takes q's slot
     assert g._submobjects == [u] and list(s2._handles) == [g]
+
+
+def test_the_public_seam_is_the_model_s_own_functions() -> None:
+    """V5's call producer holds these names, not the module's privates: each is the model's
+    own function, so a change to the model changes what the seam does, and a rename of a
+    private cannot break the producer silently."""
+    from palladion.timeline import listpresence as LP
+    from palladion.timeline import scenelist as SLm
+
+    assert SLm.Event is SLm._Event
+    assert {"Event", "is_scene_add", "is_scene_remove"} <= set(SLm.__all__) and LP.initial_lists.__doc__
+    seen = []
+    real = SLm._apply
+    try:
+        SLm._apply = lambda ev, scene, plans, fps: seen.append((ev, scene, plans, fps))
+        scene, plans = SLm.SceneList(), {}
+        scene.apply_event("ev", plans, 10)
+    finally:
+        SLm._apply = real
+    assert seen == [("ev", scene, plans, 10)]
+    assert SLm.is_scene_add(object()) is False and SLm.is_scene_remove(object(), True) is False

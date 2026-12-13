@@ -1,0 +1,16 @@
+A3 readings (tests/parity/measure.py, white ink's box), in px at 1080p; worst of centre x, centre y, width, height
+case | which box | frames read | trunk vs release: worst (at frame), worst at registered | emulated vs release: worst (at frame), registered | emulated vs trunk: worst
+sin              whole 14 |    0.235 (83),    0.027 |    0.043 (239),    0.027 | 0.2353
+sin              end   14 |    0.239 (83),    0.055 |    0.078 (37),    0.055 | 0.2392
+x2               whole 14 |    0.031 (239),    0.016 |    0.031 (239),    0.020 | 0.0196
+x2               end   14 |    0.243 (173),    0.059 |    0.243 (173),    0.059 | 0.0196
+exp              whole 14 |    0.137 (239),    0.020 |    0.137 (239),    0.020 | 0.0157
+exp              end   14 |    0.137 (239),    0.047 |    0.137 (239),    0.047 | 0.0157
+sin_short        whole 16 |    0.235 (83),    0.024 |    0.059 (238),    0.024 | 0.2353
+sin_short        end   16 |    0.239 (83),    0.043 |    0.078 (37),    0.043 | 0.2392
+tan_breaks       whole  3 |  994.988 (24),  994.988 |  994.996 (24),  994.996 | 0.0157
+tan_breaks       end    3 |   43.165 (7),   39.286 |   43.173 (7),   39.290 | 0.0157
+tan_traced_only  whole 26 |  552.706 (62),  552.706 |  552.706 (62),  552.706 | 0.0157
+tan_traced_only  end   13 |   40.024 (66),    0.271 |   40.024 (66),    0.267 | 0.0157
+inv_break        whole  8 | 1000.090 (83),    1.741 | 1000.098 (83),    1.741 | 0.0314
+inv_break        end    6 |   46.290 (83),    1.851 |   46.298 (83),    1.851 | 0.0314
