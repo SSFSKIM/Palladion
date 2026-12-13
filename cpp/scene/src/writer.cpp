@@ -484,10 +484,15 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // width is neither zero nor NaN. Composing it with the header's stroke scale, every consumer
   // skips it where trunk's stroke_shows on the composed width does (compose.h).
   double below = 0;
-  bool strokes = false;
+  bool strokes = false, own_stroke = false;
   if (place == Place::InView) {
     below = width_below_group(n, i, *scene);
-    strokes = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
+    // Past float64's range the factored product can disagree with production's root-down one on
+    // whether the stroke shows: then the stroke is production's, written own (presence_differs).
+    own_stroke = presence_differs(n, below, alpha, *scene);
+    strokes = own_stroke ? eval::stroke_shows(eval::stroke_width(n), alpha)
+                         : eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
+    if (own_stroke) ++ctx_.counts->own_by_presence;
   } else {
     strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
   }
@@ -541,10 +546,26 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   if (strokes) {
     Draw2 d = make(P::StrokeColor, stroke);
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-    d.stroke = Stroke{place == Place::InView ? 0.0f : width, prep(i).join, prep(i).cap, miter_of(prep(i))};
-    if (place == Place::InView) d.width_in_view = below;
+    const bool in_view = place == Place::InView && !own_stroke;
+    d.stroke = Stroke{in_view ? 0.0f : width, prep(i).join, prep(i).cap, miter_of(prep(i))};
+    if (in_view) d.width_in_view = below;
+    if (own_stroke) {  // production's record: its transform and scene map, each narrowed once
+      d.place = Place::Own;
+      d.transform = affine2f(eval::affine2(transform));
+      d.scene_map = affine2f(placement);
+      d.placement = {};
+    }
     out.push_back(std::move(d));
   }
+}
+
+bool Writer::presence_differs(const EvaluatedNode& n, double below, double alpha, const Scene& sc) const {
+  // What every consumer shows of the record in view: its width below the group, composed with the
+  // header's stroke scale (compose.h composed_shows); against production's gate on the width the
+  // world composes. Values only: the node's inherited stroke scale is its paint step's result.
+  const bool factored = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below) &&
+                        eval::stroke_shows(node(sc, e_.view_group).stroke_scale * below, 1.0);
+  return factored != eval::stroke_shows(eval::stroke_width(n), alpha);
 }
 
 Place Writer::placement_of(std::uint32_t i, const Scene* scene) const {
@@ -574,6 +595,9 @@ bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn
   // composes, which a moved step can change (Writer::draws).
   if (kn.by_width) return false;
   const EvaluatedNode& n = node(sc, i);
+  // Whether its stroke is written own reads the group's and the node's inherited stroke scales,
+  // which a moved paint step changes.
+  if (kn.presence && presence_differs(n, kn.below, n[P::StrokeOpacity][0], sc) != kn.own_by_presence) return false;
   return keeps_plain(n, i, n.world);
 }
 
@@ -798,6 +822,13 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       // record read the world, so it is written again at the next step (still_holds).
       kn.rebased = !keeps_plain(node(sc, i), i, node(sc, i).world);
       kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
+      // A stroke in view's presence test, read again by still_holds while the record is moved (its
+      // width below the group holds while it is kept: a scale below the group is a property step).
+      kn.presence = placement_of(i, &sc) == Place::InView;
+      if (kn.presence) {
+        kn.below = width_below_group(node(sc, i), i, sc);
+        kn.own_by_presence = presence_differs(node(sc, i), kn.below, node(sc, i)[P::StrokeOpacity][0], sc);
+      }
       kn.finite = finite_draws(*block);
       kn.inline_ = cut;
       kn.written = true;

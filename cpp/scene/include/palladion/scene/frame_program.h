@@ -188,6 +188,9 @@ struct WorkerCounts {
   std::uint64_t movers_placed = 0;
   std::uint64_t overlay_steps_settled = 0;
   std::uint64_t mover_comparisons = 0;  // key comparisons placing movers and ordering them at one position
+  /// Strokes in view written own (D18) because the width below the group and production's root-down
+  /// width disagree on whether they show (past float64's range); 0 on the corpus.
+  std::uint64_t own_by_presence = 0;
   /// The evaluation steps run, by class: [0] a transform step and [1] a paint step of a node under
   /// the view group (which a draw in view's record does not read once written), [2] any other;
   /// and, with WorkerOptions::time_steps, their steady-clock time (each including one clock read).

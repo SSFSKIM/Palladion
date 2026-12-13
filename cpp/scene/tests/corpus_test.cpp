@@ -138,6 +138,52 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 /// culled). And a square that moves out to 2,000 frame units under a still group, and a still
 /// square under a camera that pans 2,000 frame units away, each culled past the switch. Every frame
 /// of every mode equals production.
+/// D18's width below the group multiplies the stroke scales below it before the width; production
+/// multiplies root-down, the group's scale first. Past float64's range the two can disagree on
+/// whether the stroke shows: such a stroke is written own, with production's width and transform,
+/// and counted. Kept by production and dropped by the factored product (group 1e200, 1e-200 and
+/// 1e-200 below, width 1e200); dropped by production and kept by it (1e-200, 1e-200 and 1e200,
+/// width 1e200); and the first again with the group's scale stepping to 1e200 under a still camera,
+/// whose steps move the stroke's record rather than writing it.
+TEST(SceneCorpus, AStrokeWhosePresenceTheFactoredWidthGetsWrongIsWrittenOwn) {
+  for (int variant = 0; variant < 3; ++variant) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const bool dropped = variant == 1, stepped = variant == 2;
+    const double g = dropped ? 1e-200 : 1e200, a = dropped ? 1e-200 : 1e-200, b = dropped ? 1e200 : 1e-200;
+    if (stepped)
+      s.tween(view, P::StrokeScale, span(4, 1), constant({1}), constant({g}));
+    else
+      s.base(view, P::StrokeScale, constant({g}));
+    const auto mid = s.group(view);
+    s.base(mid, P::StrokeScale, constant({a}));
+    const auto sq = s.path(mid, unit_square());
+    styled(s, sq, 1e200);
+    s.base(sq, P::StrokeScale, constant({b}));
+    styled(s, s.path(view, unit_square()));  // a plain draw in view beside it
+    span.finish(8);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const char* name = dropped ? "presence-dropped-by-production" : stepped ? "presence-stepped" : "presence-kept-by-production";
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::size_t own = 0;
+    for (std::int64_t f = 0; f < 8; ++f) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      ASSERT_TRUE(desc) << messages(x);
+      for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own && r->stroke;
+    }
+    EXPECT_EQ(own, dropped ? 0u : stepped ? 3u : 8u) << name;  // a stroke written own where production draws it
+    EXPECT_GT(w.counts().own_by_presence, 0u) << name;
+  }
+}
+
 TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
   enum class Move { Zoom, Out, Pan };
   for (Move move : {Move::Zoom, Move::Out, Move::Pan}) {

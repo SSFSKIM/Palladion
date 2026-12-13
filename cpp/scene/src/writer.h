@@ -69,6 +69,9 @@ struct Kept {
     bool finite = true;
     bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
     bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
+    bool presence = false;         // a draw in view: `below` and `own_by_presence` hold (Writer::presence_differs)
+    bool own_by_presence = false;  // its stroke written own, the two widths disagreeing on presence
+    double below = 0;              // its width below the view group when written
     std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
@@ -212,6 +215,10 @@ class Writer {
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
+  /// Whether a stroke in view whose width below the group is `below` shows after composing with
+  /// the header (compose.h) where production's root-down width does not, or the reverse: possible
+  /// only past float64's range, where the stroke is written own with production's width.
+  bool presence_differs(const EvaluatedNode& n, double below, double alpha, const Scene& sc) const;
   /// Scene k's overlay header (D18) for a step holding `draws`: the view group's world transform
   /// as a 2D affine and its inherited stroke scale; none without a view group, and none when no
   /// draw is in view, so a step the camera cannot change (HUD only, or everything culled) keys
