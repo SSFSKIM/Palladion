@@ -179,8 +179,10 @@ def _current(cur):
 
 class Compiler(PresenceMixin):
     def __init__(self, scene, arm=None, *, for_build: bool = False):
+        from . import listpresence
+
         self.s, self.core = scene, scene.core
-        self.arm = arm
+        self.arm = listpresence.MODEL if arm is None else arm  # the default: the model's arm (AD17 stage C)
         self.for_build = for_build
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):

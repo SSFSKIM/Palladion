@@ -1,17 +1,18 @@
-"""Presence from the scene-list model (C3 AD17, design M), stage A: the model runs in every
-compile and draws nothing on the default path; on the model's arm (`arms.MODEL`, reachable
-only from tests) it draws every scene it decides, and a scene with a stop is drawn by the
-tree's presence throughout.
+"""Presence from the scene-list model (C3 AD17, design M), stage C: the model runs in every
+compile and draws every scene it decides on the default path (the model's arm, `arms.MODEL`);
+a scene with a stop is drawn by the tree's presence throughout. The tree's arm (`arms.TREE`)
+draws every scene by the tree, as the default did before stage C.
 
 Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
 
-- the default wire of every case is byte-equal to its wire with the model never run
-  (`arms.TREE_ONLY`): stage A changes no package;
-- on the model's arm, a case with a stop anywhere is byte-equal to its tree-only wire (the
-  fallback is per scene, the tree's code unchanged);
-- on the model's arm, every case the model decides draws the pinned Manim's record at every
-  play boundary `listdiff` reads (with the engine, every case is built: the ones the
-  model's arm cannot build are listed, `PROVISIONAL`).
+- the default wire of every case is its wire on the model's arm;
+- the tree's arm draws every case as the tree's presence alone does (`arms.TREE_ONLY`): the
+  model's verdicts are computed there and draw nothing;
+- a case with a stop anywhere is byte-equal on the default and with the model never run (the
+  fallback is per scene, the tree's code unchanged: AD17 binding 2);
+- every case the model decides draws the pinned Manim's record at every play boundary
+  `listdiff` reads (with the engine, every case is built: the ones the model's arm cannot
+  build are listed, `PROVISIONAL`).
 """
 
 from __future__ import annotations
@@ -87,20 +88,24 @@ def _built() -> dict:
         except Exception:  # noqa: BLE001 (refused: on every arm, below)
             out[name] = None
             continue
-        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case))
+        out[name] = (tree, _wire(case, None), _wire(case, A.MODEL), _verdicts(case), _wire(case, A.TREE))
     return out
 
 
-def test_the_default_wire_is_the_tree_only_wire_in_every_case(built) -> None:
+def test_the_default_wire_is_the_models_arms_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
     assert len(wires) >= 400
-    assert [n for n, w in built.items() if w is not None and w[0] != w[1]] == []
+    assert [n for n, w in built.items() if w is not None and w[1] != w[2]] == []
+
+
+def test_the_trees_arm_draws_every_case_as_the_tree_alone_does(built) -> None:
+    assert [n for n, w in built.items() if w is not None and w[4] != w[0]] == []
 
 
 def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
     stopped = {n: w for n, w in built.items() if w is not None and w[3].stop is not None}
     assert len(stopped) >= 20
-    assert [n for n, w in stopped.items() if w[2] != w[0]] == []
+    assert [n for n, w in stopped.items() if w[1] != w[0]] == []
 
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
@@ -138,10 +143,10 @@ def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windo
 def test_a_source_another_group_holds_is_drawn_by_the_model_as_manim_draws_it() -> None:
     """Row 9 (`p` in `g` and `h`, `ReplacementTransform(p, t)`, then `FadeOut(g)`): the tree
     takes `p` off at the end, Manim's list still draws it through `h`; the two arms' wires
-    differ, so the wrong picture is the tree's."""
+    differ, so the wrong picture is the tree's, and the default draws the model's."""
     case = LD.cases()["row9"]
-    assert LD.reading(case) is not None and LD.reading(case, arm=A.MODEL) is None
-    assert _wire(case, None) != _wire(case, A.MODEL)
+    assert LD.reading(case, arm=A.TREE) is not None and LD.reading(case) is None
+    assert _wire(case, A.TREE) != _wire(case, None)
 
 
 def test_a_member_replacing_later_in_a_succession_leaves_its_source_drawn_until_it_starts(pld_ir) -> None:

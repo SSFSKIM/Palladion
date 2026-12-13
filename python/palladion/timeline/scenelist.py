@@ -2235,6 +2235,30 @@ def animation_of(item, label=None, classify=None):
     return out
 
 
+def _sdk_matching_keys(item):
+    """The SDK's own shape keys for a `TransformMatchingShapes` (`morph.matching`: Manim's
+    `get_mobject_key`, a member with no key under itself), so the model sorts the parts into
+    Manim's internal groups as the SDK's hand-over does, and `key_map`'s keys as its shape maps
+    hold them; `(None, key_map)` where the SDK's keys cannot be read (the hand-over refuses it
+    then, by name), leaving the model's groups opaque."""
+    key_map = getattr(item, "key_map", None) or None
+    if not hasattr(item, "_shape_map"):
+        return None, key_map
+    from palladion.morph.matching import _Unkeyed, shape_key
+
+    def key(part):
+        k = shape_key(part)
+        return _Unkeyed(part) if k is None else k
+
+    try:
+        source, target = item._shape_map(item.mobject), item._shape_map(item.target_mobject)
+        mapped = None if key_map is None else {item._map_key(k1, source): item._map_key(k2, target)
+                                               for k1, k2 in key_map.items()}
+    except Exception:  # noqa: BLE001 (refused by the SDK's hand-over, with its own message)
+        return None, key_map
+    return key, mapped
+
+
 def _animation_of(item, names, label, classify=None):
     from .animation import manim_flags
 
@@ -2243,10 +2267,13 @@ def _animation_of(item, names, label, classify=None):
     run_time = float(getattr(item, "run_time", 1.0) or 0.0)
     common = {"item": item, "label": label if label is not None else getattr(item, "key", None)}
     if "TransformMatchingShapes" in names or "TransformMatchingTex" in names:
+        # the model's verdicts (`classify` None: Manim's flags, `listpresence`) sort the parts as the
+        # SDK's hand-over does; AD14's replay (`owners`, its own flags) keeps the groups opaque
+        key, key_map = _sdk_matching_keys(item) if classify is None else (None, getattr(item, "key_map", None) or None)
         return TransformMatchingShapes(item.mobject, item.target_mobject, run_time=run_time,
                                        transform_mismatches=bool(getattr(item, "transform_mismatches", False)),
                                        fade_transform_mismatches=bool(getattr(item, "fade_transform_mismatches", False)),
-                                       key_map=getattr(item, "key_map", None) or None, **common)
+                                       key_map=key_map, key=key, **common)
     if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group, at whose begin Manim raises
         return EmptyGroup(run_time=run_time, **common)
     if "AnimationGroup" in names:

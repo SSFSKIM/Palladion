@@ -203,8 +203,9 @@ class PresenceMixin:
     def presence(self) -> None:
         """AD5's presence and paint slots (see the module's docstring). The scene-list
         model's verdicts are computed for every scene (`listpresence.verdicts`, C3 AD17)
-        unless the arm is `listpresence.TREE_ONLY`; they draw the scene only on the model's
-        arm (`_model_presence`), which no default path selects."""
+        unless the arm is `listpresence.TREE_ONLY`. On the model's arm, the default (stage C),
+        a scene the model decides is drawn by it (`_model_presence`); a stop, and every scene
+        on `listpresence.TREE`, is drawn by the tree's presence throughout."""
         from palladion.mobject.handle import family_nodes
 
         from . import listpresence
@@ -493,7 +494,7 @@ class PresenceMixin:
                 if id(c) not in own and id(c) not in self.present:
                     c.visible = 0.0
         model = self.model_verdicts
-        if arm is not None and arm is not listpresence.TREE_ONLY and model is not None and model.stop is None:
+        if arm not in (None, listpresence.TREE_ONLY, listpresence.TREE) and model is not None and model.stop is None:
             self._model_presence(model, arm, events, own, targets, removed, after)
         else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
             for nid in own:
@@ -590,8 +591,22 @@ class PresenceMixin:
         """The paint order before the timeline and at each boundary (`_model_presence`):
         the model's, with each top node it does not name inserted from the boundary where
         a play brings it on, after the node whose slot it takes (directly after it and the
-        others taking that slot so far), else on top."""
+        others taking that slot so far), else on top. A replacement's node whose source is a
+        group of several (a matching transform's morph, drawing its matched members) takes
+        the slot of the group's first member the model draws (`morph.matching`: in the place
+        of the source's first)."""
+        from palladion.mobject.handle import family_nodes
+
         root = self.core.root
+        stood: dict = {}  # id(a replacement's top node) -> the top nodes of its source, in family order
+        for it in self.items:
+            for stand, source in (it.replaces() if hasattr(it, "replaces") else ()):
+                if stand is None or source is None:
+                    continue
+                for top in family_nodes([stand], type(it).__name__):
+                    if top.parent is root and id(top) not in after:
+                        stood.setdefault(id(top), [n for n in family_nodes([source], type(it).__name__)
+                                                   if n.parent is root])
         at_step: dict = {}  # (id(item), edge) -> the first step on that edge
         for k, s in enumerate(model.steps):
             for it in (s.play if s.kind != "frame" else [s.item]):
@@ -618,6 +633,8 @@ class PresenceMixin:
             seq = list(s.drawn)
             for c in active:
                 a = anchor.get(id(c))
+                if a is None and id(c) in stood:  # the first member of its source the model draws here
+                    a = next((n for n in stood[id(c)] if any(x is n for x in seq)), None)
                 at = next((i + 1 for i, x in enumerate(seq) if x is a), None) if a is not None else None
                 if at is None:
                     seq.append(c)

@@ -89,8 +89,35 @@ class _TreeOnly:
 
 
 # The arm (`compile.wire`'s) that does not run the model at all: the tree's presence alone, as
-# before the model ran in presence. A scene's default wire is byte-equal to its wire on it.
+# before the model ran in presence. A scene the model stops on is byte-equal on it and on the
+# default (AD17 binding 2).
 TREE_ONLY = _TreeOnly()
+
+
+class _Tree:
+    """The tree's arm: the model runs and gives its verdicts (`Compiler.model_verdicts`), and the
+    tree's presence draws every scene, decided or not (the default before AD17's stage C)."""
+
+    def __repr__(self) -> str:
+        return "TREE"
+
+
+TREE = _Tree()
+
+
+class _Model:
+    """The model's arm, the default (AD17 stage C): a scene the model decides is drawn by it,
+    its order written by presence's order writer (`PresenceMixin.write_model_order`); a stop
+    is drawn by the tree's presence throughout."""
+
+    def write_order(self, compiler, order) -> None:
+        compiler.write_model_order(order)
+
+    def __repr__(self) -> str:
+        return "MODEL"
+
+
+MODEL = _Model()
 
 
 @dataclass
@@ -259,7 +286,7 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.fact = "an owner's members were edited where Manim's replace kept them"
         return out
 
-    arm = getattr(compiler, "arm", None) is not None  # the drawn sets are the arm's alone
+    arm = getattr(compiler, "arm", None) not in (None, TREE)  # the drawn sets: what the model's arm draws
     out.initial = _drawn(sl, root_node) if arm else []
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
     plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True, solved=solved)  # a lone Add of no length:
@@ -741,4 +768,4 @@ def _holds_succession(group) -> bool:
     return False
 
 
-__all__ = ["TREE_ONLY", "Step", "Verdicts", "table", "verdicts"]
+__all__ = ["MODEL", "TREE", "TREE_ONLY", "Step", "Verdicts", "table", "verdicts"]
