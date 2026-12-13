@@ -17,8 +17,8 @@ it. Where it is attached on the timeline (C3's ruling):
   nothing. They stand only between children of the scene's root `Sequential`. An
   `AddUpdater` starts its span at the next child of positive length, a removal ends it at
   the previous one. `SuspendUpdating(mob, recursive=True)` and `ResumeUpdating(mob,
-  recursive=True)` (`LATER_ITEMS`) suspend and resume the same way, a suspension from the end of
-  the previous child, a resumption from the start of the next.
+  recursive=True)` (also `ITEMS`) suspend and resume the handle's updaters the same way, a
+  suspension from the end of the previous child, a resumption from the start of the next.
 
 **The admission** (C3's ruling (a), binding). An updater builds only where every clause of
 `CLAUSES` holds; any other is refused (`Inadmissible`), facts only, naming the first clause
@@ -608,12 +608,9 @@ def _attached_now(handle) -> list:
 
 # C3's names for the items: Manim's method in capitals, the handle first, then Manim's own
 # arguments with its defaults. Every message and export reads them here, so a rename is
-# one edit. `LATER_ITEMS`' two are built (head 2's C7) and importable from this module; they
-# join the package's exports (`ITEMS`) with V3's ratchet rows for them
-# (`timeline/tests/test_frame_clock.py`'s `_RECEIVERS`).
-ITEMS = {"add": "AddUpdater", "remove": "RemoveUpdater", "clear": "ClearUpdaters"}
-LATER_ITEMS = {"suspend": "SuspendUpdating", "resume": "ResumeUpdating"}
-NAMES = {**ITEMS, **LATER_ITEMS}
+# one edit.
+ITEMS = {"add": "AddUpdater", "remove": "RemoveUpdater", "clear": "ClearUpdaters", "suspend": "SuspendUpdating",
+         "resume": "ResumeUpdating"}
 
 
 def _code_name(fn) -> str:
@@ -715,7 +712,7 @@ class _ResumeUpdating(_UpdaterItem):
 
 
 for _cls in (_AddUpdater, _RemoveUpdater, _ClearUpdaters, _SuspendUpdating, _ResumeUpdating):
-    _cls.__name__ = _cls.__qualname__ = NAMES[_cls.kind]
+    _cls.__name__ = _cls.__qualname__ = ITEMS[_cls.kind]
     globals()[_cls.__name__] = _cls
 del _cls
 
@@ -3541,7 +3538,7 @@ def _install() -> None:
 
 _install()
 
-__all__ = ["CLAUSES", "ITEMS", "LATER_ITEMS", "NAMES", "WAITING", "Inadmissible", "Trace", "UpdaterRefused", "WaitsForV3",
+__all__ = ["CLAUSES", "ITEMS", "WAITING", "Inadmissible", "Trace", "UpdaterRefused", "WaitsForV3",
            "Write", "add_updater",
            "clear_updaters", "emit", "plan", "remove_updater", "resume_updating", "suspend_updating",
-           "suspenders", "suspension_spans", "trace", *NAMES.values()]
+           "suspenders", "suspension_spans", "trace", *ITEMS.values()]

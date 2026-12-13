@@ -243,14 +243,14 @@ def row7(variant):
     p, c = holder()
     s = P.Square(0.5).shift(3 * C.LEFT)
     sc = scene(p, s)
-    kids = [shift(s, 0.1, C.UP), updaters.SuspendUpdating(p)]
+    kids = [shift(s, 0.1, C.UP), P.SuspendUpdating(p)]
     if variant in ("waits", "a wait and an .animate"):
         kids.append(Wait(0.1))
     if variant in (".animates", "a wait and an .animate"):
         kids.append(shift(s, 0.1, C.DOWN))
     if variant == "the holder animated while suspended":
         kids.append(shift(p, 0.1, C.UP))
-    kids.append(updaters.ResumeUpdating(p))
+    kids.append(P.ResumeUpdating(p))
     if variant in ("waits", "a wait and an .animate", "the holder animated while suspended"):
         kids.append(Wait(0.1))
     if variant in (".animates", "a wait and an .animate"):
