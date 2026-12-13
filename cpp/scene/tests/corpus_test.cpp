@@ -560,6 +560,40 @@ TEST(SceneCorpus, AFixedWarp) {
   expect_same("fixed-warp", *built);
 }
 
+TEST(SceneCorpus, ACurvesPartialTrimUnderAWarpIsRefusedByNameInEveryMode) {
+  // A traced curve's trim is measured on its parameter, which a warp does not keep (C3 V7): under
+  // the warp, active and held, every frame that draws it is refused as PLOT_TRIM_UNDER_WARP, with
+  // the snapshot's message, whether its trim moves (a varying node) or holds (resident records).
+  for (const bool moving : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const E t = s.b.param(0);
+    const auto plot = s.curve(0, t * 2.0 - 2.0, sin(t * 3.0), 0, 2);
+    styled(s, plot, 0.03, 0);
+    if (moving) s.tween(plot, P::TrimEnd, span(0, 12), constant({0.2}), constant({0.8}));
+    else s.base(plot, P::TrimEnd, constant({0.5}));
+    S::WarpClipT warp;
+    warp.map = std::make_unique<S::ExprRefT>();
+    const E x = s.b.param(1), y = s.b.param(2);
+    const E wx = x + s.b.param(0) * y * 0.5, wy = y;
+    warp.map->outputs = {wx.id, wy.id};
+    S::ClipContentUnion u;
+    u.Set(std::move(warp));
+    s.clip(plot, P::Geometry, span(4, 4), std::move(u));
+    span.finish(14);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(moving ? "trim-under-warp" : "held-trim-under-warp", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_GT(results[0].refused_both, 0u);
+    ir::Diagnostics d;
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e);
+    EXPECT_FALSE(e->snapshot(10, 1, d));
+    EXPECT_NE(messages(d).find("PLOT_TRIM_UNDER_WARP"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(SceneCorpus, CurvesAndExprPaths) {
   // A constant curve, one reading time, one reading a tracker that moves late, a long one cut to
   // the view under a moving parent, and an ExprPath whose points read time.
