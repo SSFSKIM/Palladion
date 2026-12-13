@@ -23,14 +23,22 @@ The updater, attached to x before the first play (`write`):
 - `stroke`: `lambda m, dt: m.set_stroke(width=m.get_stroke_width() + dt)`, a stateful write of a property `.animate`
   does not write (with `x.animate` only); the value is x's stroke width.
 
-Per drawn frame k (10 fps; the scene time is k / 10), as holder_ends.py records it (the V5 head-1 runs' ledger):
-`rows[k] = [value, y's centre x]` before the frame is drawn, and `marks[k]`: `u` where the updater was called with
-x itself since the frame before, `c` where only with an animation's copies, `-` where not at all; and `zero[k]`, a
-hex digit of the places the release called the updater with dt 0 since the frame before, read from its own frames
-on the stack: 1 a wait's entry (`compile_animation_data`), 2 a play's first update (`update_to_time` at its first
-frame), 4 a finish, a resume or the after-loop update (`finish`, `resume_updating`, `play_internal`), 8 `begin`.
-`tests/parity/release_parity.py` reads a case (`rows`, `form`, `rows_text`); its `zero_step` is bits 1 and 2, the two
-named differences, so the comparator's whitelist is the release's own record."""
+Per drawn frame k (10 fps; the scene time is k / 10), as holder_ends.py records it (the V5 head-1 runs' ledger), and
+with what V5's comparator and V3's read need (C3, 2026-12-13):
+- `rows[k] = [value, y's centre x]`, read before the frame is drawn, exact;
+- `marks[k]`: `u` where the updater was called with x itself since the frame before, `c` where only with an
+  animation's copies, `-` where not at all;
+- `calls`, frames separated by `|`: each updater call since the frame before, in order, two characters: where the
+  release made it (the innermost of its functions on the stack: `call_sources` in the golden's header; L a frame's
+  update with dt not 0, P the same with dt 0, a play's first update; W a wait's entry; R a finish's resume; F a
+  finish; C a clean-up; B a begin; U add_updater; A the after-loop update; O other), upper case on x itself, lower
+  case on a copy; then the call's dt, an index into the header's `dt_table` (f64, exact);
+- `flags[k]`, a hex digit of x's state at the scene's last update pass before the frame (else as the frame is
+  drawn): 1 `updating_suspended`, 2 on the scene's list (`scene.mobjects`), 4 in the scene's family;
+- `flag_events`, `;`-separated: each `suspend_updating` (`s`) and `resume_updating` (`c`) on x itself, `=` after the
+  letter where it left the flag as it was, with the frames drawn before it and the index path, in the case's plays, of
+  the innermost animation running it (`play.item.member...`, items as listed; `-` if none).
+`tests/parity/release_parity.py` reads a case (`cases`, `rows`, `form`, `rows_text`)."""
 
 from __future__ import annotations
 
@@ -46,6 +54,11 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 
 FPS = 10
 WRITES = ("step", "argument")
+DIGITS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
+SOURCE_NAMES = (("L", "loop: a frame's update (update_to_time), dt not 0"), ("P", "play entry: update_to_time with dt 0"),
+                ("W", "wait entry: compile_animation_data"), ("R", "resume_updating (an animation's finish)"),
+                ("F", "finish"), ("C", "clean_up_from_scene"), ("B", "begin"), ("U", "add_updater"),
+                ("A", "after-loop update (play_internal)"), ("O", "other"))
 
 # ---- the members: (label, text) at a duration d
 CORE = {
@@ -133,41 +146,86 @@ def case(plays, write, introduces=False):
 
 
 # ---- the release side
+SOURCES = (("update_to_time", "L"), ("compile_animation_data", "W"), ("resume_updating", "R"), ("finish", "F"),
+           ("clean_up_from_scene", "C"), ("begin", "B"), ("add_updater", "U"), ("play_internal", "A"))
+
+
 def _run(c):
     import numpy as np
     import manim
     from manim import Dot, Scene, tempconfig
+    from manim.animation.animation import Animation, prepare_animation
 
     ns = {n: getattr(manim, n) for n in ("AnimationGroup", "Succession", "LaggedStart", "LaggedStartMap", "Wait",
                                          "Indicate", "FadeIn", "VGroup", "RIGHT", "UP")}
-    rows, marks, zeros = [], [], []
+    rows, marks, frames_calls, flags, events = [], [], [], [], []
     manim_dir = os.path.dirname(manim.__file__)
+    paths: dict = {}  # id(animation) -> its index path in the case's plays ("play.item.member...")
+    st = {"x": None, "scene": None, "frame": 0, "flag": None, "calls": []}
 
-    def zero_place():
-        f, bits = inspect.currentframe(), 0
+    def source(dt):
+        f = inspect.currentframe()
         while f is not None:
             if f.f_code.co_filename.startswith(manim_dir):
                 n = f.f_code.co_name
-                bits |= {"compile_animation_data": 1, "update_to_time": 2, "finish": 4, "resume_updating": 4,
-                         "begin": 8}.get(n, 0)
-                if n == "play_internal" and not bits:
-                    bits |= 4
-                if bits:
-                    return bits
+                for name, ch in SOURCES:
+                    if n == name:
+                        return "P" if ch == "L" and dt == 0 else ch
             f = f.f_back
-        return 0
+        return "O"
+
+    def opener():
+        f = inspect.currentframe()
+        while f is not None:
+            me = f.f_locals.get("self")
+            if isinstance(me, Animation) and id(me) in paths:
+                return paths[id(me)]
+            f = f.f_back
+        return "-"
+
+    def state():
+        x, sc = st["x"], st["scene"]
+        return (1 if x.updating_suspended else 0) | (2 if x in sc.mobjects else 0) \
+            | (4 if x in sc.get_mobject_family_members() else 0)
+
+    susp, resume, upd = manim.Mobject.suspend_updating, manim.Mobject.resume_updating, Scene.update_mobjects
+
+    def suspend_updating(self, *a, **k):
+        if self is st["x"]:
+            was = self.updating_suspended
+            r = susp(self, *a, **k)
+            events.append(f"{st['frame']}:s{'' if not was else '='}:{opener()}")
+            return r
+        return susp(self, *a, **k)
+
+    def resume_updating(self, *a, **k):
+        if self is st["x"]:
+            was = self.updating_suspended
+            r = resume(self, *a, **k)
+            events.append(f"{st['frame']}:c{'' if was else '='}:{opener()}")
+            return r
+        return resume(self, *a, **k)
+
+    def update_mobjects(self, dt):
+        r = upd(self, dt)
+        st["flag"] = state()
+        return r
+
+    def walk(a, path):
+        paths[id(a)] = path
+        for j, m in enumerate(getattr(a, "animations", None) or []):
+            walk(m, f"{path}.{j}")
 
     class Case(Scene):
         def construct(self):
             objs = {"x": Dot(), "y": Dot(np.array([-2.0, -1.0, 0.0])), "z": Dot(np.array([1.0, 1.0, 0.0])),
                     "w": Dot(np.array([0.0, -2.0, 0.0]))}
             x, y = objs["x"], objs["y"]
-            called, zbits = [], [0]
+            st["x"], st["scene"] = x, self
 
             def note(m, dt):
-                called.append("u" if m is x else "c")
-                if dt == 0:
-                    zbits[0] |= zero_place()
+                ch = source(dt)
+                st["calls"].append((ch if m is x else ch.lower(), float(dt)))
             if c["write"] == "argument":
                 x.other = objs["w"]
 
@@ -190,25 +248,37 @@ def _run(c):
             real = self.renderer.render
 
             def render(scene, time, moving):
-                marks.append("u" if "u" in called else ("c" if called else "-"))
-                zeros.append(format(zbits[0], "x"))
-                zbits[0] = 0
+                calls = st["calls"]
+                marks.append("u" if any(ch.isupper() for ch, _dt in calls) else ("c" if calls else "-"))
+                frames_calls.append(list(calls))
+                calls.clear()
+                flags.append(format(st["flag"] if st["flag"] is not None else state(), "x"))
+                st["flag"] = None
                 rows.append([float(value()), float(y.get_x())])
-                called.clear()
                 real(scene, time, moving)
+                st["frame"] += 1
 
             self.renderer.render = render
             env = {**ns, **objs}
-            for p in c["plays"]:
-                self.play(*(eval(t, {"__builtins__": {}}, env) for t in p))  # noqa: S307  the grid's own text
+            for i, p in enumerate(c["plays"]):
+                anims = [prepare_animation(eval(t, {"__builtins__": {}}, env)) for t in p]  # noqa: S307  the grid's text
+                for j, a in enumerate(anims):
+                    walk(a, f"{i}.{j}")
+                self.play(*anims)
             self.wait(1, frozen_frame=False)
             self.renderer.render = real
 
-    with tempfile.TemporaryDirectory() as media, tempconfig({
-            "frame_rate": FPS, "pixel_width": 160, "pixel_height": 90, "dry_run": True, "disable_caching": True,
-            "media_dir": media, "verbosity": "ERROR", "progress_bar": "none"}):
-        Case().render()
-    return rows, "".join(marks), "".join(zeros)
+    manim.Mobject.suspend_updating, manim.Mobject.resume_updating = suspend_updating, resume_updating
+    Scene.update_mobjects = update_mobjects
+    try:
+        with tempfile.TemporaryDirectory() as media, tempconfig({
+                "frame_rate": FPS, "pixel_width": 160, "pixel_height": 90, "dry_run": True, "disable_caching": True,
+                "media_dir": media, "verbosity": "ERROR", "progress_bar": "none"}):
+            Case().render()
+    finally:
+        manim.Mobject.suspend_updating, manim.Mobject.resume_updating = susp, resume
+        Scene.update_mobjects = upd
+    return rows, "".join(marks), frames_calls, "".join(flags), ";".join(events)
 
 
 def generate(stem, cases, generator):
@@ -222,9 +292,14 @@ def generate(stem, cases, generator):
         results = [_run(c) for c in cases]
     names = [c["name"] for c in cases]
     assert len(set(names)) == len(names), "two cases share a name"
-    for c, (rows, marks, zeros) in zip(cases, results):
-        c["rows"], c["marks"], c["zero"] = f64(rows), marks, zeros
-    out = write(stem, cases, generator, fps=FPS, row_fields=["value", "y.x"])
+    dts = sorted({dt for _r, _m, fc, _f, _e in results for calls in fc for _ch, dt in calls})
+    assert len(dts) <= len(DIGITS), f"{len(dts)} distinct dt values"
+    code = {dt: DIGITS[i] for i, dt in enumerate(dts)}
+    for c, (rows, marks, fc, flags, events) in zip(cases, results):
+        c["rows"], c["marks"], c["flags"], c["flag_events"] = f64(rows), marks, flags, events
+        c["calls"] = "|".join("".join(ch + code[dt] for ch, dt in calls) for calls in fc)
+    out = write(stem, cases, generator, fps=FPS, row_fields=["value", "y.x"], dt_table=f64(dts),
+                call_sources=dict(SOURCE_NAMES))
     print(out, len(cases), "cases", out.stat().st_size, "bytes")
     return out
 
