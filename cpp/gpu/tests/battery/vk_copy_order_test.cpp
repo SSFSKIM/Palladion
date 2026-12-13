@@ -941,7 +941,7 @@ public:
         std::printf("[vk-copy-order] %s: the table (wrong k/n: k of n runs read wrong bytes; expected is on this driver)\n",
                     executor().c_str());
         for (const Row& r : rows())
-            std::printf("[vk-copy-order]   %-27s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
+            std::printf("[vk-copy-order]   %-29s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
         std::fflush(stdout);
     }
 };
