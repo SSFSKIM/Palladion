@@ -609,6 +609,9 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        from palladion.mobject import constant_points
+
+        constant_points.check(self)  # the live reads of points served as constant geometry (V3)
         self._settle_forms()
         self._check_conditioning()
         self.presence_items: list = []
