@@ -1239,6 +1239,15 @@ TEST(VkCopyOrder, ImageTarget) {
     runVariant("ImageTarget", "A's writer a vkCmdCopyBufferToImage of S [0,1024) into a new 16x16 R32_UINT image in GENERAL (moved from UNDEFINED in a head command buffer before A, as the layer); B's probe a vkCmdCopyImageToBuffer of it into R at 1024; B = [copy; barrier; probe]",
                imageTarget(false), E::Wrong);
 }
+TEST(VkCopyOrder, BaseWithLeadingCommandBuffer) {
+    // ImageTarget's control: its head command buffer without the image (a global barrier with the image barrier's
+    // stages and accesses: NONE -> ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE).
+    Plan p = base();
+    p.cbs.insert(p.cbs.begin(), CB{barrier({VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, kMemRW})});
+    p.submits = {{0, 1, 2, 3}};
+    runVariant("BaseWithLeadingCommandBuffer", "one command buffer before A in the same submit holding one global barrier NONE -> ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE (ImageTarget's head without the image)", p,
+               E::Wrong);
+}
 TEST(VkCopyOrder, FixImageTarget) {
     runVariant("FixImageTarget", "ImageTarget with B's barrier first: B = [barrier; copy; probe from the image]", imageTarget(true), E::Right);
 }
