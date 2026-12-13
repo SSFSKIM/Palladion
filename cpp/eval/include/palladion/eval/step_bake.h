@@ -52,7 +52,8 @@ struct StepClipPlan {
   std::int64_t f0 = 0, f1 = 0;  // its solved span, frames
 };
 
-/// The package's StepClips by (order, track, clip): the order groups in the order they run.
+/// The package's traced StepClips by (order, track, clip): the order groups in the order they
+/// run (an external one is plan_external's).
 /// Empty for a package with none, which the stage does no work for.
 std::vector<StepClipPlan> plan_steps(const schema::ScenePackage& package);
 
@@ -96,13 +97,11 @@ void set_step_groups_reversed(bool on);
 // Each read the builder declares or queries is served in one of four states (ReadState), or
 // refused by name.
 
-/// A read's state (the stage page's head rule 3; V5's tags, fixed once shipped).
-enum class ReadState : std::uint8_t { Left = 0, Capture = 1, Shown = 2, ShownBefore = 3 };
+/// A read's state (the stage page's head rule 3; package.fbs ReadState, fixed once shipped).
+using ReadState = schema::ReadState;
 
-/// One external StepClip (a piece) as the stage runs it. Until main's schema version step the
-/// plan is given by hand (tests) or by the caller; after it, `plan_external` reads the
-/// StepClip's own fields (`external`, `marked`, `entry_calls`, `reads`): the seam is
-/// `plan_external` below.
+/// One external StepClip (a piece) as the stage runs it: `plan_external` reads it from the
+/// StepClip's `source` and `reads` and the heartbeat Tracker; a test may give one by hand.
 struct ExternalClipPlan {
   StepClipPlan clip;               // track, clip, node, property, its order (E), [f0, f1)
   bool marked = false;             // called at j = 0 (dt 0): its reply there is sample 0
@@ -186,9 +185,9 @@ struct ExternalOutcome {
   std::vector<Query> queries;  // every query served, with its tag, beside the writes
 };
 
-/// The seam for main's schema version step: the external pieces of a solved package from the
-/// StepClips' own fields. Until that step lands the schema has none, so this returns nothing
-/// and the external plan comes from the caller.
+/// The external pieces of a solved package (every StepClip whose `source` is not Traced), by
+/// (track, clip): External unmarked, Marked marked, MarkedWithEntryCalls marked with its entry
+/// calls; a piece on the heartbeat Tracker flagged. plan_steps holds the traced ones only.
 std::vector<ExternalClipPlan> plan_external(const schema::ScenePackage& package);
 
 /// The external stage on `evaluator` (created with EvaluatorOptions::defer_missing_bakes and

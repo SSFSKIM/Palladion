@@ -55,10 +55,35 @@ struct Piece {
 
 }  // namespace
 
-std::vector<ExternalClipPlan> plan_external(const S::ScenePackage&) {
-  // The seam (step_bake.h): after main's schema version step this reads each StepClip's
-  // `external`, `marked`, `entry_calls` and `reads`, as plan_steps reads `order`.
-  return {};
+std::vector<ExternalClipPlan> plan_external(const S::ScenePackage& pkg) {
+  std::vector<ExternalClipPlan> out;
+  const S::Composition* comp = pkg.composition();
+  const auto* tracks = comp ? comp->tracks() : nullptr;
+  const auto* solved = pkg.baked() ? pkg.baked()->solved() : nullptr;
+  if (!tracks) return out;
+  for (std::uint32_t t = 0; t < tracks->size(); ++t) {
+    const S::Track& tr = *tracks->Get(t);
+    const S::Node* node = comp->nodes() && tr.node() < comp->nodes()->size() ? comp->nodes()->Get(tr.node()) : nullptr;
+    const S::Tracker* tracker = node ? node->kind_as_Tracker() : nullptr;
+    for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
+      const S::Clip& cl = *tr.clips()->Get(c);
+      const S::StepClip* st = cl.content_as_StepClip();
+      if (!st || st->source() == S::StepSource::Traced) continue;
+      ExternalClipPlan x;
+      x.clip = StepClipPlan{t, c, tr.node(), tr.property(), st->order()};
+      if (solved && cl.interval() < solved->size()) {
+        x.clip.f0 = solved->Get(cl.interval())->start();
+        x.clip.f1 = solved->Get(cl.interval())->end();
+      }
+      x.marked = st->source() != S::StepSource::External;
+      x.entry_calls = st->source() == S::StepSource::MarkedWithEntryCalls;
+      x.heartbeat = tracker && tracker->heartbeat();
+      for (std::uint32_t q = 0; st->reads() && q < st->reads()->size(); ++q)
+        x.reads.push_back({st->reads()->Get(q)->read(), st->reads()->Get(q)->state()});
+      out.push_back(std::move(x));
+    }
+  }
+  return out;
 }
 
 ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<const ExternalClipPlan> plan,

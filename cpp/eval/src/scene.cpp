@@ -1166,6 +1166,12 @@ bool Preparer::tracks() {
           auto r = resolved_.find({t, c});
           preds[c] = r == resolved_.end() ? -1 : r->second;
           auto it = bakes_.find({t, c});
+          if (it == bakes_.end() && e_.step_stage && clip.content_as_StepClip()->source() != S::StepSource::Traced) {
+            // An external piece (step_bake.h): its samples are the builder's, and it has no step.
+            ce.store = std::int32_t(e_.step_samples.size());
+            e_.step_samples.emplace_back();
+            break;
+          }
           if (it == bakes_.end() && e_.step_stage) {
             // The step stage's own (step_bake.h): read from the samples it writes, its step
             // compiled for it (progress, the previous sample, elapsed seconds, the frame period).

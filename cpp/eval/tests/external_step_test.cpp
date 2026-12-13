@@ -7,6 +7,7 @@
 
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <functional>
 #include <limits>
 #include <map>
@@ -71,6 +72,26 @@ struct Ext {
   /// A piece: a StepClip on `node`'s Value over [from, from + length), its step never evaluated.
   std::uint32_t piece(std::uint32_t node, std::int64_t from, std::int64_t length) {
     return s.step(node, P::Value, span(from, length), {s.b.param(1).id, s.b.param(2).id}, 7);
+  }
+  /// The compile's heartbeat: a Tracker marked `heartbeat`, under `parent` (the root by default).
+  std::uint32_t heartbeat(std::uint32_t parent = 0) {
+    S::TrackerT t;
+    t.heartbeat = true;
+    S::NodeKindUnion k;
+    k.Set(std::move(t));
+    const auto n = s.add(std::move(k), parent, "(bake heartbeat)");
+    s.base(n, P::Value, constant({0, 0}));
+    return n;
+  }
+  /// A real external piece: `source` set, no step, `reads` declared.
+  std::uint32_t source_piece(std::uint32_t node, std::int64_t from, std::int64_t length, S::StepSource source,
+                             std::vector<S::ExternalRead> reads = {}, std::uint32_t order = 7) {
+    const std::uint32_t c = s.step(node, P::Value, span(from, length), {s.b.param(1).id, s.b.param(2).id}, order);
+    S::StepClipT& st = *s.track(node, P::Value).clips[c]->content.AsStepClip();
+    st.step.reset();
+    st.source = source;
+    st.reads = std::move(reads);
+    return c;
   }
   std::uint32_t track(std::uint32_t node) {
     auto& tracks = s.pkg->composition->tracks;
@@ -641,6 +662,191 @@ TEST(ExternalStep, AReplayOfTheRecordedRepliesGivesTheSameBytes) {
   EXPECT_EQ(replay.at, fake.requests.size());
   ASSERT_EQ(again.o.bakes.size(), r.o.bakes.size());
   for (std::size_t i = 0; i < r.o.bakes.size(); ++i) EXPECT_EQ(again.o.bakes[i].data, r.o.bakes[i].data);
+}
+
+// ------------------------------------------------------------------ the schema (StepClip.source, reads)
+
+/// The validation stage's diagnostics for `f`'s package.
+std::string validated(Ext& f) {
+  if (!f.finished) f.finish();
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  if (pb) ir::validate_stage(*pb, d);
+  return messages(d);
+}
+
+/// A real external scene: a heartbeat [0, 5) [5, 10) and X split at the cut, X's second piece
+/// declaring G's value left and shown before.
+struct RealScene {
+  Ext f;
+  std::uint32_t hb = 0, x = 0, g = 0, rg = 0;
+  RealScene() {
+    hb = f.heartbeat();
+    x = f.tracker(3, "X");
+    g = f.tracker(0, "G");
+    f.s.tween(g, P::Value, f.span(0, 10), constant({0, 0}), constant({10, 0}));
+    rg = f.read_index(g);
+    f.source_piece(hb, 0, 5, S::StepSource::Marked);
+    f.source_piece(hb, 5, 5, S::StepSource::Marked);
+    f.source_piece(x, 0, 5, S::StepSource::Marked);
+    f.source_piece(x, 5, 3, S::StepSource::MarkedWithEntryCalls,
+                   {S::ExternalRead(rg, S::ReadState::Left), S::ExternalRead(rg, S::ReadState::ShownBefore)});
+  }
+};
+
+TEST(ExternalStepSchema, ARealPackagesPiecesFeedTheStage) {
+  RealScene w;
+  EXPECT_EQ(validated(w.f), "");
+  auto b = before_steps(w.f);
+  ASSERT_TRUE(b);
+  EXPECT_TRUE(plan_steps(*b->container->package()).empty());
+  const std::vector<ExternalClipPlan> plan = plan_external(*b->container->package());
+  ASSERT_EQ(plan.size(), 4u);
+  const std::uint32_t th = w.f.track(w.hb), tx = w.f.track(w.x);
+  EXPECT_TRUE(plan[0].heartbeat && plan[0].marked && plan[0].clip.track == th && plan[0].clip.f1 == 5);
+  EXPECT_TRUE(plan[1].heartbeat && plan[1].clip.f0 == 5 && plan[1].clip.f1 == 10);
+  EXPECT_TRUE(!plan[2].heartbeat && plan[2].marked && !plan[2].entry_calls && plan[2].clip.track == tx);
+  EXPECT_TRUE(plan[3].marked && plan[3].entry_calls && plan[3].clip.f0 == 5);
+  using R = std::vector<std::pair<std::uint32_t, ReadState>>;
+  EXPECT_EQ(plan[3].reads, (R{{w.rg, ReadState::Left}, {w.rg, ReadState::ShownBefore}}));
+  // The stage runs on it, the evaluator never compiling a step for an external piece.
+  auto e = stage_evaluator(*b);
+  ASSERT_TRUE(e);
+  Fake fake;
+  ir::Diagnostics d;
+  const ExternalOutcome o = run_external_steps(*e, plan, fake, d);
+  ASSERT_EQ(o.kind, ExternalOutcome::Kind::Baked) << messages(d);
+  EXPECT_EQ(o.bakes.size(), 4u);
+  const StepRequest& at5 = fake.requests[6];
+  ASSERT_EQ(at5.kind, Kind::Starting);
+  ASSERT_EQ(at5.reads.size(), 2u);
+  EXPECT_EQ(at5.reads[0].value, 5);  // G left at 5
+  EXPECT_EQ(at5.reads[1].value, 4);  // G shown at 4
+}
+
+TEST(ExternalStepSchema, TheBuildWithNoBuilderRefusesAnExternalPiece) {
+  RealScene w;
+  w.f.finish();
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = w.f.s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  ASSERT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+  EXPECT_FALSE(ir::bake_stage(*pb, d, 1));
+  EXPECT_NE(messages(d).find("BAKE_INPUT_UNAVAILABLE"), std::string::npos) << messages(d);
+  EXPECT_NE(messages(d).find("no builder to call"), std::string::npos) << messages(d);
+}
+
+TEST(ExternalStepSchema, ValidationRefusesEachMalformedExternalForm) {
+  struct Case {
+    const char* name;
+    std::function<void(RealScene&)> edit;
+    const char* want;
+  };
+  auto clip0 = [](RealScene& w, std::uint32_t node, std::uint32_t c) -> S::StepClipT& {
+    return *w.f.s.track(node, P::Value).clips[c]->content.AsStepClip();
+  };
+  const std::vector<Case> cases{
+      {"a traced clip with reads",
+       [&](RealScene& w) {
+         const auto y = w.f.tracker(0, "Y");
+         w.f.piece(y, 1, 2);
+         clip0(w, y, 0).reads = {S::ExternalRead(w.rg, S::ReadState::Shown)};
+       },
+       "a traced StepClip declares no reads"},
+      {"an external clip with a step",
+       [&](RealScene& w) {
+         clip0(w, w.x, 0).step = std::make_unique<S::ExprRefT>();
+         clip0(w, w.x, 0).step->outputs = {w.f.s.b.param(1).id, w.f.s.b.param(2).id};
+       },
+       "an external StepClip has no step"},
+      {"an unknown source", [&](RealScene& w) { clip0(w, w.x, 0).source = S::StepSource(9); }, "9, not a member of StepSource"},
+      {"an unknown state",
+       [&](RealScene& w) { clip0(w, w.x, 1).reads = {S::ExternalRead(w.rg, S::ReadState(7))}; },
+       "7, not a member of ReadState"},
+      {"two orders", [&](RealScene& w) { clip0(w, w.x, 0).order = 8; }, "every external StepClip is one group"},
+      {"traced beside external",
+       [&](RealScene& w) { w.f.piece(w.f.tracker(0, "Y"), 1, 2); },
+       "an external StepClip beside a traced one"},
+      {"a read past the reads",
+       [&](RealScene& w) { clip0(w, w.x, 1).reads = {S::ExternalRead(99, S::ReadState::Left)}; },
+       "past its"},
+      {"a captured read",
+       [&](RealScene& w) {
+         const auto rc = w.f.read_index(w.g, true);
+         clip0(w, w.x, 1).reads = {S::ExternalRead(rc, S::ReadState::Left)};
+       },
+       "names a captured read"},
+      {"reads out of order",
+       [&](RealScene& w) {
+         clip0(w, w.x, 1).reads = {S::ExternalRead(w.rg, S::ReadState::Shown), S::ExternalRead(w.rg, S::ReadState::Left)};
+       },
+       "is out of order or repeated"},
+      {"a repeated read",
+       [&](RealScene& w) {
+         clip0(w, w.x, 1).reads = {S::ExternalRead(w.rg, S::ReadState::Left), S::ExternalRead(w.rg, S::ReadState::Left)};
+       },
+       "is out of order or repeated"},
+      {"two heartbeats", [&](RealScene& w) { w.f.heartbeat(); }, "is a second heartbeat"},
+      {"a heartbeat under a group",
+       [&](RealScene& w) {
+         S::NodeKindUnion k;
+         k.Set(S::GroupT{});
+         const auto g = w.f.s.add(std::move(k), 0, "Group");
+         // Move the heartbeat's role to a new node under the group.
+         w.f.s.pkg->composition->nodes[w.hb]->kind.AsTracker()->heartbeat = false;
+         w.f.heartbeat(g);
+       },
+       "is not a child of a root"},
+      {"a read of the heartbeat", [&](RealScene& w) { w.f.read_index(w.hb); }, "reads the heartbeat"},
+      {"no heartbeat",
+       [&](RealScene& w) { w.f.s.pkg->composition->nodes[w.hb]->kind.AsTracker()->heartbeat = false; },
+       "an external StepClip in a scene with no heartbeat"},
+  };
+  for (const Case& c : cases) {
+    SCOPED_TRACE(c.name);
+    RealScene w;
+    c.edit(w);
+    const std::string got = validated(w.f);
+    EXPECT_NE(got.find("PACKAGE_INVALID"), std::string::npos) << got;
+    EXPECT_NE(got.find(c.want), std::string::npos) << got;
+  }
+  // A heartbeat with no external StepClip.
+  Ext f;
+  f.heartbeat();
+  const std::string got = validated(f);
+  EXPECT_NE(got.find("is a heartbeat in a scene with no external StepClip"), std::string::npos) << got;
+}
+
+/// Main's check of the struct's padding: a StepClip with reads has one encoding, the C++ object
+/// API's here and the Python builder's (python/palladion/ir/tests/test_external_read_bytes.py),
+/// both against these bytes, its three padding bytes per ExternalRead zero.
+constexpr const char* kStepClipWithReads =
+    "100000000c0010000000080007000c000c0000000000000207000000040000000200000003000000020000000500000003000000";
+
+TEST(ExternalStepSchema, AStepClipWithReadsHasOneEncoding) {
+  S::StepClipT t;
+  t.order = 7;
+  t.source = S::StepSource::Marked;
+  t.reads = {S::ExternalRead(3, S::ReadState::Shown), S::ExternalRead(5, S::ReadState::ShownBefore)};
+  flatbuffers::FlatBufferBuilder fbb;
+  fbb.Finish(S::StepClip::Pack(fbb, &t));
+  std::string hex;
+  for (std::size_t i = 0; i < fbb.GetSize(); ++i) {
+    char b[3];
+    std::snprintf(b, sizeof b, "%02x", fbb.GetBufferPointer()[i]);
+    hex += b;
+  }
+  EXPECT_EQ(hex, kStepClipWithReads);
+  // The padding: each ExternalRead is (read u32, state u8, 3 bytes) in the vector.
+  const auto* root = flatbuffers::GetRoot<S::StepClip>(fbb.GetBufferPointer());
+  ASSERT_TRUE(root->reads() && root->reads()->size() == 2);
+  for (std::uint32_t i = 0; i < 2; ++i) {
+    const auto* bytes = reinterpret_cast<const std::uint8_t*>(root->reads()->Get(i));
+    EXPECT_EQ(bytes[5], 0);
+    EXPECT_EQ(bytes[6], 0);
+    EXPECT_EQ(bytes[7], 0);
+  }
 }
 
 }  // namespace

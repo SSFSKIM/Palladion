@@ -54,7 +54,7 @@ std::vector<StepClipPlan> plan_steps(const S::ScenePackage& pkg) {
     for (std::uint32_t c = 0; tr.clips() && c < tr.clips()->size(); ++c) {
       const S::Clip& cl = *tr.clips()->Get(c);
       const S::StepClip* st = cl.content_as_StepClip();
-      if (!st) continue;
+      if (!st || st->source() != S::StepSource::Traced) continue;
       StepClipPlan p{t, c, tr.node(), tr.property(), st->order()};
       if (solved && cl.interval() < solved->size()) {
         p.f0 = solved->Get(cl.interval())->start();
@@ -316,6 +316,15 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
                                             StepBakeStats* stats) {
   (void)threads;  // sequential (the header): the bytes do not depend on it
   const std::vector<StepClipPlan> plan = plan_steps(*package.package());
+  // The external form needs the builder: its callout, or its recorded writes (run_external_steps).
+  if (const std::vector<ExternalClipPlan> external = plan_external(*package.package()); !external.empty()) {
+    const StepClipPlan& p = external.front().clip;
+    d.add(ir::code("BAKE_INPUT_UNAVAILABLE"),
+          "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) +
+              ": an external StepClip's samples are the builder's, and this build has no builder to call and no "
+              "recorded writes");
+    return std::nullopt;
+  }
   if (plan.empty()) return std::vector<Bake>{};
   EvaluatorOptions options;
   options.defer_missing_bakes = true;
