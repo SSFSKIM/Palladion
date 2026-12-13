@@ -14,6 +14,8 @@
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
 #include "palladion/scene/leaf4.h"
+#include "palladion/scene/compose.h"
+#include "palladion/curve/stroke.h"
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -564,8 +566,9 @@ TEST(SceneGenerators, AnOverlayStepCarriesTheViewGroupsTransformAndStrokeScale) 
 /// moves writes no record, and its list hash is the previous frame's: the camera is the header's.
 /// What a record in view reads rewrites it: a node tweening its own transform is written again in
 /// every frame and nothing else is; a group below the view group moving rewrites its 12 children's
-/// records (24 draws); the view group's opacity moving rewrites every record (48 draws).
-enum class Also { Nothing, OwnMove, InnerMove, GroupOpacity };
+/// records (24 draws); the view group's opacity moving rewrites every record (48 draws); a path in
+/// view whose points follow time is written again by its geometry step in every frame (2 draws).
+enum class Also { Nothing, OwnMove, InnerMove, GroupOpacity, TimePath };
 std::unique_ptr<Built> camera(Also also, std::uint32_t& mover) {
   Package s;
   Spans span{s, {}};
@@ -586,12 +589,18 @@ std::unique_ptr<Built> camera(Also also, std::uint32_t& mover) {
   if (also == Also::OwnMove) s.tween(mover, P::Translation, span(0, 24), constant({-1, 1, 0}), constant({1, -1, 0}));
   if (also == Also::InnerMove) s.tween(inner, P::Translation, span(0, 24), constant({0, 0, 0}), constant({1, 1, 0}));
   if (also == Also::GroupOpacity) s.tween(view, P::Opacity, span(0, 24), constant({1}), constant({0.5}));
+  if (also == Also::TimePath) {  // a path in view whose points follow time: its geometry step runs every frame
+    const E v = time(s);
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    styled(s, s.expr_path(view, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                          {zero, zero, cos(v), zero, one, sin(v)}));
+  }
   span.finish(24);
   return build(s);
 }
 
 TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
-  for (Also also : {Also::Nothing, Also::OwnMove, Also::InnerMove, Also::GroupOpacity}) {
+  for (Also also : {Also::Nothing, Also::OwnMove, Also::InnerMove, Also::GroupOpacity, Also::TimePath}) {
     std::uint32_t mover = 0;
     const auto b = camera(also, mover);
     ASSERT_TRUE(b);
@@ -609,7 +618,10 @@ TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
       for (const Draw2* x : step.draws) EXPECT_EQ(x->place, Place::InView) << "frame " << f;
       const std::uint64_t made = w.counts().records_made - before.records_made;
       if (f > 0) {
-        const std::uint64_t want = also == Also::OwnMove ? 2 : also == Also::InnerMove ? 24 : also == Also::Nothing ? 0 : 48;
+        const std::uint64_t want = also == Also::OwnMove || also == Also::TimePath ? 2
+                                   : also == Also::InnerMove                      ? 24
+                                   : also == Also::Nothing                        ? 0
+                                                                                  : 48;
         EXPECT_EQ(made, want) << "frame " << f << ", case " << int(also);
         if (also == Also::Nothing) EXPECT_EQ(step.list, list) << "frame " << f;
       }
@@ -617,6 +629,149 @@ TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
     }
     expect_same("camera-" + std::to_string(int(also)), *b);
   }
+}
+
+/// Presence (D18): the description decides a stroke in view on its width below the group, and a
+/// stroke that does not show after composing is dropped by trunk's stroke_shows on the composed
+/// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale
+/// reaches 0 at frame 8 and stays there (every stroke in view written, none composed), and below
+/// the group an infinite StrokeWidth and an infinite StrokeScale (an infinite width below the group,
+/// which composes to NaN under a stroke scale of 0, and to an infinity otherwise).
+TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::StrokeScale, span(0, 8), constant({1}), constant({0}));
+  const auto wide = s.group(view);
+  s.base(wide, P::StrokeScale, constant({std::numeric_limits<double>::infinity()}));
+  for (int k = 0; k < 6; ++k) {
+    const auto n = s.path(k < 3 ? view : wide, unit_square());
+    styled(s, n, k == 1 ? std::numeric_limits<double>::infinity() : 0.05);
+    s.base(n, P::Translation, constant({k - 2.5, 0, 0}));
+  }
+  span.finish(12);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  auto e = eval::SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  Worker w(o);
+  std::size_t frames = 0;
+  for (std::int64_t f = 0; f < 12; ++f) {
+    ir::Diagnostics x, y;
+    const auto desc = w.describe(f, 1, x);
+    const auto want = e->snapshot(f, 1, y);
+    ASSERT_EQ(!desc, !want) << "frame " << f << "\n" << messages(x) << messages(y);
+    if (!desc) continue;
+    ++frames;
+    const std::vector<std::uint8_t> mine = to_snapshot(*desc);
+    const auto* a = flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->overlay()->steps()->Get(0)->draws();
+    const auto* c = flatbuffers::GetRoot<S::FrameSnapshot>(want->data())->overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(a->size(), c->size()) << "frame " << f;
+    for (flatbuffers::uoffset_t j = 0; j < a->size(); ++j) {
+      EXPECT_EQ(a->Get(j)->entity(), c->Get(j)->entity()) << "frame " << f << ", draw " << j;
+      EXPECT_EQ(!a->Get(j)->stroke(), !c->Get(j)->stroke()) << "frame " << f << ", draw " << j;
+    }
+    // Every stroke in view is in the description, whether it shows after composing or not.
+    std::size_t strokes = 0;
+    for (const Draw2* r : desc->overlay[0]->draws) strokes += r->stroke.has_value();
+    EXPECT_EQ(strokes, 6u) << "frame " << f;
+  }
+  EXPECT_GT(frames, 0u);
+  expect_same("presence", *b);
+}
+
+/// The two directions in which the description's key is finer than production's with a view group
+/// (D18), as the composite names them: a camera that moves by less than a float32 step of every
+/// transform, where production's frames share one key and the description's differ (its header),
+/// a split that verify counts apart and allows; and a group whose content moves opposite to it, so
+/// that every world holds still. The second is not finer: production's draws carry their scene
+/// maps, which move with the content, so its key changes with the description's. Nothing merges.
+TEST(SceneGenerators, WithAViewGroupTheKeyIsFinerWhereTheCameraMovesUnseen) {
+  for (bool opposite : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto content = s.group(view);
+    if (opposite) {
+      s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({1, 0, 0}));
+      s.tween(content, P::Translation, span(0, 8), constant({0, 0, 0}), constant({-1, 0, 0}));
+    } else {
+      s.tween(view, P::Translation, span(0, 8), constant({3, 0, 0}), constant({3 + 1e-9, 0, 0}));
+    }
+    for (int k = 0; k < 3; ++k) {
+      const auto n = s.path(content, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k - 1.0, 0, 0}));
+    }
+    span.finish(8);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    const std::vector<VerifyResult> r = expect_same(opposite ? "opposite" : "unseen-camera", *b);
+    std::uint64_t split = 0;
+    for (const VerifyResult& x : r) {
+      EXPECT_TRUE(x.view_group);
+      EXPECT_EQ(x.merged, 0u) << summary(x);
+      split += x.split_view;
+    }
+    if (opposite)
+      EXPECT_EQ(split, 0u) << "opposite: the scene maps move, so production's key moves";
+    else
+      EXPECT_GT(split, 0u) << "unseen-camera: no finer key shown";
+  }
+}
+
+/// The scene-unit map (D18, the composite's 4.3): the same bits at two zooms of one package, and
+/// so the stroke's coincidence test (cpp/curve's manim_points_equal_2d on a subpath's ends in scene
+/// units) joins the same subpaths. A path whose ends lie about 5e-7 apart is one closed subpath in
+/// scene units at a zoom of 1 and of 100 with the camera centred on it; through the composed
+/// transform (camera included) its ends would lie about 5e-5 apart near the origin at the second
+/// zoom, which the test would not join.
+TEST(SceneGenerators, TheSceneUnitMapAndTheJoinsAreTheSameAtTwoZooms) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(0, 8), constant({1, 1, 1}), constant({100, 100, 1}));
+  s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({-125, -50, 0}));
+  const std::vector<double> pts = {1, 0, 2, 0, 2, 1, 1 + 5e-7, 0};
+  const auto n = s.path(view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo}, pts));
+  styled(s, n);
+  s.base(n, P::Translation, constant({0.25, 0.5, 0}));
+  span.finish(9);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto near = w.describe(0, 1, d), far = w.describe(8, 1, d);
+  ASSERT_TRUE(near && far) << messages(d);
+  ASSERT_EQ(near->overlay[0]->draws.size(), far->overlay[0]->draws.size());
+  const auto joins = [&](const Affine2& m) {
+    const auto at = [&](std::size_t p) {
+      const double x = pts[2 * p], y = pts[2 * p + 1];
+      const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+      return std::pair{double(m[0]) * fx + double(m[2]) * fy + double(m[4]), double(m[1]) * fx + double(m[3]) * fy + double(m[5])};
+    };
+    const auto [x0, y0] = at(0);
+    const auto [x1, y1] = at(3);
+    return curve::manim_points_equal_2d(x0, y0, x1, y1);
+  };
+  for (std::size_t j = 0; j < near->overlay[0]->draws.size(); ++j) {
+    const Draw2& a = *near->overlay[0]->draws[j];
+    const Draw2& c = *far->overlay[0]->draws[j];
+    ASSERT_EQ(a.place, Place::InView);
+    EXPECT_EQ(scene_units_map(a), scene_units_map(c)) << "draw " << j;
+    EXPECT_TRUE(joins(scene_units_map(a)));
+    EXPECT_TRUE(joins(scene_units_map(c)));
+    EXPECT_FALSE(joins(composed_transform(c, far->overlay[0]->header))) << "the camera would have reached the test";
+  }
+  expect_same("two-zooms", *b);
 }
 
 TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {

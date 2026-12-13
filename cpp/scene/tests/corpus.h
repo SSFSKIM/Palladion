@@ -114,6 +114,11 @@ inline std::vector<VerifyResult> expect_same(const std::string& name, const Buil
     for (const std::string& ex : r->examples) why += "\n  " + ex;
     EXPECT_TRUE(r->ok()) << name << ": " << summary(*r) << why;
     if (!past_switch) EXPECT_EQ(r->refused_past_switch, 0u) << name << ": " << summary(*r);
+    if (r->composed_values)  // the report's tolerance row: the largest difference over its bound
+      ::testing::Test::RecordProperty("composed_" + name + "_" + m.name,
+                                      std::to_string(r->composed_values) + " values, largest " +
+                                          std::to_string(r->largest_composed_ratio) + " of the bound at " +
+                                          r->largest_composed_at);
     out.push_back(*r);
   }
   return out;

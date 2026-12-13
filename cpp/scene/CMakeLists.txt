@@ -52,7 +52,7 @@ function(pld_scene_kit target)
   target_include_directories(${target} PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")
 endfunction()
 pld_test(pld_scene_corpus_test SOURCES tests/corpus_test.cpp tests/reads_test.cpp tests/generators_test.cpp
-  tests/opening_test.cpp DEPS pld_scene pld_scene_key_contract pld_ir_build)
+  tests/opening_test.cpp DEPS pld_scene pld_scene_key_contract pld_ir_build pld_curve)
 pld_scene_kit(pld_scene_corpus_test)
 
 # The sparse fixture (D9): glyph tiling with one glyph moving, by cpp/eval/tests/'s tiling writer

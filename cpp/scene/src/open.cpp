@@ -269,6 +269,15 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
         still = e.nodes[std::size_t(m)].layout.empty() && e.nodes[std::size_t(m)].travels.empty();
       o.moves_only[i] = still;
     }
+    for (std::uint32_t i = 0; i < count; ++i) {
+      const eval::NodePrep& p = e.nodes[i];
+      if (!p.in_view) continue;
+      std::uint32_t depth = 0;
+      for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e.view_group; m = e.nodes[std::size_t(m)].parent)
+        ++depth;
+      if (p.entity >= o.view_depth.size()) o.view_depth.resize(std::size_t(p.entity) + 1, 0);
+      o.view_depth[p.entity] = std::max(o.view_depth[p.entity], depth);
+    }
   }
   if (!overlay_resident) {
     // The paint walk (Impl::walk), segment by segment. A node whose paint step never varies keeps

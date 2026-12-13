@@ -322,6 +322,10 @@ struct OpenedScene::Impl {
   /// Per node: the view group or one of its ancestors (whose Opacity and Visible steps a draw in
   /// view reads; their transform and stroke scale are the header's).
   std::vector<char> above_view;
+  /// By entity: the nodes a draw in view's placement composes (from just below the view group down
+  /// to its node), which the comparison with production's world scales its bound by (compare.h);
+  /// 0 for an entity not in view.
+  std::vector<std::uint32_t> view_depth;
   /// Per node: its place among the nodes whose geometry step goes through the worker's memo (a
   /// source whose input list N1 states: D7), or -1.
   std::vector<std::int32_t> geometry_slot;

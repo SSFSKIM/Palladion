@@ -62,6 +62,7 @@ struct VerifyResult {
   /// seen over its bound (D18; under 1 when every one is within it).
   std::uint64_t composed_values = 0;
   double largest_composed_ratio = 0;
+  std::string largest_composed_at;  // its frame and entity
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker

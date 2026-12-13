@@ -546,7 +546,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
                  "\nN1:\n" + messages(own) + "snapshot:\n" + messages(want_d));
     if (out && want) {
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter_steps);
+      const detail::Comparison c = detail::compare_with_production(*out, *want, shutter_steps, o.view_depth);
       if (!c.difference.empty()) defect(frame, shutter_steps, c.difference);
       s_->counts.composed_values += c.composed;
       s_->counts.largest_composed_ratio = std::max(s_->counts.largest_composed_ratio, c.largest_ratio);

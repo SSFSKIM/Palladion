@@ -14,6 +14,7 @@
 #include "palladion/scene/frame_program.h"
 #include "palladion/scene/scene_cache.h"
 #include "compare.h"
+#include "program.h"
 
 namespace palladion::scene {
 
@@ -166,13 +167,16 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         return;
       }
       // Against production: byte for byte, or after composing where a draw is in view (D18).
-      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps);
+      const detail::Comparison c = detail::compare_with_production(*got, *want, mode.steps, opened->impl().view_depth);
       if (!c.difference.empty()) {
         ++r.differing;
         example(at + ": " + c.difference);
       }
       r.composed_values += c.composed;
-      r.largest_composed_ratio = std::max(r.largest_composed_ratio, c.largest_ratio);
+      if (c.largest_ratio > r.largest_composed_ratio) {
+        r.largest_composed_ratio = c.largest_ratio;
+        r.largest_composed_at = "frame " + std::to_string(f) + ", entity " + std::to_string(c.largest_entity);
+      }
       if (!got->overlay.empty() && got->overlay[0]->header) {
         // With a view group, the description's own definition is its oracle's (D18): the same
         // writer over the full evaluations with nothing kept, digest and entities equal.
@@ -229,7 +233,10 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.oracle_frames += l.r.oracle_frames;
     r.shortcut += l.r.shortcut;
     r.composed_values += l.r.composed_values;
-    r.largest_composed_ratio = std::max(r.largest_composed_ratio, l.r.largest_composed_ratio);
+    if (l.r.largest_composed_ratio > r.largest_composed_ratio) {
+      r.largest_composed_ratio = l.r.largest_composed_ratio;
+      r.largest_composed_at = l.r.largest_composed_at;
+    }
     r.view_group = r.view_group || l.r.view_group;
     for (const std::string& x : l.r.examples)
       if (r.examples.size() < 5) r.examples.push_back(x);

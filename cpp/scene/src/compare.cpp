@@ -19,26 +19,26 @@ namespace {
 
 namespace S = palladion::schema;
 
-/// The bound on one composed value: 2^-23 of the larger magnitude, and 2^-40 of the largest term.
-bool within(float a, float b, double terms, double& ratio) {
+/// The bound on one composed value (compare.h): 2^-23 of the larger magnitude, `gamma` of the
+/// absolute product's component, and float32's subnormal step; the ratio met, into `out`.
+bool within(float a, float b, double terms, double gamma, std::uint32_t entity, Comparison& out) {
   if (std::memcmp(&a, &b, sizeof a) == 0) return true;
   if (!std::isfinite(a) || !std::isfinite(b)) return false;
-  const double bound = std::ldexp(std::max(std::fabs(double(a)), std::fabs(double(b))), -23) + std::ldexp(terms, -40);
+  const double bound = std::ldexp(std::max(std::fabs(double(a)), std::fabs(double(b))), -23) + gamma * terms +
+                       std::ldexp(1.0, -149);
   const double d = std::fabs(double(a) - double(b));
-  if (bound > 0) ratio = std::max(ratio, d / bound);
+  if (d / bound > out.largest_ratio) {
+    out.largest_ratio = d / bound;
+    out.largest_entity = entity;
+  }
   return d <= bound;
 }
 
-/// The largest magnitude among the terms of each component of the composed affine.
+/// Each component of |h| |p|, the composed affine of the absolute values.
 std::array<double, 6> terms_of(const Affine2d& h, const Affine2d& p) {
-  const auto m = [](std::initializer_list<double> v) {
-    double out = 0;
-    for (double x : v) out = std::max(out, std::fabs(x));
-    return out;
-  };
-  return {m({h[0] * p[0], h[2] * p[1]}),        m({h[1] * p[0], h[3] * p[1]}),
-          m({h[0] * p[2], h[2] * p[3]}),        m({h[1] * p[2], h[3] * p[3]}),
-          m({h[0] * p[4], h[2] * p[5], h[4]}), m({h[1] * p[4], h[3] * p[5], h[5]})};
+  Affine2d a, b;
+  for (std::size_t k = 0; k < 6; ++k) a[k] = std::fabs(h[k]), b[k] = std::fabs(p[k]);
+  return composed_affine(a, b);
 }
 
 std::vector<std::uint8_t> pack_step(const S::OverlayStepT& step) {
@@ -50,7 +50,7 @@ std::vector<std::uint8_t> pack_step(const S::OverlayStepT& step) {
 }  // namespace
 
 Comparison compare_with_production(const FrameDescription& got, std::span<const std::uint8_t> want,
-                                   std::uint32_t steps) {
+                                   std::uint32_t steps, std::span<const std::uint32_t> view_depth) {
   Comparison out;
   const std::vector<std::uint8_t> mine = to_snapshot(got);
   const bool in_view = std::any_of(got.overlay.begin(), got.overlay.end(), [](const auto& s) {
@@ -93,18 +93,19 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
       const S::Draw2DT& q = *y.draws[j];
       if (!p.transform || !q.transform) continue;
       const std::array<double, 6> t = terms_of(g.header->transform, d.placement);
+      const std::uint32_t n = std::max<std::uint32_t>(1, d.entity < view_depth.size() ? view_depth[d.entity] : 0);
       std::array<float, 6> m;
       for (std::size_t k = 0; k < 6; ++k) {
         ++out.composed;
         const float pa = p.transform->m()->Get(flatbuffers::uoffset_t(k));
         const float qb = q.transform->m()->Get(flatbuffers::uoffset_t(k));
-        m[k] = within(pa, qb, t[k], out.largest_ratio) ? qb : pa;
+        m[k] = within(pa, qb, t[k], std::ldexp(double(n), -50), d.entity, out) ? qb : pa;
       }
       p.transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
       if (p.stroke && q.stroke) {
         ++out.composed;
         if (within(p.stroke->width, q.stroke->width, std::fabs(g.header->stroke_scale * d.width_in_view),
-                   out.largest_ratio))
+                   std::ldexp(double(n + 1), -52), d.entity, out))
           p.stroke->width = q.stroke->width;
       }
     }
