@@ -234,10 +234,6 @@ Command barrierCommand(Barrier::Kind kind, const Dep& dep, bool full = false) {
 
 }  // namespace
 
-namespace {
-
-// What pass `p` needs of what lies outside its list: earlier lists of the graph, and the seed (what an earlier graph
-// left), resolved; less what the mutation removes.
 Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::vector<Seed>& seeds) {
     const PassSync& ps = d.passes[p];
     Dep out = mutation == Mutation::EarlierList ? Dep{} : ps.dep[kEarlierList];
@@ -253,10 +249,7 @@ Dep outsideDep(const Derivation& d, uint32_t p, Mutation mutation, const std::ve
     return out;
 }
 
-// Whether a list's outside dependencies are recorded at its head (lowerListHead) rather than before each pass.
 bool outsideAtHead(Api api, SyncMode mode) { return api == Api::Vulkan && mode != SyncMode::Oracle; }
-
-}  // namespace
 
 void lowerListHead(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,
                    Mutation mutation, const std::vector<Seed>& seeds) {

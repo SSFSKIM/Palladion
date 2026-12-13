@@ -192,6 +192,11 @@ struct Seed {
     bool writerSeen = false;  // the last writer's completion has been seen (for Mutation::CompletionAsVisibility)
 };
 
+// What pass `p` needs of what lies outside its list: earlier lists of the graph, and the seed (what an earlier graph
+// left), resolved; less what the mutation removes. `seeds` is indexed by slot.
+Dep outsideDep(const Derivation&, uint32_t p, Mutation, const std::vector<Seed>& seeds);
+// Whether a list's outside dependencies are recorded at its head (lowerListHead) rather than before each pass.
+bool outsideAtHead(Api, SyncMode);
 // The commands at the head of list `list`, before its first pass: on Vulkan under Derived, every dependency of its passes
 // on what lies outside the list (earlier lists of the graph, and the seed: what an earlier graph left, resolved), merged
 // into one pipeline barrier, its first command; nothing elsewhere (Metal, and the Oracle, record each pass's own). Issue

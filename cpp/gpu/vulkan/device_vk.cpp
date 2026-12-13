@@ -404,6 +404,7 @@ public:
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
+    bool suspendsRenderPasses() const override { return true; }  // dynamic rendering's suspending and resuming flags
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
@@ -1759,6 +1760,8 @@ void VkList::open(const PassOpen& po) {
             }
             // The whole level and layer: its load and store act on all of it (NX4); the area is a scissor.
             VkRenderingInfo ri{VK_STRUCTURE_TYPE_RENDERING_INFO};
+            if (po.suspending) ri.flags |= VK_RENDERING_SUSPENDING_BIT;
+            if (po.resuming) ri.flags |= VK_RENDERING_RESUMING_BIT;
             ri.renderArea = {{0, 0}, {w, h}};
             ri.layerCount = 1;
             ri.colorAttachmentCount = uint32_t(colors.size());
