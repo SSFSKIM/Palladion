@@ -876,6 +876,48 @@ TEST(SceneCorpus, AMoverUnderAnAncestorThatHidesKeepsItsPlace) {
   EXPECT_EQ(drawn[20], drawn[8]);   // and back
 }
 
+/// A mover whose rank tweens while an ancestor hides it: it is placed while its rank moves, hidden
+/// or not, so once the rank settles no frame places it again, the frame it shows again included
+/// (D6's settled steps).
+TEST(SceneCorpus, AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves) {
+  Package s;
+  Spans span{s, {}};
+  const auto parent = s.group();
+  s.tween(parent, P::Visible, span(10, 1), constant({1}), constant({0}));
+  s.tween(parent, P::Visible, span(16, 1), constant({0}), constant({1}));
+  std::vector<std::uint32_t> squares;
+  for (int k = 0; k < 3; ++k) {
+    squares.push_back(s.path(parent, unit_square()));
+    styled(s, squares.back());
+    s.base(squares.back(), P::Translation, constant({0.3 * k, 0, 0}));
+  }
+  s.tween(squares[0], P::ZIndex, span(12, 2), constant({0}), constant({3}));
+  styled(s, s.path(0, unit_square()));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-ranked-while-hidden", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::uint64_t while_hidden = 0;
+  std::vector<std::size_t> drawn;
+  for (std::int64_t f = 0; f < 24; ++f) {
+    const std::uint64_t placed = w.counts().movers_placed;
+    ir::Diagnostics x;
+    const auto desc = w.describe(f, 1, x);
+    ASSERT_TRUE(desc) << messages(x);
+    drawn.push_back(desc->overlay[0]->draws.size());
+    const std::uint64_t now = w.counts().movers_placed - placed;
+    if (f >= 11 && f < 16) while_hidden += now;
+    if (f >= 16) EXPECT_EQ(now, 0u) << "frame " << f;
+  }
+  EXPECT_GT(while_hidden, 0u);
+  EXPECT_LT(drawn[13], drawn[8]);   // hidden with its parent
+  EXPECT_EQ(drawn[20], drawn[8]);   // and back
+}
+
 /// Only ranks move (two siblings' ZIndex and PaintRank tweened across each other, over a span that
 /// holds inside some frames' shutter intervals and crosses others): a rank's step writes no record
 /// again, so every record of a frame is kept or resident, and every description equals the oracle

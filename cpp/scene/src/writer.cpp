@@ -835,12 +835,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   const std::uint64_t placed = counts.movers_placed;
   for (std::uint32_t m = 0; m < o_.movers.size(); ++m) {
     const OpenedScene::Impl::Mover& mv = o_.movers[m];
-    // Visibility through its ancestors is read again at every step: a hidden ancestor drops the
-    // mover whatever its place, and its kept place stands for when the ancestor shows again.
-    bool shown = true;
-    for (std::int32_t a = mv.parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
-      shown = node(sc, std::uint32_t(a)).visible;
-    if (!shown) continue;
+    // Placed while its rank moves, shown or not, so a place is never made late: the frame its
+    // hidden ancestor shows it again places nothing (D6's settled steps).
     Kept::Placed& pl = kept.movers[m];
     if (pl.dirty) {
       const EvaluatedNode& n = node(sc, mv.node);
@@ -856,6 +852,12 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       pl.dirty = false;
       ++counts.movers_placed;
     }
+    // Visibility through its ancestors is read again at every step: a hidden ancestor drops the
+    // mover whatever its place, and its kept place stands for when the ancestor shows again.
+    bool shown = true;
+    for (std::int32_t a = mv.parent; shown && a >= 0; a = prep(std::uint32_t(a)).parent)
+      shown = node(sc, std::uint32_t(a)).visible;
+    if (!shown) continue;
     // Else the place kept from the scene's previous instant holds (D6's fast path with the settled
     // rank): the rank's step did not run, so its value is the one placed, and the constant
     // siblings' keys and subtree ends it was placed among are fixed at open.
