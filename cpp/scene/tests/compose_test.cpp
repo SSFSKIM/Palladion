@@ -134,5 +134,33 @@ TEST(SceneCompose, TheComparisonKeepsASignedZeroOutsideTheComposedFields) {
   EXPECT_FALSE(detail::compare_with_production(*desc, want, 1, depth).difference.empty());
 }
 
+/// Composed steps that production's encoding stores once: two identical paths that swap paint
+/// order within the shutter under a camera that moves by less than a float32 step differ only by
+/// their entities, which the canonical encoding leaves out (production's same_draw), so the
+/// snapshot holds one step (review #4).
+TEST(SceneCompose, StepsThatDifferOnlyByEntitiesAreStoredOnce) {
+  DescriptionBuilder b;
+  View v;
+  v.frame_size = {16, 9};
+  CameraStep c;
+  c.view_from_world = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  v.steps.push_back(c);
+  b.view(v);
+  Draw2 x = in_view(false);
+  x.geometry = GeometryRef::generated(make_path32({0, 1, 1, 4}, {{0, 0}, {1, 0}, {1, 1}, {0, 0}}));
+  Draw2 y = x;
+  x.entity = 1;
+  y.entity = 2;
+  OverlayHeader moved = kHeader;
+  moved.transform[4] += 1e-13;  // well under a float32 step of the composed translation
+  b.overlay_step({x, y}, kHeader);
+  b.overlay_step({y, x}, moved);
+  const auto desc = b.finish();
+  const std::vector<std::uint8_t> bytes = to_snapshot(*desc);
+  const auto* snap = flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data());
+  ASSERT_TRUE(snap->overlay() && snap->overlay()->steps());
+  EXPECT_EQ(snap->overlay()->steps()->size(), 1u);
+}
+
 }  // namespace
 }  // namespace palladion::scene

@@ -1,6 +1,7 @@
 #include "palladion/scene/bridge.h"
 
 #include <algorithm>
+#include <utility>
 #include <cstring>
 #include <string>
 
@@ -407,15 +408,20 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
   // equal products from different headers) are one step in production's encoding: stored once.
   const bool composed = std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& st) { return st && st->header; });
   if (composed && s.overlay->steps.size() > 1) {
-    const auto packed = [](const S::OverlayStepT& st) {
+    // Compared as production's same_draw compares: every field but the non-semantic entity. The
+    // step kept is the first, with its entities.
+    const auto packed = [](S::OverlayStepT& st) {
+      std::vector<std::uint32_t> entities;
+      for (auto& d : st.draws) entities.push_back(std::exchange(d->entity, 0u));
       flatbuffers::FlatBufferBuilder b;
       b.ForceDefaults(true);
       b.Finish(S::OverlayStep::Pack(b, &st));
+      for (std::size_t k = 0; k < st.draws.size(); ++k) st.draws[k]->entity = entities[k];
       return std::vector<std::uint8_t>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
     };
     const std::vector<std::uint8_t> first = packed(*s.overlay->steps[0]);
     if (std::all_of(s.overlay->steps.begin() + 1, s.overlay->steps.end(),
-                    [&](const auto& st) { return packed(*st) == first; }))
+                    [&](auto& st) { return packed(*st) == first; }))
       s.overlay->steps.resize(1);
   }
   flatbuffers::FlatBufferBuilder fbb(4096);
