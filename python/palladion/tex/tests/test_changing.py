@@ -273,7 +273,7 @@ def test_a_per_glyph_reveal_after_a_change_is_refused(fake) -> None:
     d = DecimalNumber(3.25)
     s = Scene(fps=30)
     s.timeline = Sequential(ChangeDecimalToValue(d, 1234.5), palladion.FadeOut(d), palladion.Write(d))
-    with pytest.raises(NotImplementedError, match="reveals .* other slots than its base value"):
+    with pytest.raises(NotImplementedError, match=r"Write reveals <DecimalNumber> glyph by glyph, and ChangeDecimalToValue at .*:\d+ may change"):
         s.to_wire()
     e = DecimalNumber(3.25)  # back at the base value when it plays: built
     s = Scene(fps=30)
@@ -290,4 +290,57 @@ def test_a_reveal_of_a_number_following_an_expression_is_refused(fake) -> None:
     s = Scene(fps=30)
     s.timeline = Sequential(palladion.Write(d))
     with pytest.raises(NotImplementedError, match="per-glyph reveal"):
+        s.to_wire()
+
+
+def test_a_reveal_after_any_write_of_the_value_tracker_is_refused(fake) -> None:
+    """The compile's fixed call (`Compiler._check_following`) refuses a per-glyph reveal
+    that a write of the value tracker may precede, whatever writes it: here the tracker's
+    own `.animate` (no animation of the number's own to check it), and the same write in a
+    group beside the reveal. Fails if the call is dropped."""
+    import palladion
+    from palladion.tex import Variable
+
+    v = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(v.tracker.animate.set_value(200), palladion.FadeOut(v), palladion.Write(v))
+    with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: Write reveals <DecimalNumber> glyph by glyph, "
+                                                  r"and ValueTracker.animate at .*test_changing.py:\d+ may change its value"
+                                                  r".*Reveal the number first"):
+        s.to_wire()
+    w = Variable(3.25, "y")
+    s = Scene(fps=30)
+    s.timeline = palladion.AnimationGroup(w.tracker.animate.set_value(1234.5), palladion.Write(w))
+    with pytest.raises(NotImplementedError, match="Write reveals <DecimalNumber> glyph by glyph"):
+        s.to_wire()
+
+
+def test_a_reveal_before_every_write_of_the_value_tracker_builds(fake) -> None:
+    import palladion
+    from palladion.tex import Variable
+
+    v = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(palladion.Write(v), v.tracker.animate.set_value(200), palladion.Unwrite(v))
+    with pytest.raises(NotImplementedError, match="Unwrite reveals"):  # the Unwrite plays at 200
+        s.to_wire()
+    w = Variable(1, "x")
+    s = Scene(fps=30)
+    s.timeline = Sequential(palladion.Write(w), w.tracker.animate.set_value(200), palladion.FadeOut(w))
+    s.to_wire()
+
+
+@pytest.mark.parametrize("make", ["lagged", "index"])
+def test_a_slot_animated_apart_from_its_number_is_refused(fake, make) -> None:
+    """A following number's members are its slots, not Manim's characters: an index or a
+    lag over them is refused at the animation's line."""
+    import palladion
+
+    d = DecimalNumber(3.25)
+    change = ChangeDecimalToValue(d, 1234.5)
+    alone = (palladion.LaggedStartMap(FadeIn, d, lambda m: (m,)) if make == "lagged" else FadeIn(d[0]))
+    s = Scene(fps=30)
+    s.timeline = Sequential(alone, change)
+    with pytest.raises(NotImplementedError, match=r"test_changing.py:\d+: FadeIn animates <_SlotGlyph .*> apart from "
+                                                  "the number"):
         s.to_wire()

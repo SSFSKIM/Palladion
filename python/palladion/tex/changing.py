@@ -77,32 +77,86 @@ class _ValueChange(ManimAnimation):
                     if x is not self and not (compiler.before(x, self) or compiler.before(self, x)):
                         compiler.live(g.node, prop, x)
 
-    def _check(self, compiler) -> None:
-        """A per-glyph reveal of the number (`Write`, `Create`, ...) trims the slots its base
-        value shows: refused where the timeline does not prove the value it plays at shows
-        the same slots, that is, unless it ends before every change of the value or the
-        value it starts at is a number showing them (at the change's line)."""
-        super()._check(compiler)
-        number = self.mobjects[0]
-        tracker = number.value_tracker
-        follow = number._follow
-        slots = {id(g.node): g for g in number._glyphs or ()}
-        changes = compiler.writers(tracker.node, "value")
-        shown = _shown_slots(follow, tracker.node.base("value")[0])
-        for (nid, prop), authors in compiler.authors.items():
-            if nid not in slots or prop not in ("trim_start", "trim_end"):
-                continue
-            for w in dict.fromkeys(authors):
-                if w in changes or all(compiler.before(w, c) for c in changes):
-                    continue
-                held = compiler.held(tracker.node, "value", at=w)
-                if held is not None and shown is not None and _shown_slots(follow, held[0]) == shown:
-                    continue
-                file, line = self.site
+
+def check_following(compiler) -> None:
+    """The compile's check of the following numbers the scene reaches (`Compiler`'s fixed
+    call after every animation's `_check`, when every clip is written and `writers` is
+    known). Each refusal names the animation, at its line, and the number:
+    - an animation that names a slot of a following number apart from the number
+      (`number[i]`, a `LaggedStartMap` over it): a following number's members are its
+      slots, every glyph some value may show, not the characters of Manim's number, so
+      an index or a lag over them is not Manim's;
+    - a per-glyph reveal (`Write`, `Create`, `Unwrite`, ...: what trims the slots) that
+      a write of the number's value tracker may precede (an animation, a step, a clip):
+      the reveal is laid out for the slots the base value shows and draws no other. It
+      is built where every writer is proved to start once the reveal has ended, or the
+      value it starts at is known at compile and shows the same slots."""
+    from palladion.mobject.membership import reachable
+
+    from .numbers import _SlotGlyph
+
+    handles = compiler.__dict__.get("_reached")
+    if handles is None:
+        handles = reachable(list(compiler.s._handles) + compiler.s._timeline_handles())
+    found = {}
+    for h in handles:
+        n = h._equation if isinstance(h, _SlotGlyph) else h
+        if isinstance(n, DecimalNumber) and n._follow is not None and n._glyphs:
+            found.setdefault(id(n), n)
+    for n in found.values():
+        _check_number(compiler, n)
+
+
+def _at(w) -> str:
+    site = getattr(w, "site", None)
+    return f"{site[0]}:{site[1]}" if site else type(w).__name__
+
+
+def _name(w) -> str:
+    """How the author wrote animation `w`: a `.animate` chain by its object's class."""
+    from palladion.mobject.animate import AnimationBuilder
+
+    if isinstance(w, AnimationBuilder) and w.mobjects:
+        return f"{type(w.mobjects[0]).__name__}.animate"
+    return type(w).__name__
+
+
+def _names_number(w, number) -> bool:
+    """Whether animation `w` animates `number` whole (it, or a group holding it)."""
+    return any(m is number or any(f is number for f in m.get_family()) for m in getattr(w, "mobjects", None) or ())
+
+
+def _check_number(compiler, number) -> None:
+    slots = {id(g.node): g for g in number._glyphs}
+    tracker = number.value_tracker
+    follow = number._follow
+    changes = compiler.writers(tracker.node, "value")
+    unwritten = len(tracker.node.clips("value")) != len(compiler.written.get((id(tracker.node), "value"), ()))
+    shown = _shown_slots(follow, tracker.node.base("value")[0])
+    for (nid, prop), authors in compiler.authors.items():
+        if nid not in slots or prop in ("choice", "translation"):
+            continue
+        for w in dict.fromkeys(authors):
+            if not _names_number(w, number):
                 raise NotImplementedError(
-                    f"{file}:{line}: {type(w).__name__} reveals {slots[nid]!r} while the number's value may show "
-                    "other slots than its base value, which a per-glyph reveal is laid out for: reveal the number "
-                    "before its value changes, or animate the whole number (FadeIn)")
+                    f"{_at(w)}: {_name(w)} animates {slots[nid]!r} apart from the number: a number whose value "
+                    "changes or follows an expression has a slot for every glyph some value may show, not Manim's "
+                    "characters, so a slot named alone (an index, a LaggedStartMap over it) is not the glyph Manim's "
+                    "would be: animate the whole number")
+            if prop not in ("trim_start", "trim_end") or w in changes:
+                continue
+            first = next((c for c in changes if not compiler.before(w, c)), None)
+            if first is None and not unwritten:
+                continue
+            held = compiler.held(tracker.node, "value", at=w)
+            if held is not None and shown is not None and _shown_slots(follow, held[0]) == shown:
+                continue
+            earlier = (f"{_name(first)} at {_at(first)}" if first is not None else
+                       "a clip on its value tracker that no animation of the timeline wrote (a step)")
+            raise NotImplementedError(
+                f"{_at(w)}: {_name(w)} reveals {number!r} glyph by glyph, and {earlier} may change its value "
+                "before: the reveal draws the slots its base value shows, not those of the value it plays at. Reveal "
+                "the number first, then change its value (ChangeDecimalToValue), or bring it in whole (FadeIn)")
 
 
 def _shown_slots(follow, value):
