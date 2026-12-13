@@ -3848,6 +3848,17 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                                     if (g.uses[i].slot == sl) stages |= g.uses[i].stages;
                         sb.product->readerStages[sb.component] |= stages;
                     }
+                    // A producer's own reads count too: a later production (a retry, at once) overwrites the memory
+                    // while they may still run.
+                    if (sd.own == Ownership::SharedDerived && sd.produced && sb.product) {
+                        uint32_t stages = 0;
+                        for (uint32_t p = 0; p < g.passes.size(); ++p)
+                            if (r->derived->segmentOfList[r->derived->listOfPass[p]] == seg)
+                                for (uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i)
+                                    if (g.uses[i].slot == sl && g.uses[i].access != Access::Write)
+                                        stages |= g.uses[i].stages;
+                        sb.product->readerStages[sb.component] |= stages;
+                    }
                     if (sd.own == Ownership::FrameLocal && sd.carried && sb.carriedFrom) st.reads.push_back(sb.carriedFrom);
                     if (sd.own == Ownership::EncoderSurface && sb.surface) {
                         for (uint32_t p = 0; p < g.passes.size(); ++p)
