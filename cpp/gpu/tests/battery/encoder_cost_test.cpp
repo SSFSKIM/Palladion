@@ -115,9 +115,8 @@ struct Arm {  // a graph and how to record it
 // `passes` true: kDraws Render passes, each one draw; false: one Render pass of kDraws draws. `suspended` (with
 // passes): each of the kDraws passes in a list of its own, every list after the first resuming the previous one's pass
 // (Arm::prepare, detail::continueRenderPass), every pass given the instance's attachments (cleared once). `readback`:
-// a copy of the colour target to a Readback slot after the last draw, its slot in Arm::readback; suspended, in a list
-// of its own after the last resumed pass (in the resuming list, its dependency on the earlier lists' draws would be
-// that list's head on Vulkan, between the suspended pass and its resumption, which the core refuses).
+// a copy of the colour target to a Readback slot after the last draw (the last list's second pass), its slot in
+// Arm::readback.
 Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes, bool suspended = false,
               bool readback = false) {
     Builder b;
@@ -134,7 +133,6 @@ Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes, 
     if (suspended) {
         std::vector<uint32_t> starts;
         for (uint32_t p = 1; p < n; ++p) starts.push_back(p);
-        if (readback) starts.push_back(n);
         b.lists(starts);
         arm.prepare = [n](Recording& r) {
             for (uint32_t l = 1; l < n; ++l)

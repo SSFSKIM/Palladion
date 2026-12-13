@@ -613,10 +613,9 @@ TEST(ContinueRenderPass, ADependencyBetweenTheSuspendedPassAndItsResumptionIsRef
     EXPECT_NE(r->refusal().find("would be recorded between them"), std::string::npos) << r->refusal();
 }
 
-// #343's form: on Vulkan under Derived a list's outside dependencies are one barrier at its head, which on a resuming
-// list is between the suspended pass and its resumption. A later pass of that list depending on an earlier list is
-// refused there; on Metal its dependency goes before that pass, after the resumed one, and the resumption stands.
-TEST(ContinueRenderPass, ALaterPassOfTheResumingListThatDependsOutsideItIsRefusedWhereItsDependencyWouldBeTheHead) {
+// A later pass of the resuming list that depends on an earlier list has its dependency before that pass, after the
+// resumed one: nothing is recorded between the suspended pass and its resumption, and the resumption stands.
+TEST(ContinueRenderPass, ALaterPassOfTheResumingListThatDependsOutsideItHasItsDependencyAfterTheResumedPass) {
     for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
         SCOPED_TRACE(className(cls));
         Fixture f(cls);
@@ -632,17 +631,6 @@ TEST(ContinueRenderPass, ALaterPassOfTheResumingListThatDependsOutsideItIsRefuse
         ASSERT_EQ(detail::continueRenderPass(*r, 1), "");
         Attachment att;
         ASSERT_TRUE(recordWith(*r, g, 0, att)) << r->refusal();
-        if (cls == DeviceClass::VulkanCore) {
-            EXPECT_EQ(r->list(1)->render(2, {&att, 1}), nullptr);
-            EXPECT_EQ(r->state(), RecordingState::Refused);
-            EXPECT_NE(r->refusal().find("and pass 3 of its list depends on what lies outside the list (stages "),
-                      std::string::npos)
-                << r->refusal();
-            EXPECT_NE(r->refusal().find("that dependency is recorded at the list's head"),
-                      std::string::npos)
-                << r->refusal();
-            continue;
-        }
         ASSERT_TRUE(recordWith(*r, g, 1, att)) << r->refusal();
         const Serial s = f.submitAll(r);
         ASSERT_NE(s, 0u) << r->refusal();

@@ -171,7 +171,7 @@ struct Barrier {
     Kind kind = Pipeline;
     Dep dep;
     // The Oracle's full dependency, marked where it is lowered: the full-dependency counts read this mark, never the
-    // value, since a merged list head (lowerListHead) may be as wide as a full dependency and is not one.
+    // value, since a merged dependency may be as wide as a full one and is not one.
     bool full = false;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
@@ -192,25 +192,14 @@ struct Seed {
     bool writerSeen = false;  // the last writer's completion has been seen (for Mutation::CompletionAsVisibility)
 };
 
-// What pass `p` needs of what lies outside its list: earlier lists of the graph, and the seed (what an earlier graph
-// left), resolved; less what the mutation removes. `seeds` is indexed by slot.
-Dep outsideDep(const Derivation&, uint32_t p, Mutation, const std::vector<Seed>& seeds);
-// Whether a list's outside dependencies are recorded at its head (lowerListHead) rather than before each pass.
-bool outsideAtHead(Api, SyncMode);
-// The commands at the head of list `list`, before its first pass: on Vulkan under Derived, every dependency of its passes
-// on what lies outside the list (earlier lists of the graph, and the seed: what an earlier graph left, resolved), merged
-// into one pipeline barrier, its first command; nothing elsewhere (Metal, and the Oracle, record each pass's own). Issue
-// #343: on the L4's driver a copy read too early when that barrier came after the list's first command. It is always
-// valid: everything it names was recorded before the list began. A mutation removes its part. The one place this form
-// is made.
-void lowerListHead(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
-                   const std::vector<Seed>& seeds);
-// The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass (on Vulkan under
-// Derived, only those on its own list's earlier passes: the rest is at the list's head). Under Oracle, a full dependency
-// before every pass. A mutation removes its part. `seeds` is indexed by slot (only seeded slots are read).
+// The commands of one pass: its encoder (Metal), its dependencies as the API records them, then the pass. Under
+// Derived on Vulkan, every dependency of the pass (on its list's earlier passes, on earlier lists, and on the seed: what
+// an earlier graph left, resolved) is one pipeline barrier before it; on Metal, what earlier encoders and lists did is a
+// consumer barrier and what its own encoder did an encoder barrier. Under Oracle, a full dependency before every pass. A
+// mutation removes its part. `seeds` is indexed by slot (only seeded slots are read).
 void lowerPass(std::vector<Command>& out, const Derivation&, uint32_t pass, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
-// The list's head, then every pass of list `list`, in order.
+// Every pass of list `list`, in order.
 void lowerList(std::vector<Command>& out, const PassGraph&, const Derivation&, uint32_t list, SyncMode, Mutation,
                const std::vector<Seed>& seeds);
 // The commands after a segment's last list (Vulkan: the host dependency for its Readback slots).

@@ -2522,8 +2522,6 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
             return refusedBeforeAnyPass();
         }
     const size_t from = commands.size();
-    // The list's head goes with its first pass, so that the backend records it first (derive.h).
-    if (next == 0) lowerListHead(commands, g, *r.derived, index, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
     lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
     const bool resuming = kind == PassKind::Render && next == 0 && r.resumesAt(index);
     const bool suspending = kind == PassKind::Render && next + 1 == g.lists[index].passCount && r.resumesAt(index + 1);
@@ -2533,18 +2531,6 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         // would have to be recorded before the pass suspends, which no list can do: refused.
         constexpr uint32_t kTargets = kStageColorTarget | kStageDepthTarget;
         std::string bad;
-        // Where a list's outside dependencies are its head (Vulkan under Derived, #343's form), the head is exactly
-        // between the two: a later pass of this list that depends on anything outside it would put its dependency
-        // there, merged with this pass's, and none of it may be dropped. The reservation: such a dependency would have
-        // to be recorded before the pass suspends.
-        if (outsideAtHead(r.derived->api, r.dev->opts_.sync))
-            for (uint32_t p = pass + 1; p < g.lists[index].firstPass + g.lists[index].passCount && bad.empty(); ++p)
-                if (const Dep o = outsideDep(*r.derived, p, r.dev->opts_.mutation, r.seeds); o.any())
-                    bad = "render: pass " + r.passName(pass) + " resumes list " + std::to_string(index - 1) +
-                          "'s render pass, and pass " + r.passName(p) + " of its list depends on what lies outside "
-                          "the list (stages " + std::to_string(o.srcStages) + " before " + std::to_string(o.dstStages) +
-                          "): that dependency is recorded at the list's head, between the suspended pass and its "
-                          "resumption (a resumed list's dependencies are recorded before the pass suspends)";
         size_t to = from;
         for (size_t i = from; i < commands.size() && bad.empty(); ++i) {
             const Command& cmd = commands[i];
