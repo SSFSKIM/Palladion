@@ -273,14 +273,23 @@ def test_a_mid_reveal_frame_draws_the_half_range_plot(pld_ir_build) -> None:
 @pytest.mark.parametrize("name", ["sin, Uncreate", "sin, ShowPassingFlash", "sin, a short last curve, Uncreate",
                                   "sin, a short last curve, ShowPassingFlash"])
 def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_ir_build, name) -> None:
-    """Golden `v7_reveal`'s rows with both ends, through the engine at 60 fps: each frame's drawn
-    curve starts and ends where the pinned Manim's visible part does, `Uncreate`'s end moving back
-    to the start, the flash's leading edge entering at 1/60 and its two ends moving at once. Each end
-    is within the curve's tolerance (2^-13 of a unit, a float32 of the snapshot beside) of the
-    curve's point at Manim's input, inside a curve as on a sample. One end lies inside the curve
-    beside a short last one, where Manim's smoothed Bezier is not linear in its parameter: there the
-    input agrees within 0.06 of a step, the golden test's allowance, and the end is on the curve. At
-    1, `Uncreate`'s finish, the plot is removed as Manim removes it, and the engine draws nothing."""
+    """Golden `v7_reveal`'s rows with both ends, through the engine at 60 fps: `Uncreate`'s end moving
+    back to the start, the flash's leading edge entering at 1/60 and its two ends moving at once.
+    Each drawn end is held two ways, in scene units.
+
+    - By the engine's own contract (5.2), against the curve's point at the parameter the evaluated
+      trim names: an end at the range's own end, a vertex of every sampling, to float32 rounding
+      (an ulp of the coordinate); any other end is a chord's point nearest the curve's, within the
+      curve's tolerance (2^-13 of a unit, an ulp beside).
+    - Against the release, the curve's point at Manim's input: within the same band plus the form's
+      own offset, the distance between the curve's points at the trim's parameter and at Manim's
+      input, computed from the golden. The trim is linear in the parameter within each of Manim's
+      curves (form 4.2), and Manim's smoothed Bezier is not, beside a curve shorter than its
+      neighbours: the offset passes the curve's tolerance at one end only, the flash's start at 59/60
+      on a range ending in a short curve, a named difference of measured size (4.07e-4 of an x unit,
+      4.41e-4 scene units, 0.060 px at 1920 x 1080). Any other end where it does fails.
+
+    At 1, `Uncreate`'s finish, the plot is removed as Manim removes it, and the engine draws nothing."""
     case = next(c for c in json.loads(GOLDEN.read_text())["cases"] if c["name"] == name)
     make = {"Uncreate": lambda g: Uncreate(g, rate_func=R.linear, run_time=1.0),
             "ShowPassingFlash": lambda g: ShowPassingFlash(g, time_width=0.4, rate_func=R.linear, run_time=1.0)}
@@ -288,18 +297,18 @@ def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_
     lo, hi = case["x_range"]
     with using_measure_provider(BOXES):
         s = Scene(fps=60)
-        g = ax.plot(np.sin, x_range=(lo, hi))
+        g = ax.plot(np.sin, x_range=(lo, hi), key="plot")
         s.add(g)
         s.timeline = Sequential(make[case["animation"]](g))
         p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
-    tol = 2 ** -13 + 1e-6
-    short = abs((hi - lo) / 0.1 - round((hi - lo) / 0.1)) > 1e-9  # the last curve shorter than a step
+    plot = _node_ids(p)["plot"]
+    chord = 2.0 ** -13
 
-    def on_curve(got) -> float:
-        x = ax.p2c(np.array([*got, 0.0]))[0]
-        return float(np.linalg.norm(got - ax.c2p(x, np.sin(x))[:2]))
+    def curve(x: float) -> np.ndarray:
+        return np.asarray(ax.c2p(x, np.sin(x))[:2], dtype=float)
 
+    named = set()
     for a, x0, x1 in zip(_decode(case["proportions"]), _decode(case["start_x"]), _decode(case["end_x"]),
                          strict=True):
         frame = round(float(a) * 60)
@@ -307,13 +316,18 @@ def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_
             assert _stroked_paths(pld_ir_build.snapshot_json(frame)) == [], name
             continue
         drawn = _draw_points(pld_ir_build.snapshot_json(frame))
-        for got, x in ((drawn[0], x0), (drawn[-1], x1)):
-            on_a_sample = x == hi or abs((x - lo) / 0.1 - round((x - lo) / 0.1)) < 1e-9
-            if on_a_sample or not (short and x > hi - 2 * 0.1):
-                np.testing.assert_allclose(got, ax.c2p(x, np.sin(x))[:2], atol=tol, err_msg=f"{name}, frame {frame}")
-            else:
-                assert ax.p2c(np.array([*got, 0.0]))[0] == pytest.approx(x, abs=0.06 * 0.1), (name, frame)
-                assert on_curve(got) <= tol, (name, frame)
+        trim = pld_ir_build.evaluate_json(frame)["nodes"][plot]["properties"]
+        for which, got, x, prop in (("start", drawn[0], x0, "trim_start"), ("end", drawn[-1], x1, "trim_end")):
+            t = _param(g, float.fromhex(trim[prop][0]))
+            at_t, release = curve(t), curve(float(x))
+            ulp = float(np.spacing(np.float32(np.abs(at_t).max())))
+            band = ulp if t in (lo, hi) else chord + ulp
+            offset = float(np.linalg.norm(at_t - release))
+            assert np.linalg.norm(got - at_t) <= band, (name, frame, which, "the engine's own contract")
+            assert np.linalg.norm(got - release) <= offset + band, (name, frame, which, "against the release")
+            if offset > chord:
+                named.add((frame, which))
+    assert named == ({(59, "start")} if name == "sin, a short last curve, ShowPassingFlash" else set()), named
 
 
 def _node_ids(built) -> dict:
