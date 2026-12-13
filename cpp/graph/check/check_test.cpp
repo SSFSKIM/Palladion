@@ -71,6 +71,17 @@ TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
   EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
 }
 
+// What a Vulkan first process of graph-cost's persistent-cache arm finds in its own empty cache: one pipeline the class
+// names twice, the byte encode's kernel, which g.tobytes and then g.encode both declare.
+TEST_P(Trace, OnePipelineIsDeclaredTwice) {
+  const std::vector<RepeatedPipeline> r = repeated_pipelines(*world(), td_->device());
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].first, "g.tobytes");
+  EXPECT_EQ(r[0].again, "g.encode");
+  EXPECT_EQ(r[0].module, palladion::graph::shaders::kinds()->id);
+  EXPECT_EQ(r[0].entry, "csToBytes");
+}
+
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }

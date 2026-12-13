@@ -7,6 +7,8 @@
 #include <mutex>
 #include <set>
 #include <thread>
+#include <tuple>
+#include <type_traits>
 
 #include "palladion/graph/instance.h"
 #include "palladion/graph/plan.h"
@@ -33,17 +35,64 @@ std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<v
   return e;
 }
 
-std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device) {
-  std::vector<PipelineDecl> out;
+namespace {
+// Each declaration warm_declarations returns, in its order, with the id of what declares it.
+template <class F>
+void each_declaration(const RegistrySnapshot& registry, const gpu::Device& device, F&& f) {
   const gpu::DeviceClass cls = device.deviceClass();
   for (const auto& ip : registry.implementations()) {
     const Implementation& i = *ip;
     if (!i.runs_on(cls)) continue;
     if (!std::all_of(i.needs.begin(), i.needs.end(), [&](const Need& n) { return n.holds(device.facts()); })) continue;
-    out.insert(out.end(), i.exec.pipelines.begin(), i.exec.pipelines.end());
+    for (const PipelineDecl& d : i.exec.pipelines) f(i.id, d);
   }
-  for (const FusedForm* f : registry.fused_forms())
-    if (f->runs_on(cls)) out.insert(out.end(), f->exec.pipelines.begin(), f->exec.pipelines.end());
+  for (const FusedForm* fu : registry.fused_forms())
+    if (fu->runs_on(cls))
+      for (const PipelineDecl& d : fu->exec.pipelines) f(fu->id, d);
+}
+
+// What makes two declarations one pipeline to a device: everything but the label.
+bool same_pipeline(const PipelineDecl& a, const PipelineDecl& b) {
+  if (a.index() != b.index()) return false;
+  if (const auto* x = std::get_if<gpu::ComputePipelineDesc>(&a)) {
+    const auto& y = std::get<gpu::ComputePipelineDesc>(b);
+    return x->module->id == y.module->id && x->entry == y.entry;
+  }
+  const auto& x = std::get<gpu::RenderPipelineDesc>(a);
+  const auto& y = std::get<gpu::RenderPipelineDesc>(b);
+  const auto target = [](const gpu::ColorTargetDesc& c) { return std::tie(c.format, c.blend, c.src, c.dst, c.writeMask); };
+  return x.module->id == y.module->id && x.vertex == y.vertex && x.fragment == y.fragment &&
+         std::equal(x.colors.begin(), x.colors.end(), y.colors.begin(), y.colors.end(),
+                    [&](const auto& c, const auto& e) { return target(c) == target(e); }) &&
+         x.depth == y.depth && x.depthCompare == y.depthCompare && x.depthWrite == y.depthWrite && x.samples == y.samples;
+}
+}  // namespace
+
+std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device) {
+  std::vector<PipelineDecl> out;
+  each_declaration(registry, device, [&](const std::string&, const PipelineDecl& d) { out.push_back(d); });
+  return out;
+}
+
+std::vector<RepeatedPipeline> repeated_pipelines(const RegistrySnapshot& registry, const gpu::Device& device) {
+  std::vector<std::pair<std::string, PipelineDecl>> seen;
+  std::vector<RepeatedPipeline> out;
+  each_declaration(registry, device, [&](const std::string& owner, const PipelineDecl& d) {
+    const auto it = std::find_if(seen.begin(), seen.end(), [&](const auto& s) { return same_pipeline(s.second, d); });
+    if (it == seen.end()) {
+      seen.push_back({owner, d});
+      return;
+    }
+    std::visit(
+        [&](const auto& x) {
+          using T = std::decay_t<decltype(x)>;
+          if constexpr (std::is_same_v<T, gpu::ComputePipelineDesc>)
+            out.push_back({it->first, owner, x.module->id, x.entry});
+          else
+            out.push_back({it->first, owner, x.module->id, x.vertex + "/" + x.fragment});
+        },
+        d);
+  });
   return out;
 }
 

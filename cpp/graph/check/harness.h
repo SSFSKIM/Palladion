@@ -49,6 +49,14 @@ using PipelineDecl = std::variant<gpu::ComputePipelineDesc, gpu::RenderPipelineD
 std::vector<PipelineDecl> warm_declarations(const RegistrySnapshot& registry, const gpu::Device& device);
 /// The distinct shader modules the declarations name.
 std::size_t distinct_modules(const std::vector<PipelineDecl>& decls);
+/// A declaration that names a pipeline again: the same module, entries and layout (on compute, the device's one layout;
+/// on render, the targets and depth state too) as one earlier in warm_declarations's order. A device makes it a second
+/// time, and Vulkan's application cache finds the first, so a process whose cache directory was empty still counts a hit
+/// for each. `first` and `again` are the ids of the implementations or fused forms that declare it, in that order.
+struct RepeatedPipeline {
+  std::string first, again, module, entry;
+};
+std::vector<RepeatedPipeline> repeated_pipelines(const RegistrySnapshot& registry, const gpu::Device& device);
 
 /// A one-dimensional dispatch of `n` records cut into ranges a device takes: each at most `max_groups` groups of
 /// `threads` records (the device's DeviceLimits::maxDispatch[0], the entry's threads per group), the first `first`

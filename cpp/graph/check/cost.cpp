@@ -691,6 +691,13 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// A module's id without its namespaces or its salt: kinds for palladion::graph::cost_salt::kinds~salt0123abcd.
+std::string short_module(const std::string& id) {
+  const std::size_t from = id.rfind("::");
+  std::string s = from == std::string::npos ? id : id.substr(from + 2);
+  return s.substr(0, s.find('~'));
+}
+
 // Pipelines::warm with the layer's persistent cache on, in a directory the script made empty before the first of three
 // processes; PALLADION_GRAPH_COST_LAUNCH says which this is (the script's order, not this case's guess), and the three
 // share one salt. Found and missing are the device's own count of pipelines in and absent from the cache it opened with.
@@ -716,18 +723,33 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
-    // Metal (whose counts are archive lookups) a disagreement fails the case; on Vulkan, whose counting has not been
-    // read against a run yet, the line says so instead.
-    const bool agree = std::string(launch) == "first" ? c.hits == 0 && c.misses == all->created()
-                                                      : c.misses == 0 && c.hits == all->created();
+    // Vulkan a first process also finds each pipeline the declarations name again (the same module, entry and layout
+    // as one made earlier in the process: the application cache holds the first by then); on Metal (whose counts are
+    // archive lookups) it finds none, and a disagreement fails the case. On Vulkan any other count is a line that says
+    // so, not a failure.
+    const bool first = std::string(launch) == "first";
+    const std::vector<RepeatedPipeline> again =
+        first && testkit::executor() == "vulkan" ? repeated_pipelines(*w.registry, *d) : std::vector<RepeatedPipeline>{};
+    const bool agree = first ? c.hits == again.size() && c.misses + again.size() == all->created()
+                             : c.misses == 0 && c.hits == all->created();
     if (testkit::executor() == "metal") EXPECT_TRUE(agree) << "found " << c.hits << ", missing " << c.misses;
+    std::string repeats;
+    for (const RepeatedPipeline& r : again)
+      repeats += (repeats.empty() ? "" : "; ") + r.again + " and " + r.first + " both " + short_module(r.module) +
+                 "::" + r.entry;
+    const std::string found =
+        std::to_string(c.hits) +
+        (again.empty() ? ""
+                       : std::string(" (") + (again.size() == 1 ? "a pipeline" : "pipelines") +
+                             " the same as one made earlier in this process: " + repeats + ")");
     const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
                               : std::string(launch) == "second" ? "layer cache on, second process"
                               : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
                                                                 : "layer cache on, launch unnamed";
     warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
-                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) +
-                     (agree ? ", as the launch's name says)" : ": NOT what the launch's name says)"),
+                 "on (found " + found + ", missing " + std::to_string(c.misses) +
+                     (agree ? (again.empty() ? ", as the launch's name says)" : ", as expected)")
+                            : ": NOT what the launch's name says)"),
                  dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
