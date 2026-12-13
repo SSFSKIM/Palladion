@@ -954,7 +954,9 @@ class TransformMatchingShapes(AnimationGroup):
                 self._shape_groups.append(Made(self._named(f".k{i}"), "VGroup", animation=self))
             shape[k] = self._shape_groups[i]
             shape[k].members = tuple(members)
-        self.ts.members = tuple(shape[k] for k in set(source_map).intersection(target_map))
+        # in the source's order, as the SDK's hand-over orders its groups (`morph.matching`): Manim's
+        # set operations order by its keys' hashes, which here would follow the string hash's seed
+        self.ts.members = tuple(shape[k] for k in source_map if k in target_map)
         if self.km is not None:
             mapped = []
             for k1, k2 in self.key_map.items():
@@ -965,7 +967,7 @@ class TransformMatchingShapes(AnimationGroup):
             self.km.members = tuple(mapped)
             if not mapped:  # Manim makes no FadeTransformPieces: the play's group goes without it
                 self.mobject.members = tuple(m for m in self.mobject.members if m is not self._kmp)
-        self.fs.members = tuple(shape[k] for k in set(source_map).difference(target_map))
+        self.fs.members = tuple(shape[k] for k in source_map if k not in target_map)
         scene._members_changed()
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
