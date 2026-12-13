@@ -467,10 +467,11 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             if (o.rec == r) return o.next;
         return 0u;
     };
+    // A recording that stopped (dropped, as an abandoned producer is) submits nothing more: nothing waits for it.
     auto segReady = [&](const Unit& u, uint32_t seg) {
         if (seg >= u.segAfter.size()) return true;
         for (auto& [r, n] : u.segAfter[seg])
-            if (submittedOf(r) < n) return false;
+            if (r->state() == RecordingState::Recording && submittedOf(r) < n) return false;
         return true;
     };
     auto ready = [&](const Unit& u) {
@@ -478,7 +479,8 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         if (u.settledFirst && u.settledFirst->state() == RecordingState::Submitted) return false;
         for (auto& a : u.after) {
             for (const Unit& o : units)
-                if (o.rec == a && o.next < o.rec->segments()) return false;
+                if (o.rec == a && o.next < o.rec->segments() && o.rec->state() == RecordingState::Recording)
+                    return false;
         }
         return segReady(u, u.next);
     };
@@ -725,6 +727,11 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         churn();
     }
     drain();
+    // Every live recording submitted whole: a scheduler that left one waiting would judge less than it counts.
+    for (const Unit& u : units)
+        EXPECT_FALSE(u.rec->state() == RecordingState::Recording && u.next < u.rec->segments())
+            << "seed " << seed << ": recording " << u.rec->id() << " left with segments unsubmitted (" << u.next << " of "
+            << u.rec->segments() << ")";
     for (auto& s : surfaces)
         if (s->state() == SurfaceState::Finished || s->state() == SurfaceState::ConsumerHeld) {
             s->give();
