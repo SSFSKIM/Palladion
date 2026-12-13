@@ -661,10 +661,14 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
     const double ms = ms_since(t0);
     ASSERT_TRUE(all) << e;
 #ifdef PLD_GRAPH_COST_COLD
-    if (testkit::executor() == "metal") {  // the eviction probe's processes: the archive arm's assertion, on record
-      std::string isolated;
-      EXPECT_TRUE(apple_cache_isolated(isolated)) << "Apple's cache is not the probe's folder alone: " << isolated;
-      std::printf("graph-cost metal eviction probe: %s\n", isolated.c_str());
+    if (testkit::executor() == "metal") {
+      // The eviction probe's processes: no file of Apple's cache open outside the probe's folder is required (the
+      // small size must not reach the shared folder); none open inside it is a reading, not a failure (a size that
+      // keeps nothing may leave nothing open), and the line says so.
+      const Isolation iso = apple_isolation();
+      EXPECT_TRUE(iso.alone) << "Apple's cache is not the probe's folder alone: " << iso.what;
+      std::printf("graph-cost metal eviction probe: %s%s\n", iso.what.c_str(),
+                  iso.shown || !iso.alone ? "" : "; no file open under the folder's com.apple.metal");
       std::fflush(stdout);
     }
 #endif

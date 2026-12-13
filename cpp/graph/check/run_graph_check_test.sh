@@ -82,14 +82,16 @@ if [ "$(basename "$0")" = graph-cost-coldcache ]; then
   echo "graph-cost metal archive arm, stub process: 1 Apple cache files open under <cache dir>/org.palladion.graph-cost-cold/ (com.apple.metal 1, com.apple.metalfe 0, com.apple.gpuarchiver 0), 0 under the same entries elsewhere; open: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal/16777235_434/functions.data beside /SENTINEL-PATH/user-name/x.data"
 fi
 # The cold binary plays Apple's cache in its folder: a salt it holds is warm (1 ms), any other cold (100 ms); under
-# STUB_EVICT=1 a set MTL_SHADER_CACHE_SIZE evicts every other salt first.
+# STUB_EVICT=1 a set MTL_SHADER_CACHE_SIZE evicts every other salt first, and under STUB_EVICT=all it keeps nothing.
 ms=100
 if [ "$(basename "$0")" = graph-cost-coldcache ] && [ -z "$aid" ]; then
   af="$STUB_CACHE/org.palladion.graph-cost-cold/com.apple.metal"; mkdir -p "$af"
   sv="${PALLADION_GRAPH_COST_SALT-unsalted}"
   [ -e "$af/$sv" ] && ms=1
+  [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = all ] && find "$af" -type f -delete && ms=100
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = 1 ] && find "$af" -type f ! -name "$sv" -delete
   head -c 8192 /dev/zero > "$af/$sv"
+  [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = all ] && rm -f "$af/$sv"
 fi
 if [ "${__GL_SHADER_DISK_CACHE-}" = 1 ] || [ "${STUB_DRIVER-}" = ignores ]; then : > "${__GL_SHADER_DISK_CACHE_PATH:?}/glcache-$$"; fi
 while read -r t; do
@@ -102,7 +104,8 @@ while read -r t; do
     Sizes/*) ;;
     *) d=0123456789abcdef
        [ "$filt" = "${STUB_DIGEST_FILTER-}" ] && d=fedcba9876543210
-       [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines created in $ms ms; digest $d" ;;
+       [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines created in $ms ms; digest $d"
+       [ "$t" = GraphCostText.M ] && echo "graph-cost metal text to library alone: 12 modules' Metal text compiled to 12 libraries in ${STUB_TEXT_MS:-90} ms (7.50 ms each)" ;;
   esac
   echo "[$r] $t (3 ms)"
 done < <(matching "$filt")
@@ -374,6 +377,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache empty, salted|"
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache full, salted|"
 [ "$gpu" = metal ] && want_launches+="text to library alone, Apple's cache empty, salted|"
+[ "$gpu" = metal ] && want_launches+="eviction probe, salt C|eviction probe, salt C again|"
 [ "$gpu" = metal ] && want_launches+="eviction probe, salt A|eviction probe, salt B|eviction probe, salt A again|"
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
@@ -384,7 +388,7 @@ nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
-[ "$gpu" = metal ] && want_ran+="GraphCostText.M GraphCostColdCache.A GraphCostColdCache.A GraphCostText.M GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
+[ "$gpu" = metal ] && want_ran+="GraphCostText.M GraphCostColdCache.A GraphCostColdCache.A GraphCostText.M GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
@@ -447,7 +451,7 @@ if [ "$gpu" = vulkan ]; then
   [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
 #     Every arm's salt is new to the run: as many distinct salts as arms.
-[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 10 || echo 6)" ] \
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 11 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
@@ -521,24 +525,38 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"answered outside the run's TMPDIR"* && -d "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal" ]] \
     || fail "getconf through a link: $o"
   pass
-#     The eviction probe: three processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone (to what the
-#     archive arm's first process left), salts A, B, A again; A warm again reads as uninformative, A cold again as
-#     eviction shown.
+#     The eviction probe: five processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone to twice what
+#     the archive arm's first process left in com.apple.metal; a control (salt C, C again), then salts A, B, A again.
+#     C again warm and A again cold reads as eviction shown; C again cold as a size that keeps nothing; everything warm
+#     as uninformative. Each again-process is set against the text-to-library step's time.
   o="$(cost)" || fail "the eviction probe: $o"
   o_probe="$o"
-  [ "$(grep -c 'mtlsize=8192$' <<<"$o")" = 3 ] || fail "the probe's size reached other launches, or not its own: $o"
-  [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 3))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
-  p="$(awk '/^cost executor=/ && /mtlsize=8192$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
-                                                     print f["salt"], f["use"] }' <<<"$o" | tr '\n' ,)"
-  [[ "$p" =~ ^(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,$ && "${BASH_REMATCH[1]}" = "${BASH_REMATCH[3]}" &&
-     "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]] || fail "the probe's salts: $p"
-  [[ "$o" == *"salt A 100 ms, salt B 100 ms, salt A again 1 ms: A still warm: uninformative"* ]] || fail "the probe's verdict: $o"
+  [ "$(grep -c 'mtlsize=16384$' <<<"$o")" = 5 ] || fail "the probe's size reached other launches, or not its own: $o"
+  [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 5))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
+  [[ "$o" == *"MTL_SHADER_CACHE_SIZE 16384 (twice the 8192 bytes the archive arm's first process left"* ]] \
+    || fail "the probe's size line: $o"
+  p="$(awk '/^cost executor=/ && /mtlsize=16384$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+                                                      print f["salt"], f["use"] }' <<<"$o" | tr '\n' ,)"
+  [[ "$p" =~ ^(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,$ &&
+     "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" && "${BASH_REMATCH[3]}" = "${BASH_REMATCH[5]}" &&
+     "${BASH_REMATCH[1]}" != "${BASH_REMATCH[3]}" && "${BASH_REMATCH[3]}" != "${BASH_REMATCH[4]}" &&
+     "${BASH_REMATCH[1]}" != "${BASH_REMATCH[4]}" ]] || fail "the probe's salts: $p"
+  [[ "$o" == *"salt C 100 ms, C again 1 ms (warm: both found); salt A 100 ms, salt B 100 ms, A again 1 ms (warm: both found): everything again warm: uninformative"* ]] \
+    || fail "the probe's verdict: $o"
+  [[ "$o" != *"eviction shown"* ]] || fail "eviction claimed without it: $o"
   [ ! -e "$af" ] || fail "the probe left the arm's folder"
   [[ "$o" == *"archive arm, after its processes: Apple's cache emptied, removed: com.apple.metal ("* &&
      "$o" == *"eviction probe, after its processes: Apple's cache emptied, removed: com.apple.metal ("* ]] \
     || fail "the removals at the arm's and the probe's ends say what went: $o"
   o="$(STUB_EVICT=1 cost)" || fail "the eviction probe, evicting: $o"
-  [[ "$o" == *"salt A again 100 ms: A cold again: eviction exists and the variable is honoured"* ]] || fail "an eviction: $o"
+  [[ "$o" == *"C again 1 ms (warm: both found); salt A 100 ms, salt B 100 ms, A again 100 ms (nearer the first process's 100 ms than the text-to-library step's 90 ms: libraries and pipelines paid again): C again warm and A again cold: eviction shown at this size"* ]] \
+    || fail "an eviction: $o"
+  o="$(STUB_EVICT=all cost)" || fail "the eviction probe, a size that keeps nothing: $o"
+  [[ "$o" == *"C again 100 ms ("*"): C again cold: the size keeps nothing, uninformative about eviction"* && "$o" != *"eviction shown"* ]] \
+    || fail "a size that keeps nothing: $o"
+  o="$(STUB_EVICT=1 STUB_TEXT_MS=100 cost)" || fail "the eviction probe against the text step: $o"
+  [[ "$o" == *"A again 100 ms (nearer the text-to-library step's 100 ms than the first process's 100 ms: the libraries paid again, the pipelines found)"* ]] \
+    || fail "an again-process at the text step's time: $o"
   pass
 #     The probe runs only behind the archive arm's isolation: a process of the arm holding an Apple cache file outside
 #     its folder fails the arm, and no process is then given the small cache size.
@@ -635,7 +653,7 @@ if [ "$gpu" = metal ]; then
   want="open: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal/16777235_434/functions.data beside <path>"
   [[ "$o" == *"$want"* ]] && grep -qF "$want" "$tmp/out/graph-cost.log" || fail "the binary's open-file line: $o"
   [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"<cache dir <path>"* ]] || fail "a path leaked: $o"
-  [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 6 ] \
+  [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 8 ] \
     || fail "the cold binary's launches and the entries handed them: $o"
   pass
 fi

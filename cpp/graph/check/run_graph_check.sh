@@ -37,10 +37,10 @@
 #   text-to-library step alone (GraphCostText.*, a salt of its own), the archive arm (graph-cost-coldcache, beside the
 #   binary: Apple's cache in a folder of its own bundle identifier, removed by a checked delete before each of its
 #   processes and after them, the layer's cache empty then full on one salt, then the text-to-library step alone in the
-#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE set for its three processes
-#   only: salt A, B, A again); and last the kernels' cases. Every warming launch dispatches each pipeline it made and
-#   prints the digest of what they wrote, which must be one across the launches (a salt changes no result), or the run
-#   fails by name.
+#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, twice one set's footprint, set
+#   for its five processes only: a control, salt C then C again, then salt A, B, A again); and last the kernels' cases.
+#   Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be one
+#   across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
 #      launch inherits (`flock -n` on Linux, `lockf -t 0` on macOS) and so held by each GPU process for its whole life,
 #      by anything it leaves running too; a held lock refuses the run by name. The battery's pid file names the GPU
@@ -565,6 +565,10 @@ if [ "$executor" = metal ]; then
   text="$(salt)"; drawn+="$text "
   launch "text to library alone, caches off, salted" 'GraphCostText.*' off \
     PALLADION_GRAPH_COST_SALT="$text" PALLADION_GRAPH_COST_SALT_USE=new
+  # Its time, the eviction probe's yardstick for what a process paid again (the libraries alone, or more).
+  text_ms="$(grep -Eo 'text to library alone: .* libraries in [0-9]+(\.[0-9]+)? ms' "$private/launch-raw" |
+             grep -Eo '[0-9]+(\.[0-9]+)? ms$' | sed 's/ ms$//' || true)"
+  [[ "$text_ms" =~ ^[0-9]+(\.[0-9]+)?$ ]] || text_ms=""
 fi
 if [ "$executor" = metal ]; then
   # The archive arm: Apple's cache empty, by a folder of graph-cost-coldcache's own (its bundle identifier) that is
@@ -638,24 +642,29 @@ if [ "$executor" = metal ]; then
 fi
 if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
   # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
-  # checked delete), with MTL_SHADER_CACHE_SIZE, an undocumented variable known from strings in the system's binaries
-  # and one third-party report, set for these three processes alone to what one salt's set left in the folder: salt A,
-  # then salt B, then A again. Honoured, B alone pushes A out and A is cold again; A still warm is uninformative (the
-  # variable not honoured, or no eviction at that size), never "no eviction".
-  ea="$(salt)"; drawn+="$ea "; eb="$(salt)"; drawn+="$eb "
-  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $archive_bytes (the size the archive arm's first" \
-       "process left in its folder's com.apple.metal alone; the variable and its unit are undocumented, known from strings in the system's" \
-       "binaries and one third-party report), in <cache dir>/$apple_id only" | tee -a "$out/graph-cost.log"
+  # checked delete), emptied once before its first process and kept between them, with MTL_SHADER_CACHE_SIZE, an
+  # undocumented variable known from strings in the system's binaries and one third-party report, set for these five
+  # processes alone to twice what one salt's set left in the folder's com.apple.metal in this run (so one set fits and
+  # two do not). A control first: salt C, then C again with nothing between. Then salt A, salt B, A again. Readings:
+  # C again warm and A again cold, eviction shown; C again cold, the size keeps nothing (uninformative about eviction);
+  # everything again warm, uninformative (no eviction at that size, or the variable not honoured). Each again-process's
+  # time is also set against the text-to-library step's of this run, to say what it paid again.
+  probe_bytes=$(( archive_bytes * 2 ))
+  ec="$(salt)"; drawn+="$ec "; ea="$(salt)"; drawn+="$ea "; eb="$(salt)"; drawn+="$eb "
+  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $probe_bytes (twice the $archive_bytes bytes the" \
+       "archive arm's first process left in its folder's com.apple.metal; the variable and its unit are undocumented," \
+       "known from strings in the system's binaries and one third-party report), in <cache dir>/$apple_id only" |
+    tee -a "$out/graph-cost.log"
   probe_ms=()
   apple_active=1
   if remove_apple_folder; then
-    echo "graph-cost $executor eviction probe: Apple's cache emptied before salt A, removed: $apple_emptied" |
+    echo "graph-cost $executor eviction probe: Apple's cache emptied before salt C, removed: $apple_emptied" |
       tee -a "$out/graph-cost.log"
-    for step in "A $ea new" "B $eb new" "A $ea again"; do
+    for step in "C $ec new" "C $ec again" "A $ea new" "B $eb new" "A $ea again"; do
       read -r which sv use <<<"$step"
       rc_before="$rc"
       launch_bin="$coldbin" launch "eviction probe, salt $which$([ "$use" = again ] && echo " again")" 'GraphCostWarm.*' off \
-        PALLADION_GRAPH_COST_SALT="$sv" PALLADION_GRAPH_COST_SALT_USE="$use" MTL_SHADER_CACHE_SIZE="$archive_bytes" \
+        PALLADION_GRAPH_COST_SALT="$sv" PALLADION_GRAPH_COST_SALT_USE="$use" MTL_SHADER_CACHE_SIZE="$probe_bytes" \
         PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}"
       [ "$rc" = "$rc_before" ] || break
       # One timing from the launch's own warming line, or the probe stops (and gives no verdict).
@@ -665,7 +674,8 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
         echo "run_graph_check.sh: the eviction probe's salt $which gave no single timing; no verdict" >&2; rc=1; break
       fi
       probe_ms+=("$t")
-      apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" || { rc=1; break; }
+      # Read back for the record: a size that keeps nothing leaves the folder empty, which is the probe's reading.
+      apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" record
     done
     if remove_apple_folder; then
       echo "graph-cost $executor eviction probe, after its processes: Apple's cache emptied, removed: $apple_emptied" |
@@ -677,14 +687,32 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
     rc=1
   fi
   apple_active=""
-  if [ "${#probe_ms[@]}" = 3 ] && [ "$rc" = 0 ]; then
-    verdict="$(awk -v a="${probe_ms[0]}" -v c="${probe_ms[2]}" 'BEGIN{
-      if (a <= 0) print "no reading (the first process made its set in no time)";
-      else if (c >= 0.5 * a) print "A cold again: eviction exists and the variable is honoured";
-      else if (c <= 0.2 * a) print "A still warm: uninformative (the variable not honoured, or no eviction at that size), not \"no eviction\"";
-      else print "A between cold and warm: ambiguous; the folder sizes above say whether the cap bit"}')"
-    echo "graph-cost $executor eviction probe: salt A ${probe_ms[0]} ms, salt B ${probe_ms[1]} ms, salt A again" \
-         "${probe_ms[2]} ms: $verdict" | tee -a "$out/graph-cost.log"
+  if [ "${#probe_ms[@]}" = 5 ] && [ "$rc" = 0 ]; then
+    # warm: at most a fifth of its first process; cold: at least half; between: ambiguous.
+    verdict="$(awk -v c1="${probe_ms[0]}" -v c2="${probe_ms[1]}" -v a1="${probe_ms[2]}" -v a2="${probe_ms[4]}" '
+      function state(first, again) { return first <= 0 ? "none" : again <= 0.2 * first ? "warm" : again >= 0.5 * first ? "cold" : "between" }
+      BEGIN {
+        c = state(c1, c2); a = state(a1, a2)
+        if (c == "none" || a == "none") print "no reading (a first process made its set in no time)"
+        else if (c == "cold") print "C again cold: the size keeps nothing, uninformative about eviction"
+        else if (c == "warm" && a == "cold") print "C again warm and A again cold: eviction shown at this size"
+        else if (c == "warm" && a == "warm") print "everything again warm: uninformative (no eviction at this size, or the variable not honoured), not \"no eviction\""
+        else print "C again " c ", A again " a ": ambiguous; the folder sizes above say what the cap kept"
+      }')"
+    # What an again-process paid, against this run's text-to-library step (the libraries alone) and its first process
+    # (libraries and pipelines): the nearer of the two, or warm.
+    paid() {
+      awk -v t="$1" -v first="$2" -v text="${text_ms:-}" 'BEGIN {
+        if (t <= 0.2 * first) { print "warm: both found"; exit }
+        if (text == "") { print "no yardstick (the text-to-library step gave no time)"; exit }
+        dt = t - text; if (dt < 0) dt = -dt; df = t - first; if (df < 0) df = -df
+        if (dt <= df) printf "nearer the text-to-library step'"'"'s %s ms than the first process'"'"'s %s ms: the libraries paid again, the pipelines found\n", text, first
+        else printf "nearer the first process'"'"'s %s ms than the text-to-library step'"'"'s %s ms: libraries and pipelines paid again\n", first, text
+      }'
+    }
+    echo "graph-cost $executor eviction probe: salt C ${probe_ms[0]} ms, C again ${probe_ms[1]} ms ($(paid "${probe_ms[1]}" "${probe_ms[0]}"));" \
+         "salt A ${probe_ms[2]} ms, salt B ${probe_ms[3]} ms, A again ${probe_ms[4]} ms ($(paid "${probe_ms[4]}" "${probe_ms[2]}")):" \
+         "$verdict" | tee -a "$out/graph-cost.log"
   fi
 fi
 if [ "$executor" = vulkan ]; then
