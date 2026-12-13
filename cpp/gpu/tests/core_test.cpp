@@ -375,15 +375,18 @@ TEST(Record, AProducerBindsEveryComponentOfItsProduct) {
     b.compute({{x, W, kStageCompute}});
     auto r = f.d().record(f.admit(), b.build(), Bindings{{{p, 0, nullptr, 0}}});
     EXPECT_EQ(r->state(), RecordingState::Refused) << "a producer of component 0 alone was accepted";
-    EXPECT_NE(r->refusal().find("component 1"), std::string::npos) << r->refusal();
-    // Both components (of another product: the first is being produced when the producer of one is accepted):
-    // accepted.
-    auto q = f.d().product(f.d().derivedBudget(), two, "q");
+    EXPECT_NE(r->refusal().find("product 'p' is produced without its component 1: a producer binds every component "
+                                "of the product as produced"),
+              std::string::npos)
+        << r->refusal();
+    // The refusal left p as it was; a producer of both its components is then accepted.
+    EXPECT_EQ(p->state(), ProductState::Empty);
     Builder both;
     const uint32_t y0 = both.product(true), y1 = both.product(true);
     both.compute({{y0, W, kStageCompute}, {y1, W, kStageCompute}});
-    auto r2 = f.d().record(f.admit(), both.build(), Bindings{{{q, 0, nullptr, 0}, {q, 1, nullptr, 0}}});
+    auto r2 = f.d().record(f.admit(), both.build(), Bindings{{{p, 0, nullptr, 0}, {p, 1, nullptr, 0}}});
     EXPECT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
+    EXPECT_EQ(p->state(), ProductState::Producing);
 }
 
 // A kept slot read by every graph of a frame, as a renderer reads one every frame: what the layer retains of its
