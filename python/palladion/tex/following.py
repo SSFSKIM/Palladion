@@ -10,11 +10,10 @@ is translated from where the build set its item to where Manim's arrangement put
 (`arrangement.lay_out` on expressions, with `Tracker` nodes as registers,
 `TrackerRegisters`).
 
-What waits: turning "slot j shows digit d" into node properties needs the glyph node
-that draws one of a declared list (`AD9`'s `Choice`, not on trunk) and the exact
-remainder (`K1.g`'s `Mod`). `ChoiceEncoding` is that step; it says which items each
-node names today and raises when asked to emit, so a number given an expression
-raises at the author's line and never silently shows a constant.
+`ChoiceEncoding` turns "slot j shows digit d" into node properties: the glyph node that
+draws one of a declared list (`Glyph.alternates` and its `Choice`, schema version 18)
+and the exact remainder (`K1.g`'s `Mod`) are both on trunk, and `ChoiceEncoding.encode`
+is the one place the encoding is written.
 """
 
 from __future__ import annotations
@@ -22,10 +21,12 @@ from __future__ import annotations
 import dataclasses
 from dataclasses import dataclass
 
-from palladion.core import Tracker
-from palladion.expr import call_site
+import math
 
-from .digits import ABOVE, BELOW, MINUS, PLUS, NumberFormat
+from palladion.core import Tracker
+
+from .arrangement import GLYPHS, Layout, lay_out
+from .digits import ABOVE, BELOW, EXPRESSIONS, MINUS, PLUS, NumberFormat
 from .structure import Structure
 
 # What each role shows, as TeX: a digit is its own character.
@@ -106,13 +107,15 @@ def items_by_candidate(composition: Composition, structure: Structure) -> dict:
 class TrackerRegisters:
     """`arrangement.lay_out`'s store for expressions: each register is a `Tracker`
     node whose base value is the two expressions, and what follows reads it. The
-    trackers, in the order they are evaluated, are `trackers`."""
+    trackers, in the order they are evaluated, are `trackers`; each is labelled with
+    its register's name and has no key, so two numbers' registers never share an
+    identity."""
 
     def __init__(self):
         self.trackers: list[Tracker] = []
 
     def __call__(self, name: str, a, b):
-        t = Tracker(key=name, label=name)
+        t = Tracker(label=name)
         t.value = (a, b)
         self.trackers.append(t)
         return t.read("value", 0), t.read("value", 1)
@@ -146,10 +149,8 @@ class ChoiceEncoding:
     over the node's items by its `Choice`, because a glyph node's world is
     `parent · T(origin_k) · local · L(linear_k)` for the item `k` it draws. `Choice` is
     written as steps, never a tween, since a tween passes through non-integers. The
-    default format is 12 glyph nodes and 11 registers.
-
-    Until the glyph choice member and `K1.g`'s `Mod` are on a trunk V6 builds on,
-    `emit` raises: no other encoding stands in for this one."""
+    default format is 12 glyph nodes and 11 registers, and the value tracker the
+    first register reads (`numbers.DecimalNumber.value_tracker`): 24 nodes."""
 
     def nodes(self, fmt: NumberFormat, composition: Composition, structure: Structure) -> list[ChoiceNode]:
         """The nodes a number of `fmt` declares and the items each names, in reading
@@ -177,14 +178,80 @@ class ChoiceEncoding:
             return dataclasses.replace(fmt, unit=None)
         return fmt
 
-    def emit(self, number, value, fmt: NumberFormat) -> None:
-        """Declares `number`'s nodes for `value` and writes their `Choice` and
-        `Translation`: waits for the glyph choice member and `K1.g`."""
-        file, line = call_site()
-        raise NotImplementedError(
-            f"{file}:{line}: {type(number).__name__} of an expression shows the value at every frame with one glyph "
-            f"node per digit slot whose Choice selects the digit: that waits for the glyph choice member (AD9) and "
-            f"K1.g's Mod, which are not on this trunk yet. Until then give it a number (its value at that point).")
+    def boxes(self, fmt: NumberFormat, composition: Composition, structure: Structure, em: float) -> dict:
+        """The ink width and height of each glyph `lay_out` places (`arrangement.GLYPHS`),
+        in units, from the typeset composition: a digit's from the first slot's item, the
+        ellipsis's and the unit's over all their items; NaN for a glyph the format never
+        shows (whose width no value selects)."""
+        found = items_by_candidate(composition, structure)
+        out = dict.fromkeys(GLYPHS, (math.nan, math.nan))
+
+        def box(key, idx):
+            inks = [structure.items[i].ink for i in idx if structure.items[i].ink is not None]
+            if not inks:
+                return
+            x0, y0 = min(b[0] for b in inks), min(b[1] for b in inks)
+            x1, y1 = max(b[2] for b in inks), max(b[3] for b in inks)
+            out[key] = ((x1 - x0) * em, (y1 - y0) * em)
+
+        for d in range(10):
+            box(str(d), found["digit", 0, float(d)])
+        for key, glyph in ((("sign", MINUS), "-"), (("sign", PLUS), "+"), (("mark", ABOVE), ">"),
+                           (("mark", BELOW), "<"), (("point",), "."), (("dots",), "dots"), (("unit",), "unit")):
+            if key in found:
+                box(glyph, found[key])
+        seps = [k for k in found if k[0] == "separator"]
+        if seps:
+            box(",", found[seps[0]])
+        return out
+
+    def encode(self, fmt: NumberFormat, composition: Composition, structure: Structure, value, *, em: float,
+               buff: float, unit_gap: float, anchor, edge, store) -> tuple[list, Layout]:
+        """Each node's properties for a number of `fmt` showing `value` (an F64 `Expr`):
+        `[(ChoiceNode, choice, (tx, ty))]` in `nodes`' order, and the layout. `choice`
+        is the node's `Choice` (None: always its one item, the base 0); `(tx, ty)` its
+        `Translation` in the number's coordinates, units. `store` keeps the registers
+        (`TrackerRegisters`); `anchor` and `edge` are `lay_out`'s."""
+        nodes = self.nodes(fmt, composition, structure)
+        layout = lay_out(EXPRESSIONS, value, self.layout_format(fmt, composition, structure),
+                         self.boxes(fmt, composition, structure, em), buff=buff, unit_gap=unit_gap, anchor=anchor,
+                         edge=edge, store=store)
+        placed = {(p.role, p.slot): p for p in layout.placed}
+        ops = EXPRESSIONS
+        found = items_by_candidate(composition, structure)
+
+        def corner(idx) -> tuple[float, float]:
+            inks = [structure.items[i].ink for i in idx if structure.items[i].ink is not None]
+            if not inks:  # a unit item with no ink: moved with the unit's drawn items
+                inks = [structure.items[i].ink for i in found["unit",] if structure.items[i].ink is not None] \
+                    or [(0.0, 0.0, 0.0, 0.0)]
+            return min(b[0] for b in inks) * em, min(b[1] for b in inks) * em
+
+        out = []
+        for n in nodes:
+            p = placed[n.role, n.slot]
+            if n.role in ("dots", "unit"):
+                x0, y0 = corner(found[n.role,])  # the ellipsis and the unit move as one box
+                choice = None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)
+                out.append((n, choice, (ops.sub(p.x, x0), ops.sub(p.y, y0))))
+                continue
+            if len(n.items) == 1:
+                x0, y0 = corner([n.items[0][1]])
+                choice = None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)
+                out.append((n, choice, (ops.sub(p.x, x0), ops.sub(p.y, y0))))
+                continue
+            states = [s for s, _ in n.items]
+            if states == [float(k) for k in range(len(states))]:
+                choice = p.state  # a digit's choice is the digit; the mark's is ABOVE (0) or BELOW (1)
+            else:  # the sign over the declared signs, in order
+                choice = -1.0
+                for k in reversed(range(len(states))):
+                    choice = ops.sel(ops.eq(p.state, states[k]), float(k), choice)
+            corners = [corner([i]) for _, i in n.items]
+            tx = ops.sub(p.x, ops.lookup(choice, [c[0] for c in corners]))
+            ty = ops.sub(p.y, ops.lookup(choice, [c[1] for c in corners]))
+            out.append((n, choice, (tx, ty)))
+        return out, layout
 
 
 CHOICE = ChoiceEncoding()

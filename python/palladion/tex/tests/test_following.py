@@ -1,6 +1,6 @@
 """A number that follows a value (C3 V6 M2, `following.py`): the expression form equals
-the number form, its registers, its composed source on the library, and the refusal
-until the glyph choice member and K1.g are on trunk."""
+the number form, its registers, its composed source on the library, and the number's
+glyph nodes, which draw at every value what a constant number of that value draws."""
 
 from __future__ import annotations
 
@@ -87,9 +87,10 @@ def test_registers_hold_the_shared_arithmetic() -> None:
     opaque = ExprOps(remainder=lambda a, b: runtime_input(next(slots)))
     regs = TrackerRegisters()
     layout = lay_out(opaque, time(), NumberFormat(), BOXES, buff=0.048, anchor=(0.0, 0.0), store=regs)
-    assert [t.key for t in regs.trackers] == ["R0", *(f"S{i}" for i in range(8)), "Rh", "Rl"]
+    assert [t.label for t in regs.trackers] == ["R0", *(f"S{i}" for i in range(8)), "Rh", "Rl"]
+    assert all(t.key is None for t in regs.trackers)  # two numbers' registers never share an identity
     assert all(len(t.value) == 2 for t in regs.trackers)
-    reads_time = [t.key for t in regs.trackers if any(isinstance(c, Expr) and c.has_time and Op.Time in leaves(c)
+    reads_time = [t.label for t in regs.trackers if any(isinstance(c, Expr) and c.has_time and Op.Time in leaves(c)
                                                      for c in t.value)]
     assert reads_time == ["R0"]
     for p in layout.placed:
@@ -125,24 +126,9 @@ def test_the_composed_source_on_the_library(tool) -> None:
         assert sum(len(v) for v in found.values()) == len(st.items)
 
 
-def test_a_number_given_an_expression_waits_for_the_choice_member_and_k1g(fake) -> None:
-    for make in (lambda: DecimalNumber(time()), lambda: Integer(time() * 2), lambda: Variable(time(), "x")):
-        with pytest.raises(NotImplementedError, match=r"glyph choice member \(AD9\) and K1\.g") as e:
-            make()
-        assert str(e.value).startswith(__file__)
-    d = DecimalNumber(3.25)
-    source = d.node.source
-    with pytest.raises(NotImplementedError, match="AD9"):
-        d.set_value(time())
-    assert d.node.source == source and d.get_value() == 3.25
-    assert DecimalNumber(const(2.5) * 3).node.source == "{7}{.}{5}{0}"  # a constant expression is a number
-
-
-def test_variables_tracker_waits(fake) -> None:
-    v = Variable(2, "x")
-    with pytest.raises(NotImplementedError, match="value tracker") as e:
-        v.tracker
-    assert str(e.value).startswith(__file__)
+def test_a_constant_expression_is_a_number(fake) -> None:
+    assert DecimalNumber(const(2.5) * 3).node.source == "{7}{.}{5}{0}"
+    assert DecimalNumber(const(2.5) * 3).value_tracker is None
 
 
 def test_box_reads_of_a_constant_are_numbers(fake) -> None:
