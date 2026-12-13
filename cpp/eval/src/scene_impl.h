@@ -191,6 +191,9 @@ struct NodePrep {
   double t_min = 0, t_max = 0;
   struct Sampling {
     std::shared_ptr<const EvaluatedPath> path;
+    /// Each vertex's parameter (plot.h sample_curve's `params`), for a curve whose trim is
+    /// measured on its parameter (path_ops.h apply_curve_ops); null for any other.
+    std::shared_ptr<const std::vector<double>> params;
     Bounds bounds;  // the path's, held with it: a frame does not rescan it
   };
   struct Samplings {

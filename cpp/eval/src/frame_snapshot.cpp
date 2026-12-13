@@ -264,6 +264,15 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
   return true;
 }
 
+/// A draw that read a path that is not complete: the node, the step's time and why
+/// (path_refusal names the diagnostic).
+struct Refused {
+  std::uint32_t node = 0;
+  std::int64_t time = 0;
+  EvaluatedPath::Refusal why = EvaluatedPath::Refusal::Unresolved;
+  friend bool operator==(const Refused&, const Refused&) = default;
+};
+
 class Realizer {
  public:
   /// `reference`: the overlay's steps compared by canonical encoding (set_static_path).
@@ -286,8 +295,8 @@ class Realizer {
           inline_.push_back(i);
   }
 
-  /// The curves a draw of run() read while they were incomplete: (node, Flicks).
-  const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
+  /// The curves a draw of run() read while they were incomplete: (node, Flicks, why).
+  const std::vector<Refused>& unresolved() const { return unresolved_; }
   /// K5.d's counts for the frame run() wrote: draws re-based, and left out as off the view.
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
@@ -557,7 +566,7 @@ class Realizer {
     const float width = f32(stroke_width(n));
     const float stroke = f32(clamp01(n[S::PropertyId::StrokeOpacity][0]));
     if (n.geometry.path && !n.geometry.path->complete) {
-      unresolved_.emplace_back(i, time);
+      unresolved_.push_back({i, time, n.geometry.path->refusal});
       return;
     }
     if (scene && prep(i).in_view && form_ != RebaseForm::Plain &&
@@ -642,8 +651,8 @@ class Realizer {
     const std::size_t last = unresolved_.size();
     for (std::size_t k = scenes_.size(); k < times_.size(); ++k)
       for (std::size_t u = first; u < last; ++u) {
-        const std::uint32_t node = unresolved_[u].first;
-        unresolved_.emplace_back(node, times_[k]);
+        const Refused r = unresolved_[u];
+        unresolved_.push_back({r.node, times_[k], r.why});
       }
     return o;
   }
@@ -825,7 +834,7 @@ class Realizer {
   // Mutable for relative()'s products (EvaluatedScene::in_frame), which draws() keeps in the
   // step's own scene: one Realizer per realize() call, on one thread, as cuts_.
   mutable std::vector<EvaluatedScene> scenes_;
-  mutable std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;  // run()'s, by draws()
+  mutable std::vector<Refused> unresolved_;  // run()'s, by draws()
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   const RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);  // read once a frame
@@ -856,7 +865,7 @@ bool reference_checked(std::int64_t frame) { return kReferenceEvery == 1 || fram
 /// A frame realized and serialized, or the curves it read unresolved.
 struct Realized {
   std::vector<std::uint8_t> bytes;
-  std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved;
+  std::vector<Refused> unresolved;
   std::pair<std::uint64_t, std::uint64_t> rebase;  // Realizer::rebase_counts
   std::uint64_t switched = 0;                       // Realizer::switched_count
 };
@@ -1136,12 +1145,13 @@ std::optional<std::vector<std::uint8_t>> SceneEvaluator::snapshot(std::int64_t f
     }
   }
   // A curve's points stand only where they are complete: a draw that would read an
-  // unresolved curve refuses the frame (geometry nothing draws does not).
-  for (const auto& [node, time] : r.unresolved)
-    diagnostics.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " +
-                                                     std::to_string(node) +
-                                                     ": its curve was not resolved within the sampling limits at t = " +
-                                                     std::to_string(time) + " Flicks");
+  // unresolved curve, or a curve's partial trim under a warp, refuses the frame (geometry
+  // nothing draws does not), one diagnostic per (node, time), named by its reason.
+  for (const Refused& u : r.unresolved) {
+    const PathRefusal why = path_refusal(u.why, u.time);
+    diagnostics.add(why.code, "frame " + std::to_string(frame) + ", node " + std::to_string(u.node) + ": " +
+                                            why.text);
+  }
   if (!r.unresolved.empty()) return std::nullopt;
   std::vector<std::uint8_t> bytes = std::move(r.bytes);
   // Every snapshot leaves in its one encoding. A non-finite transform (an overflowing

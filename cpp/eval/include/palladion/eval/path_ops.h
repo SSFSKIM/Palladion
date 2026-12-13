@@ -79,6 +79,53 @@ bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                                     const std::shared_ptr<const EvaluatedPath>& source,
                                                     const EvaluatedNode& node);
+/// A ParametricCurve's sampling at one tolerance (plot.h sample_curve) with each vertex's
+/// parameter. One object belongs to one evaluation context and is never changed or shared with
+/// another (scene_impl.h NodePrep::Sampling): apply_curve_ops' cache recognizes it by identity.
+struct CurveSampling {
+  std::shared_ptr<const EvaluatedPath> path;
+  std::shared_ptr<const std::vector<double>> params;  // parallel to the path's vertices
+  double t_min = 0, t_max = 0;                        // the curve's range, as authored
+};
+/// The curve evaluated as its sampling was, at the same shutter step (the same time, runtime
+/// inputs and reads): its point at a parameter, and its sampling of a range at the same tolerance.
+struct CurveContext {
+  std::function<std::array<double, 2>(double t)> at;
+  std::function<EvaluatedPath(double t0, double t1)> sample;
+};
+/// A ParametricCurve's parameter at a trim's position s (package.fbs TrimMode, Proportion on a
+/// ParametricCurve): t_min where s <= 0 and t_max where s >= 1, the authored numbers themselves;
+/// between them t_min + s (t_max - t_min), held between the two; t_min where t_min == t_max.
+double curve_param(double s, double t_min, double t_max);
+/// The path to draw of a ParametricCurve whose trim is in Proportion mode (package.fbs TrimMode):
+/// the curve over the parameters from curve_param(TrimStart) to curve_param(TrimEnd), cut from
+/// `sampling`, with no sampling of the curve where that sampling is complete. Where
+/// draws_as_source holds, the sampling's path itself; NaN ends, or TrimEnd < TrimStart, draw
+/// nothing, as apply_path_ops' do.
+///
+/// How this evaluator meets the schema's bound: the vertices whose parameters lie strictly
+/// between the two ends are the sampling's own, chord for chord. An end whose parameter is a
+/// vertex's is that vertex; one strictly inside a chord is the chord's point nearest the curve's
+/// own point there (one evaluation of `context.at`), which the sampler's certificate puts within
+/// the tolerance of it. An end in a break takes the first point of the piece after it (a start)
+/// or the last of the piece before (an end); two ends in one break, or equal ends, are one point,
+/// written twice (a subpath of coincident points): the point that ends the piece before the
+/// break, else the one that starts the piece after it.
+///
+/// With a dash, the dashes are laid along the whole sampling as apply_path_ops lays them, and
+/// what of them lies between the two ends' points is drawn: no dash moves as the trim moves. A
+/// dashed curve needs its whole sampling: where that is incomplete, so is the result.
+///
+/// Where the sampling is incomplete (C3 V7 5.5) and there is no dash, the visible range is
+/// sampled anew (`context.sample`), and its own completeness decides the frame; at equal ends,
+/// the curve's point there, written twice (nothing where it is not finite).
+///
+/// The result depends only on the curve under the step's context, the trim and the sampling: the
+/// cache returns a result only for the same sampling object and the same bits of TrimStart,
+/// TrimEnd and DashOffset, never for a sampling of equal bytes (two curves can share one
+/// sampling's bytes and differ between its vertices).
+std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, const CurveSampling& sampling,
+                                                     const CurveContext& context, const EvaluatedNode& node);
 /// A PathData resource as an EvaluatedPath.
 EvaluatedPath evaluated_path(const schema::PathData& data);
 

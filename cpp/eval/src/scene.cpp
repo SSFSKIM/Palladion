@@ -113,11 +113,24 @@ std::uint64_t curve_samplings() { return g_curve_samplings.load(std::memory_orde
 namespace {
 /// sample_curve, counted (curve_samplings).
 EvaluatedPath counted_sample(const Program& program, double t0, double t1, double seconds,
-                             std::span<const double> inputs, std::span<const double> reads, double tolerance) {
+                             std::span<const double> inputs, std::span<const double> reads, double tolerance,
+                             std::vector<double>* params = nullptr) {
   g_curve_samplings.fetch_add(1, std::memory_order_relaxed);
-  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance);
+  return sample_curve(program, t0, t1, seconds, inputs, reads, tolerance, params);
 }
 }  // namespace
+
+PathRefusal path_refusal(EvaluatedPath::Refusal why, std::int64_t time) {
+  const std::string at = "t = " + std::to_string(time) + " Flicks";
+  switch (why) {
+    case EvaluatedPath::Refusal::TrimUnderWarp:
+      return {ir::code("PLOT_TRIM_UNDER_WARP"), "its curve's trim is partial under a warp at " + at +
+                                          ": the trim is measured on the curve's parameter, which this evaluator "
+                                          "does not keep through a warp"};
+    case EvaluatedPath::Refusal::Unresolved: break;
+  }
+  return {ir::code("PLOT_UNRESOLVED"), "its curve was not resolved within the sampling limits at " + at};
+}
 
 namespace {
 
@@ -1779,6 +1792,12 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     n.geometry.resource = item.hash;
     local_bounds = item.local_bounds;
   }
+  // A curve's own sampling, with its parameters where its trim cuts by them, and what it was
+  // sampled under (apply_curve_ops); no path once a warp replaces it.
+  CurveSampling cut_from;
+  bool warped = false;  // a warp clip, active or held, holds its geometry
+  double curve_seconds = seconds, curve_tolerance_used = 0;
+  std::span<const double> curve_reads;
   if (p.curve) {
     // The frame tolerance in local units, through the largest stretch (singular
     // value) of the map the content is drawn through, rounded down to a power of
@@ -1815,6 +1834,19 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     int exponent = 0;
     std::frexp(std::max(local, 0x1p-1000), &exponent);
     const double tolerance = std::ldexp(1.0, exponent - 1);
+    // A trim measured on the curve's parameter cuts the sampling, which then keeps each
+    // vertex's parameter (path_ops.h apply_curve_ops).
+    const bool by_param = p.ops.any && p.ops.mode == curve::TrimMode::Proportion;
+    auto sample = [&](double t_seconds, std::span<const double> reads, NodePrep::Sampling& out) {
+      std::vector<double> params;
+      out.path = std::make_shared<EvaluatedPath>(
+          counted_sample(*p.curve, p.t_min, p.t_max, t_seconds, inputs, reads, tolerance, by_param ? &params : nullptr));
+      if (by_param) out.params = std::make_shared<const std::vector<double>>(std::move(params));
+      out.bounds = path_bounds(*out.path);
+    };
+    // What the sampling was evaluated under, for the cut's own evaluations of the curve.
+    curve_seconds = seconds;
+    curve_reads = scene.reads;
     if (p.last && g_curve_reuse.load(std::memory_order_relaxed)) {
       // Reused when what it read, the inputs and the exponent are the same bits as
       // the slot's; else sampled outside the lock and put in the slot.
@@ -1834,8 +1866,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         if (same(*p.last)) sampling = p.last->sampling;
       }
       if (!sampling.path) {
-        sampling.path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
-        sampling.bounds = path_bounds(*sampling.path);
+        sample(seconds, scene.reads, sampling);
         std::vector<double> values;
         values.reserve(p.curve_reads.size() + inputs.size());
         for (std::uint32_t r : p.curve_reads) values.push_back(scene.reads[r]);
@@ -1846,21 +1877,25 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         p.last->sampling = sampling;
       }
       local_bounds = sampling.bounds;
+      cut_from = {sampling.path, sampling.params, p.t_min, p.t_max};
       n.geometry.path = std::move(sampling.path);
     } else if (p.curve_varies) {
-      auto path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, seconds, inputs, scene.reads, tolerance));
-      local_bounds = path_bounds(*path);
-      n.geometry.path = std::move(path);
+      NodePrep::Sampling sampling;
+      sample(seconds, scene.reads, sampling);
+      local_bounds = sampling.bounds;
+      cut_from = {sampling.path, sampling.params, p.t_min, p.t_max};
+      n.geometry.path = std::move(sampling.path);
     } else {
       std::lock_guard lock(p.samplings->mutex);
       auto& slot = p.samplings->by_exponent[exponent];
-      if (!slot.path) {
-        slot.path = std::make_shared<EvaluatedPath>(counted_sample(*p.curve, p.t_min, p.t_max, 0.0, inputs, {}, tolerance));
-        slot.bounds = path_bounds(*slot.path);
-      }
+      if (!slot.path) sample(0.0, {}, slot);
+      curve_seconds = 0.0;  // a constant curve is sampled at time 0, reading nothing
+      curve_reads = {};
       local_bounds = slot.bounds;
+      cut_from = {slot.path, slot.params, p.t_min, p.t_max};
       n.geometry.path = slot.path;
     }
+    curve_tolerance_used = tolerance;
   } else if (p.surface_varies) {
     local_bounds = surface_bounds(*p.surface, p.kernel, seconds, inputs, scene.reads);
   } else if (p.expr_path.per_instant) {  // C3 AD6: its points now, its live reads taken (run_step)
@@ -1897,6 +1932,8 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
       n.geometry.kind = NodeGeometry::Kind::Path;
       n.geometry.path = active ? warp_at(tr, *active, t, scene, activation) : warp_end(tr, *held);
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
+      cut_from = {};  // the warp's points carry no parameter (C3 V7's head C)
+      warped = true;
     }
   }
   if (ops && p.ops.any) {  // C3 V2: trim and dash, before bounds are taken
@@ -1907,8 +1944,34 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
         n.geometry = {NodeGeometry::Kind::Path, {}, apply_path_ops(p.ops, p.ops_source_at(n), n)};
         local_bounds = path_bounds(*n.geometry.path);
       }
+    } else if (cut_from.path && cut_from.params) {
+      // A curve's trim by its parameter (package.fbs TrimMode), cut from its sampling, under the
+      // context it was sampled in.
+      const CurveContext context{
+          [&](double u) {
+            std::array<double, 2> xy{};
+            const double param[1] = {u};
+            p.curve->evaluate(Point{curve_seconds, inputs, param, curve_reads}, std::span<double>(xy.data(), 2));
+            return xy;
+          },
+          [&](double t0, double t1) {
+            return counted_sample(*p.curve, t0, t1, curve_seconds, inputs, curve_reads, curve_tolerance_used);
+          }};
+      n.geometry.path = apply_curve_ops(p.ops, cut_from, context, n);
+      local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     } else if (n.geometry.path) {
       n.geometry.path = apply_path_ops(p.ops, n.geometry.path, n);
+      // A partial trim on a parameter its warp's points do not carry (C3 V7's head C): refused
+      // where it draws (PLOT_TRIM_UNDER_WARP), never measured on the warp's segments. A trim that
+      // draws nothing in any measure (a NaN end) is not.
+      const double a = n[S::PropertyId::TrimStart][0], b = n[S::PropertyId::TrimEnd][0];
+      if (warped && p.curve && p.ops.mode == curve::TrimMode::Proportion && n.geometry.path && !std::isnan(a) &&
+          !std::isnan(b) && !(a <= 0 && b >= 1)) {
+        auto refused = std::make_shared<EvaluatedPath>(*n.geometry.path);
+        refused->complete = false;
+        refused->refusal = EvaluatedPath::Refusal::TrimUnderWarp;
+        n.geometry.path = std::move(refused);
+      }
       local_bounds = n.geometry.path ? path_bounds(*n.geometry.path) : Bounds{};
     }
   }

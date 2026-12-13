@@ -70,6 +70,7 @@
 #include <memory>
 #include <optional>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
@@ -106,12 +107,33 @@ Bounds world_bounds(const Bounds& local, const Mat4& m);
 struct EvaluatedPath {
   std::vector<std::uint8_t> verbs;
   std::vector<double> points;
-  /// False when a curve's sampling ran out of its limits (plot.h sample_curve: a
-  /// budget of segment visits per piece, a depth of bisection, and no parameter left
-  /// between a segment's ends): the points are then not the curve, and no snapshot
-  /// draws them (PLOT_UNRESOLVED).
+  /// False when the points are not what the package means: no snapshot draws them, and a bake
+  /// that takes them is refused (`refusal` says why; path_refusal names the diagnostic). A box
+  /// read takes them as they are.
   bool complete = true;
+  enum class Refusal : std::uint8_t {
+    /// A curve's sampling ran out of its limits (plot.h sample_curve: a budget of segment
+    /// visits per piece, a depth of bisection, and no parameter left between a segment's ends):
+    /// the points are then not the curve (PLOT_UNRESOLVED). Whatever is made from such a path
+    /// keeps this.
+    Unresolved,
+    /// A ParametricCurve's partial trim under a Warp clip, active or held (C3 V7): the trim is
+    /// measured on the curve's parameter (package.fbs TrimMode), which this evaluator does not
+    /// keep through a warp's capture (PLOT_TRIM_UNDER_WARP). Set by run_geometry alone.
+    TrimUnderWarp,
+  };
+  Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
 };
+
+/// The diagnostic a frame or a bake is refused with where it draws or reads a path that is not
+/// complete, for `why` at `time` (Flicks): its code, and its message after "frame F, node N: ".
+/// The one place each reason's words live; every producer that refuses such a path reports
+/// through it.
+struct PathRefusal {
+  const ir::DiagnosticCode& code;
+  std::string text;
+};
+PathRefusal path_refusal(EvaluatedPath::Refusal why, std::int64_t time);
 
 /// A node's geometry at an instant.
 struct NodeGeometry {
