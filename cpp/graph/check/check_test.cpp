@@ -10,6 +10,7 @@
 #include <cstdio>
 #include <cstring>
 #include <set>
+#include <map>
 #include <string>
 
 #include <fcntl.h>
@@ -129,6 +130,18 @@ TEST_P(Trace, Unorm8ProbeRuns) {
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
+
+// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
+// each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
+TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {
+  std::set<std::string> names;
+  for (const check::Run& r : acceptance_runs()) names.insert(r.name);
+  for (const char* k : {"g.mad.h16", "g.mad.u8", "g.mad.f32", "g.over.h16", "g.over.u8", "g.over.f32", "g.lerp.h16",
+                        "g.lerp.u8", "g.lerp.f32"})
+    EXPECT_TRUE(names.count(std::string("coverage.") + k)) << k;
+  const std::map<std::string, bool> model = pointwise_against_model(ex_, "trace");
+  EXPECT_EQ(model.size(), 9u);
+}
 
 // A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third
 // condition).
@@ -895,18 +908,15 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
     const bool hw = name.find(".hw8.") != std::string::npos || name.find(".hw16.") != std::string::npos;
     if (u.runs[i].coverage) EXPECT_EQ(u.runs[i].hardware, hw) << name;
   }
-  // The pointwise kinds alone against the CPU's model: on the trace device every run plans, runs and captures one
-  // picture (its words are a GPU's to show), one line per kind.
-  const std::map<std::string, bool> model = pointwise_against_model(ex_, "trace");
-  EXPECT_EQ(model.size(), 9u);
-  EXPECT_TRUE(model.count("coverage.g.lerp.u8") && model.count("coverage.g.over.h16"));
-  // The kinds only the coverage runs dispatch: no acceptance run (each compared with the CPU's model) reaches them.
+  // The kinds only the coverage runs dispatch: the six hardware-rounding kinds and nothing else (the pointwise kinds
+  // alone are acceptance runs, compared with the CPU's model in PointwiseKindsEqualTheModel).
   std::set<std::string> by_job, only;
   for (const auto& r : u.runs)
     if (!r.coverage) by_job.insert(r.kinds.begin(), r.kinds.end());
   for (const auto& r : u.runs)
     for (const std::string& k : r.kinds)
       if (r.coverage && !by_job.count(k)) only.insert(k);
+  EXPECT_EQ(only, (std::set<std::string>{"g.hw16.F1", "g.hw16.F3", "g.hw16.F4", "g.hw8.F2", "g.hw8.F3", "g.hw8.F4"}));
   std::string list;
   for (const std::string& k : only) list += " " + k;
   std::printf("kinds no acceptance run dispatches:%s\n", list.c_str());

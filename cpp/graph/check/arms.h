@@ -42,17 +42,20 @@ std::string hardware_rounding_record(const Exec& ex);
 /// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();
-/// What the acceptance runs leave undispatched of the warmed class, each once (seed 1): every pointwise kind alone, and
-/// each hardware-rounding kind (its chain as one node of the kind). graph-cost runs them beside the acceptance runs so
-/// every pipeline of the class is dispatched.
+/// What the acceptance runs leave undispatched of the warmed class, each once (seed 1): each hardware-rounding kind
+/// (its chain as one node of the kind; the pointwise kinds alone are acceptance runs now). graph-cost runs them beside
+/// the acceptance runs so every pipeline of the class is dispatched.
 std::vector<Run> coverage_runs();
-/// The pointwise coverage runs (every kind alone over g.source, seed 1) against the CPU's model (exact.h's chain_texel,
-/// the forms' integer rounding step for step), word for word, each a required assertion on `executor`: a run that
-/// fails, captures no picture or does not dispatch its kind fails by name, never skips. No acceptance run compares a
-/// chain's words with the model (the fusion arm holds fused equal to unfused), and no run at part 1's head dispatches
-/// g.lerp.u8 or g.over.h16. The hardware-rounding kinds stay records (HardwareRoundingRecorded). Per run, by name:
-/// whether its words equal the model's (with ex.kernels; without, every run is false and nothing is compared).
-std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
+/// Each of the nine pointwise kinds alone over g.source (seed 1; runs "coverage.<kind>", among the acceptance runs)
+/// against the CPU's model (exact.h's chain_texel, the forms' integer rounding step for step), word for word, each a
+/// required assertion on `executor`: a run that fails, captures no picture or does not dispatch its kind fails by
+/// name, never skips; a difference names the executor, the run and the first differing word. Before it no run
+/// compared a chain's or a pointwise kind's words with the model (the fusion arm holds fused equal to unfused), and
+/// none dispatched g.lerp.u8 or g.over.h16. Per run, by name: whether its words equal the model's (with ex.kernels;
+/// without, every run is false and nothing is compared). With `required` false nothing is asserted or printed: a
+/// read of the same comparison for another case's lines (graph-cost's validated salted case).
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor,
+                                                    bool required = true);
 /// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);

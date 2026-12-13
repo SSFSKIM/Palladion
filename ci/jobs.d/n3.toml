@@ -4,13 +4,14 @@
 
 [[job]]
 # graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
-# every tuning field's sweep, the whole job once under the oracle and twice under the poison mode, and graph-cost's
-# salted copy of the class (a fixed salt) dispatched through the job's runs to the shipped class's bytes, so it meets
-# validation before graph-cost runs it unvalidated, and on Metal graph-cost's text-to-library step alone on the same
-# salt, which must make all twelve libraries with no error; the case prints each run's digest, salted against shipped,
-# with its kinds and whether a hardware-rounding kind ran, so two executors' logs compare run by run, and requires each
-# pointwise kind alone (g.lerp.u8 and g.over.h16 among them, which no other run dispatches) equal to the CPU's model,
-# word for word, a missing run failing by name; beside them,
+# every tuning field's sweep, each of the nine pointwise kinds alone equal to the CPU's model word for word (a missing
+# run failing by name; its runs are among those the oracle and poison passes cross-check), the whole job once under
+# the oracle and twice under the poison mode, and graph-cost's salted copy of the class (a fixed salt) dispatched
+# through the job's runs to the shipped class's bytes, so it meets validation before graph-cost runs it unvalidated,
+# and on Metal graph-cost's text-to-library step alone on the same salt, which must make all twelve libraries with no
+# error; the salted case prints each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
+# kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
+# beside them,
 # recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
 # and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
