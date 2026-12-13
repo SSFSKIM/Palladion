@@ -178,8 +178,9 @@ enum class Outcome : uint8_t {
     // segments, not from the submission. A submission's outcome is the worst of its segments' after their hooks:
     // Failed over Invalidated over Completed.
     Failed,
-    Invalidated,  // it read a product, an upload or a carried slot whose last writer failed, was rejected or was
-                  // invalidated; or an earlier segment of its own recording failed or was rejected
+    Invalidated,  // it read a product or an upload, or used a carried slot (read it or wrote it), whose last writer
+                  // failed, was rejected or was invalidated; or an earlier segment of its own recording failed or was
+                  // rejected
 };
 const char* outcomeName(Outcome);
 

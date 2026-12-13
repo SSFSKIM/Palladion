@@ -1171,8 +1171,9 @@ private:
                 if (o == OUnknown || o == NotYet) return OUnknown;
                 return OCompleted;
             };
-            // gpu.h, Outcome: Invalidated: "it read a product, an upload or a carried slot whose last writer failed,
-            // was rejected or was invalidated; or an earlier segment of its own recording failed or was rejected".
+            // gpu.h, Outcome: Invalidated: "it read a product or an upload, or used a carried slot (read it or wrote
+            // it), whose last writer failed, was rejected or was invalidated; or an earlier segment of its own
+            // recording failed or was rejected".
             if (fail) out = OFailed;
             else if (m.failed) out = OInvalidated;
             else {
@@ -1183,16 +1184,9 @@ private:
                     out = std::max<int8_t>(out, worse({x, w_.graphs[mr_[x].graph].lastProdSeg}));
                 }
                 if (m.pred[s] == OInvalidated && out == OCompleted) out = OInvalidated;
-                // An overwrite of a carried slot (no read of it) whose last writer failed: gpu.h's Invalidated names a
-                // read only.
-                if (out == OCompleted && t.carries && t.keptFirstWrite == int(s) && !t.readsCarried(s) &&
-                    worse(m.carriedWriter) == OInvalidated) {
-                    if (ctr_[ref.rec]->outcome[s] == int(Outcome::Invalidated))
-                        finding("an overwrite of a carried slot whose last writer failed, reading nothing of it, ends "
-                                "Invalidated; gpu.h, Outcome::Invalidated: \"it read ... a carried slot whose last "
-                                "writer failed\"");
-                    out = OUnknown;
-                }
+                // "or used a carried slot (read it or wrote it)": an overwrite too.
+                if (t.carries && t.keptFirstWrite == int(s) && !t.readsCarried(s))
+                    out = std::max<int8_t>(out, worse(m.carriedWriter));
                 if (out == OUnknown || m.stateAdopted) out = OUnknown;
             }
             // Where the model cannot say, the core's outcome is adopted (it was delivered inside the completion).
@@ -1442,7 +1436,6 @@ const char* const kAwaitingRuling[] = {
     "a frame retains readers of a kept slot that can no longer be submitted",
     "a reader bound while its producer was Producing, submitted after the producer failed",
     "a reader bound while its producer was Producing, submitted after the producer failed and a new producer began",
-    "an overwrite of a carried slot whose last writer failed",
 };
 
 // Replays `prefix` on a new device, checks the end of the sequence, and returns the operations that extend it (none
