@@ -2520,6 +2520,65 @@ TEST(CurveClip, AClosedCurveWhoseEdgesMissTheBoxDrawsItsClosingEdge) {
   EXPECT_TRUE(stroke_draws(none).empty());
 }
 
+/// The review's rectangle: sides at local x = 2^19 and 2^19 + 0.025, from y = 0 to 3000 and back,
+/// under a node moved by -2^19 at x (its world x 0 and 0.025), stroked. Narrowed to float32 (a step
+/// of 1/16 there) its two ends are one point; in double they are 0.025 apart. The box cuts both
+/// sides at its top edge and drops the far chord. `parent`: the node's parent.
+std::uint32_t precision_rectangle(Package& s, std::uint32_t parent) {
+  const auto node = s.group(parent);
+  s.base(node, P::Translation, constant({-0x1p19, 0, 0}));
+  const double x0 = 0x1p19, x1 = 0x1p19 + 0.025;
+  const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1, 3000, x1, 0});
+  k5d_clip_detail::stroke(s, plot);
+  return plot;
+}
+
+TEST(CurveClip, DISABLED_PastTheSwitchTheSeamIsDecidedOnTheRebasedPoints) {
+  // Enabled with the re-based seam decision (the review's Important 1, ruled (a)). Under an identity
+  // view group the rectangle's magnitude (2^19 + 2^19) is past K5.d's switch, so its draw is
+  // re-based about q0 near the frame's centre: its ends are written 0.025 apart, which the stroker's
+  // test fails there, and the stroker leaves it open. The plain form's narrowed points would weld it
+  // (TheSameRectangleBelowTheSwitchIsWelded): a 0.025-unit edge, about 3.4 px, the stroker would not
+  // draw. Past the switch the seam is decided on the re-based points: two subpaths, no edge.
+  ASSERT_EQ(float(0x1p19 + 0.025), float(0x1p19));
+  ASSERT_FALSE(curve::manim_points_equal_2d(0, 0, 0.025, 0));
+  Package s;
+  s.t().root = s.frames(2);
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto plot = precision_rectangle(s, view);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  ASSERT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+  const std::uint64_t before = switched_draws(*e);
+  const auto bytes = snapshot_of(*e, 0);
+  EXPECT_GT(switched_draws(*e), before);  // re-based
+  const auto draws = stroke_draws(bytes);
+  ASSERT_EQ(draws.size(), 1u);
+  EXPECT_EQ(subpaths_of(*draws[0]), 2u);
+}
+
+TEST(CurveClip, TheSameRectangleBelowTheSwitchIsWelded) {
+  // The rectangle with no view group: never re-based, so its draw is the plain form, whose stroker
+  // tests the narrowed points, one point here, and closes it; the clip's weld agrees: one subpath.
+  Package s;
+  s.t().root = s.frames(2);
+  const auto plot = precision_rectangle(s, 0);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  ASSERT_TRUE(impl_of(*e).nodes[plot].clipped_curve);
+  const std::uint64_t before = switched_draws(*e);
+  const auto bytes = snapshot_of(*e, 0);
+  EXPECT_EQ(switched_draws(*e), before);  // plain
+  const auto draws = stroke_draws(bytes);
+  ASSERT_EQ(draws.size(), 1u);
+  EXPECT_EQ(subpaths_of(*draws[0]), 1u);
+}
+
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {
   // The same curve under a parent moved by whole box widths' worth of frames: the cut
   // stays a function of the matrix and the polyline, so two evaluators agree.
