@@ -2,34 +2,42 @@
 
 A read of a path's points through `mob.live` or an updater's step (`get_start`,
 `get_end`, `points` and an index of it, `get_anchors`, `point_from_proportion`, ...) is
-the path's own points, which are numbers in its node's coordinates, under the node's
-world transform at each instant (the `World` read). This holds only while nothing in
-the scene changes those own points. The read is made while the author's line runs, so
-it keeps what it took, by node, once it returns (`_READS`). The compile then proves,
-for every node it draws, once every clip is written
-(`check`), that the geometry stays constant. The proof fails closed: anything it cannot
-classify counts as a change, and the read is refused at its own line.
+the path's own points, numbers in its node's coordinates, under the node's world
+transform at each instant (the `World` read). That holds only while the path the scene
+draws for that node is those points for the whole scene. The read is made while the
+author's line runs: it keeps what it took, by node, once it returns (`_READS`), and the
+proof runs where every wire is written (`check_wire`, the core's `WIRE_CHECKS`, which
+`_Emitter.emit` asks before it writes anything), over the tree it writes. A read made
+while a wire is being written fails that wire by name. The timeline's compile proves the
+reads it can see earlier (`check`), and hands the wire's proof its animations. The proof
+fails closed: what it cannot classify counts as a change, and the read is refused at
+its own line.
 
-What the read serves, per handle (`servable`): a constant path (a core `Path`) whose
-points are the kernel's own (`VMobject`'s `_point_groups` and `_local_points`), with no
-dash pattern, read live (not `.animate`'s or `at_start`'s captured reads), with no edit
-recorded on its view or on an owner's view in the same step. Any other handle keeps the
-refusal it had.
+**What is served** (`servable`), else the read keeps the refusal it had: the read's own
+handle, alone (no member's points, no tip, no family-wide read on a handle with members),
+whose class reads through the kernel's own methods (`READS`), a constant path (a core
+`Path`, the kernel's own points, no dash) of one subpath of whole cubic curves, flat in
+its own coordinates (z = 0), read live (not `.animate`'s or `at_start`'s captured reads)
+through a view made from the handle as it stands, with no edit recorded on its view or
+an owner's view in the same step.
 
-What the compile proves for every node read, and for each member of the family the read
-reached (`check`):
+**What the wire's proof requires** of each node a served read took, in the tree written:
 
-- its handle still holds that node and the same points, and its family has the same
-  members, as when the read was made;
+- the read's handle still holds the node, has the same members and no tip;
+- the node's path (its verbs and points, which the wire writes) is exactly the lowering of
+  the points the read took;
+- it lies flat: the node and every node above it at a translation of z = 0;
 - every clip on the node writes a property in `KEEPS_GEOMETRY` (its transform, paint,
-  visibility, paint order). This is an allow-list: a warp (`geometry`), a trim
-  (`trim_start`, `trim_end`), a dash offset and any property not named count as changes;
-- its trim is whole at its base, and it has no dash pattern;
-- no animation that swaps a node for a morph (`replaces()`) names it, on either side.
+  visibility, paint order). This is an allow-list: a warp (`geometry`), a trim, a dash
+  offset and any property not named count as changes. Its trim is whole, it has no dash;
+- no morph touches it: no animation of the timeline, a group included, whose
+  `replaces()` is not empty or cannot be read names a node whose drawn subtree meets the
+  node's own, and no `Morph` node of the tree has a source or target that does.
 
 `point_from_proportion` walks Manim's length table of the path's points under the
 linear part of the world transform at each instant (`movement._lengths_under`), so a
-stretch gives Manim's proportion too.
+stretch gives Manim's proportion too; one subpath keeps the walk's choice of curve
+continuous.
 """
 
 from __future__ import annotations
@@ -39,6 +47,7 @@ import weakref
 import numpy as np
 
 from palladion import expr as X
+from palladion.ir import schema_fb as fb
 
 from .frame import add
 from .values import Vector, fold, is_expr
@@ -49,20 +58,45 @@ KEEPS_GEOMETRY = frozenset((
     "opacity", "visible", "z_index", "paint_rank", "stroke_scale",
     "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
 
-# node -> [Read]: what each served read took of the node, proved at the compile (`check`).
-# Keyed by the node the World reads name, so a scene that reaches it through any handle
-# proves it; a record holds no strong reference to a handle.
+# Each read served, by the name the author calls: the implementations (`module.qualname`)
+# whose reads go only through the path's own points.
+READS = {
+    "get_start": ("palladion.mobject.placement.Placement.get_start", "palladion.geometry.arc.TipableVMobject.get_start",
+                  "palladion.plot.number_line.NumberLine.get_start"),
+    "get_end": ("palladion.mobject.placement.Placement.get_end", "palladion.geometry.arc.TipableVMobject.get_end",
+                "palladion.plot.number_line.NumberLine.get_end"),
+    "get_anchors": ("palladion.mobject.vmobject.VMobject.get_anchors",),
+    "get_start_anchors": ("palladion.mobject.vmobject.VMobject.get_start_anchors",),
+    "get_end_anchors": ("palladion.mobject.vmobject.VMobject.get_end_anchors",),
+    "get_anchors_and_handles": ("palladion.mobject.vmobject.VMobject.get_anchors_and_handles",),
+    "get_last_point": ("palladion.mobject.vmobject.VMobject.get_last_point",),
+    "get_nth_curve_points": ("palladion.mobject.vmobject.VMobject.get_nth_curve_points",),
+    "get_vertices": ("palladion.geometry.polygram.Polygram.get_vertices",),
+    "get_first_handle": ("palladion.geometry.arc.TipableVMobject.get_first_handle",),
+    "get_last_handle": ("palladion.geometry.arc.TipableVMobject.get_last_handle",),
+    "get_center_of_mass": ("palladion.mobject.placement.Placement.get_center_of_mass",),
+    "points": ("palladion.mobject.vmobject.VMobject.points",),
+    "point_from_proportion": ("palladion.mobject.vmobject.VMobject.point_from_proportion",),
+}
+FAMILY_WIDE = frozenset(("get_center_of_mass",))  # served only on a handle with no members
+
+# node -> [Read]: what each served read took of the node, proved where the wire is written.
+# Keyed by the node the World reads name; a record holds no strong reference to a handle.
 _READS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+# core scene -> what its timeline's compile hands the wire's proof (`check`)
+_COMPILED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_WRITING = [0]  # wires being written now: a read made meanwhile is refused (`serve`)
+_MISSING = object()
 
 
 class Read:
     """One handle's points as one read took them."""
 
-    __slots__ = ("handle", "points", "method", "site", "root", "family")
+    __slots__ = ("handle", "points", "method", "site", "shape")
 
-    def __init__(self, handle, points, method, site, root, family):
-        self.handle, self.points, self.method, self.site = weakref.ref(handle), points, method, site
-        self.root, self.family = weakref.ref(root), family
+    def __init__(self, handle, points, method, site, shape):
+        self.handle, self.points, self.method, self.site, self.shape = (weakref.ref(handle), points, method, site,
+                                                                        shape)
 
 
 class _Reading:
@@ -71,20 +105,23 @@ class _Reading:
 
     def __init__(self, method: str, root):
         self.method, self.site, self.root = method, X.call_site(), root
-        self.family = _family_ids(root)
         self.staged: list = []  # (node, Read)
 
 
 def serve(view, method: str, call):
-    """`call()`, the read `method` on `view`, with its family's views serving their points
+    """`call()`, the read `method` on `view`, with the read's own handle serving its points
     (the outermost read names it). What it served is kept for the proof only if it
-    returns; where it raises after serving a member (a family with one that is not
-    served), it is run again unserved, so it raises the refusal it raised before."""
+    returns; where it raises after serving (a part of the read not served), it is run
+    again unserved, so it raises the refusal it raised before."""
     vs = view._vs
     if vs.reading_points is not None:
         return call()
     ctx = vs.reading_points = _Reading(method, view._real)  # its line: the author's, outside the SDK
     try:
+        if _WRITING[0] and not vs.captured:
+            raise RuntimeError(f"{method} at {ctx.site[0]}:{ctx.site[1]} reads the points of {view._real!r} live "
+                               "while a wire is being written, after the proof of what such reads hold has run: "
+                               "it would not be proved. Make the read before the scene is written")
         out = call()
     except Exception:
         vs.reading_points = None
@@ -101,29 +138,59 @@ def serve(view, method: str, call):
 
 
 def _same(r: Read, q: Read) -> bool:
-    return (r.handle() is q.handle() and r.root() is q.root() and r.site == q.site
-            and np.array_equal(r.points, q.points))  # each set of points read is proved
+    return (r.handle() is q.handle() and r.site == q.site and r.shape == q.shape
+            and np.array_equal(r.points, q.points))  # each set of points and members read is proved
+
+
+def _implementation(cls, method: str) -> str | None:
+    f = getattr(cls, method, None)
+    if isinstance(f, property):
+        f = f.fget
+    return None if f is None else f"{getattr(f, '__module__', '')}.{getattr(f, '__qualname__', '')}"
 
 
 def servable(view) -> bool:
     """Whether a read of `view`'s own points is served now (the module's docstring)."""
     from palladion.core import Path
 
+    from .membership import members_now
     from .vmobject import VMobject
 
     vs = view._vs
-    if getattr(vs, "reading_points", None) is None or vs.captured:
+    ctx = getattr(vs, "reading_points", None)
+    if ctx is None or vs.captured:
         return False
     real = view._real
-    cls = type(real)
-    node = real.__dict__.get("node")
+    if real is not ctx.root or _implementation(type(real), ctx.method) not in READS.get(ctx.method, ()):
+        return False
+    cls, node = type(real), real.__dict__.get("node")
     if type(node) is not Path or not isinstance(real, VMobject):
         return False
     if cls._point_groups is not VMobject._point_groups or cls._local_points is not VMobject._local_points:
         return False
     if real._expression_path or real._pts.dtype == object or getattr(node, "dash", None) is not None:
         return False
+    P = real._pts
+    if len(P) < 4 or len(P) % 4 or P[:, 2].any() or real._structure(P) != [(0, len(P))]:
+        return False  # one subpath of whole cubic curves, flat in its own coordinates
+    members = members_now(real)
+    if _tipped(real) or (ctx.method in FAMILY_WIDE and members):
+        return False
+    made = view.__dict__.get("_made_from", {})
+    if view.__dict__.get("_members_seen") != tuple(map(id, members)) or len(made) != len(real.__dict__) or any(
+            made.get(k, made) is not v for k, v in real.__dict__.items()):
+        return False  # a view made before the handle changed reads what it copied then
     return not view._ops and not any(ov._ops for ov in view._owner_views())
+
+
+def _tipped(handle) -> bool:
+    return any(callable(f) and f() for f in (getattr(handle, "has_tip", None), getattr(handle, "has_start_tip", None)))
+
+
+def _shape(handle) -> tuple:
+    from .membership import members_now
+
+    return tuple(map(id, members_now(handle))), _tipped(handle)
 
 
 def local(view, anchors: bool = False) -> np.ndarray:
@@ -134,7 +201,7 @@ def local(view, anchors: bool = False) -> np.ndarray:
     real = view._real
     member_read(real)
     ctx = view._vs.reading_points
-    ctx.staged.append((real.node, Read(real, real._pts.copy(), ctx.method, ctx.site, ctx.root, ctx.family)))
+    ctx.staged.append((real.node, Read(real, real._pts.copy(), ctx.method, ctx.site, _shape(real))))
     return real._local_points(anchors)
 
 
@@ -181,118 +248,186 @@ def point_from_proportion(view, alpha):
     W = world(view)
     if not is_expr(alpha) and alpha == 1:
         return mapped_rows(W, curves[-1:])[0]
-    if len(curves) < 4:
-        raise Exception("point_from_proportion found no curve")
     p = point_at(curves, alpha, _lengths_under(curves, W))
     return mapped_rows(W, [p])[0]
 
 
-def _family_ids(handle) -> tuple:
-    from .membership import members_now
-
-    out, stack = [], [handle]
-    while stack:
-        h = stack.pop()
-        out.append(id(h))
-        stack.extend(members_now(h)[::-1])
-    return tuple(out)
+def _lowered(P: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """The path a node draws for `P`, one subpath of whole cubics (`VMobject._lower`)."""
+    m = len(P) // 4
+    verbs = np.array([fb.PathVerb.MoveTo] + [fb.PathVerb.CubicTo] * m, dtype=np.uint8)
+    return verbs, np.concatenate([P[0:1, :2], P.reshape(m, 4, 3)[:, 1:, :2].reshape(-1, 2)]).reshape(-1)
 
 
-# -- the proof, at the compile -------------------------------------------------------------
+# -- the proof ----------------------------------------------------------------------------------
+class _Compiled:
+    """What a timeline's compile hands the wire's proof: each animation whose `replaces()`
+    is not empty, with the nodes it touches (None: it cannot be read), and who wrote
+    which clip."""
+
+    def __init__(self, morphs: list, authors: dict):
+        self.morphs, self.authors = morphs, authors
+
+
 def check(compiler) -> None:
-    """Refuses, at its own line, every served read of points of a node this scene draws
-    whose geometry the scene may change (the module's docstring). Asked once every clip
-    is written (on a still scene, once its base warps are)."""
-    from .membership import reachable
+    """The timeline's compile, once every clip is written: hands the wire's proof its
+    animations, and refuses now the reads it can already see."""
+    done = _Compiled(_morphs(compiler), compiler.authors)
+    _COMPILED[compiler.core] = done
+    _prove_tree(compiler.core.root, done)
 
-    handles = compiler.__dict__.get("_reached")
-    if handles is None:
-        handles = reachable(list(compiler.s._handles) + compiler.s._timeline_handles())
-    nodes, stack = {}, [h.node for h in handles if getattr(h, "node", None) is not None]
-    while stack:  # every node the scene's handles reach, through any handle, and what each draws
+
+def check_wire(scene):
+    """The proof, where the wire of the core scene `scene` is written: refuses each served
+    read of a node in the tree written that the scene may draw otherwise. Returns what
+    ends the writing (until then, a live read of points refuses)."""
+    done = _COMPILED.pop(scene, None)
+    if done is None and scene._compiling:
+        done = _MISSING  # a compile that handed nothing: every read in the tree is refused
+    _prove_tree(scene.root, done)
+    _WRITING[0] += 1
+
+    def written() -> None:
+        _WRITING[0] -= 1
+
+    return written
+
+
+def _subtree(node) -> list:
+    out, stack, seen = [], [node], set()
+    while stack:
         n = stack.pop()
-        if id(n) not in nodes:
-            nodes[id(n)] = n
+        if id(n) not in seen:
+            seen.add(id(n))
+            out.append(n)
             stack.extend(n.children)
-    morphs = None
-    for node in nodes.values():
-        for r in _READS.get(node, ()):
-            if morphs is None:
-                morphs = _morphs(compiler)
-            _prove(compiler, node, r, morphs)
+    return out
 
 
-def _prove(compiler, node, r: Read, morphs: list) -> None:
-    h, root = r.handle(), r.root()
+def _prove_tree(root, done) -> None:
+    from palladion.core.nodes import Morph
+
+    tree = _subtree(root)
+    served = [(n, r) for n in tree for r in _READS.get(n, ())]
+    if not served:
+        return
+    morphed = set()  # every node a Morph of the tree draws from or to, with its subtree
+    for n in tree:
+        if isinstance(n, Morph):
+            for x in (n, n.source, n.target):
+                morphed |= {id(y) for y in _subtree(x)}
+    for node, r in served:
+        _prove(node, r, done, morphed)
+
+
+def _prove(node, r: Read, done, morphed: set) -> None:
+    h = r.handle()
     head = (f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
             "as constant geometry (its own points under its node's transform at each instant)")
-    if h is None:
-        raise NotImplementedError(f"{head}, and that handle is gone while the scene draws its node through another: "
-                                  "its points cannot be compared with what the read took. Keep the handle the read "
-                                  "was made on, and add that one to the scene")
-    if h.__dict__.get("node") is not node or h._pts.dtype == object or not np.array_equal(h._pts, r.points):
-        raise NotImplementedError(f"{head}, and they changed after that line, before the scene was built: the read "
-                                  f"holds the points as they were. Write the edit of {h!r} before the read")
-    if root is not None and _family_ids(root) != r.family:
-        raise NotImplementedError(f"{head}, and the members of {root!r} changed after that line, before the scene "
-                                  f"was built: the read took the members as they were. Change the members before "
-                                  "the read")
-    cause = _change(compiler, node, morphs)
+    if h is None or h.__dict__.get("node") is not node:
+        raise NotImplementedError(f"{head}, and that handle no longer stands for the node the scene draws: what the "
+                                  "read took cannot be compared with it. Keep the handle the read was made on, and "
+                                  "add that one to the scene")
+    verbs, points = _lowered(r.points)
+    got_v, got_p = getattr(node, "verbs", None), getattr(node, "points", None)
+    if not (isinstance(got_v, np.ndarray) and got_v.dtype == np.uint8 and np.array_equal(got_v, verbs)
+            and isinstance(got_p, np.ndarray) and got_p.dtype == np.float64 and np.array_equal(got_p, points)):
+        raise NotImplementedError(f"{head}, and the path the scene draws for it is not those points (an edit after "
+                                  "that line, of it or of a copy sharing its node): the read holds the points as "
+                                  f"they were. Write the edit of {h!r} before the read")
+    if _shape(h) != r.shape:
+        raise NotImplementedError(f"{head}, and its members or tips changed after that line: the read took them as "
+                                  "they were. Change them before the read")
+    n = node
+    while n is not None:
+        try:
+            z = fold(n.base("translation")[2])
+        except Exception:  # noqa: BLE001 - a translation that is no value counts as a depth
+            z = X.time()
+        if is_expr(z) or float(z) != 0.0:
+            raise NotImplementedError(f"{head}, and {'it' if n is node else n.type_name} stands at a depth "
+                                      f"({'an expression' if is_expr(z) else f'{float(z):g}'}), which its drawn path "
+                                      "does not hold. Place it at z = 0")
+        n = n.parent
+    cause = _change(node, done, morphed)
     if cause is not None:
         raise NotImplementedError(f"{head}, and the geometry changes: {cause}. Read a copy that nothing reshapes "
                                   f"(`{type(h).__name__.lower()}.copy()`, made before the change), placed where "
                                   "the read needs it")
 
 
-def _change(compiler, node, morphs: list) -> str | None:
-    """What may change `node`'s own points in this scene, in words; None where nothing
-    can (every clip on an allowed property, a whole trim, no dash, no morph)."""
+def _at(x) -> str:
+    site = getattr(x, "site", None)
+    return f" at {site[0]}:{site[1]}" if site and site[1] > 0 else ""
+
+
+def _change(node, done, morphed: set) -> str | None:
+    """What may change `node`'s path in this scene, in words; None where nothing can."""
     names = type(node)._prop_names()
     for clip in node.clips():
         prop = names.get(clip.prop.pid, "?")
         if prop in KEEPS_GEOMETRY:
             continue
-        by = compiler.writers(node, prop) if prop != "?" else []
+        by = done.authors.get((id(node), prop), ()) if isinstance(done, _Compiled) else ()
         if by:
-            w = by[0]
-            at = f" at {w.site[0]}:{w.site[1]}" if getattr(w, "site", None) and w.site[1] > 0 else ""
-            return f"{type(w).__name__}{at} writes its {prop}"
+            return f"{type(by[0]).__name__}{_at(by[0])} writes its {prop}"
         return f"a {clip.kind} clip of its {prop} (written at {clip.site[0]}:{clip.site[1]})"
     for prop, whole in (("trim_start", 0.0), ("trim_end", 1.0)):
-        v = fold(node.base(prop)) if hasattr(node, prop) else whole
+        v = fold(node.base(prop))
         if is_expr(v) or not isinstance(v, (int, float)) or float(v) != whole:
             return f"its {prop} is not {whole:g} (a part of it is drawn)"
     if getattr(node, "dash", None) is not None:
         return "it is dashed (its dashes are placed by length)"
-    for item, nodes in morphs:
-        if nodes is None or id(node) in nodes:
-            at = f" at {item.site[0]}:{item.site[1]}" if getattr(item, "site", None) and item.site[1] > 0 else ""
-            return f"{type(item).__name__}{at} morphs it"
+    mine = {id(n) for n in _subtree(node)}
+    if mine & morphed:
+        return "a morph of the scene draws from it or to it"
+    if done is _MISSING:
+        return "the scene is being compiled and its animations were not handed to this proof (an internal error)"
+    for item, touched in done.morphs if done is not None else ():
+        if touched is None or mine & touched:
+            return f"{type(item).__name__}{_at(item)} morphs it"
     return None
 
 
 def _morphs(compiler) -> list:
-    """`(item, ids of the nodes it names)` for each animation that swaps a node for a morph
-    (`replaces()`); None where those nodes cannot be read (it counts as naming every node)."""
-    from palladion.timeline.animation import Animation
+    """`(item, ids of the nodes it touches)` for each item of the timeline, a group
+    included, whose `replaces()` is not empty: every node it names, either side, with what
+    each draws. None where that cannot be read (it counts as touching every node)."""
+    from palladion.core import Node
 
     from .handle import Mobject, family_nodes
 
     out = []
     for it in compiler.items:
-        if not isinstance(it, Animation) or getattr(it, "animations", None):
-            continue  # a group's replaces() are its members'
+        replaces = getattr(it, "replaces", None)
+        if replaces is None:
+            continue
         try:
-            pairs = list(it.replaces())
+            pairs = list(replaces())
             if not pairs:
                 continue
-            named = [m for m in it._handles() if isinstance(m, Mobject)]
-            named += [m for pair in pairs for m in pair if isinstance(m, Mobject)]
-            out.append((it, {id(n) for n in family_nodes(named, type(it).__name__)}))
+            named = [m for m in getattr(it, "_handles", list)() if isinstance(m, Mobject)]
+            named += [m for pair in pairs for m in pair if isinstance(m, (Mobject, Node))]
+            nodes = [m for m in named if isinstance(m, Node)]
+            nodes += family_nodes([m for m in named if isinstance(m, Mobject)], type(it).__name__)
+            out.append((it, {id(y) for n in nodes for y in _subtree(n)}))
         except Exception:  # noqa: BLE001 - what cannot be read counts as a change
             out.append((it, None))
     return out
 
 
-__all__ = ["KEEPS_GEOMETRY", "check", "local", "mapped_rows", "point_from_proportion", "serve", "servable",
-           "world"]
+def _register() -> None:
+    from palladion.core import scene
+
+    if not any(getattr(c, "constant_points", False) for c in scene.WIRE_CHECKS):
+        def wire_check(core_scene):
+            return check_wire(core_scene)  # looked up at each wire, so a test can stand in for it
+
+        wire_check.constant_points = True
+        scene.WIRE_CHECKS.append(wire_check)
+
+
+_register()
+
+__all__ = ["KEEPS_GEOMETRY", "READS", "check", "check_wire", "local", "mapped_rows", "point_from_proportion",
+           "serve", "servable", "world"]

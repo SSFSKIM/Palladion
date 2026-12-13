@@ -76,7 +76,22 @@ def _evaluated(v, ev) -> np.ndarray:
     return np.array([float(ev.value(c, None)) if isinstance(c, X.Expr) else float(c) for c in a.reshape(-1)])
 
 
-CASES = [(k, r) for k in RELEASE["reads"] for r in RELEASE["reads"][k]]
+def _refused(case: str, read: str) -> bool:
+    """The release's reads the SDK does not serve: an arrow's (its end is its tip's, and
+    its tip a member), and a family-wide read of a number line (its ticks are members)."""
+    shape = case.split(" ")[0]
+    return shape == "Arrow" or (shape == "NumberLine" and read == "get_center_of_mass")
+
+
+CASES = [(k, r) for k in RELEASE["reads"] for r in RELEASE["reads"][k] if not _refused(k, r)]
+REFUSED = [(k, r) for k in RELEASE["reads"] for r in RELEASE["reads"][k] if _refused(k, r) and k.endswith("static")]
+OLD_REFUSAL = "reads its points as the engine has them|reads or edits the control points"
+
+
+@pytest.mark.parametrize("case, read", REFUSED, ids=[f"{k}: {r}" for k, r in REFUSED])
+def test_a_read_of_a_member_or_a_family_keeps_its_refusal(case, read) -> None:
+    with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
+        READS[read](SHAPES[case.split(" ")[0]]().live)
 
 
 @pytest.mark.parametrize("case, read", CASES, ids=[f"{k}: {r}" for k, r in CASES])
