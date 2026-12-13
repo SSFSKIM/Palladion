@@ -198,8 +198,10 @@ const char* outcomeName(Outcome);
 struct Completion {
     Serial serial = 0;
     Outcome outcome = Outcome::Completed;
-    // The backend and interface errors counted against this submission. Every error is counted against a submission
-    // and delivered with its completion, and also in Device::errorCount(), which the zero-error rule reads:
+    // The backend and interface errors counted against this submission. Every error is counted against a submission and
+    // delivered with its completion, and also in Device::errorCount(), which the zero-error rule reads; one exception,
+    // a refusal of a Done recording's submit, is in errorCount() and the recording's refusal() alone (Device::submit).
+    // The submission an error is counted against:
     //  - a rule of this interface broken while recording, or a validation message raised on a thread that is recording
     //    a list: that recording's, delivered with the next of its segments to be submitted (whose outcome it makes
     //    Failed, and so the recording's later segments Invalidated; segments of other recordings in that submission and
