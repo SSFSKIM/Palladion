@@ -392,10 +392,12 @@ def _declare_live(compiler, item, node, prop) -> None:
 def _live_rule(compiler, item, node, prop, updater) -> None:
     """The live rule (AD7): under live copies, an animation's own change of a property an
     updater writes through its argument does not show (Manim's copies follow the updater),
-    so the compile writes no clip of the animation's there. V3's, not built: the compile
-    writes the animation's clip, which would overlap the step clip."""
+    so the compile writes no clip of the animation's there. V3's `Compiler.live` does
+    that for a declared item (`_declare_live`, asked in the plan phase), so the item is
+    no writer here; this is reached only by a compile that wrote the item's clip despite
+    the declaration, which would overlap the step clip."""
     raise WAITING["live"](f"{_play(item)} writes {_node_name(node)}'s {prop}, which {updater} sets each "
-                          "frame: dropping the animation's own change there waits for V3's live rule (AD7)")
+                          "frame, and the compile wrote the play's own clip of it though the play was declared live (AD7)")
 
 
 def _node_name(node) -> str:
