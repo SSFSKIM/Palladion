@@ -2110,11 +2110,15 @@ TEST(CurveClip, ADashedPoleKeepsItsDashesAsTheViewMoves) {
 
 // ---- a trimmed curve is cut after its trim, and the closure holds through the evaluator
 
-/// The overlay's stroke draws at step `k` of a snapshot.
+/// The overlay's stroke draws at step `k` of a snapshot (none where the step's draws are absent: the
+/// packer leaves an empty vector out). The snapshot must hold bytes.
 std::vector<const S::Draw2D*> stroke_draws(const std::vector<std::uint8_t>& bytes, std::uint32_t k = 0) {
   std::vector<const S::Draw2D*> out;
-  for (const S::Draw2D* d : *root(bytes).overlay()->steps()->Get(k)->draws())
-    if (d->stroke()) out.push_back(d);
+  EXPECT_FALSE(bytes.empty());
+  if (bytes.empty()) return out;
+  if (const auto* draws = root(bytes).overlay()->steps()->Get(k)->draws())
+    for (const S::Draw2D* d : *draws)
+      if (d->stroke()) out.push_back(d);
   return out;
 }
 
@@ -2517,6 +2521,7 @@ TEST(CurveClip, AClosedCurveWhoseEdgesMissTheBoxDrawsItsClosingEdge) {
   EXPECT_EQ(g->points()->Get(1)->x(), 0.0f);
   EXPECT_NEAR(g->points()->Get(1)->y(), -0.5f, 1e-6);
   const auto none = frame(0.55);
+  ASSERT_FALSE(none.empty());
   EXPECT_TRUE(stroke_draws(none).empty());
 }
 
