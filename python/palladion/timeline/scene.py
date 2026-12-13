@@ -42,6 +42,7 @@ _made: list = []
 
 
 _PLANE_LINES = ("lattice", "manim")  # `Scene(plane_lines=)`'s values
+_FRAME_CLOCKS = ("exact", "manim")  # `Scene(frame_clock=)`'s values
 
 
 def scenes() -> list:
@@ -51,18 +52,30 @@ def scenes() -> list:
 
 class Scene:
     def __init__(self, fps=60, *, background=None, frame_height: float | None = None, aspect=None,
-                 key: str | None = None, plane_lines: str = "lattice"):
+                 key: str | None = None, plane_lines: str = "lattice", frame_clock: str = "exact"):
         """`background`, `frame_height` and `aspect` not given are the current theme's
         (in the default theme BLACK, 8.0 and 16:9). The frame is the theme's, which
         placement reads (`to_edge`, ...): a frame given here must be the theme's, and
         another one is refused, naming how to set it on the theme. `plane_lines` is how
         the scene's NumberPlanes draw their lines (`plot/plane.py`, which reads it):
         "lattice", lines generated for the camera's view where a plane can be, or "manim",
-        Manim's fixed lines for every plane."""
+        Manim's fixed lines for every plane. `frame_clock` is the compile's alone (C3's
+        frame-clock plan): "exact", the engine's true time, or "manim", Manim's frame loop
+        for a translation: each child of the root `Sequential` takes Manim's count of frames,
+        and a shorter animation plays on Manim's progress to its play's end
+        (`Compiler.frames`). Under "manim" the build refuses by name the plays it is known not
+        to draw as Manim CE 0.20.1 does (the frame-clock plan's section 10 lists them). It
+        does not yet promise the release's frames everywhere: the frame-clock plan's section
+        10 lists the known differences, each the default clock's too. It adds nothing to the
+        package's schema."""
         if plane_lines not in _PLANE_LINES:
             raise ValueError(f"Scene(plane_lines={plane_lines!r}): plane_lines is one of "
                              f"{', '.join(repr(v) for v in _PLANE_LINES)}")
+        if not isinstance(frame_clock, str) or frame_clock not in _FRAME_CLOCKS:
+            raise ValueError(f"Scene(frame_clock={frame_clock!r}): frame_clock is one of "
+                             f"{', '.join(repr(v) for v in _FRAME_CLOCKS)}")
         self.plane_lines = plane_lines
+        self.frame_clock = frame_clock
         theme = current_theme()
         theme_aspect = Fraction(theme.pixel_width, theme.pixel_height)
         if frame_height is not None and float(frame_height) != theme.frame_height:
@@ -554,10 +567,13 @@ class Scene:
         blob that is not honoured (C6-D7: approval and local blob)."""
         return [n.asset_id for n in self.narrations if not n.bound]
 
-    def to_wire(self) -> bytes:
-        return self._to_wire()
+    def to_wire(self, *, for_build: bool = False) -> bytes:
+        """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
+        build's solve must give and that finds no solver to answer is refused
+        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree."""
+        return self._to_wire(for_build=for_build)
 
-    def _to_wire(self, arm=None) -> bytes:
+    def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
@@ -585,7 +601,7 @@ class Scene:
         try:
             self._hand_over(adopted)
             with emitting():
-                out = wire(self, arm)
+                out = wire(self, arm, for_build=for_build)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")

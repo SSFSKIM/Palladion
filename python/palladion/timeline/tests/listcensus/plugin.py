@@ -58,7 +58,7 @@ def pytest_configure(config):
         real_presence(self)
         if getattr(self, "arm", None) is A.MODEL:
             v = self.model_verdicts
-            idx = {id(iv): i for i, iv in enumerate(self.core._intervals)}
+            idx = {id(iv): i for i, iv in enumerate(self.core.intervals())}
             grab["steps"] = None if v is None or v.stop else [
                 {"kind": s.kind, "iv": idx.get(id(self.intervals[id(s.item)])), "edge": s.edge,
                  "classes": sorted({type(x).__name__ for x in s.play}) or [type(s.item).__name__],

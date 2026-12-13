@@ -332,7 +332,8 @@ def table(compiler) -> Owners:
     if root is None or not any(SL.may_replace(it) for it in compiler.items):  # nothing writes into a list
         return Owners()
     # the items' own flags, as the base read them: stage A leaves the default path as it was (AD17)
-    plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags)
+    solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
+    plays = SL.from_timeline(root, compiler.core.frame, classify=SL.own_flags, solved=solved)
     if plays is None:
         return Owners()
     manim = scene._manim  # Manim's own lists, and the members its replace edited before the timeline
@@ -350,7 +351,7 @@ def table(compiler) -> Owners:
     marks: dict = {}
     stopped = None
     try:
-        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True)
+        SL.run(sl, plays, fps=float(scene.frame_rate), marks=marks, name=_desc, guard=True, solved=solved)
     except (SL.ManimRaises, SL.Unmodelled) as e:
         stopped = e
     return Owners(sl, marks, stopped)

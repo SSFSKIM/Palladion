@@ -1,0 +1,243 @@
+# The read-version census: runs of the pinned release over the 557 core bake scenes (V10 for C3, 2026-12-12; three runs)
+
+Question (V5's closed table, the Y page's section 2): for every updater read of an animated value in the core bake
+scenes, which row or rule of the table it falls on, so the table's price (the share of scenes with a refused read) is
+known before code. Every figure below is a run of each scene through the pinned release's own loop: Manim CE 0.20.1,
+30 fps, the raster stubbed, each unit in the owner-set driver's sandbox, on palladion-cpu (16 at a time, nice 10, one
+numeric thread). The scenes are the `core` group of the decisive stage's scene list (557 scenes in 184 units;
+pick-reads.json); the reference set is the owner's, read in place and not copied here.
+
+## Runs
+
+| run | rider | record | sha256 (16) | units | scenes | late / raised | processor time |
+|---|---|---|---|---|---|---|---|
+| 1, "the table as the rider reads it" | reads.py (eef1a8e64a54cc5c) | reads.jsonl | b6871f820c52e339 | 184 | 557 | 0 / 0 | 13,739 s |
+| 2, three readings | reads4.py (32c2f4e8a35d291c) | reads4.jsonl | c894d85fd41b5818 | 184 | 557 | 0 / 0 | 29,408 s |
+| 3, how each read was made; V5's buckets | reads5.py (f0dfa528006014ee) | reads5.jsonl | cb8d4de0b2790d92 | 184 | 557 | 0 / 0 | 46,086 s |
+| 4, the UNKNOWN diagnostic (61 scenes) | reads5.py, DIAG=1 (4b340266d78b6558) | diag.jsonl | f9eba19e7b869ab2 | 46 | 61 | 0 / 0 | 4,803 s |
+
+    REFROOT=<reference set> SCRATCHDIR=rscratch TEXBIN=<TinyTeX bin> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> reads.jsonl  reads  16 1000 pick-reads.json
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> reads4.jsonl reads4 16 1000 pick-reads.json
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> reads5.jsonl reads5 16 1000 pick-reads.json
+    python3 reads_summary.py  reads.jsonl  pick-reads.json > reads-summary.out
+    python3 reads4_summary.py reads4.jsonl pick-reads.json > reads4-summary.out
+    python3 reads5_summary.py reads5.jsonl pick-reads.json > reads5-summary.out   # LIST_UNKNOWN=1 lists each case
+    DIAG=1 UNK_CAP=100000 BUDGET_MULT=3 LOADMAX=60 <same environment> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> diag.jsonl reads5 16 1000 pick-diag.json
+    python3 diag_summary.py diag.jsonl reads5.jsonl > diag-summary.out
+
+drive-reads.py is the decisive stage's driver with the modes `reads`, `reads4` and `reads5` added (each run ran it
+before the next mode's line was added), and, for run 4, the DIAG and UNK_CAP variables passed through and BUDGET_MULT
+scaling the reads modes' budget; nothing else differs. reads5.py here is run 4's rider: run 3's (f0dfa528006014ee)
+plus the two-clip test over the object read's family (all three readings) and the DIAG write log, which change no
+classification (the 61 scenes' refused counts are identical in runs 3 and 4); the file differs from what ran in run 4
+(4b340266d78b6558) only by the paragraph at the head of its docstring. Its pass-3 additions are described below and
+commented in place.
+
+The records are not in the repository: they stay on palladion-cpu, beside the rider, until C3 closes.
+
+| record | sha256 | bytes | lines |
+|---|---|---|---|
+| reads.jsonl | b6871f820c52e339b4c445f0fe3abc074d8a7f458534ef9d88ead76c93cb973f | 1,094,274 | 925 |
+| reads4.jsonl | c894d85fd41b5818f0d69aed10171bfc91ea8ea3f9149e33c89981f2b800200b | 9,047,247 | 925 |
+| reads5.jsonl | cb8d4de0b2790d92c94199bf138b8d52bdad30fdfd767e8f73cd71e6717a271d | 14,710,262 | 925 |
+| diag.jsonl | f9eba19e7b869ab2564e86d39411a46a25d114c7ba73e341c59e1e05d8829c14 | 27,375,970 | 153 |
+
+## What the riders record
+
+Run 1 (reads.py): per object. Each read is classified by the last value event on any member of the object read
+(an animation's begin, interpolate, finish, clean-up or construction; an updater call's change of its own family; a
+body write found as a fingerprint change), with rule 4 first: the object's animation in this item has copies an
+updater call changed (seen from the copy calls, not from a mismatch). Its row 7 is inflated: 17.4 M of its reads are
+the reading call's own family mid-write or another updater's write outside its family (rule 6 under C3's ruling).
+Row 7 is admitted, so the refused figures stand; run 2 fixes it.
+
+Run 2 (reads4.py), three readings of every read, in one unit (one read per updater call, object read, getter and its
+arguments; an object no event has touched yet is "static" in all three and counted apart):
+- wide: run 1's per-object classification, with the row-7 fix (a body scan at each play's entry; an unmarked change
+  inside a play is an updater's write, rule 6);
+- aspect, rule 4 wide: by the last event of a writer of the aspect the getter reads (points, fill, stroke; fill and
+  stroke carry their opacity). An animation writes the aspects it changes, beyond float rounding (1e-9 relative), at
+  any time in its play; a read's rows wait for the play's end when that set could still change them. An aspect nothing
+  has written yet is "constant so far", unrefused;
+- aspect, rule 4 narrow: the same, each rule-4 read cut by V5's narrow reading into lines a-f: a served exactly, b
+  served with the named blend difference, d and e refused, c (suspend_mobject_updating=False) and f (unknown) apart.
+
+For each reading: reads by row and class, the refused sets per scene, the classes each refused read needs (the leaf's
+class, its group's beside it, a copies' blend apart), and a value check of every classified read against the
+release's own value of the same getter at the end of frame k (shown), of frame k - 1 (shown_before), at the end of the
+previous item (end_prev, the stand-in for `left`) and, for F and A reads, this item's state after its finishes and
+clean-ups (fin, the stand-in for `left` at that boundary), over the (object, getter) pairs read so far (200 a scene).
+
+Proxies, named: "stateful reader" (line d) is a call that takes dt or reads its own family's updater-written value;
+P's own change in an aspect is decided from its starting copy and its target at begin (points: none, one translation
+to float rounding, or other; fill, stroke, opacity changed by both P and the copies' updaters: unknown, line f); a
+class without a target is unknown, a partial draw counts as other in points.
+
+Self-check: the value check on read_versions.py's six scenes (rv_scenes.py runs their builders unchanged under the
+rider; selfcheck.py compares) finds all 204 of its x, y and opacity checks in read_versions.out, 196 with every
+candidate equal and 8 with end(prev) not yet watched (P and C in V10-6, first read in the scene's second play).
+selfcheck.out (the same under reads5.py). The toys (toys_rows.py, toys_narrow.py) hit every row, rule and narrow
+line by design; toys_how.py hits each way a read is made (always_redraw, a number's set_value, a placement method, a
+direct read, two animations of one play writing one aspect).
+
+Run 3 (reads5.py) adds, to every read of run 2, how it was made: `direct` (the getter entered from the last author
+frame; a getter's own entry, get_x say, counts as direct), `through a method` (the outermost release callable entered
+from the last author frame, with `own (receiver)`, `own (family)` or `other` for the method's receiver against the
+object read), or `release updater` (a read inside an updater the release itself installs, named: always_redraw's
+become, TracedPath.update_path). From that, every refused read gets:
+- its level, the first of these exclusions that removes it: 1 inside `become` on its receiver or family; 2 inside a
+  placement method on its receiver (move_to, next_to, align_to, set_x, set_y, set_z, set_coord, to_edge, to_corner,
+  center); 3 inside `set_value` of a DecimalNumber, Integer or Variable on its receiver; 4 any other method; 5 direct.
+  The nested lines below drop levels 1, 1-2, 1-3 and 1-4 in turn;
+- V5's bucket (its SDK-reads note, sdk-reads.md beside this file; the four unbuilt items' option rows, with rough
+  costs read from the code and not measured, are in sdk-surface-options.md): N, the SDK never makes the read (inside become or always_redraw; inside set_color,
+  set_fill, set_stroke, set_opacity or set_style on the receiver; inside ValueTracker.set_value; `.points` inside a
+  placement method); R, refused today (a points getter; a colour getter on an object that paints, directly or inside
+  match_color or match_style; inside a DecimalNumber's or Integer's set_value or increment_value); K, everything else
+  (`.points` inside an incremental method is that method's own working value; a read no rule places is reported as
+  "unplaced", by getter and method).
+Run 3 also wraps a direct `.points` read, and kinds each value-check mismatch on an admitted row: a reach over two
+clips of one aspect in one play (two animations of the play write the aspect on the member read), a write the rider
+cannot see, or UNKNOWN.
+
+## Figures
+
+Scenes with at least one refused read (557 scenes):
+
+| reading | scenes | share | refused reads |
+|---|---|---|---|
+| run 1 (per object, as the rider reads it today) | 368 | 66.1% | 255,153 (run 1's unit) |
+| wide (per object, run 2) | 358 | 64.3% | 403,478 |
+| aspect, rule 4 wide | 300 | 53.9% | 189,981 |
+| aspect, rule 4 narrow | 128 | 23.0% | 107,772 |
+
+Rule 2 is almost wholly the writer's own earlier read of the value it then overwrites (aspect: 99,500 reads against
+48 by another call, in one scene). If that sub-line were not a refusal: wide 350, aspect rule 4 wide 287, aspect
+rule 4 narrow 107 scenes.
+
+The narrow reading's lines (reads, scenes): a 72,936 / 236; b 3,291 / 16 (blend difference in points: median 2.2e-16,
+max 1.644); c 672 / 6; d 23,304 / 14; e 13,207 / 22; f 5,310 / 4. Scenes with the live-copies flag: 301; with a play
+of live copies whose own change overlaps an updater's on its copies: 197 (another kind: 129).
+
+The value check's mismatches on admitted rows: wide 471,460 reads in 126 scenes (449,778 on row 3: the per-object
+event is not the aspect's); per aspect 3,728 in 61 scenes (3,669 on row 3). The listed per-aspect cases are mostly a
+finish read whose aspect another item of the same play still writes after it (the read equals shown_before, a reach
+over two clips of one property in one play, which the census does not refuse), and reads of a group whose members an
+updater outside their family moved without any animation event (not seen as writes). Both are listed in
+reads4-summary.out with their sites.
+
+"Interpolate older than k - 1": 6 scenes, every read a lagged group's member whose own interval had ended (8,700
+reads, in 18 plays of `LaggedStart`); 3,161 of them have every candidate equal to the read, the other 5,539 have
+candidates that differ or no check (the per-aspect count; the wide reading checks only the 3,161).
+
+The class list (reads4-summary.out, per reading): which animation class's value each refused read needs, alone and
+cumulatively, and the scenes each admits.
+
+## Run 3: the lines, the buckets and the surface
+
+Scenes with a refused read, by line (narrow reading; reads5-summary.out has the same for the other two):
+
+| line | scenes | share | refused reads |
+|---|---|---|---|
+| all | 128 | 23.0% | 107,772 |
+| without become on its receiver or family | 87 | 15.6% | 102,320 |
+| also without placement reads on its receiver | 80 | 14.4% | 67,848 |
+| also without a number's set_value on its receiver | 80 | 14.4% | 67,848 |
+| direct reads only | 23 | 4.1% | 12,673 |
+| bucket K only (the table's price) | 76 | 13.6% | 73,906 |
+| bucket K or R (its bound, the R methods built) | 87 | 15.6% | 76,323 |
+| every refused read in R | 9 | | |
+| every refused read in N | 41 | | |
+
+The other readings, same order (all / -become / -placement / -set_value / direct / K / K or R / R only / N only):
+aspect rule 4 wide 300 / 270 / 260 / 260 / 48 / 178 / 270 / 84 / 30; wide 358 / 320 / 309 / 309 / 103 / 265 / 318 /
+39 / 40.
+
+Refused reads by bucket (narrow): N, `.points` inside a placement method 25,997, inside become 5,452; R, inside a
+number's set_value 2,205, a colour read 126, a points getter 86; K, `.points` inside an incremental method 27,068, a
+box getter 23,914, get_value 8,823, unplaced get_critical_point via rotate 6,921, `.points` inside
+family_members_with_points, __iter__ or __getitem__ about 3,900, unplaced length_over_dim via width or height 2,804.
+
+K only (76 scenes). Refused sets: rule 2 20, e 15, rule 3 14, d 13, older 6, rule 2 + e 4, rule 2 + rule 3 2,
+row 4 + rule 2 1, d + e 1. Class list (reads / plays / scenes / admitted alone / cumulative):
+
+| class | reads | plays | scenes | alone | cumulative |
+|---|---|---|---|---|---|
+| FadeOut | 5,746 | 22 | 21 | 16 | 16 |
+| FadeOut as a copies' blend | 15,142 | 10 | 10 | 9 | 25 |
+| Indicate as a copies' blend | 2,806 | 14 | 11 | 6 | 31 |
+| `_MethodAnimation` (in LaggedStart) | 8,700 | 18 | 6 | 6 | 37 |
+| FadeIn | 7,323 | 31 | 10 | 5 | 46 |
+| Indicate | 1,259 | 9 | 9 | 5 | 53 |
+| FadeIn as a copies' blend | 530 | 6 | 6 | 5 | 59 |
+| `_MethodAnimation` as a copies' blend | 8,397 | 7 | 6 | 5 | 65 |
+| `_MethodAnimation` | 23,220 | 13 | 7 | 3 | 72 |
+| Create | 107 | 1 | 1 | 1 | 73 |
+| ReplacementTransform as a copies' blend | 66 | 1 | 1 | 1 | 74 |
+| Transform as a copies' blend | 82 | 1 | 1 | 1 | 75 |
+| Transform | 528 | 1 | 1 | 0 | 76 |
+
+FadeOut's two labels admit 25 scenes on the K-only line, 36 on K or R (FadeOut alone 27 there), 72 on all. Two-clip
+reaches: 230 reads in 2 scenes on all; 182 reads in 2 scenes on K only, both scenes added by them (one has rows that
+differ). The sites, three per rule and line, are in reads5-summary.out.
+
+Rule 2's own-earlier-read sub-line by how (aspect reading): inside VMobject.rotate on its receiver 25,480, on its
+family 12,740; inside Mobject.move_to on its receiver 24,268, on its family 5,802; inside Mobject.__iter__ 22,674;
+inside become 7,984 (release updater 5,368); inside Mobject.set 255; direct 64; smaller methods 233; by another call 48.
+
+The surface: the four things the SDK does not run inside a step, over all 557 scenes (80 use none of them; of those,
+12 are refused on K only):
+
+| item | scenes using it | the only one of the four | opens alone | cumulative | of those, refused on K only | refused on none |
+|---|---|---|---|---|---|---|
+| a read of points | 399 | 44 | 44 | 44 | 8 | 36 |
+| become (always_redraw) | 377 | 41 | 41 | 246 | 23 | 223 |
+| a number's set_value | 221 | 26 | 26 | 460 | 60 | 400 |
+| a colour read | 17 | 0 | 0 | 477 | 64 | 413 |
+
+Recognised as: become, a call of Mobject.become inside an updater call; points, a points getter or a direct `.points`;
+colour, a colour getter on an object that paints, directly or inside match_color or match_style; number, a call of
+DecimalNumber.set_value or increment_value inside an updater call. None of them sees a become never called in the
+frames run, or a points or colour read through another attribute or an array taken earlier.
+
+The value check, kinded (per aspect, both readings): 3,728 mismatches on admitted rows, 22 a write the rider cannot
+see, 3,706 UNKNOWN; 4,216 UNKNOWN cases are listed (both readings), grouped in reads5-summary.out by row, phase,
+class, how and which candidate the value equals. All are on row 3. The largest groups: a finish read (F) whose last
+writer is FadeIn, inside move_to on its receiver, the value equal to shown_before (293 box reads, 275 points reads, 7
+scenes); a scene updater's read (O) under `_MethodAnimation`, direct get_center, equal to shown (191) or to both shown
+and shown_before (117, one scene); a copy's read (C) under FadeOut, direct get_value equal to shown_before (144, 8
+scenes), or inside CoordinateSystem.c2p equal to shown (184, 3 scenes). 
+
+Run 4 diagnosed them, over the 61 scenes that hold them (the 48 of the pass-3 summary were the scenes its listing
+cap showed). It logs every write to every member and, for each case, the writes to the object's members since the
+previous item's end, whether the members still hold their last marked event's state at the read, and which
+candidates equal the value to float rounding (diag-summary.out). All 3,706 are explained, and none is a defect of the
+table:
+- 2,754 are float rounding of the check: the value equals the named state to 1e-9 relative (end_prev 2,672, fin 45,
+  shown 37). FadeOut, and an animation interpolating a ValueTracker, rewrite points within rounding on every frame;
+  the per-aspect tolerance rightly counts no write, the read gets the rounded value, and the check compared exactly.
+- 952 are F reads (FadeIn, Indicate) whose reading call writes the object it read later in the same call: the read
+  sees exactly the finish's state (every member at its last marked event's state; the value mostly equals shown_before),
+  and the stand-in fin, taken after the finishes, holds the reader's own later write (928; with another updater's
+  as well, 24). Mostly move_to or become on the reader's own receiver or family. The table admits them as row 3; they
+  are rule 2's own-earlier-read pattern at a finish. If that pattern were refused at row 3 as well, the K-only line
+  would gain 5 scenes (81) and K or R 4 (91); as the table stands, neither moves.
+  C3's ruling (2026-12-13): they are admitted at row 3, so the price stands at 76 and 87. The read gets the finish's
+  state, which is the state row 3 names; rule 2's reason (an animation's value that an updater later overwrites is in
+  no state) does not hold at a finish. Refusing the pattern instead gives 81 and 91. The admission is the table's
+  like any other: per class, by this run's cases on the release's side and the stage page's test through the real
+  session on ours, and the stage's exact refusal of a reach that holds a piece the callout writes still decides each
+  build, so a case it cannot serve is refused by name, never served wrong.
+- the rider's two-clip test is not a cause: over the object's family it kinds none of them two-clip (it finds 73
+  two-clip reads in one scene where the member test found none, none of them a mismatch). The 22 writes the rider
+  cannot see stand.
+
+## What the riders cannot see
+
+A direct read of an attribute other than `.points`; a getter outside the wrapped list (reads.py's and reads4.py's
+GETTERS); a value read through an array taken earlier; reads in scene-body code outside updater calls; a write by an
+updater to an object outside its family that has no animation event and that no call read earlier in the frame; a
+second clip of the same aspect in one play still to write after the read (classified by the last event only). Rule 1
+has no line: it concerns the SDK's expression forms, which the release does not have. Rule 5 is not counted.

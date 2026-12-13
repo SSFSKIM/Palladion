@@ -87,6 +87,8 @@ class Interval:
     weight: float = 1.0
     group: int = LEAF
     children: list[Interval] = field(default_factory=list)
+    # A writer of `node` must either carry the node's index into `Scene.timing_wire` or keep
+    # its refusal there (timing_wire refuses an interval that names a node).
     node: object = None
     label: str = ""
     site: tuple[str, int] = ("<unknown>", 0)
