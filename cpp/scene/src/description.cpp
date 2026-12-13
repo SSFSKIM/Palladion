@@ -251,10 +251,27 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
     steps_whole = steps_whole && whole;
     steps.push_back(s->hash);
   }
+  // The step count and the stored-once rule, on the description's own step hashes: composing
+  // (to_snapshot) stores once the steps it makes equal, so the snapshot's check would not see a
+  // description that broke either. Steps with distinct hashes that compose equal stay valid.
+  ir::Diagnostics counted;
+  Integrity count(counted);
+  const std::size_t n = d.overlay.size();
+  if (n != 1 && n != shutter_steps)
+    count.fail("overlay.steps", std::to_string(n) + " entries; a per-step vector holds 1, or " +
+                                 std::to_string(shutter_steps) + " (the preset's shutter steps) when the steps differ");
+  else if (n > 1 && steps_whole && std::all_of(steps.begin() + 1, steps.end(), [&](const Hash& h) { return h == steps[0]; }))
+    count.fail("overlay.steps", std::to_string(n) + " bit-identical entries; store them once (one frame has one encoding)");
   if (d.view && d.scene3 && steps_whole)
     in.check("digest", d.digest, sections_digest(d.view->hash, d.scene3->hash, steps), "sections digest");
-  if (!out.items().empty()) return out;  // the snapshot below would read what is absent or misnamed
-  return ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+  if (out.items().empty()) {  // else the snapshot would read what is absent or misnamed
+    ir::Diagnostics snap = ir::validate_snapshot(to_snapshot(d), shutter_steps, ir::SnapshotChecks::Full);
+    std::swap(out, snap);
+  }
+  for (const ir::Diagnostic& c : counted.items())  // once, when the snapshot said it too
+    if (std::none_of(out.items().begin(), out.items().end(), [&](const ir::Diagnostic& o) { return o.message == c.message; }))
+      out.add(*c.code, c.message);
+  return out;
 }
 
 }  // namespace palladion::scene

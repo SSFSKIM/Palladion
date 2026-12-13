@@ -90,6 +90,42 @@ TEST(SceneValidate, EqualStepsAreStoredOnce) {
   EXPECT_TRUE(ok.items().empty()) << messages(ok);
 }
 
+/// A fill in view (D18): placed by `placement`, its transform composed from the step's header.
+Draw2 square_in_view() {
+  Draw2 d = square(0);
+  d.place = Place::InView;
+  d.transform = Affine2{};
+  d.placement = {1, 0, 0, 1, 0.5, 0};
+  return d;
+}
+
+// The step count and the stored-once rule are the description's, judged on its step hashes before
+// composing: composing stores once the steps it makes equal, so judged after it, neither would show.
+TEST(SceneValidate, TheStepCountAndStoredOnceAreJudgedBeforeComposing) {
+  const OverlayHeader h{{1, 0, 0, 1, 0, 0}, 1};
+  OverlayHeader h_near = h;  // differs below float32: composes to the same values as h
+  h_near.transform[4] = 0x1p-60;
+
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  b.overlay_step({square_in_view()}, h);
+  b.overlay_step({square_in_view()}, h);
+  const ir::Diagnostics same = validate_description(*b.finish(), 2);
+  EXPECT_TRUE(names(same, "overlay.steps: 2 bit-identical entries")) << messages(same);
+
+  b.view(sentinel_view());
+  for (int k = 0; k < 3; ++k) b.overlay_step({square_in_view()}, k == 1 ? h_near : h);
+  const ir::Diagnostics three = validate_description(*b.finish(), 2);
+  EXPECT_TRUE(names(three, "overlay.steps: 3 entries")) << messages(three);
+
+  // Distinct headers that compose to one snapshot are distinct steps: valid as written.
+  b.view(sentinel_view());
+  b.overlay_step({square_in_view()}, h);
+  b.overlay_step({square_in_view()}, h_near);
+  const ir::Diagnostics ok = validate_description(*b.finish(), 2);
+  EXPECT_TRUE(ok.items().empty()) << messages(ok);
+}
+
 TEST(SceneValidate, ATransformIsFinite) {
   DescriptionBuilder b;
   b.view(sentinel_view());
