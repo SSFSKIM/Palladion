@@ -1008,6 +1008,11 @@ Hash l2(std::span<const Hash> leaves, std::vector<Hash>& gh, std::span<const std
   return scene::list_root(kListDomain, n, gh);
 }
 
+/// The block counts of a list's whole leaves of four (the built framing; the short last leaf left
+/// out), counted.
+std::map<std::size_t, std::size_t> blocks_g4(const List& l);
+std::string histogram(const std::map<std::size_t, std::size_t>& h);
+
 std::vector<std::size_t> iota(std::size_t n) {
   std::vector<std::size_t> v(n);
   std::iota(v.begin(), v.end(), 0);
@@ -1119,12 +1124,30 @@ bool check(const List& l) {
         }
       }
     }
+  if (l.name.rfind("adv3-", 0) == 0 && l.name.find("sorted") == std::string::npos && blocks_g4(l).size() < 3) {
+    std::fprintf(stderr, "pld-scene leaf-table: %s: its leaves fall in %zu block counts, not three: %s\n", l.name.c_str(),
+                 blocks_g4(l).size(), histogram(blocks_g4(l)).c_str());
+    ok = false;
+  }
   Form built("built", 4, false, true, true);
   if (ok && built.full(l) != scene::draw2_list_hash(kListDomain, n, enc)) {
     std::fprintf(stderr, "pld-scene leaf-table: %s: the built list hash differs from draw2_list_hash\n", l.name.c_str());
     ok = false;
   }
   return ok;
+}
+
+std::map<std::size_t, std::size_t> blocks_g4(const List& l) {
+  Groups g(4, true, scene::kDraw2Leaf4Domain);
+  std::map<std::size_t, std::size_t> h;
+  for (std::size_t lf = 0; lf < l.size() / 4; ++lf) ++h[g.stage(l, lf) / 64];  // whole leaves only
+  return h;
+}
+
+std::string histogram(const std::map<std::size_t, std::size_t>& h) {
+  std::string out = "{";
+  for (const auto& [b, n] : h) out += (out.size() > 1 ? ", " : "") + ("\"" + std::to_string(b) + "\": " + std::to_string(n));
+  return out + "}";
 }
 
 double median(std::vector<double> v) {
@@ -1202,6 +1225,16 @@ int leaf_table_cmd(const Args& a) {
       std::fprintf(stderr, "pld-scene leaf-table: --fill needs fills and --stroke strokes\n");
       return 1;
     }
+    // adv3's strokes: the longest-encoded ones (a stroke in view, 119 bytes in draw2.v2), so that
+    // its leaves' block counts are three whatever else the stroke package holds.
+    std::vector<const Draw2*> S_long;
+    {
+      std::uint8_t buf[scene::kRecordMax];
+      std::size_t longest = 0;
+      for (const Draw2* r : S) longest = std::max(longest, scene::encode_draw2(*r, buf));
+      for (const Draw2* r : S)
+        if (scene::encode_draw2(*r, buf) == longest) S_long.push_back(r);
+    }
     for (std::size_t n : {std::size_t(2337), std::size_t(100002)}) {
       for (std::size_t k : {2, 4, 10}) {
         List l{"1in" + std::to_string(k) + "-" + std::to_string(n), {}};
@@ -1209,11 +1242,13 @@ int leaf_table_cmd(const Args& a) {
           l.recs.push_back(i % k == k - 1 ? S[si++ % S.size()] : F[fi++ % F.size()]);
         lists.push_back(std::move(l));
       }
-      // adv3: F F F F | F F F S | S S S S, three block counts a window; and the same records sorted.
+      // adv3: six fills then six strokes repeated (leaf4_test's order), so that one window's leaves
+      // of four fall in three block counts (F F F F, F F S S, S S S S: with 81-byte fills and
+      // 119-byte strokes, 6, 7 and 8 blocks); and the same records sorted.
       List adv{"adv3-" + std::to_string(n), {}};
-      static constexpr bool kStroke[12] = {0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1};
+      static constexpr bool kStroke[12] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1};
       for (std::size_t i = 0, fi = 0, si = 0; i < n; ++i)
-        adv.recs.push_back(kStroke[i % 12] ? S[si++ % S.size()] : F[fi++ % F.size()]);
+        adv.recs.push_back(kStroke[i % 12] ? S_long[si++ % S_long.size()] : F[fi++ % F.size()]);
       List sorted{"adv3-sorted-" + std::to_string(n), adv.recs};
       std::stable_sort(sorted.recs.begin(), sorted.recs.end(),
                        [](const Draw2* x, const Draw2* y) { return !x->stroke && y->stroke; });
@@ -1240,6 +1275,10 @@ int leaf_table_cmd(const Args& a) {
   }
   std::printf("{\"checked\": %s, \"lists\": %zu, \"pattern_steps\": %zu, \"degree\": %zu", ok ? "true" : "false",
               lists.size(), pattern.lists.size(), std::max<std::size_t>(1, blake3_simd_degree()));
+  std::printf(", \"g4_blocks\": {");
+  for (std::size_t li = 0; li < lists.size(); ++li)
+    std::printf("%s\"%s\": %s", li ? ", " : "", lists[li].name.c_str(), histogram(blocks_g4(lists[li])).c_str());
+  std::printf("}");
   if (!ok || a.has("--check-only")) {
     std::printf("}\n");
     return ok ? 0 : 1;
@@ -1257,7 +1296,8 @@ int leaf_table_cmd(const Args& a) {
         sink += fs[k]->full(l).bytes[0];
         t[k].push_back(std::chrono::duration<double, std::nano>(Clock::now() - t0).count() / double(std::max<std::size_t>(1, l.size())));
       }
-    std::printf("%s\"%s\": {\"records\": %zu", li ? ", " : "", l.name.c_str(), l.size());
+    std::printf("%s\"%s\": {\"records\": %zu, \"g4_blocks\": %s", li ? ", " : "", l.name.c_str(), l.size(),
+                histogram(blocks_g4(l)).c_str());
     for (std::size_t k = 0; k < fs.size(); ++k) std::printf(", \"%s\": %.1f", fs[k]->name.c_str(), median(t[k]));
     std::printf("}");
   }
