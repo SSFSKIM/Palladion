@@ -76,6 +76,11 @@ What the .out shows, against the release:
   matches (frames that differ: none). It is the shape the solved frames newly build: before
   b1541e0ec it reached the timing solve with a backwards piece and failed as infeasible.
 
+The build-side rows (holder_ends_build.out) were run at e40fa4d18. From 211201794 the head
+refuses every stateful write under a suspender of its carrier (the floor), so the cases that
+build here with a stateful write are refused there; the release rows (holder_ends.out) stand
+as the release's pictures, which the release's own spans will be held to.
+
 Run on a Linux host from the checkout's root, under tools/env, with a pld-ir built:
 PALLADION_PLD_IR=<pld-ir> tools/env python3 <this file> > holder_ends_build.out
 
