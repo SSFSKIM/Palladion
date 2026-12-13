@@ -524,6 +524,43 @@ TEST(ExternalStep, AnUndeclaredReadIsHeldToRefusal1) {
       << messages(r.d);
 }
 
+TEST(ExternalStep, AQueryIsHeldToTheRulesADeclaredReadIs) {
+  // validate_expressions' rules (read_rule): a Choice only of a Glyph (how 0); under the view
+  // group, a World read of a node under it unframed (1), a box of a node holding it (2); the same
+  // World read framed at the group is served (3).
+  for (int how : {0, 1, 2, 3}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto top = s.f.s.group(), vg = s.f.s.group(top);
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto u = s.f.s.add(std::move(k), vg, "U");
+    s.f.s.pkg->composition->view_group = vg;
+    const std::vector<ReadKey> keys = {
+        {s.y, S::ReadChannel::Property, P::Choice, 0, 0xFFFFFFFFu},
+        {u, S::ReadChannel::World, P::Translation, 12, 0xFFFFFFFFu},
+        {top, S::ReadChannel::PointsBox, P::Translation, 0, 0xFFFFFFFFu},
+        {u, S::ReadChannel::World, P::Translation, 12, vg},
+    };
+    std::optional<double> got;
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+      if (r.frame == 3) got = q.query(keys[std::size_t(how)], ReadState::ShownBefore);
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    const char* facts[] = {"not a Glyph", "framed outside the group", "holds the view group"};
+    if (how < 3) {
+      EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 3", "no read a package could declare", facts[how]}))
+          << messages(r.d);
+    } else {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+      EXPECT_EQ(got, std::optional<double>(0));
+    }
+  }
+}
+
 TEST(ExternalStep, ADeclaredReadInAStateTheStageDoesNotKnowIsRefused) {
   CutScene s;
   const auto g = s.f.tracker(0, "G");

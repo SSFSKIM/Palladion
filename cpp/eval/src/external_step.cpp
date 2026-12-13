@@ -12,6 +12,7 @@
 
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/validate.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "scene_impl.h"
@@ -520,6 +521,19 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
             std::optional<std::string> why =
                 read_entry_invalid(comp, key.node, key.channel, key.property, key.component, key.frame);
             if (!why && key.node == beats[0]->plan->clip.node) why = "it reads the heartbeat";
+            if (!why)  // the rules validate_expressions holds a declared read to (validate.h)
+              switch (read_rule(comp, key.node, key.channel, key.property, key.frame)) {
+                case ReadRule::Fine: break;
+                case ReadRule::ChoiceNotGlyph: why = "it reads choice of a node that is not a Glyph (C3 AD9)"; break;
+                case ReadRule::BoxHoldsViewGroup:
+                  why = "it is a box of a node that holds the view group, which takes in the camera's content";
+                  break;
+                case ReadRule::UnframedUnderViewGroup:
+                case ReadRule::FramedOutsideViewGroup:
+                  why = "it reads the view group or under it framed outside the group (unframed, or at a node "
+                        "above it), so its value holds the camera's transform";
+                  break;
+              }
             if (why) {
               const std::string named = key.node < comp.nodes()->size() ? node_name(comp, key.node)
                                                                         : "node " + std::to_string(key.node);
