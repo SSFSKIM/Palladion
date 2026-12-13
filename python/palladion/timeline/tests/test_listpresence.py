@@ -27,12 +27,12 @@ from palladion.timeline import listpresence as LP
 from . import arms as A
 from . import listdiff as LD
 
-# Cases the model decides whose model-arm wire the engine rejects: the provisional order
-# writer's rank steps of one node at two edges that solve to one frame (stage C's writer must
-# not make these), and own0680, which the tree refuses (an Indicate and a FadeTransform move one
-# Dot at once) and the model's arm brings to the engine, which refuses the two clips.
-PROVISIONAL = {"gen0478": "z_index", "own0601": "z_index", "own0643": "z_index", "own0768": "z_index",
-               "own0680": "translation"}
+# Cases the model decides whose model-arm wire the engine rejects on the windows route: own0643,
+# whose two rank steps of one node fall at instants the tree does not prove on distinct frames
+# (on the solved route they are one step, `test_solved_twins`; a build always has the solve), and
+# own0680, which the tree refuses (an Indicate and a FadeTransform move one Dot at once) and the
+# model's arm brings to the engine, which refuses the two clips.
+PROVISIONAL = {"own0643": "paint_rank", "own0680": "translation"}
 
 
 def _wire(case, arm):
