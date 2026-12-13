@@ -89,12 +89,37 @@ class S(Scene):
         global LOG, TRACK, ROWS
         LOG, TRACK, ROWS = [], dict(objs), []
         flags = {n: [] for n in objs}
+        calls = {n: {"pass": [], "zero": [], "copies": []} for n in objs}
+        now = {n: set() for n in objs}
         real = self.renderer.render
 
+        def updater(n, obj):
+            def up(m, dt):  # where the release calls it: a frame's update pass (Scene.update_mobjects from update_to_time), a copy, or elsewhere
+                # (a resume's zero step, the after-loop update, a wait's entry: not recorded)
+                if m is not obj:
+                    now[n].add("copies")
+                    return
+                f = sys._getframe(1)
+                while f is not None:
+                    if f.f_code.co_name == "update_mobjects" and f.f_code.co_filename.endswith("scene.py") and \
+                            f.f_back is not None and f.f_back.f_code.co_name == "update_to_time":
+                        now[n].add("pass" if dt else "zero")
+                        return
+                    f = f.f_back
+            return up
+
+        ups = {n: updater(n, m) for n, m in objs.items()}
+        for n, m in objs.items():
+            m.add_updater(ups[n])
+
         def render(scene, time, moving):
+            k = len(ROWS)
             ROWS.append(None)
             for n, m in TRACK.items():
                 flags[n].append(bool(m.updating_suspended))
+                for kind in now[n]:
+                    calls[n][kind].append(k)
+                now[n].clear()
             real(scene, time, moving)
 
         self.renderer.render = render
@@ -106,9 +131,12 @@ class S(Scene):
             RESULT[title] = {"frames": len(ROWS),
                              "flags": {n: "".join("s" if v else "." for v in fl) for n, fl in flags.items()},
                              "spans": {n: spans(flags[n], LOG, n) for n in objs},
+                             "calls": calls,
                              "events": LOG}
         self.renderer.render = real
         LOG = None
+        for n, m in objs.items():
+            m.remove_updater(ups[n])
         self.remove(*self.mobjects)
 
     def construct(self):
@@ -208,6 +236,22 @@ class S(Scene):
         R("v5-pinned-dropped-lagged", x1(), adding(lambda x: (  # V5's own form: a lagged group
             P(H(x, 2, "long"), tag(AnimationGroup(Wait(.5), tag(Indicate(x, run_time=1), "ind"), lag_ratio=1), "g")),
             W())))
+        # -- read a17c742f's scenes (2026-12-13), each as the reader built it ----------------------------------------
+        R("read-2a-fadeout-unsuspended", x1(), adding(lambda x: (
+            P(tag(FadeOut(x, suspend_mobject_updating=False), "out"), Wait(2)), W())))
+        R("read-2b-fadeout-in-branch", x1(), adding(lambda x: (P(Succession(tag(FadeOut(x), "out"), Wait(1)), Wait(3)),
+                                                               W())))
+        R("read-3-rotate-beside", xy(), adding(lambda x, y: (W(1), P(tag(Rotate(y, 1), "rot")), W(1))))
+        R("read-4-replacement", xy(), lambda x, y: (self.add(x), P(ReplacementTransform(x, y)), W()))
+        R("read-4-matching-shapes", xy(), lambda x, y: (self.add(x), P(TransformMatchingShapes(x, y)), W()))
+        R("read-4-fade-transform", xy(), lambda x, y: (self.add(x), P(FadeTransform(x, y)), W()))
+        R("read-5-changespeed-fadein", x1(), lambda x: (
+            P(tag(AnimationGroup(ChangeSpeed(FadeIn(x), {0: 1, 1: 1}), Wait(2)), "g")), W()))
+        R("read-5-changespeed-fadein-unsuspended", x1(), lambda x: (
+            P(tag(AnimationGroup(ChangeSpeed(FadeIn(x, suspend_mobject_updating=False), {0: 1, 1: 1}), Wait(2)),
+                  "g")), W()))
+        R("read-6-zero-duration-group", x1(), lambda x: (
+            P(AnimationGroup(FadeIn(x), Wait(1), run_time=0, rate_func=lambda t: t), Wait(1)), W()))
         # -- the one-frame hole on trunk --------------------------------------------------------------
         R("trunk-hole", x1(), adding(lambda x: (P(H(x, .01)), W(1))))
 

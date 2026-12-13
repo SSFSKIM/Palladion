@@ -56,9 +56,9 @@ def asked(monkeypatch, scene, ask):
         got["v"] = ask(compiler)
         return real(compiler, reached)
 
-    monkeypatch.setattr(Mobject, "_emit_updaters", staticmethod(emit))
-    scene.to_wire()
-    monkeypatch.setattr(Mobject, "_emit_updaters", real)
+    with monkeypatch.context() as m:  # restored however the compile ends (read a17c742f, finding 9)
+        m.setattr(Mobject, "_emit_updaters", staticmethod(emit))
+        scene.to_wire()
     return got["v"]
 
 
@@ -183,9 +183,43 @@ SHAPES = {
         s.tag(P.Indicate(x, run_time=1), "ind"), W(1))), W())),
     "v5-pinned-dropped": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "long"),
                                                              s.tag(P.Indicate(x, run_time=1), "ind").at(.5)), W())),
+    # read a17c742f's scenes (2026-12-13), each as the reader built it
+    "read-2a-fadeout-unsuspended": lambda: _sh(x1(), lambda s, x: S(Pa(s.tag(P.FadeOut(
+        x, suspend_mobject_updating=False), "out"), W(2)), W())),
+    "read-2b-fadeout-in-branch": lambda: _sh(x1(), lambda s, x: S(Pa(S(s.tag(P.FadeOut(x), "out"), W(1)), W(3)), W())),
+    "read-3-rotate-beside": lambda: _sh(xy(), lambda s, x, y: S(W(1), s.tag(P.Rotate(y, 1), "rot"), W(1))),
+    "read-4-replacement": lambda: _morph(P.ReplacementTransform),
+    "read-4-matching-shapes": lambda: _morph(P.TransformMatchingShapes),
+    "read-4-fade-transform": lambda: _morph(P.FadeTransform),
+    "read-5-changespeed-fadein": lambda: _changespeed(True),
+    "read-5-changespeed-fadein-unsuspended": lambda: _changespeed(False),
+    "read-6-zero-duration-group": lambda: _zero_group(),
     # the one-frame hole on trunk (V3's probe at 61cf8346a)
     "trunk-hole": lambda: _sh(x1(), lambda s, x: S(s.H(x, .01), W(1).until(1.1))),
 }
+
+
+def _morph(cls):
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    sh = Shape({"x": x, "y": y}, add=[x])
+    sh.scene.timeline = TL.Sequential(cls(x, y), W())
+    return sh
+
+
+def _changespeed(suspends: bool):
+    x = P.Dot()
+    sh = Shape({"x": x}, add=[])
+    fade = P.FadeIn(x) if suspends else P.FadeIn(x, suspend_mobject_updating=False)
+    sh.scene.timeline = TL.Sequential(sh.tag(P.AnimationGroup(P.ChangeSpeed(fade, {0: 1, 1: 1}), W(2)), "g"), W())
+    return sh
+
+
+def _zero_group():
+    x = P.Dot()
+    sh = Shape({"x": x}, add=[])
+    sh.scene.timeline = TL.Sequential(TL.Parallel(P.AnimationGroup(P.FadeIn(x), W(1), run_time=0,
+                                                                   rate_func=lambda t: t), W(1)), W())
+    return sh
 
 
 def _mv(s, y):
@@ -201,7 +235,39 @@ def _fadein():
 
 # Where the read answers Unknown on the solved route, and why (the page's item 5); every other shape equals its run.
 FRAME_COUNT = "the release draws 1 frames for a play of {} s and the solve gives it 0"
-UNKNOWN = {"subframe-alone": {"x": FRAME_COUNT.format(0.05)}, "v5-brief-ii": {"x": FRAME_COUNT.format(0.01)}}
+ZERO = "runs for no time, whose clock no recorded run admits"
+UNKNOWN = {
+    "subframe-alone": {"x": FRAME_COUNT.format(0.05)},
+    "v5-brief-ii": {"x": FRAME_COUNT.format(0.01)},
+    # outside the admission (C3's ruling on read a17c742f): the release's runs stay in the record beside them
+    "squish-early-finish": {"x": "a rate function other than linear, which no recorded run admits"},
+    "zero-member-beside": {"x": ZERO, "y": ZERO},
+    "zero-member-succession": {"x": "a member that " + ZERO, "y": "a member that " + ZERO},
+    "read-2a-fadeout-unsuspended": {"x": "FadeOut with introducer, remover, suspend_mobject_updating = (False, True, "
+                                         "False), which no recorded run admits"},
+    "read-3-rotate-beside": {"y": "Rotate's phases are not admitted"},
+    "read-4-replacement": {"x": "ReplacementTransform's phases are not admitted",
+                           "y": "ReplacementTransform's phases are not admitted"},
+    "read-4-matching-shapes": {"x": "TransformMatchingShapes's phases are not admitted",
+                               "y": "TransformMatchingShapes's phases are not admitted"},
+    "read-4-fade-transform": {"x": "FadeTransform's phases are not admitted",
+                              "y": "FadeTransform's phases are not admitted"},
+    "read-5-changespeed-fadein": {"x": "ChangeSpeed is played through a stand-in (a wrapper)"},
+    "read-5-changespeed-fadein-unsuspended": {"x": "ChangeSpeed is played through a stand-in (a wrapper)"},
+    "read-6-zero-duration-group": {"x": "a rate function other than linear"},
+}
+# Where a part of `release_calls` is Unknown though the flag is answered, and why: the scene-list model stops, or
+# places an edge inside the release's play (the page's item 5's presence stop; read a17c742f, finding 2), or an
+# `.animate` begins on a suspended object, whose construction-time target the run does not model (finding 1).
+STOPS, INSIDE = "the scene-list model stops", "inside its release play"
+FROZEN_TARGET = "begins while its object is suspended"
+CALLS_UNKNOWN: dict = {
+    "r8b": {("x", "original"): STOPS},
+    "v5-brief": {("x", "original"): STOPS, ("y", "original"): STOPS},
+    "v5-overlap-brief": {("x", "original"): STOPS},
+    "read-2b-fadeout-in-branch": {("x", "original"): INSIDE},
+    "lagged-animate": {("x", "copies"): FROZEN_TARGET, ("y", "copies"): FROZEN_TARGET},
+}
 # A play the solve gives fewer frames than the release draws moves every later frame: the read answers in solved
 # frames, so the release's later spans are its frames less the plays' differences.
 SHIFT = {"v5-brief-ii": -1}
@@ -231,6 +297,10 @@ FACTS = {
     "live copies beside a holder, both orders": ["live-first", "live-second", "v5-live"],
     "V5's head-1 shapes": ["v5-brief", "v5-brief-ii", "v5-brief-1f", "v5-handoff", "v5-overlap-brief",
                            "v5-beside-succession"],
+    "read a17c742f's scenes": ["read-2a-fadeout-unsuspended", "read-2b-fadeout-in-branch", "read-3-rotate-beside",
+                               "read-4-replacement", "read-4-matching-shapes", "read-4-fade-transform",
+                               "read-5-changespeed-fadein", "read-5-changespeed-fadein-unsuspended",
+                               "read-6-zero-duration-group"],
 }
 CASES = [pytest.param(name, id=f"{fact}: {name}") for fact, names in FACTS.items() for name in names]
 
@@ -439,3 +509,132 @@ def test_transform_matching_shapes_is_not_a_single_animation_to_the_run(monkeypa
     s.timeline = TL.Sequential(P.TransformMatchingShapes(a, b), P.Wait(1))
     got = asked(monkeypatch, s, lambda c: c.release_spans(a.node))
     assert isinstance(got, RUN.Unknown) and "TransformMatchingShapes's phases are not admitted" in got.reason
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_release_calls_are_the_release_runs(monkeypatch, needs_solver, name) -> None:
+    """The release's calls of each tracked object's updater, recorded per frame (the scene's update pass on the
+    object, with dt or at dt 0, and calls on copies): `release_calls` gives exactly those frames, the dt-0 ones as its
+    `firsts`; or the object's `Unknown` with the shape's reason. The read's frames are solved frames (`SHIFT`)."""
+    sh = SHAPES[name]()
+    got = asked(monkeypatch, sh.scene, lambda c: {k: c.release_calls(h) for k, h in sh.tracked.items()})
+    rec, d = RECORD[name]["calls"], SHIFT.get(name, 0)
+
+    def frames(v) -> set:
+        return {f for a, b in v for f in range(a, b)}
+
+    def moved(fs) -> set:
+        return {f + d for f in fs if f + d >= 0}
+
+    for k, calls in got.items():
+        why = UNKNOWN.get(name, {}).get(k)
+        if why is not None:
+            assert isinstance(calls.original, RUN.Unknown) and why in calls.original.reason, calls.original
+            assert isinstance(calls.copies, RUN.Unknown) and why in calls.copies.reason, calls.copies
+            continue
+        unknown = CALLS_UNKNOWN.get(name, {})
+        for part in ("copies", "original"):
+            v = getattr(calls, part)
+            if (k, part) in unknown:
+                assert isinstance(v, RUN.Unknown) and unknown[(k, part)] in v.reason, (k, part, v)
+            else:
+                assert not isinstance(v, RUN.Unknown), (k, part, v)
+        if not isinstance(calls.copies, RUN.Unknown):
+            assert frames(calls.copies) == moved(rec[k]["copies"]), (k, calls.copies)
+        if not isinstance(calls.original, RUN.Unknown):
+            original = moved(rec[k]["pass"]) | moved(rec[k]["zero"])
+            assert frames(calls.original) == original, (k, calls.original)
+            assert original & set(calls.firsts) == moved(rec[k]["zero"]), (k, sorted(calls.firsts))
+
+
+# -- the admission: fail closed by construction (C3's ruling on read a17c742f) --------------------------------------
+class Novel(TL.Animation):
+    """An animation class the read has never heard of, acting on its subject and holding a second object it might
+    touch (`other`), as a morph holds its target."""
+
+    def __init__(self, mobject, other=None, run_time=1.0):
+        super().__init__(mobject, run_time=run_time)
+        self.other = other
+
+
+def _novel_scenes():
+    """(placement, scene, the objects its reach holds, an object outside it)."""
+    out = []
+
+    def scene(build, alone=False):
+        x, y, z, far = P.Dot(), P.Dot([-2, -1, 0]), P.Dot([1, 1, 0]), P.Dot([0, -2, 0])
+        s = TL.Scene(fps=10)
+        s.add(x, y, far)
+        s.timeline = TL.Sequential(build(x, y, z), W(1), H(far, 1), W(.5))
+        return s, ((x, z) if alone else (x, y, z)), far
+
+    out.append(("a root play", *scene(lambda x, y, z: Novel(x, z), alone=True)))
+    out.append(("a group member", *scene(lambda x, y, z: P.AnimationGroup(Novel(x, z), P.Indicate(y)))))
+    out.append(("a Succession member", *scene(lambda x, y, z: P.Succession(P.Indicate(y), Novel(x, z)))))
+    out.append(("a play's member", *scene(lambda x, y, z: TL.Parallel(Novel(x, z), P.Indicate(y)))))
+    out.append(("a branch of a play", *scene(lambda x, y, z: TL.Parallel(TL.Sequential(W(.5), Novel(x, z)),
+                                                                         P.Indicate(y)))))
+    out.append(("held by a wrapper", *scene(lambda x, y, z: TL.Parallel(P.ChangeSpeed(Novel(x, z), {0: 1, 1: 1}),
+                                                                        P.Indicate(y)))))
+    out.append(("a wrapper of an admitted class", *scene(lambda x, y, z: TL.Parallel(
+        P.ChangeSpeed(P.Indicate(x), {0: 1, 1: 1}), P.Indicate(y), Novel(z, None)))))
+    out.append(("a morph's target", *scene(lambda x, y, z: TL.Parallel(P.ReplacementTransform(x, z), P.Indicate(y)))))
+    return out
+
+
+@pytest.mark.parametrize("placement", [p[0] for p in _novel_scenes()])
+def test_an_unknown_class_is_unknown_for_everything_in_its_reach(monkeypatch, needs_solver, placement) -> None:
+    """In every position the admission distinguishes, a class it does not name (or a wrapper, or a named class's
+    morph cousin) gives `Unknown` for every object its play reaches, its second operand included, and no concrete
+    call anywhere in that reach; an object outside it, on later plays, keeps a concrete answer."""
+    _, s, reach, far = next(p for p in _novel_scenes() if p[0] == placement)
+
+    def ask(c):
+        return [(c.release_spans(h.node), c.release_calls(h)) for h in (*reach, far)]
+
+    got = asked(monkeypatch, s, ask)
+    for spans, calls in got[:-1]:
+        assert isinstance(spans, RUN.Unknown), spans
+        assert isinstance(calls.original, RUN.Unknown) and isinstance(calls.copies, RUN.Unknown), calls
+    spans, calls = got[-1]
+    assert not isinstance(spans, RUN.Unknown) and len(spans) == 1, spans
+    assert not isinstance(calls.copies, RUN.Unknown)
+
+
+def test_a_time_varying_group_rate_is_unknown_not_a_compile_abort(monkeypatch, needs_solver) -> None:
+    """Read a17c742f, finding 7: a group rate that reads time has no concrete value at a frame; the read answers
+    `Unknown` for the group's objects and the compile goes on."""
+    from palladion import expr as X
+
+    x = P.Dot()
+    s = TL.Scene(fps=10)
+    s.add(x)
+    s.timeline = TL.Sequential(P.AnimationGroup(W(1), group=x, rate_func=lambda p: X.time()), W(1))
+    spans, calls = asked(monkeypatch, s, lambda c: (c.release_spans(x.node), c.release_calls(x)))
+    assert isinstance(spans, RUN.Unknown) and "rate function other than linear" in spans.reason
+    assert isinstance(calls.original, RUN.Unknown) and isinstance(calls.copies, RUN.Unknown)
+
+
+def test_the_probe_is_restored_when_the_compile_refuses(monkeypatch) -> None:
+    """Read a17c742f, finding 9: `asked` leaves `_emit_updaters` as it found it however the compile ends."""
+    real = Mobject.__dict__["_emit_updaters"]
+    s = TL.Scene(fps=10)
+    x = P.Dot()
+    s.add(x)
+    s.timeline = TL.Sequential(P.Wait(1, frozen_frame=True), P.Wait(1))
+    with pytest.raises(ValueError, match="frozen_frame"):
+        asked(monkeypatch, s, lambda c: c.release_spans(x.node))
+    assert Mobject.__dict__["_emit_updaters"] is real
+
+
+def test_admission_entries_are_exact_classes_that_exist() -> None:
+    """Every entry of the admission names a class the SDK has, by its exact module and name, so a subclass or a
+    renamed class is not admitted by accident; every leaf entry other than Wait states its flags."""
+    import importlib
+
+    for path, (role, backing) in RUN.ADMISSION.items():
+        mod, _, name = path.rpartition(".")
+        assert getattr(importlib.import_module(mod), name).__qualname__ == name, path
+        assert role in ("leaf", "group", "structure") and backing
+        if role == "leaf" and name != "Wait":
+            assert path in RUN.LEAF_FLAGS, path
