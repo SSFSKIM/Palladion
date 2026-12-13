@@ -1,0 +1,102 @@
+{
+ "grammar": "oracle-v1.0",
+ "updater": {
+  "signature": "(m, dt)",
+  "body": "m.shift(RIGHT * dt * 0.1)",
+  "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"
+ },
+ "features": {
+  "leaves": [
+   "Wait",
+   "FadeIn",
+   "FadeOut",
+   "Create",
+   "Write",
+   "Indicate",
+   "Rotate",
+   "MoveAlongPath",
+   "Transform",
+   "ReplacementTransform",
+   "TransformMatchingShapes",
+   "FadeTransform",
+   "Alias",
+   "Novel",
+   ".animate"
+  ],
+  "groups": [
+   "AnimationGroup",
+   "Succession",
+   "LaggedStart",
+   "Structural",
+   "MyParallel",
+   "MySequential",
+   "LaggedStartMap"
+  ],
+  "wrappers": [
+   "ChangeSpeed"
+  ],
+  "flags": [
+   "introducer",
+   "remover",
+   "suspend_mobject_updating"
+  ],
+  "nesting depth": 4,
+  "plays": [
+   1,
+   3
+  ],
+  "items per play": [
+   1,
+   4
+  ],
+  "pins": [
+   "at",
+   "until",
+   "root",
+   "member"
+  ],
+  "presence": [
+   "add",
+   "remove"
+  ],
+  "watched": [
+   "x (stateful)",
+   "g (VGroup) and g0",
+   "y (target or operand only)",
+   "w (named by no animation)"
+  ],
+  "fps": [
+   10,
+   30,
+   60
+  ],
+  "observed": [
+   "calls per frame per object and copy, with dt and source",
+   "suspension flag",
+   "scene list, foreground, draw list after list_update",
+   "watched families"
+  ],
+  "stage C (v1)": [
+   "add_foreground_mobjects",
+   "remover shorter than a frame",
+   "remover of what nothing showed",
+   "unequal Parallel leaves that introduce or remove",
+   "FadeTransform with a key beside another introduction",
+   "chains of ReplacementTransform"
+  ],
+  "v2 (absent)": [
+   "two .animate of one object in one play",
+   "Transform's inserted copies after the play",
+   "the frozen-Wait rule (dt-less updaters)"
+  ],
+  "updater": {
+   "signature": "(m, dt)",
+   "body": "m.shift(RIGHT * dt * 0.1)",
+   "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"
+  }
+ },
+ "named": "shapes.py: the seventeen shapes, stage C's five criticals, the 13-replacement chain",
+ "seeds_run": [],
+ "counts": {},
+ "goldens": []
+}

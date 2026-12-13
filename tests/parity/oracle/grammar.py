@@ -1,0 +1,355 @@
+"""The generated oracle's grammar (C3 V10, oracle v1, 2026-12-13): a case is a small JSON tree, drawn by a seeded
+sampler, that renders to the pinned release's spelling (`release_program`) and to the SDK's (`sdk_text`, a stub until
+the adapter lands). Nothing here imports Manim; `release.py` plays a case under the pinned venv.
+
+A case:
+
+- `id`, `version` (GRAMMAR_VERSION), `seed` (None for a named case), `fps` (10, 30 or 60).
+- `objects`: `{name: spec}`; a spec is `{"cls": "Dot" | "Square" | "Circle" | "Triangle", "at": [x, y]}` or
+  `{"cls": "VGroup", "of": [child names]}` (children are objects of their own).
+- `watched`: names carrying the watched updater. In v1 every watched updater takes `dt` (`UPDATER`): a Wait freezes
+  when no updater on the scene names `dt`, and v1 does not mix the two (the freezing case is v2's).
+- `setup`: steps before the first play; `timeline`: the steps; `tail`: seconds of the closing wait (0 for none).
+  A step is `{"op": "add" | "remove" | "add_foreground", "objs": [...]}`, `{"op": "wait", "t": s}` (a root Wait),
+  or `{"op": "play", "items": [node, ...], "pin": None | {"at": s} | {"until": s}}` (a root play; several items
+  are the SDK's `Parallel`). A root pin is relative to the scene's start, spelled on the release as the wait that
+  leads to it (from the release's own clock, `renderer.time`).
+- A node is one of
+  - `{"k": "leaf", "cls": C, "objs": [subjects], "target": name | None, "args": [text], "kw": {...}}`;
+  - `{"k": "animate", "obj": name, "method": "shift" | "scale" | "set_color", "args": [text], "kw": {...}}`;
+  - `{"k": "group", "cls": "AnimationGroup" | "Succession" | "LaggedStart" | "Structural" | "MyParallel" |
+    "MySequential", "members": [node, ...], "kw": {...}}` (`kw["group"]`: a name or "empty", an empty `Group()`;
+    "Structural" is the release's form of an inner `Parallel`: `group=Group()`, suspension off);
+  - `{"k": "map", "cls": "LaggedStartMap", "leaf": C, "over": name, "kw": {...}}`;
+  - `{"k": "wrap", "cls": "ChangeSpeed", "speedinfo": [[t, v], ...], "member": node, "kw": {...}}`;
+  any node may carry `"pin": {"at": s}` or `{"until": s}` relative to its parent's start, spelled on the release
+  as `Succession(Wait(gap), node)`. `kw` values are numbers, booleans, the rate names in RATES or object names
+  (for `group`). A FadeTransform leaf may carry `"key"`, the SDK's name for its copy (the release has none).
+"""
+
+from __future__ import annotations
+
+import json
+import random
+
+GRAMMAR_VERSION = "oracle-v1.0"
+UPDATER = {"signature": "(m, dt)", "body": "m.shift(RIGHT * dt * 0.1)",
+           "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"}
+FPS = (10, 30, 60)
+# CLOCK reads the scene's clock (time-varying); IDENTITY is an author's `lambda t: t`, which Manim's own `linear`
+# is not: `linear` clamps to [0, 1] (`unit_interval`), and under a group's run_time=0 (alpha = t / 0, inf) that
+# decides whether the members run (shape 6)
+RATES = {"linear": "linear", "smooth": "smooth", "clock": "CLOCK", "identity": "IDENTITY"}
+LEAVES = ("Wait", "FadeIn", "FadeOut", "Create", "Write", "Indicate", "Rotate", "MoveAlongPath", "Transform",
+          "ReplacementTransform", "TransformMatchingShapes", "FadeTransform", "Alias", "Novel")
+MORPHS = ("Transform", "ReplacementTransform", "TransformMatchingShapes", "FadeTransform")
+GROUPS = ("AnimationGroup", "Succession", "LaggedStart", "Structural", "MyParallel", "MySequential")
+# the release's default run times of the leaves the sampler leaves unset (checked against Manim by release.py)
+DEFAULT_RT = {"Wait": 1.0, "FadeIn": 1.0, "FadeOut": 1.0, "Create": 1.0, "Write": 1.0, "Indicate": 1.0,
+              "Rotate": 1.0, "MoveAlongPath": 1.0, "Transform": 1.0, "ReplacementTransform": 1.0,
+              "TransformMatchingShapes": 1.0, "FadeTransform": 1.0, "Alias": 1.0, "Novel": 1.0, "animate": 1.0}
+DEFAULT_LAG = {"AnimationGroup": 0.0, "Succession": 1.0, "LaggedStart": 0.05, "Structural": 0.0,
+               "MyParallel": 0.0, "MySequential": 1.0, "LaggedStartMap": 0.05}
+# v1's features, listed in the manifest as present or not
+FEATURES = {
+    "leaves": list(LEAVES) + [".animate"], "groups": list(GROUPS) + ["LaggedStartMap"], "wrappers": ["ChangeSpeed"],
+    "flags": ["introducer", "remover", "suspend_mobject_updating"], "nesting depth": 4, "plays": [1, 3],
+    "items per play": [1, 4], "pins": ["at", "until", "root", "member"], "presence": ["add", "remove"],
+    "watched": ["x (stateful)", "g (VGroup) and g0", "y (target or operand only)", "w (named by no animation)"],
+    "fps": list(FPS), "observed": ["calls per frame per object and copy, with dt and source", "suspension flag",
+                                   "scene list, foreground, draw list after list_update", "watched families"],
+    "stage C (v1)": ["add_foreground_mobjects", "remover shorter than a frame", "remover of what nothing showed",
+                     "unequal Parallel leaves that introduce or remove", "FadeTransform with a key beside another "
+                     "introduction", "chains of ReplacementTransform"],
+    "v2 (absent)": ["two .animate of one object in one play", "Transform's inserted copies after the play",
+                    "the frozen-Wait rule (dt-less updaters)"],
+    "updater": UPDATER,
+}
+
+POOL = {  # every sampled case draws from this pool; named cases build their own
+    "x": {"cls": "Dot", "at": [0, 0]}, "g": {"cls": "VGroup", "of": ["g0", "g1"]},
+    "g0": {"cls": "Dot", "at": [1, 1]}, "g1": {"cls": "Dot", "at": [1, -1]}, "y": {"cls": "Dot", "at": [-2, -1]},
+    "w": {"cls": "Dot", "at": [0, -2]}, "a": {"cls": "Square", "at": [-3, 1]}, "b": {"cls": "Circle", "at": [3, 1]},
+    "c": {"cls": "Triangle", "at": [0, 2]}, "z": {"cls": "Dot", "at": [2, 2]},
+}
+WATCHED = ["x", "g", "g0", "y", "w"]
+SUBJECTS = ["x", "g", "a", "b", "c", "z"]  # y is reached only as a target, w by nothing
+TARGETS = ["y", "a", "b", "c", "z"]
+RUN_TIMES = (0.35, 0.5, 0.77, 1.0, 1.3, 2.05)
+# draw weights: the commonest classes of the owner's core scenes (playlist run, 09:22Z) most often; the author-class
+# templates (shapes 11 to 13), which the SDK answers `Unknown`, rarely
+LEAF_W = {"Wait": 5, "FadeIn": 6, "FadeOut": 4, "Create": 3, "Write": 3, "Indicate": 3, "Rotate": 1,
+          "MoveAlongPath": 1, "Transform": 2, "ReplacementTransform": 2, "TransformMatchingShapes": 1,
+          "FadeTransform": 1.5, "Alias": 0.3, "Novel": 0.3}
+GROUP_W = {"AnimationGroup": 3, "Succession": 2, "LaggedStart": 3, "Structural": 2, "MyParallel": 0.3,
+           "MySequential": 0.3}
+
+
+def _pick(r, w):
+    return r.choices(list(w), weights=list(w.values()))[0]
+
+
+# ---- spelling
+def _kw(kw: dict) -> str:
+    out = []
+    for k, v in kw.items():
+        if k == "group":
+            v = "Group()" if v == "empty" else v
+        elif k == "rate_func":
+            v = RATES[v]
+        else:
+            v = repr(v)
+        out.append(f"{k}={v}")
+    return ", ".join(out)
+
+
+def _join(*parts) -> str:
+    return ", ".join(p for p in parts if p)
+
+
+def release_text(n: dict) -> str:
+    """The node's release spelling, an expression over the objects and the release namespace (release.NS)."""
+    t = _bare(n)
+    pin = n.get("pin")
+    if pin:
+        gap = pin["at"] if "at" in pin else pin["until"] - duration(n)
+        t = f"Succession(Wait({gap!r}), {t})"
+    return t
+
+
+def _bare(n: dict) -> str:
+    k = n["k"]
+    if k == "leaf":
+        ops = list(n.get("objs", []))
+        if n.get("target"):
+            ops.append(n["target"])
+        return f"{n['cls']}({_join(', '.join(ops), ', '.join(n.get('args', [])), _kw(n.get('kw', {})))})"
+    if k == "animate":
+        return f"{n['obj']}.animate({_kw(n.get('kw', {}))}).{n['method']}({', '.join(n.get('args', []))})"
+    if k == "group":
+        cls, kw = n["cls"], dict(n.get("kw", {}))
+        if cls == "Structural":
+            cls, kw = "AnimationGroup", {**kw, "group": "empty", "suspend_mobject_updating": False}
+        return f"{cls}({_join(', '.join(release_text(m) for m in n['members']), _kw(kw))})"
+    if k == "map":
+        return f"LaggedStartMap({_join(n['leaf'], n['over'], _kw(n.get('kw', {})))})"
+    if k == "wrap":
+        si = "{" + ", ".join(f"{a!r}: {b!r}" for a, b in n["speedinfo"]) + "}"
+        return f"ChangeSpeed({_join(release_text(n['member']), 'speedinfo=' + si, _kw(n.get('kw', {})))})"
+    raise ValueError(k)
+
+
+def release_program(case: dict) -> list[dict]:
+    """The release's steps: setup, then the timeline, then the closing wait. A play is
+    `{"op": "play", "texts": [...], "pin": ...}`, played by release.py with the pin's leading wait."""
+    steps = []
+    for s in case.get("setup", []) + case["timeline"]:
+        if s["op"] == "play":
+            steps.append({"op": "play", "texts": [release_text(n) for n in s["items"]], "pin": s.get("pin")})
+        else:
+            steps.append(dict(s))
+    if case.get("tail"):
+        steps.append({"op": "wait", "t": case["tail"]})
+    return steps
+
+
+def release_lines(case: dict) -> list[str]:
+    """The release program as an author would write it (for reading; release.py plays `release_program`)."""
+    out = []
+    for s in release_program(case):
+        if s["op"] == "play":
+            if s["pin"]:
+                out.append(f"self.wait(<to {s['pin']}>)")
+            out.append(f"self.play({', '.join(s['texts'])})")
+        elif s["op"] == "wait":
+            out.append(f"self.wait({s['t']!r})")
+        else:
+            meth = "add_foreground_mobjects" if s["op"] == "add_foreground" else s["op"]
+            out.append(f"self.{meth}({', '.join(s['objs'])})")
+    return out
+
+
+def sdk_text(case: dict) -> str:
+    """The SDK spelling (stub until the adapter lands): `Sequential(<play>, ..., Wait(tail))`, a play of several
+    items a `Parallel`, pins as `.at` / `.until`, the structural group a `Parallel`, a FadeTransform's key kept."""
+    def node(n):
+        k = n["k"]
+        if k == "group" and n["cls"] == "Structural":
+            t = f"Parallel({', '.join(node(m) for m in n['members'])})"
+        elif k == "group":
+            t = f"{n['cls']}({_join(', '.join(node(m) for m in n['members']), _kw(n.get('kw', {})))})"
+        elif k == "wrap":
+            si = "{" + ", ".join(f"{a!r}: {b!r}" for a, b in n["speedinfo"]) + "}"
+            t = f"ChangeSpeed({node(n['member'])}, speedinfo={si})"
+        elif k == "leaf" and n.get("key"):
+            t = _bare(n)[:-1] + f", key={n['key']!r})"
+        else:
+            t = _bare(n)
+        pin = n.get("pin")
+        if pin:
+            t += f".at({pin['at']!r})" if "at" in pin else f".until({pin['until']!r})"
+        return t
+    parts = []
+    for s in case["timeline"]:
+        if s["op"] == "play":
+            t = node(s["items"][0]) if len(s["items"]) == 1 else f"Parallel({', '.join(node(n) for n in s['items'])})"
+            pin = s.get("pin")
+            if pin:
+                t += f".at({pin['at']!r})" if "at" in pin else f".until({pin['until']!r})"
+            parts.append(t)
+        elif s["op"] == "wait":
+            parts.append(f"Wait({s['t']!r})")
+        else:
+            parts.append(f"<{s['op']} {', '.join(s['objs'])}>")
+    if case.get("tail"):
+        parts.append(f"Wait({case['tail']!r})")
+    return f"Sequential({', '.join(parts)})"
+
+
+# ---- the release's lengths (Manim's arithmetic; release.py asserts each against the built animation)
+def duration(n: dict) -> float | None:
+    """A node's run time as the release computes it, or None where v1 does not model it (ChangeSpeed off unit
+    speed). A pin adds its leading wait."""
+    d = _dur(n)
+    pin = n.get("pin")
+    if pin and d is not None:
+        d = (pin["at"] + d) if "at" in pin else max(pin["until"], d)
+    return d
+
+
+def _dur(n: dict) -> float | None:
+    k, kw = n["k"], n.get("kw", {})
+    if "run_time" in kw:
+        return float(kw["run_time"])
+    if k in ("leaf", "animate"):
+        return DEFAULT_RT[n.get("cls", "animate")]
+    if k == "wrap":
+        return _dur(n["member"]) if all(v == 1 for _t, v in n["speedinfo"]) else None
+    if k == "map":
+        lag = kw.get("lag_ratio", DEFAULT_LAG["LaggedStartMap"])
+        return _lagged([1.0] * 2, lag)  # v1 maps only over g, of two children
+    lag = kw.get("lag_ratio", DEFAULT_LAG[n["cls"]])
+    ds = [duration(m) for m in n["members"]]
+    return None if any(d is None for d in ds) else _lagged(ds, lag)
+
+
+def _lagged(ds, lag):
+    t, end = 0.0, 0.0
+    for d in ds:
+        end = max(end, t + d)
+        t += lag * d
+    return end
+
+
+# ---- the sampler
+def sample(seed: int) -> dict:
+    """One case from `random.Random(seed)` and nothing else."""
+    r = random.Random(seed)
+    fps = r.choice(FPS)
+    present = [o for o in ("x", "g", "y", "a", "b", "c", "z") if r.random() < 0.6] + ["w"]
+    setup = [{"op": "add", "objs": present}]
+    if r.random() < 0.25:
+        fg = r.sample(present, min(len(present), r.choice((1, 2))))
+        setup.append({"op": "add_foreground", "objs": fg})
+    timeline = []
+    t_nom = 0.0
+    chain = r.random() < 0.12
+    if chain:  # a chain of ReplacementTransform across plays: a -> b -> c -> z -> a ...
+        k = r.randint(2, 6)
+        seq = ["a", "b", "c", "z"]
+        for i in range(k):
+            src, dst = seq[i % 4], seq[(i + 1) % 4]
+            timeline.append({"op": "play", "items": [_leaf("ReplacementTransform", [src], dst, r, fps)], "pin": None})
+    for _ in range(r.randint(1, 3)):
+        u = r.random()
+        if u < 0.15:
+            timeline.append({"op": r.choice(("add", "remove")), "objs": [r.choice(SUBJECTS)]})
+        elif u < 0.3:
+            timeline.append({"op": "wait", "t": r.choice(RUN_TIMES)})
+        items = [_node(r, fps, depth=1) for _ in range(r.randint(1, 4))]
+        pin = None
+        if r.random() < 0.12:
+            pin = {"at": round(t_nom + r.choice((0.3, 1.0)), 3)}
+        timeline.append({"op": "play", "items": items, "pin": pin})
+        ds = [duration(n) for n in items]
+        t_nom = (pin["at"] if pin else t_nom) + (max(ds) if all(d is not None for d in ds) else 3.0)
+    return {"id": f"v1-{seed}", "version": GRAMMAR_VERSION, "seed": seed, "fps": fps, "objects": dict(POOL),
+            "watched": list(WATCHED), "updater": UPDATER["signature"], "setup": setup, "timeline": timeline,
+            "tail": 1.0}
+
+
+def _rt(r, fps):
+    u = r.random()
+    if u < 0.1:
+        return round(0.5 / fps, 4)  # shorter than a frame
+    return r.choice(RUN_TIMES)
+
+
+def _leaf(cls, objs, target, r, fps, **kw):
+    n = {"k": "leaf", "cls": cls, "objs": objs, "target": target, "args": [], "kw": {"run_time": _rt(r, fps), **kw}}
+    if cls == "Rotate":
+        n["args"] = ["1.0"]
+    elif cls == "MoveAlongPath":
+        n["args"] = ["Line(LEFT, RIGHT)"]
+    return n
+
+
+def _node(r, fps, depth):
+    u = r.random()
+    if depth < 4 and u < 0.25:
+        cls = _pick(r, GROUP_W)
+        kw = {}
+        if r.random() < 0.4:
+            kw["lag_ratio"] = r.choice((0.0, 0.3, 1.0))
+        if r.random() < 0.3:
+            kw["group"] = r.choice(SUBJECTS + ["empty"])
+        if r.random() < 0.3:
+            kw["rate_func"] = r.choice(tuple(RATES))
+        if r.random() < 0.2:
+            kw["run_time"] = r.choice(RUN_TIMES)
+        if r.random() < 0.2 and cls != "Structural":
+            kw["suspend_mobject_updating"] = r.random() < 0.5
+        members = [_node(r, fps, depth + 1) for _ in range(r.randint(1, 3))]
+        if r.random() < 0.15:  # a zero-length member
+            members[0] = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": 0}}
+        n = {"k": "group", "cls": cls, "members": members, "kw": kw}
+    elif depth < 4 and u < 0.33:
+        n = {"k": "wrap", "cls": "ChangeSpeed", "member": _node(r, fps, depth + 1),
+             "speedinfo": r.choice(([[0, 1], [1, 1]], [[0, 0.5], [1, 1.5]], [[0, 1], [0.5, 2], [1, 1]])), "kw": {}}
+    elif u < 0.36:
+        n = {"k": "map", "cls": "LaggedStartMap", "leaf": "Indicate", "over": "g",
+             "kw": {"run_time": r.choice(RUN_TIMES)}}
+    elif u < 0.5:
+        n = {"k": "animate", "obj": r.choice(SUBJECTS), "method": r.choice(("shift", "scale", "set_color")),
+             "args": [], "kw": {"run_time": r.choice(RUN_TIMES)}}
+        n["args"] = {"shift": ["RIGHT"], "scale": ["1.5"], "set_color": ["RED"]}[n["method"]]
+    else:
+        cls = _pick(r, LEAF_W)
+        if cls == "Wait":
+            n = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": _rt(r, fps)}}
+        elif cls in MORPHS:
+            s = r.choice(SUBJECTS)
+            n = _leaf(cls, [s], r.choice([t for t in TARGETS if t != s]), r, fps)
+            if cls == "FadeTransform" and r.random() < 0.5:
+                n["key"] = "k"
+        elif cls == "Novel":
+            n = _leaf(cls, [r.choice(SUBJECTS)], r.choice(TARGETS), r, fps)
+        else:
+            objs = [r.choice(SUBJECTS)]
+            if cls == "FadeOut" and r.random() < 0.25:
+                objs = sorted(set(objs + [r.choice(SUBJECTS)]))
+            n = _leaf(cls, objs, None, r, fps)
+        if r.random() < 0.1 and cls != "Wait":
+            n["kw"]["suspend_mobject_updating"] = r.random() < 0.5
+        if r.random() < 0.05 and cls not in ("Wait",):
+            n["kw"][r.choice(("introducer", "remover"))] = r.random() < 0.5
+    if depth > 1 and r.random() < 0.08:
+        if n["k"] == "leaf" and r.random() < 0.5:
+            n["pin"] = {"until": round(duration(n) + r.choice((0.3, 0.5)), 3)}
+        else:
+            n["pin"] = {"at": r.choice((0.3, 1.0))}
+    return n
+
+
+def dumps(case: dict) -> str:
+    return json.dumps(case, sort_keys=True, separators=(",", ":"))
