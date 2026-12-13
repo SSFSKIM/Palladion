@@ -25,8 +25,16 @@
 # kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
 # graph-cost's threaded warming met under validation (the salted class made by the cost arm's own pool on 4 and on 8
 # threads, each on a fixed salt of its own: none refused, all distinct, no backend error, then the snapshot warmed and
-# dispatched to the shipped class's digest), so it runs unvalidated nowhere it has not passed validated; beside them,
-# recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
+# dispatched to the shipped class's digest), so it runs unvalidated nowhere it has not passed validated; graph-cost's
+# memory arms met under validation (GraphCheck.MemoryArmsWriteTheSameBytes): every graph GraphCostMemory.* times, at
+# its own size, once each, on a validated device per line (as the cost arm opens them) in the poison mode (every
+# product filled with a pattern when bound, so a pass reading rows no pass wrote cannot read a stale copy of the right
+# bytes), each line's forms writing the same bytes, edges included: a chain cycled over two and over three scratch
+# products against a new product per pass, a banded chain whose strips carry the halo of the package frame filter (a
+# neighbourhood pass, clamping at the frame's true edges) against the whole frame, and each of the first-touch arm's
+# distinct outputs against the same-buffer form's, so they run unvalidated nowhere they have not passed validated;
+# beside them, recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused
+# chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
 # and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
 # run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/) after clearing every inherited validation,
@@ -131,7 +139,22 @@ timeout = 30
 # 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
 # rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
-# case, and each case prints the modules it used. Every warming line gives modules, pipelines, the time, its salt and
+# case, and each case prints the modules it used.
+# Last, the memory arms (GraphCostMemory.*, cpp/graph/check/memory_arms.h), on the shipped modules:
+# first touch, at 1280x720 and 1920x1080, 20 dispatches of g.mad.h16 each with its own input and
+# output, every input written before the first timestamp, beside today's same-buffer form; a chain of 20 passes, each
+# reading the product the one before wrote and writing into products cycled over two or over three, against a new
+# product per pass, at binary16 and binary32 per channel and at 1280x720, 1920x1080 and 2560x1440, and once at 1920x1080
+# binary16 with the package frame filter (the max over radius 2: a pass that reads a neighbourhood; g.blur takes no
+# region) at pass 10; and that chain cycled over two at 2560x1440 and 3840x2160, the whole frame against strips, each
+# strip taken through every pass before the next, its working set with its halo within a quarter of the bytes one
+# 1920x1080 g.mad.h16 dispatch reads and writes, the passes before the filter covering the strip's rows and the
+# filter's halo, clipped at the frame's edges, where the filter clamps. Each line prints its forms' medians per pass
+# (or per dispatch), the bytes read and written and the rate they imply, for the bands the strip count, the halo in
+# texels and the bytes with and without it, and how memory was kept apart (each product a slot of its own in one
+# graph, none transient: the layer never puts two slots of a graph in the same memory); each form's outputs are read
+# back after the second timestamp and their digests printed, and a line whose forms, or a form whose rounds, wrote
+# different bytes fails. Every warming line gives modules, pipelines, the time, its salt and
 # the caches in play; the driver's cache is switched by the variables NVIDIA's README documents, pointed at a directory
 # of the job's own, and after each L4 launch the job says whether that directory stayed empty, so the label is the
 # run's; Metal's system shader cache has no switch and its lines say so. One cost lock (flock(2), inherited by every

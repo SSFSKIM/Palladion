@@ -33,8 +33,8 @@
 #      becomes its name and its validation mode, and no absolute path and no NAME=value assignment passes. The
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
 #
-# cost: the cost cases (Sizes/GraphCost.*, and the warming arms GraphCostWarm.*, GraphCostWarmCache.*,
-#   Threads/GraphCostWarmThreads.*) on the host's GPU executor alone (metal on macOS, vulkan on Linux; never on the
+# cost: the cost cases (Sizes/GraphCost.*, the warming arms GraphCostWarm.*, GraphCostWarmCache.*,
+#   Threads/GraphCostWarmThreads.*, and the memory arms GraphCostMemory.*) on the host's GPU executor alone (metal on macOS, vulkan on Linux; never on the
 #   linux role's CPU driver), WITHOUT validation, run directly (not through the battery), as a sequence of launches,
 #   each a process of its own so no arm inherits another's compiled state. A cold arm warms the salted copy of the class
 #   (cpp/graph/check/salt.h) under a salt drawn here for it, at least 0xF0000000, so its code is new to every cache:
@@ -47,7 +47,7 @@
 #   processes and after them, the layer's cache empty then full on one salt, then the text-to-library step alone in the
 #   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, one and a half times one
 #   set's footprint, set for its five processes only: a control, salt C then C again, then salt A, B, A again); on
-#   macOS the offline arm (below); and last the kernels' cases.
+#   macOS the offline arm (below); then the kernels' cases; and last the memory arms (cpp/graph/check/memory_arms.h).
 #    - The offline arm (macOS): the twelve salted modules' Metal text on a salt of its own, written by the binary
 #      (GraphCostMsl.*), compiled by Apple's command-line tools as a build would, `xcrun -sdk macosx metal -c
 #      -fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast [-std=<setting>]` then `metallib`,
@@ -380,9 +380,9 @@ families() {
   awk '/^[^ ]/{f=$1; sub(/\.$/, "", f); order[++k]=f; next} /^  /{n[f]++}
        END{for(i=1;i<=k;i++) print order[i], n[order[i]]+0}' <<<"$listing"
 }
-every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*'
+every='Sizes/GraphCost.*:GraphCostWarm.*:GraphCostWarmCache.*:Threads/GraphCostWarmThreads.*:GraphCostMemory.*'
 families "$every" > "$private/families" || { echo "run_graph_check.sh: the binary's test listing failed" >&2; exit 1; }
-for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads; do
+for want in Sizes/GraphCost GraphCostWarm GraphCostWarmCache Threads/GraphCostWarmThreads GraphCostMemory; do
   grep -q "^$want [1-9]" "$private/families" || { echo "run_graph_check.sh: the binary lists no $want test" >&2; exit 1; }
 done
 # On macOS the archive arm's binary, graph-cost-coldcache, built beside graph-check (cpp/graph/check/CMakeLists.txt).
@@ -1019,5 +1019,6 @@ else
     tee -a "$out/graph-cost.log"
 fi
 launch "the kernels" 'Sizes/GraphCost.*' off
+launch "the memory arms" 'GraphCostMemory.*' off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
 exit "$rc"
