@@ -3,7 +3,10 @@ intervals, constraints, clips, presence steps and paint order, at the hand-over.
 
 It runs inside the core's transaction (`Scene.compiling(also=...)`), writes the wire,
 and rolls everything back, so the scene is left as it was and can be emitted again.
-The solve stays the build's: nothing here places anything in time.
+The solve is the build's. On the default clock the compile consults the same solver on
+its timing table once the intervals and pins are written (`solve.solved_frames`, the
+solve page's B1 and B3), where the scene-list model has a `Parallel` to order, and at its
+end asserts that the later requirements moved no interval it read.
 
 **Intervals.** A leaf is a beat of its length; `Sequential` and `Parallel` are the
 core's groups; a lagged group (`AnimationGroup`, `LaggedStart`, `LaggedStartMap`) is
@@ -43,6 +46,7 @@ from palladion.ir.schema_fb import ExprOp
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
 from . import owners
+from . import solve
 from .presence import PresenceMixin, _Event, _name
 
 INT64_MAX = T.INT64_MAX
@@ -131,14 +135,16 @@ class _Place:
     index: int
 
 
-def wire(scene, arm=None) -> bytes:
+def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
-    default, is the tree's, with the scene-list model's verdicts computed beside it."""
+    default, is the tree's, with the scene-list model's verdicts computed beside it.
+    `for_build`: the compile refuses where its order needs a solver and none answers
+    (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
     try:
-        compiler = Compiler(scene, arm)
+        compiler = Compiler(scene, arm, for_build=for_build)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
@@ -146,7 +152,10 @@ def wire(scene, arm=None) -> bytes:
             from .view import emit
 
             emit(scene, compiler)
-            raise _Rollback(core.to_wire())
+            out = core.to_wire()
+            compiler.check_solve(out)  # after presence and every other writer (the solve page's B3)
+            compiler.__dict__["_compiled"] = True  # the table is rolled back from here: no solve to read
+            raise _Rollback(out)
     except _Rollback as done:
         return done.wire
     finally:
@@ -169,9 +178,10 @@ def _current(cur):
 
 
 class Compiler(PresenceMixin):
-    def __init__(self, scene, arm=None):
+    def __init__(self, scene, arm=None, *, for_build: bool = False):
         self.s, self.core = scene, scene.core
         self.arm = arm
+        self.for_build = for_build
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
             raise TypeError(f"scene.timeline is a Sequential, Parallel or animation, not "
@@ -181,10 +191,6 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
-        # Per timeline item, which owners Manim's clean-up has written into by its start and
-        # what each holds then (`owners.py`): the timeline as authored, played once through
-        # Manim's scene lists. Its one consumer is `owners.refuse`, at the start of `compile`.
-        self.owners = owners.table(self)
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
@@ -198,6 +204,240 @@ class Compiler(PresenceMixin):
         self.freezes: list = []  # (item, node, property, interval): a followed property its animation holds
         self.order = 0  # the timeline's order of events, for paint slots
         self.current: Item | None = None
+
+    @property
+    def owners(self) -> owners.Owners:
+        """Per timeline item, which owners Manim's clean-up has written into by its start and
+        what each holds then (`owners.py`): the timeline as authored, played once through
+        Manim's scene lists. The compile makes it once the solve is read (`compile`, step
+        4), and its one consumer is `owners.refuse`, there; asked of a compiler that has not
+        compiled, it is made then, from the tree alone."""
+        got = self.__dict__.get("_owners")
+        if got is None:
+            got = self.__dict__["_owners"] = owners.table(self)
+        return got
+
+    # -- the build's solve (the solve page; `solve.py`) -----------------------------------
+    def _manim_clock(self) -> bool:
+        """Whether the scene runs on Manim's frame clock (`frame_clock`), where no solve is
+        asked (the solve page's B1)."""
+        return self.frame_clock == "manim"
+
+    def _will_solve(self) -> bool:
+        """Whether step 3 reads a solve: the default clock, something only solved frames order
+        (`_needs_solve`), and a solver to ask."""
+        return not self._manim_clock() and _needs_solve(self.root_item) and solve.tool() is not None
+
+    def _solve_now(self) -> None:
+        """Step 3 of the compile on the default clock: the solve of the timing table as it
+        stands, asked once, where the scene-list model has something only solved frames
+        order (`_needs_solve`). Without a solver the model answers from the tree, as
+        before the solve was asked (`solve.py`)."""
+        if self._manim_clock() or not _needs_solve(self.root_item):
+            return
+        self.__dict__["_asked_solve"] = True
+        got = self._read_solve(self.core.timing_wire)
+        if got is not None:
+            self.__dict__["_model_solved"] = {k: got.intervals[i] for k, i in self._interval_indices().items()}
+        elif self.for_build:
+            raise solve.NoSolverAnswered(solve.why_missing())
+
+    @property
+    def order_route(self) -> str:
+        """How the scene-list model orders this compile's `Parallel`s: "solved" (the solver
+        answered at step 3), "windows" (an order needed the solve and no solver was found,
+        so the model answered from the tree's proved windows, as before the solve was
+        asked), "refused" (the solver answered with a refusal, `solve.SolveRefused`, which
+        the compile raises), or "none" (no `Parallel` asked an order, or the compile has not
+        reached step 3)."""
+        if "_solve_refused" in self.__dict__:  # any read of the solve, step 3's, a later one or the end check's
+            return "refused"
+        if self.model_frames() is not None:
+            return "solved"
+        return "windows" if self.__dict__.get("_asked_solve") else "none"
+
+    def _interval_indices(self) -> dict:
+        """`id(item) -> its interval's index in the core's table`, for every item with one."""
+        index = {id(iv): i for i, iv in enumerate(self.core.intervals())}
+        return {k: index[id(iv)] for k, iv in self.intervals.items() if id(iv) in index}
+
+    def _ask_solver(self, wire):
+        """The solver's answer for `wire` (bytes, or a callable that writes them, so nothing is
+        written where no solver is found), classified as every read of the solve classifies
+        it: None where no solver is found; `solve.NoSolverAnswered` in a build where the
+        solver cannot read the wire (`solve.unreadable`); any other refusal `SolveRefused`,
+        with `order_route` "refused". Stores nothing else."""
+        if solve.tool() is None:
+            return None
+        try:
+            return solve.solved_frames(wire() if callable(wire) else wire)
+        except solve.SolverMissing:
+            return None
+        except solve.SolveRefused as e:
+            if self.for_build and solve.unreadable(e):  # a solver that cannot read the wire answers nothing
+                self.__dict__["_asked_solve"] = True
+                raise solve.NoSolverAnswered(solve.why_missing(refused=e.code)) from e
+            self.__dict__["_solve_refused"] = e.code
+            raise
+
+    def _read_solve(self, wire):
+        """The solve of `wire` (the core's table as it stands; a callable that writes it, so
+        nothing is written where no solver is found), kept for every later read and for the
+        check at the end (`check_solve`); None where no solver is found."""
+        got = self._ask_solver(wire)
+        if got is None:
+            self.__dict__["_solver_missing"] = True
+            return None
+        ivs = self.core.intervals()
+        n = len(ivs)
+        if len(got.intervals) != n:
+            raise RuntimeError(f"internal: the solve gave {len(got.intervals)} intervals for a table of {n}")
+        self.__dict__["_solved"] = got
+        self.__dict__["_solved_ivs"] = list(ivs)  # what was read, by index (the transaction rolls the
+        # core's table back)
+        self.__dict__["_solved_index"] = {id(iv): i for i, iv in enumerate(ivs)}
+        return got
+
+    def model_frames(self) -> dict | None:
+        """The solved frames the scene-list model orders by: `id(item) -> (start, end)` of
+        every item with an interval, from the compile's step-3 solve; None where none was
+        read (no `Parallel` to order, Manim's frame clock, no solver, or not compiling)."""
+        return self.__dict__.get("_model_solved")
+
+    def _frames(self, need: bool = True):
+        """The solve read in this compile (`solve.SolvedFrames`), read now from the table as
+        it stands where step 3 asked none (the end check covers it as well). Without a
+        solver: `solve.SolverMissing` where `need`, else None. Under Manim's frame clock no
+        solve is read (the solve page's B1): None, as with no solver."""
+        if self._manim_clock():
+            if need:
+                raise RuntimeError("internal: the solve is asked under Manim's frame clock, which reads none")
+            return None
+        got = self.__dict__.get("_solved")
+        if got is None and not self.__dict__.get("_solver_missing"):
+            if self.__dict__.get("_compiled"):
+                raise RuntimeError("internal: the solve is read after the compile rolled its table back (ask "
+                                   "solved_frame while compiling)")
+            got = self._read_solve(self.core.timing_wire)
+        if got is None:
+            # a lazy read that finds no solver: the windows route (`order_route`), and a
+            # build is refused as at step 3 (a backstop: `_needs_solve` should have asked)
+            self.__dict__["_asked_solve"] = True
+            if self.for_build:
+                raise solve.NoSolverAnswered(solve.why_missing())
+        if got is None and need:
+            raise solve.SolverMissing("solved_frame reads the build's solve, and no pld-ir is found: build the "
+                                      "release preset, or set PALLADION_PLD_IR")
+        return got
+
+    def _interval_frames(self, iv, got) -> tuple | None:
+        """`iv`'s solved `(start, end)` from the solve `got`, or from a span made after it
+        (`_gap`); None where neither holds it."""
+        span = self.__dict__.get("_span_frames", {}).get(id(iv))
+        if span is not None:
+            return span
+        i = self.__dict__.get("_solved_index", {}).get(id(iv))
+        return None if i is None else got.intervals[i]
+
+    def require_solve(self) -> "solve.SolvedFrames":
+        """The build's solve of the table as it stands, read now where this compile has read
+        none (through the same read as step 3's, so the end check covers it), for a caller
+        that needs the solver's frames and no windows answer (V5's bake). After it returns,
+        `solved_frame` answers from the solver alone. With no solver it raises
+        `solve.SolverMissing`, or `solve.NoSolverAnswered` in a build; asked again, it
+        returns the same solve. Under Manim's frame clock no solve is read (the solve page's
+        B1), and it raises."""
+        if self._manim_clock():
+            raise NotImplementedError("require_solve under Manim's frame clock: no solve is read there; its frames "
+                                      "are the frame clock's own arithmetic, which the frame-clock plan gives")
+        got = self.__dict__.get("_solved")
+        if got is not None:
+            return got
+        if self.__dict__.get("_compiled"):
+            raise RuntimeError("internal: require_solve is asked after the compile rolled its table back (ask it "
+                               "while compiling)")
+        got = None if self.__dict__.get("_solver_missing") else self._read_solve(self.core.timing_wire)
+        if got is None:
+            if self.for_build:
+                raise solve.NoSolverAnswered(solve.why_missing())
+            raise solve.SolverMissing("require_solve reads the build's solve, and no pld-ir is found: build the "
+                                      "release preset, or set PALLADION_PLD_IR")
+        return got
+
+    def solved_frame(self, item, at: str) -> int:
+        """The solved frame of `item`'s "start" or "end" (the solve page's B6): any item
+        with an interval on the core, or an interval `suspension_spans` gave. Asked from
+        step 3 of the compile on (the intervals and pins written), on the default clock;
+        raises `solve.SolverMissing` where no solver is found."""
+        if at not in ("start", "end"):
+            raise ValueError(f"solved_frame: `at` is 'start' or 'end', not {at!r}")
+        if self._manim_clock():  # no solve under it; no caller asks it there yet
+            raise NotImplementedError("solved_frame under Manim's frame clock answers from its arithmetic times, "
+                                      "which the frame-clock plan gives")
+        if isinstance(item, T.Interval):
+            iv = item
+        else:
+            ivs = self.__dict__.get("intervals", {})
+            iv = ivs.get(id(item)) or ivs.get(id(self.stood.get(id(item), item)))
+            if iv is None:
+                raise ValueError(f"solved_frame: {type(item).__name__} has no interval on the core (a member of a "
+                                 "lagged group, or an item not on this timeline)")
+        got = self._frames(need=False)
+        if got is None:
+            return self._windows_frame(item, iv, at)
+        span = self._interval_frames(iv, got)
+        if span is None:
+            raise RuntimeError("internal: solved_frame is asked of an interval made after the solve was read")
+        return span[0] if at == "start" else span[1]
+
+    def _windows_frame(self, item, iv, at: str) -> int:
+        """`solved_frame` with no solver (the windows route): the frame the tree proves for
+        the point, where it proves exactly one (`_proved_frames`); else
+        `solve.WindowsRouteUnanswered`, naming the point."""
+        proved = self.__dict__.get("_proved")
+        if proved is None:
+            proved = self.__dict__["_proved"] = _proved_frames(self.root_item, self.core.frame)
+        got = None if isinstance(item, T.Interval) else proved.get(id(self.stood.get(id(item), item)))
+        lo, hi = (None, None) if got is None else got[0 if at == "start" else 1]
+        if lo is None or lo != hi:
+            what = iv.label if isinstance(item, T.Interval) else type(item).__name__
+            site = getattr(item, "site", None) or getattr(iv, "site", None)
+            where = f" at {site[0]}:{site[1]}" if site else ""
+            raise solve.WindowsRouteUnanswered(
+                f"solved_frame({what}{where}, {at!r}): no solver was found, and on the windows route the tree proves "
+                "no single frame for this point")
+        return lo
+
+    def check_solve(self, wire: bytes) -> None:
+        """The end check (the solve page's B3): the final table solved again through the same
+        seam, and every interval read earlier in the compile on the same frames; an internal
+        error naming the first that moved. Nothing to check where nothing was read. `wire` is
+        the compile's whole wire, which hooks read; what is solved is the timing table alone
+        (`Scene.timing_wire`), as step 3 solves it, so a refusal of the package that is not
+        the timing's (a node key, a property) stays the build's."""
+        got = self.__dict__.get("_solved")
+        if got is None:
+            return
+        # classified as the first read was; `_solved` is left as read
+        after = self._ask_solver(self.core.timing_wire)
+        if after is None:
+            if self.for_build:
+                raise solve.NoSolverAnswered(solve.why_missing())
+            raise solve.SolverMissing("the end check reads the build's solve again, and no pld-ir is found: build "
+                                      "the release preset, or set PALLADION_PLD_IR")
+        for i, before in enumerate(got.intervals):
+            now = after.intervals[i] if i < len(after.intervals) else None
+            if now == before:
+                continue
+            iv = self.__dict__["_solved_ivs"][i]
+            item = self.item_of.get(id(iv))
+            what = type(item).__name__ if item is not None else (iv.label or "an interval")
+            site = (item.site if item is not None else None) or getattr(iv, "site", None)
+            where = f"{site[0]}:{site[1]}" if site else "an unknown line"
+            c, d = now if now is not None else ("?", "?")
+            raise RuntimeError(f"Internal error: the solve placed {what} at {where} on frames {before[0]}–{before[1]} "
+                               f"before the compile's later requirements and on {c}–{d} after them; the scene-list "
+                               "model ordered it by the first.")
 
     # -- the nodes the transaction restores --------------------------------------------
     def outside(self) -> list[Node]:
@@ -307,10 +547,23 @@ class Compiler(PresenceMixin):
             self._check_conditioning()
             self.trackers()
             return
-        owners.refuse(self)  # the one place the compile reads the owners' table
+        # The solve page's B1: where the solve is read, the owners' table (the model's first
+        # order question) and its refusal come after it (below); where none is read (nothing
+        # to order, no solver, Manim's frame clock), they come first, as before the solve was
+        # asked, so a refusal of the owners' table keeps its precedence over the intervals'.
+        solving = self._will_solve()
+        if self.for_build and not solving and not self._manim_clock() and _needs_solve(self.root_item):
+            # a build whose order needs the solve, with no solver: refused before the owners'
+            # table, which on the windows route could tell the author to change a valid scene
+            self.__dict__["_asked_solve"] = True
+            raise solve.NoSolverAnswered(solve.why_missing())
+        if not solving:
+            self.__dict__["_owners"] = owners.table(self)
+            owners.refuse(self)  # the one place the compile reads the owners' table
         self._check_frame_clock()
         self.present = self._present_now()
-        self._declare()
+        if not solving:  # where a solve is read, the declaration pass follows it (B1's step 5, below)
+            self._declare()
         self.leaves: list = []  # (animation, interval) whose emit writes its clips
         self.remapped: list = []  # a Succession's members under a rate function other than linear
         self.fold_of: dict[int, tuple] = {}  # a remapped member -> (Succession, its run, its index there)
@@ -337,6 +590,14 @@ class Compiler(PresenceMixin):
             if id(stand) in self.intervals:
                 self.intervals[wid] = self.intervals[id(stand)]
         self.pins()
+        # The solve page's B1: on the default clock the solve of the table as it stands, then
+        # the owners' table (the model's first order question) and its refusal, the one place
+        # the compile reads that table. (Manim's frame clock asks no solve: `_will_solve`.)
+        self._solve_now()
+        if solving:
+            self.__dict__["_owners"] = owners.table(self)
+            owners.refuse(self)
+            self._declare()  # on the default clock no count waits on it (`frames` and `static` are the option's)
         self._check_member_targets()
         self._assign_during()
         self._hooks("_plan")
@@ -1222,8 +1483,8 @@ class Compiler(PresenceMixin):
 
     def declare_steps(self, node, span) -> None:
         """Declares that an updater with a parameter named `dt` steps `node` over `span`
-        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass, before any
-        interval is made (a call outside the pass is an internal error). `span` is
+        (B3), from a handle's `_declare_steps(compiler)` in the declaration pass (`_declare`;
+        a call outside the pass is an internal error). `span` is
         `(start, end)`, each a root child as `root_child` names it, both covered; `end`
         None is the scene's end.
 
@@ -1240,7 +1501,7 @@ class Compiler(PresenceMixin):
         A start after the end is refused (a caller's error)."""
         if not self.__dict__.get("_declaring"):
             raise RuntimeError("internal: declare_steps is called outside the frame clock's declaration pass (call it "
-                               "from a handle's _declare_steps(compiler), before any interval is made)")
+                               "from a handle's _declare_steps(compiler), in the declaration pass)")
         start, end = span
         kids, _ = self._root_children()
         i = self._child_index(start, "declare_steps")
@@ -1267,9 +1528,12 @@ class Compiler(PresenceMixin):
     def _declare(self) -> None:
         """The declaration pass (B3): asks each handle the scene reaches that declares steps
         (`_declare_steps(compiler)`, which calls `declare_steps`), once per compile, in
-        `reachable` order, before any interval is made, so a wait's count (`frames`,
-        `static`) is known when its interval is. From its start `on_lists` answers; once it
-        ends no span is declared."""
+        `reachable` order. Where no solve is read (Manim's frame clock included) it runs
+        before any interval is made, so a wait's count (`frames`, `static`) is known when its
+        interval is; where one is read (the default clock) it follows the solve and the
+        owners' table (the solve page's B1, step 5), so `on_lists` gives the solved answer,
+        and no count waits on it there. From its start `on_lists` answers; once it ends no
+        span is declared."""
         self.__dict__["_declaration_begun"] = True  # on_lists' guard (and model_reached's, once on this branch)
         self.__dict__["_declaring"] = True
         try:
@@ -1514,10 +1778,7 @@ class Compiler(PresenceMixin):
                         raise NotImplementedError(
                             f"{name}: its member {k + 1} ({type(a).__name__}) is a group with intervals of its own, "
                             f"and {window(k, a)}, so its intervals cannot be placed there. {default_clock}.")
-                    raise NotImplementedError("a group with intervals of its own inside a Succession that rescales "
-                                              "or remaps time, or whose members are not whole frames, is left to "
-                                              "Manim's frame sampling, which V5 registers: write the Succession as "
-                                              "a Sequential, or give it a linear rate and its members' run time")
+                    raise NotImplementedError(_sampled_group(g, k, a, exact, f, bounds[k], bounds[k + 1]))
                 if manim:  # its own clock: the window is its run time, from a frame
                     self.__dict__.setdefault("_succession_ctx", {})[id(a)] = ("own", frames)
                 parts.append(self.item(a))
@@ -2233,6 +2494,16 @@ class Compiler(PresenceMixin):
         spans = list(self._clustered(("suspension", id(node), prop), holds))
         # `_clustered` gives the clusters as they close and `suspending` lists a remapped
         # Succession's members last: neither is the timeline's order, which a split needs.
+        # Where the solve was read, the runs come in solved chronological order (runs split
+        # across branches the tree leaves unordered are not ordered by `_before`). Nothing
+        # here asks for a solve: leaves of two clusters are ordered by the tree (`_clusters`),
+        # and a cluster splits into several spans only where `_gap` read the solve.
+        got = self.__dict__.get("_solved") if len(spans) > 1 else None
+        if got is not None:
+            frames = [self._interval_frames(iv, got) for _, iv in spans]
+            if None not in frames:
+                order = sorted(range(len(spans)), key=lambda k: (frames[k], k))
+                return [spans[k] for k in order]
         return sorted(spans, key=cmp_to_key(lambda x, y: -1 if self._before(x[0][0], y[0][0]) else 1))
 
     def _suspends(self, item: Item, iv, node: Node) -> bool:
@@ -2250,15 +2521,15 @@ class Compiler(PresenceMixin):
 
     def _clustered(self, key: tuple, holds: list):
         """`[(item, interval)]` in connected groups of leaves the tree does not order against
-        one another (`_clusters`), each with its interval (`_gap`), lazily, the interval made
-        once per compile for `key` and the group's leaves; a group with none is skipped."""
+        one another (`_clusters`), each group's spans (`_gap`) with the leaves each stands
+        for, lazily, the intervals made once per compile for `key` and the group's leaves; a
+        group with none is skipped."""
         made = self.__dict__.setdefault("_freeze_gaps", {})
         for cluster in _clusters(holds, lambda x, y: not self._ordered(x[0], y[0])):
             k = (*key, *(id(item) for item, _ in cluster))
             if k not in made:
                 made[k] = self._gap(cluster)
-            if made[k] is not None:
-                yield tuple(item for item, _ in cluster), made[k]
+            yield from made[k]
 
     def _ordered(self, x: Item, y: Item) -> bool:
         return self._before(x, y) or self._before(y, x)
@@ -2282,19 +2553,54 @@ class Compiler(PresenceMixin):
                     plan.setdefault((id(n), prop), (n, []))[1].append((item, iv))
         return plan
 
-    def _gap(self, cluster: list):
-        """The interval one group of unordered suspending leaves freezes over (`_clustered`),
-        or None where their starts are not proved equal."""
+    def _gap(self, cluster: list) -> list:
+        """The spans one group of unordered suspending leaves freezes over (`_clustered`), each
+        `(leaves, interval)`. One leaf's span is its own interval. Where the tree proves the
+        leaves' starts equal, one span from that start to the latest end. Otherwise, where
+        the solve was read, the union of the leaves' solved intervals: one span per run of
+        leaves that overlap in time, from the run's first solved start to its latest end
+        (the solve page's B6); with no solve to read, none."""
         if len(cluster) == 1:
-            return cluster[0][1]
+            return [((cluster[0][0],), cluster[0][1])]
+        got = self._frames(need=False)
         starts = {self.canonical(_Event(1.0, iv, "start", item, 0)) for item, iv in cluster}
-        if len(starts) > 1:
-            return None
-        site = cluster[0][0].site
+        if len(starts) == 1:
+            return [(tuple(item for item, _ in cluster), self._span(cluster, got))]
+        if got is None:
+            return []
+        frames = [self._interval_frames(iv, got) for _, iv in cluster]
+        if None in frames:
+            raise RuntimeError("internal: a suspending leaf's interval was made after the solve was read")
+        out, run, end = [], [], None
+        for k in sorted(range(len(cluster)), key=lambda k: (frames[k][0], k)):
+            if run and frames[k][0] > end:
+                out.append(run)
+                run = []
+            run.append(k)
+            end = frames[k][1] if len(run) == 1 else max(end, frames[k][1])
+        out.append(run)
+        spans = []
+        for r in out:
+            leaves = [cluster[k] for k in r]
+            iv = leaves[0][1] if len(leaves) == 1 else self._span(leaves, got)
+            spans.append((tuple(item for item, _ in leaves), iv))
+        return spans
+
+    def _span(self, leaves: list, got):
+        """An interval of its own over `leaves` (`[(item, interval)]`, the first the earliest to
+        start): its start the first's, its end at least each leaf's end, at no cost, so the
+        earliest solve ends it at the latest. Its solved frames are kept where the solve was
+        read (`solved_frame`)."""
+        site = leaves[0][0].site
         during = self.core.beat(0, min=0, max=T.Flicks(INT64_MAX), weight=0, label="suspension", site=site)
-        self.core.constrain(cluster[0][1].start, during.start, lo=0, hi=0, label="suspension", site=site)
-        for _, iv in cluster:  # the latest end: the earliest solve puts it there
+        self.core.constrain(leaves[0][1].start, during.start, lo=0, hi=0, label="suspension", site=site)
+        for _, iv in leaves:  # the latest end: the earliest solve puts it there
             self.core.constrain(iv.end, during.end, lo=0, label="suspension", site=site)
+        if got is not None:
+            frames = [self._interval_frames(iv, got) for _, iv in leaves]
+            if None not in frames:
+                self.__dict__.setdefault("_span_frames", {})[id(during)] = \
+                    (frames[0][0], max(f[1] for f in frames))
         return during
 
     def change(self, c: Change, interval) -> None:
@@ -3002,6 +3308,159 @@ class Compiler(PresenceMixin):
             self.current = a
             a._write_clips(self, iv)
         self.current = None
+
+
+def _seconds(x) -> str:
+    return f"{round(float(x), 6):g}"
+
+
+def _sampled_group(g: Succession, k: int, a, exact: bool, f: int, first: int, last: int) -> str:
+    """The refusal of member k of `g`, a group with intervals of its own that cannot be its
+    own leaf (`succession`'s `own`): the measured facts of each cause that holds (the
+    group's rate or run time maps its members' time; the member's window is not whole
+    frames; or, its window whole frames, the group hands it control at another frame than
+    its time gives, `first` to `last` on the group's clock, as under a lag_ratio below 1),
+    then the one remedy."""
+    s, e = g.timings[k]
+    fps = Fraction(T.FLICKS_PER_SECOND, f)
+    facts = []
+    if not exact:
+        rate = None if g._linear() else getattr(g.rate_func, "__name__", None)
+        mapped = [] if g._linear() else ["a rate other than linear" if rate in (None, "<lambda>") else f"the rate {rate}"]
+        if T.to_flicks(g.run_time) != T.to_flicks(g.max_end_time):
+            mapped.append(f"a run time of {_seconds(g.run_time)} s where its members total "
+                          f"{_seconds(g.max_end_time)} s")
+        facts.append(f"in a Succession whose rate or run time maps its members' time ({' and '.join(mapped)})")
+    length, start = T.to_flicks(e) - T.to_flicks(s), T.to_flicks(s)
+    if length % f or start % f:
+        n = f"{_seconds(Fraction(length, f))} frames"
+        at = f" from frame {_seconds(Fraction(start, f))}" if start % f else ""
+        window = f"not whole frames ({n}{at} at {_seconds(fps)} fps)"
+        facts.append(f"and its window there is {window}" if facts else f"whose window in the Succession is {window}")
+    elif exact and (start, length) != (first * f, (last - first) * f):
+        facts.append(f"whose window in the Succession runs frames {first} to {last} where its members' times give "
+                     f"{start // f} to {(start + length) // f}")
+    assert facts, f"member {k + 1} of {g.key or 'Succession'} is refused with no cause"
+    where = f" at {a.site[0]}:{a.site[1]}" if getattr(a, "site", None) and a.site[1] > 0 else ""
+    return (f"{g.key or 'Succession'}: {type(a).__name__}{where} is a group with intervals of its own "
+            f"{', '.join(facts)}, which Manim samples frame by frame: write the Succession as a Sequential.")
+
+
+def _proved_frames(root, frame: int) -> dict:
+    """The windows route's frames (`Compiler.solved_frame` with no solver): `id(item) ->
+    ((lo, hi), (hi_lo, hi_hi))`, each edge's window of frames from the scene's start, for
+    every item whose edge the tree alone places, as `scenelist._windows` proves a timed
+    `Parallel`'s from its start. Only a tree with no anchor, no `.until` and no empty
+    group anywhere (`scenelist._pinned`: nothing the solve holds a group for) is proved;
+    in it, plain `Sequential`s and `Parallel`s place their children, and an item of a
+    fixed length (no narration) ends a length later. An edge after anything else (an
+    elastic item, a narration) is not proved, and nothing inside a lagged group is; nor is
+    the end of a group that places members on intervals of its own (`_placed_inside`), or
+    any edge after it."""
+    from palladion.narration.narration import Narration
+
+    from .scenelist import _frames, _pinned, _plain
+
+    out: dict = {}
+    if root is None or _pinned(root):
+        return out
+
+    def walk(it, lo, hi):
+        """Places `it` at [lo, hi] (None: not proved); returns its end's window or None."""
+        it = played(it)
+        start = (lo, hi) if lo is not None else (None, None)
+        if isinstance(it, (Sequential, Parallel)) and not _plain(it):
+            out[id(it)] = (start, (None, None))
+            return None
+        if isinstance(it, Sequential):
+            cur = (lo, hi)
+            for c in it.items:
+                cur = walk(c, *cur) if cur is not None else walk(c, None, None)
+            end = cur
+        elif isinstance(it, Parallel):
+            ends = [walk(c, lo, hi) for c in it.items]
+            end = None if lo is None or any(e is None for e in ends) else \
+                (max((e[0] for e in ends), default=lo), max((e[1] for e in ends), default=hi))
+        elif isinstance(it, Animation) and not isinstance(it, Narration) and it.length[0] == "fixed" \
+                and lo is not None and not _placed_inside(it):
+            a, b = _frames(it.length[1], frame)
+            end = (lo + a, hi + b)
+        else:
+            end = None
+        out[id(it)] = (start, end if end is not None else (None, None))
+        return end
+
+    root_ = played(root)
+    walk(root_, 0, 0)
+    return out
+
+
+def _placed_inside(a) -> bool:
+    """Whether the compile places members of `a` on intervals of their own (a `Succession`,
+    or a group whose `_branches` are any), each rounded to the frame grid where it starts:
+    the group's end is then theirs, which its nominal length need not give (a lag of 1.5
+    frames rounds to 2)."""
+    if isinstance(a, Succession):
+        return True
+    if not isinstance(a, AnimationGroup):
+        return False
+    try:
+        return bool(a._branches())
+    except NotImplementedError:
+        return True  # refused where the compile places it
+
+def _needs_solve(root) -> bool:
+    """Whether the scene-list model has something only solved frames order (the solve
+    page's B6): a `Parallel` whose plays the model takes as two or more (`scenelist.
+    from_timeline`: leaves of one fixed length with no anchor are one play, a narration or
+    a call between plays none), so its branches must be related; or one whose leaves are
+    all one play of several, whose clean-up sits on the `Parallel` only where the solve
+    ends both on one frame (`listpresence._together`); or a group with members on intervals
+    of their own beside others, whose leaves the tree leaves unordered (`_gap`)."""
+    from palladion.narration.narration import Narration
+
+    from .scenelist import _no_play
+
+    def plays(it) -> bool:
+        it = played(it)
+        if _no_play(it) or isinstance(it, Narration):
+            return False
+        if isinstance(it, (Sequential, Parallel)):
+            return any(plays(c) for c in it.items)
+        return isinstance(it, Animation)
+
+    stack = [root] if root is not None else []
+    while stack:
+        it = played(stack.pop())
+        if isinstance(it, AnimationGroup):
+            # members on intervals of their own (`_branches`: a Succession, a member writing
+            # clips of its own) beside other members: their leaves are unordered by the tree,
+            # and a suspension cluster across them (`_gap`) spans their solved frames
+            members = [a for a in it._played() if not _no_play(a)]
+            if not isinstance(it, Succession) and len(members) > 1:
+                try:
+                    if it._branches():
+                        return True
+                except NotImplementedError:
+                    pass  # refused where the compile places the group
+            stack.extend(members)
+            continue
+        if isinstance(it, Parallel):
+            lengths, merged, other = {}, 0, 0
+            for c in it.items:
+                c = played(c)
+                if _no_play(c):
+                    continue
+                if isinstance(c, Animation) and c._at is None and c._until is None and c.length[0] == "fixed":
+                    lengths[c.length[1]] = lengths.get(c.length[1], 0) + 1
+                elif plays(c):
+                    other += 1
+            merged = sum(1 for n in lengths.values() if n > 1)
+            if len(lengths) + other > 1 or merged:
+                return True
+        if isinstance(it, (Sequential, Parallel)):
+            stack.extend(it.items)
+    return False
 
 
 def _values(v) -> list:

@@ -567,10 +567,13 @@ class Scene:
         blob that is not honoured (C6-D7: approval and local blob)."""
         return [n.asset_id for n in self.narrations if not n.bound]
 
-    def to_wire(self) -> bytes:
-        return self._to_wire()
+    def to_wire(self, *, for_build: bool = False) -> bytes:
+        """The scene's wire. `for_build=True` (the runner's build): a compile whose order the
+        build's solve must give and that finds no solver to answer is refused
+        (`solve.NoSolverAnswered`), where a compile for a test answers from the tree."""
+        return self._to_wire(for_build=for_build)
 
-    def _to_wire(self, arm=None) -> bytes:
+    def _to_wire(self, arm=None, *, for_build: bool = False) -> bytes:
         """`to_wire`, with presence drawn by `arm` (`compile.wire`): a test's way to run both
         arms of presence over one scene (C3 AD17); `to_wire` always takes the default."""
         from palladion.narration.narration import MalformedLockEntry, UnboundSpeech
@@ -598,7 +601,7 @@ class Scene:
         try:
             self._hand_over(adopted)
             with emitting():
-                out = wire(self, arm)
+                out = wire(self, arm, for_build=for_build)
         except BaseException as e:  # a failed compile changes nothing: what this hand-over adopted is let go
             for err in self._let_go(adopted):
                 e.add_note(f"and undoing an adoption after it failed raised {err!r}")
