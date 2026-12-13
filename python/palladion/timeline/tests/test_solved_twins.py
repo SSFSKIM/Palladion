@@ -529,3 +529,31 @@ def test_a_build_whose_rank_needs_a_solve_none_answers_is_refused(monkeypatch, t
         _anchored_handoff().to_wire(for_build=True)
     if solver != "another schema":  # outside a build another schema's refusal is raised (B7)
         _anchored_handoff().to_wire()
+
+
+def _clean_up_then_handoff(clock: str):
+    """The high read's case under the option: the first transform's clean-up and the second's
+    start both place b on frame 30, at instants the tree keeps apart."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30, frame_clock=clock)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeTransform(a, b), P.Indicate(d)), P.FadeTransform(b, c), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("clock", ["manim", "exact"])
+def test_rank_steps_of_one_node_on_one_frame_are_one_step_under_either_clock(clock, pld_ir) -> None:
+    """Under `frame_clock="manim"` the frames are the option's own arithmetic (the fixed
+    interval tree, F1), read with no solve; under the default clock the solve's or the tree's.
+    Either way b has one rank step on frame 30, and the engine builds the wire."""
+    s = _clean_up_then_handoff(clock)
+    wire = s.to_wire()
+    got = _rank_frames_of(wire)
+    assert got["b"] == [30] and all(len(v) == len(set(v)) for v in got.values()), got
+    (pld_ir.tmp / "case.wire").write_bytes(wire)
+    p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr

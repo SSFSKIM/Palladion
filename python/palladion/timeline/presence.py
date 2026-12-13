@@ -940,14 +940,18 @@ class PresenceMixin:
         held by the end check, `check_solve`). Where no solver answers, a compile for a build
         is refused (`solve.NoSolverAnswered`, as an order's is) and any other compile keeps the
         frames the tree proves. Under Manim's frame clock no solve is read (the solve page's
-        B1): instants alone."""
+        B1): the frames are the option's own arithmetic (`_option_frames`)."""
         from . import solve
 
         keys = {}
         for ev in evs:
             keys.setdefault(self.canonical(ev), ev)
-        if len(keys) < 2 or self._manim_clock():
+        if len(keys) < 2:
             return {}
+        if self._manim_clock():  # the option's own arithmetic, no solve (B1)
+            frames = self._option_frames()
+            got = {k: frames.get(id(ev.interval)) for k, ev in keys.items()}
+            return {k: span[0 if keys[k].which == "start" else 1] for k, span in got.items() if span is not None}
         if self.__dict__.get("_solved") is None:
             windows = {k: self._rank_window(ev) for k, ev in keys.items()}
             ws = list(windows.values())
@@ -966,6 +970,46 @@ class PresenceMixin:
             elif missing or self._frames(need=False) is None:
                 return proved  # a compile not built from: the tree's frames, else the instants
         return {k: self.solved_frame(ev.interval, ev.which) for k, ev in keys.items()}
+
+    def _option_frames(self) -> dict:
+        """`id(interval) -> (start frame, end frame)` under Manim's frame clock, for every
+        interval of the timeline's tree: there every length is fixed (F2 refuses an elastic
+        one and an anchor) and is Manim's count (F1: a root child's frames, a play's own, a
+        `Succession` member's from hand-off to hand-off; `Compiler._f1_counts`), so a sequence
+        lays its children end to end and a parallel starts them together, from the scene's
+        start. A subtree with a length that is not fixed is left out."""
+        got = self.__dict__.get("_option_spans")
+        if got is not None:
+            return got
+        f = self.core.frame
+        out: dict = {}
+        lengths: dict = {}
+
+        def length(iv) -> int | None:
+            if id(iv) not in lengths:
+                if iv.group == T.LEAF:
+                    lengths[id(iv)] = iv.min if iv.min == iv.max else None
+                else:
+                    parts = [length(c) for c in iv.children]
+                    lengths[id(iv)] = None if any(x is None for x in parts) else \
+                        (sum(parts) if iv.group == T.SEQUENTIAL else max(parts, default=0))
+            return lengths[id(iv)]
+
+        def place(iv, at: int) -> None:
+            n = length(iv)
+            if n is None:
+                return
+            out[id(iv)] = (at // f, (at + n) // f)
+            t = at
+            for c in iv.children:
+                place(c, t)
+                if iv.group == T.SEQUENTIAL:
+                    t += length(c)
+
+        if self.core.timeline is not None:
+            place(self.core.timeline, 0)
+        self.__dict__["_option_spans"] = out
+        return out
 
     def _rank_window(self, ev) -> tuple | None:
         """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item whose
