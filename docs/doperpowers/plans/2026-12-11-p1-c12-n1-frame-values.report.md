@@ -951,20 +951,23 @@ C-B's `zoom` tilings (`Motion::Zoom` in `sparse_test.cpp`) scale the view group 
 | a kept record (`Draw2` in its block) | 248 | kept record (one per step scene) |
 | the list's leaves, groups and pieces | 34 | draw in a step's list |
 | paths (step scenes' own, narrowed records') | 0 | (glyph tilings share the resident scene's) |
-| the state's fixed part (state, slots, resident view's tables, scratch) | about 0.29 MB | worker |
+| the state's own part (state, scenes' slots, resident view's tables) | about 0.1 MB | worker |
+| Varies' scratch (grows with the nodes) | about 18 | node of the scene, per worker |
 
 **The bound:** for W workers, S shutter steps, N owned nodes (nodes that can vary, those under a moving view group included), R kept records and D draws in a step's list,
 
-  bytes ≈ W × (0.29 MB + S × (1,738 × N + 248 × R + 34 × D)) + paths
+  bytes ≈ W × (0.1 MB + 18 × N + S × (1,738 × N + 248 × R + d × D)) + paths
+
+  with d the list's bytes per listed draw (29 at 7,143, 34 at 715). The 18 × N term is Varies' scratch: 0.28 MB at 715 and 1.97 MB at 7,143 (C-A′), a slope of 17.5 B a node; what remains, about 0.1 MB, is constant.
 
 Checked against C-B's four figures (one worker; at 7,143, N = 107,146 and R = D = 100,002; at 715, N = 10,726 and R = D = 10,010):
 
 | | formula | measured (C-B) |
 |---|---|---|
 | 715, 1 step | 21.7 MB | 21.7 MB |
-| 7,143, 1 step | 214.7 MB | 215.3 MB |
+| 7,143, 1 step | 215.9 MB | 215.3 MB (C-A′'s vzoom: 215.9 MB) |
 | 715, 8 steps | 172.0 MB | 171.9 MB |
-| 7,143, 8 steps | 1,715 MB | 1,713 MB |
+| 7,143, 8 steps | 1,713 MB | 1,713 MB |
 
 **A second formula, an estimate: holding only what a camera move changes.** Sizes from the structs (`sizeof` on macOS arm64; the same layout on Linux x86-64): `eval::EvaluatedNode` 1,552 B = world 128 (a `Mat4`) + local 128 + properties 1,024 (32 properties × 4 doubles) + geometry 144 + world bounds 48 + local bounds 48 + paint values; `Kept::Node` 176 B; `Draw2` 224 B; `Kept::Piece` 16 B; a hash 32 B.
 
@@ -977,9 +980,9 @@ Under a camera move only the view group's local transform changes. For a node un
 | records and lists (per record) | 248 + 34 | 248 + 34 | about 2 (the resident records, shared by every step and worker; the list's leaves dropped where no record is written, as root_rank shows at 1.7 B per draw) |
 | **total** | **2,020** | **about 650** | **about 2** |
 
-- At 7,143 copies and 8 steps, one worker: measured 1.71 GB; (a) about 0.52 GB; (b) about 1.6 MB plus the fixed 0.29 MB. At 64 workers: about 110 GB, 33 GB and 0.1 GB.
+- At 7,143 copies and 8 steps, one worker: measured 1.71 GB; (a) about 0.52 GB; (b) about 1.6 MB plus the worker's own 0.1 MB + 18 × N (2 MB). At 64 workers: about 110 GB, 33 GB and 0.1 GB.
 - (a) changes only what the step scene holds; every reader of a node's world, bounds or stroke scale reads the delta, the rest from the resident scene. (b) is the not-built proposal (leave out the steps whose results nothing reads): it needs every reader listed under "What reads a node's world" (`keeps_plain` among them) to compute from the header and the placement, and it removes the transform steps' time as well.
-- In both, a node that varies for its own reasons keeps the measured 2,020 B per step; so the bound becomes bytes ≈ W × (0.29 MB + S × (c × N_camera + 2,020 × N_own)) with c about 650 in (a) and about 2 in (b), N_camera the nodes owned only because a camera moves them.
+- In both, a node that varies for its own reasons keeps the measured 2,020 B per step; so the bound becomes bytes ≈ W × (0.1 MB + 18 × N + S × (c × N_camera + 2,020 × N_own)) with c about 650 in (a) and about 2 in (b), N_camera the nodes owned only because a camera moves them.
 - **The coordinator's ranking:** the evaluated node held whole per step per worker is the first headroom item, ahead of the three per-node time terms (the transform steps, Varies::steps, the walk).
 
 **What is per worker, and what could be shared.**
