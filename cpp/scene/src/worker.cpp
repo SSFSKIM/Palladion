@@ -435,7 +435,8 @@ Worker::StateParts Worker::state_parts() const {
   auto kept_bytes = [&](const detail::Kept& k) {
     out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
                  k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
-                 k.movers.capacity() * sizeof(detail::Kept::Placed);
+                 k.movers.capacity() * sizeof(detail::Kept::Placed) +
+                 k.node_stretches.capacity() * sizeof(detail::Kept::NodeStretch);
     out.lists += k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
                  k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
     for (const std::vector<ir::Hash>& l : k.leaves) out.lists += l.capacity() * sizeof(ir::Hash);
@@ -463,7 +464,7 @@ Worker::StateParts Worker::state_parts() const {
   kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
   out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
-               x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
+               x.transform_carried.capacity() + x.paint_carried.capacity() + x.paint_vo.capacity() + x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
                s_->rerun.capacity() * sizeof(std::uint32_t);
   out.owned_nodes = s_->o.owned.size();
   out.draw_slots = s_->o.draw_slots;
