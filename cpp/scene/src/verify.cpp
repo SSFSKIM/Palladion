@@ -253,6 +253,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.own_by_presence += l.counts.own_by_presence;
     add(r.geometry, l.counts.geometry);
     add(r.narrow, l.counts.narrow);
+    add(r.cut, l.counts.cut);
     add(r.lattice, l.counts.lattice);
     r.max_state_bytes = std::max(r.max_state_bytes, l.state);
   }
@@ -299,7 +300,7 @@ std::string summary(const VerifyResult& r) {
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
          ", kept " + std::to_string(r.records_kept) + ", own by presence " + std::to_string(r.own_by_presence) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
          "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
-         std::to_string(r.narrow.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
+         std::to_string(r.narrow.misses) + " cut " + std::to_string(r.cut.hits) + "/" + std::to_string(r.cut.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
          std::to_string(r.lattice.misses) + ", composed values " + std::to_string(r.composed_values) +
          " (largest " + std::to_string(r.largest_composed_ratio) + " of the bound" +
          (r.largest_composed_at.empty() ? std::string() : ", at " + r.largest_composed_at) + "), largest worker state " +

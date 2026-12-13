@@ -219,6 +219,7 @@ struct Worker::State {
         time_steps(options.time_steps) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
+    memos.cut.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
   }
 
@@ -372,6 +373,7 @@ WorkerCounts Worker::counts() const {
   WorkerCounts c = s_->counts;
   c.geometry = s_->memos.geometry.counts();
   c.narrow = s_->memos.narrow.counts();
+  c.cut = s_->memos.cut.counts();
   c.lattice = s_->memos.lattice.counts();
   return c;
 }
@@ -379,6 +381,7 @@ WorkerCounts Worker::counts() const {
 void Worker::empty_memos() {
   s_->memos.geometry.clear();
   s_->memos.narrow.clear();
+  s_->memos.cut.clear();
   s_->memos.lattice.clear();
 }
 
@@ -392,6 +395,7 @@ std::size_t Worker::state_bytes() const {
   memos.narrow.each([&](const std::optional<GeometryRef>& g) {
     if (g) counted.insert(g->path.get());
   });
+  memos.cut.each([&](const detail::CutEntry& c) { counted.insert(c.drawn.get()); });
   memos.lattice.each([&](const std::vector<detail::LatticeLine>& lines) {
     for (const detail::LatticeLine& l : lines)
       if (l.geometry) counted.insert(l.geometry->path.get());

@@ -63,7 +63,7 @@ struct VerifyResult {
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
   std::uint64_t records_made = 0, records_kept = 0;
   std::uint64_t own_by_presence = 0;  // strokes written own on presence (WorkerCounts::own_by_presence)
-  MemoCounts geometry, narrow, lattice;  // over every worker
+  MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
   bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0; }

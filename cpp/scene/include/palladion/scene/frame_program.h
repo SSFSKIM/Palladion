@@ -191,6 +191,7 @@ struct WorkerCounts {
   /// Strokes in view written own (D18) because the width below the group and production's root-down
   /// width disagree on whether they show (past float64's range); 0 on the corpus.
   std::uint64_t own_by_presence = 0;
+  std::uint64_t curves_cut = 0;  // clipped curves cut to the view (drawn_path), not taken from a memo
   /// The evaluation steps run, by class: [0] a transform step and [1] a paint step of a node under
   /// the view group (which a draw in view's record does not read once written), [2] any other;
   /// and, with WorkerOptions::time_steps, their steady-clock time (each including one clock read).
@@ -199,6 +200,7 @@ struct WorkerCounts {
   std::uint64_t advance_ns = 0;  // every scene advance's steps, timed as a whole (untimed figures)
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
+  MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames
   MemoCounts lattice;   // a lattice's lines for a view
 };
 

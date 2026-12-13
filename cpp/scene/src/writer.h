@@ -42,9 +42,17 @@ struct LatticeLine {
 };
 
 /// A worker's memos (D7), keyed by the value hash of their inputs.
+/// A clipped curve's cut to the view and the cut's bounds (clip_curve's, which K5.d's decision
+/// reads): D11's binding reuse, across frames.
+struct CutEntry {
+  std::shared_ptr<const eval::EvaluatedPath> drawn;
+  eval::Bounds bounds;
+};
+
 struct Memos {
   Memo<GeometryEffect> geometry;              // key: geometry_key (worker.cpp)
   Memo<std::optional<GeometryRef>> narrow;    // key: the source's identity, and the cut's inputs
+  Memo<CutEntry> cut;                         // key: the source's identity, and what drawn_path reads besides it
   Memo<std::vector<LatticeLine>> lattice;     // key: the node, its world's bits, the zoom's bits
 };
 
@@ -165,8 +173,15 @@ class Writer {
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
+  /// A clipped curve's cut to the view, with its bounds: within the frame from the last cut while
+  /// what drawn_path reads holds; across frames from the worker's cut memo when the path's value
+  /// is known (`identity`: source_identity's). Any other path's drawn_path.
   std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
-                                                        eval::Bounds* bounds = nullptr);
+                                                        eval::Bounds* bounds = nullptr,
+                                                        const std::optional<ir::Hash>& identity = std::nullopt);
+  /// The value of node i's path in scene `k` as the memos key it (a constant path's, or the geometry
+  /// memo's key of the step that made it), when known.
+  std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
   std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);

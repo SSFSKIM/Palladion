@@ -285,6 +285,39 @@ TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
   }
 }
 
+/// D11's reuse across frames: a clipped plot in view goes to K5.d's decision (its plain test is the
+/// cut's bounds), which reads the cut before the narrowing memo is asked. A colour-only change
+/// under a still camera writes its record again in every frame; the cut it reads is the worker's
+/// cut memo's, keyed by what drawn_path reads, so the curve is cut once.
+TEST(SceneCorpus, AColourChangeUnderAStillCameraCutsAClippedPlotOnce) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const E t = s.b.param(0);
+  const auto plot = s.curve(view, t, sin(t * 3.0), -2, 2);
+  styled(s, plot, 0.03, 0);
+  s.tween(plot, P::StrokeColor, span(1, 10), constant({0.9, 0.9, 0.9}), constant({0.2, 0.9, 0.3}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("colour-over-a-clipped-plot", *built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  for (std::uint32_t steps : {1u, 8u}) {
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(0, steps, x)) << messages(x);
+    const std::uint64_t cut = w.counts().curves_cut, made = w.counts().records_made;
+    EXPECT_GT(cut, 0u);
+    for (std::int64_t f = 1; f < 12; ++f) ASSERT_TRUE(w.describe(f, steps, x)) << messages(x);
+    EXPECT_GT(w.counts().records_made, made) << steps << " steps: the colour writes the record again";
+    EXPECT_EQ(w.counts().curves_cut, cut) << steps << " steps";
+    EXPECT_GT(w.counts().cut.hits, 0u) << steps << " steps";
+  }
+}
+
 /// The same on a resident record: a constant square 3,000 frame units out under a still view
 /// group, re-based in its record realized once, every frame equal to production.
 TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchIsReBasedOnce) {

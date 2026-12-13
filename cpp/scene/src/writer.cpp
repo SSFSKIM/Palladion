@@ -55,6 +55,9 @@ template <class T>
 bool same_bits(const T& a, const T& b) {
   return std::memcmp(&a, &b, sizeof(T)) == 0;
 }
+bool same_bits_span(const std::vector<double>& a, const std::vector<double>& b) {
+  return a.size() == b.size() && (a.empty() || std::memcmp(a.data(), b.data(), a.size() * sizeof(double)) == 0);
+}
 /// frame_snapshot.cpp collapse: a per-step vector whose entries are all bit-identical to its first.
 void collapse(std::vector<Mat4>& v) {
   if (std::all_of(v.begin(), v.end(), [&](const Mat4& m) { return same_bits(m, v[0]); })) v.resize(1);
@@ -214,22 +217,66 @@ void Writer::paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emi
 }
 
 std::shared_ptr<const eval::EvaluatedPath> Writer::drawn_once(const EvaluatedNode& n, std::uint32_t i,
-                                                              eval::Bounds* bounds) {
+                                                              eval::Bounds* bounds,
+                                                              const std::optional<ir::Hash>& identity) {
   // Cut once within the frame while the path, local bounds, world and box hold from one shutter
   // step to the next (the steps' scenes hold every path alive while the frame is written). The
   // evaluator's switch to cut at every step (set_clip_reuse) gives the same bytes; N1 always reuses.
   // The cut's bounds (clip_curve's, through drawn_path: what K5.d's decision reads) are kept beside
-  // it, so a plot cut to the view is not scanned again for them (D11).
+  // it, so a plot cut to the view is not scanned again for them (D11). Across frames, the cut memo:
+  // keyed by the path's value and exactly what drawn_path reads besides it (the world, the local
+  // bounds, the box's half extents), by their bits.
   if (!prep(i).clipped_curve) return eval::drawn_path(e_, n, i, bounds);
   Cut& c = cuts_[i];
   const std::array<double, 2> half = eval::drawn_half_extents(e_, n, i);
   if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
         same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half))) {
     c = {n.geometry.path.get(), n.world, n.local_bounds, half, nullptr, {}};
+    Memo<CutEntry>* memo = identity && ctx_.memos && ctx_.memos->cut.on() ? &ctx_.memos->cut : nullptr;
+    ir::Hash key{};
+    if (memo) {
+      Encoder h("palladion.scene.memo.cut.v1");
+      h.hash(*identity)
+          .raw(n.world.data(), sizeof(eval::Mat4))
+          .raw(n.local_bounds.min.data(), sizeof(double) * 3)
+          .raw(n.local_bounds.max.data(), sizeof(double) * 3)
+          .raw(half.data(), sizeof half);
+      key = h.done();
+      if (const CutEntry* hit = memo->find(key)) {
+        if (ctx_.check) {  // made again without the memo, and compared by its bits
+          eval::Bounds b;
+          const auto again = eval::drawn_path(e_, n, i, &b);
+          const bool same = !again == !hit->drawn && same_bits(b, hit->bounds) &&
+                            (!again || (again->complete == hit->drawn->complete && again->verbs == hit->drawn->verbs &&
+                                        same_bits_span(again->points, hit->drawn->points)));
+          if (!same) memo_defect(ctx_, "cut", i);
+        }
+        c.drawn = hit->drawn;
+        c.bounds = hit->bounds;
+        if (bounds) *bounds = c.bounds;
+        return c.drawn;
+      }
+    }
     c.drawn = eval::drawn_path(e_, n, i, &c.bounds);
+    ++ctx_.counts->curves_cut;
+    if (memo) {
+      const std::size_t bytes =
+          sizeof(CutEntry) + (c.drawn ? c.drawn->verbs.size() + c.drawn->points.size() * sizeof(double) : 0);
+      memo->put(key, CutEntry{c.drawn, c.bounds}, bytes);
+    }
   }
   if (bounds) *bounds = c.bounds;
   return c.drawn;
+}
+
+std::optional<ir::Hash> Writer::source_identity(std::uint32_t i, std::size_t k) const {
+  // As geometry() keys the narrowing: a frame's scene, outside the oracle, the memos on.
+  if (k >= scenes_.size() || ctx_.oracle || !ctx_.memos) return std::nullopt;
+  if (o_.constant_geometry[i]) return constant_identity(i);
+  const std::int32_t g = o_.geometry_slot[i];
+  if (g >= 0 && k < ctx_.kept.size() && !ctx_.kept[k]->identity[std::size_t(g)].is_zero())
+    return ctx_.kept[k]->identity[std::size_t(g)];
+  return std::nullopt;
 }
 
 bool Writer::drawn_inline(std::uint32_t i) const {
@@ -265,7 +312,7 @@ std::optional<GeometryRef> Writer::geometry(const EvaluatedNode& n, std::uint32_
     if (g >= 0 && k < ctx_.kept.size() && !ctx_.kept[k]->identity[std::size_t(g)].is_zero())
       return narrowed(n, i, ctx_.kept[k]->identity[std::size_t(g)], clipped);
   }
-  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(n, i);
+  const std::shared_ptr<const eval::EvaluatedPath> drawn = drawn_once(n, i, nullptr, source_identity(i, k));
   if (!drawn) return std::nullopt;
   return generated(*drawn);
 }
@@ -288,7 +335,7 @@ std::optional<GeometryRef> Writer::narrowed(const EvaluatedNode& n, std::uint32_
   const ir::Hash key = h.done();
   auto make = [&]() -> std::optional<GeometryRef> {
     std::shared_ptr<const eval::EvaluatedPath> drawn =
-        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(n, i);
+        n.geometry.kind == NodeGeometry::Kind::PathResource ? prep(i).ops_source_at(n) : drawn_once(n, i, nullptr, identity);
     if (!drawn) return std::nullopt;
     return generated(*drawn);
   };
@@ -633,7 +680,7 @@ bool Writer::rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::
   std::shared_ptr<const eval::EvaluatedPath> cut;  // a clipped plot's, held while it is read
   if (n.geometry.kind == NodeGeometry::Kind::Path) {
     if (prep(i).clipped_curve) {
-      cut = drawn_once(n, i, &in.bounds);
+      cut = drawn_once(n, i, &in.bounds, source_identity(i, k));
       if (!cut) return false;
       in.path = cut.get();
     } else {
