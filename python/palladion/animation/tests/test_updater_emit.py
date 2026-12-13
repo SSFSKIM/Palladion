@@ -2573,7 +2573,9 @@ def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds
     starts not proved equal): an overlapping pair, a cluster of three (two starting
     together and a later third), two anchored apart inside a `Parallel`, and two whose
     anchors overlap. Each is refused listing the groups; the groups put in one `Sequential`,
-    in the order they should play, with no anchor, build and solve (evaluated)."""
+    in the order they should play, with no anchor, build and solve (evaluated). Refused even
+    where the solve spans the cluster: Manim resumes the updater at the first suspender's
+    finish, before the cluster's latest end (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/unplaced_holds.out`)."""
     lengths = {"pair": [2, 1], "three": [2, 2, 1], "pinned": [1, 1], "pinned-overlap": [2, 1]}[case]
     pins = {"pinned": [1, 3], "pinned-overlap": [1, 2]}.get(case)
 
