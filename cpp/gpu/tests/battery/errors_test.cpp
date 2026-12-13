@@ -130,7 +130,13 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     r->onDone([&](const Completion& c) { done = c; });
     ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::FailSubmission));
     const Serial s = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 5));
-    EXPECT_EQ(outcomeOf(*d, s), Outcome::Failed);
+    Completion verdict;  // the submission's own, which carries the device's text (onDone's carries the recording's)
+    try {
+        verdict = d->wait(s);
+    } catch (const SubmissionFailed& e) {
+        verdict.outcome = e.outcome, verdict.what = e.what();
+    }
+    EXPECT_EQ(verdict.outcome, Outcome::Failed);
     d->wait(d->mark());
     EXPECT_TRUE(cap->get()[0].empty());
     EXPECT_EQ(done.outcome, Outcome::Failed);
@@ -138,7 +144,7 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     // Metal (not its trace device) injects it at the feedback's classification, as an error that is not a loss: its
     // text names the code.
     if (testkit::runsKernels(*d) && d->facts().backend == Backend::Metal)
-        EXPECT_NE(done.what.find("MTL4CommandQueueErrorInternal"), std::string::npos) << done.what;
+        EXPECT_NE(verdict.what.find("MTL4CommandQueueErrorInternal"), std::string::npos) << verdict.what;
     // The device goes on.
     auto f2 = testkit::admit(*d, w.g);
     auto r2 = d->record(f2, w.g);
