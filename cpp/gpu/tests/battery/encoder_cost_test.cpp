@@ -4,7 +4,7 @@
 //    stored, the first clears; each stores) against one HAND-WRITTEN Render pass of the 8 draws (clears, stores once),
 //    at 1920x1080 and 3840x2160, an RGBA16F colour target alone and with a Depth32Float target;
 //  - Native compute: 32 small dispatches, every second one in a Native pass of its own (the layer's own dispatch
-//    recorded into the Native pass's encoder, testkit::dispatchInNative), against the same 32 as Compute passes,
+//    recorded into the Native pass's encoder, detail::dispatchInNativePass), against the same 32 as Compute passes,
 //    which share one encoder; each writes a slot of its own, so neither form has a barrier;
 //  - timestamps: 16 small dispatches with a Timestamp pass between each pair, against none.
 // It does NOT measure a merged derivation (the single render pass is written by hand: the figure is what the store and
@@ -17,6 +17,8 @@
 // submissionTiming), not Timestamp passes; wall time is admission to the wait's return; record time is the CPU time of
 // the case's recording calls. Medians of 20 after 2 unrecorded; untimed and indicative, each line with its validation.
 #include "battery.h"
+
+#include "../../src/core.h"  // detail::dispatchInNativePass, the native arm's stand-in
 
 #include <algorithm>
 #include <chrono>
@@ -146,7 +148,7 @@ Arm computeArm(Pipeline* write, uint32_t count, bool native, bool timestamps) {
         if (!e) return false;
         WritePush push;
         push.dst = e->address(0), push.n = kComputeThreads, push.salt = p;
-        if (kind[p] == 1) testkit::dispatchInNative(*e, *write, &push, sizeof push, kComputeThreads / 64);
+        if (kind[p] == 1) detail::dispatchInNativePass(*e, *write, &push, sizeof push, kComputeThreads / 64);
         else e->dispatch(write, &push, sizeof push, kComputeThreads / 64);
         e->end();
         return true;
@@ -186,7 +188,7 @@ TEST(EncoderCostShape, EachArmCompletesWithNoErrorUnderValidation) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// ---- The cost run ----------------------------------------------------------------------------------------------------
+// ---- The cost run ---------------------------------------------------------------------------------------------------
 
 TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
@@ -220,14 +222,15 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
             const Figures fa = measure(*d, a.graph, a.record, warm, runs);
             const Figures fb = measure(*d, one.graph, one.record, warm, runs);
             ASSERT_TRUE(fa.ok && fb.ok) << s.w << "x" << s.h << " " << shapeName(depth);
-            const double perGpu = (fa.gpuMs - fb.gpuMs) / (kDraws - 1), perWall = (fa.wallMs - fb.wallMs) / (kDraws - 1);
+            const double perGpu = (fa.gpuMs - fb.gpuMs) / (kDraws - 1);
+            const double perWall = (fa.wallMs - fb.wallMs) / (kDraws - 1);
             std::printf(
-                "[gpu-battery] %s; encoder cost, same-target render %ux%u %s, %u blended full-target draws: (a) %u Render "
-                "passes, the first clearing and every later one loading (load action Load), each storing (store action "
-                "Store): GPU %.3f ms, wall %.3f ms, record %.3f ms; (b) one HAND-WRITTEN Render pass of the %u draws, "
-                "clearing (Clear) and storing once (Store): GPU %.3f ms, wall %.3f ms, record %.3f ms; per boundary, "
-                "(a - b) / %u: GPU %.3f ms (the honest figure: a boundary's store and load are GPU work), wall %.3f ms; "
-                "a boundary is %.1f%% of (b)'s GPU time for the frame (medians of %u)\n",
+                "[gpu-battery] %s; encoder cost, same-target render %ux%u %s, %u blended full-target draws: (a) %u "
+                "Render passes, the first clearing and every later one loading (load action Load), each storing (store "
+                "action Store): GPU %.3f ms, wall %.3f ms, record %.3f ms; (b) one HAND-WRITTEN Render pass of the %u "
+                "draws, clearing (Clear) and storing once (Store): GPU %.3f ms, wall %.3f ms, record %.3f ms; per "
+                "boundary, (a - b) / %u: GPU %.3f ms (the honest figure: a boundary's store and load are GPU work), "
+                "wall %.3f ms; a boundary is %.1f%% of (b)'s GPU time for the frame (medians of %u)\n",
                 tag.c_str(), s.w, s.h, shapeName(depth), kDraws, kDraws, fa.gpuMs, fa.wallMs, fa.recordMs, kDraws,
                 fb.gpuMs, fb.wallMs, fb.recordMs, kDraws - 1, perGpu, perWall,
                 fb.gpuMs > 0 ? 100.0 * perGpu / fb.gpuMs : 0.0, runs);
@@ -240,12 +243,12 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
         const Figures fb = measure(*d, b.graph, b.record, warm, runs);
         ASSERT_TRUE(fa.ok && fb.ok) << "native compute";
         const uint32_t boundaries = count - 1;  // (a) opens an encoder per pass; (b) one for all
-        std::printf("[gpu-battery] %s; encoder cost, Native compute: (a) %u dispatches of %u threads, every second in a "
-                    "Native pass of its own (the layer's dispatch recorded into its encoder), so %u encoders: GPU %.3f "
-                    "ms, wall %.3f ms, record %.3f ms; (b) the same %u as Compute passes in one encoder: GPU %.3f ms, "
-                    "wall %.3f ms, record %.3f ms; per boundary, (a - b) / %u: record %.4f ms and GPU %.4f ms (the "
-                    "honest figures: an encoder is recorded on the CPU and opened on the GPU), wall %.4f ms; no barrier "
-                    "in either (medians of %u)\n",
+        std::printf("[gpu-battery] %s; encoder cost, Native compute: (a) %u dispatches of %u threads, every second in "
+                    "a Native pass of its own (the layer's dispatch recorded into its encoder), so %u encoders: GPU "
+                    "%.3f ms, wall %.3f ms, record %.3f ms; (b) the same %u as Compute passes in one encoder: GPU %.3f "
+                    "ms, wall %.3f ms, record %.3f ms; per boundary, (a - b) / %u: record %.4f ms and GPU %.4f ms (the "
+                    "honest figures: an encoder is recorded on the CPU and opened on the GPU), wall %.4f ms; no "
+                    "barrier in either (medians of %u)\n",
                     tag.c_str(), count, kComputeThreads, count, fa.gpuMs, fa.wallMs, fa.recordMs, count, fb.gpuMs,
                     fb.wallMs, fb.recordMs, boundaries, (fa.recordMs - fb.recordMs) / boundaries,
                     (fa.gpuMs - fb.gpuMs) / boundaries, (fa.wallMs - fb.wallMs) / boundaries, runs);
@@ -259,11 +262,11 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
         ASSERT_TRUE(fa.ok && fb.ok) << "timestamps";
         const uint32_t stamps = count - 1;
         std::printf("[gpu-battery] %s; encoder cost, timestamps: (a) %u dispatches of %u threads with a Timestamp pass "
-                    "between each pair (%u; each ends its command buffer and waits on a queue event): GPU %.3f ms, wall "
-                    "%.3f ms, record %.3f ms; (b) none: GPU %.3f ms, wall %.3f ms, record %.3f ms; per timestamp, (a - "
-                    "b) / %u: wall %.4f ms and GPU %.4f ms (the honest figure is wall: the event wait holds the queue, "
-                    "and the GPU interval spans it). This BOUNDS what an in-encoder timestamp could save; it is not a "
-                    "measurement of that form (medians of %u)\n",
+                    "between each pair (%u; each ends its command buffer and waits on a queue event): GPU %.3f ms, "
+                    "wall %.3f ms, record %.3f ms; (b) none: GPU %.3f ms, wall %.3f ms, record %.3f ms; per timestamp, "
+                    "(a - b) / %u: wall %.4f ms and GPU %.4f ms (the honest figure is wall: the event wait holds the "
+                    "queue, and the GPU interval spans it). This BOUNDS what an in-encoder timestamp could save; it is "
+                    "not a measurement of that form (medians of %u)\n",
                     tag.c_str(), count, kComputeThreads, stamps, fa.gpuMs, fa.wallMs, fa.recordMs, fb.gpuMs, fb.wallMs,
                     fb.recordMs, stamps, (fa.wallMs - fb.wallMs) / stamps, (fa.gpuMs - fb.gpuMs) / stamps, runs);
     }

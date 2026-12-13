@@ -480,7 +480,9 @@ bool deviceLockHeld(Device&);
 // the process by name.
 void waiveIndirectHangRule(Device&);
 
-// testkit::dispatchInNative's: the list's own dispatch of `p` recorded into the open Native pass `e`, unchecked.
+// The encoder cost row's stand-in for a Native pass's own work (tests/battery/encoder_cost_test.cpp, which alone calls
+// it): the list's own dispatch of `p`, `groups` wide, recorded into the open Native pass `e`'s borrowed encoder exactly
+// as PassEncoder::dispatch records it (the pushed block bound through the list's table), and unchecked.
 void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups);
 
 // testkit::hazardProof's run, which only it calls: `open` makes one device with `options` and the in-list mutation,
