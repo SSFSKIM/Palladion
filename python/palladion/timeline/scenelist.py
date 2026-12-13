@@ -2244,18 +2244,24 @@ def _sdk_matching_keys(item):
     key_map = getattr(item, "key_map", None) or None
     if not hasattr(item, "_shape_map"):
         return None, key_map
-    from palladion.morph.matching import _Unkeyed, shape_key
-
-    def key(part):
-        k = shape_key(part)
-        return _Unkeyed(part) if k is None else k
-
     try:
         source, target = item._shape_map(item.mobject), item._shape_map(item.target_mobject)
         mapped = None if key_map is None else {item._map_key(k1, source): item._map_key(k2, target)
                                                for k1, k2 in key_map.items()}
     except Exception:  # noqa: BLE001 (refused by the SDK's hand-over, with its own message)
         return None, key_map
+    from palladion.morph.matching import _Unkeyed, shape_key
+
+    keys = {id(p): k for shapes in (source, target) for k, parts in shapes.items() for p in parts}
+
+    def key(part):  # read from the hand-over's maps: each member keyed once per compile (`morph.matching`);
+        # a member the run's earlier edits brought in, which the maps do not hold, is keyed as Manim keys it
+        got = keys.get(id(part), keys)
+        if got is keys:
+            k = shape_key(part)
+            got = keys[id(part)] = _Unkeyed(part) if k is None else k
+        return got
+
     return key, mapped
 
 
