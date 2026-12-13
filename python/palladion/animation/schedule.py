@@ -528,6 +528,61 @@ class _Planned:
 
 
 
+# -- the calls: what Manim calls at a frame (section 3.1's `Schedule.calls`) ------------------
+
+# The phase of a call, named by the release's call site (one spelling for both producers).
+FRAME = "frame"  # a frame's `update_to_time`: an item's copies, then the scene's pass
+FINISH_RESUME = "finish_resume"  # a finish's `resume_updating` (`update(dt=0)` on the family)
+AFTER_LOOP = "after_loop"  # `play_internal`'s `update_mobjects(0)` after the frame loop
+WAIT_ENTRY = "wait_entry"  # a non-static wait's `update_mobjects(dt=0)` in `compile_animation_data`
+BODY_RESUME = "body_resume"  # a body item's `resume_updating`
+CALL_UPDATER = "call_updater"  # a body item's `add_updater(call_updater=True)`
+FIRST_FRAME = "first_frame"  # the call at a run's first frame, at dt 0 (`update_to_time(0)`; a bake's j = 0)
+PHASES = (FRAME, FINISH_RESUME, AFTER_LOOP, WAIT_ENTRY, BODY_RESUME, CALL_UPDATER, FIRST_FRAME)
+
+# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`).
+COPY_KINDS = ("start", "target", "target_copy")
+
+
+@dataclass(frozen=True, eq=False)
+class CopyRef:
+    """A live copy a call is bound to: `play`'s copy of kind `kind` (its starting copy, its
+    target, or its target's copy) of `member`'s family; `path` the member inside that copy
+    (indices down its members), or None for the copy itself."""
+
+    play: object
+    member: object
+    kind: str
+    path: tuple | None = None
+
+    def __post_init__(self):
+        if self.kind not in COPY_KINDS:
+            raise ValueError(f"CopyRef.kind is one of {COPY_KINDS}, not {self.kind!r}")
+
+
+@dataclass(frozen=True, eq=False)
+class Call:
+    """One call of one of a run's updaters: `dt`, Manim's double, or None for an updater that
+    takes no dt (Manim calls it as `fn(m)`); `bound`, what the call is bound to (the run's
+    handle, or a `CopyRef`); `phase`, the release's call site (`PHASES`); `side`, at a
+    boundary, the side of the body it falls on ("before" or "after"), else None; `key`, the
+    updater's key as `Run.entries` gives it (a handle's two updaters are two calls); `seq`, the
+    call's place among every call of its frame, across all runs (`Schedule.frame_calls`)."""
+
+    dt: float | None
+    bound: object
+    phase: str
+    side: str | None = None
+    key: object = None
+    seq: int = 0
+
+    def __post_init__(self):
+        if self.phase not in PHASES:
+            raise ValueError(f"Call.phase is one of {PHASES}, not {self.phase!r}")
+        if self.side not in (None, "before", "after"):
+            raise ValueError(f"Call.side is 'before', 'after' or None, not {self.side!r}")
+
+
 @dataclass(eq=False)
 class Run:
     """One run of a handle's updaters: the set in force from `start` to `end` (a segment,
@@ -600,6 +655,81 @@ class Schedule:
         """`run`'s place in the frame's update order: its handle's, one per handle in update
         order. The step clip's `Updater` key derives from it."""
         return run.place
+
+    @property
+    def frame_clock(self) -> str:
+        """The scene's frame clock, "exact" (the default) or "manim" (`Scene(frame_clock=...)`)."""
+        return "manim" if self.compiler.frame_clock == "manim" else "exact"
+
+    @property
+    def rate(self) -> Fraction:
+        """The scene's frame rate, in frames a second."""
+        from palladion.core import timing as T
+
+        return Fraction(T.FLICKS_PER_SECOND, self.compiler.core.frame)
+
+    def frames(self, run: Run) -> tuple[int, int]:
+        """`run`'s first and last frame `(f0, f1)`, solved: on the default clock from the
+        build's solver (`Compiler.require_solve`, then `solved_frame` of each end's point),
+        never from the windows route. Asked once the run's points are on the core (the plan
+        phase on)."""
+        if self.frame_clock == "manim":
+            raise NotImplementedError("Schedule.frames under Manim's frame clock reads the frame clock's own "
+                                      "arithmetic (`compiler.frames`), which its producer gives")
+        c = self.compiler
+        c.require_solve()
+        return self._frame_of(run.start), self._frame_of(run.end)
+
+    def _frame_of(self, pt: _Pt) -> int:
+        c = self.compiler
+        if pt.iv is not None:
+            return c.solved_frame(pt.iv, pt.which)
+        if pt.item is None:
+            return c.solved_frame(c.core.timeline, pt.which)
+        return c.solved_frame(pt.item, pt.which)
+
+    def frame_calls(self, frame: int) -> list:
+        """Every `(run, call)` Manim makes at `frame`, in `seq` order. Under Manim's frame clock
+        the producer's (`calls.produce_frame`, the release's order executed). On the default
+        clock, each run's updaters in Manim's list order, one call each, the runs in place
+        order within each phase: first the frame's step of every run over (f0, f1] at the frame
+        period, then the call at the first frame f0 of every run starting there, at dt 0 (every
+        updater of a bake scene takes it, M1's acceptance 18), so a starting run's first call
+        sees what the runs ending at that frame left; none outside [f0, f1]."""
+        if self.frame_clock == "manim":
+            from . import calls
+
+            return calls.produce_frame(self, frame)
+        from .updaters import _takes_dt
+
+        period = self.compiler.core.frame / _flicks_per_second()
+        out: list = []
+        for phase in (FRAME, FIRST_FRAME):
+            for run in self.made:
+                f0, f1 = self._frames_of(run)
+                if not (f0 < frame <= f1 if phase == FRAME else frame == f0):
+                    continue
+                dt = period if phase == FRAME else 0.0
+                for key, fn, _ in run.entries:
+                    out.append((run, Call(dt if _takes_dt(fn) else None, run.handle, phase, None, key, len(out))))
+        return out
+
+    def calls(self, run: Run, frame: int) -> list:
+        """Manim's calls of `run`'s updaters at `frame`, in order (`Call`): `frame_calls`
+        filtered to `run`."""
+        return [c for r, c in self.frame_calls(frame) if r is run]
+
+    def _frames_of(self, run: Run) -> tuple[int, int]:
+        got = self.__dict__.setdefault("_run_frames", {}).get(id(run))
+        if got is None:
+            got = self.__dict__["_run_frames"][id(run)] = self.frames(run)
+        return got
+
+
+def _flicks_per_second() -> int:
+    from palladion.core import timing as T
+
+    return T.FLICKS_PER_SECOND
 
 
 # The schedule of each compile, from the plan phase to the emit phase (the compile's two hooks).
