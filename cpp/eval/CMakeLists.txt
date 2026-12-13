@@ -13,6 +13,7 @@ pld_library(pld_eval
           src/frame_of.cpp
           src/lattice_lines.cpp
           src/step_bake.cpp
+          src/trail.cpp
   PUBLIC_DEPS pld_ir pld_curve)
 
 # S5's 20 reference expressions and sample points, for K1's tests and K8's CPU-match test.
@@ -28,7 +29,7 @@ pld_test(pld_eval_test
 # built through K1's stages.
 pld_test(pld_eval_scene_test SOURCES tests/scene_test.cpp tests/reads_test.cpp tests/captures_test.cpp
   tests/sampled_scene_test.cpp tests/static_path_test.cpp tests/equal_steps_test.cpp tests/curve_reuse_test.cpp
-  tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp DEPS pld_ir_build)
+  tests/curve_clip_test.cpp tests/frame_of_test.cpp tests/step_bake_test.cpp tests/subset_scene_test.cpp DEPS pld_ir_build)
 
 # C3 V2's path operations, glyph nodes and morphs on built packages; V1's glyph trim and choice.
 pld_test(pld_eval_paths_test SOURCES tests/path_ops_test.cpp tests/glyph_nodes_test.cpp tests/glyph_tiling.cpp
@@ -95,3 +96,6 @@ add_test(NAME pld_eval_python
   COMMAND "${PALLADION_PYTHON3}" -m pytest -q -p no:cacheprovider "${CMAKE_CURRENT_SOURCE_DIR}/tests/py")
 set_tests_properties(pld_eval_python PROPERTIES
   ENVIRONMENT "PALLADION_PLD_IR=$<TARGET_FILE:pld-ir>;PYTHONPATH=${CMAKE_SOURCE_DIR}/python")
+
+# C3 V7's StepTrail (trail.h): the trail stage, the range, its readers and refusals, on built packages.
+pld_test(pld_eval_trail_test SOURCES tests/trail_test.cpp DEPS pld_ir_build)

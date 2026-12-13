@@ -1,0 +1,575 @@
+// Opening (the plan's D8, M3's "Opening"): the three counts. A contact sheet realizes exactly the
+// resident records and resident geometry its descriptions reference; a second open of the same
+// package and inputs creates no evaluator and realizes nothing; for each edit pair of the key
+// cases, the geometry hashes the edited package's twelve descriptions name and the base's do not
+// are exactly those of the draws the edit changed. And the cache of opened scenes: its key, its
+// bound and control, and a scene that outlives its first caller's buffer.
+#include <atomic>
+#include <chrono>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <thread>
+#include <tuple>
+
+#include "corpus.h"
+#include "palladion/eval/scene.h"
+#include "palladion/ir/container.h"
+#include "palladion/scene/bridge.h"
+#include "palladion/scene/scene_cache.h"
+#include "palladion/scene/testing/key_contract.h"
+#include "program.h"
+#include "view_group_scene.h"
+
+namespace palladion::scene::test {
+namespace {
+
+/// Packages with resident records, a resident overlay, constant geometry, and generated geometry.
+std::vector<std::pair<std::string, std::unique_ptr<Built>>> sheets() {
+  std::vector<std::pair<std::string, std::unique_ptr<Built>>> out;
+  {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+    ViewContent c = view_content(s, view, view, false);
+    out.emplace_back("still-view-group", build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); }));
+  }
+  {
+    Package s;
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    ViewContent c = view_content(s, view, view);
+    s.tween(view, P::Scale, c.a, constant({1, 1, 1}), constant({2.5, 2.5, 1}));
+    out.emplace_back("zooming-view-group", build_typeset(s, [&](ir::PackageBuild& pb) { c.glyphs.typeset(pb); }));
+  }
+  {
+    // Twenty squares, one appearing late and one hidden throughout: twelve frames of a scene in
+    // which nothing varies but the one realize only what they show.
+    Package s;
+    Spans span{s, {}};
+    for (int k = 0; k < 20; ++k) {
+      const auto n = s.path(0, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k * 0.3 - 3, 0, 0}));
+      s.base(n, P::Scale, constant({0.1, 0.1, 1}));
+      if (k == 0) s.base(n, P::Visible, constant({0}));
+      if (k == 1) {
+        s.base(n, P::Opacity, constant({0}));
+        s.tween(n, P::Opacity, span(30, 2), constant({0}), constant({1}));
+      }
+    }
+    span.finish(48);
+    out.emplace_back("squares", build(s));
+  }
+  return out;
+}
+
+TEST(SceneOpening, AContactSheetRealizesWhatItReferencesAndASecondOpenNothing) {
+  for (auto& [name, b] : sheets()) {
+    ASSERT_TRUE(b) << name;
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto r = contact_sheet(b->file, 12, steps, d);
+      ASSERT_TRUE(r) << messages(d);
+      EXPECT_TRUE(r->ok()) << name << " at " << steps << " steps: realized draws " << r->realized_draws
+                           << " (referenced " << r->referenced_draws << "), paths " << r->realized_paths
+                           << " (referenced " << r->referenced_paths << "); second open: same scene "
+                           << r->same_scene << ", opened " << r->opened_again << ", realized " << r->realized_again;
+      if (name != "zooming-view-group") EXPECT_GT(r->realized_draws, 0u) << name;  // there every 2D node moves
+      EXPECT_EQ(r->described, r->frames.size()) << name;
+    }
+  }
+}
+
+TEST(SceneOpening, ATwelveFrameSheetOfALongSceneRealizesLessThanItsWhole) {
+  // A square appears at each of 40 frames: a sheet of 12 realizes the records of the squares its
+  // frames show, not all 40.
+  Package s;
+  Spans span{s, {}};
+  for (int k = 0; k < 40; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({k * 0.15 - 3, 0, 0}));
+    s.base(n, P::Scale, constant({0.05, 0.05, 1}));
+    s.base(n, P::Visible, constant({0}));
+    s.tween(n, P::Visible, span(k * 3, 2), constant({1}), constant({1}));
+  }
+  span.finish(120);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto r = contact_sheet(b->file, 12, 1, d);
+  ASSERT_TRUE(r) << messages(d);
+  EXPECT_TRUE(r->ok());
+}
+
+TEST(SceneOpening, TheCacheKeysByPackageAndInputsAndOutlivesItsCallersBuffer) {
+  Package s;
+  const E lift = s.slider("lift");
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(6);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  SceneCache cache(2);
+  ir::Diagnostics d;
+  std::shared_ptr<const OpenedScene> first;
+  {
+    std::vector<std::uint8_t> buffer = b->file;  // the first caller's, freed before anyone describes
+    first = cache.open(buffer, d);
+    ASSERT_TRUE(first) << messages(d);
+    std::fill(buffer.begin(), buffer.end(), std::uint8_t(0xAB));
+  }
+  const auto again = cache.open(*b->container, d);  // verified in full by its caller: no verification
+  EXPECT_EQ(again, first);
+  EXPECT_EQ(cache.counts().opened, 1u);
+  EXPECT_EQ(cache.counts().hits, 1u);
+  EXPECT_EQ(cache.counts().last_verify_ms, 0.0);
+  OpenOptions other;
+  other.inputs = {0.35};
+  const auto moved = cache.open(b->file, d, other);
+  ASSERT_TRUE(moved) << messages(d);
+  EXPECT_NE(moved, first);
+  EXPECT_EQ(cache.counts().opened, 2u);
+  // Described from the cached scenes, each against its own oracle.
+  for (const auto& [o, inputs] : {std::pair{first, std::vector<double>{}}, std::pair{moved, std::vector<double>{0.35}}}) {
+    const auto oracle = eval::SceneEvaluator::create(*b->container, d, inputs);
+    ASSERT_TRUE(oracle);
+    Worker w(o);
+    for (std::int64_t f = 0; f < o->duration(); ++f) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      ASSERT_TRUE(desc) << messages(x);
+      EXPECT_EQ(to_snapshot(*desc), *oracle->snapshot(f, 1, x));
+    }
+  }
+  // The bound: a third key evicts the least recently used; a held scene stays alive.
+  OpenOptions third;
+  third.inputs = {0.9};
+  ASSERT_TRUE(cache.open(b->file, d, third));
+  EXPECT_EQ(cache.counts().evicted, 1u);
+  EXPECT_EQ(cache.counts().entries, 2u);
+  cache.clear();
+  EXPECT_EQ(cache.counts().entries, 0u);
+  Worker w(first);
+  EXPECT_TRUE(w.describe(0, 1, d));
+  // A wire container has no package hash: never kept (and the evaluator refuses it: D15).
+  const std::vector<std::uint8_t> wire = s.wire();
+  ir::Diagnostics refused;
+  EXPECT_FALSE(cache.open(wire, refused));
+  EXPECT_TRUE(refused.has_errors());
+  EXPECT_EQ(cache.counts().uncached, 1u);
+  EXPECT_EQ(cache.counts().entries, 0u);
+}
+
+/// D8's creation count under concurrency: threads that open one cold key at once share one opened
+/// scene, so one evaluator is created; a cold open of another key is not held behind them.
+TEST(SceneOpening, ThreadsOpeningOneColdKeyCreateOneScene) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;  // the zooming view group
+  for (int round = 0; round < 3; ++round) {
+    SceneCache cache;
+    constexpr int kThreads = 8;
+    std::vector<std::shared_ptr<const OpenedScene>> got(kThreads);
+    std::atomic<int> ready{0};
+    std::vector<std::thread> threads;
+    for (int t = 0; t < kThreads; ++t)
+      threads.emplace_back([&, t] {
+        ready.fetch_add(1);
+        while (ready.load() < kThreads) std::this_thread::yield();
+        ir::Diagnostics d;
+        got[std::size_t(t)] = cache.open(bytes, d);
+      });
+    for (auto& th : threads) th.join();
+    for (const auto& g : got) EXPECT_EQ(g, got[0]);
+    ASSERT_TRUE(got[0]);
+    EXPECT_EQ(cache.counts().opened, 1u) << "round " << round;
+    EXPECT_EQ(cache.counts().hits, std::uint64_t(kThreads - 1)) << "round " << round;
+  }
+}
+
+/// An opener that throws (bad_alloc while copying, say) ends its key's opening: the caller and the
+/// caller waiting on the key both get the exception, and the key opens at the next call.
+TEST(SceneOpening, AFailedOpenWakesItsWaiterAndTheKeyOpensAgain) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;
+  std::atomic<int> calls{0};
+  SceneCache* opening = nullptr;
+  SceneCache cache(8, [&](std::span<const std::uint8_t> b, ir::Diagnostics& d,
+                          const OpenOptions& options) -> std::shared_ptr<const OpenedScene> {
+    if (calls.fetch_add(1) == 0) {
+      while (opening->counts().hits == 0) std::this_thread::yield();  // the waiter has joined the key
+      throw std::runtime_error("the opener failed");
+    }
+    return OpenedScene::open(std::vector<std::uint8_t>(b.begin(), b.end()), d, options);
+  });
+  opening = &cache;
+  std::thread first([&] {
+    ir::Diagnostics d;
+    EXPECT_THROW(cache.open(bytes, d), std::runtime_error);
+  });
+  while (calls.load() == 0) std::this_thread::yield();
+  std::thread waiter([&] {
+    ir::Diagnostics d;
+    EXPECT_THROW(cache.open(bytes, d), std::runtime_error);
+  });
+  first.join();
+  waiter.join();
+  ir::Diagnostics d;
+  EXPECT_TRUE(cache.open(bytes, d)) << messages(d);
+  EXPECT_EQ(calls.load(), 2);
+  EXPECT_EQ(cache.counts().opened, 1u);
+  EXPECT_EQ(cache.counts().entries, 1u);
+}
+
+/// D8's creation count under a clear() at the moment an open ends: the caller that opened a key
+/// puts its scene in the cache and ends the key's opening at once, so a clear() just after leaves
+/// no opening for a later caller to join; the callers after the clear share one scene, opened once
+/// more. The clear and the late caller run where the opening caller publishes (the cache's test
+/// hook), before it wakes anyone.
+TEST(SceneOpening, ACallerAfterAClearAsAnOpenEndsSharesTheNextCallersScene) {
+  auto sheet = sheets();
+  const std::vector<std::uint8_t>& bytes = sheet[1].second->file;
+  std::atomic<int> calls{0};
+  std::atomic<bool> held{false}, late_done{false};
+  std::shared_ptr<const OpenedScene> late;
+  std::thread late_caller;
+  SceneCache* cache = nullptr;
+  SceneCache c(
+      8,
+      [&](std::span<const std::uint8_t> b, ir::Diagnostics& d, const OpenOptions& options) {
+        calls.fetch_add(1);
+        return OpenedScene::open(std::vector<std::uint8_t>(b.begin(), b.end()), d, options);
+      },
+      [&] {
+        if (held.exchange(true)) return;  // the first opening only
+        cache->clear();
+        const std::uint64_t hits = cache->counts().hits;
+        late_caller = std::thread([&] {
+          ir::Diagnostics d;
+          late = cache->open(bytes, d);
+          late_done = true;
+        });
+        // Until the late caller has joined a key's opening (a hit) or opened on its own (done).
+        const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+        while (!late_done && cache->counts().hits == hits && std::chrono::steady_clock::now() < until)
+          std::this_thread::yield();
+      });
+  cache = &c;
+  ir::Diagnostics d;
+  const auto first = c.open(bytes, d);
+  ASSERT_TRUE(first) << messages(d);
+  ASSERT_TRUE(late_caller.joinable());
+  late_caller.join();
+  const auto next = c.open(bytes, d);
+  ASSERT_TRUE(late);
+  EXPECT_NE(late, first);  // the clear dropped the first
+  EXPECT_EQ(late, next);
+  EXPECT_EQ(calls.load(), 2);
+  EXPECT_EQ(c.counts().opened, 2u);
+  EXPECT_EQ(c.counts().entries, 1u);
+}
+
+/// A package whose one square reads a constant tracker `reads` times (a balanced sum of the reads):
+/// nothing varies, and the package declares that many reads.
+std::unique_ptr<Built> reading(int reads) {
+  Package s;
+  const auto t = tracker(s);
+  s.base(t, P::Value, constant({1, 0}));
+  std::vector<E> terms{s.b.constant(0.0)};
+  for (int k = 0; k < reads; ++k) terms.push_back(read(s, t, C::Property, 0, P::Value));
+  while (terms.size() > 1) {
+    std::vector<E> next;
+    for (std::size_t k = 0; k + 1 < terms.size(); k += 2) next.push_back(terms[k] + terms[k + 1]);
+    if (terms.size() % 2) next.push_back(terms.back());
+    terms = std::move(next);
+  }
+  const auto square = s.path(0, unit_square());
+  styled(s, square);
+  s.base(square, P::Translation, expr({terms[0].id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(4);
+  return build(s);
+}
+
+/// A worker's state counts what it holds, the resident view's own copy of the read tables
+/// included (9 bytes a declared read: a double and a mark).
+TEST(SceneOpening, AWorkersStateCountsTheReadTablesItsViewHolds) {
+  std::size_t bytes[2] = {}, reads[2] = {};
+  for (int k = 0; k < 2; ++k) {
+    const auto b = reading(k ? 2048 : 0);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ASSERT_TRUE(w.describe(1, 1, d)) << messages(d);
+    bytes[k] = w.state_bytes();
+    reads[k] = o->impl().resident.reads.size();
+  }
+  EXPECT_EQ(reads[0], 0u);
+  EXPECT_EQ(reads[1], 2048u);
+  EXPECT_GE(bytes[1], bytes[0] + 2048 * (sizeof(double) + 1)) << bytes[0] << " and " << bytes[1] << " bytes";
+}
+
+/// A worker's state counts the geometry its kept records hold, each allocation once, and none a
+/// memo holds (counts() gives the memos'): with the memos off, a time-varying plot's narrowed path
+/// and its evaluated path are the worker's alone; with them on, the memos hold both.
+TEST(SceneOpening, AWorkersStateCountsTheGeometryItsKeptRecordsHold) {
+  Package s;
+  const E x = s.b.param(0);
+  styled(s, s.curve(0, x, sin(x * 40.0 + s.b.time() * 2.0), -6, 6), 0.03, 0);
+  s.t().root = s.frames(4);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  std::size_t bytes[2] = {}, narrowed = 0;
+  for (int memos = 0; memos < 2; ++memos) {
+    WorkerOptions options;
+    if (!memos) options.memo_entries = 0;
+    Worker w(o, options);
+    const auto desc = w.describe(1, 1, d);
+    ASSERT_TRUE(desc) << messages(d);
+    bytes[memos] = w.state_bytes();
+    if (memos) continue;
+    std::set<const Path32*> seen;
+    for (const auto& step : desc->overlay)
+      for (const Draw2* x2 : step->draws)
+        if (const Path32* p = x2->geometry.path.get(); p && seen.insert(p).second)
+          narrowed += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+  }
+  ASSERT_GT(narrowed, 0u);
+  EXPECT_GE(bytes[0], bytes[1] + narrowed) << "memos off " << bytes[0] << ", on " << bytes[1] << ", narrowed "
+                                           << narrowed << " bytes";
+}
+
+/// The cache's key resolves omitted runtime inputs from the package: the defaults given
+/// explicitly and left implicit are one scene, created once.
+TEST(SceneOpening, ImplicitAndExplicitDefaultInputsAreOneScene) {
+  Package s;
+  const E lift = s.slider("lift");
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  s.base(n, P::Translation, expr({(lift * 2.0).id, s.b.constant(0).id, s.b.constant(0).id}));
+  s.t().root = s.frames(6);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  const auto* slots = b->container->package()->runtime_inputs();
+  ASSERT_TRUE(slots && slots->size() == 1);
+  SceneCache cache;
+  ir::Diagnostics d;
+  const auto implicit = cache.open(b->file, d);
+  OpenOptions given;
+  given.inputs = {slots->Get(0)->default_value()};
+  const auto explicit_ = cache.open(b->file, d, given);
+  ASSERT_TRUE(implicit && explicit_) << messages(d);
+  EXPECT_EQ(implicit, explicit_);
+  EXPECT_EQ(cache.counts().opened, 1u);
+  const auto again = cache.open(*b->container, d, given);
+  EXPECT_EQ(again, implicit);
+  EXPECT_EQ(cache.counts().opened, 1u);
+}
+
+/// A draw's place in a description: (overlay step, card (1000 + c) or the 3D section (kScene3),
+/// entity, ordinal among the entity's draws there).
+using DrawAt = std::tuple<std::size_t, std::uint32_t, std::uint32_t>;
+constexpr std::size_t kScene3 = std::size_t(1) << 30;
+
+/// Every draw's geometry a description names, by draw: a 2D draw's geometry hash, a mesh's hash.
+std::map<DrawAt, ir::Hash> named(const FrameDescription& d) {
+  std::map<DrawAt, ir::Hash> out;
+  std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> ordinal;
+  auto add = [&](std::size_t where, std::uint32_t entity, const ir::Hash& h) {
+    out[{where, entity, ordinal[{where, entity}]++}] = h;
+  };
+  for (std::size_t s = 0; s < d.overlay.size(); ++s)
+    for (const Draw2* x : d.overlay[s]->draws) add(s, x->entity, x->geometry.hash);
+  for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
+    for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x.entity, x.geometry.hash);
+  for (const Draw3& x : d.scene3->draws)
+    if (x.kind == Draw3::Kind::Mesh) add(kScene3, x.entity, x.mesh);
+  return out;
+}
+
+/// What trunk's snapshot of a frame draws, by draw (as named() keys them): the geometry's own content
+/// (a resource's or a mesh's package hash; a generated path's verbs and points), independent of
+/// N1's hashing.
+std::map<DrawAt, std::vector<std::uint8_t>> trunk_geometry(const FrameDescription& d) {
+  std::map<DrawAt, std::vector<std::uint8_t>> out;
+  std::map<std::pair<std::size_t, std::uint32_t>, std::uint32_t> ordinal;
+  auto add = [&](std::size_t where, const Draw2& x) {
+    std::vector<std::uint8_t> c{std::uint8_t(x.geometry.kind)};
+    if (x.geometry.path) {
+      const Path32& p = *x.geometry.path;
+      c.insert(c.end(), p.verbs.begin(), p.verbs.end());
+      const auto* bytes = reinterpret_cast<const std::uint8_t*>(p.points.data());
+      c.insert(c.end(), bytes, bytes + p.points.size() * sizeof(Vec2));
+    } else {
+      c.insert(c.end(), x.geometry.hash.bytes.begin(), x.geometry.hash.bytes.end());
+    }
+    out[{where, x.entity, ordinal[{where, x.entity}]++}] = std::move(c);
+  };
+  for (std::size_t s = 0; s < d.overlay.size(); ++s)
+    for (const Draw2* x : d.overlay[s]->draws) add(s, *x);
+  for (std::size_t c = 0; c < d.scene3->cards.size(); ++c)
+    for (const Draw2& x : d.scene3->cards[c].content->draws) add(1000 + c, x);
+  for (const Draw3& x : d.scene3->draws)
+    if (x.kind == Draw3::Kind::Mesh) {
+      // A mesh by its kind (apart from any 2D geometry's) and its package hash.
+      std::vector<std::uint8_t> c{0xff};
+      c.insert(c.end(), x.mesh.bytes.begin(), x.mesh.bytes.end());
+      out[{kScene3, x.entity, ordinal[{kScene3, x.entity}]++}] = std::move(c);
+    }
+  return out;
+}
+
+TEST(SceneOpening, AnEditNamesNewGeometryOnlyForTheDrawsItChanged) {
+  // D8's third count over the key cases' edit pairs, over every frame of each package (a sheet's
+  // twelve can miss the two frames whose geometries differ only in their points). What a draw's
+  // geometry is comes from trunk's snapshot of the same frame (its content, not N1's
+  // hash of it). Over both packages, one geometry has one N1 hash and two geometries have two; and
+  // the hashes new to the edited package's descriptions are exactly those of the geometries the
+  // base's frames never draw (none for a colour or a position).
+  std::size_t pairs = 0, geometries = 0;
+  testing::set_edit_pair_observer([&](const std::string& what, std::span<const std::uint8_t> base,
+                                      std::span<const std::uint8_t> edited) {
+    ++pairs;
+    std::map<std::vector<std::uint8_t>, ir::Hash> hash_of;
+    std::map<ir::Hash, std::vector<std::uint8_t>> content_of;
+    std::set<ir::Hash> base_hashes, edited_hashes, wanted;
+    std::set<std::vector<std::uint8_t>> base_contents;
+    std::vector<std::pair<std::vector<std::uint8_t>, ir::Hash>> edited_draws;
+    for (const bool is_base : {true, false}) {
+      const std::span<const std::uint8_t> bytes = is_base ? base : edited;
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open({bytes.begin(), bytes.end()}, d);
+      ASSERT_TRUE(o) << messages(d);
+      const std::vector<std::uint8_t> copy(bytes.begin(), bytes.end());
+      const auto c = ir::parse_container(copy, ir::Verify::Full, d);
+      ASSERT_TRUE(c) << messages(d);
+      const auto trunk = eval::SceneEvaluator::create(*c, d);
+      ASSERT_TRUE(trunk) << messages(d);
+      Worker w(o);
+      const std::int64_t duration = std::max<std::int64_t>(1, o->duration());
+      for (std::int64_t f = 0; f < duration; ++f) {
+        ir::Diagnostics x;
+        const auto n1 = w.describe(f, 1, x);
+        const auto snapshot = trunk->snapshot(f, 1, x);
+        ASSERT_EQ(bool(n1), bool(snapshot)) << what << " frame " << f << ": " << messages(x);
+        if (!n1) continue;
+        const auto described = describe_snapshot(*snapshot, x);
+        ASSERT_TRUE(described) << messages(x);
+        const auto content = trunk_geometry(*described);
+        const auto hashes = named(*n1);
+        // The same draws on both sides, by place, before any content is held to a hash.
+        std::vector<DrawAt> n1_draws, trunk_draws;
+        for (const auto& [draw, hash] : hashes) n1_draws.push_back(draw);
+        for (const auto& [draw, bytes] : content) trunk_draws.push_back(draw);
+        ASSERT_EQ(n1_draws, trunk_draws) << what << " frame " << f << ": N1 and trunk draw different draws";
+        for (const auto& [draw, hash] : hashes) {
+          const auto it = content.find(draw);
+          const auto [h, new_content] = hash_of.emplace(it->second, hash);
+          EXPECT_EQ(h->second, hash) << what << " frame " << f << ": one geometry trunk draws, two N1 hashes";
+          const auto g = content_of.emplace(hash, it->second).first;
+          EXPECT_TRUE(g->second == it->second)
+              << what << " frame " << f << ": two geometries trunk draws differently, one N1 hash";
+          geometries += new_content;
+          (is_base ? base_hashes : edited_hashes).insert(hash);
+          if (is_base) base_contents.insert(it->second);
+          else edited_draws.emplace_back(it->second, hash);
+        }
+      }
+    }
+    for (const auto& [content, hash] : edited_draws)
+      if (!base_contents.count(content)) wanted.insert(hash);
+    std::set<ir::Hash> fresh;
+    for (const ir::Hash& h : edited_hashes)
+      if (!base_hashes.count(h)) fresh.insert(h);
+    EXPECT_EQ(fresh, wanted) << what << ": " << fresh.size() << " new geometry hashes, " << wanted.size()
+                             << " geometries the base's frames never draw";
+    if (what == "a colour" || what == "a position") EXPECT_TRUE(fresh.empty()) << what;
+  });
+  for (const testing::KeyCase& c : testing::package_key_cases()) c.run([](const FrameDescription& d) { return d.digest; });
+  testing::set_edit_pair_observer({});
+  EXPECT_GT(pairs, 5u);
+  EXPECT_GT(geometries, pairs) << "the edit pairs draw too few geometries to tell anything";
+}
+
+/// What realized() gives holds its generation: emptied after it is taken, with no worker or
+/// description left holding the old generation, its records stay readable (under ASan, a freed
+/// record read here is a failure).
+TEST(SceneOpening, WhatRealizedGivesOutlivesTheSlotsBeingEmptied) {
+  auto sheet = sheets();
+  const Built& b = *sheet[2].second;  // the squares: resident records only
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b.file, d);
+  ASSERT_TRUE(o) << messages(d);
+  {
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+  }
+  const RealizedSlots r = o->realized();
+  ASSERT_FALSE(r.draws.empty());
+  ASSERT_TRUE(r.pin) << "what realized() gives does not pin its generation";
+  o->empty_slots();
+  { Worker w(o); }  // nothing else holds the old generation now
+  std::uint64_t seen = 0;
+  for (const Draw2* x : r.draws) seen += x->leaf.bytes[0] + std::uint64_t(x->color[3] > 0);
+  for (const Path32* p : r.paths) seen += p->points.size();
+  EXPECT_GT(seen, 0u);
+  // The generation itself stays alive while what realized() gave is held.
+  const std::weak_ptr<const void> held = r.pin;
+  EXPECT_FALSE(held.expired()) << "what realized() gives does not pin its generation";
+}
+
+/// An idle worker holds no generation of the resident slots: emptied while it is between frames,
+/// the old generation is freed at once (only a frame and its descriptions pin one), and the worker
+/// describes its next frame from the new one.
+TEST(SceneOpening, AnIdleWorkerHoldsNoEmptiedGeneration) {
+  auto sheet = sheets();
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(sheet[2].second->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics x;
+  ASSERT_TRUE(w.describe(3, 1, x)) << messages(x);
+  const std::weak_ptr<const void> old = o->realized().pin;
+  ASSERT_FALSE(old.expired());
+  o->empty_slots();
+  EXPECT_TRUE(old.expired());
+  const auto next = w.describe(4, 1, x);
+  ASSERT_TRUE(next) << messages(x);
+  EXPECT_FALSE(o->realized().draws.empty());
+}
+
+/// D6: the resident scene is published once and never written; the view a worker and the writer
+/// read it through owns no node, so a write through it aborts in every build (entry 15's rule).
+TEST(SceneOpeningDeathTest, AWriteThroughTheResidentViewAborts) {
+  auto sheet = sheets();
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(sheet[2].second->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const scene::detail::ResidentView rv(o->impl());
+  EXPECT_EQ(&rv.view->node(0), &o->impl().resident.nodes[0]);  // read in place, not copied
+  EXPECT_DEATH(rv.view->write(0), "which its scene does not own");
+}
+
+/// D6's shared place index is checked once at open, in every build: an entry outside the owned
+/// nodes, or two nodes at one place, aborts naming the node and the numbers.
+TEST(SceneOpeningDeathTest, APlaceIndexOutOfRangeOrSharedAborts) {
+  const std::vector<std::int32_t> good = {-1, 0, -1, 1};
+  scene::detail::check_place(good, 2);
+  const std::vector<std::int32_t> outside = {-1, 0, 2, 1};
+  EXPECT_DEATH(scene::detail::check_place(outside, 2), "node 2 has place 2, outside the 2 owned nodes");
+  const std::vector<std::int32_t> negative = {-1, 0, -3, 1};
+  EXPECT_DEATH(scene::detail::check_place(negative, 2), "node 2 has place -3, outside the 2 owned nodes");
+  const std::vector<std::int32_t> shared = {0, 1, 1, -1};
+  EXPECT_DEATH(scene::detail::check_place(shared, 2), "node 2 has place 1, which node 1 has \\(2 owned nodes\\)");
+}
+
+}  // namespace
+}  // namespace palladion::scene::test

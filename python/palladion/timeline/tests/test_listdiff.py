@@ -12,12 +12,12 @@ order, apart, and their causes). A case that matched and no longer does fails, a
 listed case whose reading is no longer its entry, one that now matches included: the list is
 rewritten (`python -m palladion.timeline.tests.listdiff --engine <pld-ir>`) with the change
 that moved it, and each move is checked against the pinned Manim's record it is read from.
+The list is the solved route's; where the windows route (no solver) reads a case otherwise,
+`listdiff_windows.json` holds that route's entry, and the ratchet is held on both.
 Without the engine the cases the list names as rejected are not read; with it (`pld_ir`)
 every case is built."""
 
 from __future__ import annotations
-
-import json
 
 from . import listdiff as LD
 from .test_scenelist import CASES
@@ -47,7 +47,9 @@ def test_manims_side_is_read_from_the_records_at_every_boundary() -> None:
 
 
 def _ratchet(build=None) -> list:
-    listed = json.loads(LD.RESIDUE.read_text())
+    from palladion.timeline import solve
+
+    listed = LD.listed(windows=solve.tool() is None)
     cases = LD.cases()
     assert set(listed) <= set(cases), sorted(set(listed) - set(cases))
     wrong = []
@@ -64,6 +66,13 @@ def _ratchet(build=None) -> list:
 
 
 def test_the_ratchet_holds_without_the_engine() -> None:
+    wrong = _ratchet()
+    assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
+
+
+def test_the_ratchet_holds_on_the_windows_route(windows_route) -> None:
+    """With the solver hidden every case is read as a bare checkout reads it: the list with
+    the windows route's entries over it (`listdiff_windows.json`), so both routes stay pinned."""
     wrong = _ratchet()
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
 

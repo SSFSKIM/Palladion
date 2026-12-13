@@ -11,7 +11,7 @@ from palladion import timeline as TL
 from palladion.core import Path as CorePath
 from palladion.core import Tracker
 from palladion.ir import schema_fb as fb
-from palladion.rate import linear
+from palladion.rate import linear, smooth
 from palladion.theme import constants as C
 from palladion.timeline.animation import Animation, Change
 
@@ -1909,3 +1909,88 @@ def test_a_fold_is_checked_on_the_value_it_emits() -> None:
     s.timeline = TL.Succession(TL.Wait(1), Const(x, 0.0), CopyIfZero(x, y), Const(y, 0.25), lag_ratio=0)
     with pytest.raises(NotImplementedError, match=r"member 3 \(CopyIfZero\) .*reads .*captured"):
         s.to_wire()
+
+
+# -- a group with intervals of its own in a Succession that cannot be its own leaf ----------
+# These scenes are built for the test. The recorded cases that meet this refusal (gen0271 and
+# own0257) reach the owners table's ModelStopped once the remedy is applied, so they cannot
+# show that the remedied scene builds.
+def _succession_with_group(inner, first: float = 1, **kw):
+    """A maker of `Succession(Write(a, run_time=first), inner(), **kw)`'s scene, or, given
+    True, of the same members in a Sequential's (the refusal's remedy as worded); each
+    scene's objects are new."""
+
+    def scene(seq: bool):
+        a, group = subject("a"), inner()
+        s = TL.Scene(fps=30)
+        s.add(a, *group.mobjects)
+        lead = Write(a, 1, run_time=first)
+        s.timeline = TL.Sequential(lead, group) if seq else TL.Succession(lead, group, **kw)
+        return s, group
+
+    return scene
+
+
+def _whole_inner():  # a Succession of two 1 s members: 60 frames
+    return TL.Succession(Write(subject("b"), 2), Write(subject("c"), 3))
+
+
+def _fractional_inner():  # a Succession of 0.55 s and 0.5 s: 31.5 frames
+    return TL.Succession(Write(subject("b"), 2, run_time=0.55), Write(subject("c"), 3, run_time=0.5))
+
+
+def _refused_then_remedied(scene) -> str:
+    s, group = scene(False)
+    with pytest.raises(NotImplementedError) as e:
+        s.to_wire()
+    s, _ = scene(True)
+    s.to_wire()  # the same members in a Sequential build
+    return str(e.value).replace(f"{group.site[0]}:{group.site[1]}", "SITE")
+
+
+@pytest.mark.parametrize("kw,fact", [
+    (dict(rate_func=smooth), "the rate smooth"),
+    (dict(run_time=4), "a run time of 4 s where its members total 3 s"),
+    (dict(rate_func=smooth, run_time=4), "the rate smooth and a run time of 4 s where its members total 3 s"),
+], ids=["rate", "run_time", "both"])
+def test_a_group_in_a_succession_that_maps_its_members_time_is_refused_with_the_facts(kw, fact) -> None:
+    text = _refused_then_remedied(_succession_with_group(_whole_inner, **kw))
+    assert text == (f"Succession: Succession at SITE is a group with intervals of its own in a Succession whose "
+                    f"rate or run time maps its members' time ({fact}), which Manim samples frame by frame: write "
+                    "the Succession as a Sequential.")
+
+
+def test_a_group_whose_window_in_a_succession_is_not_whole_frames_is_refused_with_the_facts() -> None:
+    text = _refused_then_remedied(_succession_with_group(_fractional_inner))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
+                    "Succession is not whole frames (31.5 frames at 30 fps), which Manim samples frame by frame: "
+                    "write the Succession as a Sequential.")
+
+
+def test_a_group_in_a_succession_meeting_both_causes_is_refused_with_both_facts() -> None:
+    text = _refused_then_remedied(_succession_with_group(_fractional_inner, rate_func=smooth))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own in a Succession whose "
+                    "rate or run time maps its members' time (the rate smooth), and its window there is not whole "
+                    "frames (31.5 frames at 30 fps), which Manim samples frame by frame: write the Succession as a "
+                    "Sequential.")
+
+
+def test_a_group_whose_window_starts_off_the_frame_grid_is_refused_with_the_facts() -> None:
+    """The group's own length is whole frames (60), but the member before it, of 0.55 s,
+    puts its start at frame 16.5."""
+    text = _refused_then_remedied(_succession_with_group(_whole_inner, first=0.55))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
+                    "Succession is not whole frames (60 frames from frame 16.5 at 30 fps), which Manim samples "
+                    "frame by frame: write the Succession as a Sequential.")
+
+
+def test_a_group_handed_control_after_its_lagged_start_is_refused_with_the_facts() -> None:
+    """Under a lag_ratio of 0.5, `Succession(Write(a), Succession(Write(b)))` gives the inner
+    group frames 15 to 45 by its members' times, but hands it control when the first member
+    ends, at 30: whole frames, a linear rate and the default run time, and still not its own
+    leaf."""
+    text = _refused_then_remedied(_succession_with_group(
+        lambda: TL.Succession(Write(subject("b"), 2)), lag_ratio=0.5))
+    assert text == ("Succession: Succession at SITE is a group with intervals of its own whose window in the "
+                    "Succession runs frames 30 to 45 where its members' times give 15 to 45, which Manim samples "
+                    "frame by frame: write the Succession as a Sequential.")

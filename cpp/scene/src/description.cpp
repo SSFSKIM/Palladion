@@ -29,6 +29,15 @@ std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> d
   return s;
 }
 
+std::shared_ptr<const OverlayStep> make_overlay_step(std::vector<const Draw2*> draws,
+                                                     std::vector<std::shared_ptr<const void>> blocks, const Hash& hash) {
+  auto s = std::make_shared<OverlayStep>();
+  s->draws = std::move(draws);
+  s->blocks = std::move(blocks);
+  s->hash = hash;
+  return s;
+}
+
 std::vector<Section> sections(const FrameDescription& d) {
   std::vector<Section> out;
   out.push_back({SectionKind::View, d.view ? d.view->hash : Hash{}});

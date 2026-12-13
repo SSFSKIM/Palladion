@@ -440,7 +440,7 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
     """)
     env = {**os.environ, "PALLADION_SCCACHE_NICE": "5",  # inherited, and not ours to keep
            "PALLADION_GATE_SLOTS_DIR": str(repo / ".slots")}
-    seen = {}
+    seen, levels = {}, {}
     for extra in (0, 10):
         rd = tmp_path / f"run{extra}"
         r = run_group(["nice", "-n", str(extra), str(repo / "tools/gate"), "run", "build", "bench", "--as", "a",
@@ -453,8 +453,9 @@ def test_a_gate_run_niced_sends_its_compiles_to_a_niced_server_and_fails_a_timed
         else:
             assert server == [f"/c-nice{level}", str(4271 + level), str(level)], r.stdout + r.stderr
             assert "a timed job runs at normal priority" in r.stdout
-        seen[extra] = server
-    assert seen[0] != seen[10]
+        seen[extra], levels[extra] = server, level
+    # Run by hand at nice 19 (palladion-cpu's rule), both runs are capped at 19 and the same.
+    assert (seen[0] != seen[10]) == (levels[0] != levels[10])
 
 
 def test_the_preflight_finds_the_install_for_the_runs_lock(tmp_path):

@@ -1,0 +1,51 @@
+llvmpipe: no unmasked load through a uniform global address in a flattened branch
+
+What it fixes. In Mesa 25.3.6, src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c,
+the uniform (non-divergent) path of visit_load_global loads through the address
+with a plain scalar load that ignores the execution mask. gallivm generates a
+short if-arm (a single block of fewer than 8 NIR instructions) flattened, under
+the mask, without jumping over it when no invocation is active. So a fragment
+kernel that guards a buffer-device-address load with a condition, and passes a
+null address whenever the condition is false, makes a masked load through a null
+pointer: lavapipe faults in its JIT code on a rasterizer thread, although the
+SPIR-V never executes that load (valid Vulkan). With this patch, when invocation
+0 is not known to be active and no invocation is, the load reads a zeroed stack
+slot instead; the value is discarded by the mask, so only the address changes.
+The divergent path (a masked gather) was already safe. Mesa 26.3.2 has the same
+code; the patch applies there too (offset +54 lines).
+
+Reported upstream as the owner's task t106; its URL is recorded here when the
+report comes back.
+
+Licence: the MIT licence of the file it changes (lp_bld_nir_soa.c: Copyright
+2019 Red Hat; its notice and the MIT text, Mesa's licenses/MIT, are in LICENSE
+beside this file). This change is offered under the same terms.
+
+Applied by tools/bootstrap (deps.d/n2.lock, the mesa recipe's `patches`) with
+`patch -p1 --fuzz=0` to the source of the mesa-25.3.6.tar.xz release. The lock
+pins this file's sha256 as committed, this header included.
+
+--- a/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
++++ b/src/gallium/auxiliary/gallivm/lp_bld_nir_soa.c
+@@ -4678,6 +4678,21 @@
+    if (!lp_value_is_divergent(addr)) {
+       addr = global_addr_to_ptr(gallivm, addr, instr->def.bit_size);
+ 
++      /* A flattened branch runs with no invocation active (gallivm does not
++       * jump over it), so a uniform address may be one no invocation asked
++       * to load (a null pointer behind a false condition): load from a
++       * zeroed local instead when no invocation is active.
++       */
++      if (!invocation_0_must_be_active(bld)) {
++         LLVMValueRef exec_mask = mask_vec_with_helpers(bld);
++         LLVMValueRef bits = LLVMBuildICmp(builder, LLVMIntNE, exec_mask, uint_bld->zero, "");
++         bits = LLVMBuildBitCast(builder, bits, LLVMIntTypeInContext(gallivm->context, uint_bld->type.length), "");
++         LLVMValueRef any_active = LLVMBuildICmp(builder, LLVMIntNE, bits, LLVMConstNull(LLVMTypeOf(bits)), "any_active");
++         LLVMValueRef dummy = lp_build_alloca(gallivm, LLVMArrayType(res_bld->elem_type, NIR_MAX_VEC_COMPONENTS), "global_dummy");
++         dummy = LLVMBuildBitCast(builder, dummy, LLVMTypeOf(addr), "");
++         addr = LLVMBuildSelect(builder, any_active, addr, dummy, "");
++      }
++
+       for (unsigned c = 0; c < instr->def.num_components; c++) {
+          result[c] = lp_build_pointer_get2(builder, res_bld->elem_type,
+                                            addr, lp_build_const_int32(gallivm, c));

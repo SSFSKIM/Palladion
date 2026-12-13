@@ -552,6 +552,30 @@ class Scene:
             raise RuntimeError(f"the scene is unusable: {self._broken}")
         return _Emitter(self).emit()
 
+    def intervals(self) -> tuple[T.Interval, ...]:
+        """The scene's intervals in wire order: element i is interval i of the timing table
+        `to_wire` writes. A snapshot of the table as it stands, not a view of later writes."""
+        return tuple(self._intervals)
+
+    def timing_wire(self) -> bytes:
+        """A wire container of this scene's timing alone: its frame rate, and the timing table
+        (root, intervals, groups, constraints, weights) and cues `to_wire` writes, in a scene
+        of no nodes. `to_wire`'s own code writes it, over this scene's own timing state, so
+        the table is the one `to_wire` writes (an interval names no node). Readable while the
+        scene is compiling, where the whole wire may not be (what its nodes read is attached
+        last); it reads the scene and changes nothing."""
+        if self._broken:
+            raise RuntimeError(f"the scene is unusable: {self._broken}")
+        named = next((iv for iv in self._intervals if iv.node is not None), None)
+        if named is not None:  # the carrier has no nodes, so it would write that index as none
+            where = f" at {named.site[0]}:{named.site[1]}" if named.site and named.site[1] > 0 else ""
+            raise RuntimeError(f"timing_wire: the interval {named.label or '(unlabelled)'}{where} names a node, which "
+                               "the timing wire cannot carry (it has no nodes): its table would differ from to_wire's")
+        t = Scene(self._frame_rate)  # a carrier, dropped on return (and with it from `scenes`)
+        t.timeline, t._intervals, t._grouped = self.timeline, self._intervals, self._grouped
+        t._constraints, t._cues = self._constraints, self._cues
+        return _Emitter(t).emit()
+
     def write_wire(self, path) -> None:
         data = self.to_wire()
         tmp = f"{path}.tmp.{os.getpid()}"
@@ -794,6 +818,12 @@ class _Emitter:
             fb.MorphAddPathArc(b, n.path_arc)
             fb.MorphAddRule(b, n.rule)
             return self.path2d(fb.PathSource.Morph, fb.MorphEnd(b), n)
+        if isinstance(n, N.StepTrail):
+            track, keep = self.trail(n)
+            fb.StepTrailStart(b)
+            fb.StepTrailAddTrack(b, track)
+            fb.StepTrailAddKeep(b, keep)
+            return self.path2d(fb.PathSource.StepTrail, fb.StepTrailEnd(b), n)
         if isinstance(n, N.ParametricCurve):
             idx = [self.expr_index(e) for e in n.components]
             fb.ParametricCurveStart(b)
@@ -897,6 +927,27 @@ class _Emitter:
             return fb.NodeKind.Light, fb.LightEnd(b)
         fb.GroupStart(b)
         return fb.NodeKind.Group, fb.GroupEnd(b)
+
+    def trail(self, n: N.StepTrail) -> tuple[int, int]:
+        """A StepTrail's track (its holder's property's, by index) and keep (its resolver's at the
+        scene's frame rate, when it has one)."""
+        what = f"{n.type_name} traces {n.holder.type_name}.{n.prop}"
+        if id(n.holder) not in self.node_index:
+            raise ValueError(f"{what}, which is not a node of this scene: add the holder (a trail's child, say)")
+        track = (self.node_index[id(n.holder)], n.holder._prop(n.prop).pid)
+        k = self.track_index.get(track)
+        if k is None:
+            raise ValueError(f"{what}, which has no clips: a trail draws the samples of step clips; step it "
+                             f"with {n.holder.type_name}.step({n.prop!r}, ...)")
+        kinds = sorted({c.kind for c in self.tracks[track]} - {"step"})
+        if kinds:
+            raise ValueError(f"{what}, which has {', '.join(kinds)} clips: a trail's track holds only step clips")
+        keep = n.keep
+        if n.resolver is not None:
+            keep = n.resolver(self.s.frame_rate)
+            if isinstance(keep, bool) or not isinstance(keep, (int, np.integer)) or not 0 <= keep < 2**32:
+                raise ValueError(f"{what}: its resolver gave keep {keep!r}, not a whole number from 0 to 2**32 - 1")
+        return k, int(keep)
 
     def path2d(self, source_type: int, source: int, n: N._Path2D) -> tuple[int, int]:
         b = self.b
@@ -1094,12 +1145,16 @@ class _Emitter:
             idx = len(order)
             order.append((n, parent))
             stack.extend((c, idx) for c in reversed(n.children))
-        node_offsets = [self.node(n, parent) for n, parent in order]
-
+        # The tracks, grouped before the nodes are written: a StepTrail names its holder's track by
+        # its index among them (sorted by node, then property). Written after the nodes, as before.
         tracks: dict[tuple[int, int], list[N.Clip]] = {}
         for n, _ in order:
             for c in n._clips:
                 tracks.setdefault((self.node_index[id(n)], c.prop.pid), []).append(c)
+        self.tracks = tracks
+        self.track_index = {k: i for i, k in enumerate(sorted(tracks))}
+        node_offsets = [self.node(n, parent) for n, parent in order]
+
         # Step clips (C3 AD13): their updaters' order (by key when keyed, else as made),
         # numbered densely per scene; one updater's clips share it.
         ups = {id(c.updater): c.updater for clips in tracks.values() for c in clips if c.kind == "step"}

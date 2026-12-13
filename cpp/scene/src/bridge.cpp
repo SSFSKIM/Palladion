@@ -5,6 +5,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include "palladion/ir/verifier.h"
 #include "palladion/scene/hashes.h"
 
 namespace palladion::scene {
@@ -308,7 +309,8 @@ std::shared_ptr<const FrameDescription> describe_snapshot(const S::FrameSnapshot
 
 std::shared_ptr<const FrameDescription> describe_snapshot(std::span<const std::uint8_t> snapshot,
                                                           ir::Diagnostics& diagnostics) {
-  flatbuffers::Verifier verifier(snapshot.data(), snapshot.size());
+  // cpp/ir's own limits (a frame of 800,016 draws is past FlatBuffers' default table limit).
+  flatbuffers::Verifier verifier(snapshot.data(), snapshot.size(), ir::verifier_options());
   if (!verifier.VerifyBuffer<S::FrameSnapshot>(nullptr)) {
     diagnostics.add(ir::code("SNAPSHOT_INVALID"), "buffer: not a FrameSnapshot FlatBuffer");
     return nullptr;
