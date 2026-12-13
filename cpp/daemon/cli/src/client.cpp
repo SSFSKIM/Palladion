@@ -27,6 +27,7 @@
 #include <optional>
 #include <regex>
 #include <sstream>
+#include <string_view>
 
 #include "palladion/daemon/ipc/frame.h"
 #include "palladion/daemon/ipc/socket.h"
@@ -219,9 +220,149 @@ fs::path default_daemon() {
   return self_path().parent_path() / "palladiond";
 }
 
+namespace {
+
+// The remembered build id, by the rule and in the format of the Python client's
+// (python/palladion/client/client.py, after build_id_of, which states why each part holds):
+// an entry `build-id-<FNV-1a 64 of the binary's resolved path, 16 hex>` in the runtime
+// directory, holding the line
+//
+//     palladion-build-id 1 <st_dev> <st_ino> <st_size> <st_mtime_ns> <st_ctime_ns> <id> <resolved path>
+//
+// trusted only when the directory is this user's and mode 700, the entry a regular file of this
+// user's, its path the binary's resolved path, its id 64 lowercase hex, the binary's key now the
+// recorded one, and the binary's mtime and ctime both older than the entry's own mtime by
+// kRacyMarginNs. That last comparison is between file-system stamps, the entry's set by the
+// kernel when it wrote the entry, never a clock read here; a clock stepped backwards changes the
+// binary's key when it next changes, and so cannot make a stale entry match.
+constexpr long long kRacyMarginNs = 2'000'000'000;
+constexpr std::string_view kEntryMagic = "palladion-build-id 1";
+
+long long mtime_ns(const struct stat& st) {
+#ifdef __APPLE__
+  return (long long)st.st_mtimespec.tv_sec * 1'000'000'000 + st.st_mtimespec.tv_nsec;
+#else
+  return (long long)st.st_mtim.tv_sec * 1'000'000'000 + st.st_mtim.tv_nsec;
+#endif
+}
+
+long long ctime_ns(const struct stat& st) {
+#ifdef __APPLE__
+  return (long long)st.st_ctimespec.tv_sec * 1'000'000'000 + st.st_ctimespec.tv_nsec;
+#else
+  return (long long)st.st_ctim.tv_sec * 1'000'000'000 + st.st_ctim.tv_nsec;
+#endif
+}
+
+struct BinaryKey {
+  std::string text;  // the five fields as the entry holds them (dev as Python renders it: unsigned)
+  long long newest = 0;  // the later of mtime and ctime, in ns
+  bool operator==(const BinaryKey& o) const { return text == o.text; }
+};
+
+std::optional<BinaryKey> binary_key(const fs::path& path) {
+  struct stat st {};
+  if (::stat(path.c_str(), &st) != 0) return std::nullopt;
+  BinaryKey k;
+  k.text = std::to_string((unsigned long long)st.st_dev) + ' ' + std::to_string((unsigned long long)st.st_ino) + ' ' +
+           std::to_string((long long)st.st_size) + ' ' + std::to_string(mtime_ns(st)) + ' ' +
+           std::to_string(ctime_ns(st));
+  k.newest = std::max(mtime_ns(st), ctime_ns(st));
+  return k;
+}
+
+fs::path build_id_entry(const std::string& resolved, const fs::path& directory) {
+  std::uint64_t h = 0xCBF29CE484222325ull;
+  for (const unsigned char c : resolved) h = (h ^ c) * 0x100000001B3ull;
+  char name[32];
+  std::snprintf(name, sizeof name, "build-id-%016llx", (unsigned long long)h);
+  return directory / name;
+}
+
+bool private_dir(const fs::path& directory) {
+  struct stat st {};
+  return ::stat(directory.c_str(), &st) == 0 && S_ISDIR(st.st_mode) && st.st_uid == getuid() && !(st.st_mode & 077);
+}
+
+bool lower_hex_id(std::string_view s) {
+  return s.size() == 64 && std::all_of(s.begin(), s.end(), [](char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f'); });
+}
+
+std::optional<std::string> remembered_id(const std::string& resolved, const fs::path& directory) {
+  if (!private_dir(directory)) return std::nullopt;
+  const int fd = ::open(build_id_entry(resolved, directory).c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+  if (fd < 0) return std::nullopt;
+  struct stat st {};
+  std::string data;
+  bool ok = ::fstat(fd, &st) == 0 && S_ISREG(st.st_mode) && st.st_uid == getuid() && st.st_size <= 8192;
+  if (ok) {
+    char buf[8193];
+    for (ssize_t n; (n = ::read(fd, buf, sizeof buf)) != 0;) {
+      if (n < 0 && errno == EINTR) continue;
+      if (n < 0 || data.size() + std::size_t(n) > 8192) {
+        ok = false;
+        break;
+      }
+      data.append(buf, std::size_t(n));
+    }
+  }
+  ::close(fd);
+  if (!ok || data.empty() || data.back() != '\n') return std::nullopt;
+  data.pop_back();
+  // magic (two words), five key fields, the id, then the path, which may hold spaces
+  std::string_view rest = data;
+  std::string_view fields[8];
+  for (int i = 0; i < 8; ++i) {
+    const auto sp = rest.find(' ');
+    if (sp == std::string_view::npos) return std::nullopt;
+    fields[i] = rest.substr(0, sp);
+    rest.remove_prefix(sp + 1);
+  }
+  if (std::string(fields[0]) + ' ' + std::string(fields[1]) != kEntryMagic || rest != resolved || !lower_hex_id(fields[7]))
+    return std::nullopt;
+  const std::string key = std::string(fields[2]) + ' ' + std::string(fields[3]) + ' ' + std::string(fields[4]) + ' ' +
+                          std::string(fields[5]) + ' ' + std::string(fields[6]);
+  const auto now = binary_key(resolved);
+  if (!now || now->text != key || now->newest > mtime_ns(st) - kRacyMarginNs) return std::nullopt;
+  return std::string(fields[7]);
+}
+
+// By an exclusive temporary and an atomic rename; any failure leaves no entry, and the id is
+// hashed again next time.
+void remember_id(const std::string& resolved, const fs::path& directory, const BinaryKey& key, const std::string& id) {
+  if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) return;
+  if (!private_dir(directory)) return;
+  const fs::path entry = build_id_entry(resolved, directory);
+  const fs::path tmp = entry.string() + ".tmp." + std::to_string(getpid()) + "." +
+                       std::to_string(Clock::now().time_since_epoch().count());
+  const int fd = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+  if (fd < 0) return;
+  const std::string line = std::string(kEntryMagic) + ' ' + key.text + ' ' + id + ' ' + resolved + '\n';
+  std::size_t done = 0;
+  while (done < line.size()) {
+    const ssize_t n = ::write(fd, line.data() + done, line.size() - done);
+    if (n < 0 && errno == EINTR) continue;
+    if (n <= 0) break;
+    done += std::size_t(n);
+  }
+  const bool closed = ::close(fd) == 0;
+  if (done != line.size() || !closed || ::rename(tmp.c_str(), entry.c_str()) != 0) ::unlink(tmp.c_str());
+}
+
+}  // namespace
+
 std::string build_id_of(const fs::path& daemon) {
   if (!fs::exists(daemon))
     throw DaemonError("no palladiond at " + daemon.string() + ": build it, or name one with $PALLADION_DAEMON");
+  std::string resolved;
+  if (char* r = ::realpath(daemon.c_str(), nullptr)) {
+    resolved = r;
+    std::free(r);
+  }
+  const fs::path directory = runtime_dir();
+  if (!resolved.empty())
+    if (auto id = remembered_id(resolved, directory)) return *id;
+  const auto before = resolved.empty() ? std::nullopt : binary_key(resolved);
   // Both ends close on exec and sit above 0..2, so the child's dup2 onto stdout cannot meet one
   // (with stdout closed, pipe() would hand out 1).
   int p[2];
@@ -250,6 +391,7 @@ std::string build_id_of(const fs::path& daemon) {
   while (!out.empty() && (out.back() == '\n' || out.back() == '\r')) out.pop_back();
   if (!WIFEXITED(status) || WEXITSTATUS(status) != 0 || !std::regex_match(out, std::regex("[0-9a-f]{64}")))
     throw DaemonError(daemon.string() + " --print-build-id failed: " + out);
+  if (before && binary_key(resolved) == before) remember_id(resolved, directory, *before, out);
   return out;
 }
 

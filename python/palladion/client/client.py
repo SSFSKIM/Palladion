@@ -21,6 +21,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -129,11 +130,23 @@ def idle_limit(seconds: bytes | None, source: bytes | None) -> str:
 
 
 def build_id_of(daemon: Path) -> str:
-    """The engine build id of a palladiond binary: BLAKE3-256 of its image, computed by
-    the binary itself on every call, so it always names the bytes beside the client."""
+    """The engine build id of a palladiond binary: BLAKE3-256 of its image, computed by the
+    binary itself (`--print-build-id`), or the id remembered for those same bytes.
+
+    Hashing a release binary takes tens of milliseconds, and a build asks for the id more than
+    once, so the id is remembered in the runtime directory (_remembered_id): an entry per
+    binary, named by its resolved path, trusted only while the binary is provably the file that
+    was hashed. A stale id would pick the socket of a daemon still running the old bytes, whose
+    hello matches, so every doubt is a miss that hashes again."""
     if not daemon.exists():
         raise DaemonError(f"no palladiond at {daemon}: build it (cmake --build --preset release) "
                           "or name one with $PALLADION_DAEMON")
+    resolved = daemon.resolve()
+    directory = runtime_dir()
+    remembered = _remembered_id(resolved, directory)
+    if remembered is not None:
+        return remembered
+    before = _binary_key(resolved)
     out = subprocess.run([str(daemon), "--print-build-id"], capture_output=True, text=True, check=False)
     build_id = out.stdout.strip()
     if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
@@ -144,7 +157,123 @@ def build_id_of(daemon: Path) -> str:
             how = f"exit status {out.returncode}" + ("" if out.returncode else ", no build id")
         said = out.stderr.strip() or out.stdout.strip()
         raise DaemonError(f"{daemon} --print-build-id failed ({how})" + (f": {said}" if said else ""))
+    if before is not None and _binary_key(resolved) == before:
+        _remember_id(resolved, directory, before, build_id)
     return build_id
+
+
+# The remembered build id (shared with the native client, cpp/daemon/cli/src/client.cpp, which
+# reads and writes the same entries by the same rule). One entry per binary in the runtime
+# directory, `build-id-<FNV-1a 64 of the binary's resolved path, 16 hex>`, holding one line:
+#
+#     palladion-build-id 1 <st_dev> <st_ino> <st_size> <st_mtime_ns> <st_ctime_ns> <id> <resolved path>
+#
+# It is trusted only when all of these hold, and anything else is a miss that hashes again:
+#   - the runtime directory is this user's and mode 700, and the entry a regular file of this
+#     user's (an entry another user could write would pick the socket);
+#   - the line parses, its path is the binary's resolved path (two checkouts never share one,
+#     whatever their names hash to) and its id is 64 lowercase hex;
+#   - the binary's five-field key now is the one recorded, which was read the same before and
+#     after the hash (an entry is written only then);
+#   - the binary's mtime and ctime are both older than the entry's own mtime by RACY_MARGIN_NS
+#     (git's racy-timestamp rule). A write to the binary in the same timestamp tick as the one
+#     recorded leaves the key unchanged (Linux's ctime moves in 1 to 4 ms ticks, some file
+#     systems' mtime in 1 or 2 s), so the key alone is trusted only once the binary's last
+#     change is far enough before the hash that any later write would fall in a later tick.
+#     Both sides of that comparison are file-system stamps, the entry's taken by the kernel when
+#     it wrote the entry, never a clock this process reads: a kernel stamps files on its local
+#     file systems from one clock, so the comparison is sound for a binary on a local file
+#     system. A clock stepped backwards between an entry's write and a later change of the binary
+#     gives the binary a new key (its ctime, at least, differs), so the entry misses; an entry
+#     written after such a step is stamped early and is distrusted until the margin passes. A
+#     binary on a network file system is stamped by its server's clock: the margin then also
+#     bounds the skew it tolerates.
+RACY_MARGIN_NS = 2_000_000_000
+_ENTRY_MAGIC = b"palladion-build-id 1"
+
+
+def _binary_key(path: Path) -> tuple[int, int, int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _entry_path(resolved: Path, directory: Path) -> Path:
+    h = 0xCBF29CE484222325
+    for b in os.fsencode(resolved):
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return directory / f"build-id-{h:016x}"
+
+
+def _private(directory: Path) -> bool:
+    try:
+        st = os.stat(directory)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def _remembered_id(resolved: Path, directory: Path) -> str | None:
+    if not _private(directory):
+        return None
+    entry = _entry_path(resolved, directory)
+    try:
+        fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 8192:
+            return None
+        data = os.read(fd, 8193)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if not data.endswith(b"\n"):
+        return None
+    fields = data[:-1].split(b" ", 8)  # the path, last, may hold spaces
+    if len(fields) != 9 or b" ".join(fields[:2]) != _ENTRY_MAGIC or fields[8] != os.fsencode(resolved):
+        return None
+    if not re.fullmatch(rb"[0-9a-f]{64}", fields[7]):
+        return None
+    now = _binary_key(resolved)  # compared as the decimal text both clients write, so they agree
+    if now is None or fields[2:7] != [str(v).encode() for v in now]:
+        return None
+    if max(now[3], now[4]) + RACY_MARGIN_NS > st.st_mtime_ns:
+        return None
+    return fields[7].decode("ascii")
+
+
+def _remember_id(resolved: Path, directory: Path, key: tuple[int, int, int, int, int], build_id: str) -> None:
+    """Writes the entry by an exclusive temporary and an atomic rename; a runtime directory that
+    is not ours or cannot be written leaves no entry, and the id is simply hashed next time."""
+    try:
+        directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    except OSError:
+        return
+    if not _private(directory):
+        return
+    entry = _entry_path(resolved, directory)
+    line = b" ".join([_ENTRY_MAGIC, *(str(v).encode() for v in key), build_id.encode(), os.fsencode(resolved)]) + b"\n"
+    tmp = entry.with_name(f"{entry.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
+    try:
+        fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0), 0o600)
+    except OSError:
+        return
+    try:
+        try:
+            os.write(fd, line)
+        finally:
+            os.close(fd)
+        os.replace(tmp, entry)
+    except OSError:
+        try:
+            os.unlink(tmp)
+        except OSError:
+            pass
 
 
 def runtime_dir() -> Path:
