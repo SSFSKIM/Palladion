@@ -321,8 +321,7 @@ TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
 // rows no pass wrote, a strip's missing halo, cannot read a stale copy of the right bytes). Each line's forms write the
 // same bytes, edges included: cycled over two, over three and new products; banded with its halo and the whole frame;
 // and each of the first-touch arm's distinct outputs is the same-buffer form's output. A device per line, as the cost
-// arm opens them: one device through every line held more than the Metal backend keeps of returned frame memory (2 GB)
-// and released heaps, after which Metal's GPU validation crashed in its next commit (HeapUsageTable::processHeapEntry).
+// arm opens them.
 TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
   gpu::DeviceOptions o = testkit::options();
   o.poison = true;

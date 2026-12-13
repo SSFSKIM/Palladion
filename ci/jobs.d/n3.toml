@@ -15,13 +15,14 @@
 # threads, each on a fixed salt of its own: none refused, all distinct, no backend error, then the snapshot warmed and
 # dispatched to the shipped class's digest), so it runs unvalidated nowhere it has not passed validated; graph-cost's
 # memory arms met under validation (GraphCheck.MemoryArmsWriteTheSameBytes): every graph GraphCostMemory.* times, at
-# its own size, once each, on a validated device in the poison mode (every product filled with a pattern when bound, so
-# a pass reading rows no pass wrote cannot read a stale copy of the right bytes), each line's forms writing the same
-# bytes, edges included: a chain cycled over two and over three scratch products against a new product per pass, a
-# banded chain whose strips carry the halo of the package frame filter (a neighbourhood pass, clamping at the frame's
-# true edges) against the whole frame, and each of the first-touch arm's distinct outputs against the same-buffer
-# form's, so they run unvalidated nowhere they have not passed validated; beside them,
-# recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
+# its own size, once each, on a validated device per line (as the cost arm opens them) in the poison mode (every
+# product filled with a pattern when bound, so a pass reading rows no pass wrote cannot read a stale copy of the right
+# bytes), each line's forms writing the same bytes, edges included: a chain cycled over two and over three scratch
+# products against a new product per pass, a banded chain whose strips carry the halo of the package frame filter (a
+# neighbourhood pass, clamping at the frame's true edges) against the whole frame, and each of the first-touch arm's
+# distinct outputs against the same-buffer form's, so they run unvalidated nowhere they have not passed validated;
+# beside them, recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused
+# chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
 # and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
 # run_battery.sh (its watchdog, its pid lock, artifacts under <executor>/) after clearing every inherited validation,

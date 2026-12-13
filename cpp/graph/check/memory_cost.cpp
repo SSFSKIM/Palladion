@@ -20,8 +20,8 @@ namespace {
 
 namespace testkit = palladion::gpu::testkit;
 
-// A device per line: each line's forms start from a fresh device, none holding what an earlier line's frames returned
-// (the Metal backend keeps up to 2 GB of it for reuse, and releases heaps beyond that).
+// A device per line: each line's forms start from a fresh device, none holding memory an earlier line's frames
+// returned, so no line's figures depend on the lines before it.
 void time_lines(const std::string& arm) {
   for (const memory::Line& l : memory::lines_of(arm)) {
     PLD_GPU_OPEN(d, testkit::options());
