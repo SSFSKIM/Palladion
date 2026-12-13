@@ -81,3 +81,31 @@ def test_a_second_thread_waits_for_the_c_library_rules(monkeypatch):
         broken[expr.Op.Sin]
     monkeypatch.setattr(expr, "_libm", real)
     assert broken[expr.Op.Sin](0.0) == 0.0
+
+
+def test_the_public_surface_is_the_vocabulary_join_bound_to_each_subpackage():
+    """In a fresh process: `palladion.__all__` is the join of the vocabulary's subpackages'
+    `__all__`, in order, then `run`; and each name, read from the package or taken by
+    `from palladion import *`, is the very object its subpackage binds. Deferring an import
+    can neither drop a name nor rebind one, and no list of names needs keeping here."""
+    import json
+    import subprocess
+    import sys
+
+    code = r"""
+import json, sys
+import palladion
+from palladion import vocabulary as v
+subs = [sys.modules[f"palladion.{k[1:]}"] for k, names in vars(v).items()
+        if k.startswith("_") and getattr(sys.modules.get(f"palladion.{k[1:]}"), "__all__", None) is names]
+join = [n for m in subs for n in m.__all__]
+star = {}
+exec("from palladion import *", star)
+rebound = [f"{m.__name__}.{n}" for m in subs for n in m.__all__
+           if getattr(palladion, n) is not getattr(m, n) or star.get(n) is not getattr(m, n)]
+print(json.dumps({"subpackages": len(subs), "names": len(join), "all_is_join": palladion.__all__ == [*join, "run"],
+                  "rebound": rebound, "run": star.get("run") is palladion.run}))
+"""
+    out = json.loads(subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=True).stdout)
+    assert out["subpackages"] >= 10 and out["names"] > 100, out  # the join found the vocabulary
+    assert out["all_is_join"] and out["rebound"] == [] and out["run"], out
