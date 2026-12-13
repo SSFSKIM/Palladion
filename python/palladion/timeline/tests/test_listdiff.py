@@ -99,9 +99,10 @@ def test_the_ratchet_holds_with_every_case_built(pld_ir) -> None:
 # The tree's arm on the windows route: cases whose rank steps fall at instants the tree does not
 # prove on distinct frames, which the build's solve puts on one frame, so the engine rejects the
 # windows route's wire (no build has that wire: a build always has the solve, and on the solved
-# route the steps are one). The ratchet lists them as rejected (`listdiff_windows.json`, or both
-# routes' list where they are rejected on both); `test_the_ratchet_holds_on_the_windows_route_
-# with_every_case_built` fails when one builds.
+# route the steps are one). Since C3 AD17's stage C the default draws them by the scene-list
+# model's arm, which builds them and draws Manim's record (the ratchet lists none of the three);
+# `test_the_ratchet_holds_on_the_windows_route_with_every_case_built` builds each on the tree's
+# arm, where it stays rejected, and fails when one builds there.
 RANK_UNSETTLED_ON_WINDOWS = {
     "own0063": "two rank steps of x3 on frame 121",
     "own0108": "two rank steps of x0 on frame 60",
@@ -121,8 +122,11 @@ def test_the_ratchet_holds_on_the_windows_route_with_every_case_built(windows_ro
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    listed = LD.listed(windows=True)
-    assert all(listed.get(n) == {"rejected": True} for n in RANK_UNSETTLED_ON_WINDOWS), \
-        {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS}
+    from palladion.timeline.listpresence import TREE
+
+    listed, cases = LD.listed(windows=True), LD.cases()
+    assert not any(n in listed for n in RANK_UNSETTLED_ON_WINDOWS), {n: listed.get(n) for n in RANK_UNSETTLED_ON_WINDOWS}
+    on_tree = {n: LD.reading(cases[n], build, TREE) for n in RANK_UNSETTLED_ON_WINDOWS}
+    assert all(r == {"rejected": True} for r in on_tree.values()), on_tree
     wrong = _ratchet(build)
     assert not wrong, f"{len(wrong)} cases moved (rewrite the list with the change that moved them): {wrong[:10]}"
