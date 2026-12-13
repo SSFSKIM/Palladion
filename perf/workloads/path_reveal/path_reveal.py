@@ -1,6 +1,6 @@
-"""C3 V7's lift 1 at the sizes real scenes have: a trim or a dash that changes every frame over a
-constant source. Each arm is one scene whose timeline is the reveal and nothing else, so every
-frame after frame 0 cuts its paths anew. The sizes and where each comes from are in README.md.
+"""C3 V7's lift 1 at the sizes real scenes have: a trim that changes from frame to frame over a
+constant source. Each arm is one scene whose timeline is the reveal and nothing else; which of its
+paths a frame cuts again is what `sizes` counts. The sizes and where each comes from are in README.md.
 
     python3 path_reveal.py <out> <arm> [--package <pld-ir>]
 
@@ -30,9 +30,10 @@ TEXT_P90 = "Einstein's theory: crushed to infinite density"
 def orbit(samples: int = 241) -> VMobject:
     """A closed smooth curve through `samples` points (240 cubics at 241): the size of the
     to-scale orbit S04_FixedAxis creates (`set_points_smoothly` over `linspace(0, TAU, 241)`),
-    an ellipse of that scene's proportions standing in for its projected orbit."""
+    an ellipse of minor-to-major ratio 0.375 standing in for that orbit seen at its 22° of
+    elevation."""
     t = np.linspace(0, 2 * np.pi, samples)
-    pts = np.stack([4.0 * np.cos(t), 2.2 * np.sin(t), np.zeros_like(t)], axis=1)
+    pts = np.stack([4.0 * np.cos(t), 1.5 * np.sin(t), np.zeros_like(t)], axis=1)
     return VMobject(stroke_color=GREY_B, stroke_width=3).set_points_smoothly(pts)
 
 
@@ -99,10 +100,19 @@ def versionless(wire: bytes) -> bytes:
 
 
 def sizes(pld_ir: str, package: str) -> dict:
-    """What the reveal cuts, read from the built package: the frames; the nodes drawn from their
-    path resource once the reveal is over and cut from it at frame 1 (the trimmed resources: a
-    glyph's outline, the orbit), and those cut in the reveal's middle frame (under Write's lag,
-    the glyphs being drawn then); each dashed node's resource and dash count; curves counted."""
+    """What the reveal cuts, read from the built package, frame by frame at each frame's start
+    (one shutter step):
+    - `frames`: the reveal's length;
+    - `trimmed_resources`, `trimmed_curves`: the nodes drawn from their path resource once the
+      reveal is over and cut from it at frame 1 (a glyph's outline, the orbit), and their curves;
+    - `dashed`: each dashed node's resource curves and dash count;
+    - `changing`: over frames 1..frames-1, the nodes whose trim or dash offset differs from the
+      frame before and that are cut (not drawn whole as their source): only these are cut
+      again, as a node whose values repeat takes its last cut from its cache. Per frame, the
+      mean and largest count of such nodes and of their source curves, the frames with any, and
+      the frames after the last change (Write's fill-only tail: each glyph's outline is drawn in
+      the first half of its own progress and only filled in the second, so the last outline
+      is done halfway through the last glyph's progress)."""
     import json
     import subprocess
 
@@ -111,10 +121,8 @@ def sizes(pld_ir: str, package: str) -> dict:
     def run(*args: str) -> str:
         return subprocess.run([pld_ir, *args], check=True, capture_output=True, text=True).stdout
 
-    def evaluate(frame: int) -> dict:
-        return json.loads(run("evaluate", package, "--frames", f"{frame}:{frame + 1}").splitlines()[-1])["nodes"]
-
     frames = len(run("keys", package).splitlines())
+    seq = [json.loads(line)["nodes"] for line in run("evaluate", package, "--frames", f"0:{frames + 1}").splitlines()]
     resources = container.read(open(package, "rb").read()).resources
     by_hash = dict(resources)
 
@@ -122,22 +130,38 @@ def sizes(pld_ir: str, package: str) -> dict:
         verbs = fb.PathData.GetRootAs(data, 0).VerbsAsNumpy()
         return int(sum(1 for v in verbs if int(v) in (fb.PathVerb.LineTo, fb.PathVerb.QuadTo, fb.PathVerb.CubicTo)))
 
-    first, middle, end = evaluate(1), evaluate(frames // 2), evaluate(frames)
+    def kind(node: dict) -> str:
+        return node.get("geometry", {}).get("kind", "")
 
-    def cut(at: dict) -> list[int]:  # drawn from its resource at the end, cut from it at `at`
-        return [curves(by_hash[bytes.fromhex(n["geometry"]["resource"])]) for k, n in end.items()
-                if n.get("geometry", {}).get("kind") == "PathResource"
-                and at.get(k, {}).get("geometry", {}).get("kind") != "PathResource"]
-
-    trimmed, midway = cut(first), cut(middle)
-    dashed = []
+    source = {k: curves(by_hash[bytes.fromhex(n["geometry"]["resource"])]) for k, n in seq[frames].items()
+              if kind(n) == "PathResource" and kind(seq[1].get(k, {})) != "PathResource"}
+    dashed, dashed_ids = [], set()
     for node in json.loads(run("dump", package))["composition"]["nodes"]:
         path = node["kind"]["value"] if node["kind"]["type"] == "Path2D" else {}
         if path.get("dash") and path["source"]["type"] == "PathResource":
-            dashed.append((curves(resources[path["source"]["value"]["data"]["index"]][1]), path["dash"].get("count")))
-    return {"frames": frames, "trimmed_resources": len(trimmed), "trimmed_curves": sum(trimmed),
-            "largest_trimmed_curves": max(trimmed, default=0), "cut_at_middle": len(midway),
-            "cut_curves_at_middle": sum(midway), "dashed": dashed}
+            n = curves(resources[path["source"]["value"]["data"]["index"]][1])
+            dashed.append((n, path["dash"].get("count")))
+            source[str(node["id"])] = n
+            dashed_ids.add(str(node["id"]))
+
+    def ops(node: dict) -> tuple:
+        p = node["properties"]
+        return tuple(float.fromhex(p[name][0]) for name in ("trim_start", "trim_end", "dash_offset"))
+
+    per_frame = []
+    for f in range(1, frames):
+        cut = [k for k in source if ops(seq[f][k]) != ops(seq[f - 1][k])
+               and (k in dashed_ids or not (ops(seq[f][k])[0] <= 0 and ops(seq[f][k])[1] >= 1))]
+        per_frame.append((len(cut), sum(source[k] for k in cut)))
+    moving = [f for f, (n, _) in enumerate(per_frame, start=1) if n]
+    trimmed = [v for k, v in source.items() if k not in dashed_ids]
+    return {"frames": frames, "trimmed_resources": len(trimmed), "trimmed_curves": sum(trimmed), "dashed": dashed,
+            "changing": {"frames_with_any": len(moving),
+                         "mean_nodes": round(sum(n for n, _ in per_frame) / len(per_frame), 2),
+                         "max_nodes": max(n for n, _ in per_frame),
+                         "mean_curves": round(sum(c for _, c in per_frame) / len(per_frame), 1),
+                         "max_curves": max(c for _, c in per_frame),
+                         "tail_frames": frames - 1 - max(moving, default=0)}}
 
 
 def main() -> None:

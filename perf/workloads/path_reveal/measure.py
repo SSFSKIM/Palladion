@@ -9,9 +9,9 @@ runtime directory of this run's own, so a tree's binary reads the package its tr
 wires are compared with schema_version's four bytes zeroed (`wire_identical`), and two trees
 that built the same package bytes must give the same snapshot hashes at every frame.
 
-Per frame is (time of frames 0..F) - (time of frame 0 alone), over F, the median of the runs,
-F being the reveal's frames after frame 0 (static_paths' method); trees alternate within each
-run. Prepare is the time of `keys --frames 0:0` (read, full verification, the evaluator's
+Per frame is (median over runs of the time of frames 0..F - median over runs of the time of
+frame 0 alone) / F, a difference of medians (static_paths' method), F being the reveal's frames
+after frame 0; trees alternate within each run. Prepare is the time of `keys --frames 0:0` (read, full verification, the evaluator's
 creation, no frame), the median of `--prep-runs` runs, interleaved likewise. The timed part runs
 under the machine's measurement lock (tools/measure), with the load average beside it.
 `--check` builds every arm in every tree once, untimed and without the lock.
@@ -56,21 +56,30 @@ def packages(builds: dict, arms: tuple, tmp: Path) -> tuple[dict, dict]:
     # place outside every tree, the script is named alike in every tree's wire.
     scene = tmp / SCENE.name
     scene.write_bytes(SCENE.read_bytes())
-    for label, exe in builds.items():
-        out = tmp / label
+    for n, (label, exe) in enumerate(builds.items()):
+        out = tmp / f"t{n}"
         out.mkdir()
-        env = tree_env(Path(exe), tmp / f"rt-{label}")
+        # A runtime directory named by position, not label: the daemon's socket path stays inside
+        # the 103 bytes macOS allows.
+        env = tree_env(Path(exe), tmp / f"r{n}")
+        failed = None
         try:
             for arm in arms:
                 run = subprocess.run([sys.executable, str(scene), str(out), arm, "--package", exe], env=env, cwd=tmp,
                                      capture_output=True, text=True)
                 if run.returncode:
-                    raise SystemExit(f"{label} {arm}: {run.stderr[-3000:]}")
+                    failed = f"{label} {arm}: the build failed:\n{run.stderr[-3000:]}"
+                    break
                 info[label, arm] = json.loads(run.stdout.splitlines()[-1])
                 built[label, arm] = out / f"{arm}.pldn"
         finally:  # this run's daemon, by its runtime directory
-            subprocess.run([sys.executable, "-c", "from palladion.client import Client; Client().stop(wait=10)"],
-                           env=env, capture_output=True)
+            stop = subprocess.run([sys.executable, "-c", "from palladion.client import Client; Client().stop(wait=10)"],
+                                  env=env, capture_output=True, text=True)
+            if stop.returncode:
+                failed = "\n".join(filter(None, [failed, f"{label}: stopping its palladiond failed (status "
+                                                          f"{stop.returncode}):\n{(stop.stdout + stop.stderr)[-3000:]}"]))
+        if failed:
+            raise SystemExit(failed)
     return built, info
 
 
@@ -83,9 +92,11 @@ def keys(exe: str, pldn: Path, steps: int, frames: str, capture: bool = False):
 
 
 def checks(builds: dict, arms: tuple, built: dict, info: dict) -> list[dict]:
-    """Per arm: whether the wires are the same apart from schema_version, and, for trees whose
-    packages are the same bytes, whether their snapshots are (at 1 and 8 steps)."""
-    rows = []
+    """Per arm: whether the wires are the same apart from schema_version, whether the reveals
+    are equally long, and, for trees whose packages are the same bytes, whether their snapshots
+    are (at 1 and 8 steps); the attribution and after trees, when both are given, must build the
+    same package bytes. Any of these failing stops the run, naming the arm and the trees."""
+    rows, failures = [], []
     for arm in arms:
         labels = list(builds)
         wires = {info[k, arm]["versionless_sha256"] for k in labels}
@@ -100,11 +111,21 @@ def checks(builds: dict, arms: tuple, built: dict, info: dict) -> list[dict]:
                         keys(builds[a], built[a, arm], s, f"0:{n}", True) == keys(builds[b], built[b, arm], s, f"0:{n}", True)
                         for s in (1, 8))
         first = info[labels[0], arm]
-        row.update({k: first[k] for k in ("trimmed_resources", "trimmed_curves", "largest_trimmed_curves", "cut_at_middle",
-                                          "cut_curves_at_middle", "dashed",
-                                          "typeset_calls")})
+        row.update({k: first[k] for k in ("trimmed_resources", "trimmed_curves", "changing", "dashed", "typeset_calls")})
         rows.append(row)
         print(json.dumps(row), flush=True)
+        if not row["wire_identical"]:
+            failures.append(f"{arm}: the wires differ apart from schema_version: "
+                            + ", ".join(f"{k} {info[k, arm]['versionless_sha256'][:16]}" for k in labels))
+        if len(set(row["frames"].values())) != 1:
+            failures.append(f"{arm}: the reveals' lengths differ: {row['frames']}")
+        if {"attribution", "after"} <= set(labels) and \
+                info["attribution", arm]["package_sha256"] != info["after", arm]["package_sha256"]:
+            failures.append(f"{arm}: attribution and after built different packages")
+        failures += [f"{arm}: {k[len('same_snapshots_'):].replace('_', ' and ', 1)} differ in their snapshots"
+                     for k, v in row.items() if k.startswith("same_snapshots_") and not v]
+    if failures:
+        raise SystemExit("measure.py: the trees do not run the same workload:\n" + "\n".join(failures))
     return rows
 
 
@@ -120,9 +141,14 @@ def main() -> int:
     if not a.check and not a.timed:  # the outer invocation: the timed part under the measurement lock
         measure = str(ROOT / "tools" / "measure")
         os.execv(measure, [measure, sys.executable, *sys.argv, "--timed"])
-    builds = dict(x.split("=", 1) for x in a.pld_ir)
+    if a.timed and not a.check and not os.environ.get("PALLADION_MEASURE_LOCK_FILE"):
+        # tools/measure names its lock to the command it runs; without it this is not under the lock.
+        raise SystemExit("measure.py: --timed is the entry tools/measure runs; run without it to take the lock")
+    # Absolute: the scene's subprocess runs in the scratch directory.
+    builds = {k: str(Path(v).resolve()) for k, v in (x.split("=", 1) for x in a.pld_ir)}
     arms = tuple(a.arm or ARMS)
-    with tempfile.TemporaryDirectory() as d:
+    # Under /tmp, short: the daemons' sockets live in it (macOS allows 103 bytes for their path).
+    with tempfile.TemporaryDirectory(prefix="pr", dir="/tmp") as d:
         tmp = Path(d)
         built, info = packages(builds, arms, tmp)
         checks(builds, arms, built, info)
@@ -131,7 +157,7 @@ def main() -> int:
         load_before = os.getloadavg()
         for arm in arms:
             for steps in (1, 8):
-                frames = min(info[k, arm]["frames"] for k in builds) - 1
+                frames = info[next(iter(builds)), arm]["frames"] - 1  # equal in every tree (checks)
                 one, many = ({k: [] for k in builds} for _ in range(2))
                 for _ in range(a.runs):
                     for label, exe in builds.items():
