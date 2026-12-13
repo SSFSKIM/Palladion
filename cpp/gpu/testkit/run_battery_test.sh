@@ -25,7 +25,7 @@ expect() {
   shift 2
   local out rc
   out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
-    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS TMPDIR="$tmp" "$@" \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" "$@" \
     bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
   rc=$?
   if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out" || { [ -n "$absent" ] && grep -qE "$absent" <<<"$out"; }; then
@@ -40,7 +40,7 @@ expect_not() {
   shift
   local out
   out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
-    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS TMPDIR="$tmp" "$@" \
+    -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN TMPDIR="$tmp" "$@" \
     bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
   if grep -qE "$pattern" <<<"$out"; then
     echo "FAIL: $* -> a line matches '$pattern', output:" >&2
@@ -53,7 +53,13 @@ if [ "$(uname -s)" = Darwin ]; then
   expect 0 '^ran metal$' PALLADION_BATTERY_EXECUTORS=metal
   expect 0 '^ran kosmickrisp$' PALLADION_BATTERY_EXECUTORS=kosmickrisp PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
   expect 0 '^ran metal$' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=metal
+  # FrameChurn runs alone on metal, and its exit is the process's own.
+  ABSENT='^ran kosmickrisp|cost' expect 0 'FrameChurn on metal exited with status 0' PALLADION_GPU_FRAME_CHURN=1 \
+    PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
+  expect 1 'FrameChurn on metal exited with status 1' PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
+  expect 2 'FrameChurn' PALLADION_GPU_FRAME_CHURN=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 else
+  expect 2 'FrameChurn' PALLADION_GPU_FRAME_CHURN=1
   foreign=metal
   expect 0 '^ran vulkan$' PALLADION_BATTERY_EXECUTORS=vulkan
 fi

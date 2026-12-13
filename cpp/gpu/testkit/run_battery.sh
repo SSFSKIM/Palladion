@@ -9,7 +9,9 @@
 # validated pass failed gets no cost run (it says "skipped", and the job fails): a fault the debug layer turned into an
 # assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
-# refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
+# refused under a selection without metal. PALLADION_GPU_FRAME_CHURN=1 runs the FrameChurn case alone instead
+# (gpu-frame-churn): Metal under the validated pass's switches, macOS only, the exit the binary's own status.
+# PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
 #
@@ -112,6 +114,24 @@ if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
                        "does not select it" >&2; exit 2; }
   run metal -- --gtest_filter='GpuHang.*' "$@"
   exit "$rc"
+fi
+
+if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
+  [ "$(uname -s)" = Darwin ] || { echo "run_battery.sh: the FrameChurn case is Metal's (macOS only)" >&2; exit 2; }
+  want metal || { echo "run_battery.sh: the FrameChurn case is Metal's, and PALLADION_BATTERY_EXECUTORS='$selected'" \
+                       "does not select it" >&2; exit 2; }
+  # As run does, but the exit is the process's own status (a signal's 128 + n), and it is printed: a crash under
+  # the debug layer leaves that line, after the case's last flushed one, in the log.
+  echo "== metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert"
+  env PALLADION_GPU_EXECUTOR=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert \
+    "$bin" --gtest_filter='FrameChurn.*' "$@" &
+  pid=$!
+  echo "$pid" > "$lock"
+  status=0
+  wait "$pid" || status=$?
+  rm -f "$lock"
+  echo "run_battery.sh: FrameChurn on metal exited with status $status"
+  exit "$status"
 fi
 
 if [ "$(uname -s)" = Darwin ]; then

@@ -372,7 +372,7 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
 //    eviction), the removal committed with the next submission;
 //  - here (M3): the frame pool takes chunks of 8 sizes per doubling, and the reclaim step after each frame frees the
 //    idle ones past its floor of 16 MiB, so heaps and buffers are removed and the removals committed there, all along.
-// Asserts that every frame completed with no error. Prints a flushed progress line every 8 frames and a last line:
+// Asserts that every frame completed with no error and that the reclaim step freed heaps. Prints a flushed progress line every 8 frames and a last line:
 // frames, GiB, the frame pool's chunks made, freed and reused (of made and freed, the heaps), device memory made and
 // freed and residency changes and commits as the driver calls count them. The 180 s assertion bounds the loop between
 // frames; a hang inside a frame is the delivery watchdog's (it aborts by name). Only when PALLADION_GPU_FRAME_CHURN=1
@@ -439,6 +439,7 @@ TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
         if ((frames + 1) % 8 == 0) line("so far", frames + 1, passed);
     }
     line("done", frames, passed);
+    EXPECT_GT(testkit::framePool(*d).textureFreed, 0u) << "the reclaim step freed no heap: the case has no power on M3";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
