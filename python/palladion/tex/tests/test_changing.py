@@ -129,3 +129,36 @@ def test_set_value_after_the_timeline_took_it_is_refused(fake) -> None:
     Sequential(FadeIn(d))
     with pytest.raises(NotImplementedError, match="ChangeDecimalToValue"):
         d.set_value(2.0)
+
+
+@pytest.mark.parametrize("before", ["FadeIn", "Write", "Create", "Indicate"])
+def test_the_whole_number_animated_before_its_change(fake, before) -> None:
+    """An animation of the whole number before its value changes acts on its slots, as
+    they show the start value: a per-glyph reveal staggers over the shown ones."""
+    import palladion
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    if before == "Indicate":
+        s.add(d)
+    seq = Sequential()
+    seq.add(getattr(palladion, before)(d))
+    seq.add(ChangeDecimalToValue(d, 1234.5))
+    s.timeline = seq
+    s.to_wire()
+    assert sum(1 for g in d._glyphs if g._has_own_points()) == 4  # "3.25"
+
+
+def test_a_per_glyph_reveal_after_a_change_is_refused(fake) -> None:
+    import palladion
+
+    d = DecimalNumber(3.25)
+    s = Scene(fps=30)
+    s.timeline = Sequential(ChangeDecimalToValue(d, 1234.5), palladion.FadeOut(d), palladion.Write(d))
+    with pytest.raises(NotImplementedError, match="slot's own animation"):
+        s.to_wire()
+    e = DecimalNumber(3.25)  # back at the base value when it plays: built
+    s = Scene(fps=30)
+    s.timeline = Sequential(ChangeDecimalToValue(e, 1234.5), ChangeDecimalToValue(e, 3.25), palladion.FadeOut(e),
+                            palladion.Write(e))
+    s.to_wire()

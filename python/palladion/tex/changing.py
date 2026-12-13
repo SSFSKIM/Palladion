@@ -86,6 +86,34 @@ class ChangingDecimal(ManimAnimation):
                 pass
         self.tracker = decimal_mob._animated("ChangingDecimal", _ends(ends))
 
+    def _check(self, compiler) -> None:
+        """A slot's own animation (a per-glyph reveal, a lagged group over the number's
+        members, a slot's `.animate`) acts on the slots as the number's base value shows
+        them: refused where the timeline does not prove it plays at that value, that is,
+        unless it ends before every change of the value or the value it starts at is the
+        base (at the change's line)."""
+        super()._check(compiler)
+        number = self.mobjects[0]
+        tracker = number.value_tracker
+        slots = {id(g.node): g for g in number._glyphs or ()}
+        base = tracker.node.base("value")
+        changes = [w for w in compiler.writers(tracker.node, "value")]
+        for (nid, prop), authors in compiler.authors.items():
+            if nid not in slots:
+                continue
+            for w in dict.fromkeys(authors):
+                if w in changes or all(compiler.before(w, c) for c in changes):
+                    continue
+                held = compiler.held(tracker.node, "value", at=w)
+                if held is not None and tuple(held) == tuple(base):
+                    continue
+                file, line = self.site
+                raise NotImplementedError(
+                    f"{file}:{line}: {type(w).__name__} acts on {slots[nid]!r} ({prop}) while the number's value may "
+                    f"differ from its base ({base[0]!r}), which a slot's own animation is laid out for (which slots "
+                    "show, and so what a reveal or a lag staggers over): animate the whole number there, or make a "
+                    "constant DecimalNumber of the value for a per-character animation")
+
     def _value(self, p):
         return _number(self.number_update_func(self.alpha(p)), "ChangingDecimal's number_update_func")
 
