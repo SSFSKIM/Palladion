@@ -53,7 +53,6 @@ import math
 import operator
 import struct
 import sys
-import threading
 import weakref
 from collections.abc import Callable
 from pathlib import Path
@@ -992,8 +991,11 @@ class _EvalRules(dict):
     so importing the package loads no ctypes: under a lock, so a second thread's lookup waits for
     them, and published whole before they count as bound, so a failed binding is tried again."""
 
+    import threading  # in the class, so the package's namespace is unchanged
+
     bound = False
     _lock = threading.Lock()
+    del threading
 
     def __missing__(self, op):
         with self._lock:
