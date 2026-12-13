@@ -77,9 +77,8 @@ def _anchored(x: Node, src: Node, after: dict) -> bool:
 
 class SilentRemover(ValueError):
     """A remover of some length whose subject nothing puts on screen (`never_on_screen`):
-    `item` the remover, `part` the handle the message names (the largest part it takes off
-    that nothing showed), `first` the play the remedy's `Add` goes before (the first that
-    acts on `part`), or None where the tree does not order two such plays."""
+    `item` the remover, `part` the handle it takes off, `first` the root child the remedy's
+    `Add` goes before (the first play that acts on `part`)."""
 
     def __init__(self, message: str, *, item, part, first) -> None:
         super().__init__(message)
@@ -1097,34 +1096,51 @@ class PresenceMixin:
                                  "scene.add, or introduce it first (FadeIn, ...)")
 
     def _silent_removers(self) -> None:
-        """Refuses a remover of some length (a `FadeOut`, `Uncreate`, a fade of a source, ...)
-        that takes off a drawing leaf nothing ever puts on screen: not on the scene at the
-        start, and no ancestor-or-self of it introduced (or put in a replacement's slot)
-        anywhere in the timeline. Manim's play adds its subject at its start and draws it
-        going out; here it would draw nothing. Every drawing leaf under each removed family
-        is tested (an owner removed whole, `FadeOut(Axes())`, is its leaves); trackers and
-        nodes with no geometry draw nothing and are not. A node the same item's own
-        replacement draws (a `TransformMatchingShapes`' matched source parts) is drawn, and is
-        not refused; an item of no length (`Remove`, Manim's `Scene.remove`) removes as
-        Manim's does.
+        """Refuses, in its one plain shape, a remover whose subject nothing ever puts on
+        screen: Manim's play adds its subject at its start and draws it going out, where the
+        package would draw nothing (C3's ruling: the interim guard until presence follows
+        the model's add at a play's begin). It fires only where all of these hold, and
+        otherwise the scene builds as before:
 
-        The refusal names the largest never-shown subtree the remover names (the owner removed
-        whole, or the one member of a shown group nothing showed) and one remedy: an `Add` of
-        it just before the first play that acts on it, which is where Manim's play adds it.
-        Where the tree does not fix which of two plays acting on it comes first (branches of
-        a `Parallel`), the Add cannot be placed, and the remedy is to order them."""
-        from palladion.core import Group, Tracker
+        - the remover has a length (`Remove`, Manim's `Scene.remove`, has none);
+        - the handle it removes has a node with geometry of its own, and none of those
+          nodes, nor an ancestor of one, is on screen at the start, introduced or put in a
+          replacement's slot by any item, nor a source of the remover's own replacement
+          (the whole handle, never part of it);
+        - every play that acts on the handle up to the remover, the remover included, is a
+          child of the root `Sequential` with no `.at` or `.until`.
+
+        Its one remedy is an `Add` of the handle just before the first of those plays, named
+        by its class, line and place among the root's children. Anything it does not expect
+        (a handle it cannot name, a play it cannot place) leaves it silent."""
+        try:
+            got = self._silent_remover()
+        except Exception:  # noqa: BLE001 (a case the guard does not expect: it does not fire)
+            return
+        if got is not None:
+            raise got
+
+    def _silent_remover(self):
+        """The refusal `_silent_removers` raises, or None."""
+        from palladion.core.nodes import ExprPath, Path
         from palladion.mobject.handle import family_nodes
 
         from . import owners
-        from .compile import _draws_nothing
+
+        root = self.root_item
+        if not isinstance(root, Sequential) or played(root) is not root or root._at is not None \
+                or root._until is not None:
+            return None
+        kids = list(root.items)
+        index = {id(c): k for k, c in enumerate(kids) if played(c) is c}  # a wrapped child is not placed here
 
         def of(item, name: str) -> list:
             only = self.presence_methods.get(id(item))
             return getattr(item, name)() if only is None or name in only else []
 
-        def draws(n: Node) -> bool:
-            return not n.children and not isinstance(n, (Group, Tracker)) and not _draws_nothing(n)
+        def geometry(h) -> list:
+            return [n for top in family_nodes([h], "Add") for n in _subtree(top)
+                    if isinstance(n, (Path, ExprPath)) and len(n.points) > 0]
 
         on = {id(c) for c in self.core.root.children if id(c) in self.present}
         for item, *_ in self.presence_items:
@@ -1132,109 +1148,68 @@ class PresenceMixin:
                   *(h for h, _ in of(item, "replaces"))]
             on.update(id(n) for n in family_nodes(hs, type(item).__name__))
 
-        def unseen(top: Node, stood: set) -> set:
-            """Ids of `top`'s subtree nodes no ancestor-or-self of which is shown or stood."""
-            x, shown = top, False
-            while x is not None and x is not self.core.root:
-                if id(x) in on or id(x) in stood:
-                    shown = True
-                    break
-                x = x.parent
-            out: set = set()
-
-            def walk(n: Node, above: bool) -> None:
-                here = above or id(n) in on or id(n) in stood
-                if not here:
-                    out.add(id(n))
-                for c in n.children:
-                    walk(c, here)
-
-            walk(top, shown)
-            return out
-
-        def leaves(h) -> list:
-            return [n for top in family_nodes([h], type(item).__name__) for n in _subtree(top) if draws(n)]
-
-        def largest(h, hidden: set):
-            """The largest part of handle `h` all of whose drawing leaves are never shown: `h`
-            itself, else the first such part among its members, in order."""
-            got = leaves(h)
-            if got and all(id(n) in hidden for n in got):
-                return h
-            for m in getattr(h, "submobjects", ()):
-                if any(id(n) in hidden for n in leaves(m)):
-                    return largest(m, hidden)
-            return None
+        def shown(n, stood: set) -> bool:
+            while n is not None and n is not self.core.root:
+                if id(n) in on or id(n) in stood:
+                    return True
+                n = n.parent
+            return False
 
         for item, *_ in self.presence_items:
-            if getattr(item, "length", None) == ("fixed", 0):
+            k = index.get(id(item))
+            if k is None or item._at is not None or item._until is not None or item.length == ("fixed", 0):
                 continue
             stood = {id(n) for n in family_nodes([src for _, src in of(item, "replaces")], type(item).__name__)}
             for h in of(item, "removes"):
-                hidden = set()
-                for top in family_nodes([h], type(item).__name__):
-                    hidden |= unseen(top, stood)
-                if not any(id(n) in hidden for n in leaves(h)):
+                drawn = geometry(h)
+                if not drawn or any(shown(n, stood) for n in drawn):
                     continue
-                part = largest(h, hidden)
-                site = owners.made_at(part)
-                made = f" (made at {site[0]}:{site[1]})" if site is not None else ""
-                facts = (f"{type(item).__name__}{_at(item)} takes {type(part).__name__}{made} off screen, and nothing "
-                         "puts it on screen before it (scene.add, an introduction), so here it draws nothing where "
-                         "Manim's play adds it")
-                first, other = self._first_actor(item, leaves(part))
-                if other is not None:
-                    raise SilentRemover(f"{facts}; {type(first).__name__}{_at(first)} and {type(other).__name__}"
-                                        f"{_at(other)} act on it in an order the timeline does not fix, so where Manim "
-                                        "adds it is not known: write the two in a Sequential, the one Manim plays first "
-                                        "leading", item=item, part=part, first=None)
-                raise SilentRemover(f"{facts}: put an Add of it just before {type(first).__name__}{_at(first)}",
-                                    item=item, part=part, first=first)
+                site = owners.made_at(h)
+                first = self._first_root_actor(kids, index, k, drawn)
+                if site is None or first is None:
+                    continue
+                c = kids[first]
+                if getattr(c, "site", None) is None or c.site[1] <= 0:
+                    continue
+                return SilentRemover(
+                    f"{type(item).__name__}{_at(item)} takes {type(h).__name__} (made at {site[0]}:{site[1]}) off "
+                    "screen, and nothing puts it on screen before it (scene.add, an introduction), so here it draws "
+                    f"nothing where Manim's play adds it: put an Add of it just before {type(c).__name__} at "
+                    f"{c.site[0]}:{c.site[1]}, the root Sequential's item {first + 1}", item=item, part=h, first=c)
+        return None
 
-    def _first_actor(self, item, part_leaves: list) -> tuple:
-        """The play that first acts on the part whose drawing leaves are `part_leaves` (writes
-        a property of one of them or of a node above one), by the timeline's structure, at or
-        before the remover `item`: `(play, None)`; or `(a, b)` where two such plays are not
-        ordered by the tree."""
+    def _first_root_actor(self, kids: list, index: dict, k: int, drawn: list) -> int | None:
+        """The index among the root's children `kids` of the first play acting on the nodes
+        `drawn` (or a node above one), up to the remover's index `k`; None where such a play
+        up to `k` is not itself a root child with no anchor (its order is not this guard's to
+        fix)."""
+        from palladion.mobject.handle import family_nodes
+
         ids: set = set()
-        for x in part_leaves:
+        for x in drawn:
             while x is not None and x is not self.core.root:
                 ids.add(id(x))
                 x = x.parent
-
-        def inside(a, group) -> bool:
-            while a is not None:
-                if a is group:
-                    return True
-                place = self.places.get(id(a))
-                a = place.parent if place is not None else None
-            return False
-
-        acts: list = []
-        for (nid, _prop), writers in self.leaf_writers.items():
-            if nid in ids:
-                # a writer inside the remover, or holding it (a group whose clips it writes), is its own play
-                acts += [w for w in writers if not inside(w, item) and not inside(item, w)
-                         and all(w is not a for a in acts)]
-        before = []
+        acts = [w for (nid, _), ws in self.leaf_writers.items() if nid in ids for w in ws]
+        for it in self.items:  # a play that writes no clip of its subject still adds it in Manim
+            ms = list(getattr(it, "mobjects", ()) or ())
+            if ms and any(id(n) in ids for top in family_nodes(ms, type(it).__name__) for n in _subtree(top)):
+                acts.append(it)
+        first = k
         for w in acts:
-            if self._before(w, item):
-                before.append(w)
-            elif not self._before(item, w):
-                return w, item  # beside the remover, unordered against it
-        first = item
-        for w in before:
-            if first is item or self._before(w, first):
-                first = w
-            elif not self._before(first, w):
-                return first, w
-        # the Add goes before the play that holds it: the item a Sequential lists (a member of
-        # a group plays with the group, which Manim plays as one)
-        while True:
-            place = self.places.get(id(first))
-            if place is None or place.parent is None or isinstance(place.parent, Sequential):
-                return first, None
-            first = place.parent
+            x = w
+            while not any(x is c for c in kids):  # up to the root child that holds it
+                place = self.places.get(id(x))
+                if place is None or place.parent is None:
+                    return None
+                x = place.parent
+            j = next(i for i, c in enumerate(kids) if c is x)
+            if j > k:
+                continue
+            if x is not w or id(x) not in index or x._at is not None or x._until is not None:
+                return None
+            first = min(first, j)
+        return first
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on

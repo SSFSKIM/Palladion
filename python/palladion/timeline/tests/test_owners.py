@@ -1316,7 +1316,7 @@ def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, t
     e, script, path, at_line = _stop("gen0434", tmp_path)
     assert e.kind == "neighbour" and at_line[e.site[1]] == "a8"
     ns, met, other = _remedied(script, path, "gen0434")
-    assert other is None and len(met) == 6  # the fifth remedy leaves FadeTransform(x0) silent: an Add of x0 before it
+    assert other is None and len(met) == 5
     assert "Sequential(i_a8, i_a7)" in path.read_text()
     _package(pld_ir, ns["s"])
 
@@ -2500,7 +2500,7 @@ class Script:
         self.ordered: set[str] = set()  # items whose play a remedy orders with a Sequential
         self.leading: set[str] = set()  # items a remedy plays first in their play's Sequential
         self.unforeground: list[str] = []  # entries a remedy takes out of the foreground before the timeline
-        self.added: dict[str, list[str]] = {}  # item label -> names a remedy adds just before its play
+        self.added: dict[str, list[str]] = {}  # root play key -> names a remedy adds just before that play
 
     def source(self) -> tuple[str, dict]:
         c, lines, at_line = self.case, [], {}
@@ -2520,6 +2520,7 @@ class Script:
         for n, members in c["groups"]:
             lines.append(f"{n} = VGroup({', '.join(members)})")
         plays = []
+        self.root_keys: list = []  # each root play's key, in order (None: a remedy's Add)
         opened = next((i for i, (s, _) in enumerate(c["steps"]) if s == "play"), len(c["steps"]))
         for k, (step, arg) in enumerate(c["steps"]):
             if step == "lists":  # the record's read of the lists after `Scene.add` or `Scene.remove` between plays
@@ -2527,7 +2528,10 @@ class Script:
             if step in ("add", "remove") and k > opened:  # between plays: an `Add` of no length, V5's `Remove`
                 lines.append(f"i_{step}{k} = {step.capitalize()}({', '.join(arg)})")
                 at_line[len(lines)] = f"{step}{k}"
+                plays += [f"Add({', '.join(self.added[f'{step}{k}'])})"] if f"{step}{k}" in self.added else []
+                self.root_keys += [None] if f"{step}{k}" in self.added else []
                 plays.append(f"i_{step}{k}")
+                self.root_keys.append(f"{step}{k}")
             elif step == "add":
                 lines.append(f"s.add({', '.join(arg)})")
             elif step == "add_foreground":
@@ -2540,12 +2544,15 @@ class Script:
                 moved = [n for n in names if n[2:] in self.after]
                 kept = [n for n in names if n not in moved]
                 kept.sort(key=lambda n: n[2:] not in self.leading)
-                for k in range(first + 1, len(lines) + 1):  # the silent remover's remedy: an Add just before
-                    if at_line.get(k) in self.added:  # the play that holds the item it names
-                        plays.append(f"Add({', '.join(self.added[at_line[k]])})")
+                key = kept[0][2:]  # the root play's key: its first kept item's label
+                if key in self.added:  # the silent remover's remedy: an Add just before the root play it names
+                    plays.append(f"Add({', '.join(self.added[key])})")
+                    self.root_keys.append(None)
                 ordered = any(at_line.get(k) in self.ordered for k in range(first + 1, len(lines) + 1))
                 plays.append(kept[0] if len(kept) == 1 else f"{'Sequential' if ordered else 'Parallel'}({', '.join(kept)})")
+                self.root_keys.append(key)
                 plays.extend(moved)
+                self.root_keys += [n[2:] for n in moved]
         lines += [f"s.remove_foreground_mobjects({x})" for x in self.unforeground]
         lines.append(f"s.timeline = Sequential({', '.join(plays)})")
         return "\n".join(lines) + "\n", at_line
@@ -2676,8 +2683,9 @@ def _built_today(path: Path, script: Script | None = None) -> bool:
                 runpy.run_path(str(path))["s"].to_wire()
                 return True
             except PR.SilentRemover as e:
-                if script is None or not _add_as_worded(script, text, at_line, e):
+                if script is None:
                     return False
+                _add_as_worded(script, text, at_line, e)  # fails the case where it does not apply
             except Exception:
                 return False
         return False
@@ -2685,28 +2693,30 @@ def _built_today(path: Path, script: Script | None = None) -> bool:
         owners.table, owners.refuse = real_table, real_refuse
 
 
-def _add_as_worded(script: Script, text: str, at_line: dict, e: Exception) -> bool:
-    """The silent remover's remedy as its text words it: an Add of the node made at the line
-    it names, just before the play holding the item it names. False where it was added
-    already (a second refusal of the same cause)."""
+def _add_as_worded(script: Script, text: str, at_line: dict, e: Exception) -> None:
+    """Applies the silent remover's remedy as its text words it: an Add of the handle made at
+    the line it names (an implicit group, `FadeOut(x, y)`'s, as the mobjects it groups),
+    just before the root Sequential's item it names. A case whose remedy does not apply as
+    worded fails here."""
+    import ast
+
     got = _SILENT.search(str(e))
-    if got is None:  # no Add placed (two plays the tree leaves unordered): not this remedy
-        return False
-    made, before = got.groups()
-    var = text.splitlines()[int(made) - 1].split(" = ")[0]  # the script's name made on that line
-    label = at_line.get(int(before))
-    if label is None:  # a play written inline on the timeline's line (a Parallel): the one the text names,
-        assert e.first.site[1] == int(before) and f"just before {type(e.first).__name__} at " in str(e), str(e)
-        stack = [e.first]  # found by a leaf of it on a line of its own
-        while label is None and stack:
-            x = stack.pop()
-            label = at_line.get(getattr(x, "site", ("", 0))[1]) if x is not e.first else None
-            stack.extend([*getattr(x, "items", ()), *getattr(x, "animations", ())])
-        assert label is not None, str(e)
-    if var in script.added.get(label, ()):
-        return False
-    script.added.setdefault(label, []).append(var)
-    return True
+    assert got is not None, f"the silent remover's text names no Add: {e}"
+    made, item = int(got.group(1)), int(got.group(2))
+    line = text.splitlines()[made - 1]
+    lhs, _, rhs = line.partition(" = ")
+    case = script.case
+    mobjects = set(case["leaves"]) | {n for n, _ in case["groups"]} | {n for n, *_ in case.get("parents", ())}
+    if lhs in mobjects:
+        subject = [lhs]
+    else:  # made by an animation's call: the group of the mobjects it names
+        call = ast.parse(rhs, mode="eval").body
+        subject = [a.id for a in call.args if isinstance(a, ast.Name) and a.id in mobjects]
+        assert subject and len(subject) == len(call.args), f"no mobjects to add at line {made}: {line}"
+    assert 1 <= item <= len(script.root_keys), f"the root has no item {item}: {e}"
+    key = script.root_keys[item - 1]
+    assert key is not None and not set(subject) & set(script.added.get(key, [])), f"refused twice: {e}"
+    script.added.setdefault(key, []).extend(subject)
 
 
 def _top(case, label: str) -> str:
@@ -2717,7 +2727,8 @@ def _top(case, label: str) -> str:
     return next(a["label"] for st, arg in case["steps"] if st == "play" for a in arg if holds(a))
 
 
-_SILENT = re.compile(r"\(made at [^)]*:(\d+)\) off screen, .*: put an Add of it just before \w+ at [^ ]*:(\d+)$")
+_SILENT = re.compile(r"\(made at [^)]*:(\d+)\) off screen, .*: put an Add of it just before \w+ at [^ ]*:\d+, the "
+                     r"root Sequential's item (\d+)$")
 
 
 def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Exception | None]:
@@ -2749,8 +2760,8 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
         except PR.SilentRemover as e:  # as worded: an Add of the node made at a line, just before a play
             if not met:
                 raise
-            assert _add_as_worded(script, text, at_line, e), f"{name}: refused twice: {e}"
-            met.append((at_line.get(int(_SILENT.search(str(e)).group(2)), "timeline"), e, ns))
+            _add_as_worded(script, text, at_line, e)
+            met.append((script.root_keys[int(_SILENT.search(str(e)).group(2)) - 1], e, ns))
             continue
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:

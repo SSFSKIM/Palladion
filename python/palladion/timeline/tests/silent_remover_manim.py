@@ -43,9 +43,6 @@ def run(name, body):
 
 run("first", lambda s: (s.wait(1), s.play(M.FadeOut(s.a))))  # the remover is the first play
 run("earlier", lambda s: (s.play(M.Indicate(s.a)), s.play(M.FadeOut(s.a))))  # an earlier play acts on it
-run("whole", lambda s: s.play(M.FadeOut(s.g)))  # an owner removed whole, nothing shown
-run("member", lambda s: (s.play(M.FadeIn(s.p)), s.play(M.FadeOut(s.g))))  # one never-shown member of a shown part
+run("whole", lambda s: s.play(M.FadeOut(s.g)))  # a group removed whole, nothing shown
 run("alone", lambda s: s.play(M.FadeOut(s.q)))  # a member of an owner never shown, removed alone
-run("succession", lambda s: (s.play(M.Succession(M.Indicate(s.a), run_time=2)), s.play(M.FadeOut(s.a))))
-run("grouped", lambda s: s.play(M.AnimationGroup(M.Indicate(s.bys), M.FadeOut(s.a))))  # the remover in a group
 json.dump(out, open(sys.argv[1], "w"))
