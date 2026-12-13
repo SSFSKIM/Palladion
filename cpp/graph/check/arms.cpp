@@ -427,6 +427,19 @@ std::vector<Run> tuning_runs() {
   return out;
 }
 
+/// Every pointwise kind alone over g.source, seed 1: the nine `Chain`s of one link each, with the chain's parameters.
+std::vector<Chain> pointwise_alone() {
+  std::vector<Chain> out;
+  for (const char* op : {"mad", "over", "lerp"})
+    for (const char* form : {"h16", "u8", "f32"}) out.push_back({"", {std::string("g.") + op + "." + form}, "", ""});
+  return out;
+}
+std::vector<Run> pointwise_runs() {
+  std::vector<Run> out;
+  for (const Chain& alone : pointwise_alone()) out.push_back(run("coverage." + alone.links[0], chain_graph(alone, 1)));
+  return out;
+}
+
 }  // namespace
 
 // ---- The arms ------------------------------------------------------------------------------------------------------
@@ -751,11 +764,50 @@ std::string hardware_rounding_record(const Exec& ex) {
 
 std::vector<Run> acceptance_runs() {
   std::vector<Run> out;
-  for (std::vector<Run> (*arm)() : {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs}) {
+  for (std::vector<Run> (*arm)() :
+       {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs, pointwise_runs}) {
     std::vector<Run> r = arm();
     out.insert(out.end(), std::make_move_iterator(r.begin()), std::make_move_iterator(r.end()));
   }
   return out;
+}
+
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor) {
+  std::map<std::string, bool> equal;
+  const Outcomes o = go_all(ex, pointwise_runs());
+  for (const Chain& alone : pointwise_alone()) {
+    const std::string n = "coverage." + alone.links[0];
+    equal[n] = false;
+    const Outcome& r = at(o, n);
+    EXPECT_EQ(r.error, "") << executor << ", " << n << ": the run did not complete";
+    EXPECT_NE(std::find(r.kinds.begin(), r.kinds.end(), alone.links[0]), r.kinds.end())
+        << executor << ", " << n << ": " << alone.links[0] << " was not dispatched";
+    const auto* b = picture(r, n);
+    EXPECT_TRUE(b) << executor << ", " << n << ": no picture captured";
+    if (!b || !ex.kernels) continue;
+    const std::vector<std::array<float, 8>> p = chain_params(alone, 1);
+    std::uint64_t d = 0;
+    std::string first;
+    for (std::uint32_t y = 0; y < kH; ++y)
+      for (std::uint32_t x = 0; x < kW; ++x) {
+        const std::array<float, 4> g = texel(*b, x, y), w = chain_texel(alone, p, x, y, 1);
+        for (int c = 0; c < 4; ++c) {
+          if (std::bit_cast<std::uint32_t>(g[c]) == std::bit_cast<std::uint32_t>(w[c])) continue;
+          if (!d++) {
+            char m[160];
+            std::snprintf(m, sizeof m, "texel (%u, %u) component %d: device %08x, model %08x", x, y, c,
+                          std::bit_cast<std::uint32_t>(g[c]), std::bit_cast<std::uint32_t>(w[c]));
+            first = m;
+          }
+        }
+      }
+    EXPECT_EQ(d, 0u) << executor << ", " << n << ": " << d << " words differ from the CPU model; first: " << first;
+    equal[n] = d == 0;
+    std::printf("graph-check pointwise %s alone on %s: %s (%llu of %u words differ)\n", alone.links[0].c_str(),
+                executor.c_str(), d ? ("DIFFERS from the CPU model; first: " + first).c_str() : "equal to the CPU model",
+                (unsigned long long)d, kW * kH * 4);
+  }
+  return equal;
 }
 
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {

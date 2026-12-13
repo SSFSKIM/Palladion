@@ -22,6 +22,7 @@
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -41,6 +42,14 @@ std::string hardware_rounding_record(const Exec& ex);
 /// Every run the arms judge, in their order: the one enumeration the arms check and the oracle and poison passes run.
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();
+/// Each of the nine pointwise kinds alone over g.source (seed 1; runs "coverage.<kind>", among the acceptance runs)
+/// against the CPU's model (exact.h's chain_texel, the forms' integer rounding step for step), word for word, each a
+/// required assertion on `executor`: a run that fails, captures no picture or does not dispatch its kind fails by
+/// name, never skips; a difference names the executor, the run and the first differing word. Before it no run
+/// compared a chain's or a pointwise kind's words with the model (the fusion arm holds fused equal to unfused), and
+/// none dispatched g.lerp.u8 or g.over.h16. Per run, by name: whether its words equal the model's (with ex.kernels;
+/// without, every run is false and nothing is compared).
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
 /// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);

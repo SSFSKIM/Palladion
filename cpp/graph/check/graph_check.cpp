@@ -68,6 +68,21 @@ PLD_ARM(Roots, roots_arm)
 PLD_ARM(EntityRule, entity_arm)
 PLD_ARM(Tuning, tuning_arm)
 
+// Every pointwise kind alone against the CPU's model, word for word (arms.h): required, on the real kernels.
+TEST(GraphCheck, PointwiseKindsEqualTheModel) {
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    const Exec ex = exec(*d);
+    ASSERT_TRUE(ex.device);
+    ASSERT_TRUE(ex.kernels) << "the model comparison needs the real kernels";
+    const std::map<std::string, bool> model = pointwise_against_model(ex, testkit::executor());
+    EXPECT_EQ(model.size(), 9u);
+    for (const auto& [run_name, eq] : model) EXPECT_TRUE(eq) << testkit::executor() << ", " << run_name;
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // Recorded, failing nothing but a run that does not run: whether the target's own pack and unpack give the unfused
 // chain's bytes, per form, printed and written to the artifacts (<executor>/hardware-rounding.txt).
 TEST(GraphCheck, HardwareRoundingRecorded) {
