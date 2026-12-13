@@ -167,6 +167,10 @@ struct DeviceOptions {
 // Completion and errors
 // ---------------------------------------------------------------------------------------------------------------------
 
+// Refusals and Invalidated. A refusal that counts an error is for what the caller could know at the call. What depends
+// on another recording's later failure or stop is never an error against the dependent: it is accepted and Invalidated.
+// (A frame loop stops a job's output on a counted error; with frames in flight, a cancelled or failed frame must not
+// turn its neighbours into counted errors, nor leave them waiting for something that will never be submitted.)
 enum class Outcome : uint8_t {
     Completed,
     // The device refused or faulted this submission, or an owner rejected a segment of it (SegmentEvent). A submission
@@ -656,10 +660,13 @@ struct Bindings {
     std::vector<SlotBinding> slots;  // indexed like the graph's slots; frame-local slots' entries are unused
 };
 
+// Refused and Dropped are terminal and say why the recording stopped; Done is reached only from Submitted. A recording a
+// segment of which failed or was rejected is Refused when it has segments not yet submitted (refusal() names the
+// segment); with every segment submitted it stays Submitted, and is Done at its last segment's completion.
 enum class RecordingState : uint8_t {
     Recording,  // lists open, segments being submitted
     Submitted,  // every segment submitted
-    Done,       // its last submitted segment completed (or it submitted none and was refused or dropped)
+    Done,       // every segment submitted, and the last of them completed
     Refused,    // a rule broken or memory refused: nothing more of it is submitted (refusal() says why)
     Dropped,    // abandoned by its owner before its last segment was submitted
 };

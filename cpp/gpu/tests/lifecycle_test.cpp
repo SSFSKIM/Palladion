@@ -1189,6 +1189,8 @@ private:
                 // segments are Invalidated and no more are submitted"; ProductState::Failed: "its producing segment
                 // failed, was rejected or invalidated".
                 m.failed = true;
+                // gpu.h, RecordingState: Refused when it has segments not yet submitted.
+                if (m.stop == Stop::None && m.next < int(t.segs)) m.stop = Stop::Refused;
                 if (t.producedProduct >= 0) {
                     MProduct& p = mp_[t.producedProduct];
                     if (p.producer == ref.rec && (p.st == PS::Producing || p.st == PS::Unknown) &&
@@ -1339,22 +1341,16 @@ private:
             const bool quiet = m.completed == m.next;
             std::vector<RecordingState> ok;
             if (m.stateAdopted) continue;
+            // gpu.h, RecordingState: "Refused and Dropped are terminal and say why the recording stopped; Done is
+            // reached only from Submitted. A recording a segment of which failed or was rejected is Refused when it has
+            // segments not yet submitted ...; with every segment submitted it stays Submitted, and is Done at its last
+            // segment's completion."
             if (m.stop == Stop::Refused) {
-                // gpu.h: Refused, "nothing more of it is submitted"; Done, "(or it submitted none and was refused or
-                // dropped)": a refused or dropped recording that is quiet may read either.
                 ok = {RecordingState::Refused};
-                if (quiet) ok.push_back(RecordingState::Done);
             } else if (m.stop == Stop::Dropped) {
                 ok = {RecordingState::Dropped};
-                if (quiet) ok.push_back(RecordingState::Done);
-            } else if (m.failed) {
-                if (st != RecordingState::Recording && st != RecordingState::Submitted && st != RecordingState::Done &&
-                    st != RecordingState::Refused)
-                    return disagree(recName(int(r)) + " is " + rsName(st) + " after a failed segment");
-                if (st != RecordingState::Done || !quiet)
-                    unstated(std::string("the state of a recording after a failed segment (") + rsName(st) +
-                             (m.next < int(g.segs) ? ", segments left)" : ", every segment submitted)"));
-                continue;
+            } else if (m.failed && m.next < int(g.segs)) {
+                ok = {RecordingState::Refused};
             } else if (m.next < int(g.segs)) {
                 ok = {RecordingState::Recording};
             } else {
