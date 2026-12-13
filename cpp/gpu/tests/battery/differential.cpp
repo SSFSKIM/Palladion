@@ -785,6 +785,14 @@ std::vector<GenGraph> seedGraphs(uint32_t seed, const GenOptions& o, uint32_t& d
     return graphs;
 }
 
+std::vector<uint32_t> fixedSeeds() {
+    std::vector<uint32_t> s;
+    for (uint32_t i = 1; i <= 24; ++i) s.push_back(i);
+    s.push_back(37);
+    s.push_back(670);
+    return s;
+}
+
 uint32_t envOr(const char* name, uint32_t fallback) {
     const char* v = std::getenv(name);
     return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : fallback;

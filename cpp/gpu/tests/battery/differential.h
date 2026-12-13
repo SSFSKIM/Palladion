@@ -131,6 +131,10 @@ ProductScenario productScenario(uint32_t seed, const GenOptions& base, uint32_t 
 enum class Produced { Here, InFlight, Complete };
 const char* producedName(Produced);
 std::vector<Captures> runProductScenario(Device&, const ProductScenario&, Produced, const PackOptions&);
+// The battery's fixed seeds (gpu-battery's Differential cases): 1..24, and the seeds added so that they hold every
+// structural shape a wider window holds (graphs_test.cpp, BatteryShapes): 37 (a copy read by a render pass in a later
+// segment, after its list's first pass) and 670 (#343's signature). A seed is added here, never a shape removed there.
+std::vector<uint32_t> fixedSeeds();
 
 bool vertexStores(Device&);
 uint32_t envOr(const char* name, uint32_t fallback);

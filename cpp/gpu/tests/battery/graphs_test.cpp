@@ -5,7 +5,14 @@
 
 #include "differential.h"
 
+#include "../list_heads.h"
+#include "../../src/derive.h"
+
+#include <cstdio>
 #include <cstdlib>
+#include <map>
+#include <random>
+#include <set>
 
 namespace shaders = palladion::gpu::battery;
 
@@ -55,6 +62,236 @@ void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint
     EXPECT_GT(passes, uint64_t(seeds) * 4);
     for (int k = 0; k < 5; ++k)
         if (k != Op::Args || o.gpuArgs) EXPECT_GT(kinds[k], 0u) << "no op of kind " << k;
+}
+
+// The battery's graphs as the differential runs them (runPacks: each graph in a frame of its own, in packs of one to
+// four graphs a submission, segment by segment, three submissions in flight), on the trace device of the Vulkan class;
+// what list_heads.h judges of every submission made (judged while the device is open: a submission's record holds the
+// lists' native recordings, which are the device's).
+listheads::Report packed(const std::vector<GenGraph>& graphs, uint32_t packSeed) {
+    DeviceOptions opts;
+    opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
+    auto t = trace::TraceDevice::create(DeviceClass::VulkanCore, opts);
+    const Completed completed{*t};
+    Device& d = t->device();
+    GenPipelines P(d);
+    std::mt19937 rng(packSeed);
+    std::vector<std::shared_ptr<Frame>> frames;
+    size_t next = 0;
+    while (next < graphs.size()) {
+        const size_t packSize = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+        std::vector<std::shared_ptr<Recording>> recs;
+        uint32_t segments = 0;
+        for (size_t i = next; i < next + packSize; ++i) {
+            auto f = testkit::admit(d, graphs[i].g);
+            EXPECT_TRUE(f);
+            if (!f) return {};
+            writeStreamArgs(graphs[i], *f);
+            recs.push_back(d.record(f, graphs[i].g));
+            EXPECT_EQ(recs.back()->state(), RecordingState::Recording) << recs.back()->refusal();
+            frames.push_back(f);
+            segments = std::max(segments, uint32_t(graphs[i].g.segments.size()));
+        }
+        for (uint32_t s = 0; s < segments; ++s) {
+            std::vector<SegmentRef> refs;
+            for (size_t k = 0; k < packSize; ++k) {
+                const GenGraph& G = graphs[next + k];
+                if (s >= G.g.segments.size()) continue;
+                for (uint32_t l = G.g.segments[s].firstList; l < G.g.segments[s].firstList + G.g.segments[s].listCount; ++l) {
+                    List* list = recs[k]->list(l);
+                    for (uint32_t p = G.g.lists[l].firstPass; p < G.g.lists[l].firstPass + G.g.lists[l].passCount; ++p)
+                        EXPECT_TRUE(recordOp(G, P, *list, p)) << recs[k]->refusal();
+                    EXPECT_TRUE(list->end());
+                }
+                refs.push_back({recs[k], s});
+            }
+            EXPECT_NE(d.submit(refs), 0u);
+            while (t->pending().size() > 3) t->complete();
+        }
+        next += packSize;
+    }
+    t->completeAll();
+    for (auto& f : frames) f->release();
+    std::vector<std::shared_ptr<const detail::SubmissionRec>> subs;
+    for (Serial s : t->submitted()) subs.push_back(t->submission(s));
+    return listheads::judge(subs);
+}
+
+std::string firstViolations(const listheads::Report& r) {
+    std::string s;
+    for (size_t i = 0; i < r.violations.size() && i < 5; ++i) s += "\n  " + r.violations[i];
+    return s;
+}
+
+// The structural rule of issue #343 (list_heads.h) over the battery's fixed seeds (the differential's 24, under the
+// battery's options on a device with vertex stores, as the L4 runs them) and the graph of each seed of the issue: no
+// list records a barrier for a use of what an earlier command buffer did after its first command. Prints what the
+// lowering records over the fixed seeds (the cost: barriers, and per list the largest at its first command).
+TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {
+    GenOptions o;
+    o.vertexWrites = true;
+    listheads::Report all;
+    std::string firstBad;
+    uint32_t badSeeds = 0;
+    auto add = [&](const listheads::Report& r, const std::string& what) {
+        all.commandBuffers += r.commandBuffers, all.lists += r.lists, all.barriers += r.barriers;
+        all.outsideHazards += r.outsideHazards, all.orderedByListHead += r.orderedByListHead;
+        all.orderedEarlier += r.orderedEarlier, all.largestHead = std::max(all.largestHead, r.largestHead);
+        if (!r.violations.empty()) {
+            ++badSeeds;
+            all.violations.insert(all.violations.end(), r.violations.begin(), r.violations.end());
+            if (firstBad.empty()) firstBad = what + ":" + firstViolations(r);
+        }
+    };
+    for (uint32_t seed = 1; seed <= 24; ++seed) {
+        uint32_t dropped = 0;
+        add(packed(seedGraphs(seed, o, dropped), seed), "seed " + std::to_string(seed));
+    }
+    const listheads::Report fixedSeeds = all;
+    std::printf("[list-heads] the fixed seeds 1..24: %llu command buffers, %llu lists, %llu barriers; per list the largest "
+                "at its first command %llu bits; %llu hazards on an earlier command buffer's use, %llu ordered by the "
+                "list's first command, %llu by an earlier command buffer; %zu violations in %u seeds\n",
+                (unsigned long long)all.commandBuffers, (unsigned long long)all.lists, (unsigned long long)all.barriers,
+                (unsigned long long)all.largestHead, (unsigned long long)all.outsideHazards,
+                (unsigned long long)all.orderedByListHead, (unsigned long long)all.orderedEarlier, all.violations.size(),
+                badSeeds);
+    // The graphs #343 named, each alone (seed 670's graph 0, and the graphs of seeds 796 and 975 that hold the captures
+    // the record names), and the whole of those seeds as the warmed run packs them.
+    for (uint32_t seed : {670u, 796u, 975u}) {
+        uint32_t dropped = 0;
+        const std::vector<GenGraph> graphs = seedGraphs(seed, o, dropped);
+        add(packed(graphs, seed), "seed " + std::to_string(seed));
+        for (size_t gi = 0; gi < graphs.size(); ++gi) {
+            std::vector<GenGraph> one;
+            one.push_back(graphs[gi]);
+            add(packed(one, seed), "seed " + std::to_string(seed) + " graph " + std::to_string(gi));
+        }
+    }
+    EXPECT_TRUE(all.violations.empty()) << all.violations.size() << " violations, first:\n" << firstBad;
+    EXPECT_GT(fixedSeeds.outsideHazards, 0u) << "the fixed seeds hold no use of an earlier command buffer's: vacuous";
+    EXPECT_GT(fixedSeeds.orderedByListHead + fixedSeeds.violations.size(), 0u)
+        << "no list orders an outside use itself: vacuous";
+}
+
+// ---- The structural shapes the fixed seeds hold (the plan's #343 item, ruling 3) ---------------------------------------
+
+const char* kindName(int k) {
+    static const char* n[] = {"compute", "render", "copy", "fill", "args"};
+    return n[k];
+}
+
+// Issue #343's structural signature in a graph alone (each a list of it; two lists of one segment are adjacent command
+// buffers of one submission): a list whose last pass W is a copy or fill writing slot Y, with a dependency on its list's
+// pass before it, itself a copy or fill, from copies and fills only; the next list of the segment begins with a copy or
+// fill that needs no dependency, holds only copies and fills up to a copy R reading Y, and R's dependency (on W's write,
+// an earlier list's) is from copies and fills only. Found from the derivation's dependencies, which the shape is stated in.
+// Returns the passes W and R of the first such pair, or none.
+std::pair<uint32_t, uint32_t> signature343(const GenGraph& G) {
+    const PassGraph& g = G.g;
+    if (g.passes.empty()) return {~0u, ~0u};
+    const auto d = detail::derive(g, detail::Api::Vulkan);
+    std::vector<const Op*> by(g.passes.size(), nullptr);
+    for (const Op& x : G.ops) by[x.pass] = &x;
+    auto transfer = [&](uint32_t p) { return by[p]->kind == Op::Copy || by[p]->kind == Op::Fill; };
+    auto depOf = [&](uint32_t p) {
+        detail::Dep all = d->passes[p].dep[detail::kSameEncoder];
+        all.merge(d->passes[p].dep[detail::kEarlierList]);
+        return all;
+    };
+    for (uint32_t l = 0; l + 1 < g.lists.size(); ++l) {
+        if (d->segmentOfList[l] != d->segmentOfList[l + 1]) continue;
+        const ListDecl& a = g.lists[l];
+        const ListDecl& b = g.lists[l + 1];
+        if (a.passCount < 2) continue;
+        const uint32_t w = a.firstPass + a.passCount - 1;
+        const detail::Dep& wd = d->passes[w].dep[detail::kSameEncoder];
+        if (!transfer(w) || !transfer(w - 1) || by[w]->dst == ~0u || !wd.any() || wd.srcStages != kStageCopy) continue;
+        const uint32_t y = by[w]->dst;
+        if (!transfer(b.firstPass) || depOf(b.firstPass).any()) continue;
+        for (uint32_t r = b.firstPass + 1; r < b.firstPass + b.passCount && transfer(r); ++r) {
+            if (by[r]->kind != Op::Copy || by[r]->src0 != y) continue;
+            const detail::Dep e = depOf(r);
+            if (d->passes[r].dep[detail::kEarlierList].any() && e.srcStages == kStageCopy) return {w, r};
+            break;
+        }
+    }
+    return {~0u, ~0u};
+}
+
+// A graph's structural shapes: for each write, the next use of the slot that reads it, by (writer's kind, reader's kind,
+// the same list / an earlier list of the segment / an earlier segment, the reader first in its list or not); and #343's
+// signature as a shape of its own.
+std::set<std::string> shapesOf(const GenGraph& G) {
+    std::set<std::string> out;
+    const PassGraph& g = G.g;
+    if (g.passes.empty()) return out;
+    std::vector<uint32_t> listOf(g.passes.size()), segOf(g.lists.size());
+    for (uint32_t l = 0; l < g.lists.size(); ++l)
+        for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) listOf[p] = l;
+    for (uint32_t sg = 0; sg < g.segments.size(); ++sg)
+        for (uint32_t l = g.segments[sg].firstList; l < g.segments[sg].firstList + g.segments[sg].listCount; ++l) segOf[l] = sg;
+    std::vector<const Op*> by(g.passes.size(), nullptr);
+    for (const Op& x : G.ops) by[x.pass] = &x;
+    for (uint32_t w = 0; w < g.passes.size(); ++w) {
+        const PassDecl& wp = g.passes[w];
+        for (uint32_t u = wp.firstUse; u < wp.firstUse + wp.useCount; ++u) {
+            if (g.uses[u].access == Access::Read || g.uses[u].stages == 0) continue;
+            const uint32_t slot = g.uses[u].slot;
+            for (uint32_t r = w + 1; r < g.passes.size(); ++r) {
+                const PassDecl& rp = g.passes[r];
+                bool reads = false, writes = false;
+                for (uint32_t v = rp.firstUse; v < rp.firstUse + rp.useCount; ++v)
+                    if (g.uses[v].slot == slot && g.uses[v].stages)
+                        reads |= g.uses[v].access != Access::Write, writes |= g.uses[v].access != Access::Read;
+                if (!reads && !writes) continue;
+                if (reads) {
+                    const char* rel = listOf[r] == listOf[w]                 ? "same list"
+                                      : segOf[listOf[r]] == segOf[listOf[w]] ? "earlier list"
+                                                                             : "earlier segment";
+                    const bool first = g.lists[listOf[r]].firstPass == r;
+                    out.insert(std::string(kindName(by[w]->kind)) + " -> " + kindName(by[r]->kind) + ", " + rel + ", reader " +
+                               (first ? "first in its list" : "after its list's first"));
+                }
+                break;
+            }
+        }
+    }
+    if (signature343(G).first != ~0u) out.insert("#343's signature");
+    return out;
+}
+
+// The battery's fixed seeds (fixedSeeds(): the differential's) hold every structural shape a wider window holds, #343's
+// signature among them. A failure here is answered by adding a seed to the fixed set, never by narrowing the shapes.
+// PALLADION_SHAPES_SEEDS widens the window (default 1024); PALLADION_SHAPES_LIST=1 prints the window's signature graphs.
+TEST(BatteryShapes, TheFixedSeedsHoldTheWindowsShapes) {
+    GenOptions o;
+    o.vertexWrites = true;
+    std::map<std::string, std::string> fixed, window;  // shape -> the first seed/graph holding it
+    std::vector<std::string> signatureGraphs;
+    const uint32_t seeds = envOr("PALLADION_SHAPES_SEEDS", 1024);
+    const std::vector<uint32_t> fixedSet = fixedSeeds();
+    for (uint32_t seed : fixedSet) {
+        uint32_t dropped = 0;
+        for (const GenGraph& G : seedGraphs(seed, o, dropped))
+            for (const std::string& s : shapesOf(G)) fixed.emplace(s, std::to_string(seed));
+    }
+    for (uint32_t seed = 1; seed <= seeds; ++seed) {
+        uint32_t dropped = 0;
+        const std::vector<GenGraph> graphs = seedGraphs(seed, o, dropped);
+        for (uint32_t gi = 0; gi < graphs.size(); ++gi) {
+            const std::string id = std::to_string(seed) + "/" + std::to_string(gi);
+            for (const std::string& s : shapesOf(graphs[gi])) window.emplace(s, id);
+            if (signature343(graphs[gi]).first != ~0u) signatureGraphs.push_back(id);
+        }
+    }
+    std::string missing, list;
+    for (const auto& [shape, at] : window)
+        if (!fixed.count(shape)) missing += "\n  " + shape + " (first at " + at + ")";
+    for (const std::string& id : signatureGraphs) list += " " + id;
+    std::printf("[shapes] seeds 1..%u: %zu shapes, %zu in the fixed seeds; #343's signature in %zu graphs%s%s\n", seeds,
+                window.size(), fixed.size(), signatureGraphs.size(), std::getenv("PALLADION_SHAPES_LIST") ? ":" : "",
+                std::getenv("PALLADION_SHAPES_LIST") ? list.c_str() : "");
+    EXPECT_TRUE(missing.empty()) << "shapes of the window the fixed seeds lack (add a seed to the fixed set):" << missing;
 }
 
 TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {

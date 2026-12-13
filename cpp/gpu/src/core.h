@@ -225,8 +225,8 @@ struct AttachmentView {
     uint32_t poisonPattern = 0;
 };
 
-// A pass as the core opens it: the commands lowered for it (BeginEncoder and Barrier, then its Pass command), and what
-// the backend needs to record it. Copy, Fill, HandOff and Timestamp are recorded whole by NativeList::open; Compute,
+// A pass as the core opens it: the commands lowered for it (with a list's first pass, the list's head first; then
+// BeginEncoder and Barrier, then its Pass command), and what the backend needs to record it. Copy, Fill, HandOff and Timestamp are recorded whole by NativeList::open; Compute,
 // Render and Native passes stay open for their work until NativeList::close.
 struct PassOpen {
     PassKind kind = PassKind::Compute;
