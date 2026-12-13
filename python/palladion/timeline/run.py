@@ -91,11 +91,16 @@ class Run:
         if got is not None:
             return got
         nid = id(node)
+        index = self.__dict__.get("_flags")
+        if index is None:  # node id -> its suspends and resumes in order, made once for every ask
+            index = self.__dict__["_flags"] = {}
+            for e in self.events:
+                if e.kind in ("suspend", "resume"):
+                    for n in e.nodes:
+                        index.setdefault(n, []).append(e)
         final: dict = {}  # frame -> (state, last setter, last clearer)
         state = False
-        for e in self.events:
-            if e.kind not in ("suspend", "resume") or nid not in e.nodes:
-                continue
+        for e in index.get(nid, ()):
             setter, clearer = final.get(e.frame, (None, None, None))[1:]
             state = e.kind == "suspend"
             if nid in e.changed:
@@ -127,7 +132,14 @@ class Run:
         got = self.unknown.get(id(node))
         if got is not None:
             return got
-        return _runs({e.frame for e in self.events if e.kind == "copy_called" and id(node) in e.nodes})
+        index = self.__dict__.get("_copies")
+        if index is None:  # node id -> the frames its copies are called on, made once for every ask
+            index = self.__dict__["_copies"] = {}
+            for e in self.events:
+                if e.kind == "copy_called":
+                    for n in e.nodes:
+                        index.setdefault(n, set()).add(e.frame)
+        return _runs(index.get(id(node), set()))
 
 
 @dataclass(frozen=True)
