@@ -57,9 +57,11 @@
 //   limit). A draw past the switch that
 //   keeps the plain form (a stroke's reach past float32's, a refused fill), and every draw below
 //   the switch, refuses as the plain form does.
-//   So a draw past the switch is written inline, cut and re-based at every shutter step, with
-//   no reuse within the frame (view_cut runs on every call; only a clipped plot's own cut is
-//   reused, drawn_once, as in the plain form): it no longer draws by its resource's hash, and
+//   So a draw past the switch is written inline, cut and re-based at every shutter step it is
+//   drawn at, with no reuse of that work between draws (view_cut runs on every call; only a
+//   clipped plot's own cut is reused, drawn_once, as in the plain form), except that a node no
+//   later step evaluates again replays its step-0 draws, cut geometry included, at the later
+//   steps of the frame (Realizer::overlay): it no longer draws by its resource's hash, and
 //   while the view moves it shares no path bytes between steps or frames; one whose box test
 //   fails is absent, so a frame's key changes where a far draw crosses that box (twice the
 //   frame about its centre, grown by the stroke's reach), not where it crosses the frame's
@@ -265,44 +267,37 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
   return true;
 }
 
-/// The draws a later overlay step holds that are step 0's own objects (Realizer::overlay: a
-/// node whose evaluation no later shutter step ran again draws there what it drew at step 0).
-/// The generated object API owns every draw through a unique_ptr, so each such slot is
-/// released, never deleted, before its section goes: declared after the section it names, this
-/// goes first, on any path out. Packing reads a shared draw as any other, so the bytes are
-/// those of a copy.
-class SharedDraws {
+/// A frame's object tree, with the draws its later overlay steps borrow from step 0
+/// (Realizer::overlay: a node whose evaluation no later shutter step ran again draws there what
+/// it drew at step 0, the same objects). One owner, one lifetime: the generated object API owns
+/// every draw through a unique_ptr, so each borrowed slot is released, never deleted, before the
+/// tree goes (here, on any path out) or before a collapse drops its step. Packing reads a borrowed
+/// draw as any other, so the bytes are those of a copy.
+class FrameObjects {
  public:
-  SharedDraws() = default;
-  SharedDraws(const SharedDraws&) = delete;
-  SharedDraws& operator=(const SharedDraws&) = delete;
-  SharedDraws(SharedDraws&& o) noexcept : section_(std::exchange(o.section_, nullptr)), slots_(std::move(o.slots_)) {}
-  SharedDraws& operator=(SharedDraws&& o) noexcept {
-    release();
-    section_ = std::exchange(o.section_, nullptr);
-    slots_ = std::move(o.slots_);
-    return *this;
-  }
-  ~SharedDraws() { release(); }
+  FrameObjects() = default;
+  FrameObjects(const FrameObjects&) = delete;
+  FrameObjects& operator=(const FrameObjects&) = delete;
+  ~FrameObjects() { release(); }
 
-  /// Appends step 0's `draw` to step `step` of `section`. Noexcept: a slot is never held
+  S::FrameSnapshotT& tree() { return tree_; }
+  const S::FrameSnapshotT& tree() const { return tree_; }
+  /// Appends the overlay's step 0 draw `draw` to its step `step`. Noexcept: a slot is never held
   /// without its record (an allocation that fails ends the process).
-  void share(S::OverlaySectionT& section, std::size_t step, S::Draw2DT* draw) noexcept {
-    section_ = &section;
-    std::vector<std::unique_ptr<S::Draw2DT>>& draws = section.steps[step]->draws;
-    slots_.emplace_back(std::uint32_t(step), std::uint32_t(draws.size()));
-    draws.emplace_back(draw);
+  void borrow(std::size_t step, std::size_t draw) noexcept {
+    S::OverlaySectionT& o = *tree_.overlay;
+    borrowed_.emplace_back(std::uint32_t(step), std::uint32_t(o.steps[step]->draws.size()));
+    o.steps[step]->draws.emplace_back(o.steps[0]->draws[draw].get());
   }
-  /// Gives every shared slot back to step 0, which owns it.
+  /// Gives every borrowed slot back to step 0, which owns it; those slots are then null.
   void release() noexcept {
-    for (const auto& [step, k] : slots_) (void)section_->steps[step]->draws[k].release();
-    slots_.clear();
-    section_ = nullptr;
+    for (const auto& [step, k] : borrowed_) (void)tree_.overlay->steps[step]->draws[k].release();
+    borrowed_.clear();
   }
 
  private:
-  S::OverlaySectionT* section_ = nullptr;
-  std::vector<std::pair<std::uint32_t, std::uint32_t>> slots_;  // (step, draw)
+  S::FrameSnapshotT tree_;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> borrowed_;  // (step, draw)
 };
 
 class Realizer {
@@ -333,16 +328,12 @@ class Realizer {
   std::pair<std::uint64_t, std::uint64_t> rebase_counts() const { return {rebased_, culled_}; }
   /// The draws past the switch in the frame run() wrote (the census's count).
   std::uint64_t switched_count() const { return switched_; }
-  /// The slots of the snapshot run() returned that later steps share with step 0 (overlay()),
-  /// for the caller to hold after the snapshot, so that they are released before it goes.
-  SharedDraws take_shared() const noexcept { return std::move(shared_); }
-
-  std::unique_ptr<S::FrameSnapshotT> run() const {
-    auto s = std::make_unique<S::FrameSnapshotT>();
-    s->tier1 = tier1();
-    s->view = view(s->tier1->draws.empty() && s->tier1->cards.empty());
-    s->overlay = overlay();
-    return s;
+  /// The frame's object tree, written into `frame`'s.
+  void run(FrameObjects& frame) const {
+    S::FrameSnapshotT& s = frame.tree();
+    s.tier1 = tier1();
+    s.view = view(s.tier1->draws.empty() && s.tier1->cards.empty());
+    overlay(frame);
   }
 
  private:
@@ -674,12 +665,12 @@ class Realizer {
     return held;
   }
 
-  /// The overlay's steps. A held node (held_nodes) draws at a later step what it drew at step 0:
-  /// the same objects (SharedDraws, handed to the caller through take_shared), the same curves
+  /// The overlay's steps, written into `frame`'s tree. A held node (held_nodes) draws at a later
+  /// step what it drew at step 0: the same objects (FrameObjects::borrow), the same curves
   /// unresolved at that step's time, and the same K5.d counts, as draws() would give again.
-  std::unique_ptr<S::OverlaySectionT> overlay() const {
-    auto o = std::make_unique<S::OverlaySectionT>();
-    SharedDraws shared;  // after `o`: released before it on any path out
+  void overlay(FrameObjects& frame) const {
+    frame.tree().overlay = std::make_unique<S::OverlaySectionT>();
+    S::OverlaySectionT* const o = frame.tree().overlay.get();
     std::vector<std::vector<std::uint8_t>> encodings;
     const std::size_t first = unresolved_.size();
     const std::vector<char> held_node = held_nodes();
@@ -704,7 +695,7 @@ class Realizer {
           a = {std::uint32_t(begin), std::uint32_t(step.draws.size()), rebased_ - rebased, culled_ - culled,
                switched_ - switched, true, unresolved_.size() != unresolved};
         } else if (a.drawn) {
-          for (std::uint32_t d = a.begin; d < a.end; ++d) shared.share(*o, k, o->steps[0]->draws[d].get());
+          for (std::uint32_t d = a.begin; d < a.end; ++d) frame.borrow(k, d);
           if (a.unresolved) unresolved_.emplace_back(i, sc.time);
           rebased_ += a.rebased, culled_ += a.culled, switched_ += a.switched;
         } else {  // not reached at step 0 (paint skipped it): drawn as its own
@@ -724,7 +715,7 @@ class Realizer {
                    : std::all_of(o->steps.begin() + 1, o->steps.end(),
                                  [&](const auto& step) { return same_step(*step, *o->steps[0]); });
     if (held) {
-      shared.release();
+      frame.release();
       o->steps.resize(1);
     }
     // A held frame's one scene stands for every shutter step: the curves its draws
@@ -735,8 +726,6 @@ class Realizer {
         const std::uint32_t node = unresolved_[u].first;
         unresolved_.emplace_back(node, times_[k]);
       }
-    shared_ = std::move(shared);  // last: nothing after it throws while `o` is still this frame's
-    return o;
   }
 
   // -- Tier 1 ---------------------------------------------------------------------
@@ -933,7 +922,6 @@ class Realizer {
   // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
   // thread, so the memo is never shared between threads or outlives its frame.
   mutable std::unordered_map<std::uint32_t, Cut> cuts_;
-  mutable SharedDraws shared_;  // overlay()'s, until take_shared()
 };
 
 std::atomic<bool> g_static_path{true};
@@ -959,10 +947,9 @@ struct Realized {
 
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
   const Realizer realizer(e, times, reference);
-  const auto snapshot = realizer.run();
-  // After the snapshot: released before it. Once `shared` is gone the later steps' shared slots
-  // are null, so the snapshot object is unusable past this function: only its packed bytes leave.
-  const SharedDraws shared = realizer.take_shared();
+  FrameObjects frame;  // its borrowed slots are null once it goes: only the packed bytes leave
+  realizer.run(frame);
+  const S::FrameSnapshotT* const snapshot = &frame.tree();
   Realized out;
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
@@ -974,7 +961,7 @@ Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> ti
   for (const auto& step : snapshot->overlay->steps) size += kPackedDrawBytes * step->draws.size();
   flatbuffers::FlatBufferBuilder fbb(size);
   fbb.ForceDefaults(true);
-  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot.get()));
+  fbb.Finish(S::FrameSnapshot::Pack(fbb, snapshot));
   out.bytes.assign(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize());
   return out;
 }

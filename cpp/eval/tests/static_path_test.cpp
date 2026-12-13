@@ -1536,12 +1536,17 @@ TEST(StaticPath, StillDrawsBesideAMoverAreCountedAtEveryStep) {
 
 TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
   // AnUnresolvedCurveIsNamedAtEveryStep's curve beside a moving square: the frame keeps every step,
-  // and the still curve, drawn at later steps as at the first, is named at each step's time.
+  // and the still curve, drawn at later steps as at the first, is named at each step's time. A
+  // still square beside them is drawn at later steps as step 0's objects, so the refused frame
+  // also leaves with borrowed draws in its tree (FrameObjects).
   Package s;
   const auto iv = s.frames(3);
   s.t().root = iv;
   const E t = s.b.param(0);
   s.curve(0, t, sin(t * std::ldexp(3.141592653589793, 20)), 0, 1);
+  const auto still = s.path(0, unit_square());
+  s.base(still, P::Translation, constant({2, 0, 0}));
+  s.base(still, P::FillOpacity, constant({1}));
   const auto mover = s.path(0, unit_square());
   s.base(mover, P::FillOpacity, constant({1}));
   s.tween(mover, P::Translation, iv, constant({0, 0, 0}), constant({1, 0, 0}));
