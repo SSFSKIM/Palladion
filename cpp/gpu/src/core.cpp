@@ -2106,9 +2106,13 @@ void RecordingImpl::maybeDone(Deferred& d) {
     Completion c;
     c.serial = lastSerial;
     c.outcome = Outcome::Completed;
+    // The recording's worst (gpu.h, Recording::onDone): Failed over Invalidated over Completed; a rejected segment,
+    // Completed on the device, is as a Failed one.
     for (size_t i = 0; i < segs.size(); ++i)
-        if (ledger->serial[i] && ledger->verdict[i] == Verdict::Bad)
-            c.outcome = segs[i].outcome == Outcome::Completed ? Outcome::Failed : segs[i].outcome;
+        if (ledger->serial[i] && ledger->verdict[i] == Verdict::Bad) {
+            const Outcome o = segs[i].outcome == Outcome::Completed ? Outcome::Failed : segs[i].outcome;
+            if (o == Outcome::Failed || c.outcome == Outcome::Completed) c.outcome = o;
+        }
     if (state_ == RecordingState::Refused || state_ == RecordingState::Dropped) c.outcome = Outcome::Failed;
     c.errors = pendingErrors;
     c.what = !refusal_.empty() ? refusal_ : pendingWhat;
