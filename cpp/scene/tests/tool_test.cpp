@@ -142,6 +142,13 @@ TEST(SceneTool, CostGivesTheFrameARootMoverCrossesTheListOnApart) {
   EXPECT_GE(number_after(c.out, most, "leaves_hashed"), 15) << c.out;  // 61 records, four to a leaf
   EXPECT_EQ(number_after(c.out, most, "groups_hashed"), 1) << c.out;
   EXPECT_GE(number_after(c.out, "\"slowest\"", "frame"), 1) << c.out;
+  // The two workers take the same frames: the timed one every frame the describing one times after
+  // its first, and each one's whole frame printed beside the other's.
+  const long long described = number_after(c.out, "\"frames_timed\"", "n1_describe");
+  EXPECT_EQ(described, 24) << c.out;
+  EXPECT_EQ(number_after(c.out, "\"n1_steps_per_frame\"", "frames"), described - 1) << c.out;
+  EXPECT_NE(c.out.find("\"timed\": {\"frame_ms\": "), std::string::npos) << c.out;
+  EXPECT_NE(c.out.find("\"describing\": {\"frame_ms\": "), std::string::npos) << c.out;
   // The whole frame's split: every part a clock inside describe's, so what none covers is not
   // negative; a rank moves the mover's place, not its record, so no record is made.
   const std::string split = "\"n1_frame_split_ms\"";

@@ -53,6 +53,9 @@
 #include <vector>
 
 #include <blake3.h>
+#if defined(__APPLE__)
+#include <pthread/qos.h>
+#endif
 
 #include "palladion/eval/scene.h"
 #include "palladion/ir/container.h"
@@ -388,7 +391,47 @@ int cost(const Args& a) {
     std::uint64_t leaves_hashed = 0, groups_hashed = 0, groups = 0, records_made = 0;
   };
   OneFrame most_leaves, slowest;
-  for (std::int64_t f = first; f < last; ++f) {
+  // The steps by class, timed one by one on a second worker (WorkerOptions::time_steps), with
+  // still_holds and its keeps_plain: a transform and a paint step of a node under the view group,
+  // and the rest, per frame after the first. The two workers take each frame in turn, in an order
+  // that alternates frame by frame, so a drift of the machine (a core's or a clock's) falls on both;
+  // each one's whole frame and advance are printed beside the other's, so a gap between them shows.
+  std::uint64_t timed_ns[3] = {}, timed_n[3] = {}, timed_frames = 0;
+  std::uint64_t range_header = 0, range_record = 0, range_ns = 0;  // compare.h's range tests, timed
+  std::uint64_t sh_n = 0, sh_ns = 0, kp_n = 0, kp_ns = 0;  // still_holds and its keeps_plain, timed
+  std::uint64_t tw_frames_ns = 0, tw_advance_ns = 0;      // the timed worker's frames after its first, whole
+  scene::WorkerOptions timed_options;
+  timed_options.time_steps = true;
+  scene::Worker tw(opened, timed_options);
+  bool tw_first = true;
+  const auto timed_frame = [&](std::int64_t f) {
+    ir::Diagnostics x;
+    const scene::WorkerCounts before = tw.counts();
+    const auto t0 = Clock::now();
+    const auto desc = tw.describe(f, steps, x);
+    const double dt = ms(t0);
+    if (!desc) return;
+    if (tw_first) {
+      tw_first = false;
+      return;
+    }
+    const scene::WorkerCounts after = tw.counts();
+    ++timed_frames;
+    tw_frames_ns += std::uint64_t(dt * 1e6);
+    tw_advance_ns += after.advance_ns - before.advance_ns;
+    for (int k = 0; k < 3; ++k) {
+      timed_ns[k] += after.steps_ns_by_class[k] - before.steps_ns_by_class[k];
+      timed_n[k] += after.steps_by_class[k] - before.steps_by_class[k];
+    }
+    range_header += after.range_header_tests - before.range_header_tests;
+    range_record += after.range_record_tests - before.range_record_tests;
+    range_ns += after.range_ns - before.range_ns;
+    sh_n += after.still_holds_calls - before.still_holds_calls;
+    sh_ns += after.still_holds_ns - before.still_holds_ns;
+    kp_n += after.keeps_plain_calls - before.keeps_plain_calls;
+    kp_ns += after.keeps_plain_ns - before.keeps_plain_ns;
+  };
+  const auto describing_frame = [&](std::int64_t f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
     const auto t0 = Clock::now();
@@ -396,7 +439,7 @@ int cost(const Args& a) {
     const double dt = ms(t0);
     if (!desc) {
       ++n1_refused;
-      continue;
+      return;
     }
     const scene::WorkerCounts after = w.counts();
     n1_ms += dt;
@@ -406,7 +449,7 @@ int cost(const Args& a) {
     maps_kept += after.scene_maps_kept - before.scene_maps_kept;
     if (described++ == 0) {
       first_ms = dt;
-      continue;
+      return;
     }
     made_after += double(after.records_made - before.records_made);
     steps_after += after.steps_run - before.steps_run;
@@ -431,6 +474,15 @@ int cost(const Args& a) {
     groups_all += after.overlay_groups - before.overlay_groups;
     overlay_steps += desc->overlay.size();
     for (const auto& step : desc->overlay) draws += step->draws.size();
+  };
+  for (std::int64_t f = first; f < last; ++f) {
+    if ((f - first) % 2 == 0) {
+      describing_frame(f);
+      timed_frame(f);
+    } else {
+      timed_frame(f);
+      describing_frame(f);
+    }
   }
   {
     // The list's own cost: every draw pointer of the last frame's overlay steps pushed into a new
@@ -588,41 +640,9 @@ int cost(const Args& a) {
       preimage_bytes = n ? double(pre_all.size()) / double(n) : 0.0;
     }
   }
-  // The steps by class, timed one by one on a second worker (WorkerOptions::time_steps), the
-  // clock's own cost per read measured and taken out: a transform and a paint step of a node under
-  // the view group, and the rest, per frame after the first.
-  std::uint64_t timed_ns[3] = {}, timed_n[3] = {}, timed_frames = 0;
-  std::uint64_t range_header = 0, range_record = 0, range_ns = 0;  // compare.h's range tests, timed
-  std::uint64_t sh_n = 0, sh_ns = 0, kp_n = 0, kp_ns = 0;  // still_holds and its keeps_plain, timed
+  // The clock's own cost per read, taken out of each timed step.
   double clock_ns = 0;
   {
-    scene::WorkerOptions opts;
-    opts.time_steps = true;
-    scene::Worker tw(opened, opts);
-    bool first_frame = true;
-    for (std::int64_t f = first; f < last; ++f) {
-      ir::Diagnostics x;
-      const scene::WorkerCounts before = tw.counts();
-      const auto desc = tw.describe(f, steps, x);
-      if (!desc) continue;
-      if (first_frame) {
-        first_frame = false;
-        continue;
-      }
-      const scene::WorkerCounts after = tw.counts();
-      ++timed_frames;
-      for (int k = 0; k < 3; ++k) {
-        timed_ns[k] += after.steps_ns_by_class[k] - before.steps_ns_by_class[k];
-        timed_n[k] += after.steps_by_class[k] - before.steps_by_class[k];
-      }
-      range_header += after.range_header_tests - before.range_header_tests;
-      range_record += after.range_record_tests - before.range_record_tests;
-      range_ns += after.range_ns - before.range_ns;
-      sh_n += after.still_holds_calls - before.still_holds_calls;
-      sh_ns += after.still_holds_ns - before.still_holds_ns;
-      kp_n += after.keeps_plain_calls - before.keeps_plain_calls;
-      kp_ns += after.keeps_plain_ns - before.keeps_plain_ns;
-    }
     constexpr int kReads = 1 << 16;
     const auto c0 = Clock::now();
     for (int r = 0; r < kReads; ++r) sink += std::uint64_t(Clock::now().time_since_epoch().count() & 1);
@@ -638,6 +658,8 @@ int cost(const Args& a) {
               "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.4f}, \"rest\": {\"count\": %.1f, \"ms\": %.4f}, "
               "\"range_tests\": {\"header\": %.1f, \"record\": %.1f, \"ms\": %.5f}, "
               "\"still_holds\": {\"count\": %.1f, \"ms\": %.4f}, \"of_which_keeps_plain\": {\"count\": %.1f, \"ms\": %.4f}, "
+              "\"workers\": {\"describing\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f}, "
+              "\"timed\": {\"frame_ms\": %.4f, \"advance_ms\": %.4f, \"advance_less_clocks_ms\": %.4f}}, "
               "\"clock_read_ns\": %.1f}}\n",
               static_cast<unsigned long long>(timed_frames), double(advance_ns) * 1e-6 / after_first,
               double(by_class[0]) / after_first, step_ms(0), double(by_class[1]) / after_first, step_ms(1),
@@ -645,7 +667,11 @@ int cost(const Args& a) {
               per_frame(double(range_record)),
               per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6),
               per_frame(double(sh_n)), per_frame(std::max(0.0, double(sh_ns) - clock_ns * double(sh_n + kp_n)) * 1e-6),
-              per_frame(double(kp_n)), per_frame(std::max(0.0, double(kp_ns) - clock_ns * double(kp_n)) * 1e-6), clock_ns);
+              per_frame(double(kp_n)), per_frame(std::max(0.0, double(kp_ns) - clock_ns * double(kp_n)) * 1e-6),
+              double(frames_ns) * 1e-6 / after_first, double(advance_ns) * 1e-6 / after_first,
+              per_frame(double(tw_frames_ns) * 1e-6), per_frame(double(tw_advance_ns) * 1e-6),
+              per_frame((double(tw_advance_ns) - 2.0 * clock_ns * double(timed_n[0] + timed_n[1] + timed_n[2])) * 1e-6),
+              clock_ns);
   {
     // A frame after the first, whole: describe as timed, split into the evaluation steps run
     // (advance), finding which steps run again and clearing the scenes' reads (varies), the view
@@ -1494,6 +1520,11 @@ int main(int argc, char** argv) {
   }
   const std::string cmd = argv[1];
   const Args a = parse(argc, argv);
+#if defined(__APPLE__)
+  // The measurements run on a performance core: macOS places a thread by its QoS class (it has no
+  // affinity), and a thread left at the default may run on an efficiency core or move between the two.
+  pthread_set_qos_class_self_np(QOS_CLASS_USER_INTERACTIVE, 0);
+#endif
   int rc = 2;
   if (cmd == "verify") rc = verify(a);
   else if (cmd == "keys") rc = keys(a);
