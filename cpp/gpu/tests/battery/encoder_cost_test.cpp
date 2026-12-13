@@ -12,10 +12,11 @@
 // command buffers. Only the battery's marked kernels, on an unmutated device, nothing indirect.
 //
 // EncoderCostShape runs every arm once at a small size in the validated pass, asserting only that each completes with
-// no error, before EncoderCost times the same code without validation (run_battery.sh's cost run; Metal only: the
-// question is Metal's). GPU time is the submission's interval from the commit feedback (DeviceOptions::
-// submissionTiming), not Timestamp passes; wall time is admission to the wait's return; record time is the CPU time of
-// the case's recording calls. Medians of 20 after 2 unrecorded; untimed and indicative, each line with its validation.
+// no error, before EncoderCost times the same code without validation (run_battery.sh's cost run, on Metal and
+// on Vulkan). GPU time is the submission's interval (DeviceOptions::submissionTiming: the commit feedback's on Metal,
+// the timestamps around the submission on Vulkan), not Timestamp passes; wall time is admission to the wait's return;
+// record time is the CPU time of the case's recording calls. Medians of 20 after 2 unrecorded; untimed and indicative,
+// each line with its validation.
 #include "battery.h"
 
 #include "../../src/core.h"  // detail::dispatchInNativePass, the native arm's stand-in
@@ -193,7 +194,6 @@ TEST(EncoderCostShape, EachArmCompletesWithNoErrorUnderValidation) {
 TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
-    if (testkit::executor() != "metal") GTEST_SKIP() << "the encoder boundaries' cost is Metal's question";
     DeviceOptions o = testkit::options();
     ASSERT_FALSE(o.validation) << "the cost run is made without validation";
     o.submissionTiming = true;
@@ -201,6 +201,7 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
     ASSERT_TRUE(testkit::unvalidated(*d));
     if (!d->facts().timestamps) GTEST_SKIP() << testkit::executor() << ": no timestamps, so no GPU interval";
     const std::string tag = testkit::executor() + ": " + testkit::validationTag(*d);
+    const bool metal = testkit::executor() == "metal";
     Kernels k(*d);
     RenderPipelineDesc rd;
     rd.module = shaders::cost(), rd.vertex = "vsCover", rd.fragment = "fsBlend", rd.label = "vsCover/fsBlend";
@@ -242,16 +243,26 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
         const Figures fa = measure(*d, a.graph, a.record, warm, runs);
         const Figures fb = measure(*d, b.graph, b.record, warm, runs);
         ASSERT_TRUE(fa.ok && fb.ok) << "native compute";
-        const uint32_t boundaries = count - 1;  // (a) opens an encoder per pass; (b) one for all
+        // On Metal (a) opens an encoder per pass and (b) one for all. Vulkan has no encoder: both arms record into one
+        // command buffer, and every pass's close drops the bound pipeline and set (VkList::close), so the arms record
+        // the same commands and (a - b) reads near 0 there.
+        const uint32_t boundaries = count - 1;
+        const char* form = metal ? "(the layer's dispatch recorded into its encoder), so %u encoders"
+                                 : "(the layer's dispatch recorded into the list's command buffer; %u passes, no "
+                                   "encoder on Vulkan)";
+        char aForm[160];
+        std::snprintf(aForm, sizeof aForm, form, count);
         std::printf("[gpu-battery] %s; encoder cost, Native compute: (a) %u dispatches of %u threads, every second in "
-                    "a Native pass of its own (the layer's dispatch recorded into its encoder), so %u encoders: GPU "
-                    "%.3f ms, wall %.3f ms, record %.3f ms; (b) the same %u as Compute passes in one encoder: GPU %.3f "
-                    "ms, wall %.3f ms, record %.3f ms; per boundary, (a - b) / %u: record %.4f ms and GPU %.4f ms (the "
-                    "honest figures: an encoder is recorded on the CPU and opened on the GPU), wall %.4f ms; no "
-                    "barrier in either (medians of %u)\n",
-                    tag.c_str(), count, kComputeThreads, count, fa.gpuMs, fa.wallMs, fa.recordMs, count, fb.gpuMs,
+                    "a Native pass of its own %s: GPU %.3f ms, wall %.3f ms, record %.3f ms; (b) the same %u as "
+                    "Compute passes%s: GPU %.3f ms, wall %.3f ms, record %.3f ms; per boundary, (a - b) / %u: record "
+                    "%.4f ms and GPU %.4f ms%s, wall %.4f ms; no barrier in either (medians of %u)\n",
+                    tag.c_str(), count, kComputeThreads, aForm, fa.gpuMs, fa.wallMs, fa.recordMs, count,
+                    metal ? " in one encoder" : "", fb.gpuMs,
                     fb.wallMs, fb.recordMs, boundaries, (fa.recordMs - fb.recordMs) / boundaries,
-                    (fa.gpuMs - fb.gpuMs) / boundaries, (fa.wallMs - fb.wallMs) / boundaries, runs);
+                    (fa.gpuMs - fb.gpuMs) / boundaries,
+                    metal ? " (the honest figures: an encoder is recorded on the CPU and opened on the GPU)"
+                          : " (the same commands in both arms on Vulkan)",
+                    (fa.wallMs - fb.wallMs) / boundaries, runs);
     }
 
     {
@@ -261,14 +272,22 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
         const Figures fb = measure(*d, b.graph, b.record, warm, runs);
         ASSERT_TRUE(fa.ok && fb.ok) << "timestamps";
         const uint32_t stamps = count - 1;
+        // Metal ends the command buffer at a Timestamp pass and waits on a queue event (MtlList::writeTimestamp);
+        // Vulkan writes the timestamp in the command buffer, followed by a full execution barrier (VkList::open).
         std::printf("[gpu-battery] %s; encoder cost, timestamps: (a) %u dispatches of %u threads with a Timestamp pass "
-                    "between each pair (%u; each ends its command buffer and waits on a queue event): GPU %.3f ms, "
-                    "wall %.3f ms, record %.3f ms; (b) none: GPU %.3f ms, wall %.3f ms, record %.3f ms; per timestamp, "
-                    "(a - b) / %u: wall %.4f ms and GPU %.4f ms (the honest figure is wall: the event wait holds the "
-                    "queue, and the GPU interval spans it). This BOUNDS what an in-encoder timestamp could save; it is "
-                    "not a measurement of that form (medians of %u)\n",
-                    tag.c_str(), count, kComputeThreads, stamps, fa.gpuMs, fa.wallMs, fa.recordMs, fb.gpuMs, fb.wallMs,
-                    fb.recordMs, stamps, (fa.wallMs - fb.wallMs) / stamps, (fa.gpuMs - fb.gpuMs) / stamps, runs);
+                    "between each pair (%u; %s): GPU %.3f ms, wall %.3f ms, record %.3f ms; (b) none: GPU %.3f ms, "
+                    "wall %.3f ms, record %.3f ms; per timestamp, (a - b) / %u: wall %.4f ms and GPU %.4f ms%s "
+                    "(medians of %u)\n",
+                    tag.c_str(), count, kComputeThreads, stamps,
+                    metal ? "each ends its command buffer and waits on a queue event"
+                          : "each written in the command buffer, then a full execution barrier",
+                    fa.gpuMs, fa.wallMs, fa.recordMs, fb.gpuMs, fb.wallMs, fb.recordMs, stamps,
+                    (fa.wallMs - fb.wallMs) / stamps, (fa.gpuMs - fb.gpuMs) / stamps,
+                    metal ? " (the honest figure is wall: the event wait holds the queue, and the GPU interval spans "
+                            "it). This BOUNDS what an in-encoder timestamp could save; it is not a measurement of that "
+                            "form"
+                          : " (an in-command-buffer timestamp and its barrier: the form Metal's figure bounds)",
+                    runs);
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
