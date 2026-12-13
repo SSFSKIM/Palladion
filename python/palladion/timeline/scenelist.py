@@ -224,6 +224,13 @@ class SceneList:
         self.write_events: list[int] = []  # per write of the order applied, the index of its event
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
 
+    # -- the public seam (V5's call producer drives the lists event by event) ------------
+    def apply_event(self, event: "Event", plans: dict, fps: float) -> None:
+        """Apply one event of a play (`Event`: its begin, a frame's activations, or its
+        finish) to these lists, as `run` does in order; `plans` is the caller's dict, kept
+        across one play's events."""
+        _apply(event, self, plans, fps)
+
     # -- members and families --------------------------------------------------------
     def submobjects(self, m) -> list | tuple:
         """`m`'s members as Manim's play has left them."""
@@ -2510,3 +2517,21 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     if isinstance(item, SdkAnimation):
         return Play(animation_of(item, classify=classify), item=item)
     return None  # a narration plays nothing on the scene's lists
+
+
+# -- the public seam: names a consumer outside this module may hold ----------------------
+Event = _Event  # one event of a play, as `apply_event` takes it
+
+
+def is_scene_add(item) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential`, is `Scene.add` between plays."""
+    return _between(item)
+
+
+def is_scene_remove(item, root: bool) -> bool:
+    """Whether the SDK's `item`, a child of a `Sequential` (the scene's root one when
+    `root`), is `Scene.remove` between plays."""
+    return _scene_remove(item, root)
+
+
+__all__ += ["Event", "is_scene_add", "is_scene_remove"]  # the public seam
