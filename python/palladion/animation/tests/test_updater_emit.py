@@ -1418,15 +1418,25 @@ def test_an_object_faded_out_for_good_stops_its_writes_and_its_state(suspending,
 
 def test_the_span_ends_at_the_edge_the_model_gives(suspending, entering, placed):
     """A `Succession`'s remover member takes its object off at the Succession's end, as the
-    model says: the span ends at the edge given, not at the member's end."""
+    model says: the span ends at the edge given, not at the member's end. Shown on a foreign
+    write the lists cut (a stateless one: a stateful write under a `Succession`'s member is
+    the floor's, below)."""
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
-    _driving(d, e)
+
+    def place(m):
+        e.set_x(1.0)
+
+    d.add_updater(place)
     succ = Succession(FadeOut(d), Wait(0.5))
     root = Sequential(Wait(0.5), succ, Wait(0.5))
     E = schedule.Edge
     entering[d] = schedule.OnLists((schedule.Span(E(root.items[0], root, "begin"), E(succ, succ, "end")),), None)
     scene(d, e, timeline=root).to_wire()
     assert set(placed) == {(0, 2)}
+    d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
+    _driving(d, e)
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='e'>", "the updater drive", "<Dot key='d'>", "FadeOut")):
+        scene(d, e, timeline=Sequential(Wait(0.5), Succession(FadeOut(d), Wait(0.5)), Wait(0.5))).to_wire()
 
 
 RETURN = (r"^the updater move, attached to <Dot key='d'> at test_updater_emit\.py:\d+, covers <Dot key='d'> leaving "
@@ -1780,8 +1790,9 @@ def test_an_argument_write_outside_the_plays_family_is_refused(suspending):
 def test_an_introducer_member_of_a_group_is_live_and_declared(suspending, steps, monkeypatch):
     """Manim leaves an introducer's object out of the group it suspends: where every member
     holding the object introduces it and no `group=` is given, its updaters run through the
-    member's copies. A member that does not introduce it, or a given `group=`, freezes it, and
-    the stateful write under it is refused with its facts."""
+    member's copies (a follower steps on through the group, its play declared live). A member
+    that does not introduce it, or a given `group=`, freezes it: the follower is split around
+    the group. A stateful write under any group is refused with its facts, introducer or not."""
     from palladion.timeline import compile as K
 
     told = []
@@ -1792,19 +1803,48 @@ def test_an_introducer_member_of_a_group_is_live_and_declared(suspending, steps,
         live(self, node, prop, item)
 
     monkeypatch.setattr(K.Compiler, "live", record)
+
+    def follower(d):
+        d.add_updater(lambda m: m.set_x(1.0))
+
     d, o = dot("d"), dot("o", (0.0, -1.0, 0.0))
-    d.add_updater(mover())
+    follower(d)
     g = AnimationGroup(FadeIn(d), Indicate(o))
     scene(o, timeline=Sequential(Wait(0.5), g, Wait(0.5))).to_wire()
-    assert len(on(steps, d.node)) == 1 and told == [(d.node, None, g)]
+    assert len(on(steps, d.node)) == 1 and (d.node, None, g) in told
     for make in (lambda d: AnimationGroup(FadeIn(d), Indicate(d)), lambda d: AnimationGroup(FadeIn(d), group=d)):
         steps.clear()
         told.clear()
         d = dot("d")
+        follower(d)
+        scene(d, timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
+        assert len(on(steps, d.node)) == 2 and told == []
+    for make in (lambda d: AnimationGroup(FadeIn(d), Indicate(o)), lambda d: AnimationGroup(FadeIn(d), Indicate(d)),
+                 lambda d: AnimationGroup(FadeIn(d), group=d)):
+        d, o = dot("d"), dot("o", (0.0, -1.0, 0.0))
         d.add_updater(mover())
         with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>",
                                                         "AnimationGroup")):
-            scene(d, timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
+            scene(o, timeline=Sequential(Wait(0.5), make(d), Wait(0.5))).to_wire()
+
+
+def test_an_inner_group_given_group_freezes_its_object_for_a_stateless_write(suspending, steps):
+    """Which members of a group hold the object is V3's suspended family of each, not its own
+    objects: `AnimationGroup(AnimationGroup(Wait(1), group=d), FadeIn(d))` has an inner group
+    whose `group=` holds `d`, so the outer group freezes `d` though its only animation on `d`
+    introduces it. A stateless follower is split around the group (it stepped on through it,
+    one clip, when the inner group's `group=` was missed); a stateful write is refused."""
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(1.0))
+    scene(timeline=Sequential(Wait(0.5), AnimationGroup(AnimationGroup(Wait(1), group=d), FadeIn(d)), Wait(0.5))
+          ).to_wire()
+    assert len(on(steps, d.node)) == 2
+    d = dot("d")
+    d.add_updater(mover())
+    with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>",
+                                                    "AnimationGroup")):
+        scene(timeline=Sequential(Wait(0.5), AnimationGroup(AnimationGroup(Wait(1), group=d), FadeIn(d)),
+                                  Wait(0.5))).to_wire()
 
 
 # -- the three refusals, each with its remedy applied as worded ---------------------------
@@ -2568,12 +2608,6 @@ def _short(x, y, holder=None, shape="play"):
     return Sequential(Parallel(g, move), Wait(1))
 
 
-def _short_scene(timeline_of, fn=_advance):
-    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
-    x.add_updater(fn)
-    return scene(x, y, timeline=timeline_of(x, y))
-
-
 def _route(route, request, monkeypatch):
     from palladion.timeline import solve
 
@@ -2715,17 +2749,92 @@ def test_a_stateful_write_under_a_suspender_of_its_carrier_is_refused_with_its_f
 
 
 @pytest.mark.parametrize("where", ["before", "after"])
-def test_a_holder_outside_the_writes_window_by_root_child_builds(suspending, steps, where):
-    """"While the write is attached" by structure: a holder in a root child before an
-    `AddUpdater`, or after a `RemoveUpdater`, is not under the write, which builds."""
+def test_a_holder_outside_the_writes_window_still_refuses(suspending, where):
+    """No attach window: a holder in a root child before an `AddUpdater`, or after a
+    `RemoveUpdater`, refuses the stateful write all the same."""
     x_ = dot("x")
     if where == "before":
         tl = Sequential(_holding(x_, 1), AddUpdater(x_, _advance), Wait(1))
     else:
         x_.add_updater(_advance)
         tl = Sequential(Wait(1), RemoveUpdater(x_, _advance), _holding(x_, 1), Wait(0.5))
-    scene(x_, timeline=tl).to_wire()
+    with pytest.raises(UpdaterRefused, match=_floor()):
+        scene(x_, timeline=tl).to_wire()
+
+
+def _pinned_text(pins, written="<Dot key='x'>", upd="the updater at @", h="<Dot key='x'>"):
+    """The refusal, facts only, of a stateless write split around holds on a pinned timeline."""
+    return _site(f"{upd}, attached to {h} at @, writes {written}'s translation around the holds of {h}'s updaters on a "
+                 f"timeline that carries {pins}: this build does not yet place an updater's suspension on a timeline "
+                 "with .at or .until.")
+
+
+# The last read's findings (a45f56692a3faa47c), each refused on both routes.
+READ = {
+    "a holder in a nested Sequential before the removal": lambda x_: Sequential(
+        Wait(1), Sequential(Wait(0.5), _holding(x_, 1)), RemoveUpdater(x_, _advance), Wait(1)),
+    "a brief Succession suspender at the attachment": lambda x_: Sequential(
+        Wait(0.5), AddUpdater(x_, _advance), Succession(Indicate(x_), run_time=0.01), Wait(1)),
+    "an explicit inner group in an introducer's group": lambda x_: Sequential(
+        Wait(0.5), AnimationGroup(AnimationGroup(Wait(1), group=x_), FadeIn(x_)), Wait(0.5)),
+}
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+@pytest.mark.parametrize("finding", list(READ))
+def test_the_last_reads_floor_findings_are_refused(suspending, finding, route, request, monkeypatch):
+    _route(route, request, monkeypatch)
+    x_ = dot("x")
+    if finding != "a brief Succession suspender at the attachment":
+        x_.add_updater(_advance)
+    with pytest.raises(UpdaterRefused, match=_floor()):
+        scene(x_, timeline=READ[finding](x_)).to_wire()
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_a_write_whose_path_the_trace_cannot_tell_is_refused_under_a_direct_live_play(
+        suspending, route, request, monkeypatch):
+    """The floor fails closed on the path: a step that writes x's translation through its
+    argument and through a captured name in one call has no one path (`Write.path` None),
+    so even a live animation that is a direct member of a root play, an `Indicate` before the
+    attachment, holds it."""
+    _route(route, request, monkeypatch)
+    x_ = dot("x")
+
+    def _both_ways(m, dt):
+        m.shift(C.RIGHT * dt)
+        x_.shift(C.RIGHT * dt)
+
+    with pytest.raises(UpdaterRefused, match=_floor(upd="the updater _both_ways", g="Indicate")):
+        scene(x_, timeline=Sequential(Indicate(x_), AddUpdater(x_, _both_ways), Wait(1))).to_wire()
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_a_stateless_write_split_on_a_pinned_timeline_is_refused(suspending, route, request, monkeypatch):
+    """The last read's sibling-branch gap pair: a follower split around a frozen group on one
+    branch while the other branch's `.until(5)` can reverse what the tree orders (it reached the
+    timing solve as an infeasible request). Any `.at` or `.until` on the timeline refuses a
+    stateless write split around holds, with its facts, on both routes."""
+    _route(route, request, monkeypatch)
+    x_, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    x_.add_updater(lambda m: m.next_to(y, C.UP))
+    tl = Sequential(Parallel(Sequential(Wait(1), _holding(x_, 1)), Sequential(Wait(0.5), _hold().until(5))), Wait(1))
+    with pytest.raises(UpdaterRefused, match=_pinned_text("the .until of Hold at @")):
+        scene(x_, y, timeline=tl).to_wire()
+
+
+def test_a_stateful_write_beside_a_direct_live_play_builds_and_inside_a_succession_refuses(suspending, steps):
+    """The floor's one exemption: a live animation that is a direct member of a root play, with
+    an argument write of its animated family (the copies step it through the play). `FadeIn`
+    alone in its play builds; the same `FadeIn` as a `Succession`'s member is held."""
+    x_ = dot("x")
+    x_.add_updater(_advance)
+    scene(timeline=Sequential(FadeIn(x_), Wait(1))).to_wire()
     assert len(on(steps, x_.node)) == 1
+    x_ = dot("x")
+    x_.add_updater(_advance)
+    with pytest.raises(UpdaterRefused, match=_floor(g="FadeIn")):
+        scene(timeline=Sequential(Succession(FadeIn(x_)), Wait(1))).to_wire()
 
 
 def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
@@ -2733,6 +2842,31 @@ def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
     x_.add_updater(_advance)
     scene(x_, timeline=Sequential(Wait(1), Wait(1))).to_wire()
     assert len(on(steps, x_.node)) == 1
+
+
+@pytest.mark.parametrize("play, copies", [("Indicate", 3), ("animate", 3), ("FadeIn", 2)])
+def test_a_captured_write_of_another_object_under_live_copies_steps_once_a_frame_where_manim_steps_per_copy(
+        suspending, pld_ir, tmp_path, play, copies):
+    """A named difference: a write the updater makes to another object through a closure, w
+    written by an updater on x, steps on through a live play on x, once a frame here. Manim
+    calls the updater on each of the play's copies of x every frame (`copies` of them,
+    `captured_other.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`: three
+    under `Indicate` and `.animate`, two under `FadeIn`), so the release's w moves `copies`
+    steps a frame through the play. Both are pinned here, the build's and the release's, so
+    the difference is stated, not hidden."""
+    x_, w = dot("x"), dot("w", (0.0, -2.0, 0.0))
+
+    def _other(m, dt):
+        w.shift(C.RIGHT * dt)
+
+    x_.add_updater(_other)
+    p = {"Indicate": lambda: Indicate(x_, run_time=0.5), "animate": lambda: x_.animate(run_time=0.5).shift(C.UP),
+         "FadeIn": lambda: FadeIn(x_, run_time=0.5)}[play]()
+    ev = golden.Evaluated(pld_ir, scene(x_, w, timeline=Sequential(p, Wait(0.3))), tmp_path)
+    build = [round(x(ev, "w", k), 4) for k in range(5)]  # the play's frames, t 0.0 .. 0.4
+    release = [round(copies * DT * k, 4) for k in range(5)]  # captured_other.out, the same frames
+    assert build == [round(DT * k, 4) for k in range(5)]
+    assert build != release
 
 
 def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspending, steps):

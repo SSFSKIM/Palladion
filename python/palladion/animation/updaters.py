@@ -94,12 +94,16 @@ animation that plays on it, and the animation's copies may run them):
   compile places no hold over them (so the updater would step through them; the solve
   route places them); an updater that writes what an animation writes while nothing holds
   its own updaters (which of the two a frame shows is not decided here).
-- Refused with their facts and no remedy: a stateful write (frozen, live-held or
-  live-dropped) under any suspender of its carrier while it is attached, whatever the
-  suspender's length (`_refuse_held_state`): this build does not yet place an updater's
-  suspension under a play that holds its object, and the change that builds (the holder in
-  a play of its own) changes the author's picture; and a stateless write around holds whose
-  order the tree does not prove (`_refuse_unordered`).
+- Refused with their facts and no remedy: a stateful write whose carrier, or anything of
+  its family, any item of the scene suspends, whatever its length and wherever it plays
+  (`_refuse_held_state`): this build does not yet place an updater's suspension under a
+  play that holds its object, and the change that builds (the holder in a play of its own)
+  changes the author's picture. Exempt only a live animation that is a direct member of a
+  root play (no group of any kind at or above it, a `Succession` included), with a write
+  the trace told apart as an argument write of its animated family or a captured write of
+  another object (`_not_held`). A stateless write split around holds on a timeline that
+  carries any `.at` or `.until` (`_refuse_pinned_gaps`), and one whose pieces the tree does
+  not order (`_refuse_unordered`).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 - A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
@@ -138,6 +142,12 @@ animation that plays on it, and the animation's copies may run them):
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
   same directory). A stateful write under it is refused, as under any suspender; a
   stateless one follows again from the frame after it.
+- A write the updater makes to another object through a closure (`w.shift(RIGHT * dt)` in
+  an updater on x) while a live play runs on x (`Indicate(x)`, `x.animate`, `FadeIn(x)`)
+  steps once a frame here. Manim calls the updater on each of the play's copies of x every
+  frame, and each call writes w: under `Indicate` and `.animate` three copies, so w moves
+  three steps a frame, under `FadeIn` two (`captured_other.out` in the same directory). Head 2
+  writes the copies' calls under `frame_clock="manim"`.
 
 **Named differences past a model stop**, in a stateful or foreign write only:
 
@@ -153,13 +163,13 @@ component's previous value other than by passing it through (`_growing`), whatev
 methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() + dt)`
 advance it.
 
-**Limits.** A stateful write builds under no suspender of its carrier: every play that
-holds the object while the write is attached refuses it, though the release draws some of
-them as this build would (a holder spanning its play; the release runs in
+**Limits.** A stateful write builds under no suspender of its carrier or its family
+anywhere in the scene, but for a live animation that is a direct member of a root play: a
+suspender before its attachment or after its removal refuses it too, and so do plays the
+release draws as this build would (a holder spanning its play; the release runs in
 `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, which the release's own spans will
-be held to). Whether a suspender is under the write is told by the root `Sequential`'s child
-index, so one in the same root child as the window's edge refuses even where it plays
-outside the window. The refusal
+be held to). A stateless write split around holds refuses on any timeline with an `.at` or
+`.until`, until a pin's times are read from the solve. The refusal
 of an animation beside a step that advances from its own old
 value counts a rotation or a scale about the object's own centre as a step of translation,
 though Manim's sum is then exact. A read the tracer does not rebind (a path through a library's own objects)
@@ -289,6 +299,7 @@ from __future__ import annotations
 
 import contextlib
 import copy
+import dataclasses
 import dis
 import functools
 import inspect
@@ -1940,8 +1951,9 @@ def emit(compiler, handles) -> None:
     for pw in planned.planned:
         w = pw.write
         upd = _who(w, pw.fns)
-        _refuse_held_state(compiler, pw, upd)
+        _refuse_held_state(compiler, clock, pw, upd)
         gaps = _gaps(compiler, clock, pw)
+        _refuse_pinned_gaps(clock, pw, gaps, upd)
         _refuse_unplaced_hold(compiler, clock, pw, gaps, upd)
         runs = _runs(pw.start, pw.end, gaps, clock.le)
         if runs.unordered is not None:
@@ -1978,8 +1990,8 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if _is_transform(it):
             fn = _writer_of(fns, h, dt, state)
             _refuse_transform(it, h, _updater_name(fn), next(e[2] for e in entries if e[1] is fn), fn)
-    live = [(it, iv) for it, iv in sus if _kind(it, h.node) == "live"]
-    frozen = [(it, iv) for it, iv in sus if _kind(it, h.node) == "frozen"]
+    live = [(it, iv) for it, iv in sus if _kind(compiler, it, h.node) == "live"]
+    frozen = [(it, iv) for it, iv in sus if _kind(compiler, it, h.node) == "frozen"]
     plain = trace(fns, h, dt=dt, state=state)
     t = plain
     if live:
@@ -2004,6 +2016,12 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
     animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
     own = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
     timed = _timed_by_dt(fns, h, dt, state, bool(live), t, own)
+    told = t
+    if not live and any(suspenders(compiler, x.node) for x in h.get_family() if x.node is not None):
+        # the floor (`_refuse_held_state`) reads each stateful write's path against every
+        # suspender of the carrier in the scene, so the trace tells the paths apart here too
+        told = trace(fns, h, dt=dt, split=True, state=state)
+    ambiguous = {(id(node), prop) for node, prop, *_ in told.both}
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
@@ -2023,7 +2041,12 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
-        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, _stateful(w, timed), site))
+        stateful = _stateful(w, timed)
+        if stateful and w.path is None and told is not t:
+            got = told.writes.get((id(w.node), w.prop))
+            if got is not None and (id(w.node), w.prop) not in ambiguous:
+                w = dataclasses.replace(w, path=got.path)
+        out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
 
@@ -2119,30 +2142,29 @@ def _follows(node, prop: str) -> bool:
     return any(isinstance(c, Expr) for c in (v if isinstance(v, (tuple, list)) else (v,)))
 
 
-def _kind(item, node) -> str:
+def _kind(compiler, item, node) -> str:
     """How `item` suspends `node`: "frozen" for an animation group (not a `Succession`),
     which suspends its members' objects before any member copies them, unless every member
     that holds `node` introduces it and no `group=` is given (Manim leaves an introducer's
-    object out of the group it suspends); "live" otherwise, the copies running the updaters."""
+    object out of the group it suspends); "live" otherwise, the copies running the updaters.
+    Which members hold `node` is V3's suspended family of each (`_holds`), so a member that is
+    itself a group with `group=` counts. Read for a stateless write's split; for a stateful
+    write the floor counts every group as frozen (`_refuse_held_state`)."""
     from palladion.timeline.composition import AnimationGroup, Succession
 
     if isinstance(item, AnimationGroup) and not isinstance(item, Succession):
         if item.group is None:
-            holding = [a for a in item.animations if _holds(a, node)]
+            holding = [a for a in item.animations if _holds(compiler, a, node)]
             if holding and all(getattr(a, "introducer", False) for a in holding):
                 return "live"
         return "frozen"
     return "live"
 
 
-def _holds(anim, node) -> bool:
-    """Whether `node` is in the family of one of `anim`'s objects."""
-    chain = set()
-    n = node
-    while n is not None:
-        chain.add(id(n))
-        n = n.parent
-    return any(m.node is not None and id(m.node) in chain for m in anim.mobjects)
+def _holds(compiler, anim, node) -> bool:
+    """Whether `node` is in what `anim` suspends: V3's suspended family of it (`Compiler.frozen`
+    and what those draw), not its own objects alone, so an inner group's `group=` counts."""
+    return any(n is node for n in suspended(compiler, anim))
 
 
 def _is_transform(item) -> bool:
@@ -2380,56 +2402,100 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
         "play, with no .at or .until on any of them.")
 
 
-def _refuse_held_state(compiler, pw: _Planned, upd: str) -> None:
-    """A stateful write (`_Planned.stateful`: frozen, live-held or live-dropped) under any
-    suspender of its carrier while it is attached: refused with its facts and no remedy. The
-    release resumes an object's updaters where it first finishes a suspender of it (one flag
-    per object, V3's suspension runs R1 to R5,
+def _refuse_held_state(compiler, clock: _Clock, pw: _Planned, upd: str) -> None:
+    """A stateful write (`_Planned.stateful`) whose carrier, or anything of the carrier's
+    family, any item of the scene suspends: refused with its facts and no remedy. The release
+    resumes an object's updaters where it first finishes a suspender of it (one flag per
+    object, V3's suspension runs R1 to R5,
     `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`), which this build does not
     yet place, and the one change that builds (the holder in a play of its own) changes the
-    author's picture. The suspenders are V3's read alone (`suspenders` of the carrier's node,
-    whatever their length: a hold too short to take a frame counts, since a pin can give it
-    one), each classed by the path rule as the plan classes it, with no time: frozen copies
-    hold every write; under live copies a captured write of the animated family is held and
-    an argument write outside it is dropped, while an argument write of the animated family
-    steps on through the play's copies and a captured write of another object lands, and
-    those two are not under a hold. "While it
-    is attached" is decided by structure, not time: a suspender is under the write when the
-    root child that holds it lies, by the root `Sequential`'s child index, from the root
-    child of the write's start to that of its end, both included (the scene's start and end
-    are open; a root that is no `Sequential` answers every item as itself, so every
-    suspender is under). This refuses a suspender inside the same root child as an edge of
-    the window even where it plays outside it, in the safe direction."""
+    author's picture. The suspenders are V3's `suspenders` read alone, of every node of the
+    carrier's family, anywhere in the scene: no attach window, no length (a hold too short to
+    take a frame counts). One is exempt only where the write is not held under it
+    (`_not_held`): a live animation that is a direct member of a root play, with a write the
+    trace told apart as an argument write of that play's animated family or a captured write
+    of another object."""
     if not pw.stateful:
         return
-    kids, _ = compiler._root_children()
-    index = {id(k): i for i, k in enumerate(kids)}
-
-    def at(pt, open_):
-        if pt.item is None:
-            return open_
-        try:
-            return index.get(id(compiler.root_child(pt.item)))
-        except ValueError:
-            return None
-
     w = pw.write
-    lo, hi = at(pw.start, -1), at(pw.end, len(kids))
-    for s, _ in suspenders(compiler, pw.h.node):
-        try:
-            i = index.get(id(compiler.root_child(s)))
-        except ValueError:
-            i = None
-        if i is not None and lo is not None and hi is not None and not lo <= i <= hi:
-            continue
-        if _kind(s, pw.h.node) == "live":  # the path rule (this module's docstring)
-            ours = id(w.node) in {id(n) for n in suspended(compiler, s)}
-            if (w.path == "argument") == ours:  # stepped on the copies through the play, or a captured
-                continue                        # write of another object, which lands: neither is held
-        raise UpdaterRefused(
-            f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {w.handle!r}'s {w.prop} from state it carries "
-            f"from frame to frame, and {_play(s)} at {_where(s.site)} holds {pw.h!r}'s updaters: this build does not "
-            "yet place an updater's suspension under a play that holds its object.")
+    seen: set = set()
+    nodes = [x.node for x in pw.h.get_family() if getattr(x, "node", None) is not None] or [pw.h.node]
+    for n in nodes:
+        for s, _ in suspenders(compiler, n):
+            if id(s) in seen:
+                continue
+            seen.add(id(s))
+            if _not_held(compiler, clock, s, w):
+                continue
+            raise UpdaterRefused(
+                f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {w.handle!r}'s {w.prop} from state it "
+                f"carries from frame to frame, and {_play(s)} at {_where(s.site)} holds {pw.h!r}'s updaters: this "
+                "build does not yet place an updater's suspension under a play that holds its object.")
+
+
+def _not_held(compiler, clock: _Clock, s, w: Write) -> bool:
+    """Whether suspender `s` leaves stateful write `w` unheld, by the path rule narrowed for
+    the floor: `s` is a live animation that is a direct member of a root play (the root
+    child itself, or reached from it through `Parallel`s alone: no group of any kind,
+    `AnimationGroup`, `LaggedStart`, `LaggedStartMap` or `Succession`, at or above it, and no
+    `Sequential` inside the play), and the trace told the write apart (`Write.path`) as an
+    argument write of `s`'s animated family, which steps on through its copies, or a captured
+    write of another object, which lands. Any other path, None included, is held."""
+    from palladion.timeline.animation import Parallel, played
+    from palladion.timeline.composition import AnimationGroup
+
+    if w.path not in ("argument", "captured"):
+        return False
+    x = played(s)
+    if isinstance(x, AnimationGroup):
+        return False
+    try:
+        child = played(compiler.root_child(s))
+    except ValueError:
+        return False
+    while x is not child:
+        p = clock.parent.get(id(x))
+        if not isinstance(p, Parallel):
+            return False
+        x = p
+    ours = id(w.node) in {id(n) for n in suspended(compiler, s)}
+    return (w.path == "argument") == ours
+
+
+def _pinned(clock: _Clock) -> list:
+    """Every `.at` and `.until` on the scene's timeline, as `(item, ".at" | ".until")`, an item
+    and its stand-in once."""
+    from palladion.timeline.animation import played
+
+    got = clock.__dict__.get("_pinned")
+    if got is None:
+        got, seen, stack = [], set(), [clock.root]
+        while stack:
+            x = stack.pop(0)
+            for y in (x, played(x)):
+                if id(y) not in seen:
+                    seen.add(id(y))
+                    got += [(y, m) for m, v in ((".at", getattr(y, "_at", None)),
+                                                (".until", getattr(y, "_until", None))) if v is not None]
+            stack[:0] = list(clock._children(played(x)))
+        clock.__dict__["_pinned"] = got
+    return got
+
+
+def _refuse_pinned_gaps(clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
+    """A stateless write split around holds (`_gaps`) on a timeline that carries any `.at` or
+    `.until`: refused with its facts, on every route. A pin can move a time the tree reads as
+    fixed, and reverse two gaps the tree orders (a sibling branch's gap pair an `.until`
+    reverses reached the timing solve as an infeasible request); the interim refuses them all."""
+    pins = _pinned(clock) if gaps else []
+    if not pins:
+        return
+    w = pw.write
+    names = _and([f"the {m} of {_play(x)} at {_where(x.site)}" for x, m in pins])
+    raise UpdaterRefused(
+        f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} around the holds of "
+        f"{pw.h!r}'s updaters on a timeline that carries {names}: this build does not yet place an updater's "
+        "suspension on a timeline with .at or .until.")
 
 
 def _and(names: list) -> str:
