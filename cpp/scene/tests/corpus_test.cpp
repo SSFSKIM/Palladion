@@ -1128,6 +1128,38 @@ TEST(SceneCorpus, RefusedFrames) {
   EXPECT_GT(results[0].refused_both, 0u);
 }
 
+TEST(SceneCorpus, AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt) {
+  // A stroke-only plot no sampling resolves, under a view group whose StrokeScale tweens to 0 and
+  // back: production draws it, and refuses the frame, only where its stroke shows at the width the
+  // group's scale composes (Realizer::draws' gate before the unresolved check). Under a still camera
+  // the scale's steps move the plot without writing it again, so its decision is read again at each
+  // step (Kept::Node::by_width); under a panning one its sampling runs again.
+  for (const bool pan : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    if (pan) s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({1.5, -0.75, 0}));
+    s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
+    s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
+    const double f = std::ldexp(std::numbers::pi, 20);
+    const E t = s.b.param(0);
+    const auto plot = s.curve(s.group(view), t, sin(t * f), 0, 1);
+    styled(s, plot, 0.02, 0);
+    // A fill opacity on a track (0 throughout) makes it no clipped plot, so the group's scale moves
+    // it (Impl::moves_only) rather than writing it again.
+    s.tween(plot, P::FillOpacity, span(11, 1), constant({0}), constant({0}));
+    styled(s, s.path(view, unit_square()));
+    span.finish(12);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const auto results = expect_same(pan ? "unresolved-stroke-under-a-scale-pan" : "unresolved-stroke-under-a-scale", *built);
+    ASSERT_FALSE(results.empty());
+    EXPECT_GT(results[0].refused_both, 0u);
+    EXPECT_LT(results[0].refused_both, results[0].frames);
+  }
+}
+
 TEST(SceneCorpus, AConstantUnresolvedPlotIsRefusedFromItsResidentRecords) {
   // A plot no sampling resolves and that never varies: its records are made at open, flagged, and
   // every frame that draws it is refused with the snapshot's message at each shutter step's time;

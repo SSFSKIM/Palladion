@@ -68,6 +68,7 @@ struct Kept {
     bool inline_ = false;
     bool finite = true;
     bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
+    bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
     std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;

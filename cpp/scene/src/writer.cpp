@@ -496,7 +496,10 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   const float width = f32(eval::stroke_width(n));
   const float stroke = f32(clamp01(alpha));
   if (n.geometry.path && !n.geometry.path->complete) {
-    unresolved_.emplace_back(i, time);
+    // Production refuses what it draws: its gate is the stroke at the width the world composes
+    // (Realizer::draws), the group's stroke scale included, where a draw in view's record is
+    // decided without it. A kept record in view reads this again at each step (Kept::Node::by_width).
+    if (fills || eval::stroke_shows(eval::stroke_width(n), alpha)) unresolved_.emplace_back(i, time);
     return;
   }
   // K5.d's re-based form (D18's eighth property): past its switch, decided from the node's world
@@ -567,6 +570,9 @@ bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn
   // (a node moved here is no clipped curve, so its bounds are its own); a re-based draw is
   // written per step.
   if (kn.rebased) return false;
+  // An unresolved curve in view: whether it is refused reads the stroke width the group's scale
+  // composes, which a moved step can change (Writer::draws).
+  if (kn.by_width) return false;
   const EvaluatedNode& n = node(sc, i);
   return keeps_plain(n, i, n.world);
 }
@@ -791,6 +797,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
       // record read the world, so it is written again at the next step (still_holds).
       kn.rebased = !keeps_plain(node(sc, i), i, node(sc, i).world);
+      kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
       kn.finite = finite_draws(*block);
       kn.inline_ = cut;
       kn.written = true;
