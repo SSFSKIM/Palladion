@@ -912,7 +912,7 @@ Together: every term of the fully expanded product lies in [2^-1022, 2^704] and 
 After the header-presence cache and the cut memo, a frame where only the view group moves (pan or zoom, nothing else varying) still does this work. The terms follow the worker-state finding: what is walked, per what, and why.
 
 1. **The evaluator's transform step for every node under the group, per shutter step** (`SceneEvaluator::run_step`, `Kind::Transform`: `local_of`, then the world as the parent's world times the local). This is the dominant term: O(nodes under the group). It runs because every world under the group follows the group's. Its results are read by the world readers listed under "What reads a node's world", which include `keeps_plain` (item 4). C-B's `steps_by_class[0]` and its time.
-2. **The evaluator's paint step for every node under the group, per shutter step, only on a zoom** (`Kind::Paint`: visibility, opacity, inherited stroke scale). The SDK's camera writes the group's StrokeScale as |Scale|, so a zoom changes it and a pan does not. Its results are read by fix 1's unresolved gate and by visibility (the range test reads the group's own stroke scale, not a node's). C-B's `steps_by_class[1]`.
+2. **The evaluator's paint step for every node under the group, per shutter step, only on the SDK's zoom** (not run by C-B's `zoom` rows; see "C-B's `zoom` is not the SDK's zoom") (`Kind::Paint`: visibility, opacity, inherited stroke scale). The SDK's camera writes the group's StrokeScale as |Scale|, so a zoom changes it and a pan does not. Its results are read by fix 1's unresolved gate and by visibility (the range test reads the group's own stroke scale, not a node's). C-B's `steps_by_class[1]`.
 3. **The worker's marking, per step run** (`Worker::run`): each transform or paint step of a draw in view sets its slot's `moved` flag. O(steps run).
 4. **`still_holds` on each record kept as moved, per shutter step** (`Writer::still_holds`):
    - the ancestors' `local_at` check up to the group, O(depth);
@@ -930,7 +930,90 @@ Terms 1, 3, 4 and 5 are what the not-built proposal (leave out steps whose resul
 
 ### Headroom named, not built (C3, through the coordinator)
 
-On a worker's first frame each shutter-step index hashes every leaf of its own list once (`Kept::has_list` is false at first), so at 8 steps there are 8 passes over the list where 1 would do, and 7 of the 8 could be shared across step indexes. Its size comes from C-B: the first frame beside a steady frame, at 1 and 8 steps, at both sizes (C-B's output gives the first frame apart).
+- **The first frame at 8 steps is no better than production.** At 7,143 copies a worker's first frame takes 943–956 ms, against production's 1,057–1,095 ms per frame (C-B). It does no better because each shutter-step index makes its own step scene, runs every step and writes and hashes every record (`Kept::has_list` is false at first). Under a camera the records in view are the same at every step index; only the header differs. So 7 of the 8 passes could be shared: up to about 830 ms of that frame (7/8 of it) if the evaluation is shared as well, which needs the not-built proposal below. Of that, the hashing alone is about 13 ms (7 × 100,002 records at about 19 ns), and the rest is evaluating and writing records.
+- **The cut-plot pans are a known non-gain** (C-C). On `cost_plotscut_pan` and `cost_plotsxcut_pan`, N1 takes 2.14 and 1.62 ms against production's 2.29 and 1.89 ms: about equal, because the walk is the cut itself. Each of the 20 clipped plots is cut to each new world, and a camera move changes the cut memo's key in every frame. What would lift it is the cut as a function of the view, done on the GPU. That is N5's question, not N1's. Under a still camera the memo serves the cut: 0.0013 ms against 2.0 ms.
+- **`create_plot_sampled` at 8 steps:** N1 takes 0.178–0.183 ms against production's 0.172–0.174 ms. The scene's one varying node is written again at each of the 8 steps (8 records per frame), so N1's frame is that node's evaluation and writing at 8 instants (`advance` 0.115–0.119 ms), the same work production does, plus a fixed cost per step. At 27927b259 that cost was not split out. `n1_frame_split_ms` at `09983751b` splits it (Varies::steps, the walk over 15 draws, the list hash, the sections), and C-A′ does not need a row for it; `cost` prints it on any package.
+
+### C-B's `zoom` is not the SDK's zoom
+
+C-B's `zoom` tilings (`Motion::Zoom` in `sparse_test.cpp`) scale the view group under a constant stroke scale, so their paint steps under the group never run (0 in every C-B row). The SDK's zoom (`stroke_scale_of` in `python/palladion/timeline/view.py`) reads the group's stroke scale live from |Scale.x|, so a zoom runs every node's paint step as well. `vpan` writes that stroke scale but reads it from a Scale that never changes, so it too runs no paint step.
+- What this touches: C-B's zoom rows measure a zoom's transform steps but not its paint steps, and "Per-frame work under a camera" item 2 (the paint step on a zoom) was not measured by any C-B row.
+- `vzoom` (`09983751b`) is the SDK's zoom. On the MacBook (untimed), vzoom 715 runs 10,725 paint steps per frame, where zoom runs 0. C-A′ measures it at 715 and 7,143, at 1 and 8 steps.
+
+### Worker state: what holds it, and a bound
+
+`Worker::state_parts` (`09983751b`) gives `state_bytes()` as the sum of its parts, and `pld-scene cost` prints them as `n1_worker_state_parts`. On vzoom 715 (MacBook; the same layout at both sizes and at 1 and 8 steps):
+
+| part | bytes | per |
+|---|---|---|
+| a step scene's evaluated node (`eval::EvaluatedNode`, own nodes only) | 1,552 | owned node, per step scene |
+| its slot (`Kept::Node`, dirty, moved, identity, `local_at`, movers) | 186 | owned node, per step scene |
+| a kept record (`Draw2` in its block) | 248 | kept record (one per step scene) |
+| the list's leaves, groups and pieces | 34 | draw in a step's list |
+| paths (step scenes' own, narrowed records') | 0 | (glyph tilings share the resident scene's) |
+| the state's fixed part (state, slots, resident view's tables, scratch) | about 0.29 MB | worker |
+
+**The bound:** for W workers, S shutter steps, N owned nodes (nodes that can vary, those under a moving view group included), R kept records and D draws in a step's list,
+
+  bytes ≈ W × (0.29 MB + S × (1,738 × N + 248 × R + 34 × D)) + paths
+
+Checked against C-B's four figures (one worker; at 7,143, N = 107,146 and R = D = 100,002; at 715, N = 10,726 and R = D = 10,010):
+
+| | formula | measured (C-B) |
+|---|---|---|
+| 715, 1 step | 21.7 MB | 21.7 MB |
+| 7,143, 1 step | 214.7 MB | 215.3 MB |
+| 715, 8 steps | 172.0 MB | 171.9 MB |
+| 7,143, 8 steps | 1,715 MB | 1,713 MB |
+
+**What is per worker, and what could be shared.**
+- The evaluated nodes (77% of the total) are per worker and per step scene. Under a camera, a node under the group is owned only because its transform step runs; its paint and properties do not change. The not-built proposal (leave out steps whose results nothing reads, with K5.d's cheap test made from the header and the placement) would leave those nodes resident. A camera frame would then own only the nodes that vary for their own reasons, and N, the dominant term, would drop to those.
+- The records and the lists (about 14%) are the same at every step index under a camera, and the same in every worker at the same frame. The blocks are already shared pointers, so a per-scene cache could hold them once across step indexes and workers, rather than once per step scene per worker.
+- The slots (about 9%) are per step scene's own bookkeeping and stay per worker.
+- At one worker per core this is the binding term: at 7,143 copies and 8 steps, 64 workers would hold about 110 GB. The proposal above, or capping the workers given 8-step frames at large N, is the lever. This is the coordinator's milestone question.
+
+### The measured lines on palladion-cpu (C-A, C-B, C-C at `27927b259`)
+
+One job each, self-check off, own runtime directory, under `tools/measure`, each behind its own gate (load below 16). 64 vCPUs with AVX-512; the BLAKE3 degree is 16. Every run completed, with no rc line and no refused frame. "After" is the mean over the frames after the first.
+
+**C-A** (START 07:09:34Z load 10.30, END 07:10:13Z load 6.33). The 35 minutes planned was an estimate made before the tool existed; the runs take seconds.
+
+| root_rank | snapshot | n1 first frame | n1 after | worker bytes | groups hashed per frame |
+|---|---|---|---|---|---|
+| 715 (10,012 draws) | 7.08–7.39 ms | 1.05 ms | 0.0161–0.0165 ms | 80,539 | 1.2 of 5 |
+| 7,143 (100,004 draws) | 107.7–108.7 ms | 10.28–10.35 ms | 0.121–0.128 ms | 83,003 | 3.1 of 49 |
+
+The crossing frame (D6's worst case: the root mover crosses the whole list once, at frame 12) is inside "n1 after"; `e344d7abe` gives it apart, and C-A′ measures it. On the MacBook (untimed) it is 0.70 ms at 715 (2,503 leaves, 5 of 5 groups) and 7.14 ms at 7,143 (25,001 leaves, 49 of 49 groups). An inference, not a measurement: at the MacBook's share of the after-first sum (86%), C-A's mean puts it at about 2.4–2.5 ms on palladion-cpu at 7,143.
+
+Leaf table, ns per record, the whole list rewritten at 100,002 records: adv3 (the worst order) draw form 260.8, g4-acc 18.7, g4-flush 24.9, g8-acc 16.9, g8-flush 27.3, built 19.6; adv3 sorted g4-acc 18.1, g4-flush 18.4; the 7,143 tiling draw form 212.7, g4-acc 19.6, built 19.8. Every full window of adv3 holds 6, 7 and 8 block counts. W-math's change pattern (2,819 steps): g4-acc 0.0293 and built 0.0306 ms per step, draw form 0.093.
+
+**C-B** (START 07:14:31Z load 0.39, END 07:20:15Z load 1.00), ms per frame, 2 alternated rounds:
+
+| run | snapshot | n1 after | n1 first frame | transform steps under the group (count, ms) | worker bytes |
+|---|---|---|---|---|---|
+| zoom 715 s1 | 8.9 | 1.06–1.08 | 5.4 | 10,725, 0.68 | 21.7 MB |
+| vpan 715 s1 | 9.0–9.1 | 1.07 | 5.4–5.5 | 10,725, 0.68 | 21.7 MB |
+| zoom 7,143 s1 | 136.9–139.1 | 14.0–14.5 | 101–102 | 107,145, 7.2–7.3 | 215 MB |
+| vpan 7,143 s1 | 135.0–136.6 | 13.6 | 103–104 | 107,145, 7.1–7.3 | 215 MB |
+| zoom 715 s8 | 68–70 | 9.0 | 63–64 | 85,800, 5.5 | 172 MB |
+| vpan 715 s8 | 80 | 8.9–9.0 | 83.5–83.6 | 85,800, 5.4 | 172 MB |
+| zoom 7,143 s8 | 1,091–1,095 | 109–114 | 943–945 | 857,160, 56.7–57.2 | 1.71 GB |
+| vpan 7,143 s8 | 1,057–1,060 | 104–106 | 944–956 | 857,160, 57.3–57.5 | 1.71 GB |
+
+- Paint steps under the group: 0 in every run (neither tiling is the SDK's zoom; see above). Records made after the first frame: 0 in every run.
+- The range test: 1 header test per shutter step and 0 record tests per frame, 0.0001–0.0009 ms at 1 step and at most 0.0061 ms at 8.
+- vpan 7,143 s1's frame: 13.6 ms = the steps 7.0 + the overlay 4.17 (the walk 3.94, the list hash 0.18, the list 0.04) + about 2.4 ms that no counter covered at `27927b259`. `09983751b`'s counters name it: on the MacBook it is Varies::steps (finding which steps run again) and clearing the reads. Per unit on palladion-cpu: about 65 ns per step run and 37 ns per draw walked.
+
+**C-C** (START 07:20:40Z load 0.66, END 07:21:19Z load 0.83), ms per frame, 2 rounds:
+
+| package | snapshot | n1 after | n1 first frame | records made per frame | range tests (header / record) |
+|---|---|---|---|---|---|
+| cost_plotscut_pan s1 | 2.29–2.30 | 2.14–2.15 | 1.73–1.74 | 20 | 1 / 20 |
+| cost_plotscut_still s1 | 2.01–2.02 | 0.0013 | 1.86–1.87 | 0 | 0 / 0 |
+| cost_plotsxcut_pan s1 | 1.88–1.92 | 1.62 | 1.85–1.86 | 20 | 1 / 20 |
+| cost_plotsxcut_still s1 | 2.56–2.57 | 0.0013–0.0014 | 2.55 | 0 | 0 / 0 |
+| create_plot_sampled s1 | 0.027–0.028 | 0.025–0.026 | 0.036–0.042 | 1 | 0 / 0 |
+| create_plot_sampled s8 | 0.172–0.174 | 0.178–0.183 | 0.11–0.125 | 8 | 0 / 0 |
 
 ### Residue
 
@@ -952,20 +1035,19 @@ On a worker's first frame each shutter-step index hashes every leaf of its own l
 3. **N1's hashes against M3** ("What changes against M3's hashes"): `overlay-step.v3`, `card-content.v3` and every `Draw2` list (`draw2-list.v1`, four records to a leaf) change value, and with them a card's, the 3D section's (over its cards) and `sections_digest`'s output; the view's hash, a Draw3's leaf and `sections_digest`'s form do not. **N3's derived hashes change once with the landing:** `engine.overlay2d` is keyed by the overlay step's hash, so every frame with an overlay draw gets a new key; `engine.view3d` is keyed by the view's and the 3D section's hashes, so it changes where the frame holds a card; the graph's frame key, composed from them, changes with them (`cpp/graph/src/today.cpp`).
 4. **G7** ("G7's three clips" and Checks): `expr_surface` and `vertex_form` carry the no-group sentinel (`view_group: 4294967295`), so their verify rows compare byte for byte with 0 composed values; the third clip is private and was not checked.
 5. **M3's two dated gaps, closed in M3b:**
-   - D6's paint walk under a varying rank (item 1): a worker's walk and state follow the movers, not the visible draws (walk visits a frame 3 against 10,726 and 107,146 before; groups hashed 1 a step once the order holds; movers placed only inside a rank's interval, fix 10 included). Its worst case under the four-to-a-leaf form is C-A's row, not yet run.
+   - D6's paint walk under a varying rank (item 1): a worker's walk and state follow the movers, not the visible draws (walk visits a frame 3 against 10,726 and 107,146 before; groups hashed 1 a step once the order holds; movers placed only inside a rank's interval, fix 10 included). Its worst case under the four-to-a-leaf form, the crossing frame, is C-A′'s row (given apart by `e344d7abe`; about 2.4–2.5 ms at 7,143 by inference from C-A's mean).
    - The K5.d guard (item 4): removed with the refusal, `refused_past_switch` and verify's bucket; the writer carries `decide_rebase`, and the past-switch fixtures (zoom to 2,000, out, camera pan away, the resident record, the two refused alike, C3's three clipped plots, the trails past the switch) equal production in every mode.
 6. **The scene cache's hook fix:** `b1b3627a6` (the test, seen failing: a waiter never woken when the published hook throws) and `fae3b36b3` (the hook runs inside the opening's try, so its exception wakes the waiters).
 7. **The residue:** the list under "Residue" above, plus M3's two items still open ("Residue, logged" in M3's section: the mesh matching never exercised; the scene cache's diagnostics copy that can throw after caching).
 8. **Not verified yet:**
-   - the measured rows: C-A, C-B and C-C on palladion-cpu (lines in force at `27927b259`), and the mini's M-0' and M-A (slotted after the twenty-sixth's premerge there);
-   - the palladion-cpu untimed tail at `27927b259` (sanitize, ThreadSanitizer, all modes over the 28 packages and the trails, with `own_by_range`, `split_view` and the largest ratio per package), which runs after C-C;
-   - the macOS-only figures: the mini's NEON rows (the MacBook runs the suite, the census and the library identity on macOS at every suite run);
-   - C-C's rows and `view-forms` on C3's cut-plot packages, which arrived at 07:04Z and run after the lines;
-   - the two headroom items' sizes (the first frame's hashing per shutter-step index; what remains per frame under a camera), from C-B's split.
+   - C-A′ on palladion-cpu at `09983751b`: the crossing frame at 715 and 7,143, vzoom at both sizes at 1 and 8 steps with its paint steps, the frame's whole split and the state's parts (awaiting the coordinator's start word);
+   - the mini's M-0′ and M-A at `09983751b` (after about 10:45Z, on the coordinator's word);
+   - the palladion-cpu untimed tail at `09983751b` (launched 07:38:58Z, pid 3539043, waiting at its gate on a load of 54): release ctest, the vzoom packages, `view-forms` on C3's cut-plot packages, all modes over the 28 packages, the trails and vzoom and vpan (with `own_by_range`, `split_view` and the largest ratio per package), sanitize, TSan;
+   - the macOS-only figures: the mini's NEON rows (the MacBook runs the suite, the census and the library identity on macOS at every suite run).
 
 ### Checks
 
-**MacBook** (4 jobs inside `tools/env`, untimed, self-check on): `ctest --preset release -R "pld_scene|graph"` 15 of 15 at `ed7f4b1bb` (339 s). At the fix wave's head `5907657ff`: 15 of 15 with the self-check off (64 s), and 15 of 15 again under `PALLADION_SELF_CHECK=1` (154 s). At the last wave's head `1de3c759b`: 15 of 15 self-check off (51 s) and on (209 s); at the bounded read's fixes `27927b259`: 15 of 15 off (45 s) and on (129 s); `math_census` first named `ilogb` as a new import, so the range's exponents are taken with `frexp`, already listed. The build prints only trunk's warnings (`cpp/graph/tests/preset_test.cpp`'s missing-field initializers, the linker's duplicate-library note).
+**MacBook** (4 jobs inside `tools/env`, untimed, self-check on): `ctest --preset release -R "pld_scene|graph"` 15 of 15 at `ed7f4b1bb` (339 s). At the fix wave's head `5907657ff`: 15 of 15 with the self-check off (64 s), and 15 of 15 again under `PALLADION_SELF_CHECK=1` (154 s). At the last wave's head `1de3c759b`: 15 of 15 self-check off (51 s) and on (209 s); at the bounded read's fixes `27927b259`: 15 of 15 off (45 s) and on (129 s); at the measurement commits `e344d7abe` (the crossing frame apart) 15 of 15 off (72 s), and `09983751b` (vzoom, the frame's whole split, the state's parts) 15 of 15 off (52 s) and on (166 s); `math_census` first named `ilogb` as a new import, so the range's exponents are taken with `frexp`, already listed. The build prints only trunk's warnings (`cpp/graph/tests/preset_test.cpp`'s missing-field initializers, the linker's duplicate-library note).
 
 **palladion-cpu** at `8776eb142` (64 vCPUs, untimed, nice 10, 16 jobs, own `PALLADION_RUNTIME_DIR`, the load and disk gate inside the command before every step; the run's scripts are not committed):
 - Release `ctest -R "pld_eval|pld_scene|graph"`: 27 of 27 (115 s). Sanitize: 27 of 27 (908 s; corpus 498 s, sparse 905 s).
