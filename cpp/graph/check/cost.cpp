@@ -213,9 +213,12 @@ struct Bench {
   }
 };
 
-/// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel.
+/// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel. `bytes_a` and
+/// `bytes_b`, a texel's bytes read plus written by one repetition of each side (from the formats: the case's reads and
+/// writes as its passes declare them), give each side's bytes per repetition and the rate they imply.
 void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
-             const std::function<double()>& b, std::uint32_t w, std::uint32_t h) {
+             const std::function<double()>& b, std::uint32_t w, std::uint32_t h, double bytes_a, double bytes_b,
+             const char* traffic) {
   std::vector<double> ta, tb;
   for (std::uint32_t i = 0; i < kRounds; ++i) {
     ta.push_back(a());
@@ -224,9 +227,11 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
   std::sort(ta.begin(), ta.end());
   std::sort(tb.begin(), tb.end());
   const double ma = ta[ta.size() / 2], mb = tb[tb.size() / 2];
-  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); %s; "
-              "median of %u rounds, per repetition of %u\n",
+  const double na = bytes_a * w * h, nb = bytes_b * w * h;  // bytes per repetition; bytes per ns is GB/s
+  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); bytes read and written per repetition "
+              "(%s): %s %.1f MB, %.0f GB/s, %s %.1f MB, %.0f GB/s; %s; median of %u rounds, per repetition of %u\n",
               testkit::executor().c_str(), what, w, h, ra, ma / 1e3, rb, mb / 1e3, mb > 0 ? (ma / mb - 1) * 100 : 0.0,
+              traffic, ra, na / 1e6, ma > 0 ? na / ma : 0.0, rb, nb / 1e6, mb > 0 ? nb / mb : 0.0,
               testkit::validationTag(d).c_str(), kRounds, kReps);
   EXPECT_GT(ma, 0) << what << ": no timestamps";
   EXPECT_GT(mb, 0) << what << ": no timestamps";
@@ -290,7 +295,8 @@ TEST_P(GraphCost, ContractionPin) {
       return as_bytes(p);
     };
     compare(*d, "pin (fused F3)", "pinned", [&] { return one_kernel(*d, pp, src, pinned, gpu::Format::RGBA32Float, w, h, push); },
-            "unpinned", [&] { return one_kernel(*d, pp, src, free, gpu::Format::RGBA32Float, w, h, push); }, w, h);
+            "unpinned", [&] { return one_kernel(*d, pp, src, free, gpu::Format::RGBA32Float, w, h, push); }, w, h, 32,
+            32, "RGBA32F read, RGBA32F written: 16 + 16 bytes a texel");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -309,13 +315,16 @@ TEST_P(GraphCost, RoundingInTheKernel) {
                                     std::pair<std::string, gpu::Format>{"u8", gpu::Format::RGBA8Unorm}}) {
       gpu::Pipeline* rounded = pp.get(sh::ops(), "csMad_" + form);
       gpu::Pipeline* raw = pp.get(sh::cost(), "csMadRaw_" + form);
+      const double out = form == "h16" ? 8 : 4;
+      const std::string traffic = "RGBA32F read, " + std::string(form == "h16" ? "RGBA16F" : "RGBA8") +
+                                  " written: 16 + " + std::to_string(int(out)) + " bytes a texel";
       compare(*d, ("rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "store-converted",
-              [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h);
+              [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h, 16 + out, 16 + out, traffic.c_str());
       gpu::Pipeline* hw = pp.get(palladion::graph::hw::cost_hw(), "csMadHw_" + form);
       compare(*d, ("hardware rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "hardware pack",
-              [&] { return one_kernel(*d, pp, src, hw, fmt, w, h, push); }, w, h);
+              [&] { return one_kernel(*d, pp, src, hw, fmt, w, h, push); }, w, h, 16 + out, 16 + out, traffic.c_str());
     }
   }
   EXPECT_TRUE(testkit::noErrors(*d));
@@ -368,7 +377,9 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
             if (s.size() >= 32) std::memcpy(s.data(), &tp, 32);
           });
     };
-    compare(*d, "params (frame effect)", "pushed", in_push, "from a texture", in_texture, w, h);
+    compare(*d, "params (frame effect)", "pushed", in_push, "from a texture", in_texture, w, h, 24, 24,
+            "RGBA32F read, RGBA16F written: 16 + 8 bytes a texel; the texture side also reads its 32-byte params, not "
+            "counted");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -432,7 +443,9 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
       });
     };
     compare(*d, "package frame effect then encode", "separate", [&] { return run(true); }, "specialised",
-            [&] { return run(false); }, w, h);
+            [&] { return run(false); }, w, h, 48, 32,
+            "separate: RGBA32F read, RGBA16F written, read again, 16-byte records written, 16 + 8 + 8 + 16 bytes a "
+            "texel; specialised: RGBA32F read, 16-byte records written, 16 + 16");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
