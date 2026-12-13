@@ -1116,6 +1116,55 @@ root_rank's crossing frame: 0.594–0.599 ms at 715 and 5.81–5.90 ms at 7,143;
 
 **leaf-table** (ns per record at 100,002 records): adv3 draw form 249.0, g4-acc 65.5, g4-flush 69.2, g8-acc 60.5, g8-flush 64.3, built 66.0; adv3 sorted g4-acc 64.8, g4-flush 64.7; the 7,143 tiling draw form 203.9, g4-acc 57.2, g8-acc 49.6, built 58.5. W-math's pattern (2,819 steps): g4-acc 0.070, built 0.071 ms per step.
 
+### M3b on Apple Silicon (the mini, M-A′ at `f0c89802b`)
+
+**The result:** on the SDK's zoom at 7,143 copies the mini gives N1 only 1.5–1.7 times production (56.6 against 86.9–87.5 ms at 1 step; 458 against 756–767 ms at 8), and a worker's first frame is slower than production's frame in all four vzoom rows (715 s1 7.6–7.8 against 6.1–6.2 ms; 7,143 s1 97.6–110.3 against 86.9–87.5; 715 s8 53.1–56.3 against 51.4–52.2; 7,143 s8 835–864 against 756–767). This is why M3c (nodes under the view group left resident on a camera frame) goes before M4.
+
+Per unit, the describing worker's whole-loop figures at vzoom 7,143, 1 step:
+
+| | the mini | palladion-cpu |
+|---|---|---|
+| steps, per step run | 130 ns | 64–65 ns |
+| Varies::steps, per step run | 67 ns | 21 ns |
+| the walk, per draw | 139 ns | 51–56 ns |
+| production's snapshot, per frame | 86.9–87.5 ms | 136.9–137.8 ms |
+
+Production is faster on the mini while every per-node cost of N1's is two to three times slower there. The cause is an inference, not shown: the per-node state (1,738 B per owned node per step scene, 215.9 MB at 7,143 copies) against the mini's caches, where production's single pass streams its nodes once. M3c removes that state for nodes a camera alone moves.
+
+### The untimed tail on palladion-cpu (`09983751b`)
+
+Launched 07:38:58Z, stopped by me for C-A′ at 07:43:15Z (pid group 3539043), restarted 07:49:23Z (pid group 3873676), nice 10, 16 jobs, its own runtime directory, the load gate (below 32) and the df gate (40 GB) inside the script before every step.
+
+- **Release:** 07:49:23–07:51:41Z, load 4.4 at its gates: `ctest -R "pld_eval|pld_scene|graph"` 28 of 28 (137 s).
+- **Packages:** the vzoom tilings at 715 and 7,143 (written at 07:43:35Z before C-A′).
+- **`view-forms` on C3's packages** (07:51:41–07:58:48Z), figure 2's counts at 1 and 8 steps: on the four cut-plot packages, 12,000 draws in view at 1 step and 96,000 at 8; past K5.d's switch by the world and by the composed placement alike (5,990 and 47,990 on `cost_plotscut_pan`, 6,000 and 48,000 on the two still ones, 0 on `cost_plotsxcut_pan`); **no other form, and no value differing** (0 of 42,000–672,000 values a package, 0 at zero, 0 by one ulp, none not finite). `create_plot_sampled` has no view group, so no draw in view (0 counted).
+- **All modes** (07:58:48–09:15:51Z, gate load 24.4 at the start; 4 packages at a time): 36 runs, each ten modes, every one rc 0. Over every mode of every package: **differing 0, refused one side 0, split 0, merged 0, `split_view` 0** (verify prints it only when it is not 0), **`own_by_range` 0**, largest composed ratio 0 (bit-equal) wherever values were composed:
+
+| package | frames | composed values | durations |
+|---|---|---|---|
+| `vzoom` 7,143 (the SDK's zoom) | 240 | 648,012,960 | 2,341 s |
+| `vzoom` 715 | 240 | 64,864,800 | 181 s |
+| `vpan` 7,143 / 715 | 240 / 240 | 648,012,960 / 64,864,800 | 2,316 / 175 s |
+| `zoom` 7,143 / 715 | 240 / 240 | 648,012,960 / 64,864,800 | 2,314 / 177 s |
+| `camera_pixels` | 1,800 | 259,200 | 1 s |
+| `step_trail_pan` | 160 | 8,344 | 0 s |
+| `step_trail_keep0`, `_keep3`, `_past_switch` | 160 each | 0 | 0 s |
+| `pan`, `sparse`, `rank`, `rank_window`, `ranks`, `root_rank` at 7,143 and 715 | 240 each | 0 | 960–1,053 s and 61–70 s |
+| the four glyph tilings | 10 each | 0 | 0–51 s |
+| `static_paths`; `leaf-time`; `leaf-read` | 6,000 each | 0 | 655; 22; 21 s |
+| `expr_surface`; `vertex_form`; `foundation_seams`; `circle_area` | 5,400; 5,220; 16,960; 3,310 | 0 | 1; 8; 11; 0 s |
+| `W-math` frames 0–239 self-checked; every frame, self-check off | 2,400; 28,200 | 0 | 120; 273 s |
+
+  Against the run at `8776eb142`: the same zero on every column; the same composed-value counts on `camera_pixels` and `zoom`; new rows `vzoom`, `vpan` and the four trails (their figures above); `zoom` 7,143 took 2,314 s against 1,997 s (the load was higher).
+- **The tail's end: ended by its own df gate, between 09:18:35Z and 09:21:13Z, after the sanitize build.** The build finished at 09:18:35Z; the next gate (before sanitize's ctest) found under 40 GB free (37 GB at about 09:18:31Z, C3's trees being removed and my 18 GB sanitize build both on the disk), and that gate ended the script's whole process group (`kill -TERM 0`), the `tee` writing the log included, so its line never reached the log. No exit status or signal was recorded. Not a hangup: the tail ran detached (`setsid nohup nice -n 10`). It read nothing outside its own checkout (C3's packages from its read-only copies in `pk-m3b/cc`) and used no `palladiond`. The scripts' gates now print, `sync` and exit with their code, without ending the group. Sanitize's ctest and ThreadSanitizer then ran at the final head (below); all modes is from `09983751b`, whose paths the final head leaves untouched.
+
+### The final head on palladion-cpu
+
+The branch head (code `f0c89802b`, report `c1a61e26f`) synced by commit; release build and `ctest -R "pld_eval|pld_scene|graph"` under the standing arrangement (load below 32 and 40 GB free, checked inside the script). Sanitize, TSan and all modes are not run again: `09983751b..f0c89802b` changes `cpp/scene/tools/pld_scene.cpp` and `cpp/scene/tests/tool_test.cpp` only, neither on their paths. Every step detached (`setsid nohup nice -n 10`), with its own log in the checkout:
+- release build 09:23:40–09:23:52Z (gate load 28.1, 70 GB free), no warnings beyond trunk's; release ctest 28 of 28 (09:23:52–09:25:58Z, 126 s);
+- sanitize build (incremental) 09:26:00–09:26:21Z (gate load 22.3, 153 GB free); sanitize ctest 28 of 28 (09:26:21–09:42:02Z, 941 s; corpus 488 s, sparse 937 s);
+- ThreadSanitizer, `SceneGenerators.*` from the same configure as at `8776eb142`, under `taskset -c 0-15`, `halt_on_error=1`, self-check on: 25 of 25, no report (09:43:41–09:51:41Z, gate load 30.8).
+
 ### Residue
 
 - **K5.d's form switched between snapshots** (test-only: the tests alone change the form). A record kept from a frame under one form into a frame under another keeps its earlier decision. Within a frame the form is now read once (`5907657ff`). Across frames this is left as it is, because no package or preset can switch the form.
@@ -1143,7 +1192,6 @@ root_rank's crossing frame: 0.594–0.599 ms at 715 and 5.81–5.90 ms at 7,143;
    **`09983751b` is the head M3b proposes for landing**, if the Phase 1 writer agrees.
 8. **The residue:** the list under "Residue" above, plus M3's two items still open ("Residue, logged" in M3's section: the mesh matching never exercised; the scene cache's diagnostics copy that can throw after caching).
 9. **Not verified yet:**
-   - the palladion-cpu untimed tail at `09983751b` (launched 07:38:58Z, stopped for C-A′ at 07:43:15Z, restarted 07:49:23Z; resumable by step): release ctest, the vzoom packages, `view-forms` on C3's cut-plot packages, all modes over the 28 packages, the trails and vzoom and vpan (with `own_by_range`, `split_view` and the largest ratio per package), sanitize, TSan;
 
 ### Checks
 
