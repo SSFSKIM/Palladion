@@ -6,7 +6,9 @@ its own home too, so nothing here takes a real live lock or slot."""
 import contextlib
 import json
 import os
+import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -16,6 +18,10 @@ import pytest
 from conftest import REPO, run_group, write
 
 FAKES = Path(__file__).resolve().parent / "fake_remote"
+# A machine that stops answering is given up on this many seconds after the last contact (the
+# gate's 15 minutes would hold a test that long); a detached node nobody follows ends itself twice
+# this long after its last follow.
+RECONNECT_S = "8"
 
 HOSTS = """
 [machine.pref]
@@ -96,7 +102,7 @@ def world(checkout, tmp_path):
     driver.mkdir()
     env = {k: v for k, v in os.environ.items() if not k.startswith(("PALLADION", "FAKE_"))}
     env.update(HOME=str(driver), PATH=f"{FAKES}:{env['PATH']}", FAKE_REAL_RSYNC=shutil.which("rsync"),
-               FAKE_MACHINES=str(machines))
+               FAKE_MACHINES=str(machines), PALLADION_GATE_RECONNECT_S=RECONNECT_S)
     sh = lambda *a: subprocess.run([str(checkout / "tools/env"), *a], cwd=checkout, env=env,  # noqa: E731
                                    capture_output=True, text=True, check=True).stdout.strip()
     rel = Path(".local/share/palladion-deps") / sh("--platform") / sh("--lock-hash")
@@ -297,6 +303,220 @@ def test_a_resume_reuses_a_pick_whose_machine_was_not_lost(world, tmp_path):
     r, s, _ = run(world, tmp_path, "gpu-test", "--host", "g", run_dir="resumed")
     ns = nodes(s)
     assert ns[("build", "g")]["reason"] == "resumed" and ns[("gpu-test", "g")]["machine"] == "pref", r.stdout
+
+
+# ------------------------------------------------------------------ a link that drops mid-node
+
+def gate_lib():
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import gate as gate_mod
+    return gate_mod
+
+
+def pid_files(machines, machine, host, job):
+    """A machine's detached nodes of `job@host` (their pid files), oldest first."""
+    found = (machines / machine / ".local/share/palladion-gate/runs").glob(f"*/{host}/{job}/.exec-*.pid")
+    return sorted(found, key=lambda p: p.stat().st_mtime)
+
+
+def end_nodes(machines):
+    """End, by pid, whatever detached node of this test still runs (its machines are its own tmp dirs)."""
+    g = gate_lib()
+    for p in machines.glob("*/.local/share/palladion-gate/runs/*/*/*/.exec-*.pid"):
+        g.stop_detached(p, grace=2)
+
+
+def wait_for(cond, within=60.0):
+    end = time.time() + within
+    while time.time() < end:
+        if cond():
+            return True
+        time.sleep(0.2)
+    return False
+
+
+DROP_JOB = """
+[[job]]
+name = "build"
+hosts = ["lin"]
+run = 'echo before; sleep 1; [ -z "$DROP" ] || touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down"; sleep 2; echo during; [ -z "$DROP" ] || rm "${FAKE_MACHINES:?}/$PALLADION_GATE_MACHINE.down"; sleep 1; echo made > "$PALLADION_ARTIFACTS/out.txt"; echo after'
+"""
+
+
+def test_a_link_dropped_mid_node_is_followed_again_and_the_node_comes_out_as_if_it_had_held(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", DROP_JOB)
+    seen = {}
+    try:
+        for drop in ("", "1"):
+            rd_name = "cut" if drop else "held"
+            calls = len(ssh_calls(machines, "cpu"))
+            r, s, rd = run(world, tmp_path, "build", "--host", "lin", extra={"DROP": drop}, run_dir=rd_name)
+            n = nodes(s)[("build", "lin")]
+            assert n["status"] == "pass", r.stdout + r.stderr + (rd / "lin/build/log.txt").read_text()
+            assert (rd / "lin/build/artifacts/out.txt").read_text() == "made\n"
+            log = (rd / "lin/build/log.txt").read_text()
+            there = (machines / "cpu/.local/share/palladion-gate/runs" / s["run_id"] / "lin/build/log.txt").read_text()
+            assert log[log.index("=== on the machine\n"):] == there  # every byte, once, in order
+            follows = [x for x in ssh_calls(machines, "cpu")[calls:] if " follow build " in x]
+            offsets = [int(re.search(r"--offset (\d+)", x)[1]) for x in follows]
+            seen[rd_name] = (n, re.sub(r"=== run-seconds: \S+", "", log), offsets, r.stdout)
+        held, cut = seen["held"], seen["cut"]
+        assert held[2] == [0], held  # one session, from the start
+        assert cut[2][0] == 0 and max(cut[2]) > 0, cut[2]  # followed again from where it was cut
+        assert "the connection to cpu broke off" in cut[3] and "following build on cpu again" in cut[3], cut[3]
+        assert "broke off" not in cut[1]  # the node's log is as if the link had held
+        assert cut[1] == held[1]
+        for k in ("job", "host", "machine", "status", "reason"):
+            assert cut[0][k] == held[0][k], k
+        assert abs(cut[0]["run_s"] - held[0]["run_s"]) < 2.5, (cut[0], held[0])
+    finally:
+        (machines / "cpu.down").unlink(missing_ok=True)
+        end_nodes(machines)
+
+
+def test_a_machine_unreachable_past_the_budget_ends_the_node_lost_and_the_node_ends_itself(world, tmp_path):
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["lin"]
+        run = 'echo up; sleep 1; touch "$FAKE_MACHINES/$PALLADION_GATE_MACHINE.down"; sleep 90'
+    """)
+    g = gate_lib()
+    try:
+        r, s, rd = run(world, tmp_path, "build", "--host", "lin")
+        n = nodes(s)[("build", "lin")]
+        assert n["status"] == "lost", r.stdout + r.stderr
+        assert f"did not come back within {RECONNECT_S} s" in n["reason"] and "ssh exit 255" in n["reason"], n
+        assert n["seconds"] >= float(RECONNECT_S) and r.returncode == 75 and set(s["lost"]) == {"cpu"}
+        pid_file, = pid_files(machines, "cpu", "lin", "build")
+        # nobody follows it now: it ends itself, the budget and a margin after its last follow
+        assert wait_for(lambda: not g.detached_running(pid_file), 90), "the abandoned node still runs"
+        stream = pid_file.with_suffix(".out").read_text()
+        assert "no driver has followed the node" in stream and stream.endswith(": 143\n"), stream[-300:]
+    finally:
+        (machines / "cpu.down").unlink(missing_ok=True)
+        end_nodes(machines)
+
+
+def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_it(world, tmp_path):
+    """The deadline is the machine's to keep: with the driver cut off, the node ends itself there as a
+    stopped node does (its job ended, its line withdrawn), and the driver, back, reads that verdict."""
+    checkout, machines, env = world
+    line = tmp_path / "ci-quiet.d/palladion"
+    line.parent.mkdir()
+    write(checkout, "ci/hosts.toml", HOSTS.replace('ssh = "main"\nslots = 2', 'ssh = "main"\nslots = 1\n'
+                                                   f'announce_file = "{line}"'))
+    # the job outlives its own timeout: what it left holds its output open, so only the node's
+    # deadline (its timeout and the margin, 1.2 + 2 s) can end it
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        timeout = 0.02
+        run = 'touch "$FAKE_MACHINES/main.down"; python3 -c "import os, time; os.setsid(); time.sleep(60)" & echo $! > "$FAKE_MACHINES/escaped.pid"; sleep 60'
+    """)
+    g = gate_lib()
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout,
+                         env={**env, "PALLADION_GATE_NODE_MARGIN_S": "2", "PALLADION_GATE_RECONNECT_S": "60"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        assert wait_for(lambda: any("=== exit " in f.with_suffix(".out").read_text()
+                                    for f in pid_files(machines, "main", "g", "build")), 90)
+        pid_file, = pid_files(machines, "main", "g", "build")
+        assert (machines / "main.down").exists()  # it ended while the driver could not reach it
+        assert not g.detached_running(pid_file) and not line.exists()  # and withdrew its line as it went
+        assert "=== deadline: " in pid_file.with_suffix(".out").read_text()
+        (machines / "main.down").unlink()
+        out, _ = p.communicate(timeout=120)
+        s = json.loads((rd / "summary.json").read_text())
+        n = nodes(s)[("build", "g")]
+        assert n["status"] == "fail" and "ran past its deadline (0.0533333 min from its start)" in n["reason"], out
+        assert p.returncode == 1 and not s["lost"]
+    finally:
+        (machines / "main.down").unlink(missing_ok=True)
+        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
+            os.kill(int((machines / "escaped.pid").read_text()), 9)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_stopped_run_ends_its_detached_node_there_by_pid(world, tmp_path):
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'echo $$ > "$FAKE_MACHINES/job.pid"; sleep 60'
+    """)
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(tmp_path / "run")], cwd=checkout, env=env,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        job = machines / "job.pid"
+        assert wait_for(lambda: job.exists() and job.read_text().strip(), 90)
+        pid_file, = pid_files(machines, "main", "g", "build")
+        node = int(pid_file.read_text())
+        p.send_signal(signal.SIGTERM)  # a person's Ctrl-C, or the hosted runner's cancel
+        out, _ = p.communicate(timeout=120)
+        assert gone(node) and gone(int(job.read_text())), out  # though detached from every ssh session
+        assert "could not end the run's processes" not in out, out
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
+def test_a_node_starts_once_per_token_and_its_runs_next_node_ends_an_earlier_attempt(world, tmp_path):
+    """A start the driver did not hear the answer to is tried again, and finds the node started; a
+    later attempt of the run (a resume of a run killed outright) ends an earlier one it would share
+    a directory with. The follow sends the stream whole, in frames, and ends when the node has."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "echo hi; sleep 60"\n')
+    g = gate_lib()
+    env = {**env, "PALLADION_GATE_RECONNECT_S": "60"}
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0  # synced
+    rid = "20261213-000000-wt-abc1234-1"
+    start = lambda t: on(f'cd && exec "$OLDPWD"/tools/gate exec build --host g --machine main '  # noqa: E731
+                         f'--run-id {rid} --token {t} --detach')
+    try:
+        first, again = start("aa"), start("aa")
+        assert first.stdout.splitlines() == again.stdout.splitlines() == ["=== detached aa"], first.stdout + first.stderr
+        aa, = pid_files(machines, "main", "g", "build")
+        assert wait_for(lambda: "echo hi" in aa.with_suffix(".out").read_text(), 60)
+        assert aa.with_suffix(".out").read_text().count("=== on the machine\n") == 1 and g.detached_running(aa)
+        later = start("bb")
+        assert f"an earlier attempt's node here: g/build: ended {int(aa.read_text())}" in later.stdout, later.stdout
+        assert not g.detached_running(aa) and aa.with_suffix(".out").read_text().endswith("=== exit aa: 143\n")
+        r = on(f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token aa --offset 3')
+        body, sent = r.stdout.encode(), b""
+        head, body = body.split(b"\n", 1)
+        assert head == b"=== follow aa 3", r.stdout
+        while not body.startswith(b"E\n"):
+            size, body = body.split(b"\n", 1)
+            assert size.startswith(b"D "), size
+            sent, body = sent + body[:int(size[2:])], body[int(size[2:]):]
+        assert sent == aa.with_suffix(".out").read_bytes()[3:]
+        stop = on(f'cd && exec "$OLDPWD"/tools/gate follow build --host g --run-id {rid} --token bb --stop')
+        bb = next(p for p in pid_files(machines, "main", "g", "build") if p != aa)
+        assert stop.stdout.startswith("gate-stop: ended ") and not g.detached_running(bb), stop.stdout
+    finally:
+        end_nodes(machines)
+
+
+def test_a_process_only_passing_through_the_checkout_does_not_refuse_a_node(monkeypatch, tmp_path):
+    """The driver's follow session starts as its node does, and its tools/env reads the checkout as
+    it begins: a node refuses only processes that are still there a moment later."""
+    g = gate_lib()
+    scans = iter([["proc\t11\tbash\t/c\t\t", "proc\t12\tsleep\t/c\t\t"], ["proc\t12\tsleep\t/c\t\t"]])
+    monkeypatch.setattr(g, "procs_in_checkout", lambda root: next(scans))
+    assert g.lasting_others(tmp_path, "r", settle=0) == ["proc\t12\tsleep\t/c\t\t"]
 
 
 # ------------------------------------------------------------------ a machine that sleeps

@@ -233,12 +233,20 @@ requirements and never relaxes a plan.
     keeps the pick unless that machine was lost.
   - A machine that can be down (paused, powered off, a pod) is brought up by the run's first
     contact, within its `wake_s`, before its first node.
-  - **A lost node is not a failure, and is run again without asking.** A machine that stops
-    answering mid-run ends its remaining nodes as `lost`. The run exits 75, and `--post` sets
-    that context to `error`, which `tools/land` refuses as it refuses a failure.
+  - A remote node runs detached on its machine, and the run follows its output over ssh,
+    taking up where a dropped session left off: a machine that answers again within 15 minutes of
+    its last contact (`RECONNECT_BUDGET_S` in `tools/lib/gate.py`) loses nothing, and the node's
+    verdict, log and figures are as if the link had held. Every other contact of a node (the sync,
+    blobs, inputs, its start, the artifacts' fetch) is tried again on the same budget. The node
+    keeps its own deadline there (its entries' timeouts and 5 minutes, from its start) and ends
+    itself when no run has followed it for 20 minutes; a stopped run ends it by pid when it can
+    reach the machine.
+  - **A lost node is not a failure, and is run again without asking.** A machine that stays
+    silent past that budget mid-run ends its remaining nodes as `lost`. The run exits 75, and
+    `--post` sets that context to `error`, which `tools/land` refuses as it refuses a failure.
   - `summary.json` gives each node `run_s` (its job on the machine, from its slot to its end)
-    and `wait_s` (reaching the machine, transfers, the slot and foreign-job waits); `seconds`
-    is their sum. Quote `run_s` for machine use.
+    and `wait_s` (reaching the machine, transfers, reconnecting, the slot and foreign-job waits);
+    `seconds` is their sum. Quote `run_s` for machine use.
   - A run's own processes are its own: a `palladiond` one of its nodes left (each node's
     daemons live in `/tmp/pld-run-<tag>`, `PALLADION_RUNTIME_DIR`) passes the checks, and when
     a machine's last node is done the gate ends them there (`ended the run's own processes`).

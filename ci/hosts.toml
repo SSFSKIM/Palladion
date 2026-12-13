@@ -70,8 +70,10 @@
 #                  cold: 5.8 GB on the mini, 6.5 GB on the L4 (which runs two
 #                  jobs at once)
 #
-# A machine that stops answering mid-run ends its remaining nodes as `lost`, not
-# failed: nothing migrates, and the run is run again (exit 75).
+# A remote node runs detached on its machine and is followed again when a dropped
+# link comes back. A machine that stays silent mid-run for longer than the reconnect
+# budget (15 min, tools/lib/gate.py RECONNECT_BUDGET_S) ends its remaining nodes as
+# `lost`, not failed: nothing migrates, and the run is run again (exit 75).
 #
 # The mini is shared with other projects' CI, and Palladion's jobs come first
 # there (the owner's ruling of 2026-12-08): its gate jobs run at normal priority
