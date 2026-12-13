@@ -224,8 +224,10 @@ std::optional<LineCut> cut_line(const Affine& m, const std::array<double, 2>& ha
 /// of what either draw tests (M: the ends' largest coordinate; narrowing a coordinate moves it by
 /// at most 2^-24 of itself, or 2^-149 below float32's normal range, and a re-based coordinate is
 /// p - q0), and a re-based draw's translation, narrowed once with q0 in it, moves both ends
-/// together by at most off = 2^-23 (g reach + |t|) (two float32 roundings: of t, and of the
-/// re-based translation). So the stroker's test can pass only if it passes on ends brought
+/// together by at most off = 2^-23 (g reach + |t|) + 2^-149 (reach + 1): two float32 roundings,
+/// of t and of the re-based translation, which is composed from the scene map's coefficients in
+/// double; where `s` holds one only below float32's normal range (or as 0), the two differ by up to
+/// 2^-150, times a coordinate of q0. So the stroker's test can pass only if it passes on ends brought
 /// together by 2e, the last moved out by e + off; a slack of 2^-40 of the magnitudes covers the
 /// double arithmetic on both sides. A bound that is not finite passes.
 bool may_close(const curve::Affine& s, double fx, double fy, double lx, double ly, double reach) {
@@ -238,7 +240,7 @@ bool may_close(const curve::Affine& s, double fx, double fy, double lx, double l
     const double df = r0 * fx + r1 * fy + t, dl = r0 * lx + r1 * ly + t;
     const double g = std::abs(r0) + std::abs(r1);
     const double e = g * (0x1p-24 * big + 0x1p-149);
-    const double off = 0x1p-23 * (g * reach + std::abs(t));
+    const double off = 0x1p-23 * (g * reach + std::abs(t)) + 0x1p-149 * (reach + 1);
     const double slack = 0x1p-40 * (g * big + std::abs(t) + std::abs(df) + std::abs(dl)) + 0x1p-1000;
     const double last = std::abs(dl) + e + off + slack;
     const double gap = std::max(0.0, std::abs(df - dl) - 2 * e - slack);

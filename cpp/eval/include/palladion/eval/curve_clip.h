@@ -70,7 +70,11 @@
 // plain draw's narrowing holds them. (3) Past K5.d's switch the clip's cut, welded, is cut
 // again by the view cut of a re-based draw (view_cut, below), which welds only across an
 // explicit Close: a subpath closed by coincident ends that it cuts and the clip did not loses
-// its join (issue #2, issuecomment-7667151283; older than the weld).
+// its join (issue #2, issuecomment-7667151283; older than the weld). (4) The stroker tests a
+// cut run's ends as it tests a subpath's (issue #257): where the two cuts on the box that end a
+// run pass its test, it closes the run with a chord Manim never draws. A joined run is one more
+// such run; its ends pass only where a magnification times a distance from the scene's origin
+// reaches about 1e8 (a zoom of 1024 about (32768, 131072)).
 // TheWeldClosesWhereTheStrokerClosesTheUncutCurve and the cases beside it.
 //
 // The far and extreme ratios and the grown box concern a segment that needs cutting,

@@ -2853,6 +2853,33 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
   EXPECT_EQ(refused, 12u);
 }
 
+TEST(CurveClip, TheGateAllowsForACoefficientFloat32HoldsOnlyBelowItsNormalRange) {
+  // A scene map whose x coefficient float32 holds only as a subnormal (4.49 * 2^-149, narrowed by
+  // up to 2^-150, far past the relative 2^-24 the gate's other terms allow). A draw re-based about
+  // q0 near 2.5e38 composes the coefficient in double with q0 before narrowing, so its images move
+  // from the plain map's by up to 2^-150 |q0|. The rectangle (F, 0) -> (F, 1) -> (L, 1) -> (L, 0),
+  // its closing edge 4.7 units long under a zoom of 2^22 about F's image: the stroker closes it
+  // re-based about F, so the gate passes it and the clip returns its seam (the final review's case).
+  const double c = 4.49 * 0x1p-149, F = 2.5e38, L = 7.159314638194704e37;
+  Mat4 lifted = kIdentity;  // the scene map, in double
+  lifted[0] = c;
+  Mat4 m = kIdentity;  // the view's zoom about F's image
+  m[0] = 0x1p22 * c, m[5] = 0x1p22, m[12] = -0x1p22 * c * F;
+  const auto p = open_polyline({{F, 0}, {F, 1}, {L, 1}, {L, 0}});
+  std::vector<CutSeam> seams;
+  const auto cut = clip_curve(p, bounds_of(*p), m, narrowed_transform(lifted), curve_clip_half_extents({16, 16}),
+                              nullptr, nullptr, &seams);
+  ASSERT_NE(cut, p);  // cut: its sides leave the box
+  CutSeam probe;
+  probe.first = {F, 0};
+  probe.last = {L, 0};
+  const std::array<double, 2> q0{F, 0};
+  const std::array<double, 6> r = rebased_affine(affine2(lifted), q0);
+  const curve::Affine rm{float(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])};
+  ASSERT_TRUE(rebased_seam_closes(probe, rm, q0));
+  EXPECT_EQ(seams.size(), 1u);
+}
+
 TEST(CurveClip, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
   // The other direction of the re-based decision: the rectangle with its sides at local x
   // 2^19 + 1/32 - 4e-7 and 2^19 + 1/32 + 4e-7, which float32 (a step of 1/16 there) narrows to
