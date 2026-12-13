@@ -170,6 +170,9 @@ struct Barrier {
     };
     Kind kind = Pipeline;
     Dep dep;
+    // The Oracle's full dependency, marked where it is lowered: the full-dependency counts read this mark, never the
+    // value, since a merged list head (lowerListHead) may be as wide as a full dependency and is not one.
+    bool full = false;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
 

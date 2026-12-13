@@ -141,7 +141,7 @@ TEST(Lowering, OracleHasAFullDependencyBeforeEveryPass) {
             uint32_t passes = 0, full = 0;
             for (const auto& c : cmds) {
                 if (c.kind == detail::Command::Pass) ++passes;
-                if (c.kind == detail::Command::Barrier && c.barrier.dep == detail::kFullDep) ++full;
+                if (c.kind == detail::Command::Barrier && c.barrier.full) ++full;
             }
             EXPECT_GE(full, passes);
         }
@@ -149,7 +149,7 @@ TEST(Lowering, OracleHasAFullDependencyBeforeEveryPass) {
         std::vector<detail::Command> cmds;
         for (uint32_t l = 0; l < g.lists.size(); ++l)
             detail::lowerList(cmds, g, d, l, SyncMode::Derived, Mutation::None, seeds);
-        for (const auto& c : cmds) EXPECT_FALSE(c.kind == detail::Command::Barrier && c.barrier.dep == detail::kFullDep);
+        for (const auto& c : cmds) EXPECT_FALSE(c.kind == detail::Command::Barrier && c.barrier.full);
     }
 }
 

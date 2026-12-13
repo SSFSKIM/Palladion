@@ -225,10 +225,10 @@ Memo& Memo::process() {
 
 namespace {
 
-Command barrierCommand(Barrier::Kind kind, const Dep& dep) {
+Command barrierCommand(Barrier::Kind kind, const Dep& dep, bool full = false) {
     Command c;
     c.kind = Command::Barrier;
-    c.barrier = {kind, dep};
+    c.barrier = {kind, dep, full};
     return c;
 }
 
@@ -278,10 +278,10 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
     }
     if (mode == SyncMode::Oracle) {
         if (d.api == Api::Vulkan) {
-            out.push_back(barrierCommand(Barrier::Pipeline, kFullDep));
+            out.push_back(barrierCommand(Barrier::Pipeline, kFullDep, true));
         } else if (ps.encoder != Encoder::None) {
-            out.push_back(barrierCommand(Barrier::Consumer, kFullDep));
-            if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep));
+            out.push_back(barrierCommand(Barrier::Consumer, kFullDep, true));
+            if (!ps.beginsEncoder) out.push_back(barrierCommand(Barrier::Encoder, kFullDep, true));
         }
     } else {
         Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder];
@@ -324,7 +324,7 @@ void lowerUploadBatch(std::vector<Command>& out, Api api, SyncMode mode, Mutatio
     if (mutation == Mutation::Upload && mode != SyncMode::Oracle) return;
     const Dep dep{kStageCopy, kAccCopyWrite, kStagesAll, kAccDevice & ~kAccWrites};
     out.push_back(barrierCommand(api == Api::Vulkan ? Barrier::Pipeline : Barrier::Producer,
-                                 mode == SyncMode::Oracle ? kFullDep : dep));
+                                 mode == SyncMode::Oracle ? kFullDep : dep, mode == SyncMode::Oracle));
 }
 
 }  // namespace palladion::gpu::detail

@@ -448,7 +448,7 @@ public:
     VkImageView attachView(VkTex&, uint32_t level, uint32_t layer);
     CmdSet takeSet();
     void giveSet(CmdSet);
-    void recordBarrier(VkCommandBuffer, const Dep&);
+    void recordBarrier(VkCommandBuffer, const Barrier&);
     // A validation message. One raised while the device opens, before the core exists, is counted against the first
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
@@ -1280,7 +1280,7 @@ std::shared_ptr<NativeUpload> VkBackend::recordUpload(const UploadRec& up, std::
 void VkBackend::recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups) {
     for (const Command& c : cmds) {
         if (c.kind == Command::Barrier) {
-            recordBarrier(cb, c.barrier.dep);
+            recordBarrier(cb, c.barrier);
         } else if (c.kind == Command::Upload) {
             const UploadRec& u = ups[c.pass];
             VkBuffer src = reinterpret_cast<VkBuffer>(u.staging.buffer);
@@ -1675,18 +1675,18 @@ void VkBackend::giveSet(CmdSet s) {
     freeSets.give(s);
 }
 
-void VkBackend::recordBarrier(VkCommandBuffer cb, const Dep& d) {
+void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
+    const Dep& d = br.dep;
     VkMemoryBarrier2 mb{VK_STRUCTURE_TYPE_MEMORY_BARRIER_2};
+    if (br.full) full.fetch_add(1);  // the Oracle's, by its mark (a merged list head as wide is not one)
     if (d == kFullDep) {
         mb.srcStageMask = mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
         mb.srcAccessMask = mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
-        full.fetch_add(1);
     } else {
         mb.srcStageMask = vkStages(d.srcStages);
         mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
         mb.dstStageMask = vkStages(d.dstStages);
         mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
-        if (d.srcStages == kStagesAll && (d.dstStages & kStagesAll) == kStagesAll) full.fetch_add(1);
         if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
     }
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1707,7 +1707,7 @@ VkList::~VkList() {
 
 void VkList::barriers(std::span<const Command> cmds) {
     for (const Command& c : cmds)
-        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier.dep);
+        if (c.kind == Command::Barrier) b.recordBarrier(set.cb, c.barrier);
 }
 
 void VkList::bind(VkPipe& p, const void* push, uint32_t bytes) {
@@ -1959,7 +1959,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         if (!s.end.empty()) {
             CmdSet g = takeSet();
             for (const Command& c : s.end)
-                if (c.kind == Command::Barrier) recordBarrier(g.cb, c.barrier.dep);
+                if (c.kind == Command::Barrier) recordBarrier(g.cb, c.barrier);
             vkEndCommandBuffer(g.cb);
             add(g.cb);
             f.glue.push_back(g);

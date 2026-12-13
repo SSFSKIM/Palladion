@@ -459,9 +459,7 @@ void TraceDevice::Backend::submit(const std::shared_ptr<const detail::Submission
     uint64_t fulls = 0;
     const auto count = [&](const std::vector<detail::Command>& cs) {
         for (const detail::Command& c : cs)
-            if (c.kind == detail::Command::Barrier && c.barrier.dep.srcStages == detail::kStagesAll &&
-                (c.barrier.dep.dstStages & detail::kStagesAll) == detail::kStagesAll)
-                ++fulls;
+            if (c.kind == detail::Command::Barrier && c.barrier.full) ++fulls;  // by the Oracle's mark, never by value
     };
     for (const detail::SegmentRec& sg : rec->segments) {
         for (const auto& list : sg.lists) count(list);

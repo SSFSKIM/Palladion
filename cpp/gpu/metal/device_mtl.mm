@@ -410,8 +410,8 @@ public:
     void giveBack(id<MTL4CommandAllocator>, std::vector<Piece>&, id<MTL4ArgumentTable>, std::vector<id<MTLBuffer>>&);
     uint32_t takeTimestamp();
     void giveBackTimestamps(const std::vector<std::pair<uint32_t, uint32_t>>& entries);  // (pass, entry)
-    void countBarrier(const Dep& d) {
-        if (d == kFullDep) full.fetch_add(1);
+    void countBarrier(const Barrier& br) {
+        if (br.full) full.fetch_add(1);  // the Oracle's, by its mark, never by value
     }
 
     id<MTLDevice> device;
@@ -1400,7 +1400,7 @@ void MtlList::barrier(const Barrier& br) {
     const MTL4VisibilityOptions vis = (br.dep.srcAccess & kAccWrites) ? MTL4VisibilityOptionDevice : MTL4VisibilityOptionNone;
     MTLStages before = mtlStages(br.dep.dstStages) & own;
     if (!before) before = own;
-    b.countBarrier(br.dep);
+    b.countBarrier(br);
     if (br.kind == Barrier::Consumer) {
         const MTLStages after = br.dep == kFullDep ? kWriterStages : mtlStages(br.dep.srcStages);
         if (after) [encoder barrierAfterQueueStages:after beforeStages:before visibilityOptions:vis];
@@ -1623,7 +1623,7 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
                               std::span<const UploadRec> ups) {
     for (const Command& c : cmds) {
         if (c.kind == Command::Barrier) {
-            countBarrier(c.barrier.dep);
+            countBarrier(c.barrier);
             const MTLStages after = c.barrier.dep == kFullDep ? kWriterStages : mtlStages(c.barrier.dep.srcStages);
             const MTLStages before = mtlStages(c.barrier.dep.dstStages);
             if (c.barrier.kind == Barrier::Producer)
