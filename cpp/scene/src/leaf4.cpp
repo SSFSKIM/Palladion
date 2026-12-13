@@ -158,6 +158,11 @@ void Leaf4Hasher::flush(std::size_t blocks, bool all, Hash* out) {
 
 void Leaf4Hasher::hash(std::size_t records, std::span<const std::size_t> leaves, const RecordEncoder& encode,
                        Hash* out) {
+  // Nothing staged survives a call: an encoder that threw left its leaves behind (capacity kept).
+  for (Bucket& b : buckets_) {
+    b.bytes.clear();
+    b.at.clear();
+  }
   constexpr std::size_t kWindowLeaves = kWindowRecords / kLeafRecords;
   for (std::size_t w = 0; w < leaves.size(); w += kWindowLeaves) {
     const std::size_t end = std::min(leaves.size(), w + kWindowLeaves);

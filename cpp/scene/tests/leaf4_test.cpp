@@ -15,6 +15,7 @@
 #include <map>
 #include <random>
 #include <sstream>
+#include <stdexcept>
 
 #include "blake3_many.h"
 #include "palladion/scene/leaf4.h"
@@ -143,6 +144,25 @@ TEST(SceneLeaf4, ALeafOverOneChunkOrAloneOrShortGoesThroughThePublicHasher) {
   EXPECT_EQ(c.many, 0u);
   const std::size_t some[] = {0, 3, 7, 8, 300, 1023};  // leaves chosen out of order of block count
   expect_batched_equals_public(4100, mixed_len, nullptr, some);
+}
+
+TEST(SceneLeaf4, AnEncoderThatThrowsLeavesNothingStagedForTheNextCall) {
+  // Review finding: a throw after leaves are staged left their bytes and slots in the
+  // accumulators, which the next call then flushed into its own output (an index of the earlier
+  // call's, perhaps past the end of a shorter request).
+  Leaf4Hasher h;
+  const RecordEncoder throwing = [](std::size_t r, std::uint8_t* p) {
+    if (r >= 600) throw std::runtime_error("encoder");
+    return synthetic(r, p, adv_g4_len);
+  };
+  std::vector<Hash> out(leaf4_count(1000));
+  EXPECT_THROW(h.hash_all(1000, throwing, out.data()), std::runtime_error);
+  const RecordEncoder enc = [](std::size_t r, std::uint8_t* p) { return synthetic(r, p, mixed_len); };
+  // The shorter request's output inside a larger, zeroed buffer: nothing is written past its leaves.
+  std::vector<Hash> buffer(leaf4_count(1000));
+  h.hash_all(9, enc, buffer.data());
+  for (std::size_t l = 0; l < buffer.size(); ++l)
+    EXPECT_EQ(buffer[l], l < leaf4_count(9) ? leaf4(9, l, enc) : Hash{}) << "slot " << l;
 }
 
 // -- goldens ----------------------------------------------------------------------------------------
