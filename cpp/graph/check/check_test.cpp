@@ -879,6 +879,32 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
   EXPECT_EQ(v.by_job, u.by_job);
   EXPECT_EQ(v.by_all, u.by_all);
   EXPECT_TRUE(v.undispatched.empty());
+  // The per-run digests: every run once, acceptance then coverage, in order, with its kinds; only the hardware-rounding
+  // kinds' runs are tagged hardware. (The trace device's captures are not the same bytes from pass to pass, so equal
+  // digests, salted against shipped, are graph-check's to show, on a GPU.)
+  const std::vector<::palladion::graph::check::Run> acc = acceptance_runs(), cov = coverage_runs();
+  ASSERT_EQ(u.runs.size(), acc.size() + cov.size());
+  ASSERT_EQ(v.runs.size(), u.runs.size());
+  for (std::size_t i = 0; i < u.runs.size(); ++i) {
+    const std::string& name = i < acc.size() ? acc[i].name : cov[i - acc.size()].name;
+    EXPECT_EQ(u.runs[i].name, name);
+    EXPECT_EQ(u.runs[i].coverage, i >= acc.size()) << name;
+    EXPECT_EQ(v.runs[i].name, name);
+    EXPECT_EQ(v.runs[i].kinds, u.runs[i].kinds) << name;
+    EXPECT_FALSE(u.runs[i].kinds.empty()) << name;
+    const bool hw = name.find(".hw8.") != std::string::npos || name.find(".hw16.") != std::string::npos;
+    if (u.runs[i].coverage) EXPECT_EQ(u.runs[i].hardware, hw) << name;
+  }
+  // The kinds only the coverage runs dispatch: no acceptance run (each compared with the CPU's model) reaches them.
+  std::set<std::string> by_job, only;
+  for (const auto& r : u.runs)
+    if (!r.coverage) by_job.insert(r.kinds.begin(), r.kinds.end());
+  for (const auto& r : u.runs)
+    for (const std::string& k : r.kinds)
+      if (r.coverage && !by_job.count(k)) only.insert(k);
+  std::string list;
+  for (const std::string& k : only) list += " " + k;
+  std::printf("kinds only the coverage runs dispatch:%s\n", list.c_str());
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

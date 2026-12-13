@@ -201,6 +201,21 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
     EXPECT_EQ(v.by_all, v.held);
     EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " salted pipelines no run dispatched";
     EXPECT_EQ(v.digest, u.digest) << "the salted class wrote other bytes than the shipped one";
+    // Each run's digest, in run order, with its kinds and whether a hardware-rounding kind (the target's own pack) ran,
+    // so two executors' logs compare line by line; the salted run must equal the shipped one on this executor.
+    ASSERT_EQ(v.runs.size(), u.runs.size());
+    for (std::size_t i = 0; i < u.runs.size(); ++i) {
+      const Dispatched::RunDigest &a = u.runs[i], &b = v.runs[i];
+      EXPECT_EQ(b.name, a.name);
+      EXPECT_EQ(b.digest, a.digest) << a.name << ": the salted run wrote other bytes than the shipped one";
+      std::string kinds;
+      for (const std::string& k : a.kinds) kinds += (kinds.empty() ? "" : ",") + k;
+      std::printf("graph-check run digest %zu/%zu %s (%s run): %016llx, salted %s; %s; kinds %s\n", i + 1,
+                  u.runs.size(), a.name.c_str(), a.coverage ? "coverage" : "acceptance",
+                  (unsigned long long)a.digest, b.digest == a.digest ? "equal" : "DIFFERS",
+                  a.hardware ? "hardware rounding (the target's own pack)" : "no hardware-rounding kind",
+                  kinds.c_str());
+    }
     std::printf("graph-check salted copy under validation, salt 0x%08x: %zu of %zu pipelines salted, %zu dispatched; "
                 "digest %016llx, the shipped class's %016llx\n",
                 kFixedSalt, salted, decls.size(), v.by_all, (unsigned long long)v.digest, (unsigned long long)u.digest);

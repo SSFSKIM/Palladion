@@ -266,7 +266,7 @@ Dispatched dispatch_every(const Exec& ex) {
   out.distinct = distinct.size();
   std::set<std::pair<std::string, std::string>> used;
   std::uint64_t h = 0xcbf29ce484222325ull;
-  const auto run_all = [&](const std::vector<Run>& runs) {
+  const auto run_all = [&](const std::vector<Run>& runs, bool coverage) {
     for (const Run& r : runs) {
       const auto t0 = std::chrono::steady_clock::now();
       const Outcome o = execute(ex, r);
@@ -276,6 +276,18 @@ Dispatched dispatch_every(const Exec& ex) {
       for (std::size_t k = 0; k < o.implementations.size(); ++k) used.insert({o.kinds[k], o.implementations[k]});
       h = fnv(h, r.name.data(), r.name.size());
       for (const Capture& c : o.captures) h = fnv(h, c.bytes.data(), c.bytes.size());
+      Dispatched::RunDigest d;
+      d.name = r.name;
+      d.coverage = coverage;
+      d.digest = fnv(0xcbf29ce484222325ull, r.name.data(), r.name.size());
+      for (const Capture& c : o.captures) d.digest = fnv(d.digest, c.bytes.data(), c.bytes.size());
+      std::set<std::string> kinds;
+      for (std::size_t k = 0; k < o.implementations.size(); ++k)
+        kinds.insert(k < o.kinds.size() && !o.kinds[k].empty() ? o.kinds[k] : "fused:" + o.implementations[k]);
+      for (const std::string& k : kinds)
+        d.hardware = d.hardware || k.find(".hw8.") != std::string::npos || k.find(".hw16.") != std::string::npos;
+      d.kinds.assign(kinds.begin(), kinds.end());
+      out.runs.push_back(std::move(d));
     }
   };
   const auto count = [&] {
@@ -284,9 +296,9 @@ Dispatched dispatch_every(const Exec& ex) {
       if (const auto* p = set.of(kind, id)) n += p->size();
     return n;
   };
-  run_all(acceptance_runs());
+  run_all(acceptance_runs(), false);
   out.by_job = count();
-  run_all(coverage_runs());
+  run_all(coverage_runs(), true);
   out.by_all = count();
   out.digest = h;
   for (const auto& [name, ps] : all) {

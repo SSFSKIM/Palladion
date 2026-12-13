@@ -84,6 +84,18 @@ struct Dispatched {
   std::size_t by_all = 0;    // dispatched by the acceptance runs and the coverage runs together
   std::vector<std::string> undispatched;  // the labels of those no run dispatched
   std::uint64_t digest = 0;  // FNV-1a over every run's name and captured bytes, in order (equal across salts)
+  /// Each run on its own, in the order run (the acceptance runs, then the coverage runs): its name, the FNV-1a of its
+  /// name and captured bytes from a fresh seed, and the kinds its works took (sorted; a fused form as "fused:<form>",
+  /// which the job's filter leaves whole), so two executors' lines compare run by run. `hardware`: a kind of the
+  /// target's own pack (fused_hw8, fused_hw16) ran.
+  struct RunDigest {
+    std::string name;
+    bool coverage = false;
+    std::uint64_t digest = 0;
+    std::vector<std::string> kinds;
+    bool hardware = false;
+  };
+  std::vector<RunDigest> runs;
   double first_ms = 0;       // the first run's wall time: a creation left undone would land here
   std::string error;         // the first run that failed, and why
 };
