@@ -68,7 +68,7 @@ def grid():
 
 
 def build_scene(rp, case):
-    from palladion import Dot, FadeIn, Indicate, VGroup
+    from palladion import Dot, FadeIn, FadeOut, Indicate, VGroup
     from palladion.theme import constants as C
     from palladion.timeline import Parallel, Scene, Sequential, Wait
     from palladion.timeline.composition import AnimationGroup, LaggedStart, LaggedStartMap, Succession
@@ -96,7 +96,8 @@ def build_scene(rp, case):
     s = Scene(fps=case["fps"])
     s.add(*(objs[o] for o in case["add"]))
     env = {"AnimationGroup": AnimationGroup, "Succession": Succession, "LaggedStart": LaggedStart,
-           "LaggedStartMap": LaggedStartMap, "Wait": Wait, "Indicate": Indicate, "FadeIn": FadeIn, "VGroup": VGroup,
+           "LaggedStartMap": LaggedStartMap, "Wait": Wait, "Indicate": Indicate, "FadeIn": FadeIn, "FadeOut": FadeOut,
+           "VGroup": VGroup,
            "RIGHT": C.RIGHT, "UP": C.UP, "Sequential": Sequential, "Parallel": Parallel, **objs}
     s.timeline = eval(rp.form(case), {"__builtins__": {}}, env)  # noqa: S307  the grid's own text
     return s, objs
@@ -181,9 +182,9 @@ def run(rp, case, pld_ir):
     return ("differs", bad) if bad else ("match", gap)
 
 
-TOL = 1e-9  # golden.TOL: the release's centre is its points' bounding box, the build's a translation plus a fixed
-# offset, and the stroke's width is carried in the engine's units, so the two round apart by ulps (the c3-sdk test
-# prints the grid's largest such gap); a step is 0.1 at the grid's 10 fps
+TOL = 1e-9  # golden.TOL: the two sides sum the same steps in a different order (the release's centre from its points'
+# bounding box, the build's a translation plus a fixed offset; the stroke's width in the engine's units), so they
+# round apart by ulps, 8.9e-16 at most over the grid (the c3-sdk test prints it); a step is 0.1 at the grid's 10 fps
 
 
 def compare(rel, value, y_x, bstep):
