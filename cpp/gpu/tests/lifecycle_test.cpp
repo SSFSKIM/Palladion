@@ -10,9 +10,7 @@
 // and by what name) and the counts it changes are predicted by the model below, written from gpu.h's sentences; the
 // core and the model agree on every operation or the sequence is a finding. Where gpu.h leaves an outcome unstated the
 // model says so instead of guessing: the case is logged (with the shortest sequence that reaches it), the core's
-// answer is adopted so that the sequence can go on, and the case is printed as a finding against gpu.h. Where this
-// file states a rule gpu.h does not yet state, the rule is marked PROPOSED and is a finding against gpu.h until gpu.h
-// states it.
+// answer is adopted so that the sequence can go on, and the case is printed as a finding against gpu.h.
 //
 // After every operation: no allocation was freed while a native list or an incomplete submission named it, no bad
 // free, no budget credited past its charge; onDone delivered at most once per recording and exactly when the model
@@ -487,7 +485,8 @@ public:
             if (w_.fine && !m.atRecord) {  // a recording refused at record has no lists to open (below)
                 // A list's first pass, on a live recording and (refused, counting nothing) on a stopped one.
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
-                    if (!m.begun[l] && !m.ended[l] && int(t.listSeg[l]) >= m.next) c.push_back({K::Begin, int(r), int(l)});
+                    if (!m.begun[l] && !m.ended[l] && int(t.listSeg[l]) >= m.next)
+                        c.push_back({K::Begin, int(r), int(l)});
                 if (live && has(K::OpenWrong) && !m.begun[0]) c.push_back({K::OpenWrong, int(r)});
                 // A list's end, and on a live recording also before its pass is recorded (refused).
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
@@ -794,8 +793,8 @@ private:
         }
         if (t.producedProduct >= 0) {
             const MProduct& p = mp_[t.producedProduct];
-            // PROPOSED (gpu.h, Product: "components produced by one recording", with no refusal stated): a producer
-            // binds every component of its product, or it is refused by the product's name.
+            // gpu.h, Bindings: "a graph that binds a product produced binds every component of it (refused by the
+            // product's name and the component left out)".
             if (t.producedComps.size() != w_.products[t.producedProduct].size())
                 reasons.push_back({"a producer of some components", prods_[t.producedProduct]->label()});
             // gpu.h, Bindings: "a produced slot's product is one nothing has produced or one whose producer failed".
@@ -1003,10 +1002,9 @@ private:
                     refuse(ref.rec, "carried slot");
                 }
             }
-            // PROPOSED (gpu.h states the read case only): a segment that writes a carried slot is refused, by the
-            // slot and the reader's recording, until the slot's last writing segment and every earlier graph's segment
-            // that reads what the slot holds are submitted; a reader whose recording stopped (or failed) before
-            // submitting it never runs and does not count.
+            // gpu.h, Synchronisation: a segment "that writes a carried slot before the slot's last writing segment and
+            // every earlier graph's segment that reads what the slot holds are submitted" is refused; "a reader whose
+            // recording stopped before submitting it never runs, and does not count".
             if (t.carries && t.keptFirstWrite == int(s)) {
                 const SegRef wtr = m.carriedWriter;
                 if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg) {

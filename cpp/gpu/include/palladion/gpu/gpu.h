@@ -57,7 +57,10 @@
 //      use that reads names the writes, and a write names them all, the earlier graph's readers included. Neither is
 //      a full barrier;
 //    - a segment that reads a product, or a carried slot, whose last writing segment has not been submitted is
-//      refused at submit (submission order puts the producer first; arranging it is N4's);
+//      refused at submit (submission order puts the producer first; arranging it is N4's); so is one that writes a
+//      carried slot before the slot's last writing segment and every earlier graph's segment that reads what the slot
+//      holds are submitted, since no dependency orders a read that comes later in submission order (a reader whose
+//      recording stopped before submitting it never runs, and does not count);
 //    - resident memory: nothing after a mapped write; after a staged copy, one dependency at the head of the submission
 //      that carries the upload batch, or one wait on the transfer queue;
 //    - an encoder surface: the hand-off (below).
@@ -316,8 +319,8 @@ enum class ProductState : uint8_t {
     Empty,      // nothing has produced it
     Producing,  // a recording binds it `produced`; complete when the segment holding its last write settles
     Complete,   // readable: immutable from then on
-    Failed,     // its producing segment failed, was rejected or invalidated, or its producer stopped before submitting the
-                // segment holding its last write; a later recording may produce it again
+    Failed,     // its producing segment failed, was rejected or invalidated, or its producer stopped before
+                // submitting the segment holding its last write; a later recording may produce it again
     Refused,    // its budget refused its memory
 };
 // A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
@@ -653,7 +656,8 @@ private:
 //    dropped it: a kept slot whose last write lies in a segment that will never be submitted is no longer kept), at the
 //    same size; a recording refused at record is not the frame's previous recording;
 //  - a read-only product slot's size or description equals its component's; a produced slot's product is one nothing
-//    has produced or one whose producer failed;
+//    has produced or one whose producer failed, and a graph that binds a product produced binds every component of it
+//    (refused by the product's name and the component left out);
 //  - every plane of a surface is named by the same HandOff pass.
 struct SlotBinding {
     std::shared_ptr<Product> product;
@@ -665,8 +669,8 @@ struct Bindings {
     std::vector<SlotBinding> slots;  // indexed like the graph's slots; frame-local slots' entries are unused
 };
 
-// Refused and Dropped are terminal and say why the recording stopped; Done is reached only from Submitted. A recording a
-// segment of which failed or was rejected is Refused when it has segments not yet submitted (refusal() names the
+// Refused and Dropped are terminal and say why the recording stopped; Done is reached only from Submitted. A recording
+// a segment of which failed or was rejected is Refused when it has segments not yet submitted (refusal() names the
 // segment); with every segment submitted it stays Submitted, and is Done at its last segment's completion.
 enum class RecordingState : uint8_t {
     Recording,  // lists open, segments being submitted
@@ -825,11 +829,12 @@ enum class NativeSafety : uint8_t { Undeclared, MutationSafe };
 
 // One command list of a recording, recorded by one thread. The lists of a recording are recorded in any order, on any
 // threads, at once (tests: Differential.DerivedEqualsOracleOnManyThreads records a segment's lists on threads of their
-// own); within a list, passes are opened in graph order (Recording.PassesOpenInGraphOrderAndAsDeclared). Opening a pass out of
-// order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
-// recording Refused). Opening a pass of a recording that has stopped gives null (false for the calls that answer
-// bool) and counts nothing: a cancel may race a recorder. Level, layer and area are arguments of recording and no part of the graph, whose use names the
-// whole slot, so they change no dependency. Every pointer it hands out is valid until the pass's end().
+// own); within a list, passes are opened in graph order (Recording.PassesOpenInGraphOrderAndAsDeclared). Opening a pass
+// out of order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and
+// the recording Refused). Opening a pass of a recording that has stopped gives null (false for the calls that answer
+// bool) and counts nothing: a cancel may race a recorder. Level, layer and area are arguments of recording and no part
+// of the graph, whose use names the whole slot, so they change no dependency. Every pointer it hands out is valid until
+// the pass's end().
 class List {
 public:
     virtual ~List() = default;
@@ -989,14 +994,15 @@ public:
     // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
     // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero when a segment
-    // cannot be submitted. Of a recording that has stopped (Refused or Dropped), no error is counted and nothing changes:
-    // its stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending recording
-    // and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A
-    // segment cannot be submitted out of order, already submitted, with a list not ended, reading a product or carried
-    // slot whose last writing segment has not been submitted, or writing a carried Readback slot before the onSegment
-    // hook of the segment holding its last earlier write has returned: the CPU reads that slot there, between graphs.
-    // That refusal names the slot, the refused segment and the earlier writer's segment; Recording::settled says when
-    // it would pass, and a submit from inside that hook is refused.
+    // cannot be submitted. Of a recording that has stopped (Refused or Dropped), no error is counted and nothing
+    // changes: its stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending
+    // recording and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its
+    // state. A segment cannot be submitted out of order, already submitted, with a list not ended, reading a product or
+    // carried slot whose last writing segment has not been submitted, writing a carried slot before an earlier graph's
+    // reader of what it holds is submitted (Synchronisation, above), or writing a carried Readback slot before the
+    // onSegment hook of the segment holding its last earlier write has returned: the CPU reads that slot there, between
+    // graphs. That refusal names the slot, the refused segment and the earlier writer's segment; Recording::settled
+    // says when it would pass, and a submit from inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have

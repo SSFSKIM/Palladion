@@ -3877,7 +3877,8 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             }
             if (!why.empty()) {
                 // gpu.h, Device::submit: a stopped recording counts nothing and keeps its state (its stop said why); a
-                // Submitted or Done one counts the error and names it, keeping its state; one still Recording is Refused.
+                // Submitted or Done one counts the error and names it, keeping its state; one still Recording is
+                // Refused.
                 if (st == RecordingState::Submitted || st == RecordingState::Done) {
                     r->countError("submit: " + why);
                     if (r->refusal_.empty()) r->refusal_ = "submit: " + why;
