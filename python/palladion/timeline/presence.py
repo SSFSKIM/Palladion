@@ -937,8 +937,10 @@ class PresenceMixin:
         edge's window, `compile._proved_frames`) answer where they settle every pair, two
         windows apart or both one same frame; only a node with two instants the tree leaves
         unsettled reads the solve, through the step-3 read's entry (`Compiler._read_solve`,
-        held by the end check, `check_solve`), and only where a solver is found. Under
-        Manim's frame clock no solve is read (the solve page's B1): instants alone."""
+        held by the end check, `check_solve`). Where no solver answers, a compile for a build
+        is refused (`solve.NoSolverAnswered`, as an order's is) and any other compile keeps the
+        frames the tree proves. Under Manim's frame clock no solve is read (the solve page's
+        B1): instants alone."""
         from . import solve
 
         keys = {}
@@ -952,13 +954,17 @@ class PresenceMixin:
             settled = all(a is not None and b is not None
                           and (a[1] < b[0] or b[1] < a[0] or a[0] == a[1] == b[0] == b[1])  # apart, or one frame
                           for i, a in enumerate(ws) for b in ws[i + 1:])
-            if settled or solve.tool() is None or self.__dict__.get("_solver_missing"):
-                return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
-            try:
-                if self._frames(need=False) is None:
-                    return {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
-            except solve.SolverMissing:
-                return {}
+            proved = {k: w[0] for k, w in windows.items() if w is not None and w[0] == w[1]}
+            if settled:
+                return proved
+            missing = solve.tool() is None or self.__dict__.get("_solver_missing")
+            if self.for_build:  # a build's wire never rests on a comparison no solver answered, as an order's
+                if missing:
+                    self.__dict__["_asked_solve"] = True
+                    raise solve.NoSolverAnswered(solve.why_missing())
+                self._frames(need=False)  # NoSolverAnswered where none answers (another schema's included)
+            elif missing or self._frames(need=False) is None:
+                return proved  # a compile not built from: the tree's frames, else the instants
         return {k: self.solved_frame(ev.interval, ev.which) for k, ev in keys.items()}
 
     def _rank_window(self, ev) -> tuple | None:

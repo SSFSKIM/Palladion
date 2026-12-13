@@ -490,3 +490,42 @@ def test_an_unchanged_model_rank_asks_no_frame(counted_solver) -> None:
     s.timeline = TL.Sequential(P.Indicate(a).at(1))
     got = _rank_frames_of(A.wire(s, A.MODEL))
     assert counted_solver == [] and got == {}
+
+
+def _anchored_handoff():
+    """The high read's case for a build: b placed at the end of `FadeTransform(a, b)` and at
+    the start of `FadeTransform(b, c).at(1)`, which only the solve puts on one frame (an
+    anchor: the tree proves neither), in a compile no order asks a solve of."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, b), P.FadeTransform(b, c).at(1), TL.Wait(1))
+    return s
+
+
+@pytest.mark.parametrize("solver", ["missing", "no answer", "another schema"])
+def test_a_build_whose_rank_needs_a_solve_none_answers_is_refused(monkeypatch, tmp_path, solver) -> None:
+    """A compile for a build never returns a wire whose rank steps rest on a comparison no
+    solver answered: it raises `NoSolverAnswered`, as an order's does, whether no solver is
+    found, the one found answers nothing, or it is of another schema. A compile not built
+    from keeps the tree's frames and returns its wire."""
+    from .test_solve import _other_schema
+
+    if solver == "missing":
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    elif solver == "no answer":
+        monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+
+        def none(wire):
+            raise solve.SolverMissing("the stand-in answers nothing")
+
+        monkeypatch.setattr(solve, "solved_frames", none)
+    else:
+        monkeypatch.setenv("PALLADION_PLD_IR", _other_schema(tmp_path))
+    with pytest.raises(solve.NoSolverAnswered):
+        _anchored_handoff().to_wire(for_build=True)
+    if solver != "another schema":  # outside a build another schema's refusal is raised (B7)
+        _anchored_handoff().to_wire()
