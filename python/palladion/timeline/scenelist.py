@@ -883,7 +883,9 @@ class TransformMatchingShapes(AnimationGroup):
     Manim's family order, read at the play's start) are sorted by `key(part)` into one
     `VGroup` per key, in order of first appearance; the groups whose key the target's parts
     share go into `ts` and the rest into `fs`, each in the order Python's `set`
-    intersection and difference give, as Manim's do over the same keys. The group a play
+    intersection and difference give, as Manim's do over the same keys; with `ordered`, in
+    the source's order, as the SDK's hand-over gives its own (its keys hash through strings,
+    so a set's order would follow the hash seed). The group a play
     adds is `Group(ts, fs)` (with `fade_transform_mismatches`, `fs` inside a
     `FadeTransformPieces`' group); a `FadeIn` of a copy of the target's unmatched parts
     introduces that copy unless a mismatch keyword is given. With `key_map`, each entry
@@ -898,9 +900,9 @@ class TransformMatchingShapes(AnimationGroup):
 
     def __init__(self, mobject, target_mobject, *, transform_mismatches: bool = False,
                  fade_transform_mismatches: bool = False, key_map=None, key=None, parts=None, run_time: float = 1.0,
-                 item=None, label=None, **_):
+                 item=None, label=None, ordered: bool = False, **_):
         self.source, self.to_add = mobject, target_mobject
-        self._key, self._parts = key, parts
+        self._key, self._parts, self._ordered = key, parts, ordered
         named = lambda suffix: None if label is None else f"{label}{suffix}"  # noqa: E731
         self._named = named
         opaque = key is None
@@ -954,9 +956,13 @@ class TransformMatchingShapes(AnimationGroup):
                 self._shape_groups.append(Made(self._named(f".k{i}"), "VGroup", animation=self))
             shape[k] = self._shape_groups[i]
             shape[k].members = tuple(members)
-        # in the source's order, as the SDK's hand-over orders its groups (`morph.matching`): Manim's
-        # set operations order by its keys' hashes, which here would follow the string hash's seed
-        self.ts.members = tuple(shape[k] for k in source_map if k in target_map)
+        if self._ordered:  # the SDK's keys hash through strings, so a set's order would follow the hash seed
+            matched = [k for k in source_map if k in target_map]
+            unmatched = lambda: [k for k in source_map if k not in target_map]  # noqa: E731
+        else:
+            matched = set(source_map).intersection(target_map)
+            unmatched = lambda: set(source_map).difference(target_map)  # noqa: E731
+        self.ts.members = tuple(shape[k] for k in matched)
         if self.km is not None:
             mapped = []
             for k1, k2 in self.key_map.items():
@@ -967,7 +973,7 @@ class TransformMatchingShapes(AnimationGroup):
             self.km.members = tuple(mapped)
             if not mapped:  # Manim makes no FadeTransformPieces: the play's group goes without it
                 self.mobject.members = tuple(m for m in self.mobject.members if m is not self._kmp)
-        self.fs.members = tuple(shape[k] for k in source_map if k not in target_map)
+        self.fs.members = tuple(shape[k] for k in unmatched())
         scene._members_changed()
 
     def clean_up_from_scene(self, scene, remover: bool = False) -> None:
@@ -2284,7 +2290,7 @@ def _animation_of(item, names, label, classify=None):
         return TransformMatchingShapes(item.mobject, item.target_mobject, run_time=run_time,
                                        transform_mismatches=bool(getattr(item, "transform_mismatches", False)),
                                        fade_transform_mismatches=bool(getattr(item, "fade_transform_mismatches", False)),
-                                       key_map=key_map, key=key, **common)
+                                       key_map=key_map, key=key, ordered=key is not None, **common)
     if "AnimationGroup" in names and not item.animations:  # the SDK plays an empty group, at whose begin Manim raises
         return EmptyGroup(run_time=run_time, **common)
     if "AnimationGroup" in names:
