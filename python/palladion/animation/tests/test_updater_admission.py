@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
+import threading
 import types
 import weakref
 
@@ -317,6 +318,18 @@ def test_clause_1_an_attribute_set_on_the_carrier_itself_through_a_weak_referenc
     ref = weakref.ref(d)
     d.add_updater(lambda m: (setattr(ref(), "seen", True), m.set_x(1.0)))
     refused(scene(d, timeline=Sequential(Wait(1))), 1, r"it changes Dot\['d'\] on the object itself")
+
+
+def test_clause_1_a_touched_object_holding_a_value_no_comparison_reads(suspending):
+    """A real handle the step touches is compared by value after the call; one holding a value
+    that cannot be read so (a lock: no attributes, and it refuses `__reduce_ex__`) refuses,
+    since a change inside it would not show."""
+    d = dot("d")
+    d.guard = threading.Lock()
+    ref = weakref.ref(d)
+    d.add_updater(lambda m: (ref().guard, m.set_x(1.0)))
+    refused(scene(d, timeline=Sequential(Wait(1))), 1,
+            r"it touches Dot\['d'\] on the object itself, which holds lock at it\.guard, a value no comparison reads")
 
 
 def test_clause_4_a_read_of_a_box_that_holds_what_an_updater_writes(suspending):

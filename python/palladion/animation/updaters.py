@@ -2760,10 +2760,15 @@ def _read_alone(u: _Updater, dt: float, tops: set) -> None:
     reads = _RealReads()
 
     def changed():
-        what = reads.changed()
-        return None if what is None else _inadmissible(
-            1, who, f"it changes {what} on the object itself, through a name the trace does not rebind, so no "
-                    "view records the change")
+        got = reads.changed()
+        if got is None:
+            return None
+        what, unread = got
+        if unread is not None:
+            return _inadmissible(1, who, f"it touches {what} on the object itself, which holds {unread[1]} at "
+                                         f"{unread[0]}, a value no comparison reads, so a change would not show")
+        return _inadmissible(1, who, f"it changes {what} on the object itself, through a name the trace does not "
+                                     "rebind, so no view records the change")
 
     own = getattr(fn, "__self__", None) if isinstance(fn, types.MethodType) else None
     if own is not None and (isinstance(own, Mobject) or _author_object(own) or type(own) is types.SimpleNamespace):
@@ -2946,7 +2951,7 @@ class _RealReads:
         val = _Value()
         node = None if isinstance(obj, Node) else obj.__dict__.get("node")
         nodes = _subtree(node) if node is not None else []
-        return val.of(obj, "it"), tuple(val.of(n, _node_name(n)) for n in nodes), bool(val.uncovered)
+        return val.of(obj, "it"), tuple(val.of(n, _node_name(n)) for n in nodes), tuple(val.uncovered)
 
     def _keep(self, obj, name, f):
         from palladion.core.nodes import Node
@@ -2968,12 +2973,15 @@ class _RealReads:
         finally:
             self.busy = False
 
-    def changed(self) -> str | None:
-        """The first object touched whose value the call changed, or holding a value the
-        comparison cannot read (so a change would not show), named; else None."""
+    def changed(self) -> tuple | None:
+        """The first object touched that holds a value the comparison cannot read (so a change
+        would not show) or whose value the call changed: its name and the value unread
+        (`(where, type)`, None where it changed); else None."""
         for obj, what, was in self.touched.values():
-            if was[2] or self._value(obj) != was:
-                return what
+            if was[2]:
+                return what, was[2][0]
+            if self._value(obj) != was:
+                return what, None
         return None
 
 
