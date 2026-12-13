@@ -765,7 +765,9 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       draws(node(sc, i), i, times_[k], node(sc, i).world, *block, &sc, k);
       kn.unresolved = unresolved_.size() > u;
       unresolved_.resize(u);
-      kn.rebased = std::any_of(block->begin(), block->end(), [](const Draw2& x) { return x.place == Place::Own; });
+      // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
+      // record read the world, so it is written again at the next step (still_holds).
+      kn.rebased = !keeps_plain(node(sc, i), i, node(sc, i).world);
       kn.finite = finite_draws(*block);
       kn.inline_ = cut;
       kn.written = true;
