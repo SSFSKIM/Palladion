@@ -4,7 +4,7 @@
 // Each world is a few graph templates, a few handles and an alphabet of the public life-cycle operations: record (a
 // graph whole, or its lists left to the alphabet), begin a list, end a list, open a pass against its declaration,
 // submit (the next segment, one out of order, two recordings' in one submission), complete the oldest submission
-// cleanly or failed, drop, release the caller's last handle, release the frame, release or resize a product, and the
+// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), drop, release the caller's last handle, release the frame, release or resize a product, and the
 // reclaim step. Every sequence of the alphabet up to the world's depth is replayed from a new trace device, so the
 // enumeration is sound by construction (no state digest prunes it). Each operation's outcome (accepted, or refused
 // and by what name) and the counts it changes are predicted by the model below, written from gpu.h's sentences; the
@@ -62,9 +62,11 @@ enum class K : uint8_t {
     Reclaim,         //
     Resize,          // a: product: component 0 to the same size (new memory)
     ReleaseProduct,  // a: product: the owner's handle
+    Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
 };
 const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "complete",
-                       "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product"};
+                       "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
+                       "reject"};
 
 struct Op {
     K k;
@@ -194,13 +196,15 @@ World carriedWorld(sc::Api api) {
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("carry-overwrite", b, {}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::SubmitPair, K::Drop, K::Release, K::Complete, K::Fail};
+    w.alphabet = {K::Record, K::Submit,   K::SubmitSkip, K::SubmitPair, K::Drop,
+                  K::Release, K::Complete, K::Fail,       K::Reject};
     w.depth = 6;
     w.mustReach = {"a segment accepted as already Invalidated",
                    "empty through an earlier empty segment of the same submission",
                    "a submission of empty segments alone, delivered on its own in serial order",
                    "a submission of empty and non-empty segments",
-                   "precedence: a counted refusal in a submission where a segment would have been empty"};
+                   "precedence: a counted refusal in a submission where a segment would have been empty",
+                   "a segment its owner rejected"};
     return w;
 }
 
@@ -330,9 +334,12 @@ World mixedWorld(sc::Api api) {
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("produce+overwrite", b, {{0, 0}}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail};
+    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject};
     w.depth = 6;
-    w.mustReach = {"a segment accepted as already Invalidated", "a submission of empty segments alone, delivered on its own in serial order", "a reader of a producer emptied at an earlier submit, submitted alone: empty"};
+    w.mustReach = {"a segment accepted as already Invalidated",
+                   "a submission of empty segments alone, delivered on its own in serial order",
+                   "a reader of a producer emptied at an earlier submit, submitted alone: empty",
+                   "a segment its owner rejected"};
     return w;
 }
 
@@ -399,6 +406,7 @@ struct MRec {
     std::vector<int8_t> out;   // per segment
     std::vector<uint8_t> empty;       // per segment: accepted as already Invalidated (runs nothing)
     std::vector<uint8_t> wouldFire;   // per segment: the comparison run's reads
+    std::vector<uint8_t> rejected;    // per segment: its owner rejected it in its onSegment hook
     int onDone = 0;
     bool stateAdopted = false;
     std::vector<uint8_t> begun, ended;
@@ -418,6 +426,7 @@ struct Counters {
     std::vector<int> events;    // per segment: onSegment calls
     std::vector<int> outcome;   // per segment: the event's outcome
     std::vector<int> readable;  // per segment: inside its hook, the Readback slots it last wrote were readable (-1: none)
+    std::vector<int> rejected;  // per segment: the hook rejected it
 };
 
 struct Failure {
@@ -532,6 +541,7 @@ public:
         if (!mpending_.empty()) {
             if (has(K::Complete)) c.push_back({K::Complete});
             if (has(K::Fail)) c.push_back({K::Fail});
+            if (has(K::Reject)) c.push_back({K::Reject});
         }
         if (has(K::ReleaseFrame))
             for (size_t f = 0; f < mf_.size(); ++f)
@@ -554,6 +564,7 @@ public:
             case K::SubmitPair: return s + "(" + recName(o.a) + "," + recName(o.b) + ")";
             case K::Complete:
             case K::Fail:
+            case K::Reject:
             case K::Reclaim: return s;
             case K::ReleaseFrame: return s + "(" + std::to_string(o.a) + ")";
             case K::Resize:
@@ -585,6 +596,7 @@ public:
             case K::SubmitPair: submit({{o.a, mr_[o.a].next}, {o.b, mr_[o.b].next}}); break;
             case K::Complete: complete(false); break;
             case K::Fail: complete(true); break;
+            case K::Reject: complete(false, true); break;
             case K::Drop: drop(o.a, false); break;
             case K::Release: drop(o.a, true); break;
             case K::ReleaseFrame: {  // the handle is kept: a record on a released frame is generated
@@ -789,6 +801,7 @@ private:
         c->events.assign(t.segs, 0);
         c->outcome.assign(t.segs, -1);
         c->readable.assign(t.segs, -1);
+        c->rejected.assign(t.segs, 0);
         const bool refused = rec->state() != RecordingState::Recording;
         const std::string refusal = rec->refusal();
         rec->onDone([c, this, r](const Completion&) {
@@ -806,7 +819,7 @@ private:
                         break;
                     }
         Recording* raw = rec.get();  // alive inside its own hook
-        rec->onSegment([c, raw, lastWrites](SegmentEvent& e) {
+        rec->onSegment([c, raw, lastWrites, this](SegmentEvent& e) {
             const uint32_t s = e.segment();
             if (s < c->events.size()) {
                 ++c->events[s];
@@ -814,6 +827,13 @@ private:
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
+                }
+                // K::Reject: the owner's verdict on the first segment of the submission that Completed (the event's
+                // outcome is the device's; the rejection makes the segment as a Failed one: gpu.h, SegmentEvent).
+                if (rejectArmed_ && e.completion().outcome == Outcome::Completed) {
+                    rejectArmed_ = false;
+                    c->rejected[s] = 1;
+                    e.reject("the owner's verdict");
                 }
             }
         });
@@ -825,6 +845,7 @@ private:
         m.out.assign(t.segs, NotYet);
         m.empty.assign(t.segs, 0);
         m.wouldFire.assign(t.segs, 0);
+        m.rejected.assign(t.segs, 0);
         m.begun.assign(t.g.lists.size(), 0);
         m.ended.assign(t.g.lists.size(), 0);
         m.bound.assign(mp_.size(), {PS::Empty, -1, 0});
@@ -1260,13 +1281,15 @@ private:
         stopped(r);
     }
 
-    void complete(bool fail) {
+    void complete(bool fail, bool reject = false) {
         const MSub sub = mpending_.front();
         mpending_.pop_front();
+        rejectArmed_ = reject;
         h_->complete(fail, fail ? "the device's verdict" : "");
+        rejectArmed_ = false;
         // gpu.h, trace.h: a failed completion is "counted as one error against it".
         if (fail) ++errors_;
-        deliver(sub, fail);
+        deliver(sub, fail, reject);
         deliverEmpty();
         deliverDone();
     }
@@ -1280,7 +1303,7 @@ private:
         deliverDone();
     }
 
-    void deliver(const MSub& sub, bool fail) {
+    void deliver(const MSub& sub, bool fail, bool reject = false) {
         for (const SegRef& ref : sub.refs) {
             MRec& m = mr_[ref.rec];
             const GraphT& t = w_.graphs[m.graph];
@@ -1312,6 +1335,19 @@ private:
             }
             // Where the model cannot say, the core's outcome is adopted (it was delivered inside the completion).
             if (out == OUnknown && ctr_[ref.rec]->outcome[s] >= 0) out = int8_t(ctr_[ref.rec]->outcome[s]);
+            // gpu.h, SegmentEvent::reject: "A rejected segment is as a Failed one"; the hooks of one submission run in
+            // the order of its segments, each outcome settled after every earlier hook returned. The owner rejects the
+            // first that Completed; its event carries the device's outcome, Completed.
+            if (reject && out == OCompleted) {
+                reject = false;
+                m.rejected[s] = 1;
+                out = OFailed;
+                reached("a segment its owner rejected");
+            }
+            if (m.rejected[s] != uint8_t(ctr_[ref.rec]->rejected[s]))
+                return disagree(recName(ref.rec) + "'s segment " + std::to_string(s) +
+                                (m.rejected[s] ? " was not rejected by its hook, the model's first Completed segment"
+                                               : " was rejected by its hook, not the model's first Completed segment"));
             m.out[s] = out;
             ++m.completed;
             // The comparison run: a read the Failed generation's key would have emptied ends Invalidated on the path
@@ -1450,10 +1486,11 @@ private:
                 if (c.events[s] != want)
                     return disagree(recName(int(r)) + "'s segment " + std::to_string(s) + " had " +
                                     std::to_string(c.events[s]) + " onSegment events, the model " + std::to_string(want));
-                if (want && m.out[s] != OUnknown && c.outcome[s] != m.out[s])
+                const int8_t seen = m.rejected[s] ? OCompleted : m.out[s];  // the event's: the device's outcome
+                if (want && m.out[s] != OUnknown && c.outcome[s] != seen)
                     return disagree(recName(int(r)) + "'s segment " + std::to_string(s) + " ended " +
                                     outcomeName(Outcome(c.outcome[s])) + ", the model " +
-                                    outcomeName(Outcome(m.out[s])));
+                                    outcomeName(Outcome(seen)));
                 if (want && m.out[s] == OUnknown && c.outcome[s] >= 0) m.out[s] = int8_t(c.outcome[s]);
             }
             if (!recs_[r]) continue;
@@ -1463,7 +1500,9 @@ private:
             for (uint32_t s = 0; s < g.segs; ++s) {
                 if (c.readable[s] < 0 || m.out[s] == NotYet || m.out[s] == OUnknown) continue;
                 bool want = true;
-                for (uint32_t s2 = 0; s2 <= s; ++s2) want = want && m.out[s2] == OCompleted;
+                // Read inside the hook, before its own verdict: a segment its hook rejected was Completed there.
+                for (uint32_t s2 = 0; s2 <= s; ++s2)
+                    want = want && (m.out[s2] == OCompleted || (s2 == s && m.rejected[s2]));
                 if ((c.readable[s] == 1) != want)
                     return disagree(recName(int(r)) + "'s Readback slot last written in segment " + std::to_string(s) +
                                     (want ? " was not readable in its hook" : " was readable in its hook") +
@@ -1562,6 +1601,7 @@ private:
     size_t opsInPrefix_ = 0;
     bool closing_ = false;
     bool dying_ = false, waiting_[2] = {false, false};
+    bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
     uint64_t allowed_ = ~uint64_t(0);
     std::string fail_;
 };
