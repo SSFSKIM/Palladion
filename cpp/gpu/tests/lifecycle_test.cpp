@@ -3,7 +3,7 @@
 //
 // Each world is a few graph templates, a few handles and an alphabet of the public life-cycle operations: record (a
 // graph whole, or its lists left to the alphabet), begin a list, end a list, open a pass against its declaration,
-// submit (the next segment, one out of order, two recordings' in one submission), complete the oldest submission
+// submit (the next segment, one out of order, two recordings' in one submission, a recording's next two), complete the oldest submission
 // cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), lose the device, drop, release the caller's last handle, release the frame, release or resize a product, and the
 // reclaim step. Every sequence of the alphabet up to the world's depth is replayed from a new trace device, so the
 // enumeration is sound by construction (no state digest prunes it). Each operation's outcome (accepted, or refused
@@ -54,6 +54,7 @@ enum class K : uint8_t {
     Submit,          // a: recording: its next segment (its last when all are submitted)
     SubmitSkip,      // a: recording: the segment after its next
     SubmitPair,      // a, b: recordings: each one's next segment, in one submission
+    SubmitBoth,      // a: recording: its next segment and the one after, in one submission
     Complete,        // the oldest pending submission, cleanly
     Fail,            // the oldest pending submission, with the device's verdict
     Drop,            // a: recording
@@ -65,7 +66,7 @@ enum class K : uint8_t {
     Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
     Lose,            // the device is lost (TraceDevice::lose), once
 };
-const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "complete",
+const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "submit-both", "complete",
                        "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
                        "reject", "lose"};
 
@@ -84,6 +85,7 @@ struct GraphT {
     std::vector<uint32_t> listSeg;              // each list's segment
     int kept = -1;                              // the frame-local slot it carries or keeps
     bool carries = false, keeps = false;
+    bool keptReadback = false;  // the slot it carries or keeps is Readback memory (the CPU reads it in a hook)
     int keptFirstWrite = -1, keptLastWrite = -1, keptLastReadAfterWrite = -1, keptLastRead = -1;
     bool readsCarried(uint32_t s) const {  // reads what the earlier graph left (no write of its own before)
         return carries && rd[s][kept] && (keptFirstWrite < 0 || int(s) <= keptFirstWrite);
@@ -117,7 +119,7 @@ GraphT makeGraph(std::string name, const Builder& b, std::vector<std::pair<int, 
     for (uint32_t i = 0; i < t.g.slots.size(); ++i) {
         const SlotDecl& sd = t.g.slots[i];
         if (sd.own == Ownership::FrameLocal && (sd.kept || sd.carried)) {
-            t.kept = int(i), t.carries = sd.carried, t.keeps = sd.kept;
+            t.kept = int(i), t.carries = sd.carried, t.keeps = sd.kept, t.keptReadback = sd.memory == Memory::Readback;
             for (uint32_t s = 0; s < t.segs; ++s) {
                 if (t.wr[s][i] && t.keptFirstWrite < 0) t.keptFirstWrite = int(s);
                 if (t.wr[s][i]) t.keptLastWrite = int(s);
@@ -167,15 +169,15 @@ Config lifecycleConfig(sc::Api api) {
 const std::vector<ComponentDesc> kOne{{SlotKind::Bytes, 256, {}, "a"}};
 const std::vector<ComponentDesc> kTwo{{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}};
 
-// A carried slot: a graph that writes a kept slot and reads it in a later segment, one that carries it and reads it,
-// one that carries it and overwrites it; one frame.
+// A carried slot of Readback memory (the CPU reads it in a hook, between graphs): a graph that writes the kept slot and
+// reads it in a later segment, one that carries it and reads it, one that carries it and overwrites it; one frame.
 World carriedWorld(sc::Api api) {
     World w;
     w.name = "carried";
     w.cfg = lifecycleConfig(api);
     {
         Builder b;
-        const uint32_t k = b.scratch(256, 7), rb = b.readback(256);
+        const uint32_t k = b.readback(256, 7), rb = b.readback(256);
         b.slot(k).kept = true;
         b.fill(k);
         b.copy(k, rb);
@@ -184,7 +186,7 @@ World carriedWorld(sc::Api api) {
     }
     {
         Builder b;  // its output a Readback slot, and a timestamp: what an observer reads of a segment
-        const uint32_t c = b.scratch(256, 7), out = b.readback(256, 1);
+        const uint32_t c = b.readback(256, 7), out = b.readback(256, 1);
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.compute({{c, R, kStageCompute}, {out, W, kStageCompute}});
         b.timestamp();
@@ -192,7 +194,7 @@ World carriedWorld(sc::Api api) {
     }
     {
         Builder b;
-        const uint32_t c = b.scratch(256, 7);
+        const uint32_t c = b.readback(256, 7);
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("carry-overwrite", b, {}));
@@ -205,7 +207,8 @@ World carriedWorld(sc::Api api) {
                    "a submission of empty segments alone, delivered on its own in serial order",
                    "a submission of empty and non-empty segments",
                    "precedence: a counted refusal in a submission where a segment would have been empty",
-                   "a segment its owner rejected"};
+                   "a segment its owner rejected",
+                   "an overwrite of a carried Readback slot whose last write will never be submitted"};
     return w;
 }
 
@@ -345,6 +348,54 @@ World mixedWorld(sc::Api api) {
     return w;
 }
 
+// A recording's segments against another recording's product, a frame shared: a producer, a two-segment producer, a
+// reader whose second segment reads the product (its first independent), and one whose first does (its second
+// independent); a recording's next two segments in one submission, rejection and failure. It reaches what a pair of
+// recordings cannot: an empty segment with segments left, the cascade inside one recording, a rejected segment before
+// an empty one in one submission, and a producer's last write in flight after its earlier segment failed.
+World segmentsWorld(sc::Api api) {
+    World w;
+    w.name = "segments";
+    w.cfg = lifecycleConfig(api);
+    w.products = {kOne};
+    {
+        Builder b;
+        b.fill(b.product(true));
+        w.graphs.push_back(makeGraph("produce", b, {{0, 0}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(true);
+        b.fill(p);
+        b.fill(p);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("produce|produce", b, {{0, 0}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(false), s = b.scratch(256, 1);
+        b.fill(s);
+        b.compute({{p, R, kStageCompute}, {s, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("fill|read-p", b, {{0, 0}, {-1, -1}}));
+    }
+    {
+        Builder b;
+        const uint32_t p = b.product(false), s = b.scratch(256, 1);
+        b.compute({{p, R, kStageCompute}, {s, W, kStageCompute}});
+        b.fill(s);
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("read-p|fill", b, {{0, 0}, {-1, -1}}));
+    }
+    w.alphabet = {K::Record, K::Submit, K::SubmitBoth, K::Drop, K::Complete, K::Fail, K::Reject};
+    w.depth = 6;
+    w.mustReach = {"an empty segment with segments left: its recording Refused, no error counted",
+                   "empty through an earlier empty segment of the same submission",
+                   "onDone of a recording with a rejected segment and a later empty one",
+                   "a reader of a generation Failed in the product's state, not replaced: empty"};
+    return w;
+}
+
 // ---- The model ----------------------------------------------------------------------------------------------------------
 
 enum class PS : uint8_t { Empty, Producing, Complete, Failed, Unknown };
@@ -430,6 +481,8 @@ struct Counters {
     std::vector<int> outcome;   // per segment: the event's outcome
     std::vector<int> readable;  // per segment: inside its hook, the Readback slots it last wrote were readable (-1: none)
     std::vector<int> rejected;  // per segment: the hook rejected it
+    std::vector<int> settledInHook;  // per segment: Recording::settled said true inside its own hook
+    int doneOutcome = -1;            // onDone's outcome
 };
 
 struct Failure {
@@ -533,6 +586,7 @@ public:
             }
             if (has(K::Submit)) c.push_back({K::Submit, int(r)});
             if (has(K::SubmitSkip) && m.next + 1 < int(t.segs)) c.push_back({K::SubmitSkip, int(r)});
+            if (has(K::SubmitBoth) && m.next + 1 < int(t.segs)) c.push_back({K::SubmitBoth, int(r)});
             if (has(K::SubmitPair) && m.next < int(t.segs))
                 for (size_t s = 0; s < mr_.size(); ++s)
                     if (s != r && mr_[s].handle && mr_[s].next < int(w_.graphs[mr_[s].graph].segs))
@@ -599,6 +653,7 @@ public:
             }
             case K::SubmitSkip: submit({{o.a, mr_[o.a].next + 1}}); break;
             case K::SubmitPair: submit({{o.a, mr_[o.a].next}, {o.b, mr_[o.b].next}}); break;
+            case K::SubmitBoth: submit({{o.a, mr_[o.a].next}, {o.a, mr_[o.a].next + 1}}); break;
             case K::Complete: complete(false); break;
             case K::Fail: complete(true); break;
             case K::Reject: complete(false, true); break;
@@ -719,6 +774,7 @@ private:
         bool cascade = false;           // one of them empty through an earlier empty segment of this submission
         bool emptyBeforeRefusal = false;  // refused for a caller's mistake where a segment would have been empty
         bool failedGenKey = false;      // empty by the Failed generation's key alone
+        bool readbackNeverWritten = false;  // an overwrite of a carried Readback slot whose writer never runs
         std::vector<SegRef> wouldFire;  // the comparison run: readers that key would have emptied
     };
 
@@ -808,10 +864,12 @@ private:
         c->outcome.assign(t.segs, -1);
         c->readable.assign(t.segs, -1);
         c->rejected.assign(t.segs, 0);
+        c->settledInHook.assign(t.segs, 0);
         const bool refused = rec->state() != RecordingState::Recording;
         const std::string refusal = rec->refusal();
-        rec->onDone([c, this, r](const Completion&) {
+        rec->onDone([c, this, r](const Completion& x) {
             ++c->done;
+            c->doneOutcome = int(x.outcome);
             hookCheck("in " + recName(r) + "'s onDone");
         });
         // Inside the hook, where an owner reads a Readback slot to give its verdict (gpu.h, Recording::readback), the
@@ -830,6 +888,8 @@ private:
             if (s < c->events.size()) {
                 ++c->events[s];
                 c->outcome[s] = int(e.completion().outcome);
+                // gpu.h, Recording::settled: "completed, and its onSegment hook returned (false inside it)".
+                c->settledInHook[s] = raw->settled(s) ? 1 : 0;
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
@@ -1106,6 +1166,16 @@ private:
                         refuse(ref.rec, recs_[q.rec] ? "recording " + std::to_string(recs_[q.rec]->id()) : "carried slot");
                         break;
                     }
+            // Device::submit: "writing a carried Readback slot before the onSegment hook of the segment holding its
+            // last earlier write has returned"; a write that will never be submitted has no hook to wait for. (Either
+            // name may be the refusal's where the overwrite's readers are not submitted either.)
+            if (t.carries && t.keptReadback && t.wr[s][t.kept]) {
+                const SegRef wtr = m.carriedWriter;
+                if (wtr.rec >= 0 && next[wtr.rec] > wtr.seg && mr_[wtr.rec].out[wtr.seg] == NotYet)
+                    refuse(ref.rec, "carried Readback slot");
+                if (wtr.rec >= 0 && next[wtr.rec] <= wtr.seg && closedEarly(mr_[wtr.rec]))
+                    pr.readbackNeverWritten = true;
+            }
             for (int p : t.readsProd[s]) {
                 const auto [bst, x, gen] = m.bound[p];
                 const std::string label = "prod" + std::to_string(p);
@@ -1242,6 +1312,8 @@ private:
         }
         for (const SegRef& r : pr.wouldFire) mr_[r.rec].wouldFire[r.seg] = 1;
         if (pr.cascade) reached("empty through an earlier empty segment of the same submission");
+        if (pr.readbackNeverWritten)
+            reached("an overwrite of a carried Readback slot whose last write will never be submitted");
         if (pr.failedGenKey) reached("a reader of a generation Failed in the product's state, not replaced: empty");
         for (const SegRef& r : pr.empty)
             if (refs.size() == 1 && w_.graphs[mr_[r.rec].graph].readsProd[r.seg].size() &&
@@ -1382,7 +1454,7 @@ private:
             ++m.completed;
             // The comparison run: a read the Failed generation's key would have emptied ends Invalidated on the path
             // a dependency found bad at completion takes.
-            if (m.wouldFire[s]) {
+            if (m.wouldFire[s] && !fail) {  // a device fault on the segment itself is the ordinary verdict
                 reached("comparison: a read the Failed generation's key would have emptied, run instead");
                 if (ctr_[ref.rec]->outcome[s] != int(Outcome::Invalidated))
                     return disagree(recName(ref.rec) + "'s segment " + std::to_string(s) +
@@ -1522,6 +1594,32 @@ private:
                                     outcomeName(Outcome(c.outcome[s])) + ", the model " +
                                     outcomeName(Outcome(seen)));
                 if (want && m.out[s] == OUnknown && c.outcome[s] >= 0) m.out[s] = int8_t(c.outcome[s]);
+                if (c.settledInHook[s])
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
+                                    " was settled inside its own onSegment hook");
+                // Settled at its delivery and not before, an empty one's included.
+                if (recs_[r] && int(s) < m.next && recs_[r]->settled(s) != (m.out[s] != NotYet))
+                    return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
+                                    (m.out[s] != NotYet ? " is not settled after its event" : " is settled before its event"));
+            }
+            // gpu.h, Recording::onDone: "its outcome is the recording's worst" (Failed over Invalidated over
+            // Completed), for one that was not stopped.
+            if (c.done == 1 && m.stop == Stop::None && m.next > 0) {
+                int8_t worst = OCompleted;
+                bool known = true;
+                for (int s = 0; s < m.next; ++s) {
+                    const int8_t o = m.out[s];
+                    if (o == OUnknown || o == NotYet) known = false;
+                    else if (o == OFailed) worst = OFailed;
+                    else if (o == OInvalidated && worst != OFailed) worst = OInvalidated;
+                }
+                if (known && c.doneOutcome != worst)
+                    return disagree(recName(int(r)) + "'s onDone outcome was " + outcomeName(Outcome(c.doneOutcome)) +
+                                    ", the recording's worst " + outcomeName(Outcome(worst)));
+                bool rejectedThenEmpty = false;
+                for (int s = 0; s < m.next; ++s)
+                    for (int s2 = s + 1; s2 < m.next; ++s2) rejectedThenEmpty |= m.rejected[s] && m.empty[s2];
+                if (rejectedThenEmpty) reached("onDone of a recording with a rejected segment and a later empty one");
             }
             if (!recs_[r]) continue;
             // gpu.h, Recording::readback: "only when every submission that wrote it has completed and none failed or
@@ -1804,6 +1902,8 @@ TEST(Lifecycle, TheComponentsOfAProductOnVulkan) { explore(componentsWorld(sc::A
 TEST(Lifecycle, AListLeftUnendedOnVulkan) { explore(listWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, ThreeRecordingsMixedOnVulkan) { explore(mixedWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, ThreeRecordingsMixedOnMetal) { explore(mixedWorld(sc::Api::Metal)); }
+TEST(Lifecycle, ARecordingsSegmentsAgainstAProductOnVulkan) { explore(segmentsWorld(sc::Api::Vulkan)); }
+TEST(Lifecycle, ARecordingsSegmentsAgainstAProductOnMetal) { explore(segmentsWorld(sc::Api::Metal)); }
 
 // The comparison run for the Failed generation's key: with the key off (detail::setFailedGenerationEmpty), every read
 // it would have emptied runs on the path a dependency found bad at completion takes, and ends Invalidated.
@@ -1816,10 +1916,45 @@ World comparison(World w) {
 TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInTheComponents) {
     explore(comparison(componentsWorld(sc::Api::Vulkan)));
 }
+TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInARecordingsSegments) {
+    explore(comparison(segmentsWorld(sc::Api::Vulkan)));
+}
 TEST(Lifecycle, TheFailedGenerationKeyChangesNoOutcomeInThreeRecordings) {
     World w = comparison(mixedWorld(sc::Api::Vulkan));
     w.mustReach.clear();  // where a failure leaves a producer's last write in flight, if any; required in the components
     explore(w);
+}
+
+// One named sequence, replayed in a world and finished as the enumeration finishes it: the failure, or empty.
+std::string replay(const World& w, const std::vector<std::string>& names) {
+    Shared sh;
+    Run run(w, sh);
+    for (const std::string& n : names) {
+        std::optional<Op> pick;
+        for (const Op& o : run.candidates())
+            if (run.opName(o) == n) pick = o;
+        if (!pick) return "no operation " + n + " after " + run.sequence();
+        if (!run.apply(*pick)) break;
+    }
+    if (!run.failed()) run.finish();
+    return run.failed() ? run.sequence() + ": " + run.failure() : "";
+}
+
+// A device fault on a reader the Failed generation's key would have emptied is that reader's own verdict, Failed:
+// the comparison run's assertion holds for clean completions only.
+TEST(Lifecycle, AFaultOnAReaderTheKeyWouldHaveEmptiedIsItsOwnVerdict) {
+    EXPECT_EQ(replay(comparison(componentsWorld(sc::Api::Vulkan)),
+                     {"record(produce|refill)=A", "record(read-b)=B", "submit(A)", "submit(A)", "fail", "submit(B)",
+                      "complete", "fail"}),
+              "");
+}
+
+// A recording's worst outcome: its first segment rejected, its second empty (its product's producer dropped before
+// its write) in the same submission; onDone says Failed.
+TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
+    EXPECT_EQ(replay(segmentsWorld(sc::Api::Vulkan),
+                     {"record(produce)=A", "record(fill|read-p)=B", "drop(A)", "submit-both(B)", "reject"}),
+              "");
 }
 
 }  // namespace
