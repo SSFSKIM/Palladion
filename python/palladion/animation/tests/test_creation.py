@@ -366,17 +366,18 @@ def _warp_cases():
                                               ApplyMatrix(SHEAR, g, run_time=1))}
 
 
-@pytest.mark.parametrize("case", ["after", "beside", "on a part"])
-def test_the_remedy_as_the_refusal_types_it_builds_and_draws_the_releases_points(case, pld_ir, tmp_path) -> None:
-    """Each refused case, written again as the refusal says: the path its remedy makes (the
-    call evaluated as typed, `plot` the plot) builds, and the engine draws the pinned
-    release's picture of the plot, whose points the path holds: Manim's points sheared about
-    the origin, cut by Manim's curves. After the warp, `Uncreate` at frames where a whole
-    number of curves is left (the plot has 40); beside it, the end, the whole curve sheared;
-    the warp on the half left by `Create`, at its end, the first 20 curves sheared. A part
-    that ends on a curve's boundary is Manim's `pointwise_become_partial`'s: the curves before
-    it, and one of no length at the boundary or the last nearly whole, as the proportion's
-    rounding falls; the curve of no length is set aside."""
+def _without_curves_of_no_length(points: np.ndarray) -> np.ndarray:
+    """`points` less the curves of no length at their end: where a part ends on a curve's boundary,
+    Manim's `pointwise_become_partial` writes one there or the last curve nearly whole, as the
+    proportion's rounding falls, and the engine's cut likewise."""
+    while len(points) > 4 and np.ptp(points[-4:], axis=0).max() < 1e-12:
+        points = points[:-4]
+    return points
+
+
+def _remedy_evaluated(case: str, pld_ir, tmp_path):
+    """The refused scene of the plot, refused with the remedy; then the path the remedy makes (the
+    call evaluated from the message's own text, `plot` the plot) on the same timeline, evaluated."""
     from palladion.animation.creation import _PLOT_WARP_REMEDY
     from palladion.mobject import VMobject
     from palladion.plot import Axes
@@ -393,18 +394,43 @@ def test_the_remedy_as_the_refusal_types_it_builds_and_draws_the_releases_points
     s = Scene(fps=30)
     s.add(path)
     s.timeline = make(path)
-    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    return plot, golden.Evaluated(pld_ir, s, tmp_path)
+
+
+@pytest.mark.parametrize("case", ["after", "on a part"])
+def test_the_remedy_as_the_refusal_types_it_draws_the_releases_run_at_every_frame(case, pld_ir, tmp_path) -> None:
+    """Golden `v7_remedy`: the pinned release's run of the refused scene as written, on the plot
+    itself, at every frame (a warp, then `Uncreate`; `Create` held at half, then a warp). The path
+    the remedy makes draws the same points at every frame, to float64 arithmetic: a bound of 2^10
+    ulps of the rows' largest coordinate. At `Uncreate`'s end the release takes the plot off, and
+    the engine draws nothing."""
+    rows = [golden.decode(v) for v in next(c for c in golden.load("v7_remedy") if c["name"] == case)["frames"]]
+    _, ev = _remedy_evaluated(case, pld_ir, tmp_path)
+    assert len(ev.frames) == len(rows)
+    bound = 2.0 ** 10 * np.finfo(float).eps * max(float(np.abs(r).max()) for r in rows)
+    for frame, want in enumerate(rows):
+        if not ev.visible("path", frame):
+            assert (case, frame) == ("after", len(rows) - 1), frame  # Uncreate's end, its remover
+            continue
+        got, want = _without_curves_of_no_length(ev.points("path", frame)[:, :2]), _without_curves_of_no_length(want)
+        assert got.shape == want.shape, (case, frame)
+        np.testing.assert_allclose(got, want, rtol=0, atol=bound, err_msg=f"{case}, frame {frame}")
+
+
+def test_the_remedy_beside_a_warp_builds_and_draws_the_engines_composition(pld_ir, tmp_path) -> None:
+    """The case beside: the path the remedy makes builds, and the engine composes the warp with the
+    reveal, as two animations of one play on one object compose on the default clock (C3 AD18's
+    named difference, docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md): halfway,
+    Manim's first 20 curves under half the shear; at the end, the whole curve sheared. The pinned
+    release shows only the animation listed last (here `Create`, from its unsheared start: every
+    frame from 1 differs, by 1.5 units at the end), so this is held to the engine's composition,
+    not to the release."""
+    plot, ev = _remedy_evaluated("beside", pld_ir, tmp_path)
     n = len(plot.points) // 4
-    assert n == 40
-    sheared = plot.points @ np.array([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).T
-    last = len(ev.frames) - 1
-    left = {"after": {30 + j: n - n * j // 30 for j in (3, 15, 27)}, "beside": {last: n},
-            "on a part": {last: n // 2}}[case]
-    for frame, k in left.items():
-        got = ev.points("path", frame)[:, :2]
-        while len(got) > 4 and np.ptp(got[-4:], axis=0).max() < 1e-12:  # a curve of no length at the boundary
-            got = got[:-4]
-        np.testing.assert_allclose(got, sheared[:4 * k, :2], atol=1e-9, err_msg=f"{case}, frame {frame}")
+    for frame, k, shear in ((15, n // 2, 0.25), (len(ev.frames) - 1, n, 0.5)):
+        want = plot.points[:4 * k, :2] @ np.array([[1.0, shear], [0.0, 1.0]]).T
+        got = _without_curves_of_no_length(ev.points("path", frame)[:, :2])
+        np.testing.assert_allclose(got, want, atol=1e-9, err_msg=f"frame {frame}")
 
 
 @pytest.mark.parametrize("order", ["before", "beside", "after a part"])
