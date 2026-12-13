@@ -117,7 +117,8 @@ def local(view, anchors: bool = False) -> np.ndarray:
     member_read(real)
     ctx = view._vs.reading_points
     reads = _READS.setdefault(real, [])
-    if not any(r.node is real.node and r.site == ctx.site and r.root is ctx.root for r in reads):
+    if not any(r.node is real.node and r.site == ctx.site and r.root is ctx.root
+               and np.array_equal(r.points, real._pts) for r in reads):  # each set of points read is proved
         reads.append(Read(real.node, real._pts.copy(), ctx.method, ctx.site, ctx.root, ctx.family))
     return real._local_points(anchors)
 
