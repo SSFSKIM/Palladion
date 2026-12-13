@@ -28,6 +28,17 @@ bool mutationValidation() {
     return v && std::string(v) == "1";
 }
 
+// A long or validated run (PALLADION_MUTATION_VALIDATION=1, or more seeds than the default 16) names every device of
+// the case before it opens, and every pack of the validated diagnostic before its first submission, each line flushed,
+// so a run the watchdog ends says where it was; at the defaults the log is as it was. (The generator's unvalidated
+// devices and packs are named always: generatorShows, PackOptions::log.)
+bool namedRun(uint32_t seeds) { return mutationValidation() || seeds > 16; }
+void named(bool on, const std::string& what) {
+    if (!on) return;
+    std::printf("[gpu-battery] %s, %s: opens\n", testkit::executor().c_str(), what.c_str());
+    std::fflush(stdout);
+}
+
 bool mutationsAllowed() {
     const char* v = std::getenv("PALLADION_GPU_MUTATIONS");
     return v && std::string(v) == "1";
@@ -84,13 +95,23 @@ bool writerThenReaderRight(const Captures& c, uint32_t n, uint32_t iters) {
 // own, mutated by `mm` (a reported hazard fails its submission and invalidates the recording's later segments): how
 // many seeds validation rejected or counted an error against, and the errors, printed. Its captures are not compared:
 // the counts the case requires come from the unvalidated run alone.
-void validatedSeeds(const std::vector<GenGraph>& graphs, const PackOptions& po, Mutation mm) {
+void validatedSeeds(const std::vector<GenGraph>& graphs, PackOptions po, Mutation arm, Mutation mm) {
     DeviceOptions o = testkit::options();
     o.sync = SyncMode::Derived, o.mutation = mm;
+    const bool name = namedRun(uint32_t(graphs.size()));
+    const std::string device = std::string("mutation ") + mutationName(arm) +
+                               "'s generator, a validated Derived device" +
+                               (mm == Mutation::None ? "" : std::string(" mutated ") + mutationName(mm));
+    const uint32_t base = po.firstSeed;
     uint32_t rejected = 0, flagged = 0;
     uint64_t errors = 0;
     std::string first;
-    for (const GenGraph& g : graphs) {
+    for (size_t i = 0; i < graphs.size(); ++i) {
+        const GenGraph& g = graphs[i];
+        const uint32_t seed = base + uint32_t(i);
+        named(name, device + ", seed " + std::to_string(seed));
+        po.log = name ? testkit::executor() + ", " + device : std::string();
+        po.firstSeed = seed;  // its one graph is this seed's
         auto d = testkit::open(o);
         testkit::Drained drained(d);  // at the end of the seed, after its counts: a rejection leaves work in flight
         if (!d) {
@@ -173,7 +194,7 @@ uint32_t generatorShows(Mutation m, uint32_t seeds, bool oneList, std::vector<ui
                     testkit::executor().c_str(), mutationName(m), incomplete, graphs.size());
     po.log.clear();
     if (mutationValidation())
-        for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, mm);
+        for (Mutation mm : {Mutation::None, m}) validatedSeeds(graphs, po, m, mm);
     return differ;
 }
 
@@ -216,7 +237,9 @@ TEST(Mutations, InListAndEarlierListShow) {
             continue;
         }
         Captures baseline;
+        const bool name = namedRun(seeds);
         {
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's unmutated device");
             PLD_GPU_OPEN(d, testkit::options());
             uint32_t right = 0;
             for (uint32_t i = 0; i < runs; ++i) {
@@ -232,12 +255,14 @@ TEST(Mutations, InListAndEarlierListShow) {
             DeviceOptions o = testkit::options();
             o.mutation = m;
             o.validation = false;
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's mutated device");
             PLD_GPU_OPEN(d, o);
             pair = pairDiffers(*d, twoLists, n, iters, runs, baseline);
         }
         if (mutationValidation()) {  // the diagnostic beside it, on a validated mutated device; its result not counted
             DeviceOptions o = testkit::options();
             o.mutation = m;
+            named(name, std::string("mutation ") + mutationName(m) + ", the pair's validated mutated device");
             auto v = testkit::open(o);
             testkit::Drained drained(v);
             ASSERT_TRUE(v);
