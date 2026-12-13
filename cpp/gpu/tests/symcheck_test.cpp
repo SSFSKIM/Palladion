@@ -1183,7 +1183,10 @@ using Schedule = std::string (*)(Harness&);
 // Graph A fills a kept slot in segment 0 and copies it to a readback slot in segment 1; graph B, the frame's next,
 // carries the slot and overwrites it in compute. One submission takes A's segment 0, B's segment 0 and A's segment 1, in
 // that order: B's write comes before A's copy reads what A wrote.
-std::string carriedOverwriteBeforeItsReader(Harness& h) {
+struct CarriedPair {
+    std::shared_ptr<Recording> a, b;
+};
+CarriedPair carriedPair(Harness& h) {
     Builder a;
     const uint32_t k = a.scratch(256, 7), rb = a.readback(256);
     a.slot(k).kept = true;
@@ -1195,12 +1198,29 @@ std::string carriedOverwriteBeforeItsReader(Harness& h) {
     b.slot(c).carried = true;
     b.compute({{c, W, kStageCompute}});
     auto f = h.admit();
-    auto r1 = h.record(f, a.build());
-    auto r2 = h.record(f, b.build());
-    const Serial s = h.d().submit(std::vector<SegmentRef>{{r1, 0}, {r2, 0}, {r1, 1}});
+    CarriedPair p;
+    p.a = h.record(f, a.build());
+    p.b = h.record(f, b.build());
+    return p;
+}
+std::string carriedOverwriteBeforeItsReader(Harness& h) {
+    const CarriedPair p = carriedPair(h);
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{p.a, 0}, {p.b, 0}, {p.a, 1}});
     h.completeAll();
-    if (s != 0) return {};
-    return r2->refusal().empty() ? r1->refusal() : r2->refusal();
+    EXPECT_EQ(s, 0u) << "the overwrite before the earlier graph's reader was accepted";
+    EXPECT_EQ(p.b->state(), RecordingState::Refused);
+    const std::string reader = "writes carried slot 0 before segment 1 of recording " + std::to_string(p.a->id()) +
+                               ", which reads what the slot holds, is submitted";
+    EXPECT_NE(p.b->refusal().find(reader), std::string::npos) << p.b->refusal();
+    return p.b->refusal();
+}
+// The same pair in the legal order, in one submission: A's write, A's reader, then B's overwrite.
+std::string carriedOverwriteAfterItsReader(Harness& h) {
+    const CarriedPair p = carriedPair(h);
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{p.a, 0}, {p.a, 1}, {p.b, 0}});
+    EXPECT_NE(s, 0u) << p.b->refusal();
+    h.completeAll();
+    return s ? std::string() : p.b->refusal();
 }
 
 // The pipelined shape of the same pair: graph A's segment 0 writes the kept slot and is in flight, and A is abandoned
@@ -1223,6 +1243,7 @@ std::string carriedOverwriteAfterAnAbandonedReader(Harness& h) {
     EXPECT_NE(h.d().submit(std::vector<SegmentRef>{{r1, 0}}), 0u);
     r1.reset();  // its last handle: A is dropped, its segment 0 still in flight
     const Serial s = h.d().submit(std::vector<SegmentRef>{{r2, 0}});
+    EXPECT_NE(s, 0u) << r2->refusal();
     const std::string why = s != 0 ? std::string() : r2->refusal();
     h.completeAll();
     return why;
@@ -1250,6 +1271,7 @@ std::string producerReadThenRetry(Harness& h) {
     auto retry = h.record(f2, g, mb);
     if (retry->state() != RecordingState::Recording) return retry->refusal();
     const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}, {retry, 1}});
+    EXPECT_NE(s, 0u) << retry->refusal();
     h.completeAll();
     return s != 0 ? std::string() : retry->refusal();
 }
@@ -1282,21 +1304,19 @@ std::string abandonedRetryThenRetry(Harness& h) {
     auto retry = h.record(f3, fillOnly, mb);
     if (retry->state() != RecordingState::Recording) return retry->refusal();
     const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}});
+    EXPECT_NE(s, 0u) << retry->refusal();
     h.completeAll();
     return s != 0 ? std::string() : retry->refusal();
 }
 
-// The schedule on each lowering: refused with a refusal containing `refusal` when that is given, otherwise accepted;
-// and when accepted, no hazard open.
-void ordered(Schedule schedule, const char* refusal = nullptr) {
+// The schedule on each lowering: refused when `refused` (the schedule asserts the serial, the state and the exact
+// refusal), otherwise accepted (the schedule asserts its serials); and in both, no hazard open in what ran.
+void ordered(Schedule schedule, bool refused = false) {
     for (const Config& c : {kVulkan, kVulkanTransfer, kMetal}) {
         SCOPED_TRACE(nameOf(c));
         Harness h(c, 1, true);
         const std::string why = schedule(h);
-        if (!why.empty()) {
-            EXPECT_TRUE(refusal && why.find(refusal) != std::string::npos) << "refused: " << why;
-            continue;
-        }
+        EXPECT_EQ(!why.empty(), refused) << (why.empty() ? "accepted" : "refused: " + why);
         const sc::Program p = h.program();
         const auto v = sc::check(p);
         EXPECT_TRUE(v.empty()) << firstFindings(c, 0, p, v);
@@ -1304,7 +1324,8 @@ void ordered(Schedule schedule, const char* refusal = nullptr) {
 }
 
 TEST(SymCheckSchedule, ACarriedSlotIsNotOverwrittenBeforeTheEarlierGraphsReaderIsSubmitted) {
-    ordered(carriedOverwriteBeforeItsReader, "carried slot");
+    ordered(carriedOverwriteBeforeItsReader, true);
+    ordered(carriedOverwriteAfterItsReader);
 }
 TEST(SymCheckSchedule, AnOverwriteAfterAnAbandonedGraphsReaderIsAcceptedWhileItsWriterIsInFlight) {
     ordered(carriedOverwriteAfterAnAbandonedReader);
