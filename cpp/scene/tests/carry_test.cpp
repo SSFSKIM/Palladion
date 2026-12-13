@@ -36,6 +36,7 @@ struct Frame {
   std::int64_t frame = 0;
   WorkerCounts d;
   std::vector<std::vector<Place>> places;
+  std::vector<bool> headers;  // per overlay step, whether it carries its header
 };
 std::vector<Frame> run(const Built& b, std::uint32_t steps, const std::vector<std::int64_t>& frames,
                        const OpenOptions& options = {}, const WorkerOptions& worker = {}) {
@@ -65,6 +66,7 @@ std::vector<Frame> run(const Built& b, std::uint32_t steps, const std::vector<st
       for (const auto& step : desc->overlay) {
         r.places.emplace_back();
         for (const Draw2* x : step->draws) r.places.back().push_back(x->place);
+        r.headers.push_back(step->header.has_value());
       }
     out.push_back(std::move(r));
   }
@@ -564,8 +566,11 @@ TEST(SceneCarry, APathWithNoPlainRecordIsDrawnReBasedPastTheSwitch) {
     s.pkg->composition->view_group = view;
     s.tween(view, P::Scale, span(0, 8), constant({1, 1, 1}), constant({1500, 1500, 1}));
     s.tween(view, P::Scale, span(8, 8), constant({1500, 1500, 1}), constant({1, 1, 1}));
-    const auto far = s.path(view, eval::test::path_data({V::MoveTo, V::LineTo, V::LineTo, V::Close},
-                                                        {1e39, -1e38, 1.2e39, -1e38, 1.1e39, 1e38}));
+    // An inline source (a constant ExprPath), so its plain form is narrowed and narrows to nothing:
+    // a path resource would be written by its hash, unnarrowed.
+    const auto far = s.expr_path(view, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                                 {s.b.constant(1e39), s.b.constant(-1e38), s.b.constant(1.2e39), s.b.constant(-1e38),
+                                  s.b.constant(1.1e39), s.b.constant(1e38)});
     styled(s, far, 0);
     s.base(far, P::Scale, constant({1e-39, 1e-39, 1}));
     s.base(far, P::Translation, constant({-1.1, 0, 0}));
@@ -580,11 +585,18 @@ TEST(SceneCarry, APathWithNoPlainRecordIsDrawnReBasedPastTheSwitch) {
     ASSERT_TRUE(built);
     const std::string name = beside ? "no-plain-record-beside" : "no-plain-record";
     expect_same(name, *built);
+    // The target's draws (the neighbour draws once in view at every step): 0, then 1 re-based, then
+    // 0; the step's list and its header follow.
     const auto v = run(*built, 1, frames(16));
-    const auto own = [&](std::size_t f) { return std::count(v[f].places[0].begin(), v[f].places[0].end(), Place::Own); };
-    EXPECT_EQ(own(0), 0);
-    EXPECT_EQ(own(8), 1);
-    EXPECT_EQ(own(15), 0);
+    const std::size_t other = beside ? 1 : 0;
+    for (const std::size_t f : {std::size_t(0), std::size_t(8), std::size_t(15)}) {
+      const std::size_t target = f == 8 ? 1 : 0;
+      ASSERT_FALSE(v[f].places.empty()) << name << " frame " << f;
+      EXPECT_EQ(v[f].places[0].size(), target + other) << name << " frame " << f;
+      EXPECT_EQ(std::size_t(std::count(v[f].places[0].begin(), v[f].places[0].end(), Place::Own)), target)
+          << name << " frame " << f;
+      EXPECT_EQ(v[f].headers[0], beside) << name << " frame " << f;  // only a draw in view carries it
+    }
   }
 }
 
