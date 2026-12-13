@@ -111,7 +111,8 @@ timeout = 30
 # before writing it. Unvalidated is guaranteed by the script, not by the binary: it clears Vulkan's layer switches
 # (VK_LOADER_LAYERS_ALLOW among them) and sets VK_LOADER_LAYERS_DISABLE=~implicit~ (every implicit layer off), because
 # an implicit layer is one the backend cannot see, so the binary's assertion of an unvalidated device cannot catch it.
-# Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the validation the device reports.
+# Indicative, not a timed row: not under tools/measure, no uptime token, the GPU possibly shared; each line states the
+# validation the device reports.
 name = "graph-cost"
 hosts = ["mac", "l4"]
 needs = ["build"]
