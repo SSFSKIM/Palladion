@@ -120,6 +120,12 @@ struct HazardProof {
 HazardProof hazardProof(const DeviceOptions& options);
 const char* hazardProofStateName(HazardProof::State);
 
+// The encoder cost row's stand-in for a Native pass's own work (battery/encoder_cost_test.cpp): records the layer's
+// dispatch of `p`, `groups` groups wide, into the open Native pass `e`'s borrowed encoder, exactly as
+// PassEncoder::dispatch records it (the pushed block bound through the list's argument table), and unchecked. For
+// measuring what a Native pass's encoder of its own costs against the same dispatch in a shared one; nothing else.
+void dispatchInNative(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups);
+
 // The backend's test hooks, for the battery (not for rendering).
 // LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
 // loss (Vulkan and the trace device; the device stays lost: a test opens its own).

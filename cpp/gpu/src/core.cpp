@@ -4541,6 +4541,11 @@ HazardRun runHazardProof(const DeviceOptions& options,
     return out;
 }
 
+void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups) {
+    auto& pi = static_cast<PassImpl&>(e);
+    if (pi.open && pi.list->nat && groups) pi.list->nat->dispatch(p, push, pushBytes, groups, 1, 1);
+}
+
 void waiveIndirectHangRule(Device& d) {
     auto& di = static_cast<DeviceImpl&>(d);
     if (!di.backend_->runsNoKernel()) {

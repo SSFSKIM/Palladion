@@ -480,6 +480,9 @@ bool deviceLockHeld(Device&);
 // the process by name.
 void waiveIndirectHangRule(Device&);
 
+// testkit::dispatchInNative's: the list's own dispatch of `p` recorded into the open Native pass `e`, unchecked.
+void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups);
+
 // testkit::hazardProof's run, which only it calls: `open` makes one device with `options` and the in-list mutation,
 // permitted without PALLADION_GPU_MUTATIONS for that one call on this thread; the run records and submits one fixed
 // graph on it (a fill of 4 KiB, then a copy of it to a Readback slot, in one list, their dependency dropped), waits,

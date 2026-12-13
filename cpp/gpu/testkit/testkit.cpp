@@ -259,6 +259,10 @@ HazardProof hazardProof(const DeviceOptions& options) {
     return p;
 }
 
+void dispatchInNative(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups) {
+    detail::dispatchInNativePass(e, p, push, pushBytes, groups);
+}
+
 const char* hazardProofStateName(HazardProof::State s) {
     switch (s) {
         case HazardProof::Proven: return "proven";
