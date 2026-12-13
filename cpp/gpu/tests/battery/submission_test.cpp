@@ -203,16 +203,14 @@ TEST(Child, LoseCompletionSignal) {
     ADD_FAILURE() << "a submission whose completion was never signalled completed";
 }
 
-// Runs this binary's test `filter` with PALLADION_GPU_CHILD=`child` (and `extra` set), its stderr to `log`; the status
-// waitpid gave, or -1 when it ran past `limit` (and was stopped, by its pid).
-int runChild(const std::string& filter, const std::string& child, const std::string& log,
-             std::chrono::seconds limit, const std::vector<std::string>& extra = {}) {
-    const std::string self = ::testing::internal::GetArgvs()[0];
-    std::vector<std::string> args = {self, "--gtest_filter=" + filter};
+// Runs `args` (its program first) with this process's environment less PALLADION_GPU_CHILD, plus `extra`, its stdout
+// and stderr to `log`; the status waitpid gave, -1 when it ran past `limit` (and was stopped, by its pid), -2 when it
+// did not start.
+int runProgram(std::vector<std::string> args, const std::string& log, std::chrono::seconds limit,
+               const std::vector<std::string>& extra) {
     std::vector<std::string> env;
     for (char** e = environ; *e; ++e)
         if (std::strncmp(*e, "PALLADION_GPU_CHILD=", 20) != 0) env.push_back(*e);
-    env.push_back("PALLADION_GPU_CHILD=" + child);
     for (const auto& x : extra) env.push_back(x);
     std::vector<char*> argv, envp;
     for (auto& a : args) argv.push_back(a.data());
@@ -224,7 +222,7 @@ int runChild(const std::string& filter, const std::string& child, const std::str
     posix_spawn_file_actions_addopen(&fa, 2, log.c_str(), O_WRONLY | O_CREAT | O_TRUNC, 0644);
     posix_spawn_file_actions_adddup2(&fa, 2, 1);
     pid_t pid = 0;
-    const int rc = posix_spawn(&pid, self.c_str(), &fa, nullptr, argv.data(), envp.data());
+    const int rc = posix_spawn(&pid, args[0].c_str(), &fa, nullptr, argv.data(), envp.data());
     posix_spawn_file_actions_destroy(&fa);
     if (rc != 0) return -2;
     const auto until = Clock::now() + limit;
@@ -236,6 +234,14 @@ int runChild(const std::string& filter, const std::string& child, const std::str
     kill(pid, SIGKILL);
     waitpid(pid, &status, 0);
     return -1;
+}
+
+// Runs this binary's test `filter` with PALLADION_GPU_CHILD=`child` (and `extra` set), as runProgram.
+int runChild(const std::string& filter, const std::string& child, const std::string& log,
+             std::chrono::seconds limit, const std::vector<std::string>& extra = {}) {
+    std::vector<std::string> env = extra;
+    env.push_back("PALLADION_GPU_CHILD=" + child);
+    return runProgram({::testing::internal::GetArgvs()[0], "--gtest_filter=" + filter}, log, limit, env);
 }
 
 std::string scratchDir() {
@@ -530,6 +536,59 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     EXPECT_EQ(hits[2], hits[1]) << "the third process found fewer than the second: a hit did not survive the rewrite";
     EXPECT_EQ(misses[2], 0u);
     std::filesystem::remove_all(dir);
+}
+
+// What one archive serialisation leaves in Apple's cache (the writer's question after N3's cost run, which found a
+// gpuarchiver-<hex> folder per serialisation in a private identifier's cache folder). The archive child
+// (archive_child.cpp, a bundle identifier of its own) serialises at its device's close; its folder of Apple's
+// com.apple.gpuarchiver is counted before it runs, after a first process (no archive: a miss) and after a second (the
+// archive loaded: a hit, serialised again all the same). Counts only, printed and recorded: nothing there is removed,
+// and no path is printed. Metal only, and not under shader validation (the cache is off there; the script runs the
+// PipelineCache cases under the debug layer alone).
+TEST(PipelineCache, ASerialiseInAPrivateCacheFolderIsCounted) {
+#if !defined(__APPLE__)
+    GTEST_SKIP() << "Metal's archive";
+#else
+    if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
+    if (testkit::executor() != "metal") GTEST_SKIP() << "Metal's archive";
+    if (std::getenv("MTL_SHADER_VALIDATION") && std::string(std::getenv("MTL_SHADER_VALIDATION")) == "1")
+        GTEST_SKIP() << "Metal's cache is off under shader validation; the script runs this case under API validation";
+    const std::filesystem::path child =
+        std::filesystem::path(::testing::internal::GetArgvs()[0]).parent_path() / "pld-gpu-archive-child";
+    ASSERT_TRUE(std::filesystem::exists(child)) << "the archive child is built beside this binary";
+    char root[1024] = {};
+    ASSERT_GT(confstr(_CS_DARWIN_USER_CACHE_DIR, root, sizeof root), 0u) << "no user cache directory";
+    const std::filesystem::path folder =
+        std::filesystem::path(root) / "org.palladion.gpu-archive-child" / "com.apple.gpuarchiver";
+    const auto count = [&] {
+        uint64_t n = 0;
+        std::error_code ec;
+        for (const auto& e : std::filesystem::directory_iterator(folder, ec))
+            n += e.is_directory() && e.path().filename().string().rfind("gpuarchiver-", 0) == 0;
+        return n;
+    };
+    const std::string dir = scratchDir() + "/archive-count";
+    std::filesystem::remove_all(dir);  // the case's own scratch directory, not Apple's
+    std::filesystem::create_directories(dir);
+    uint64_t counts[3] = {count(), 0, 0};
+    std::string lines[2];
+    for (int run = 0; run < 2; ++run) {
+        const std::string log = scratchDir() + "/archive-count-" + std::to_string(run) + ".log";
+        const int status = runProgram({child.string(), dir}, log, std::chrono::seconds(120), {});
+        const std::string out = slurp(log);
+        ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
+        const size_t at = out.find("archive child: ");
+        ASSERT_NE(at, std::string::npos) << out;
+        lines[run] = out.substr(at, out.find('\n', at) - at);
+        counts[run + 1] = count();
+    }
+    std::printf("[gpu-battery] %s: Apple's gpuarchiver folders in the archive child's own cache folder: %llu before, "
+                "%llu after a first process (%s), %llu after a second (%s)\n",
+                testkit::executor().c_str(), (unsigned long long)counts[0], (unsigned long long)counts[1],
+                lines[0].c_str(), (unsigned long long)counts[2], lines[1].c_str());
+    RecordProperty("gpuarchiver_folders_added_by_two_serialisations", int(counts[2] - counts[0]));
+    std::filesystem::remove_all(dir);
+#endif
 }
 
 // What warming costs on this executor, untimed and indicative (the plan's pipeline-cost item): the same compute

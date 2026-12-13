@@ -43,6 +43,36 @@ target_compile_options(pld_gpu_battery PRIVATE -Wall -Wextra ${_pld_gpu_prefix_m
 target_link_libraries(pld_gpu_battery PRIVATE pld_gpu_testkit pld_gpu_battery_shaders Vulkan::Vulkan GTest::gtest_main
   pld_gpu_test_guard)
 
+# The archive child (macOS): one device with the pipeline cache, under a bundle identifier of its own, so
+# PipelineCache.ASerialiseInAPrivateCacheFolderIsCounted counts what a serialisation leaves in Apple's cache folder of
+# that identifier alone (N3's graph-cost-coldcache's mechanism). Beside the battery binary, which runs it.
+if(APPLE)
+  set(_pld_archive_plist "${CMAKE_CURRENT_BINARY_DIR}/pld-gpu-archive-child.plist")
+  file(WRITE "${_pld_archive_plist}" [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>org.palladion.gpu-archive-child</string>
+  <key>CFBundleName</key>
+  <string>pld-gpu-archive-child</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+</dict>
+</plist>
+]=])
+  add_executable(pld-gpu-archive-child battery/archive_child.cpp)
+  target_compile_options(pld-gpu-archive-child PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+  target_link_libraries(pld-gpu-archive-child PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
+  target_link_options(pld-gpu-archive-child PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${_pld_archive_plist}")
+  set_target_properties(pld-gpu-archive-child PROPERTIES LINK_DEPENDS "${_pld_archive_plist}")
+  # Signed again (ad hoc) under the same identifier, so the signature binds the embedded Info.plist.
+  add_custom_command(TARGET pld-gpu-archive-child POST_BUILD
+    COMMAND codesign --force --sign - --identifier org.palladion.gpu-archive-child "$<TARGET_FILE:pld-gpu-archive-child>"
+    VERBATIM)
+  add_dependencies(pld_gpu_battery pld-gpu-archive-child)
+endif()
+
 # run_battery.sh's executor selection, with a stand-in binary (no GPU).
 add_test(NAME pld_gpu_run_battery_test COMMAND bash "${_t}/../testkit/run_battery_test.sh")
 
