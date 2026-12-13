@@ -92,7 +92,9 @@ animation that plays on it, and the animation's copies may run them):
   animation: an updater on a morph's source across its play, or on a
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
   compile places no hold over them (so the updater would step through them; the solve
-  route places them); an updater that writes what an animation writes while nothing holds its own
+  route places them); a write around holds whose order this build does not prove, by the tree or
+  the solved frames (it cannot tell where the updater runs; `_runs`); an updater that writes
+  what an animation writes while nothing holds its own
   updaters (which of the two a frame shows is not decided here); a stateful write split around
   a hold that Manim ends later than this build does (frozen copies, or under live copies a
   captured write of what the play animates or an argument write its clone takes, in a play
@@ -300,8 +302,8 @@ from palladion.expr import Expr, call_site
 
 from ._base import ManimAnimation
 # The plan: the scene's one schedule (`schedule`), read here for every interval, order and split.
-from .schedule import (_PLANS, Schedule, _Clock, _Lists, _Piece, _Planned, _Pt, _between, _gaps, _meets, _span,
-                       _suspension_reads, _unproved, check_writers, classify, suspended, suspenders,
+from .schedule import (_PLANS, Schedule, _Clock, _Lists, _Piece, _Planned, _Pt, _Runs, _gaps, _meets, _resume, _runs,
+                       _span, _suspension_reads, _unproved, check_writers, classify, suspended, suspenders,
                        suspension_spans)
 
 # -- what V3 has not built: one seam each ------------------------------------------------
@@ -1858,15 +1860,24 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
     Names the first in Manim's update order: a call on a handle, else the first item. The
     default clock refuses a `Wait(frozen_frame=...)` (`Compiler._check_frame_clock`), so
     where the scene has one the remedy drops that too, naming each by site: applied as
-    worded, it builds. Dropping an explicit `frozen_frame=True` changes what the scene does (Manim
-    holds the updaters over that wait, the default clock steps them), so the text says so."""
-    from palladion.timeline.animation import Wait
+    worded, it builds. Dropping an explicit `frozen_frame=True` from a wait that is itself a play
+    (`Compiler.root_child`) changes what the scene does (Manim holds the updaters over that wait,
+    the default clock steps them), so the text says so, and only there: inside a play Manim
+    calls the updaters over the wait whatever its argument
+    (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`)."""
+    from palladion.timeline.animation import Wait, played
 
     def sites(ws) -> str:
         return _and([_where(w.site) if w.site is not None else 'an unknown line' for w in ws])
 
+    def a_play(w) -> bool:
+        try:
+            return played(compiler.root_child(w)) is played(w)
+        except ValueError:
+            return False
+
     frozen = [it for it in compiler.items if isinstance(it, Wait) and it.frozen_frame is not None]
-    held = [w for w in frozen if w.frozen_frame is True]  # Manim holds the updaters over these
+    held = [w for w in frozen if w.frozen_frame is True and a_play(w)]  # Manim holds the updaters over these
     remedy = _MANIM_CLOCK + (
         f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at {sites(frozen)}"
         if frozen else "") + (
@@ -1925,8 +1936,10 @@ def emit(compiler, handles) -> None:
         gaps = _gaps(compiler, clock, pw)
         upd = _who(w, pw.fns)
         _refuse_unplaced_hold(compiler, clock, pw, gaps, upd)
-        _refuse_short_hold(compiler, clock, pw, gaps, upd)
-        ivs = _between(clock, pw.start, pw.end, gaps)
+        runs = _runs(pw.start, pw.end, gaps, lambda a, b: _no_later(compiler, clock, a, b))
+        _refuse_unordered(clock, pw, runs, upd)
+        _refuse_short_hold(compiler, clock, pw, runs, upd)
+        ivs = runs.pieces
         _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
             _check_writers(compiler, clock, pw, w, a, b, gaps, upd, ivs)
@@ -2129,6 +2142,44 @@ def _is_transform(item) -> bool:
     from palladion.morph.morphing import Morphing
 
     return isinstance(item, Morphing) or type(item).__name__.endswith("Transform")
+
+
+def _point_text(pt: _Pt) -> str:
+    """A point of the timeline as the author wrote it."""
+    if pt.item is None:
+        return f"the scene's {pt.which}"
+    site = getattr(pt.item, "site", None)
+    return f"the {pt.which} of {_play(pt.item)}" + (f" at {_where(site)}" if site is not None else "")
+
+
+def _refuse_unordered(clock: _Clock, pw: _Planned, runs: _Runs, upd: str) -> None:
+    """A write whose runs (`_runs`) need an order this build does not prove: refused by
+    name, the two points it cannot order given, never built on a guess. The remedy drops the
+    anchor (`.at`, `.until`) of the nearest item at or above either point that carries one,
+    which the tree then orders (on the windows route, where no solve tells pinned edges
+    apart); where none does, it puts the two in one `Sequential`."""
+    if runs.unordered is None:
+        return
+    p, q = runs.unordered
+    remedy = None
+    for pt in (p, q):
+        x = pt.item
+        while x is not None and remedy is None:
+            marks = [m for m, v in ((".at", x._at), (".until", x._until)) if v is not None]
+            if marks:
+                remedy = f"Play {_play(x)} at {_where(x.site)} without {' and '.join(marks)}."
+            x = clock.parent.get(id(x))
+        if remedy is not None:
+            break
+    if remedy is None:
+        named = [pt.item for pt in (p, q) if pt.item is not None]
+        remedy = (f"Put {_and([f'{_play(x)} at {_where(x.site)}' for x in named])} in one Sequential, in the order "
+                  "they should play, with no .at or .until on any of them.")
+    w = pw.write
+    raise UpdaterRefused(
+        f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} around the holds of "
+        f"{pw.h!r}'s updaters, and this build cannot order {_point_text(p)} against {_point_text(q)}: it cannot "
+        f"tell where the updater runs between them. {remedy}")
 
 
 def _drawn_elsewhere(compiler) -> list:
@@ -2403,20 +2454,7 @@ def _later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
     return fa is not None and fb is not None and fa > fb
 
 
-def _resumed(clock: _Clock, at: _Pt, gaps: list) -> _Pt:
-    """Where `_between` resumes the write held to `at`: past every gap (`_gaps`) proved to
-    start no later than the instant reached and to end after it, overlapping or adjacent, so
-    the end of the uninterrupted run of gaps that holds it. A gap the tree does not order
-    against that instant is not taken (the resume stays earlier: refused, never built)."""
-    for _ in range(len(gaps) + 1):
-        nxt = next((b for a, b, _ in gaps if clock.le(a, at) and not clock.le(b, at)), None)
-        if nxt is None:
-            break
-        at = nxt
-    return at
-
-
-def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
+def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, runs: _Runs, upd: str) -> None:
     """A stateful write (`_Planned.stateful`) split around a holder whose suspension the
     release ends later than this build does: frozen copies (`_kind`), and under live copies a
     captured write of what the play animates (frozen there, `_Planned.splits`) or a write
@@ -2435,24 +2473,32 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
     same runs, cases (c-ii), (live-ii) and (dropped-ii)). A hold of no frame (`Compiler.brief`)
     alone in its play still takes a frame in Manim and none here, so its remedy plays it on its
     own with a run time of one frame, the duration the release run tested, which matches the
-    same way (case (brief-1f)). The build's resume is where `_between` resumes the write, past
-    every gap that holds it uninterrupted from the holder's (`_resumed`): a holder inside a
-    longer holder's gap is held to that gap's end. A stateless write is right again from the
-    play's end and builds (this module's named differences)."""
+    same way (case (brief-1f)). The build's resume is the one the clips are written from: the end
+    of the run of gaps that holds the holder's (`_runs`), or holds its own end where it has
+    none (`_resume`), so a holder inside a longer holder's gap is held to that gap's end. Where
+    this build cannot order the two ends (an anchor before the play, on the windows route,
+    which has no solve to tell them apart), the text says so and claims no later finish. A
+    stateless write is right again from the play's end and builds (this module's named
+    differences)."""
     if not pw.stateful:
         return
+    le = lambda a, b: _no_later(compiler, clock, a, b)  # noqa: E731
     for g, giv in [*pw.splits, *pw.dropped]:  # frozen copies and the live plays' holds and drops
-        ends = [b for _, b, items in gaps if any(x is g for x in items)]
-        built = _resumed(clock, ends[-1] if ends else _Pt(g, "end", giv), gaps)
+        r = runs.last.get(id(g))
+        built = runs.held[r][1] if r is not None else _resume(runs, _Pt(g, "end", giv), le)
         finish = _release_finish(compiler, clock, g)
-        if finish is not None and _no_later(compiler, clock, finish, built):
+        if finish is not None and built is not None and le(finish, built):
             continue
+        unordered = finish is not None and (built is None or not _later(compiler, clock, finish, built))
         if finish is None:
             where = ", whose finish in Manim this build cannot tell"
+        elif unordered:
+            where = (f", which Manim resumes at the end of {_play(finish.item)} at {_where(finish.item.site)}, an "
+                     f"instant this build cannot order against the end of {_play(g)}")
         else:
             where = f", which Manim resumes only at the end of {_play(finish.item)} at {_where(finish.item.site)}"
-            if not _later(compiler, clock, finish, built):
-                where += f", an instant this build cannot order against the end of {_play(g)}"
+        verdict = ("this build cannot tell that it places the updater's suspension where Manim ends it" if unordered
+                   else "this build does not yet place the updater's suspension where Manim ends it")
         if id(giv) in compiler.brief:  # a hold of no frame: alone in its play, Manim still draws it a frame
             remedy = (f"Play {_play(g)} at {_where(g.site)} on its own, with a run time of one frame "
                       f"({Fraction(1) / Fraction(compiler.s.frame_rate)} s).")
@@ -2461,7 +2507,7 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
         raise UpdaterRefused(
             f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {pw.write.handle!r}'s {pw.write.prop} from "
             f"state it carries from frame to frame, and {_play(g)} at {_where(g.site)} holds {pw.h!r}'s "
-            f"updaters{where}: this build does not yet place the updater's suspension where Manim ends it. {remedy}")
+            f"updaters{where}: {verdict}. {remedy}")
 
 
 def _and(names: list) -> str:
