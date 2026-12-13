@@ -134,3 +134,54 @@ hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=9025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 900
+
+# The fresh-memory mode in parallel (cpp/gpu/testkit/run_fuzz_parallel.sh): the window cut into disjoint ranges, one
+# process each (the host's cores less one), each with its own devices; each range's lines carry its prefix, and the job
+# fails if any range does. Untimed: the processes share the GPU, and nothing timed may run beside them. The bound
+# (PALLADION_FUZZ_BOUND_S, in the line) stops every range still running by its own pid and fails the job.
+[[job]]
+name = "gpu-fuzz-fresh-par"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=2400 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 1 1024 16'
+timeout = 45
+
+[[job]]
+# On demand, never what a landing runs: seeds 1025..3024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-1"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 1025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 3025..5024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-2"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 3025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 5025..7024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-3"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 5025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 7025..9024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-4"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 7025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 9025..11024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-5"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 9025 2000 25'
+timeout = 55

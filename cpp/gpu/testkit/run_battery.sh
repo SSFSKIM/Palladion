@@ -75,7 +75,10 @@ run() {
   env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" &
   local pid=$!
   echo "$pid" > "$lock"
+  # Stopped (run_fuzz_parallel.sh's bound, or a person by this script's pid): the test process goes too, by its pid.
+  trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$lock"; exit 143' TERM INT
   wait "$pid" || rc=1
+  trap - TERM INT
   rm -f "$lock"
 }
 
