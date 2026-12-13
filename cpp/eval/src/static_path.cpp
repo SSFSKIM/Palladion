@@ -212,21 +212,56 @@ std::vector<std::uint32_t> SceneEvaluator::Impl::varying_steps(std::int64_t t0, 
   return out;
 }
 
-void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
-  out.clear();
-  out.push_back(evaluate(times[0]));
+void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const {
+  out.scenes.clear();
+  out.place.clear();
+  out.rerun.clear();
+  // Every later scene points into the first's nodes (place): none moves once they are taken.
+  out.scenes.reserve(times.size());
+  out.scenes.push_back(evaluate(times[0]));
   if (times.size() == 1) return;
-  const std::vector<std::uint32_t> rerun = varying_steps(times.front(), times.back());
-  if (rerun.empty()) return;  // held: every step's scene is the first's
-  // R in a frame is the first step's: no copy inherits it.
-  out[0].in_frame.clear();
+  out.rerun = varying_steps(times.front(), times.back());
+  if (out.rerun.empty()) return;  // held: every step's scene is the first's
+  // R in a frame is the first step's: no later scene inherits it.
+  EvaluatedScene& first = out.scenes[0];
+  first.in_frame.clear();
+  // A step writes its own node alone (run_step): the nodes the varying steps write.
+  std::vector<std::uint32_t> owned;
+  out.place.assign(nodes.size(), -1);
+  for (std::uint32_t s : out.rerun)
+    if (const std::uint32_t i = order[s].node; out.place[i] < 0) {
+      out.place[i] = std::int32_t(owned.size());
+      owned.push_back(i);
+    }
   for (std::size_t k = 1; k < times.size(); ++k) {
-    EvaluatedScene scene = out[0];
+    EvaluatedScene& scene = out.scenes.emplace_back();
     scene.time = times[k];
     // Each step that runs again takes its reads anew, as at the first step.
-    std::fill(scene.has_read.begin(), scene.has_read.end(), 0);
-    for (std::uint32_t s : rerun) run_step(scene, s, times[k], {});
-    out.push_back(std::move(scene));
+    scene.reads = first.reads;
+    scene.has_read.assign(first.has_read.size(), 0);
+    scene.nodes.reserve(owned.size());
+    for (std::uint32_t i : owned) scene.nodes.push_back(first.nodes[i]);
+    const StepScene step(scene, first.nodes, out.place);
+    for (std::uint32_t s : out.rerun) run_step(step, s, times[k], {});
+  }
+}
+
+void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const {
+  FrameSteps steps;
+  evaluate_steps(times, steps);
+  out.clear();
+  out.push_back(std::move(steps.scenes[0]));
+  for (std::size_t k = 1; k < steps.scenes.size(); ++k) {
+    EvaluatedScene& later = steps.scenes[k];
+    EvaluatedScene whole;
+    whole.time = later.time;
+    whole.nodes = out[0].nodes;
+    for (std::uint32_t i = 0; i < steps.place.size(); ++i)
+      if (const std::int32_t at = steps.place[i]; at >= 0) whole.nodes[i] = std::move(later.nodes[std::size_t(at)]);
+    whole.reads = std::move(later.reads);
+    whole.has_read = std::move(later.has_read);
+    whole.in_frame = std::move(later.in_frame);
+    out.push_back(std::move(whole));
   }
 }
 

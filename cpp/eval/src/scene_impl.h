@@ -354,6 +354,32 @@ class StepScene {
   const std::int32_t* place_ = nullptr;  // null for a whole scene
 };
 
+/// A frame's shutter steps on the static path (static_path.cpp evaluate_steps): step 0's whole
+/// scene and, at each later step, a scene that owns only the nodes of the steps that ran again
+/// (`place`), every other node read from step 0's, whose values it holds bit for bit there. With
+/// `place` empty every scene is whole: one scene (a held frame), or a scene per step evaluated
+/// in full (the reference path).
+struct FrameSteps {
+  /// One per step evaluated: [0] whole; a later one's `nodes` its owned nodes alone, in `place`'s
+  /// order, and its time, reads, has_read and in_frame its own.
+  std::vector<EvaluatedScene> scenes;
+  std::vector<std::int32_t> place;    // node -> its index in a later scene's `nodes`, else -1
+  std::vector<std::uint32_t> rerun;   // the steps of `order` each later step ran again (varying_steps)
+
+  std::size_t size() const { return scenes.size(); }
+  /// Node i at step k.
+  const EvaluatedNode& node(std::size_t k, std::uint32_t i) const {
+    if (k == 0 || place.empty()) return scenes[k].nodes[i];
+    const std::int32_t at = place[i];
+    return at >= 0 ? scenes[k].nodes[std::size_t(at)] : scenes[0].nodes[i];
+  }
+  /// Step k as the step functions take it (whole, or the subset over step 0's nodes).
+  StepScene step(std::size_t k) {
+    if (k == 0 || place.empty()) return StepScene(scenes[k]);
+    return StepScene(scenes[k], scenes[0].nodes, place);
+  }
+};
+
 /// The form the writer takes (Switch, the default, decides by the magnitude; Plain and Rebased,
 /// for tests, force one for every draw the switch reaches). An evaluator's own
 /// (SceneEvaluator::Impl::rebase), never ambient: a frame is a function of the package, the
@@ -512,9 +538,11 @@ struct SceneEvaluator::Impl {
   /// The steps of `order` whose values change between instants t0 and t1 of one
   /// frame (ascending): those whose own inputs change, and those that wait on one.
   std::vector<std::uint32_t> varying_steps(std::int64_t t0, std::int64_t t1) const;
-  /// The scene at each of a frame's shutter step `times`: the first in full, each
-  /// later one a copy of it with the varying steps run again; the first alone when
-  /// no step varies (the others would equal it).
+  /// The scene at each of a frame's shutter step `times` (FrameSteps): the first in full, each
+  /// later one owning only the nodes of the varying steps, which it runs again over the
+  /// first's; the first alone when no step varies (the others would equal it).
+  void evaluate_steps(std::span<const std::int64_t> times, FrameSteps& out) const;
+  /// The same with every later scene whole: the first's nodes with the later step's own over them.
   void evaluate_steps(std::span<const std::int64_t> times, std::vector<EvaluatedScene>& out) const;
   /// A scene with every node blank and no read taken, for `run_step`.
   EvaluatedScene blank_scene(std::int64_t t) const;
