@@ -103,5 +103,46 @@ TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   EXPECT_EQ(f.out.find("\"refused\": 0,"), std::string::npos) << f.out;
 }
 
+/// A number that follows `key` in `out` after `from` (-1 when there is none).
+long long number_after(const std::string& out, const std::string& from, const std::string& key) {
+  const std::size_t at = out.find(from);
+  if (at == std::string::npos) return -1;
+  const std::size_t k = out.find("\"" + key + "\": ", at);
+  if (k == std::string::npos) return -1;
+  return std::atoll(out.c_str() + k + key.size() + 4);
+}
+
+/// cost gives the frame a root mover crosses the whole list on by itself, apart from the average
+/// over every frame after the first: 60 squares at the roots and a 61st whose ZIndex tweens from -1
+/// to 1 over 24 frames, crossing them all once, at the run's middle, where every leaf after its old
+/// place (the whole list, a single group) is hashed again.
+TEST(SceneTool, CostGivesTheFrameARootMoverCrossesTheListOnApart) {
+  Package s;
+  Spans span{s, {}};
+  for (int i = 0; i < 60; ++i) {
+    const auto square = s.path(0, unit_square());
+    styled(s, square);
+    s.base(square, P::Translation, constant({0.01 * i, 0, 0}));
+  }
+  const auto mover = s.path(0, unit_square());
+  styled(s, mover);
+  s.tween(mover, P::ZIndex, span(0, 24), constant({-1}), constant({1}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  const PackageFile file(built->file);
+  ASSERT_FALSE(file.path().empty());
+  const std::vector<std::string> cost{PLD_SCENE_TOOL, "cost", file.path()};
+  const Ran c = run_program(cost);
+  ASSERT_TRUE(c.ok()) << line_of(cost) << ": exit " << c.exit_code << "\n" << c.out;
+  const std::string most = "\"most_leaves_hashed\"";
+  const long long frame = number_after(c.out, most, "frame");
+  EXPECT_GE(frame, 11) << c.out;
+  EXPECT_LE(frame, 13) << c.out;
+  EXPECT_GE(number_after(c.out, most, "leaves_hashed"), 15) << c.out;  // 61 records, four to a leaf
+  EXPECT_EQ(number_after(c.out, most, "groups_hashed"), 1) << c.out;
+  EXPECT_GE(number_after(c.out, "\"slowest\"", "frame"), 1) << c.out;
+}
+
 }  // namespace
 }  // namespace palladion::scene::test

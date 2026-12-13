@@ -378,6 +378,14 @@ int cost(const Args& a) {
   double leaf_ms = 0, bare_ms = 0, all_leaf_ms = 0, all_group_ms = 0, all_encode_ms = 0, one_leaf_ms = 0,
          one_group_ms = 0, one_encode_ms = 0, preimage_bytes = 0;  // proposals measured (below)
   std::size_t records = 0;
+  // Single frames after the first, apart from the average: the one that hashed the most leaves (a
+  // root mover's crossing: every group after its old place made again) and the slowest one.
+  struct OneFrame {
+    std::int64_t frame = -1;
+    double ms = 0, overlay_ms = 0, hash_ms = 0;
+    std::uint64_t leaves_hashed = 0, groups_hashed = 0, groups = 0, records_made = 0;
+  };
+  OneFrame most_leaves, slowest;
   for (std::int64_t f = first; f < last; ++f) {
     ir::Diagnostics x;
     const scene::WorkerCounts before = w.counts();
@@ -398,6 +406,16 @@ int cost(const Args& a) {
       first_ms = dt;
       continue;
     }
+    const OneFrame one{f,
+                       dt,
+                       double(after.overlay_ns - before.overlay_ns) * 1e-6,
+                       double(after.overlay_hash_ns - before.overlay_hash_ns) * 1e-6,
+                       after.overlay_leaves_hashed - before.overlay_leaves_hashed,
+                       after.overlay_groups_hashed - before.overlay_groups_hashed,
+                       after.overlay_groups - before.overlay_groups,
+                       after.records_made - before.records_made};
+    if (most_leaves.frame < 0 || one.leaves_hashed > most_leaves.leaves_hashed) most_leaves = one;
+    if (slowest.frame < 0 || one.ms > slowest.ms) slowest = one;
     overlay_ns += after.overlay_ns - before.overlay_ns;
     hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
     advance_ns += after.advance_ns - before.advance_ns;
@@ -613,6 +631,20 @@ int cost(const Args& a) {
               double(by_class[2]) / after_first, step_ms(2), per_frame(double(range_header)),
               per_frame(double(range_record)),
               per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6), clock_ns);
+  {
+    const auto one = [](const char* name, const OneFrame& o) {
+      std::printf("\"%s\": {\"frame\": %lld, \"ms\": %.4f, \"overlay_ms\": %.4f, \"hash_ms\": %.4f, "
+                  "\"leaves_hashed\": %llu, \"groups_hashed\": %llu, \"groups\": %llu, \"records_made\": %llu}",
+                  name, static_cast<long long>(o.frame), o.ms, o.overlay_ms, o.hash_ms,
+                  static_cast<unsigned long long>(o.leaves_hashed), static_cast<unsigned long long>(o.groups_hashed),
+                  static_cast<unsigned long long>(o.groups), static_cast<unsigned long long>(o.records_made));
+    };
+    std::printf("{\"n1_single_frames_after_first\": {");
+    one("most_leaves_hashed", most_leaves);
+    std::printf(", ");
+    one("slowest", slowest);
+    std::printf("}}\n");
+  }
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
