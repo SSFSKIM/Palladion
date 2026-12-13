@@ -4,7 +4,7 @@
 // copies are reported (the same bytes at both sizes is D6's property, which waits on the plan's
 // entry 15: until then a worker copies the whole scene per shutter step). The packages for
 // `pld-scene` are written by DISABLED_WriteSparsePackages, with a pan and a zoom of the whole tiling
-// beside them.
+// beside them, and a camera pan (the view group's translation, `vpan`).
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -32,7 +32,7 @@ constexpr std::int64_t kFrames = 24;
 /// (the cost of many movers at once). `RootRank`: the sparse fixture with a square at the roots
 /// whose ZIndex tweens from -1 to 1 over the run, so that once, at the run's middle, it crosses every
 /// equation (the worst case of form A: every leaf after its old place remade on that frame).
-enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank };
+enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank, VPan };
 constexpr std::int64_t kWindow0 = 8, kWindowLength = 4;
 
 /// `count` copies of the tiling's equation in glyph form, `motion` moving over every frame; the
@@ -75,6 +75,12 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
     }
   } else if (motion == Motion::Pan) {
     s.tween(all, P::Translation, run, constant({0, 0, 0}), constant({0.4, 0.25, 0}));
+  } else if (motion == Motion::VPan) {
+    // A camera pan as the SDK emits it (the camera fixture's shape): the view group's Translation
+    // tweened, its stroke scale read live from its scale.
+    s.pkg->composition->view_group = all;
+    s.tween(all, P::Translation, run, constant({0, 0, 0}), constant({-0.4, -0.25, 0}));
+    s.base(all, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, all, C::Property, 0, P::Scale)).id}));
   } else {
     s.pkg->composition->view_group = all;
     s.tween(all, P::Scale, run, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
@@ -352,7 +358,7 @@ TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const std::pair<Motion, const char*> motions[] = {
       {Motion::Glyph, "sparse"}, {Motion::Pan, "pan"},   {Motion::Zoom, "zoom"},
       {Motion::Rank, "rank"},    {Motion::RankWindow, "rank_window"}, {Motion::Ranks, "ranks"},
-      {Motion::RootRank, "root_rank"}};
+      {Motion::RootRank, "root_rank"}, {Motion::VPan, "vpan"}};
   for (const auto& [motion, name] : motions) {
     for (int count : {715, 7143}) {
       std::uint32_t moving = 0;
