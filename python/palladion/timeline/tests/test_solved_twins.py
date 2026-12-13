@@ -244,9 +244,13 @@ def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, ne
     the frame the animation beside it begins, after that begin in authored order, so each
     reaches P4's one-frame stop (Manim's one play adds before the Add's set-up)."""
     import palladion.timeline.owners as owners
+    import palladion.timeline.presence as PR
 
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
     monkeypatch.setattr(owners, "refuse", lambda compiler: None)
+    # zero_beside_indicate's FadeOut(q) of a q nothing shows (its Indicate draws nothing here, where
+    # Manim's play adds q) is refused after presence (`test_silent_remover`); the model's stop is this test's
+    monkeypatch.setattr(PR.PresenceMixin, "_silent_removers", lambda self: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"

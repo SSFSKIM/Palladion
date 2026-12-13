@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import collections
 import json
+import re
 import runpy
 import sys
 from pathlib import Path
@@ -40,6 +41,7 @@ from palladion.morph import ClockwiseTransform, CounterclockwiseTransform
 from palladion.mobject.typeset import using_measure_provider
 from palladion.tex.tests.conftest import FakeStructures
 from palladion.timeline import owners as O
+from palladion.timeline import presence as PR
 from palladion.timeline import scenelist as SL
 from palladion.timeline.compile import Compiler
 from palladion.timeline.tests.test_scenelist import CASES as RECORD_CASES, GENERATED
@@ -1314,7 +1316,7 @@ def test_a_neighbour_stop_in_the_other_order_runs_its_chain_to_a_build(pld_ir, t
     e, script, path, at_line = _stop("gen0434", tmp_path)
     assert e.kind == "neighbour" and at_line[e.site[1]] == "a8"
     ns, met, other = _remedied(script, path, "gen0434")
-    assert other is None and len(met) == 5
+    assert other is None and len(met) == 6  # the fifth remedy leaves FadeTransform(x0) silent: an Add of x0 before it
     assert "Sequential(i_a8, i_a7)" in path.read_text()
     _package(pld_ir, ns["s"])
 
@@ -2498,6 +2500,7 @@ class Script:
         self.ordered: set[str] = set()  # items whose play a remedy orders with a Sequential
         self.leading: set[str] = set()  # items a remedy plays first in their play's Sequential
         self.unforeground: list[str] = []  # entries a remedy takes out of the foreground before the timeline
+        self.added: dict[str, list[str]] = {}  # item label -> names a remedy adds just before its play
 
     def source(self) -> tuple[str, dict]:
         c, lines, at_line = self.case, [], {}
@@ -2537,6 +2540,9 @@ class Script:
                 moved = [n for n in names if n[2:] in self.after]
                 kept = [n for n in names if n not in moved]
                 kept.sort(key=lambda n: n[2:] not in self.leading)
+                for k in range(first + 1, len(lines) + 1):  # the silent remover's remedy: an Add just before
+                    if at_line.get(k) in self.added:  # the play that holds the item it names
+                        plays.append(f"Add({', '.join(self.added[at_line[k]])})")
                 ordered = any(at_line.get(k) in self.ordered for k in range(first + 1, len(lines) + 1))
                 plays.append(kept[0] if len(kept) == 1 else f"{'Sequential' if ordered else 'Parallel'}({', '.join(kept)})")
                 plays.extend(moved)
@@ -2649,18 +2655,47 @@ def _plays_as_in_manim(case) -> bool:
         "raises" in a for a in case["after"])
 
 
-def _built_today(path: Path) -> bool:
+def _built_today(path: Path, script: Script | None = None) -> bool:
+    """Whether the script at `path` builds with no owners' table. With `script`, it is written
+    there first, and a silent remover's refusal is met by its remedy as worded (an Add just
+    before the play it names, `_add_as_worded`), which leaves Manim's lists and the groups'
+    members as recorded (the play adds what the Add does)."""
+    import linecache
+
     import palladion.timeline.owners as owners
 
     real_table, real_refuse = owners.table, owners.refuse
     owners.table, owners.refuse = (lambda compiler: owners.Owners()), (lambda compiler: None)
     try:
-        runpy.run_path(str(path))["s"].to_wire()
-        return True
-    except Exception:
+        for _ in range(12):
+            if script is not None:
+                text, at_line = script.source()
+                path.write_text(text)
+                linecache.clearcache()
+            try:
+                runpy.run_path(str(path))["s"].to_wire()
+                return True
+            except PR.SilentRemover as e:
+                if script is None or not _add_as_worded(script, text, at_line, e):
+                    return False
+            except Exception:
+                return False
         return False
     finally:
         owners.table, owners.refuse = real_table, real_refuse
+
+
+def _add_as_worded(script: Script, text: str, at_line: dict, e: Exception) -> bool:
+    """The silent remover's remedy as its text words it: an Add of the node made at the line
+    it names, just before the play holding the item it names. False where it was added
+    already (a second refusal of the same cause)."""
+    made, before = _SILENT.search(str(e)).groups()
+    var = text.splitlines()[int(made) - 1].split(" = ")[0]  # the script's name made on that line
+    label = at_line[int(before)]
+    if var in script.added.get(label, ()):
+        return False
+    script.added.setdefault(label, []).append(var)
+    return True
 
 
 def _top(case, label: str) -> str:
@@ -2669,6 +2704,9 @@ def _top(case, label: str) -> str:
         return a["label"] == label or any(holds(x) for x in a.get("anims", ()))
 
     return next(a["label"] for st, arg in case["steps"] if st == "play" for a in arg if holds(a))
+
+
+_SILENT = re.compile(r"\(made at [^)]*:(\d+)\) off screen, .*: put an Add of it just before \w+ at [^ ]*:(\d+)$")
 
 
 def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Exception | None]:
@@ -2696,6 +2734,12 @@ def _remedied(script: Script, path: Path, name: str) -> tuple[dict, list, Except
             assert label not in script.ordered, f"{name}: refused twice: {e}"
             script.ordered.add(label)
             met.append((label, e, ns))
+            continue
+        except PR.SilentRemover as e:  # as worded: an Add of the node made at a line, just before a play
+            if not met:
+                raise
+            assert _add_as_worded(script, text, at_line, e), f"{name}: refused twice: {e}"
+            met.append((at_line[int(_SILENT.search(str(e)).group(2))], e, ns))
             continue
         except (NotImplementedError, ValueError, TypeError) as e:
             if not met:
@@ -3547,8 +3591,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             continue
         script = Script(case)
         path = tmp_path / f"{name}.py"
-        path.write_text(script.source()[0])
-        if not _built_today(path):
+        if not _built_today(path, script):
             continue
         _, met, other = _remedied(script, path, name)
         refused_scenes += bool(met)
@@ -3563,6 +3606,7 @@ def test_every_refused_generated_scenes_remedy_as_worded_builds(tmp_path):
             variant = Script({**case, "steps": [*case["steps"], ["play", [{"a": "FadeOut", "m": group,
                                                                             "label": "end"}]]]})
             variant.fixed, variant.after = dict(script.fixed), set(script.after)
+            variant.added = {k: list(v) for k, v in script.added.items()}
             vpath = tmp_path / f"{name}_{group}.py"
             vpath.write_text(variant.source()[0])
             ns = runpy.run_path(str(vpath))

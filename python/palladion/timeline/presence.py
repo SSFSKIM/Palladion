@@ -75,6 +75,21 @@ def _anchored(x: Node, src: Node, after: dict) -> bool:
     return False
 
 
+class SilentRemover(ValueError):
+    """A remover of some length whose subject nothing puts on screen (`never_on_screen`):
+    `item` the remover, `node` the drawing node it takes off, `first` the play the remedy's
+    `Add` goes before (the first that acts on `node`)."""
+
+    def __init__(self, message: str, *, item, node, first) -> None:
+        super().__init__(message)
+        self.item, self.node, self.first = item, node, first
+
+
+def _at(item) -> str:
+    site = getattr(item, "site", None)
+    return f" at {site[0]}:{site[1]}" if site else ""
+
+
 def _name(n: Node) -> str:
     return n.type_name if n.key is None else f"{n.type_name} {n.key!r}"
 
@@ -1077,6 +1092,49 @@ class PresenceMixin:
             if top is not self.core.root and top is not self.s.__dict__.get("_view"):  # the camera's (`view.py`)
                 raise ValueError(f"{type(item).__name__} acts on {_name(node)}, which is never on screen: add it with "
                                  "scene.add, or introduce it first (FadeIn, ...)")
+        self._silent_removers()
+
+    def _silent_removers(self) -> None:
+        """Refuses a remover of some length (a `FadeOut`, `Uncreate`, a fade of a source, ...)
+        that takes off a drawing node nothing ever puts on screen: not on the scene at the
+        start, and no ancestor-or-self of it introduced (or put in a replacement's slot)
+        anywhere in the timeline. Manim's play adds its subject at its start and draws it
+        going out; here it would draw nothing. A node the same item's own replacement draws
+        (a `TransformMatchingShapes`' matched source parts) is drawn, and is not refused; an
+        item of no length (`Remove`, Manim's `Scene.remove`) removes as Manim's does."""
+        from palladion.mobject.handle import family_nodes
+
+        from .compile import _draws_nothing
+
+        def of(item, name: str) -> list:
+            only = self.presence_methods.get(id(item))
+            return getattr(item, name)() if only is None or name in only else []
+
+        on = {id(c) for c in self.core.root.children if id(c) in self.present}
+        for item, *_ in self.presence_items:
+            hs = [*of(item, "introduces"), *(h for h, _ in of(item, "introduces_at_end")),
+                  *(h for h, _ in of(item, "replaces"))]
+            on.update(id(n) for n in family_nodes(hs, type(item).__name__))
+        for item, *_ in self.presence_items:
+            if getattr(item, "length", None) == ("fixed", 0):
+                continue
+            stood = {id(n) for n in family_nodes([src for _, src in of(item, "replaces")], type(item).__name__)}
+            for n in family_nodes(list(of(item, "removes")), type(item).__name__):
+                if n.children or _draws_nothing(n):
+                    continue
+                x = n
+                while x is not None and x is not self.core.root and id(x) not in on and id(x) not in stood:
+                    x = x.parent
+                if x is not None and x is not self.core.root:
+                    continue  # on screen at some point, or drawn by the item's own replacement
+                # Manim adds it at the first play that acts on it: the remover, or an earlier one
+                first = self.touched.get(id(n), (None, None))[1]
+                first = first if first is not None and first is not item and self._before(first, item) else item
+                made = f" (made at {n.site[0]}:{n.site[1]})" if n.site[1] > 0 else ""
+                raise SilentRemover(f"{type(item).__name__}{_at(item)} takes {_name(n)}{made} off screen, and nothing puts "
+                                    "it on screen before it (scene.add, an introduction), so here it draws nothing "
+                                    f"where Manim's play adds it: put an Add of it just before {type(first).__name__}"
+                                    f"{_at(first)}", item=item, node=n, first=first)
 
     def trackers(self) -> None:
         """Puts on the scene every value tracker the scene reads or animates that is not on

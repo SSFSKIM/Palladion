@@ -241,8 +241,8 @@ def test_uncreate_of_several_dashes_is_refused_and_of_one_dash_or_unreversed_bui
         _wire(Uncreate(_dashed_circle()))
     with pytest.raises(NotImplementedError, match="rate function reversed"):
         _wire(Create(_dashed_circle(), reverse_rate_function=True))
-    _wire(Uncreate(_dashed_circle(num_dashes=1)))
-    _wire(Uncreate(_dashed_circle(), reverse_rate_function=False))
+    _wire(Uncreate(c := _dashed_circle(num_dashes=1)), add=[c])
+    _wire(Uncreate(c := _dashed_circle(), reverse_rate_function=False), add=[c])
 
 
 @pytest.mark.parametrize("lag", [0.0, 0.5, 0.99])

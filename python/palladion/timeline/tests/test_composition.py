@@ -1461,11 +1461,12 @@ def test_a_replacement_of_a_node_drawn_on_an_in_world_card_is_refused() -> None:
 
 def test_hiding_a_part_of_an_owner_never_on_screen_keeps_the_owner_out_of_the_wire() -> None:
     """Only a replacement's source, which a morph's bake reads, brings its owner's tree
-    into the package: a removal of a part does not."""
+    into the package: a removal of a part does not. (Of no length, as Manim's `Scene.remove`
+    of what is absent: one of some length is refused, `test_silent_remover`.)"""
     h, owner = _owned("src", "sib", src=None, sib=None, a=None)
     s = TL.Scene(fps=30)
     s.add(h["a"])
-    s.timeline = TL.Sequential(TL.Wait(1), Hide(h["src"]))
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(h["src"], run_time=0))
     assert root_order(s) == ["a"]
 
 

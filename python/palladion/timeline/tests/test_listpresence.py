@@ -255,6 +255,7 @@ def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monke
     import runpy
 
     import palladion.timeline.owners as owners
+    import palladion.timeline.presence as PR
 
     from . import test_owners as TO
     from .test_scenelist import Replay
@@ -265,6 +266,9 @@ def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monke
         TO._compiled_as_in_manim(next(c for c in TO.ROWS["zero"] if c["name"] == "zero_beside_indicate"), tmp_path)
     monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
     monkeypatch.setattr(owners, "refuse", lambda compiler: None)
+    # zero_beside_indicate's FadeOut(q) of a q nothing shows (its Indicate draws nothing here, where
+    # Manim's play adds q) is refused after presence (`test_silent_remover`); the model's stop is this test's
+    monkeypatch.setattr(PR.PresenceMixin, "_silent_removers", lambda self: None)
     stops = {}
     for case in TO.ROWS["zero"]:
         path = tmp_path / f"{case['name']}.py"
