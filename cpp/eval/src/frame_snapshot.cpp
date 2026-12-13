@@ -42,7 +42,12 @@
 //   (curve_clip.h view_cut, the fill and the stroke apart), written inline through the
 //   anchor step as a lattice's are, q0 clamped into the cut's bounds; a draw whose bounds
 //   miss its box is left out. A draw whose fill cut refuses anything (a crossing it does not
-//   place, curve_clip.h) keeps the plain form whole, its stroke too. The decision and its whole
+//   place, curve_clip.h) keeps the plain form whole, its stroke too. A clipped plot's stroke has
+//   the seams of its cut decided again at the re-based scale (curve_clip.h CutSeam): the stroker
+//   tests a seam's ends as the re-based draw writes them, so where the plain form's narrowing
+//   joined a seam the re-based stroker would leave open, or left open one it would close, the
+//   subpath is recut; the anchor counts every seam's closing piece, so it depends on none of
+//   those decisions (rebase_anchor). The decision and its whole
 //   order are decide_rebase's (scene_impl.h), a pure function a second writer calls as this one
 //   does; rebased_draws writes what it decides, after keeps_plain's inline overlay_keeps_plain.
 //   Against the plain form, which refuses a frame whose draw holds a transform or scene map
@@ -343,19 +348,25 @@ class Realizer {
   /// while the rest holds) and the draw's scene map (draw_scene_map: the clip's weld reads it)
   /// are bit-identical from one shutter step to the next
   /// (the steps' scenes hold every path alive while the frame is realized). Never kept past it.
-  /// Where `bounds` is given, it receives the drawn path's (drawn_path's), kept with the cut.
+  /// Where `bounds` is given, it receives the drawn path's (drawn_path's), kept with the cut; where
+  /// `seams` is given, it is pointed at the cut's seams (drawn_path's), kept with the cut too (the
+  /// key needs nothing more: they are a function of it), valid until the next call.
   std::shared_ptr<const EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i, const curve::Affine& map,
-                                                  Bounds* bounds = nullptr) const {
-    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed))
-      return drawn_path(e_, n, i, map, bounds);
+                                                  Bounds* bounds = nullptr,
+                                                  const std::vector<CutSeam>** seams = nullptr) const {
+    if (!prep(i).clipped_curve || !g_clip_reuse.load(std::memory_order_relaxed)) {
+      if (seams) *seams = &seams_;
+      return drawn_path(e_, n, i, map, bounds, seams ? &seams_ : nullptr);
+    }
     Cut& c = cuts_[i];
     const std::array<double, 2> half = drawn_half_extents(e_, n, i);
     if (!(c.drawn && c.source == n.geometry.path.get() && same_bits(c.world, n.world) &&
           same_bits(c.local_bounds, n.local_bounds) && same_bits(c.half, half) && same_bits(c.map, map))) {
-      c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}};
-      c.drawn = drawn_path(e_, n, i, map, &c.bounds);
+      c = {n.geometry.path.get(), n.world, n.local_bounds, half, map, nullptr, {}, {}};
+      c.drawn = drawn_path(e_, n, i, map, &c.bounds, &c.seams);
     }
     if (bounds) *bounds = c.bounds;
+    if (seams) *seams = &c.seams;
     return c.drawn;
   }
 
@@ -454,12 +465,15 @@ class Realizer {
                      std::vector<std::unique_ptr<S::Draw2DT>>& out, EvaluatedScene& scene, std::optional<float> fill,
                      std::optional<float> stroke, float width, float opacity, const curve::Affine& map) const {
     RebaseInput in;
+    in.to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));  // the view map, every call
     std::shared_ptr<const EvaluatedPath> cut;  // a clipped plot's, held while it is read
     if (n.geometry.kind == NodeGeometry::Kind::Path) {
       if (prep(i).clipped_curve) {
-        cut = drawn_once(n, i, map, &in.bounds);
+        const std::vector<CutSeam>* seams = nullptr;  // the cut's, held with it
+        cut = drawn_once(n, i, map, &in.bounds, &seams);
         if (!cut) return false;
         in.path = cut.get();
+        in.seams = *seams;
       } else {
         in.path = n.geometry.path.get();  // drawn as it is (drawn_path): no copy of its pointer
         if (!in.path) return false;
@@ -498,7 +512,7 @@ class Realizer {
     using Part = RebaseDecision::Part;
     culled_ += std::uint64_t(d.fill.part == Part::Culled) + std::uint64_t(d.stroke.part == Part::Culled);
     if (d.fill.part != Part::Written && d.stroke.part != Part::Written) return true;
-    const std::array<double, 6> to_scene = affine2(e_.relative(scene, i, e_.view_group, Activation{}));
+    const std::array<double, 6>& to_scene = in.to_scene;
     auto write = [&](RebaseDecision::Draw draw, S::PropertyId color, float alpha, bool is_fill) {
       auto r = std::make_unique<S::Draw2DT>();
       r->entity = prep(i).entity;
@@ -842,8 +856,10 @@ class Realizer {
     std::array<double, 2> half{};
     curve::Affine map;
     std::shared_ptr<const EvaluatedPath> drawn;
-    Bounds bounds;  // drawn's (drawn_path's)
+    Bounds bounds;                // drawn's (drawn_path's)
+    std::vector<CutSeam> seams;  // drawn's (drawn_path's): decide_rebase's RebaseInput::seams
   };
+  mutable std::vector<CutSeam> seams_;  // drawn_once's, where it does not keep the cut
   // Mutable in a const Realizer: each realize() call builds its own Realizer and runs it on one
   // thread, so the memo is never shared between threads or outlives its frame.
   mutable std::unordered_map<std::uint32_t, Cut> cuts_;
@@ -1010,16 +1026,18 @@ curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative) {
 }
 
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i, const curve::Affine& to_scene, Bounds* bounds) {
+                                                std::uint32_t i, const curve::Affine& to_scene, Bounds* bounds,
+                                                std::vector<CutSeam>* seams) {
   // A clipped curve is Screen content (clips_curve), so only the overlay's draws reach the
   // cut: an in-world card's content is PlanarInWorld, never clipped.
   if (!e.nodes[i].clipped_curve || n.geometry.kind != NodeGeometry::Kind::Path || !n.geometry.path) {
     if (bounds) *bounds = n.local_bounds;
+    if (seams) seams->clear();
     return n.geometry.path;
   }
   g_clip_entries.fetch_add(1, std::memory_order_relaxed);
   return clip_curve(n.geometry.path, n.local_bounds, n.world, to_scene, drawn_half_extents(e, n, i), nullptr,
-                    bounds);
+                    bounds, seams);
 }
 
 std::array<double, 2> drawn_half_extents(const SceneEvaluator::Impl& e, const EvaluatedNode& n, std::uint32_t i) {
@@ -1074,9 +1092,18 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   const double r = in.stroke ? in.reach : 0;
   const std::array<double, 2> fill_box{2 * h[0], 2 * h[1]}, stroke_box{2 * h[0] + r, 2 * h[1] + r};
   if (in.stroke && !(stroke_box[0] <= 0x1p100 && stroke_box[1] <= 0x1p100)) return d;  // a reach past float32's
-  // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel.
+  // The cull, on the bounds alone: a draw whose bounds miss its box cannot reach a pixel. A stroke's
+  // bounds count its seams' closing pieces (as the clip kept them): one the plain form left out can
+  // be what a re-based draw closes and draws.
+  Bounds stroke_bounds = in.bounds;
+  for (const CutSeam& s : in.seams)
+    if (s.has_closing && !s.joined)
+      for (const auto& p : {s.closing0, s.closing1}) {
+        stroke_bounds.min = {std::min(stroke_bounds.min[0], p[0]), std::min(stroke_bounds.min[1], p[1]), 0};
+        stroke_bounds.max = {std::max(stroke_bounds.max[0], p[0]), std::max(stroke_bounds.max[1], p[1]), 0};
+      }
   const bool fill_in = in.fill && !misses(a, in.bounds, fill_box);
-  const bool stroke_in = in.stroke && !misses(a, in.bounds, stroke_box);
+  const bool stroke_in = in.stroke && !misses(a, stroke_bounds, stroke_box);
   EvaluatedPath owned;
   const EvaluatedPath* src = in.path;
   if ((fill_in || stroke_in) && !src) {  // a resource's PathData, its doubles as the package holds them
@@ -1097,17 +1124,49 @@ RebaseDecision decide_rebase(const RebaseInput& in) {
   d.stroke.part = in.stroke ? Part::Culled : Part::Absent;
   // Each cut about its anchor, narrowed; a cut that holds nothing, or narrows to nothing (a point
   // float32 cannot hold, as with a world of tiny scale), is Empty.
-  auto finish = [&](RebaseDecision::Draw& draw, const EvaluatedPath& cut) {
-    draw.part = Part::Empty;
-    const Bounds cb = bounds_of(cut);
-    if (cb.empty()) return;
-    const std::array<double, 2> q0 = clamped_anchor(w, cb);
+  auto write = [&](RebaseDecision::Draw& draw, const EvaluatedPath& cut, const std::array<double, 2>& q0) {
     S::InlinePathT g = narrowed_path(rebase(cut, q0));
     if (g.verbs.empty()) return;
     draw = {Part::Written, std::move(g), q0};
   };
+  auto finish = [&](RebaseDecision::Draw& draw, const EvaluatedPath& cut) {
+    draw.part = Part::Empty;
+    const Bounds cb = bounds_of(cut);
+    if (cb.empty()) return;
+    write(draw, cut, clamped_anchor(w, cb));
+  };
   if (fill_in) finish(d.fill, fill_cut);
-  if (stroke_in) finish(d.stroke, view_cut(*src, w, stroke_box, ViewCut::Stroke));
+  if (stroke_in && in.seams.empty()) finish(d.stroke, view_cut(*src, w, stroke_box, ViewCut::Stroke));
+  if (stroke_in && !in.seams.empty()) {
+    // A clipped plot's seams, decided again on the values the re-based stroker tests. The anchor
+    // counts every seam's closing piece the plain form left out, as the stroke's cut keeps it,
+    // whatever the seam's decision: so it never depends on one (rebase_anchor).
+    d.stroke.part = Part::Empty;
+    EvaluatedPath cut = view_cut(*src, w, stroke_box, ViewCut::Stroke);
+    Bounds cb = bounds_of(cut);
+    for (const CutSeam& s : in.seams) {
+      if (!s.has_closing || s.joined) continue;
+      EvaluatedPath piece;
+      piece.verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
+      piece.points = {s.closing0[0], s.closing0[1], s.closing1[0], s.closing1[1]};
+      const Bounds pb = bounds_of(view_cut(piece, w, stroke_box, ViewCut::Stroke));
+      if (pb.empty()) continue;
+      cb.min = {std::min(cb.min[0], pb.min[0]), std::min(cb.min[1], pb.min[1]), 0};
+      cb.max = {std::max(cb.max[0], pb.max[0]), std::max(cb.max[1], pb.max[1]), 0};
+    }
+    if (cb.empty()) return d;
+    const std::array<double, 2> q0 = clamped_anchor(w, cb);
+    const std::array<double, 6> r = rebased(in.to_scene, q0);
+    const curve::Affine scene_map{f32(r[0]), f32(r[1]), f32(r[2]), f32(r[3]), f32(r[4]), f32(r[5])};
+    std::vector<bool> close(in.seams.size());
+    bool differs = false;
+    for (std::size_t k = 0; k < in.seams.size(); ++k) {
+      close[k] = rebased_seam_closes(in.seams[k], scene_map, q0);
+      differs = differs || close[k] != in.seams[k].joined;
+    }
+    if (differs) cut = view_cut(recut_seams(*src, in.seams, close), w, stroke_box, ViewCut::Stroke);
+    if (!bounds_of(cut).empty()) write(d.stroke, cut, q0);
+  }
   return d;
 }
 
