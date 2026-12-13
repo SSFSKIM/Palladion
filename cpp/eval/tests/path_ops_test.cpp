@@ -430,10 +430,6 @@ std::uint32_t counted(double x0, double y0, double x1, double y1, double length,
   return n >= 2 ? std::uint32_t(n) : 2;
 }
 
-// A line whose end follows a tracker: at every frame its dashes are those of the same line
-// with the constant count that frame's chord implies, and the count takes several values.
-// Only the source changes between frames (the trim and the offset are fixed), so this is
-// also the cache: a result is served for the source it was made from, and no other.
 /// A static path's evaluated node at frame 0 under a constant trim [a, b]: undashed where `dash`
 /// is empty, else dashed by it.
 EvaluatedNode cut(std::vector<std::uint8_t> data, std::optional<S::DashT> dash, double a, double b,
@@ -548,6 +544,10 @@ TEST(PathOps, AReversedRangeOfASourceWithNoCurveIsTheSource) {
   }
 }
 
+// A line whose end follows a tracker: at every frame its dashes are those of the same line
+// with the constant count that frame's chord implies, and the count takes several values.
+// Only the source changes between frames (the trim and the offset are fixed), so this is
+// also the cache: a result is served for the source it was made from, and no other.
 TEST(DashLength, AMovingLineIsDashedByTheCountOfEachFrame) {
   struct Case {
     const char* what;
