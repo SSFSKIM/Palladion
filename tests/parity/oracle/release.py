@@ -16,7 +16,9 @@ pinned Manim CE 0.20.1's own loop and records, per drawn frame k:
 - `listed`, `fg`, `drawn`: the scene's list, its foreground list, and what the camera draws, in order:
   `extract_mobject_family_members(list_update(mobjects, foreground_mobjects), use_z_index, only_those_with_points)`,
   the renderer's own call, at every frame, inside plays too. Run-length coded: `[[first frame, "a,b,c"], ...]`.
-  A mobject the case does not name is `Cls#n`.
+  A mobject the case does not name is `Cls#n`. `shown` is `drawn` less what puts no paint down (no fill and no
+  stroke above opacity 0: a fade's first or last frame, a faded-out remover the release keeps on its lists
+  until its play's clean-up), which the engine does not draw.
 - `events`: every `suspend_updating` / `resume_updating` an animation makes on an object whose family holds a tracked
   one: `[frame, op, animation path or ~Class, tracked names whose flag it changed]`; a path is `play.item.member...`
   in the release program's plays.
@@ -91,7 +93,16 @@ def record(case: dict) -> dict:
     keep: list = []  # every named mobject, so no id is reused
     counter: dict[str, int] = {}
     paths: dict[int, str] = {}
-    rows = {"calls": [], "listed": [], "fg": [], "drawn": [], "frozen": []}
+    rows = {"calls": [], "listed": [], "fg": [], "drawn": [], "shown": [], "frozen": []}
+
+    def paints(m):
+        """Whether a drawn mobject puts any paint down: a fill or a stroke (of nonzero width) above opacity 0."""
+        fill = getattr(m, "fill_rgbas", None)
+        stroke = getattr(m, "stroke_rgbas", None)
+        f = fill is not None and len(fill) and float(np.max(fill[:, 3])) > 0
+        s_ = stroke is not None and len(stroke) and float(np.max(stroke[:, 3])) > 0 and \
+            float(getattr(m, "stroke_width", 0) or 0) > 0
+        return bool(f or s_)
     flags: dict[str, list] = {}
     events: list = []
     steps: list = []
@@ -215,14 +226,17 @@ def record(case: dict) -> dict:
                 sc = st["scene"]
                 listed = ",".join(name_of(m) for m in sc.mobjects)
                 fg = ",".join(name_of(m) for m in sc.foreground_mobjects)
-                drawn = ",".join(name_of(m) for m in extract_mobject_family_members(
+                fam = extract_mobject_family_members(
                     list_update(sc.mobjects, sc.foreground_mobjects), use_z_index=sc.renderer.camera.use_z_index,
-                    only_those_with_points=True))
+                    only_those_with_points=True)
+                drawn = ",".join(name_of(m) for m in fam)
+                shown = ",".join(name_of(m) for m in fam if paints(m))
                 for i in range(num_frames):
                     rows["calls"].append(list(st["calls"]) if i == 0 else [])
                     rows["listed"].append(listed)
                     rows["fg"].append(fg)
                     rows["drawn"].append(drawn)
+                    rows["shown"].append(shown)
                     rows["frozen"].append(st["freezing"])
                     for n, m in TRACK.items():
                         flags[n].append("s" if m.updating_suspended else ".")
@@ -364,7 +378,7 @@ def record(case: dict) -> dict:
         "seconds": round(time.perf_counter() - t0, 4), "fps": case["fps"], "frames": st["frames"],
         "steps": steps, "tracked": list(TRACK), "flags": fl, "events": events, "calls": rows["calls"],
         "calls_after": list(st["calls"]), "listed": _rle(rows["listed"]), "fg": _rle(rows["fg"]),
-        "drawn": _rle(rows["drawn"]), "frozen": [k for k, v in enumerate(rows["frozen"]) if v],
+        "drawn": _rle(rows["drawn"]), "shown": _rle(rows["shown"]), "frozen": [k for k, v in enumerate(rows["frozen"]) if v],
         "v3": {"frames": st["frames"], "flags": {n: fl[n] for n in watched},
                "spans": {n: _spans(fl[n], events, n) for n in watched}, "calls": v3calls},
     })

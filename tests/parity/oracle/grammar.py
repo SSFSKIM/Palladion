@@ -33,7 +33,7 @@ from __future__ import annotations
 import json
 import random
 
-GRAMMAR_VERSION = "oracle-v1.0"
+GRAMMAR_VERSION = "oracle-v1.1"
 UPDATER = {"signature": "(m, dt)", "body": "m.shift(RIGHT * dt * 0.1)",
            "why": "every watched updater takes dt in v1, so no Wait freezes while a watched object is on the scene"}
 FPS = (10, 30, 60)
@@ -80,7 +80,7 @@ RUN_TIMES = (0.35, 0.5, 0.77, 1.0, 1.3, 2.05)
 # draw weights: the commonest classes of the owner's core scenes (playlist run, 09:22Z) most often; the author-class
 # templates (shapes 11 to 13), which the SDK answers `Unknown`, rarely
 LEAF_W = {"Wait": 5, "FadeIn": 6, "FadeOut": 4, "Create": 3, "Write": 3, "Indicate": 3, "Rotate": 1,
-          "MoveAlongPath": 1, "Transform": 2, "ReplacementTransform": 2, "TransformMatchingShapes": 1,
+          "MoveAlongPath": 1, "Transform": 0.2, "ReplacementTransform": 2, "TransformMatchingShapes": 1,
           "FadeTransform": 1.5, "Alias": 0.3, "Novel": 0.3}
 GROUP_W = {"AnimationGroup": 3, "Succession": 2, "LaggedStart": 3, "Structural": 2, "MyParallel": 0.3,
            "MySequential": 0.3}
@@ -173,41 +173,149 @@ def release_lines(case: dict) -> list[str]:
     return out
 
 
-def sdk_text(case: dict) -> str:
-    """The SDK spelling (stub until the adapter lands): `Sequential(<play>, ..., Wait(tail))`, a play of several
-    items a `Parallel`, pins as `.at` / `.until`, the structural group a `Parallel`, a FadeTransform's key kept."""
+SDK_PREAMBLE = """from palladion import *
+import palladion.timeline as TL
+from palladion import expr as X
+from palladion.animation.remove import Remove
+
+
+class MyParallel(TL.Parallel):  # shape 11: a subclass of a timeline structure
+    pass
+
+
+class MySequential(TL.Sequential):
+    pass
+
+
+Alias = type("Indicate", (Indicate,), {"__module__": Indicate.__module__})  # shape 12: Indicate's own name
+
+
+class Novel(TL.Animation):  # shape 13: an animation holding its operand in a slot
+    __slots__ = ("other",)
+
+    def __init__(self, mobject, other, **kw):
+        super().__init__(mobject, **kw)
+        self.other = other
+
+
+IDENTITY = lambda t: t  # noqa: E731
+CLOCK = lambda p: X.time()  # noqa: E731  a rate that reads time
+"""
+SDK_RATES = {"linear": "linear", "smooth": "smooth", "clock": "CLOCK", "identity": "IDENTITY"}
+
+
+def sdk_text(case: dict, clock: str = "manim") -> str:
+    """The case as an SDK scene script defining `s`: the objects keyed by their names, the setup as `s.add` and
+    `s.add_foreground_mobjects`, the timeline `Sequential(<play>, ..., Wait(tail))`, a play of several items a
+    `Parallel`, a root `Wait`, an `Add` or `Remove` between plays (V5's `Remove`, or the tests' stand-in where the
+    head has none), pins as `.at` / `.until`, the structural group a `Parallel`, every morph keyed (`morph_keys`).
+    `clock` is the Scene's `frame_clock`: "manim" (Manim's frame counts, the default here) unless the case pins
+    an item, which only the "exact" clock places. Flags are passed as the constructors' keywords; one a
+    constructor does not take is the SDK's to refuse."""
+    keys = {id(n): k for k, n in _morph_nodes(case)}
+
+    def kw(d):
+        out = []
+        for k, v in d.items():
+            if k == "group":
+                v = "Group()" if v == "empty" else v
+            elif k == "rate_func":
+                v = SDK_RATES[v]
+            else:
+                v = repr(v)
+            out.append(f"{k}={v}")
+        return ", ".join(out)
+
     def node(n):
         k = n["k"]
-        if k == "group" and n["cls"] == "Structural":
-            t = f"Parallel({', '.join(node(m) for m in n['members'])})"
+        if k == "leaf":
+            ops = list(n.get("objs", []))
+            if n.get("target"):
+                ops.append(n["target"])
+            extra = dict(n.get("kw", {}), **n.get("flags", {}))
+            if id(n) in keys:
+                extra["key"] = keys[id(n)]
+            t = f"{n['cls']}({_join(', '.join(ops), ', '.join(n.get('args', [])), kw(extra))})"
+        elif k == "animate":
+            t = f"{n['obj']}.animate({kw(n.get('kw', {}))}).{n['method']}({', '.join(n.get('args', []))})"
+        elif k == "group" and n["cls"] == "Structural":
+            t = f"TL.Parallel({', '.join(node(m) for m in n['members'])})"
         elif k == "group":
-            t = f"{n['cls']}({_join(', '.join(node(m) for m in n['members']), _kw(n.get('kw', {})))})"
-        elif k == "wrap":
-            si = "{" + ", ".join(f"{a!r}: {b!r}" for a, b in n["speedinfo"]) + "}"
-            t = f"ChangeSpeed({node(n['member'])}, speedinfo={si})"
-        elif k == "leaf" and n.get("key"):
-            t = _bare(n)[:-1] + f", key={n['key']!r})"
+            t = f"{n['cls']}({_join(', '.join(node(m) for m in n['members']), kw(n.get('kw', {})))})"
+        elif k == "map":
+            t = f"LaggedStartMap({_join(n['leaf'], n['over'], kw(n.get('kw', {})))})"
         else:
-            t = _bare(n)
-        pin = n.get("pin")
-        if pin:
-            t += f".at({pin['at']!r})" if "at" in pin else f".until({pin['until']!r})"
-        return t
+            si = "{" + ", ".join(f"{float(a)!r}: {b!r}" for a, b in n["speedinfo"]) + "}"
+            t = f"ChangeSpeed({_join(node(n['member']), si, kw(n.get('kw', {})))})"
+        return t + _pin(n.get("pin"))
+
+    lines = [SDK_PREAMBLE, f"s = TL.Scene(fps={case['fps']}, frame_clock={clock!r})"]
+    specs = case["objects"]
+    for name, sp in specs.items():
+        if sp["cls"] != "VGroup":
+            x, y = sp.get("at", [0, 0])
+            if sp["cls"] == "Dot":
+                lines.append(f"{name} = Dot([{float(x)!r}, {float(y)!r}, 0.0], key={name!r})")
+            else:
+                lines.append(f"{name} = {sp['cls']}(key={name!r}).move_to([{float(x)!r}, {float(y)!r}, 0.0])")
+    for name, sp in specs.items():
+        if sp["cls"] == "VGroup":
+            lines.append(f"{name} = VGroup({', '.join(sp['of'])})")
+    for st in case.get("setup", []):
+        meth = "add_foreground_mobjects" if st["op"] == "add_foreground" else st["op"]
+        lines.append(f"s.{meth}({', '.join(st['objs'])})")
     parts = []
-    for s in case["timeline"]:
-        if s["op"] == "play":
-            t = node(s["items"][0]) if len(s["items"]) == 1 else f"Parallel({', '.join(node(n) for n in s['items'])})"
-            pin = s.get("pin")
-            if pin:
-                t += f".at({pin['at']!r})" if "at" in pin else f".until({pin['until']!r})"
-            parts.append(t)
-        elif s["op"] == "wait":
-            parts.append(f"Wait({s['t']!r})")
+    for st in case["timeline"]:
+        if st["op"] == "play":
+            items = [node(n) for n in st["items"]]
+            parts.append((items[0] if len(items) == 1 else f"TL.Parallel({', '.join(items)})") + _pin(st.get("pin")))
+        elif st["op"] == "wait":
+            parts.append(f"Wait({st['t']!r})")
+        elif st["op"] in ("add", "remove"):
+            parts.append(f"{'Add' if st['op'] == 'add' else 'Remove'}({', '.join(st['objs'])})")
         else:
-            parts.append(f"<{s['op']} {', '.join(s['objs'])}>")
+            raise ValueError(f"{st['op']} inside the timeline")
     if case.get("tail"):
         parts.append(f"Wait({case['tail']!r})")
-    return f"Sequential({', '.join(parts)})"
+    lines.append(f"s.timeline = TL.Sequential({', '.join(parts)})")
+    return "\n".join(lines) + "\n"
+
+
+def _pin(pin) -> str:
+    if not pin:
+        return ""
+    return f".at({pin['at']!r})" if "at" in pin else f".until({pin['until']!r})"
+
+
+def _morph_nodes(case: dict) -> list:
+    out, k = [], [0]
+
+    def walk(n):
+        if n["k"] == "leaf" and n["cls"] in MORPHS and n["cls"] != "Transform":
+            out.append((n.get("key") or f"m{k[0]}", n))
+            k[0] += 1
+        for m in n.get("members", ()):
+            walk(m)
+        if "member" in n:
+            walk(n["member"])
+    for st in case.get("setup", []) + case["timeline"]:
+        for n in st.get("items", ()):
+            walk(n)
+    return out
+
+
+def morph_keys(case: dict) -> dict:
+    """The key the SDK spelling gives each morph leaf (`ReplacementTransform`, `TransformMatchingShapes`,
+    `FadeTransform`; `Transform` has no SDK counterpart and is refused as Manim's idiom), in order:
+    `{key: (cls, subject, target)}`. A FadeTransform's own `key` is kept; the others are `m0`, `m1`, ..."""
+    return {k: (n["cls"], n["objs"][0], n["target"]) for k, n in _morph_nodes(case)}
+
+
+def has_pin(case: dict) -> bool:
+    def walk(n):
+        return bool(n.get("pin")) or any(walk(m) for m in n.get("members", ())) or \
+            ("member" in n and walk(n["member"]))
+    return any(st.get("pin") or any(walk(n) for n in st.get("items", ())) for st in case["timeline"])
 
 
 # ---- the release's lengths (Manim's arithmetic; release.py asserts each against the built animation)
@@ -270,17 +378,36 @@ def sample(seed: int) -> dict:
             timeline.append({"op": r.choice(("add", "remove")), "objs": [r.choice(SUBJECTS)]})
         elif u < 0.3:
             timeline.append({"op": "wait", "t": r.choice(RUN_TIMES)})
-        st = {"used": set(), "touched": set(), "animated": set(), "cs": 0}
-        items = [_node(r, fps, 1, st) for _ in range(r.randint(1, 4))]
+        # a member's pin is seconds from the scene's start on the SDK side and from its play's on the release's: the
+        # two agree only in a play that starts the scene
+        st = {"used": set(), "touched": set(), "animated": set(), "cs": 0, "pin_ok": not timeline}
+        items = [_node(r, fps, 1, st, tl=True) for _ in range(r.randint(1, 4))]
         pin = None
         if r.random() < 0.12:
             pin = {"at": round(t_nom + r.choice((0.3, 1.0)), 3)}
-        timeline.append({"op": "play", "items": items, "pin": pin})
+        play = normalize_play({"op": "play", "items": items, "pin": pin})
+        timeline.append(play)
+        items, pin = play["items"], play["pin"]
         ds = [duration(n) for n in items]
         t_nom = (pin["at"] if pin else t_nom) + (max(ds) if all(d is not None for d in ds) else 3.0)
     return {"id": f"v1-{seed}", "version": GRAMMAR_VERSION, "seed": seed, "fps": fps, "objects": dict(POOL),
             "watched": list(WATCHED), "updater": UPDATER["signature"], "setup": setup, "timeline": timeline,
             "tail": 1.0}
+
+
+def normalize_play(st: dict) -> dict:
+    """A play whose one item is a structural group is that group's members (the SDK's root `Parallel` is the play
+    itself, whose release spelling is `Scene.play(*members)`, not a structural group inside one); the group's pin
+    becomes the play's."""
+    while len(st["items"]) == 1 and st["items"][0]["k"] == "group" and st["items"][0]["cls"] == "Structural":
+        g = st["items"][0]
+        st = {**st, "items": list(g["members"]), "pin": st.get("pin") or g.get("pin")}
+    return st
+
+
+def normalize(case: dict) -> dict:
+    case["timeline"] = [normalize_play(s) if s["op"] == "play" else s for s in case["timeline"]]
+    return case
 
 
 def _rt(r, fps):
@@ -299,27 +426,31 @@ def _leaf(cls, objs, target, r, fps, **kw):
     return n
 
 
-def _node(r, fps, depth, st, inside_cs=False):
+def _node(r, fps, depth, st, inside_cs=False, tl=False):
     """A node; `st` is the play's: the morphs' operands (`used`: each used by no other animation of the play, since the
     release cannot replace or remove one object twice at once), every leaf's subjects (`touched`), the `.animate`
     subjects (two `.animate`s of one object in one play are v2's), and its count of ChangeSpeed (the release refuses
-    two in one play while a dt updater runs, so v1 draws at most one)."""
+    two in one play while a dt updater runs, so v1 draws at most one). `tl`: the parent is a timeline group (the play's
+    `Parallel`, or a structural group), where the SDK's `Parallel` and `Sequential` may stand and an item may be
+    pinned; an animation group holds animations only."""
     u = r.random()
     free = [o for o in SUBJECTS if o not in st["used"]] or ["x"]
     if depth < 4 and u < 0.25:
-        cls = _pick(r, GROUP_W)
+        cls = _pick(r, GROUP_W if tl else {k: v for k, v in GROUP_W.items()
+                                           if k not in ("Structural", "MyParallel", "MySequential")})
         kw = {}
-        if r.random() < 0.4:
+        bare = cls in ("Structural", "MyParallel", "MySequential")  # the SDK's Parallel and Sequential take no options
+        if not bare and r.random() < 0.4:
             kw["lag_ratio"] = r.choice((0.0, 0.3, 1.0))
-        if r.random() < 0.3:
+        if not bare and r.random() < 0.3:
             kw["group"] = r.choice(SUBJECTS + ["empty"])
-        if r.random() < 0.3:
-            kw["rate_func"] = r.choice(tuple(RATES))
-        if r.random() < 0.2:
+        if not bare and r.random() < 0.3:  # the time-varying rate (shape 7's) rarely: the SDK aborts on most of them
+            kw["rate_func"] = r.choices(("linear", "smooth", "identity", "clock"), weights=(35, 35, 20, 10))[0]
+        if not bare and r.random() < 0.2:
             kw["run_time"] = r.choice(RUN_TIMES)
-        if r.random() < 0.2 and cls != "Structural":
+        if not bare and r.random() < 0.01:  # the SDK's AnimationGroup takes no suspension flag: rare, unspellable
             kw["suspend_mobject_updating"] = r.random() < 0.5
-        members = [_node(r, fps, depth + 1, st, inside_cs) for _ in range(r.randint(1, 3))]
+        members = [_node(r, fps, depth + 1, st, inside_cs, tl=bare) for _ in range(r.randint(1, 3))]
         if r.random() < 0.15:  # a zero-length member
             members[0] = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": 0}}
         n = {"k": "group", "cls": cls, "members": members, "kw": kw}
@@ -364,11 +495,11 @@ def _node(r, fps, depth, st, inside_cs=False):
                 objs = sorted(set(objs + [r.choice(free)]))
             n = _leaf(cls, objs, None, r, fps)
         st["touched"] |= set(n.get("objs", []))
-        if r.random() < 0.1 and cls != "Wait":
-            n["kw"]["suspend_mobject_updating"] = r.random() < 0.5
-        if r.random() < 0.05 and cls not in ("Wait",):
+        if r.random() < 0.1 and n["cls"] not in ("Wait", "TransformMatchingShapes", "FadeTransform"):
+            n["kw"]["suspend_mobject_updating"] = r.random() < 0.5  # the SDK's animation groups take no such flag
+        if r.random() < 0.02 and cls not in ("Wait",):
             n["flags"] = {r.choice(("introducer", "remover")): r.random() < 0.5}
-    if depth > 1 and r.random() < 0.08:
+    if tl and st["pin_ok"] and r.random() < 0.08:
         if n["k"] == "leaf" and r.random() < 0.5:
             n["pin"] = {"until": round(duration(n) + r.choice((0.3, 0.5)), 3)}
         else:

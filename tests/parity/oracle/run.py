@@ -1,0 +1,313 @@
+"""The oracle's host driver and comparator (C3 V10, oracle step 2, 2026-12-13).
+
+The comparator (`compare`, pure: no Manim, no SDK) takes a case's release record (`release.py`) and its SDK record
+(`adapter.py`) and gives one row:
+
+- `equal`; `differs` (a concrete SDK answer the release contradicts; `kind` says how); `unknown` (the SDK answers
+  `Unknown`, or the comparison cannot be made: `frame-count`, the SDK's frames not the release's, counted apart);
+- `failure`: the compile aborted (`TIME_VARYING_READ`, a `RuntimeError`, any undeclared exception) or the engine
+  rejected a wire the SDK accepted (V3's 1c);
+- `refused` (a declared SDK refusal, by its type) and `unspellable` (a constructor refusing an argument of the
+  release spelling), each reported apart; `release-refused` where both sides refuse; `harness` where either
+  recorder failed (never a refusal).
+
+A row's `key` is its mismatch kind (`differs:order`, `failure:RuntimeError`, ...), what the shrinker keeps.
+
+The list adapter's names: the release's drawn mobjects by the case's names (a copy `x'n` as `x'`, an unnamed
+mobject `?`), the SDK's drawn nodes by key, a morph's own node (`<key>.morph`) as its subject (Manim morphs the
+subject itself) and a fade-transform's copy (`<key>.target.<i>`, a matching transform's `<key>.part.<i>.target.<j>`)
+as its target's copy (`t'`); `?` entries are
+left out on both sides. Frames compared: every frame, inside plays too, on what paints (`shown`). Where the two
+sides draw different counts of frames (the SDK's exact clock against Manim's arithmetic), each item of the root
+`Sequential` is compared from its own start over the frames both draw (`_segments`): a difference there is
+`differs`; items of unequal length and no difference are `unknown:frame-count`.
+
+Driver (on palladion-cpu, every start through the gate script):
+    python3 run.py pipeline --cases c.jsonl --head <tree>/python --adapter list --out <dir> \
+        --manim <venv python> --sdk-python "<tools/env> python3" --pld-ir <exe> [--workers 16]
+    python3 run.py compare --release r.jsonl --sdk s.jsonl --cases c.jsonl --adapter list --out rows.jsonl
+"""
+
+from __future__ import annotations
+
+import argparse
+import collections
+import json
+import shlex
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+sys.path.insert(0, str(HERE))
+import grammar  # noqa: E402
+
+
+# ---- names
+def _release_name(n: str) -> str:
+    if "#" in n:
+        return "?"
+    return n.split("'")[0] + "'" if "'" in n else n
+
+
+def _sdk_name(k: str, case: dict, keys: dict) -> str:
+    if k in case["objects"]:
+        return k
+    parts = k.split(".")
+    if parts[0] in keys:  # `<key>.morph`, `<key>.target.<i>`, and a matching transform's `<key>.part.<i>.<...>`
+        _cls, src, tgt = keys[parts[0]]
+        if "target" in parts[1:]:
+            return tgt + "'"
+        if parts[-1] == "morph":
+            return src
+    return "?"
+
+
+def _frames(rle, n):
+    out, cur = [], ""
+    it = {f: v for f, v in rle}
+    for k in range(n):
+        cur = it.get(k, cur)
+        out.append(cur)
+    return out
+
+
+def kind_of(got: list, want: list) -> str:
+    if got == want:
+        return "match"
+    return "order" if sorted(got) == sorted(want) else "presence"
+
+
+# ---- the comparator
+def compare(case: dict, rel: dict, sdk: dict, adapter: str) -> dict:
+    row = {"id": case["id"], "label": sdk.get("label")}
+    rs, ss = rel.get("status"), sdk.get("sdk")
+    if rs == "harness" or ss == "harness":
+        return {**row, "row": "harness", "key": "harness", "why": rel.get("error") if rs == "harness" else sdk.get("msg")}
+    if ss in ("failure", "refused", "unspellable"):
+        why = {"type": sdk.get("type"), "phase": sdk.get("phase"), "msg": sdk.get("msg")}
+        if ss != "failure" and rs == "refused":
+            return {**row, "row": "release-refused", "key": "release-refused", **why}
+        return {**row, "row": ss, "key": f"{ss}:{sdk.get('type')}", **why}
+    if rs == "refused":
+        return {**row, "row": "differs", "key": "differs:the release refuses", "why": rel.get("error")}
+    if ss == "unknown":
+        return {**row, "row": "unknown", "key": "unknown", "why": sdk.get("why")}
+    return (_compare_list if adapter == "list" else _compare_spans)(case, rel, sdk, row)
+
+
+def _segments(case, rel, sdk):
+    """Pairs of frame ranges `(release [a, b), SDK [c, d))`, one per item of the root `Sequential` (and one per
+    root pin's lead, the release's wait against the SDK's hold before the item), each aligned at its own start;
+    None where the release's steps and the SDK's root children do not pair up."""
+    steps = rel["steps"][len(case.get("setup", [])):]
+    kids = sdk.get("children")
+    if kids is None:
+        return None
+    out, j, prev = [], 0, 0
+    for k, (op, a, b) in enumerate(steps):
+        if op == "pin-late":
+            continue
+        if op == "pin-wait":
+            if j >= len(kids):
+                return None
+            out.append(((a, b), (prev, kids[j][0])))
+            continue
+        if j >= len(kids):
+            return None
+        c, d = kids[j]
+        if not (k and steps[k - 1][0] == "pin-wait") and c != prev:
+            return None  # an SDK hold the release does not have
+        out.append(((a, b), (c, d)))
+        prev, j = d, j + 1
+    return out if j == len(kids) else None
+
+
+def _compare_list(case, rel, sdk, row):
+    n, e = rel["frames"], sdk["frames"]
+    keys = grammar.morph_keys(case)
+    want = [[x for x in (_release_name(y) for y in f.split(",") if y) if x != "?"] for f in _frames(rel["shown"], n)]
+    got = [[x for x in (_sdk_name(y, case, keys) for y in f.split(",") if y) if x != "?"]
+           for f in _frames(sdk["shown"], e)]
+    segs = _segments(case, rel, sdk) if n != e else [((0, n), (0, e))]
+    if segs is None:
+        return {**row, "row": "unknown", "key": "unknown:frame-count", "why": f"the release draws {n} frames, the "
+                f"SDK {e}, and its items do not pair with the release's steps"}
+    short = []
+    for (a, b), (c, d) in segs:
+        if b - a != d - c:
+            short.append([a, b, c, d])
+        for i in range(min(b - a, d - c)):
+            kd = kind_of(got[c + i], want[a + i])
+            if kd != "match":
+                return {**row, "row": "differs", "key": f"differs:{kd}", "frame": a + i, "sdk_frame": c + i,
+                        "release": want[a + i], "sdk": got[c + i], "segments_of_another_length": short}
+    if short:
+        return {**row, "row": "unknown", "key": "unknown:frame-count", "why": f"items drawn for another count of "
+                f"frames (release [a, b), SDK [c, d)): {short}"}
+    return {**row, "row": "equal", "key": "equal"}
+
+
+def _runs(v):
+    return {f for a, b in v for f in range(a, b)}
+
+
+def _compare_spans(case, rel, sdk, row):
+    ans = sdk.get("answers") or {}
+    calls = rel["v3"]["calls"]
+    parts, bad = [], []
+    for n, a in ans.items():
+        r = calls.get(n)
+        if r is None:
+            continue
+        checks = []
+        if not isinstance(a["spans"], dict):
+            checks.append(("spans", [list(s[:2]) for s in a["spans"]], [s[:2] for s in rel["v3"]["spans"][n]]))
+        if not isinstance(a["original"], dict):
+            got = _runs(a["original"])
+            want = set(r["pass"]) | set(r["zero"])
+            checks.append(("original", sorted(got), sorted(want)))
+            checks.append(("firsts", sorted(got & set(a["firsts"])), sorted(r["zero"])))
+        if not isinstance(a["copies"], dict):
+            checks.append(("copies", sorted(_runs(a["copies"])), sorted(r["copies"])))
+        for what, g, w in checks:
+            parts.append((n, what))
+            if g != w:
+                bad.append({"object": n, "part": what, "sdk": g, "release": w})
+    unknown = [(n, p, a[p]["unknown"]) for n, a in ans.items() for p in ("spans", "original", "copies")
+               if isinstance(a[p], dict)]
+    base = {**row, "concrete": len(parts), "unknown_parts": len(unknown),
+            "unknown_why": sorted({u[2][:120] for u in unknown})[:3]}
+    if bad:
+        return {**base, "row": "differs", "key": "differs:" + ",".join(sorted({b["part"] for b in bad})), "diffs": bad}
+    if not parts:
+        return {**base, "row": "unknown", "key": "unknown"}
+    return {**base, "row": "equal", "key": "equal"}
+
+
+def _load(path):
+    out = {}
+    for line in open(path):
+        if not line.strip():
+            continue
+        d = json.loads(line)
+        if "record" in d:
+            d = d["record"]
+        out[d["id"]] = d
+    return out
+
+
+def compare_files(cases_path, rel_path, sdk_path, adapter):
+    cases = [json.loads(line) for line in open(cases_path) if line.strip()]
+    rel, sdk = _load(rel_path), _load(sdk_path)
+    return [compare(c, rel[c["id"]], sdk[c["id"]], adapter) for c in cases]
+
+
+def tally(rows):
+    return dict(collections.Counter(r["key"] for r in rows).most_common())
+
+
+# ---- the pipeline
+def pipeline(a):
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+    rel, sdk, rows = out / "release.jsonl", out / f"sdk.{a.adapter}.jsonl", out / f"rows.{a.adapter}.jsonl"
+    t0 = time.perf_counter()
+    if not rel.exists():
+        subprocess.run([a.manim, "-I", "-W", "ignore", str(HERE / "release.py"), "--cases", a.cases, "--out",
+                        str(rel), "--workers", str(a.workers)], check=True)
+    t1 = time.perf_counter()
+    cmd = shlex.split(a.sdk_python) + ["-W", "ignore", str(HERE / "adapter.py"), "--head", a.head, "--adapter",
+                                       a.adapter, "--cases", a.cases, "--out", str(sdk), "--workers",
+                                       str(a.workers), "--clock", a.clock]
+    if a.pld_ir:
+        cmd += ["--pld-ir", a.pld_ir]
+    subprocess.run(cmd, check=True)
+    t2 = time.perf_counter()
+    got = compare_files(a.cases, rel, sdk, a.adapter)
+    with open(rows, "w") as f:
+        for r in got:
+            f.write(json.dumps(r, separators=(",", ":")) + "\n")
+    print(json.dumps({"release_wall": round(t1 - t0, 2), "sdk_wall": round(t2 - t1, 2), "rows": tally(got)}))
+
+
+# ---- acceptance of v1 (plan-v1 with V3's changes 1b, 1c, 3f): heads by role
+OLD_A, OLD_B, SHRUNK = "148d2d75c", "2ff4674cd", "8f5b9cf0b"  # reads a17c742f and afeee00fb's heads; the shrunk head
+STAGE_C, FIXED = "efeb50ef9", "3bbc16e96"  # stage C's head the read reviewed; its fix wave's tip
+
+
+def acceptance(rows: dict) -> list:
+    """[(ok, head, case, what)] from the named cases' rows at each head: `rows[(adapter, head)] = {id: row}`."""
+    out = []
+
+    def chk(adapter, head, cid, pred, what):
+        r = rows.get((adapter, head), {}).get(cid)
+        out.append((r is not None and pred(r), head, cid, what + ("" if r else " (no row)"), (r or {}).get("key")))
+    for c in ("c1-subframe-remover-after-parallel", "c2a-subframe-then-fade-of-absent"):
+        chk("list", STAGE_C, c, lambda r: r["row"] == "failure", "a failure (compile abort or engine rejection)")
+    for c in ("c2b-replacement-then-subframe-remover", "c3a-unequal-introducers", "c3b-introducer-beside-remover",
+              "c4-fadetransform-key-beside-introducer", "c5-foreground-reappend"):
+        chk("list", STAGE_C, c, lambda r: r["row"] == "differs", "differs")
+    for c in ("c1-subframe-remover-after-parallel", "c2a-subframe-then-fade-of-absent",
+              "c2b-replacement-then-subframe-remover", "c3a-unequal-introducers", "c3b-introducer-beside-remover",
+              "c4-fadetransform-key-beside-introducer", "c5-foreground-reappend"):
+        chk("list", FIXED, c, lambda r: r["row"] == "equal", "equal, not refused")
+    for c in ("s1-lagged-animate", "s2a-fadeout-unsuspended", "s2b-fadeout-in-branch", "s3-rotate-beside",
+              "s4-ReplacementTransform", "s4-TransformMatchingShapes", "s4-FadeTransform", "s5-changespeed-fadein",
+              "s5-changespeed-fadein-unsuspended", "s6-zero-duration-group"):
+        chk("spans", OLD_A, c, lambda r: r["row"] == "differs", "differs on the head the read reviewed")
+    chk("spans", OLD_A, "s7-time-varying-rate", lambda r: r["row"] == "failure", "a failure (TIME_VARYING_READ)")
+    chk("spans", SHRUNK, "s7-time-varying-rate", lambda r: r["row"] == "unknown", "Unknown, the compile going on")
+    chk("spans", OLD_A, "s8-harness-injected", lambda r: r["row"] == "harness", "a harness failure, not a refusal")
+    chk("spans", OLD_A, "s9-valid-after-refused", lambda r: r["row"] != "harness", "played after a refused case")
+    for c in ("s10-wrapper-root", "s11-my-parallel", "s11-my-sequential", "s12-alias"):
+        chk("spans", OLD_B, c, lambda r: (r.get("concrete") or 0) > 0, "admission: concrete on the old head")
+        chk("spans", SHRUNK, c, lambda r: r["row"] == "unknown", "admission: Unknown on the shrunk head")
+    for c in ("s13-novel", "s14-rotate-vgroup", "s14-indicate-vgroup", "s15-nested-parallel", "s16-pinned-root",
+              "s17a-pinned-first", "s17b-pinned-after-wait"):
+        chk("spans", OLD_B, c, lambda r: r["row"] == "differs", "differs on the head the read reviewed")
+    for cid, r in rows.get(("spans", SHRUNK), {}).items():
+        if cid.startswith("s"):
+            out.append((r["row"] != "differs", SHRUNK, cid, "no differing row on the shrunk head", r["key"]))
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    sub = ap.add_subparsers(dest="cmd", required=True)
+    acc = sub.add_parser("accept", help="acceptance from named rows: --rows adapter:head:path ...")
+    acc.add_argument("--rows", nargs="+", required=True)
+    p = sub.add_parser("pipeline")
+    for k in ("--cases", "--head", "--out", "--manim", "--sdk-python"):
+        p.add_argument(k, required=True)
+    p.add_argument("--adapter", choices=("list", "spans"), required=True)
+    p.add_argument("--pld-ir")
+    p.add_argument("--clock", default="exact")
+    p.add_argument("--workers", type=int, default=16)
+    c = sub.add_parser("compare")
+    for k in ("--cases", "--release", "--sdk", "--out"):
+        c.add_argument(k, required=True)
+    c.add_argument("--adapter", choices=("list", "spans"), required=True)
+    a = ap.parse_args()
+    if a.cmd == "accept":
+        rows = {}
+        for spec in a.rows:
+            adapter, head, path = spec.split(":", 2)
+            rows[(adapter, head)] = {json.loads(x)["id"]: json.loads(x) for x in open(path) if x.strip()}
+        res = acceptance(rows)
+        for ok, head, cid, what, key in res:
+            print(f"{'PASS' if ok else 'FAIL'}  {head}  {cid:42s} {what}  [{key}]")
+        print("failures:", sum(not r[0] for r in res))
+    elif a.cmd == "pipeline":
+        pipeline(a)
+    else:
+        rows = compare_files(a.cases, a.release, a.sdk, a.adapter)
+        with open(a.out, "w") as f:
+            for r in rows:
+                f.write(json.dumps(r, separators=(",", ":")) + "\n")
+        print(json.dumps(tally(rows)))
+
+
+if __name__ == "__main__":
+    main()
