@@ -40,6 +40,8 @@ struct Report {
     uint64_t orderedByListHead = 0;  // of those, ordered by the using list's first command
     uint64_t orderedEarlier = 0;     // ordered by a barrier of an earlier command buffer
     uint64_t largestHead = 0;        // per list, the barriers' count of stage and access bits at its first command
+    uint64_t largestAny = 0;         // SCRATCH: the same count over every barrier of a list
+    uint64_t widened = 0;            // SCRATCH: barriers a rule candidate widened (Barrier::wide)
 };
 
 // The access types of a use, the judge's own mapping from the layer's stage bits (gpu.h's contract: a shader stage
@@ -88,6 +90,12 @@ inline Report judge(const std::vector<std::shared_ptr<const detail::SubmissionRe
                 if (c.kind == detail::Command::Barrier) {
                     bars.push_back({seq, me, i, c.barrier.dep});
                     ++out.barriers;
+                    out.widened += c.barrier.wide != 0;
+                    if (isList) {
+                        const detail::Dep& d = c.barrier.dep;
+                        out.largestAny = std::max(out.largestAny, popcount(d.srcStages) + popcount(d.srcAccess) +
+                                                                      popcount(d.dstStages) + popcount(d.dstAccess));
+                    }
                     if (isList && i == 0) {
                         const detail::Dep& d = c.barrier.dep;
                         out.largestHead = std::max(out.largestHead, popcount(d.srcStages) + popcount(d.srcAccess) +

@@ -88,11 +88,44 @@ struct SeedRef {
 
 enum class Encoder : uint8_t { None, Compute, Render };
 
+// SCRATCH (c12/n2-rule-candidates, never landed): the Vulkan lowering under SyncMode::Derived is chosen at run time by
+// PALLADION_GPU_RULE_CANDIDATE, read once per process (unset: head, the branch's own form). Metal, the Oracle and the
+// trace device's Apple class are the same under every value.
+//   today          each pass's dependencies (its list's and what lies outside it) as one barrier directly before it
+//   head           #343's head form (lowerListHead): outside dependencies merged at the list's first command
+//   release        every in-graph dependency directly after its last source pass (merged per source pass); a seed's at
+//                  the head of its first dependent's list
+//   release-last   release with the dependency taken per use across origins (after the use's overall last source)
+//   today+iw, head+iw   plus a barrier (copy write -> copy read) directly after an image-to-buffer copy that a later
+//                  copy or fill of its list follows
+//   today+wide-dst, today+wide-src   today, each barrier's destination (source) side ALL_COMMANDS, MEMORY_READ|WRITE
+//   today+iw-src, head+iw-src   a barrier whose source is the copy stage alone, with an image-to-buffer copy before
+//                  it in its list, has its source side ALL_COMMANDS, MEMORY_READ|WRITE
+enum class RuleCandidate : uint8_t {
+    Today, Head, Release, ReleaseLast, TodayIw, HeadIw, TodayWideDst, TodayWideSrc, TodayIwSrc, HeadIwSrc
+};
+RuleCandidate ruleCandidate();
+const char* ruleCandidateName(RuleCandidate);
+
+// A dependency recorded after its last source pass (RuleCandidate::Release): the dependent pass, whether the source is
+// in the dependent's list (Mutation::InList removes it) or an earlier one (Mutation::EarlierList), and the dependency.
+struct AfterPart {
+    uint32_t dependent = 0;
+    bool inList = false;
+    Dep dep;
+    friend bool operator==(const AfterPart&, const AfterPart&) = default;
+};
+
 struct PassSync {
     Dep dep[kOrigins];
     uint32_t firstSeed = 0, seedCount = 0;  // into Derivation::seeds
     bool beginsEncoder = false;             // Metal: the pass opens an encoder of kind `encoder`
     Encoder encoder = Encoder::None;
+    // SCRATCH, Vulkan only: the dependencies whose last source is this pass, per origin (release) and per use
+    // (release-last); and whether it is an image-to-buffer copy that a later copy or fill of its list follows (+iw).
+    std::vector<AfterPart> after, afterLast;
+    bool imageCopyBeforeTransfer = false;
+    bool imageCopyEarlierInList = false;  // an image-to-buffer copy is an earlier pass of its list (+iw-src)
     friend bool operator==(const PassSync&, const PassSync&) = default;
 };
 
@@ -173,6 +206,9 @@ struct Barrier {
     // The Oracle's full dependency, marked where it is lowered: the full-dependency counts read this mark, never the
     // value, since a merged list head (lowerListHead) may be as wide as a full dependency and is not one.
     bool full = false;
+    // SCRATCH (today+wide-src / -dst): bit 0 the source side, bit 1 the destination side, recorded by Vulkan as
+    // ALL_COMMANDS with MEMORY_READ|MEMORY_WRITE (the dependency's side is kStagesAll / kAccDevice for the checkers).
+    uint8_t wide = 0;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };
 
@@ -197,6 +233,12 @@ struct Seed {
 Dep outsideDep(const Derivation&, uint32_t p, Mutation, const std::vector<Seed>& seeds);
 // Whether a list's outside dependencies are recorded at its head (lowerListHead) rather than before each pass.
 bool outsideAtHead(Api, SyncMode);
+// SCRATCH: what pass `p` puts in its list's head under the rule candidate (the head form: outsideDep; release: its
+// seeds' part; otherwise nothing).
+Dep headDep(const Derivation&, uint32_t p, SyncMode, Mutation, const std::vector<Seed>& seeds);
+// SCRATCH: the commands recorded directly after pass `p` in its list (release: the dependencies whose last source it is;
+// +iw: the image copy's barrier). Nothing on Metal or under the Oracle.
+void lowerAfter(std::vector<Command>& out, const Derivation&, uint32_t p, SyncMode, Mutation);
 // The commands at the head of list `list`, before its first pass: on Vulkan under Derived, every dependency of its passes
 // on what lies outside the list (earlier lists of the graph, and the seed: what an earlier graph left, resolved), merged
 // into one pipeline barrier, its first command; nothing elsewhere (Metal, and the Oracle, record each pass's own). Issue

@@ -263,6 +263,8 @@ public:
     virtual void* native() = 0;  // the open Native pass's encoder or command buffer
     virtual void close() = 0;    // the open pass ends
     virtual void end() = 0;      // the list ends: every pass recorded
+    // SCRATCH (rule candidates): barriers recorded after the list's last pass, before end().
+    virtual void trailer(std::span<const Command>) {}
 };
 
 struct ListContext {

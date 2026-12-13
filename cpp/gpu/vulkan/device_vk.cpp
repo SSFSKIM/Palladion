@@ -374,6 +374,7 @@ public:
     void end() override;
 
     void barriers(std::span<const Command>);
+    void trailer(std::span<const Command> cmds) override { barriers(cmds); }
     void bind(VkPipe&, const void* push, uint32_t bytes);
 
     VkBackend& b;
@@ -1688,6 +1689,15 @@ void VkBackend::recordBarrier(VkCommandBuffer cb, const Barrier& br) {
         mb.srcAccessMask = accessesOf(d.srcStages, vkAccess(d.srcAccess));
         mb.dstStageMask = vkStages(d.dstStages);
         mb.dstAccessMask = accessesOf(d.dstStages, vkAccess(d.dstAccess));
+        // SCRATCH (rule candidates: wide-src, wide-dst, iw-src): a side widened to every command and memory access.
+        if (br.wide & 1) {
+            mb.srcStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.srcAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
+        if (br.wide & 2) {
+            mb.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+            mb.dstAccessMask = VK_ACCESS_2_MEMORY_READ_BIT | VK_ACCESS_2_MEMORY_WRITE_BIT;
+        }
         if (!mb.srcStageMask || !mb.dstStageMask) return;  // stages Vulkan has none of (the tile stage)
     }
     VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};

@@ -137,6 +137,7 @@ TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {
         all.commandBuffers += r.commandBuffers, all.lists += r.lists, all.barriers += r.barriers;
         all.outsideHazards += r.outsideHazards, all.orderedByListHead += r.orderedByListHead;
         all.orderedEarlier += r.orderedEarlier, all.largestHead = std::max(all.largestHead, r.largestHead);
+        all.largestAny = std::max(all.largestAny, r.largestAny), all.widened += r.widened;
         if (!r.violations.empty()) {
             ++badSeeds;
             all.violations.insert(all.violations.end(), r.violations.begin(), r.violations.end());
@@ -155,6 +156,11 @@ TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {
                 (unsigned long long)all.largestHead, (unsigned long long)all.outsideHazards,
                 (unsigned long long)all.orderedByListHead, (unsigned long long)all.orderedEarlier, all.violations.size(),
                 badSeeds);
+    std::printf("[list-heads] rule candidate %s: fixed seeds 1..24: %llu barriers, largest at a list's first command %llu "
+                "bits, largest anywhere in a list %llu bits, %llu widened; %zu violations in %u seeds\n",
+                detail::ruleCandidateName(detail::ruleCandidate()), (unsigned long long)all.barriers,
+                (unsigned long long)all.largestHead, (unsigned long long)all.largestAny,
+                (unsigned long long)all.widened, all.violations.size(), badSeeds);
     // The graphs #343 named, each alone (seed 670's graph 0, and the graphs of seeds 796 and 975 that hold the captures
     // the record names), and the whole of those seeds as the warmed run packs them.
     for (uint32_t seed : {670u, 796u, 975u}) {
