@@ -211,8 +211,13 @@ ir::Diagnostics validate_description(const FrameDescription& d, std::uint32_t sh
         in.fail(at + ".draws", "a card with no content section");
         continue;
       }
-      for (std::size_t j = 0; j < c.content->draws.size(); ++j)
-        in.draw2(at + ".draws[" + std::to_string(j) + "]", c.content->draws[j]);
+      for (std::size_t j = 0; j < c.content->draws.size(); ++j) {
+        const std::string dj = at + ".draws[" + std::to_string(j) + "]";
+        in.draw2(dj, c.content->draws[j]);
+        if (c.content->draws[j].place != Place::Direct)  // the card's plane places them (D18)
+          in.fail(dj + ".place", "a card's draw is direct; it holds kind " +
+                                     std::to_string(unsigned(c.content->draws[j].place)));
+      }
       in.check(at + ".draws", c.content->hash, card_content_hash(c.content->draws), "content hash");
       in.check(at, c.leaf, card_leaf(c), "leaf");
     }

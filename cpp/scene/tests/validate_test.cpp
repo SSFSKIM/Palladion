@@ -126,6 +126,21 @@ TEST(SceneValidate, TheStepCountAndStoredOnceAreJudgedBeforeComposing) {
   EXPECT_TRUE(ok.items().empty()) << messages(ok);
 }
 
+// A card's draws are placed by the card's plane: direct, and no other place (D18).
+TEST(SceneValidate, ACardsDrawsAreDirect) {
+  const Mat4 identity = {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+  Draw2 own = square(0);
+  own.place = Place::Own;
+  own.scene_map = Affine2{1, 0, 0, 1, 0, 0};
+  DescriptionBuilder b;
+  b.view(sentinel_view());
+  b.card({identity}, S::RadiometricDomain::DisplayReferred, {square(0), own, square_in_view()});
+  const ir::Diagnostics v = validate_description(*b.finish(), 1);
+  EXPECT_FALSE(names(v, "tier1.cards[0].draws[0].place")) << messages(v);
+  EXPECT_TRUE(names(v, "tier1.cards[0].draws[1].place: a card's draw is direct")) << messages(v);
+  EXPECT_TRUE(names(v, "tier1.cards[0].draws[2].place: a card's draw is direct")) << messages(v);
+}
+
 TEST(SceneValidate, ATransformIsFinite) {
   DescriptionBuilder b;
   b.view(sentinel_view());
