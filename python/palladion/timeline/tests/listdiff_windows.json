@@ -2,6 +2,12 @@
  "gen0271": {
   "refused": "ModelStopped"
  },
+ "own0063": {
+  "rejected": true
+ },
+ "own0108": {
+  "rejected": true
+ },
  "own0164": {
   "refused": "ModelStopped"
  },

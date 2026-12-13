@@ -931,15 +931,20 @@ class PresenceMixin:
         """The frame of `ev`'s edge for `write_ranks`: the build's solve where a solver is
         found (read now if no order asked it), else the frame the tree proves for the item's
         own interval; None where neither answers (no solver and no proof, or Manim's frame
-        clock, which reads no solve)."""
+        clock, which reads no solve). Never asks a solver that is not there, so a compile for
+        a build is refused for a missing solver only where its order needs one, as before."""
         from . import solve
 
+        if self._manim_clock():
+            return None
         try:
-            if self._frames(need=False) is not None:
-                return self.solved_frame(ev.interval, ev.which)
+            if self.__dict__.get("_solved") is not None or (solve.tool() is not None
+                                                            and not self.__dict__.get("_solver_missing")):
+                if self._frames(need=False) is not None:
+                    return self.solved_frame(ev.interval, ev.which)
             if self.__dict__.get("intervals", {}).get(id(ev.item)) is ev.interval:
-                return self.solved_frame(ev.item, ev.which)
-        except (solve.SolverMissing, NotImplementedError):
+                return self._windows_frame(ev.item, ev.interval, ev.which)
+        except solve.SolverMissing:
             return None
         return None
 

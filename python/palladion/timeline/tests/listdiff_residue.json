@@ -393,7 +393,11 @@
   "refused": "NotImplementedError"
  },
  "gen0272": {
-  "rejected": true
+  "causes": [
+   "order: held once"
+  ],
+  "order": 2,
+  "presence": 0
  },
  "gen0273": {
   "causes": [
@@ -1061,9 +1065,6 @@
  "own0061": {
   "refused": "NotImplementedError"
  },
- "own0063": {
-  "rejected": true
- },
  "own0065": {
   "refused": "ValueError"
  },
@@ -1138,7 +1139,11 @@
   "presence": 1
  },
  "own0108": {
-  "rejected": true
+  "causes": [
+   "Manim draws: another entry"
+  ],
+  "order": 0,
+  "presence": 2
  },
  "own0110": {
   "refused": "ModelStopped"
@@ -2057,7 +2062,11 @@
   "refused": "ModelStopped"
  },
  "own0509": {
-  "rejected": true
+  "causes": [
+   "Manim draws: foreground"
+  ],
+  "order": 0,
+  "presence": 1
  },
  "own0510": {
   "causes": [
