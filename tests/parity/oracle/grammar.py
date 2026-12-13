@@ -22,6 +22,7 @@ A case:
     "Structural" is the release's form of an inner `Parallel`: `group=Group()`, suspension off);
   - `{"k": "map", "cls": "LaggedStartMap", "leaf": C, "over": name, "kw": {...}}`;
   - `{"k": "wrap", "cls": "ChangeSpeed", "speedinfo": [[t, v], ...], "member": node, "kw": {...}}`;
+  a leaf may carry `"flags": {"introducer" | "remover": bool}`, set on the built animation (`FLAGS(...)`);
   any node may carry `"pin": {"at": s}` or `{"until": s}` relative to its parent's start, spelled on the release
   as `Succession(Wait(gap), node)`. `kw` values are numbers, booleans, the rate names in RATES or object names
   (for `group`). A FadeTransform leaf may carry `"key"`, the SDK's name for its copy (the release has none).
@@ -112,7 +113,7 @@ def release_text(n: dict) -> str:
     t = _bare(n)
     pin = n.get("pin")
     if pin:
-        gap = pin["at"] if "at" in pin else pin["until"] - duration(n)
+        gap = pin["at"] if "at" in pin else round(pin["until"] - _dur(n), 9)
         t = f"Succession(Wait({gap!r}), {t})"
     return t
 
@@ -123,7 +124,10 @@ def _bare(n: dict) -> str:
         ops = list(n.get("objs", []))
         if n.get("target"):
             ops.append(n["target"])
-        return f"{n['cls']}({_join(', '.join(ops), ', '.join(n.get('args', [])), _kw(n.get('kw', {})))})"
+        t = f"{n['cls']}({_join(', '.join(ops), ', '.join(n.get('args', [])), _kw(n.get('kw', {})))})"
+        if n.get("flags"):  # set on the built animation: FadeIn and the like pass `introducer` themselves
+            t = f"FLAGS({t}, {_kw(n['flags'])})"
+        return t
     if k == "animate":
         return f"{n['obj']}.animate({_kw(n.get('kw', {}))}).{n['method']}({', '.join(n.get('args', []))})"
     if k == "group":
@@ -224,7 +228,7 @@ def _dur(n: dict) -> float | None:
     if k in ("leaf", "animate"):
         return DEFAULT_RT[n.get("cls", "animate")]
     if k == "wrap":
-        return _dur(n["member"]) if all(v == 1 for _t, v in n["speedinfo"]) else None
+        return duration(n["member"]) if all(v == 1 for _t, v in n["speedinfo"]) else None
     if k == "map":
         lag = kw.get("lag_ratio", DEFAULT_LAG["LaggedStartMap"])
         return _lagged([1.0] * 2, lag)  # v1 maps only over g, of two children
@@ -266,7 +270,8 @@ def sample(seed: int) -> dict:
             timeline.append({"op": r.choice(("add", "remove")), "objs": [r.choice(SUBJECTS)]})
         elif u < 0.3:
             timeline.append({"op": "wait", "t": r.choice(RUN_TIMES)})
-        items = [_node(r, fps, depth=1) for _ in range(r.randint(1, 4))]
+        st = {"used": set(), "touched": set(), "animated": set(), "cs": 0}
+        items = [_node(r, fps, 1, st) for _ in range(r.randint(1, 4))]
         pin = None
         if r.random() < 0.12:
             pin = {"at": round(t_nom + r.choice((0.3, 1.0)), 3)}
@@ -294,8 +299,13 @@ def _leaf(cls, objs, target, r, fps, **kw):
     return n
 
 
-def _node(r, fps, depth):
+def _node(r, fps, depth, st, inside_cs=False):
+    """A node; `st` is the play's: the morphs' operands (`used`: each used by no other animation of the play, since the
+    release cannot replace or remove one object twice at once), every leaf's subjects (`touched`), the `.animate`
+    subjects (two `.animate`s of one object in one play are v2's), and its count of ChangeSpeed (the release refuses
+    two in one play while a dt updater runs, so v1 draws at most one)."""
     u = r.random()
+    free = [o for o in SUBJECTS if o not in st["used"]] or ["x"]
     if depth < 4 and u < 0.25:
         cls = _pick(r, GROUP_W)
         kw = {}
@@ -309,40 +319,55 @@ def _node(r, fps, depth):
             kw["run_time"] = r.choice(RUN_TIMES)
         if r.random() < 0.2 and cls != "Structural":
             kw["suspend_mobject_updating"] = r.random() < 0.5
-        members = [_node(r, fps, depth + 1) for _ in range(r.randint(1, 3))]
+        members = [_node(r, fps, depth + 1, st, inside_cs) for _ in range(r.randint(1, 3))]
         if r.random() < 0.15:  # a zero-length member
             members[0] = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": 0}}
         n = {"k": "group", "cls": cls, "members": members, "kw": kw}
-    elif depth < 4 and u < 0.33:
-        n = {"k": "wrap", "cls": "ChangeSpeed", "member": _node(r, fps, depth + 1),
+    elif depth < 4 and u < 0.33 and st["cs"] == 0:
+        st["cs"] += 1
+        n = {"k": "wrap", "cls": "ChangeSpeed", "member": _node(r, fps, depth + 1, st, True),
              "speedinfo": r.choice(([[0, 1], [1, 1]], [[0, 0.5], [1, 1.5]], [[0, 1], [0.5, 2], [1, 1]])), "kw": {}}
-    elif u < 0.36:
+    elif u < 0.36 and not inside_cs:  # ChangeSpeed rebuilds a group by its type; LaggedStartMap's refuses
         n = {"k": "map", "cls": "LaggedStartMap", "leaf": "Indicate", "over": "g",
              "kw": {"run_time": r.choice(RUN_TIMES)}}
     elif u < 0.5:
-        n = {"k": "animate", "obj": r.choice(SUBJECTS), "method": r.choice(("shift", "scale", "set_color")),
+        n = {"k": "animate", "obj": r.choice([o for o in free if o not in st["animated"]] or free), "method": r.choice(("shift", "scale", "set_color")),
              "args": [], "kw": {"run_time": r.choice(RUN_TIMES)}}
         n["args"] = {"shift": ["RIGHT"], "scale": ["1.5"], "set_color": ["RED"]}[n["method"]]
+        st["animated"].add(n["obj"])
+        st["touched"].add(n["obj"])
     else:
         cls = _pick(r, LEAF_W)
         if cls == "Wait":
             n = {"k": "leaf", "cls": "Wait", "objs": [], "target": None, "args": [], "kw": {"run_time": _rt(r, fps)}}
-        elif cls in MORPHS:
-            s = r.choice(SUBJECTS)
-            n = _leaf(cls, [s], r.choice([t for t in TARGETS if t != s]), r, fps)
+        elif cls in MORPHS and not (inside_cs and cls in ("TransformMatchingShapes", "FadeTransform")):
+            # a morph's operands are its own in the play (the release cannot replace one object twice at once);
+            # ChangeSpeed rebuilds a group by its type, which TransformMatchingShapes and FadeTransform refuse
+            sub = [o for o in free if o not in st["touched"]]
+            tg = [t for t in TARGETS if t not in st["used"] and t not in st["touched"]]
+            s = r.choice(sub) if sub else None
+            tg = [t for t in tg if t != s]
+            if s is None or not tg:
+                return _node(r, fps, depth, st, inside_cs)
+            n = _leaf(cls, [s], r.choice(tg), r, fps)
+            st["used"] |= {s, n["target"]}
+            st["touched"] |= {s, n["target"]}
             if cls == "FadeTransform" and r.random() < 0.5:
                 n["key"] = "k"
+        elif cls in MORPHS:
+            n = _leaf("Indicate", [r.choice(free)], None, r, fps)
         elif cls == "Novel":
-            n = _leaf(cls, [r.choice(SUBJECTS)], r.choice(TARGETS), r, fps)
+            n = _leaf(cls, [r.choice(free)], r.choice(TARGETS), r, fps)
         else:
-            objs = [r.choice(SUBJECTS)]
+            objs = [r.choice(free)]
             if cls == "FadeOut" and r.random() < 0.25:
-                objs = sorted(set(objs + [r.choice(SUBJECTS)]))
+                objs = sorted(set(objs + [r.choice(free)]))
             n = _leaf(cls, objs, None, r, fps)
+        st["touched"] |= set(n.get("objs", []))
         if r.random() < 0.1 and cls != "Wait":
             n["kw"]["suspend_mobject_updating"] = r.random() < 0.5
         if r.random() < 0.05 and cls not in ("Wait",):
-            n["kw"][r.choice(("introducer", "remover"))] = r.random() < 0.5
+            n["flags"] = {r.choice(("introducer", "remover")): r.random() < 0.5}
     if depth > 1 and r.random() < 0.08:
         if n["k"] == "leaf" and r.random() < 0.5:
             n["pin"] = {"until": round(duration(n) + r.choice((0.3, 0.5)), 3)}

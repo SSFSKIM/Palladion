@@ -98,5 +98,11 @@
  "named": "shapes.py: the seventeen shapes, stage C's five criticals, the 13-replacement chain",
  "seeds_run": [],
  "counts": {},
- "goldens": []
+ "goldens": [],
+ "rates": {
+  "linear": "linear",
+  "smooth": "smooth",
+  "clock": "CLOCK",
+  "identity": "IDENTITY"
+ }
 }

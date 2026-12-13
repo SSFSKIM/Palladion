@@ -145,7 +145,12 @@ def record(case: dict) -> dict:
         "Write", "Indicate", "Rotate", "MoveAlongPath", "Transform", "ReplacementTransform",
         "TransformMatchingShapes", "FadeTransform", "ChangeSpeed", "Group", "VGroup", "Line", "LEFT", "RIGHT", "UP",
         "DOWN", "RED", "linear", "smooth")}
-    NS.update(CLOCK=CLOCK, IDENTITY=lambda t: t, MyParallel=MyParallel, MySequential=MySequential, Alias=Alias, Novel=Novel)
+    def FLAGS(anim, **kw):  # the introducer and remover flags, set on the built animation
+        for k, v in kw.items():
+            setattr(anim, k, v)
+        return anim
+
+    NS.update(FLAGS=FLAGS, CLOCK=CLOCK, IDENTITY=lambda t: t, MyParallel=MyParallel, MySequential=MySequential, Alias=Alias, Novel=Novel)
 
     # -- hooks
     orig_copy = manim.Mobject.copy
