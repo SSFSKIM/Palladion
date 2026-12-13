@@ -153,7 +153,7 @@ struct PlanKey {
   ir::Hash shape, preset, tuning, registry;
   auto operator<=>(const PlanKey&) const = default;
 };
-PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
 struct Lowered {
   std::shared_ptr<const Plan> plan;
@@ -162,7 +162,7 @@ struct Lowered {
 };
 
 /// Lowers a shape afresh (no memo).
-Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+Lowered lower(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
 
 /// A graph's plan with the canonical shape it was lowered from (the instance's mapping to the graph's nodes).
 struct ShapedPlan {
@@ -177,8 +177,8 @@ struct ShapedPlan {
 /// one plan. Thread-safe.
 class PlanMemo {
  public:
-  ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry);
-  Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry);
+  ShapedPlan get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry);
+  Lowered get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry);
   std::size_t size() const;
   std::uint64_t hits() const { return hits_; }  // by the shape's hash
   std::uint64_t misses() const { return misses_; }

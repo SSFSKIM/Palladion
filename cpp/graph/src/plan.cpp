@@ -169,7 +169,7 @@ void print_fragment(std::string& o, const Fragment& f, const std::string& indent
 
 /// What a fragment names that it has not, or "".
 std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes, std::span<const NodeKind* const> kinds,
-                           std::span<const PortForms* const> forms, const Registry& reg, const std::vector<ChainLink>* chain) {
+                           std::span<const PortForms* const> forms, const RegistrySnapshot& reg, const std::vector<ChainLink>* chain) {
   const auto comps = [&](const std::string& form) -> std::size_t {
     const Form* x = reg.form(form);
     return x ? x->components.size() : 0;
@@ -226,12 +226,19 @@ std::string check_fragment(const Fragment& f, std::span<const NodeShape> shapes,
   }
   for (const JudgedPoint& j : f.judged) {
     if (j.readbacks.empty()) return "judged point '" + j.name + "' reads no readback slot";
+    if (j.readbacks.size() > kMaxReadbacksPerPoint)
+      return "judged point '" + j.name + "' reads " + std::to_string(j.readbacks.size()) + " readback slots, past the " +
+             std::to_string(kMaxReadbacksPerPoint) + " its judge can be handed without allocating";
     for (std::uint32_t r : j.readbacks)
       if (r >= f.slots.size() || f.slots[r].kind != gpu::SlotKind::Bytes || f.slots[r].memory != gpu::Memory::Readback)
         return "judged point '" + j.name + "' names own slot " + std::to_string(r) + ", which is no Readback slot";
   }
   std::set<std::string> caps(f.capacities.begin(), f.capacities.end());
   if (caps.size() != f.capacities.size()) return "a capacity is named twice";
+  if (f.capacities.size() > kMaxCapacitiesPerFragment)
+    return "it names " + std::to_string(f.capacities.size()) + " capacities, past the " +
+           std::to_string(kMaxCapacitiesPerFragment) +
+           " a judgement holds without allocating";
   return {};
 }
 
@@ -496,11 +503,11 @@ ir::Hash tuning_hash(const ResolvedPreset& preset) {
   return e.done();
 }
 
-PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+PlanKey plan_key(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   return {shape.hash, preset.key, tuning_hash(preset), registry.content_hash()};
 }
 
-Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry& reg) {
+Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const RegistrySnapshot& reg) {
   const auto fail = [](std::string m) { return Lowered{nullptr, std::move(m)}; };
   const std::optional<gpu::DeviceClass> on = gpu_class(preset.table.device_class);
   if (!on)
@@ -709,7 +716,7 @@ Lowered lower(const GraphShape& s, const ResolvedPreset& preset, const Registry&
   return {plan, {}};
 }
 
-Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const Registry& registry) {
+Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key = plan_key(shape, preset, registry);
   {
     std::lock_guard<std::mutex> l(m_);
@@ -725,7 +732,7 @@ Lowered PlanMemo::get(const GraphShape& shape, const ResolvedPreset& preset, con
   return out;
 }
 
-ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const Registry& registry) {
+ShapedPlan PlanMemo::get(const Graph& graph, const ResolvedPreset& preset, const RegistrySnapshot& registry) {
   const PlanKey key{graph.order_key(), preset.key, tuning_hash(preset), registry.content_hash()};
   {
     std::lock_guard<std::mutex> l(m_);
