@@ -1,0 +1,3 @@
+Blink TypeError Animation only works on Mobjects
+Circumscribe TypeError Expected all inputs for parameter mobjects to be a Mobjects
+Broadcast AttributeError 'Restore' object has no attribute 'fill_opacity'

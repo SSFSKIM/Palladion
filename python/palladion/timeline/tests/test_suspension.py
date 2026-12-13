@@ -763,3 +763,82 @@ def test_an_introducing_member_that_does_not_suspend_itself_is_no_part_of_the_ou
     else:
         assert named == [group]
         assert held == [("trim_start", (group,), frames), ("trim_end", (group,), frames)]
+
+
+# changespeed.out: Manim's ChangeSpeed rebuilds a held group from its members with only `group`, `run_time`,
+# `rate_func` and `lag_ratio`, so the group it plays suspends as a group does by default; a held leaf keeps its flag
+def _speed(which, d, path=None):
+    from palladion.animation.rotation import Rotate
+    from palladion.animation.speedmodifier import ChangeSpeed
+
+    if which == "leaf":
+        return ChangeSpeed(Rotate(d, suspend_mobject_updating=False), {0: 1})
+    return ChangeSpeed(_KwGroup(TL.Wait(1), group=d, suspend_mobject_updating=False), {0: 1},
+                       introducer=which == "introducing group")
+
+
+@pytest.mark.parametrize(("which", "outer", "frames"), [
+    ("group", False, (5, 15)), ("introducing group", True, (5, 15)), ("leaf", False, None)])
+def test_a_changespeed_suspends_as_the_group_it_plays(monkeypatch, needs_solver, which, outer, frames) -> None:
+    """changespeed.out: `ChangeSpeed(AnimationGroup(Wait(1), group=d, suspend_mobject_updating=False), {0: 1})`
+    as the play, and the same with `introducer=True` inside an `AnimationGroup`, suspend `d` over 5 to 15
+    (its updater runs on 1-4 and 16-19 only); a held leaf that does not suspend,
+    `ChangeSpeed(Rotate(d, suspend_mobject_updating=False), {0: 1})`, leaves `d` running on 1-19 but 5 and 15.
+    The freeze holds `d` exactly there."""
+    from palladion.timeline.composition import AnimationGroup
+
+    d, b = _two_followed()
+    s = TL.Scene(fps=10)
+    s.add(d, b)
+    play = _speed(which, d)
+    play = AnimationGroup(play, key="outer") if outer else play
+    s.timeline = TL.Sequential(TL.Wait(0.5), play, TL.Wait(0.5))
+    held, named = _held(monkeypatch, s, d.node)
+    if frames is None:
+        assert (held, named) == ([], [])
+    else:
+        # the outer group, or the root ChangeSpeed (or the held group's stand-in it is played as)
+        assert len(named) == 1 and (named[0] is play or (not outer and getattr(named[0], "group", None) is d))
+        assert [(p, f) for p, _, f in held] == [("trim_start", frames), ("trim_end", frames)]
+
+
+def _changespeed_rows(d):
+    """changespeed.out's plays, by name."""
+    from palladion.animation.rotation import Rotate
+    from palladion.animation.speedmodifier import ChangeSpeed
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    def off_group():
+        return _KwGroup(TL.Wait(1), group=d, suspend_mobject_updating=False)
+
+    return {
+        "outer_introducing_held_off_group": lambda: AnimationGroup(ChangeSpeed(off_group(), {0: 1}, introducer=True)),
+        "root_held_off_group": lambda: ChangeSpeed(off_group(), {0: 1}),
+        "root_off_group": off_group,
+        "root_held_on_group": lambda: ChangeSpeed(AnimationGroup(TL.Wait(1), group=d), {0: 1}),
+        "root_held_off_succession": lambda: ChangeSpeed(_KwSuccession(TL.Wait(1), group=d,
+                                                                      suspend_mobject_updating=False), {0: 1}),
+        "root_held_off_leaf": lambda: ChangeSpeed(Rotate(d, suspend_mobject_updating=False), {0: 1}),
+        "root_held_on_leaf": lambda: ChangeSpeed(Rotate(d), {0: 1}),
+        "outer_introducing_held_off_leaf": lambda: AnimationGroup(
+            ChangeSpeed(Rotate(d, suspend_mobject_updating=False), {0: 1}, introducer=True)),
+        # a held Succession at its defaults: the copy's flag is a Succession's, which suspends nothing itself
+        "root_held_succession": lambda: ChangeSpeed(Succession(TL.Wait(1), group=d), {0: 1}),
+        "outer_held_succession": lambda: AnimationGroup(ChangeSpeed(Succession(TL.Wait(1), group=d), {0: 1})),
+        "outer_introducing_held_succession": lambda: AnimationGroup(
+            ChangeSpeed(Succession(TL.Wait(1), group=d), {0: 1}, introducer=True)),
+    }
+
+
+@pytest.mark.parametrize(("case", "held"), [
+    ("outer_introducing_held_off_group", True), ("root_held_off_group", True), ("root_off_group", False),
+    ("root_held_on_group", True), ("root_held_off_succession", False), ("root_held_off_leaf", False),
+    ("root_held_on_leaf", True), ("outer_introducing_held_off_leaf", False), ("root_held_succession", False),
+    ("outer_held_succession", True), ("outer_introducing_held_succession", False)])
+def test_what_a_changespeed_play_suspends_against_the_release(case, held) -> None:
+    """changespeed.out's rows: `d` suspended over the play (its updater on 1-4 and 16-19 only) or running
+    (on 1-19 but 5 and 15). The play's answer as the compile plays it (`played`, a ChangeSpeed's stand-in)."""
+    from palladion.timeline.animation import played
+
+    d = square()
+    assert (d.node in played(_changespeed_rows(d)[case]())._suspends_nodes()) is held

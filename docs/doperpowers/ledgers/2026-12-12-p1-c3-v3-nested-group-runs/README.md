@@ -19,5 +19,16 @@ An updater counts only calls on the object itself: a leaf's `update_mobjects` al
   introducing group with suspension off (`AnimationGroup(MoveAlongPath(d, path), introducer=True,
   suspend_mobject_updating=False)`): `d` runs in the release, where their non-introducing twins
   (`Rotate(d, suspend_mobject_updating=False)`, the nested group without `introducer`) suspend it over 5 to 15.
+- **ChangeSpeed** (`changespeed.py` → `changespeed.out`, the play on 5 to 15). It rebuilds a held group as
+  `type(anim)(*members, group=, run_time=, rate_func=, lag_ratio=)`, so the group it plays takes the default
+  `suspend_mobject_updating`: `ChangeSpeed(AnimationGroup(Wait(1), group=d, suspend_mobject_updating=False), {0: 1})`
+  suspends `d`, as the play and inside an `AnimationGroup` with `introducer=True`. A held leaf keeps its own flag. A
+  held `Succession` suspends nothing itself either way; inside an `AnimationGroup` its group is the outer group's
+  unless the ChangeSpeed introduces.
+- **What else the rebuild drops** (`changespeed_dropped.py`, `changespeed_manim_groups.py`). A held group's
+  `remover=True` is dropped: `ChangeSpeed(AnimationGroup(Rotate(x), remover=True), {0: 1})` leaves `x` drawn after
+  the play, where the group alone takes it off at its end. A held `Succession`'s `introducer=True` is dropped
+  without a frame changing here (the scene adds the ChangeSpeed's object at the play's start). The rebuild cannot
+  call the library's own groups that take a mobject first (`Blink`, `Circumscribe`, `Broadcast`): each raises.
 
 The SDK's tests: `python/palladion/timeline/tests/test_suspension.py`, the nested group's section.

@@ -24,7 +24,9 @@ remap composes with an inner one's. What changed:
 
 - Manim mutates the animation it is given (its `rate_func`, and a `Wait`'s
   `interpolate`) and rebuilds a group with the group's type; here the held animation is
-  a copy and the author's is left as written.
+  a copy and the author's is left as written. The rebuilt group is given only `group`,
+  `run_time`, `rate_func` and `lag_ratio`, so it suspends updating as a group does by
+  default: the held group's copy suspends whatever the author's `suspend_mobject_updating`.
 - `affects_speed_updaters` and `ChangeSpeed.add_updater` rescale the step of updaters
   that take one (`dt`) while a ChangeSpeed plays: Manim sets the class's `dt` to the
   remapped step at each frame and the wrapped updaters read it. A time-step updater is
@@ -142,6 +144,8 @@ class ChangeSpeed(ManimAnimation):
         self.speedinfo, total, segments = _segments(speedinfo)
         self.affects_speed_updaters = affects_speed_updaters
         held = anim.copy()
+        if isinstance(held, AnimationGroup):  # Manim's rebuilt group takes its default (the module's docstring)
+            held.suspend_mobject_updating = True
         self.anim = held
         self.scaled_total_time, self._segments = total, segments
         super().__init__(*held.mobjects, run_time=total * held.run_time,
