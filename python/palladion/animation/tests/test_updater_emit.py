@@ -3130,6 +3130,73 @@ def test_a_succession_hand_off_is_refused_for_a_stateful_write(suspending, after
         _short_scene(timeline_of).to_wire()
 
 
+def _early_text(written="<Dot key='x'>", upd="the updater _advance", remedy=True):
+    """The refusal of a stateful write in a play where `Indicate`, a `Succession`'s member,
+    finishes before the play's end and resumes x's updaters there, with the one remedy where
+    `Indicate` holds the write (`remedy`), else its facts alone."""
+    end = (" Put Indicate at @ in a play of its own, a child of the scene's root Sequential." if remedy else "")
+    return _site(f"{upd}, attached to <Dot key='x'> at @, steps {written}'s translation from state it carries from "
+                 "frame to frame, and Indicate at @ holds <Dot key='x'>'s updaters in Parallel at @, which Manim "
+                 "resumes at the end of Indicate at @, before the end of Parallel: this build does not yet place the "
+                 f"updater's suspension where Manim ends it.{end}")
+
+
+def _beside_succession(write):
+    """x carries a stateful write: "argument" `m.shift` through the argument (Indicate's
+    family: live, `_Planned.live`), "dropped" `m.other.shift` (w, a clone Indicate drops),
+    "captured" `x.shift` through a closure (frozen under Indicate's copies); then
+    `Parallel(AnimationGroup(Wait(2), group=x), Succession(Indicate(x, run_time=1), Wait(1)))`
+    and a wait (cases (beside-succession) and (beside-succession-dropped) of
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out`), and the remedy's
+    timeline, Indicate in a play of its own."""
+    if write == "argument":
+        x_, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+        hs = [x_, y]
+        x_.add_updater(_advance)
+    else:
+        x_, _, hs = _live("argument" if write == "dropped" else "captured")
+
+    def timelines():
+        return (Sequential(Parallel(AnimationGroup(Wait(2), group=x_), Succession(Indicate(x_, run_time=1), Wait(1))),
+                           Wait(1)),
+                Sequential(Indicate(x_, run_time=1), Parallel(AnimationGroup(Wait(2), group=x_), Succession(Wait(1))),
+                           Wait(1)))
+    return x_, hs, timelines
+
+
+@pytest.mark.parametrize("write", ["argument", "dropped", "captured"])
+def test_a_succession_member_that_finishes_inside_a_plain_play_is_refused_and_the_remedy_builds(suspending, write):
+    """The release keeps one suspension flag per object, and the first finish of any
+    suspender resumes its updaters: beside a frozen group that spans the play, a
+    `Succession`'s `Indicate` finishes at 1 s and Manim moves the object from there
+    (`holder_ends.out`, (beside-succession) and (beside-succession-dropped)), where holding to
+    the group's end would step it a second late. Refused for a write through the argument of
+    Indicate's family (a live play, no holder of the write), one through the argument that its
+    clone drops, and a captured one. Where Indicate holds the write, the remedy as worded,
+    Indicate in a play of its own, builds; where the write steps through it, Indicate in a
+    play of its own still writes what the step advances (the refusal of an animation beside
+    such a step), so the refusal gives its facts alone."""
+    written = "<Dot key='w'>" if write == "dropped" else "<Dot key='x'>"
+    x_, hs, timelines = _beside_succession(write)
+    with pytest.raises(UpdaterRefused, match=_early_text(written, remedy=write != "argument")):
+        scene(*hs, timeline=timelines()[0]).to_wire()
+    if write == "argument":
+        return
+    x_, hs, timelines = _beside_succession(write)
+    scene(*hs, timeline=timelines()[1]).to_wire()
+
+
+def test_the_succession_members_remedy_matches_the_release_frame_for_frame(suspending, pld_ir, tmp_path):
+    """Case (beside-succession-dropped-ii): the refusal's remedy for the dropped write,
+    `Indicate` in a play of its own and then the group beside what is left of the
+    `Succession`, matches the release on every frame it draws: w held through both plays,
+    moving from 3 s (`holder_ends.out` and `holder_ends_build.out`)."""
+    x_, hs, timelines = _beside_succession("dropped")
+    ev = golden.Evaluated(pld_ir, scene(*hs, timeline=timelines()[1]), tmp_path)
+    release = [0.0] * 31 + [round(0.1 * k, 4) for k in range(1, 10)]  # t 0.0 .. 3.9
+    assert [round(x(ev, "w", k), 4) for k in range(40)] == release
+
+
 def _manim_clock(text: str) -> str:
     return _site(f"{text} Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and "
                  "first-frame call this build does not write for updaters. Build the scene without "
