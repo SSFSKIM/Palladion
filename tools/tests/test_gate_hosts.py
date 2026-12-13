@@ -445,6 +445,37 @@ def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_i
         end_nodes(machines)
 
 
+def test_a_verdict_reached_while_the_driver_is_cut_off_past_the_deadline_stands(world, tmp_path):
+    """The deadline is the machine's to keep: a driver cut off beyond it (and beyond its own backstop)
+    reads the stream when the link comes back, and the pass recorded there stands."""
+    checkout, machines, env = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        timeout = 0.05
+        run = 'echo up; sleep 1; touch "$FAKE_MACHINES/main.down"; echo made > "$PALLADION_ARTIFACTS/out.txt"'
+    """)
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout,
+                         env={**env, "PALLADION_GATE_NODE_MARGIN_S": "2", "PALLADION_GATE_RECONNECT_S": "60"},
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    try:
+        assert wait_for(lambda: (machines / "main.down").exists(), 90)
+        time.sleep(3 + 2 + 2 + 3)  # past its deadline (3 + 2 s from its start) and the backstop (2 s)
+        (machines / "main.down").unlink()
+        out, _ = p.communicate(timeout=120)
+        s = json.loads((rd / "summary.json").read_text())
+        assert nodes(s)[("build", "g")]["status"] == "pass", out
+        assert (rd / "g/build/artifacts/out.txt").read_text() == "made\n"
+    finally:
+        (machines / "main.down").unlink(missing_ok=True)
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, 9)
+        end_nodes(machines)
+
+
 def test_a_stopped_run_ends_its_detached_node_there_by_pid(world, tmp_path):
     checkout, machines, env = world
     write(checkout, "ci/jobs.d/k0.toml", """
@@ -485,6 +516,9 @@ def test_a_node_starts_once_per_token_and_its_runs_next_node_ends_an_earlier_att
     rid = "20261213-000000-wt-abc1234-1"
     start = lambda t: on(f'cd && exec "$OLDPWD"/tools/gate exec build --host g --machine main '  # noqa: E731
                          f'--run-id {rid} --token {t} --detach')
+    d = machines / "main/.local/share/palladion-gate/runs" / rid / "g/build"
+    d.mkdir(parents=True)
+    (d / ".exec-aa.pid").touch()  # a start cut short after its reservation: the next one starts it
     try:
         first, again = start("aa"), start("aa")
         assert first.stdout.splitlines() == again.stdout.splitlines() == ["=== detached aa"], first.stdout + first.stderr
