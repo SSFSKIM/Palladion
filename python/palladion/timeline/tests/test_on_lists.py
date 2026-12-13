@@ -114,11 +114,40 @@ def test_where_the_model_stops_a_span_open_there_ends_stopped_and_one_not_begun_
                                                                                           on_b.stop.fact)
 
 
-def test_on_lists_before_the_intervals_are_made_is_an_internal_error() -> None:
+def test_on_lists_before_the_declaration_pass_is_an_internal_error() -> None:
     from palladion.timeline.compile import Compiler
 
-    with pytest.raises(RuntimeError, match="on_lists is asked before the timeline's intervals are made"):
+    with pytest.raises(RuntimeError, match="on_lists is asked before the frame clock's declaration pass"):
         Compiler.on_lists(type("C", (), {})(), P.Square())
+
+
+def test_on_lists_answers_from_the_declaration_pass_before_any_interval(monkeypatch) -> None:
+    """Asked from a handle's `_declare_steps(compiler)`, before `item(root)`: the same answer
+    `Animation._plan` gets, and no interval made yet."""
+    s = TL.Scene(fps=30)
+    a, b = P.Square(), P.Circle()
+    s.add(a)
+    wait, fade = TL.Wait(1), P.FadeIn(b)
+    s.timeline = TL.Sequential(wait, fade)
+    early: dict = {}
+
+    def declare(compiler) -> None:
+        assert "leaves" not in compiler.__dict__ and not compiler.intervals
+        early[id(a)], early[id(b)] = compiler.on_lists(a), compiler.on_lists(b)
+
+    a._declare_steps = declare
+    late = _lists(monkeypatch, s, a, b)
+    assert [early[id(a)], early[id(b)]] == late
+    assert late[1] == OnLists((Span(Edge(fade, fade, "begin"), None),), None)
+
+
+def test_an_edges_child_is_the_root_child_with_nested_sequentials_flattened(monkeypatch) -> None:
+    s = TL.Scene(fps=30)
+    b = P.Circle()
+    wait, fade = TL.Wait(1), P.FadeIn(b)
+    s.timeline = TL.Sequential(TL.Sequential(wait, TL.Sequential(fade)))
+    (got,) = _lists(monkeypatch, s, b)
+    assert got == OnLists((Span(Edge(fade, fade, "begin"), None),), None)
 
 
 def test_an_answer_presences_run_does_not_give_is_an_internal_error(monkeypatch) -> None:

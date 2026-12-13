@@ -14,6 +14,7 @@
 #include "palladion/eval/properties.h"
 #include "palladion/eval/reads.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/trail.h"
 #include "scene_impl.h"
 
 namespace palladion::eval {
@@ -429,6 +430,43 @@ std::optional<std::vector<Bake>> bake_steps(const ir::Container& package, unsign
     for (const auto& [x, box] : targets)
       if (x != p.node || box) refuse(x, box, " reads " + node_name(comp, x));
   }
+  // Refusal 8 (C3 V7): a step whose read can take a StepTrail's geometry, which the trail stage
+  // writes from the step clips' samples after this stage (trail.h TrailReach), asked per read.
+  // Its start (sample 0) included: the base value's reads, or its predecessor's end's, back along
+  // the clips that start from the current value (make_start, make_end). A step or spring
+  // predecessor ends at its bake, whose reads are refused as its own.
+  if (const TrailReach trails(*e.pkg); trails.any())
+    for (const StepClipPlan& p : plan) {
+      const ClipGraph::Track& gt = e.clip_graph->tracks()[p.track];
+      const ClipGraph::Clip& gc = gt.clips[p.clip];
+      std::vector<const std::vector<std::uint32_t>*> lists{&gc.step_live, &gc.captured};
+      for (std::int32_t k = gc.pred, hops = 0; hops <= std::int32_t(gt.clips.size()); ++hops) {
+        if (k < 0) {
+          lists.push_back(&gt.base_live);
+          break;
+        }
+        const ClipGraph::Clip& pc = gt.clips[std::size_t(k)];
+        if (pc.kind == S::ClipContent::StepClip || pc.kind == S::ClipContent::Spring) break;
+        lists.push_back(&pc.live);
+        lists.push_back(&pc.captured);
+        if (!pc.from_current) break;
+        k = pc.pred;
+      }
+      bool refused = false;
+      for (const auto* list : lists)
+        for (std::uint32_t r : *list)
+          if (const auto trail = trails.of(r); trail && !refused) {
+            ok = false;
+            refused = true;  // one message a clip
+            at_clip(d, ir::code("BAKE_INPUT_UNAVAILABLE"), comp, p,
+                    "track " + std::to_string(p.track) + ", clip " + std::to_string(p.clip) + ": the StepClip on " +
+                        node_name(comp, p.node) + "." + property_name(p.property) +
+                        (list == &gc.step_live || list == &gc.captured ? " reads" : " starts from a value that reads") +
+                        " Composition.reads[" + std::to_string(r) + "], which can take the geometry of the StepTrail " +
+                        node_name(comp, *trail) + ": trails are drawn from step clips' samples, baked after them, "
+                        "so a step cannot read one");
+          }
+    }
   if (!ok) return std::nullopt;
   return run_step_bakes(*evaluator, plan, d, stats);
 }
@@ -480,6 +518,7 @@ bool check_springs_before_steps(const S::ScenePackage& pkg, ir::Diagnostics& d) 
   };
   std::optional<NodeReach> reach;
   std::optional<Graph> graph;
+  std::optional<TrailReach> trails;
   std::vector<std::vector<std::uint32_t>> children;
   std::vector<std::uint32_t> roots, targets;
   bool ok = true;
@@ -512,6 +551,26 @@ bool check_springs_before_steps(const S::ScenePackage& pkg, ir::Diagnostics& d) 
       if (rd.channel() == S::ReadChannel::AnchorBox || rd.channel() == S::ReadChannel::PointsBox)
         for (std::size_t at = from; at < targets.size(); ++at)
           for (std::uint32_t child : children[targets[at]]) targets.push_back(child);
+    }
+    // C3 V7: a read that can take a StepTrail's geometry (trail.h), which is drawn from stepped samples.
+    if (!trails) trails.emplace(pkg);
+    std::optional<std::uint32_t> trail;
+    for (std::uint32_t r : reads_of(*graph, roots))
+      if (!trail) trail = trails->of(r);
+    if (trail) {
+      ir::Diagnostic& diag = d.add(
+          ir::code("BAKE_INPUT_UNAVAILABLE"),
+          "track " + std::to_string(t) + ", clip " + std::to_string(spring) + ": the Spring on " +
+              node_name(*comp, tr.node()) + "'s " + property_name(tr.property()) + " can read the geometry of the " +
+              "StepTrail " + node_name(*comp, *trail) + ", drawn from step clips' samples; springs are baked before "
+              "step clips, so the spring cannot read it");
+      diag.node_id = nodes->Get(tr.node())->id();
+      if (const auto* p = tr.clips()->Get(std::uint32_t(spring))->provenance()) {
+        if (p->file()) diag.file = p->file()->str();
+        diag.line = p->line();
+      }
+      ok = false;
+      continue;
     }
     std::int64_t read = -1, step = -1;  // the first node read that is stepped or depends on one
     for (std::size_t k = 0; k < targets.size() && step < 0; ++k) {

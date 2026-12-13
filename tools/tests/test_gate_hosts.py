@@ -338,6 +338,8 @@ def test_a_checkout_an_earlier_run_still_works_in_is_refused_with_the_pids(world
 
 # ------------------------------------------------------------------ the record
 
+@pytest.mark.skipif(os.nice(0) > 0, reason="measure is timed, and a niced gate fails a timed job by design; the gate's "
+                    "unit job runs it un-niced")
 def test_a_nodes_record_shows_its_run_time_apart_from_its_wait(world, tmp_path):
     checkout, machines, _ = world
     write(checkout, "ci/jobs.d/k0.toml", JOBS.replace("run = 'echo measured'", "run = 'sleep 2'"))
