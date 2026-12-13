@@ -400,7 +400,13 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   auto made = std::make_unique<NodeRecords>();
   const Scene& rs = *ctx_.resident_view;
   const std::size_t u = unresolved_.size();
-  draws(at(rs, i), rs.time, made->draws, &rs, kResident);
+  if (!o_.inexact.empty() && o_.inexact[i]) {  // D19: the plain form, decided per step
+    PlainForm pf;
+    draws(at(rs, i), rs.time, made->draws, &rs, kResident, nullptr, &pf);
+    made->plain = pf;
+  } else {
+    draws(at(rs, i), rs.time, made->draws, &rs, kResident);
+  }
   made->unresolved = unresolved_.size() > u;
   unresolved_.resize(u);
   made->finite = finite_draws(made->draws);
@@ -426,6 +432,21 @@ const RunRecords& Writer::resident_run(std::uint32_t run) {
     for (const Draw2& d : r.draws) made->draws.push_back(&d);
     made->ends.push_back(std::uint32_t(made->draws.size()));
     made->view_ends.push_back((made->view_ends.empty() ? 0 : made->view_ends.back()) + (r.in_view ? 1 : 0));
+    if (!r.plain) continue;
+    const std::uint32_t x = at - o_.run_starts[run];
+    made->inexact.push_back(x);
+    if (r.plain->per_step) {
+      made->per_step.push_back(x);
+    } else if (r.plain->switches) {
+      auto& st = made->stretches;
+      if (st.empty() || x >= st.back().from + kStretch) st.push_back({x, x, {}});
+      st.back().to = x + 1;
+      for (std::size_t j = 0; j < 4; ++j) {  // a NaN is kept: it never certifies
+        double& m = st.back().q[j];
+        const double v = r.plain->q[j];
+        m = std::isnan(m) || std::isnan(v) ? std::numeric_limits<double>::quiet_NaN() : std::max(m, v);
+      }
+    }
   }
   return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
 }
@@ -534,7 +555,7 @@ void Writer::lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* sce
 }
 
 void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
-                   const eval::Mat4* frame) {
+                   const eval::Mat4* frame, PlainForm* plain) {
   const EvaluatedNode& n = r.n;
   const std::uint32_t i = r.i;
   // Its transform: in a card's frame, or its world, read by the reader that takes it.
@@ -548,9 +569,19 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   // record's own factors below the group.
   bool by_range = false, stroke_by_range = false;  // the whole draw own, or its stroke
   if (place == Place::InView) {
-    const detail::HeaderRange h = header_in_range(*scene), r = record_in_range(i, *scene);
-    by_range = !(h.transform && r.transform);
-    stroke_by_range = by_range || !(h.scale && r.scale);
+    const detail::HeaderRange rr = record_in_range(i, *scene);
+    if (plain) {
+      // D19's plain form reads no header: a record outside its own range is decided at every step
+      // from its exact world, as production writes it own (W3).
+      if (!(rr.transform && rr.scale)) {
+        plain->per_step = true;
+        return;
+      }
+    } else {
+      const detail::HeaderRange h = header_in_range(*scene);
+      by_range = !(h.transform && rr.transform);
+      stroke_by_range = by_range || !(h.scale && rr.scale);
+    }
   }
   if (by_range) place = Place::Own;
   if (stroke_by_range) ++ctx_.counts->own_by_range;
@@ -573,6 +604,12 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   const float fill = f32(clamp01(n[P::FillOpacity][0]));
   const float stroke = f32(clamp01(alpha));
   if (n.geometry.path && !n.geometry.path->complete) {
+    // D19: whether production refuses it reads the stroke width the group's stroke scale composes:
+    // decided at every step from the exact stroke scale (W6), whether or not it has a record.
+    if (plain) {
+      plain->per_step = true;
+      return;
+    }
     // Production refuses what it draws: its gate is the stroke at the width the world composes
     // (Realizer::draws), the group's stroke scale included, where a draw in view's record is
     // decided without it. A kept record in view reads this again at each step (Kept::Node::by_width).
@@ -581,7 +618,21 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
   }
   // K5.d's re-based form (D18's eighth property): past its switch, decided from the node's world
   // as production composes it, the draw is written per step in today's form, own (rebased_draws).
-  if (scene && prep(i).in_view && !keeps_plain(r, transform(Reader::W1))) {
+  if (plain) {
+    // D19: the plain form, which production writes wherever K5.d's cheap test keeps it; the test is
+    // taken per step on a bound of what the header carries times `q` (compare.h certifies_plain),
+    // and on the exact world where that does not decide. A form other than the switch decides
+    // without the world: Plain always plain, Rebased never.
+    if (form_ == eval::RebaseForm::Rebased) {
+      plain->per_step = true;
+      return;
+    }
+    const NodeGeometry::Kind kind = n.geometry.kind;
+    plain->switches = form_ == eval::RebaseForm::Switch && !n.local_bounds.empty() &&
+                      (kind == NodeGeometry::Kind::Path || kind == NodeGeometry::Kind::PathResource ||
+                       kind == NodeGeometry::Kind::Trail);
+    if (plain->switches) plain->q = switch_q(r, *scene);
+  } else if (scene && prep(i).in_view && !keeps_plain(r, transform(Reader::W1))) {
     const float width = f32(stroke_width(r, Reader::W2));
     if (rebased_draws(r, transform(Reader::W2), out, *scene, k,
                       eval::fill_shows(n[P::FillOpacity][0]) ? std::optional(fill) : std::nullopt,
@@ -706,6 +757,8 @@ bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn
   for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
     if (const std::int32_t at = o_.place[std::size_t(m)]; at >= 0 && kept.local_at[std::size_t(at)] > kn.made_at)
       return false;
+  // D19's plain form reads no world: what it reads held, and each step decides the rest (exceptional).
+  if (kn.plain) return true;
   // K5.d's decision reads the node's world: kept while it keeps the plain form, by its cheap test
   // (a node moved here is no clipped curve, so its bounds are its own); a re-based draw is
   // written per step.
@@ -830,7 +883,87 @@ bool Writer::rebased_draws(const NodeRef& rn, const eval::Mat4& transform, std::
   return true;
 }
 
+std::array<double, 4> Writer::switch_q(const NodeRef& r, const Scene& sc) const {
+  // q = |L_1| (|L_2| ( ... (|L_n| v))), v = (p_x, p_y, 0, 1): the node's own local first, then each
+  // ancestor's below the group (compare.h certifies_plain).
+  const eval::Bounds& b = r.n.local_bounds;
+  std::array<double, 4> q{std::max(std::fabs(b.min[0]), std::fabs(b.max[0])),
+                          std::max(std::fabs(b.min[1]), std::fabs(b.max[1])), 0, 1};
+  for (std::int32_t m = std::int32_t(r.i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
+    q = switch_reach(node(sc, std::uint32_t(m)).local, q);
+  return q;
+}
+
+eval::EvaluatedNode Writer::exact_node(std::uint32_t i, std::size_t k) {
+  // The evaluator's own fold (scene.cpp run_step): from the view group's evaluated world and stroke
+  // scale (the group is evaluated whenever it varies, W8), each node below it parent first,
+  // world = below(parent's world, local) and stroke scale = parent's times its StrokeScale. The
+  // locals and StrokeScale values are exact in any scene (they read nothing above their node).
+  const Scene& sc = *scenes_[k];
+  std::vector<std::uint32_t> chain;
+  for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent)
+    chain.push_back(std::uint32_t(m));
+  const std::size_t n = chain.size();
+  const NodeRef g = at(sc, e_.view_group);
+  eval::Mat4 w = world(g, Reader::W8);
+  double scale = stroke_scale(g, Reader::W8);
+  for (std::size_t x = n; x-- > 0;) {
+    const EvaluatedNode& m = node(sc, chain[x]);
+    w = eval::below(&w, m.local);
+    scale = scale * m[P::StrokeScale][0];
+  }
+  EvaluatedNode out = node(sc, i);
+  out.world = w;
+  out.stroke_scale = scale;
+  // The transform step's own rule for the world bounds (a geometry step writes the same after it).
+  if (prep(i).unplaced || !out.local_bounds.empty()) out.bounds = eval::world_bounds(out.local_bounds, w);
+  if (ctx_.check) {
+    // Bit for bit with the full evaluation at the scene's instant.
+    std::optional<EvaluatedScene> own;
+    const EvaluatedScene* full = k < ctx_.full.size() ? &ctx_.full[k] : nullptr;
+    if (!full) full = &own.emplace(e_.evaluate(times_[k]));
+    const EvaluatedNode& f = full->nodes[i];
+    const char* what = !same_bits(f.world, out.world)               ? "world transform"
+                       : !same_bits(f.stroke_scale, out.stroke_scale) ? "stroke scale"
+                       : !same_bits(f.bounds, out.bounds)             ? "world bounds"
+                                                                      : nullptr;
+    if (what) {
+      std::fprintf(stderr,
+                   "palladion: N1 frame %lld at %u shutter steps: node %u's %s made on demand (D19) differs from "
+                   "the full evaluation at step %zu\n",
+                   static_cast<long long>(ctx_.frame), ctx_.steps, i, what, k);
+      std::abort();
+    }
+  }
+  return out;
+}
+
+bool Writer::exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified) {
+  if (!step_header_ok_ || pf.per_step) return true;  // own by range, or decided per step
+  if (!pf.switches || certified) return false;
+  ++ctx_.counts->node_bound_tests;
+  if (certifies_plain(world(at(*scenes_[k], e_.view_group), Reader::W8), pf.q)) {
+    ++ctx_.counts->node_bound_certified;
+    return false;
+  }
+  ++ctx_.counts->exact_tests;
+  const EvaluatedNode x = exact_node(i, k);
+  return !keeps_plain(NodeRef{x, i, true}, x.world);
+}
+
+std::shared_ptr<std::vector<Draw2>> Writer::exact_draws(std::uint32_t i, std::size_t k) {
+  const EvaluatedNode x = exact_node(i, k);
+  auto block = std::make_shared<std::vector<Draw2>>();
+  draws(NodeRef{x, i, true}, times_[k], *block, scenes_[k], k);
+  ++ctx_.counts->exact_written;
+  ctx_.counts->records_made += block->size();
+  return block;
+}
+
 eval::Mat4 Writer::to_view_group(const Scene& sc, std::uint32_t i) {
+  // A resident node's locals, and those of every node below the group above it, never vary (else its
+  // transform step would), so its map made at open is its map at every instant.
+  if (const std::int32_t at = o_.scene_map_at[i]; at >= 0) return o_.scene_maps[std::size_t(at)];
   if (is_resident(sc)) {
     const std::int32_t at = o_.scene_map_at[i];
     if (at < 0) {
@@ -927,12 +1060,25 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   auto piece = [&](std::uint64_t id, std::uint32_t start, std::size_t size) {
     if (size) pieces.push_back({id, start, std::uint32_t(size)});
   };
+  // D19: node i's draws at this step from its exact world, in its records' place (written).
+  auto emit_exact = [&](std::uint32_t i) {
+    const std::shared_ptr<std::vector<Draw2>> x = exact_draws(i, k);
+    finite_ = finite_ && finite_draws(*x);
+    ++counts.presence_reads;
+    in_view = in_view || std::any_of(x->begin(), x->end(), [](const Draw2& d) { return d.place == Place::InView; });
+    piece(i, 0, x->size());
+    if (x->empty()) return;
+    written.emplace_back(list.size(), x->size());
+    for (const Draw2& d : *x) list.push_back(&d);
+    blocks.push_back(x);
+  };
   auto emit = [&](std::uint32_t i) {
     const eval::NodePrep& p = prep(i);
     if (!p.draws_2d() || p.embedding != S::Embedding::Screen) return;
     if (ctx_.check) walked.push_back(i);
     if (o_.record_resident[i]) {
       const NodeRecords& r = resident_records(i);
+      if (r.plain && exceptional(i, k, *r.plain)) return emit_exact(i);
       if (r.unresolved) unresolved_.emplace_back(i, times_[k]);
       finite_ = finite_ && r.finite;
       piece(i, 0, r.draws.size());
@@ -956,12 +1102,31 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
           std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
       return held;
     };
+    const bool inexact = !o_.inexact.empty() && o_.inexact[i];
+    bool fresh = false;  // its block written again at this step
     if (kn.written && !kept.dirty[slot] && kn.inline_ == cut && (!kept.moved[slot] || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
+    } else if (inexact) {
+      // D19: the plain form, which reads no world; each step decides whether it is drawn so.
+      auto block = std::make_shared<std::vector<Draw2>>();
+      PlainForm pf;
+      draws(at(sc, i), times_[k], *block, &sc, k, nullptr, &pf);
+      kn.plain = pf;
+      kn.unresolved = kn.rebased = kn.by_width = kn.by_range = false;
+      kn.finite = finite_draws(*block);
+      kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
+      kn.inline_ = cut;
+      kn.written = true;
+      kn.made_at = kept.advance;
+      kept.dirty[slot] = 0;
+      counts.records_made += block->size();
+      fresh = true;
+      kn.block = block->empty() ? nullptr : std::move(block);
     } else {
       auto block = std::make_shared<std::vector<Draw2>>();
       const std::size_t u = unresolved_.size();
       draws(at(sc, i), times_[k], *block, &sc, k);
+      kn.plain.reset();
       kn.unresolved = unresolved_.size() > u;
       unresolved_.resize(u);
       // Written past the plain test (re-based, culled or empty, or plain by decide_rebase): the
@@ -976,10 +1141,18 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.made_at = kept.advance;
       kept.dirty[slot] = 0;
       counts.records_made += block->size();
-      if (!block->empty()) written.emplace_back(list.size(), block->size());
+      fresh = true;
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     kept.moved[slot] = 0;
+    if (kn.plain && exceptional(i, k, *kn.plain)) {
+      kn.exact_shown = true;
+      return emit_exact(i);
+    }
+    // Its leaves are made again where its block was written, or where the step before drew its
+    // exact draws in its place.
+    if ((fresh || kn.exact_shown) && kn.block) written.emplace_back(list.size(), kn.block->size());
+    kn.exact_shown = false;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
     ++counts.presence_reads;
@@ -989,6 +1162,34 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       for (const Draw2& d : *kn.block) list.push_back(&d);
       blocks.push_back(kn.block);
     }
+  };
+  // D19: the places in a run whose nodes this step does not draw as their plain form says (ascending):
+  // each kept stretch tested on its bound first, then node by node where it does not certify.
+  std::vector<std::uint32_t> exceptions;
+  auto exceptions_of = [&](std::uint32_t run, const RunRecords& r) {
+    exceptions.clear();
+    if (r.inexact.empty()) return;
+    if (!step_header_ok_) {  // every draw in view of the step own, by range
+      exceptions = r.inexact;
+      return;
+    }
+    exceptions = r.per_step;
+    const std::span<const double, 16> header = world(at(sc, e_.view_group), Reader::W8);
+    const std::uint32_t base = o_.run_starts[run];
+    for (const RunRecords::Stretch& st : r.stretches) {
+      if (ctx_.stretch_bound) {
+        const bool certified = certifies_plain(header, st.q);
+        ++(certified ? counts.stretches_certified : counts.stretches_tested);
+        if (certified) continue;
+      }
+      for (std::uint32_t x = st.from; x < st.to; ++x) {
+        const std::uint32_t i = o_.run_nodes[base + x];
+        const NodeRecords& nr = resident_records(i);
+        if (nr.plain && !nr.plain->per_step && nr.plain->switches && exceptional(i, k, *nr.plain))
+          exceptions.push_back(x);
+      }
+    }
+    if (!r.per_step.empty()) std::sort(exceptions.begin(), exceptions.end());
   };
   // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
   auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
@@ -1005,6 +1206,19 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     if (ctx_.check)
       walked.insert(walked.end(), o_.run_nodes.begin() + o_.run_starts[run] + from,
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
+  };
+
+  // Nodes [from, to) of run `run`, its exceptions at this step drawn from their exact worlds.
+  auto run_span = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
+    auto x = std::lower_bound(exceptions.begin(), exceptions.end(), from);
+    for (; x != exceptions.end() && *x < to; ++x) {
+      run_part(run, r, from, *x);
+      const std::uint32_t i = o_.run_nodes[o_.run_starts[run] + *x];
+      if (ctx_.check) walked.push_back(i);
+      emit_exact(i);
+      from = *x + 1;
+    }
+    run_part(run, r, from, to);
   };
 
   // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
@@ -1078,16 +1292,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       ++counts.paint_visits;
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
+        exceptions_of(item.index, r);
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;
         std::uint32_t from = 0;
         while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
           const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
-          run_part(item.index, r, from, to);
+          run_span(item.index, r, from, to);
           from = to;
           place(c->at);
         }
-        run_part(item.index, r, from, n);
+        run_span(item.index, r, from, n);
       } else if (item.kind == W::Check && !node(sc, item.index).visible) {
         // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
         // its hidden ancestor) with it.

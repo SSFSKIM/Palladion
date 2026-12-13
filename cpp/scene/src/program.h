@@ -2,12 +2,14 @@
 // what varies. Reaches the evaluator's prepared state through scene_impl.h (the plan's D1), on
 // N1's private include path; no public header of cpp/scene/include/ includes this file.
 #pragma once
+#include <array>
 #include <atomic>
 #include <cstdint>
 #include <limits>
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <string>
 #include <vector>
 
 #include "palladion/ir/container.h"
@@ -39,6 +41,21 @@ struct Span {
   static Span between(std::int64_t a, std::int64_t b) { return a < b ? Span{a, b} : Span{b, a}; }
 };
 
+/// D19 at open (carry.cpp): the nodes under the view group, its read nodes, and whether the decision
+/// holds for the package. With it on, D5's pass carries two flags down the tree where it carried one:
+/// a step of a node under the group is *carried* where it would run again only because of what the
+/// overlay header carries (the group's world transform and its inherited stroke scale), and such a
+/// step varies only for a read node (Varies).
+struct Carry {
+  std::uint32_t group = eval::kWorldFrame;
+  OpenCounts::Carry off = OpenCounts::Carry::NoViewGroup;  // On when the decision holds
+  std::string why;
+  std::vector<char> under;      // per node: strictly below the group (NodePrep::in_view); empty without one
+  std::vector<char> read_node;  // per node: under the group and a read node (E3, W4, W5, closed upward)
+  bool on() const { return off == OpenCounts::Carry::On; }
+};
+Carry carry_of(const EvalImpl& e, const OpenOptions& options);
+
 /// The plan's D5: per evaluation step of Impl::order, whether it can vary over a span. It is
 /// static_path.cpp's pass with N1's differences: a read is followed by its channel instead of
 /// carrying its source's time flag into its reader; a value's own time is its expression's own
@@ -47,12 +64,17 @@ struct Span {
 /// clip moving: D3); anything unrecognised varies.
 class Varies {
  public:
-  Varies(const EvalImpl& e, bool every_step);
+  /// `carry`: D19's analysis, when on (else D5's pass as at M3b; `every_step` is D19 off).
+  Varies(const EvalImpl& e, bool every_step, const Carry* carry = nullptr,
+         std::int64_t unknown_read = -1);
 
   /// Scratch for one thread's queries (a worker's): sized once, cleared after each query.
   struct Scratch {
     std::vector<std::uint32_t> properties;  // per node with a step of ever() (node_slot_), by PropertyId bit
     std::vector<char> transform, paint;     // per node with a step of ever() (D6: a worker's state follows them)
+    // D19: per such node, its transform and its paint carried only (what the header carries varies,
+    // nothing else), and for a node outside the group the Visible or Opacity part of its paint.
+    std::vector<char> transform_carried, paint_carried, paint_vo;
     std::vector<char> step;                 // per step of ever(), by its position there
     std::vector<signed char> read;          // per read: -1 not yet known, else 0 or 1
     std::vector<std::uint32_t> touched_reads;
@@ -106,6 +128,9 @@ class Varies {
   const EvalImpl& e_;
   std::int64_t frame_period_ = 0;  // F: the evaluator's sample period for a step clip (frame_start(1))
   bool every_step_ = false;
+  // D19 (empty when off): per node, under the group, and a read node.
+  std::vector<char> under_, read_node_;
+  std::uint32_t group_ = eval::kWorldFrame;
   std::vector<Track> tracks_;
   std::vector<char> base_time_;      // per node * kPropertyCount: the base value has a Time leaf of its own
   std::vector<char> geometry_time_;  // per node: its geometry's expressions have a Time leaf of their own
@@ -121,11 +146,21 @@ class Varies {
 /// A resident node's overlay records, realized at first use (D8): its draws, whether they read a
 /// curve that is not resolved (each frame that draws it is then refused), and whether they are
 /// finite (finite_draws).
+/// D19: a draw in view of a node whose world is not exact (OpenedScene::Impl::inexact) is written in its
+/// plain form, which reads no world; whether a step takes it is decided per step (Writer::exceptional).
+struct PlainForm {
+  bool per_step = false;  // decided from the exact world at every step (outside the record's range, a
+                          // path that is not complete, or a form that is not the switch's)
+  bool switches = false;  // K5.d's switch applies (keeps_plain's kinds, non-empty bounds): `q` bounds it
+  std::array<double, 4> q{};  // compare.h certifies_plain's q, from the locals below the group and the bounds
+};
+
 struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
   bool finite = true;
   bool in_view = false;  // a draw of them is in view (Writer::header_of)
+  std::optional<PlainForm> plain;  // D19: the node's world is not exact, and these are its plain form
 };
 
 /// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
@@ -147,7 +182,17 @@ struct RunRecords {
   std::vector<std::uint32_t> unresolved;
   bool finite = true;
   std::vector<std::uint32_t> view_ends;  // per node of the run: its nodes up to and including it with a draw in view
+  /// D19 (the run's nodes whose world is not exact): their places in the run; of them, those decided
+  /// per step; and the stretches (D19's kept stretches) of at most kStretch consecutive places, each
+  /// with the entry-wise largest q of its nodes the switch applies to, which certifies them all at once.
+  std::vector<std::uint32_t> inexact, per_step;
+  struct Stretch {
+    std::uint32_t from = 0, to = 0;
+    std::array<double, 4> q{};
+  };
+  std::vector<Stretch> stretches;
 };
+inline constexpr std::uint32_t kStretch = 512;
 
 /// The drawn geometry of a node whose geometry never varies (a constant inline path): narrowed
 /// once for every worker.

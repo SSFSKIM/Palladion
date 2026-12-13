@@ -81,6 +81,10 @@ struct Kept {
     bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
     bool in_view = false;          // a draw of its block is in view (Writer::header_of)
     bool by_range = false;  // written own at exceptional values (compare.h's range): per step
+    /// D19: the node's world is not exact, and `block` is its plain form (decided per step); and
+    /// whether the step before took its exact draws in its place (so the list's leaves differ).
+    std::optional<PlainForm> plain;
+    bool exact_shown = false;
     std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
@@ -141,6 +145,10 @@ struct FrameContext {
   /// in the sort-everything paint order, with nothing kept, no memo and no resident record.
   bool oracle = false;
   bool time = false;  // WorkerOptions::time_steps: the range tests timed too
+  bool stretch_bound = true;  // WorkerOptions::stretch_bound
+  /// Under the self-check: the full evaluation at each scene's instant, which every exact world made on
+  /// demand is compared with bit for bit (D19); empty, each is evaluated when needed.
+  std::span<const EvaluatedScene> full;
 };
 
 class Writer {
@@ -194,8 +202,22 @@ class Writer {
   void lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene) into `out`,
   /// placed by its world; or a card's content's (`frame`: its transform in the card's frame).
+  /// `plain` (D19, a node whose world is not exact): the plain form in view, which reads no world,
+  /// with what decides it per step.
   void draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
-             const eval::Mat4* frame = nullptr);
+             const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr);
+  /// D19's exact world on demand: node i of scene k with its world, world bounds and stroke scale made
+  /// by the evaluator's own fold from the view group's (below(), parent first; the stroke scale's
+  /// left product), compared under the self-check with the full evaluation's bit for bit.
+  eval::EvaluatedNode exact_node(std::uint32_t i, std::size_t k);
+  /// D19: whether node i (its plain form `pf`, its world not exact) is not drawn at step k as its
+  /// plain form says: decided per step, past K5.d's switch by its exact world, or under a header
+  /// outside its range. `certified`: its stretch's bound already certified it.
+  bool exceptional(std::uint32_t i, std::size_t k, const PlainForm& pf, bool certified = false);
+  /// Node i's draws at step k from its exact world (production's whole order), into a new block.
+  std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k);
+  /// The plain form's q for node i (compare.h certifies_plain), from the locals below the group.
+  std::array<double, 4> switch_q(const NodeRef& r, const Scene& sc) const;
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
   /// the writer's one write into a scene. The resident scene is never written: its products were
   /// made at open.

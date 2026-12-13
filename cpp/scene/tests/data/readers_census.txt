@@ -33,6 +33,7 @@ cpp/eval/src/trail.cpp 0
 cpp/eval/src/validate.cpp 0
 cpp/scene/src/blake3_many.h 0
 cpp/scene/src/bridge.cpp 0
+cpp/scene/src/carry.cpp 0
 cpp/scene/src/compare.cpp 4
 cpp/scene/src/compare.h 1
 cpp/scene/src/compose.cpp 1
@@ -50,5 +51,5 @@ cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
 cpp/scene/src/view_forms.cpp 14
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 25
+cpp/scene/src/writer.cpp 36
 cpp/scene/src/writer.h 0

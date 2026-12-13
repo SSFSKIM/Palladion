@@ -226,10 +226,11 @@ struct Worker::State {
   std::uint32_t steps = 0;
 
   bool time_steps = false;
+  bool stretch_bound = true;
 
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
       : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
-        time_steps(options.time_steps) {
+        time_steps(options.time_steps), stretch_bound(options.stretch_bound) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.cut.bound(options.memo_entries, options.memo_bytes);
@@ -532,11 +533,12 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
       scenes.push_back(ss ? ss->view.get() : &resident);
       kept.push_back(ss ? &ss->kept : &s.none);
     }
+    std::vector<EvaluatedScene> full;  // under the self-check: each scene's full evaluation
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k)
-        if (const std::string d =
-                scene_difference(*scenes[k], o.resident.nodes.size(), o.e->evaluate(times[k]), scenes[k] == &resident,
-                                 o.inexact);
+        if (const std::string d = scene_difference(*scenes[k], o.resident.nodes.size(),
+                                                   full.emplace_back(o.e->evaluate(times[k])), scenes[k] == &resident,
+                                                   o.inexact);
             !d.empty())
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
@@ -553,6 +555,8 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.leaves = &s.leaves;
     ctx.check = ir::self_check();
     ctx.time = s.time_steps;
+    ctx.stretch_bound = s.stretch_bound;
+    ctx.full = full;
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
     for (const auto& [node, time] : w.unresolved())
