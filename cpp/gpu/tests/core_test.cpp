@@ -1548,6 +1548,26 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
 }
 
+// The delivering thread stays the delivering thread inside what a hook's call runs at once: a refusal's onDone, run by
+// the refused submit before it returns, is still on it, and an Oracle submit from there is refused by name too.
+TEST(Submit, UnderOracleASubmitFromARefusalsImmediateOnDoneInAHookIsRefusedByName) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g), second = f.record(frame, g), third = f.record(frame, g);
+    Serial fromDone = ~Serial(0);
+    second->onDone([&](const Completion&) { fromDone = f.submit(third, 0); });
+    first->onSegment([&](SegmentEvent&) { EXPECT_EQ(f.submit(second, 0), 0u); });
+    ASSERT_NE(f.submitAll(first), 0u);
+    EXPECT_EQ(second->state(), RecordingState::Refused);
+    EXPECT_EQ(fromDone, 0u) << "a submit from the refused recording's onDone, inside the hook, was not refused";
+    EXPECT_NE(third->refusal().find("delivering thread"), std::string::npos) << third->refusal();
+}
+
 // Under Oracle a submit waits for its submission, a submission of empty segments alone included: with a staged copy's
 // submission still on the device ahead of it, the submit drives that one to its end and returns with both delivered.
 TEST(Submit, UnderOracleAnAllEmptySubmissionBehindOutstandingWorkIsDeliveredBySubmit) {

@@ -169,6 +169,9 @@ void resetInstruments() {
 }
 
 Role role() { return tlRole; }
+// Inside pump() on this thread: what a delivered callback runs at once (a refusal's onDone, a record's) takes the role
+// of its own call, and is still on the thread that has to deliver.
+thread_local int tlDelivering = 0;
 RoleScope::RoleScope(Role r) : prev_(tlRole) { tlRole = r; }
 RoleScope::~RoleScope() { tlRole = prev_; }
 
@@ -3790,7 +3793,7 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
 Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     // Under Oracle, submit waits for the submission (Backend::drain). On the delivering thread (inside a segment hook or
     // a completion waiter) it would wait for the thread that has to complete it.
-    const bool waitsForItself = opts_.sync == SyncMode::Oracle && role() == Role::Delivering;
+    const bool waitsForItself = opts_.sync == SyncMode::Oracle && (role() == Role::Delivering || tlDelivering > 0);
     RoleScope role_(Role::Submitting);
     struct Timed {
         uint64_t t0 = nowNs();
@@ -4096,6 +4099,10 @@ void DeviceImpl::pump() {
     // Whoever pumps delivers (gpu.h, the Delivering role): the completion thread, and a caller's thread whose call
     // completes work itself (mark, Oracle).
     RoleScope role_(Role::Delivering);
+    struct Depth {
+        Depth() { ++tlDelivering; }
+        ~Depth() { --tlDelivering; }
+    } depth_;
     DeviceUniqueLock l(m_);
     if (delivering_) return;
     delivering_ = true;
