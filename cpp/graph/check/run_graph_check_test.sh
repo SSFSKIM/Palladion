@@ -106,6 +106,9 @@ while read -r t; do
   case "${STUB_COST:-ok}" in skipall) r=" SKIPPED " ;; skipone) [ "$t" = Sizes/GraphCost.C/1 ] && r=" SKIPPED " ;; esac
   [ "$filt" = "${STUB_SKIP_FILTER-}" ] && r=" SKIPPED "
   [ "$t" = GraphCostColdCache.A ] && [ "${STUB_APPLE_SHARED-}" = 1 ] && r="  FAILED  "
+  [ "$t" = GraphCostColdCache.A ] && [ "${STUB_COLD_FIRST-}" = fail ] &&
+    [ "${PALLADION_GRAPH_COST_LAUNCH-}" = first ] && r="  FAILED  "
+  [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_FAIL-}" = 1 ] && r="  FAILED  "
   case "$t" in
     Sizes/*|GraphCostMemory.*) ;;
     GraphCostMsl.W)
@@ -653,6 +656,19 @@ if [ "$gpu" = metal ]; then
   if o="$(STUB_APPLE_SHARED=1 cost)"; then fail "an arm whose cache was not its own passed: $o"; fi
   [[ "$o" != *"launch: eviction probe"* && "$o" != *mtlsize=[0-9]* && ! -e "$af" ]] || fail "the probe ran behind a failed arm: $o"
   [[ "$o" == *"eviction probe not run: the archive arm failed (its open-file assertion"* ]] || fail "the failed arm's stop line: $o"
+  pass
+#     A loop that stops on its own launch's failure sees it whatever failed before: an earlier launch failed (a skipped
+#     threaded test) and the archive arm's first process fails, so its second never starts; the probe (which runs only
+#     after a clean archive arm) stops at its first failing process.
+  if o="$(STUB_SKIP_FILTER='Threads/GraphCostWarmThreads.*/4' STUB_COLD_FIRST=fail cost)"; then
+    fail "an archive arm whose first process failed passed: $o"
+  fi
+  [[ "$o" == *"launch: warming, Apple's cache empty, layer cache empty, salted"* &&
+     "$o" != *"launch: warming, Apple's cache empty, layer cache full, salted"* ]] \
+    || fail "the archive arm's second process ran after its first failed behind an earlier failure: $o"
+  if o="$(STUB_PROBE_FAIL=1 cost)"; then fail "a probe whose first process failed passed: $o"; fi
+  [[ "$o" == *"launch: eviction probe, salt C"* && "$o" != *"launch: eviction probe, salt C again"* ]] \
+    || fail "the probe went on after its first process failed: $o"
   pass
 #     The shared folder is listed (metadata only) before and after the arm: unchanged, the probe runs; changed or
 #     unreadable, the probe is skipped as inconclusive and the run still passes; the listing's names are never printed.
