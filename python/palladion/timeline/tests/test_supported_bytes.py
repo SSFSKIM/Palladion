@@ -63,9 +63,9 @@ MODEL = {
     "linux": {
         "foundation_seams": "6e1db4d5366fc440fd950998ffecec6e8d20dd9e74e7c3d480e15c80cc8d7e7f",
         "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
-        "vertex_form": "c0fd565ddc745a63a707df49bba4b899f50797c9da3ea17e3f4663acc6af58a9",
+        "vertex_form": "57be7a437d07529c5508042849ca41d80b16e7f3cdf0c2cda59f50741db45442",
         "circle_area": "80927385dd9917f335c5c4ecaf33cce15d5d19a7934a453c9bcd1597cbb03271",
-        "camera_pixels": "46c66a5851b46e6644b959a4a7d0674ea85d4eccc93d1ce15ce47723e396f896",
+        "camera_pixels": "7cde636d02c34eb37b0b2cf2042c8cf36e07054afab04fbadb86525610a1b083",
     },
 }
 

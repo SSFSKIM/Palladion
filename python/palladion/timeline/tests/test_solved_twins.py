@@ -8,7 +8,6 @@ one exists for the order the solve gives."""
 
 from __future__ import annotations
 
-import json
 import os
 import runpy
 import subprocess
@@ -313,12 +312,15 @@ def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_
                               capture_output=True).returncode == 0
 
     cases = LD.cases()
-    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+
+    def tree_rejected(n: str) -> bool:  # built on the tree's arm here, not read from a list the model's arm wrote
+        return LD.reading(cases[n], build, A.TREE) == {"rejected": True}
+
     wrong = {}
     for n in sorted(solved):
         got = LD.reading(cases[n], build, A.MODEL)
         if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in PROVISIONAL_SOLVED
-                                                         or n in tree_rejected):
+                                                         or tree_rejected(n)):
             continue
         wrong[n] = got
     assert wrong == {}

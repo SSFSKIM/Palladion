@@ -92,7 +92,34 @@ SHAPES = {
                                              [M.FadeOut(s.g)]],
     "copy_source_then_owner": lambda s: [[M.TransformFromCopy(s.p, s.t)], [M.FadeOut(s.g)]],
     "no_frame_remover": lambda s: [[M.Indicate(s.x)], [M.FadeOut(s.a, run_time=0.05)], "wait"],
+    # a high read's repros (C3 AD17 stage C): a remover shorter than a frame after a Parallel, after
+    # a remover of the same object, and after a clean-up's introduction; one play's animations of
+    # unequal run times; a fade's copy beside an introduction; a replacement in the foreground
+    "short_after_parallel": lambda s: [on("x", "y")(s), [M.Indicate(s.x), M.Indicate(s.y)],
+                                       [M.FadeOut(s.z, run_time=0.05)], "wait"][1:],
+    "short_then_remover": lambda s: [[M.FadeOut(s.z, run_time=0.05)], [M.FadeOut(s.z)], "wait"],
+    "replaced_then_short": lambda s: [on("x")(s), [M.ReplacementTransform(s.x, s.z)],
+                                      [M.FadeOut(s.z, run_time=0.05)], "wait"][1:],
+    "unequal_introductions": lambda s: [[M.FadeIn(s.x), M.FadeIn(s.y, run_time=0.5), M.FadeIn(s.z)]],
+    "short_introduction_and_remover": lambda s: [on("y", "z")(s), [M.FadeIn(s.x, run_time=0.5),
+                                                                   M.FadeOut(s.y, s.z)]][1:],
+    "fade_copy_and_introduction": lambda s: fade_copy(s),
+    "foreground_replaced": lambda s: foreground_replaced(s),
 }
+
+
+def fade_copy(s):
+    s.add(s.a)
+    ft = M.FadeTransform(s.a, s.t)
+    s.names[id(ft.mobject[1])] = "t'"  # the copy of the target the fade plays
+    return [[ft, M.FadeIn(s.b)]]
+
+
+def foreground_replaced(s):
+    s.add_foreground_mobjects(s.x, s.y)
+    s.add(s.p)
+    return [[M.ReplacementTransform(s.x, s.z)], [M.Indicate(s.y)]]
+
 
 for name, body in SHAPES.items():
     run(name, body)

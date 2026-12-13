@@ -32,10 +32,8 @@ from . import listdiff as LD
 # the properties the engine names and why (`test_each_provisional_case_is_rejected_as_listed`
 # fails when one builds, so each stays listed only while its reason holds).
 PROVISIONAL = {
-    # two rank steps of one node at instants the tree does not prove on distinct frames, written
-    # as two steps that the build's solve puts on frame 32; on the solved route they are one step
-    # (`test_solved_twins`), and a build always has the solve
-    "own0643": (("paint_rank",), "two rank steps on one frame the tree does not prove apart"),
+    # (own0643, two rank steps of one node on a frame the tree does not prove apart, builds on the
+    # windows route since C3 AD17 stage C's fix wave: a finished stand-in no longer holds a rank)
     # the tree refuses it (an Indicate and a FadeTransform move one Dot at once); the model's arm
     # brings both clips to the engine
     "own0680": (("scale", "translation"), "two absolute clips of one Dot at once"),
@@ -126,15 +124,16 @@ def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windo
         return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
                               capture_output=True).returncode == 0
 
-    import json
-
     cases = LD.cases()
-    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+
+    def tree_rejected(n: str) -> bool:  # built on the tree's arm here, not read from a list the model's arm wrote
+        return LD.reading(cases[n], build, A.TREE) == {"rejected": True}
+
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
     wrong = {}
     for n in decided:
         got = LD.reading(cases[n], build, A.MODEL)
-        if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in tree_rejected):
+        if got is None or got == {"rejected": True} and (n in PROVISIONAL or tree_rejected(n)):
             continue  # Manim's record, or a case the engine rejects on the tree's arm too
         wrong[n] = got
     assert wrong == {}

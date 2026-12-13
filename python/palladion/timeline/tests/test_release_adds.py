@@ -67,7 +67,26 @@ SHAPES = {
     "owner_then_member": ((), lambda o: [P.Indicate(o["g"]), P.FadeOut(o["p"]), WAIT]),
     "member_removed_then_owner": ((), lambda o: [P.Indicate(o["p"]), (REMOVE, o["p"]), P.FadeOut(o["g"])]),
     "no_frame_remover": ((), lambda o: [P.Indicate(o["x"]), P.FadeOut(o["a"], run_time=0.05), WAIT]),
+    # a high read's repros (C3 AD17 stage C)
+    "short_after_parallel": (("x", "y"), lambda o: [TL.Parallel(P.Indicate(o["x"]), P.Indicate(o["y"])),
+                                                    P.FadeOut(o["z"], run_time=0.05), WAIT]),
+    "short_then_remover": ((), lambda o: [P.FadeOut(o["z"], run_time=0.05), P.FadeOut(o["z"]), WAIT]),
+    "replaced_then_short": (("x",), lambda o: [P.ReplacementTransform(o["x"], o["z"], key="r"),
+                                               P.FadeOut(o["z"], run_time=0.05), WAIT]),
+    "unequal_introductions": ((), lambda o: [TL.Parallel(P.FadeIn(o["x"]), P.FadeIn(o["y"], run_time=0.5),
+                                                         P.FadeIn(o["z"]))]),
+    "short_introduction_and_remover": (("y", "z"), lambda o: [TL.Parallel(P.FadeIn(o["x"], run_time=0.5),
+                                                                          P.FadeOut(o["y"], o["z"]))]),
+    "fade_copy_and_introduction": (("a",), lambda o: [TL.Parallel(P.FadeTransform(o["a"], o["t"], key="k"),
+                                                                  P.FadeIn(o["b"]))]),
+    "foreground_replaced": ((), lambda o: [P.ReplacementTransform(o["x"], o["z"], key="r"), P.Indicate(o["y"])],
+                            lambda s, o: (s.add_foreground_mobjects(o["x"], o["y"]), s.add(o["p"]))),
 }
+# as the release's record names them: the fade's copy of its target, and the morph a replacement of
+# x draws in x's place (Manim morphs x itself)
+RENAMED = {"k.target.0": "t'", "r.morph": "x"}
+REPROS = ["short_after_parallel", "short_then_remover", "replaced_then_short", "unequal_introductions",
+          "short_introduction_and_remover", "fade_copy_and_introduction", "foreground_replaced"]
 FACTS = {
     "L1": ["first", "whole", "alone", "uncreate", "fadetransform", "same_play"],
     "L2": ["on_already", "intro_on"],
@@ -79,19 +98,22 @@ FACTS = {
 
 
 def scene(name: str, remove=None, **kw) -> TL.Scene:
-    added, plays = SHAPES[name]
+    added, plays, *setup = SHAPES[name]
     o = _objs()
     s = TL.Scene(fps=FPS, **kw)
     s.add(o["bys"], *[o[k] for k in added])
+    for f in setup:
+        f(s, o)
     s.timeline = TL.Sequential(*[TL.Wait(0.5) if p == WAIT else remove(p[1]) if isinstance(p, tuple) else p
                                  for p in plays(o)])
     return s
 
 
-def release(name: str) -> list[tuple[int, list]]:
-    """The record's frames as (frame of the scene, drawn): a play's row at its time into it
-    after the plays and waits before it (a wait draws no row; the scene's plays run the
-    record's run times); the row after the last play at the scene's end."""
+def release(name: str) -> list[tuple[int, list, object]]:
+    """The record's frames as (frame of the scene, drawn, the play's index or "after"): a
+    play's row at its time into it after the plays and waits before it (a wait draws no row;
+    the scene's plays run the record's run times); the row after the last play at the
+    scene's end."""
     rows, plays = RECORD[name], SHAPES[name][1](_objs())
     start, out = 0, []
     by_play: dict = {}
@@ -104,9 +126,9 @@ def release(name: str) -> list[tuple[int, list]]:
         if isinstance(p, tuple):
             continue
         got = by_play[k]
-        out += [(start + round(t * FPS), drawn) for t, drawn in got]
+        out += [(start + round(t * FPS), drawn, k) for t, drawn in got]
         start += len(got)
-    return out + [(start, by_play["after"][0][1])]
+    return out + [(start, by_play["after"][0][1], "after")]
 
 
 def built(pld_ir, s, frames) -> dict:
@@ -127,6 +149,7 @@ def built(pld_ir, s, frames) -> dict:
         row = []
         for d in (d for st in snap["overlay"]["steps"] for d in st.get("draws", [])):
             k = nodes[ents[d["entity"]]["node"]].get("key")
+            k = RENAMED.get(k, k)
             if k is not None and d.get("stroke"):
                 row.append([k, round(f32(d["paint"]["value"]["color"]["w"]) * f32(d.get("opacity", "f32:3f800000")),
                                      3)])
@@ -141,16 +164,13 @@ def differences(pld_ir, name: str, **kw) -> list:
     (the release keeps a faded-in leaf's first frame and a lagged member past its fade on
     its lists at 0; the engine draws neither)."""
     want = release(name)
-    got = built(pld_ir, scene(name, **kw), [f for f, _ in want])
-    marks = {want[0][0], want[-1][0], want[-2][0]}
-    runs: list = []
-    for f, drawn in want:  # a play's frames run consecutively; a jump starts the next play
-        if not runs or f != runs[-1][-1] + 1:
-            runs.append([])
-        runs[-1].append(f)
-    marks |= {r[0] for r in runs} | {r[len(r) // 2] for r in runs} | {r[-1] for r in runs}
+    got = built(pld_ir, scene(name, **kw), [f for f, _, _ in want])
+    plays: dict = {}  # each play's frames, by the record's play index (adjacent plays share no mark)
+    for f, _, k in want:
+        plays.setdefault(k, []).append(f)
+    marks = {f for fs in plays.values() for f in (fs[0], fs[len(fs) // 2], fs[-1])}
     out = []
-    for f, drawn in want:
+    for f, drawn, _ in want:
         drawn = [d for d in drawn if d[1] != 0.0]
         names, opac = [k for k, _ in drawn], dict(drawn)
         g = [d for d in got[f] if d[1] != 0.0]
@@ -189,3 +209,33 @@ def test_manims_frame_clock_draws_the_releases_frames(fact, pld_ir) -> None:
 @pytest.mark.parametrize("name", ["member_removed_then_owner", "no_frame_remover"])
 def test_the_third_reads_kinds_draw_the_releases_frames(name, pld_ir, needs_solver, remove_class) -> None:
     assert not differences(pld_ir, name, remove=remove_class)
+
+
+@pytest.mark.parametrize("name", REPROS)
+def test_a_high_reads_repros_build_and_draw_the_releases_frames(name, pld_ir, needs_solver) -> None:
+    """A high read's repros on the default (the scene-list model's arm), each against its
+    pinned release run: a remover shorter than a frame after a Parallel, after a remover of
+    the same object, and after a clean-up's introduction (built, never refused; drawn on its
+    play's frame and off after it, `PresenceMixin.hold_sub_frame_removers`); one play's
+    animations of unequal run times (one begin in Manim's two phases, `scenelist._CoBegin`);
+    a fade's copy beside an introduction (in its source's slot); a replacement in the
+    foreground (Manim's `list_update`)."""
+    assert not differences(pld_ir, name)
+
+
+def test_a_held_frame_the_model_does_not_draw_is_the_trees_compile(monkeypatch) -> None:
+    """A sub-frame remover's frame is held before the solve for the model's arm; where the
+    model then stops, the scene is the tree's compile byte for byte (AD17 binding 2), the
+    held frame dropped (`compile.wire`)."""
+    from palladion.timeline import listpresence as LP
+
+    real = LP.verdicts
+
+    def stopped(compiler, watch=None):
+        got = real(compiler, watch)
+        got.stop = got.fact = "a stop this test sets"
+        return got
+
+    monkeypatch.setattr(LP, "verdicts", stopped)
+    s = scene("short_after_parallel")
+    assert s.to_wire() == scene("short_after_parallel")._to_wire(LP.TREE)
