@@ -15,7 +15,7 @@
 // line; each opens a device of its own and runs kRuns times on it (the barrier first in B, kRunsBarrierFirst times),
 // each run with fresh buffers, pools, command buffers and semaphore. The fill word differs in every run and execution
 // (runWord; the excerpt's word in the base's first run only), so a buffer that gets memory an earlier run freed cannot
-// make an early read look right. No host access touches S in any variant. Each variant's expected verdict on the L4's
+// make an early read look right. No host access touches S in any variant but HostPrefill. Each variant's expected verdict on the L4's
 // driver is registered beside it before any hardware run, and printed beside what was observed.
 //
 // On demand only: PALLADION_GPU_DRIVER_CASES=1 (the job gpu-driver-cases), on a Vulkan executor (vulkan, lavapipe,
@@ -43,7 +43,7 @@ constexpr int kRunsBarrierFirst = 8;  // the barrier first in B: the shape of th
 constexpr uint32_t kWord = 0xB988B988u;   // the excerpt's fill word (3112745352)
 constexpr uint32_t kOther = 0x0BADF00Du;  // fills of the unrelated buffer U
 constexpr uint32_t kSentinelX = 0x5E7A5E7Au;  // the sentinels variant: S [0,1024) before A
-constexpr uint32_t kSentinelY = 0x5E7B5E7Bu;  // and S [1024,2048)
+constexpr uint32_t kSentinelY = 0x5E7B5E7Bu;  // and S [1024,2048) (any prefilled buffer: its low and high slot)
 constexpr VkDeviceSize kSlot = 1024, kBufferBytes = 2048;
 constexpr uint64_t kWaitNs = 5'000'000'000ull;
 
@@ -60,9 +60,14 @@ constexpr Bar kHostBar{kCopyClear, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_TRA
 
 // S, R: the base's scratch and readback buffers. S2: a second scratch buffer, R2 a second readback buffer, U an unrelated
 // scratch buffer, created only for a variant that names them.
-enum Buf : uint8_t { S, R, S2, R2, U, kBufCount };
+// T: a staging buffer (host-visible and coherent, the layer's staging memory) the host writes the run's word into, for
+// the head forms only.
+enum Buf : uint8_t { S, R, S2, R2, U, T, kBufCount };
 
-enum class Op { Fill, Copy, Barrier2, BufferBarrier2, Barrier1, ImageToBuffer };
+// ImageToBuffer reads image 0 (the source image, cleared in an earlier waited submission) or image 1 (the target image);
+// BufferToImage writes the target image; ImageInit moves the target image from UNDEFINED to GENERAL as the layer's head
+// does (srcStage NONE, dstStage ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE).
+enum class Op { Fill, Copy, Barrier2, BufferBarrier2, Barrier1, ImageToBuffer, BufferToImage, ImageInit };
 
 struct Cmd {
     Op op;
@@ -74,6 +79,7 @@ struct Cmd {
     uint32_t word = 0;  // a fill's word: 0 is the run's word (the one the probe must read)
     Bar bar = kLayerBar;
     bool probe = false;  // the copy whose destination is read and judged
+    int img = 0;         // ImageToBuffer: 0 the source image, 1 the target image
 };
 
 Cmd fill(Buf b, VkDeviceSize off, uint32_t word = 0) { return {Op::Fill, S, 0, b, off, kSlot, word}; }
@@ -93,6 +99,14 @@ Cmd barrier(Bar b = kLayerBar) {
 Cmd bufferBarrier(Buf b, VkDeviceSize off, VkDeviceSize size) { return {Op::BufferBarrier2, S, 0, b, off, size}; }
 Cmd barrier1() { return {Op::Barrier1}; }  // vkCmdPipelineBarrier, TRANSFER/TRANSFER_WRITE -> TRANSFER/TRANSFER_READ
 Cmd imageToBuffer(Buf d, VkDeviceSize off) { return {Op::ImageToBuffer, S, 0, d, off}; }
+Cmd targetToBuffer(Buf d, VkDeviceSize off) {  // the target image into d at off: the image-target probe
+    Cmd c{Op::ImageToBuffer, S, 0, d, off};
+    c.img = 1;
+    c.probe = true;
+    return c;
+}
+Cmd bufferToTarget(Buf s, VkDeviceSize off) { return {Op::BufferToImage, s, off, S, 0}; }
+Cmd imageInit() { return {Op::ImageInit}; }
 
 using CB = std::vector<Cmd>;
 struct Plan {
@@ -101,7 +115,17 @@ struct Plan {
     int runs = kRuns;
     bool twice = false;            // each run executes the plan twice on the same buffers, the second word the first's ~
     bool sNotHostVisible = false;  // S in device-local memory that is not host-visible
-    bool sentinels = false;        // an earlier waited submission fills S's two slots with kSentinelX and kSentinelY
+    // An earlier submission, waited unless prefillNotWaited, fills each listed buffer's two slots with kSentinelX and
+    // kSentinelY (the Sentinels variant: {S}).
+    std::vector<Buf> prefill;
+    bool prefillNotWaited = false;
+    bool hostPrefillS = false;     // the host writes the sentinels into S through its mapping before any GPU work
+    // RecycledMemory: S's memory first bound to another VkBuffer that an earlier waited submission fills with the
+    // sentinels and that is then destroyed, the memory kept and bound to S. FreedMemory: the same, the earlier buffer
+    // and its memory both freed before S is created.
+    enum class Earlier { None, RecycledMemory, FreedMemory } earlier = Earlier::None;
+    VkDeviceSize scale = 1;        // every offset and size times this (the slot kSlot * scale bytes)
+    bool stagingT = false;         // the host writes the execution's word into T [0, slot) before the submission
     bool layerDevice = false;      // the device opened with the layer's features and extensions
     bool devicePerRun = false;     // a device opened for each run, as the layer's triage did
 };
@@ -188,6 +212,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
 struct Instance {
     VkInstance inst = VK_NULL_HANDLE;
     bool validation = false;
+    bool unlimited = false;  // the validation layer's message limit turned off
     std::string error;
 };
 
@@ -218,6 +243,13 @@ const Instance& instance() {
         mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
         mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
         mi.pfnUserCallback = onMessage;
+        // The layer's limit of 10 reports a message id would hide a later variant's hazard behind the by-design
+        // hazards of the no-barrier variants: turned off, through VK_EXT_layer_settings where the layer has it.
+        const VkBool32 off = VK_FALSE;
+        VkLayerSettingEXT limit{"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off};
+        VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+        ls.settingCount = 1;
+        ls.pSettings = &limit;
         if (in.validation) {
             layers.push_back("VK_LAYER_KHRONOS_validation");
             if (!has(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
@@ -226,6 +258,16 @@ const Instance& instance() {
             }
             exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             vf.pNext = &mi;
+            uint32_t ln = 0;
+            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &ln, nullptr);
+            std::vector<VkExtensionProperties> lext(ln);
+            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &ln, lext.data());
+            for (auto& x : lext)
+                if (std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0) {
+                    exts.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+                    mi.pNext = &ls;
+                    in.unlimited = true;
+                }
         }
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "vk-copy-order";
@@ -428,9 +470,10 @@ struct Buffer {
     void* map = nullptr;
     VkMemoryPropertyFlags flags = 0;
     uint32_t type = ~0u;
+    uint64_t addr = 0;  // its device address: compared, never printed
 };
 
-enum class Kind { Scratch, Readback, ScratchNotHostVisible };
+enum class Kind { Scratch, Readback, ScratchNotHostVisible, Staging };
 
 constexpr VkMemoryPropertyFlags kL = VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, kV = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT,
                                 kC = VK_MEMORY_PROPERTY_HOST_COHERENT_BIT, kH = VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
@@ -446,20 +489,33 @@ uint32_t pickType(const Device& d, uint32_t bits, std::initializer_list<VkMemory
 
 // As the layer's makeBuffer: its usages, a dedicated allocation with the device-address flag, mapped when host-visible,
 // its device address taken.
-Buffer makeBuffer(const Device& d, Kind kind) {
-    Buffer b;
+VkBuffer createBuffer(const Device& d, VkDeviceSize bytes) {
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
-    bci.size = kBufferBytes;
+    bci.size = bytes;
     bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    VKC(vkCreateBuffer(d.dev, &bci, nullptr, &b.buf));
+    VkBuffer buf = VK_NULL_HANDLE;
+    VKC(vkCreateBuffer(d.dev, &bci, nullptr, &buf));
+    return buf;
+}
+
+uint64_t addressOf(const Device& d, VkBuffer buf) {
+    VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
+    ai.buffer = buf;
+    return uint64_t(vkGetBufferDeviceAddress(d.dev, &ai));
+}
+
+Buffer makeBuffer(const Device& d, Kind kind, VkDeviceSize bytes = kBufferBytes) {
+    Buffer b;
+    b.buf = createBuffer(d, bytes);
     VkMemoryRequirements req;
     vkGetBufferMemoryRequirements(d.dev, b.buf, &req);
     switch (kind) {
         case Kind::Readback: b.type = pickType(d, req.memoryTypeBits, {kV | kC | kH, kV | kC}); break;
         case Kind::Scratch: b.type = pickType(d, req.memoryTypeBits, {kL | kV | kC, kL}); break;
         case Kind::ScratchNotHostVisible: b.type = pickType(d, req.memoryTypeBits, {kL}, true); break;
+        case Kind::Staging: b.type = pickType(d, req.memoryTypeBits, {kV | kC}); break;
     }
     if (b.type == ~0u) {
         vkDestroyBuffer(d.dev, b.buf, nullptr);
@@ -476,9 +532,7 @@ Buffer makeBuffer(const Device& d, Kind kind) {
     VKC(vkAllocateMemory(d.dev, &mai, nullptr, &b.mem));
     VKC(vkBindBufferMemory(d.dev, b.buf, b.mem, 0));
     if (b.flags & kV) VKC(vkMapMemory(d.dev, b.mem, 0, VK_WHOLE_SIZE, 0, &b.map));
-    VkBufferDeviceAddressInfo ai{VK_STRUCTURE_TYPE_BUFFER_DEVICE_ADDRESS_INFO};
-    ai.buffer = b.buf;
-    (void)vkGetBufferDeviceAddress(d.dev, &ai);
+    b.addr = addressOf(d, b.buf);
     return b;
 }
 
@@ -517,8 +571,10 @@ struct Run {
     const Device& d;
     Buffer bufs[kBufCount];
     bool used[kBufCount] = {};
-    Image image;
-    bool usesImage = false;
+    Image image;           // the source image (ImageWriter's)
+    Image target;          // the target image (ImageTarget's)
+    bool usesImage = false, usesTarget = false;
+    VkDeviceSize scale = 1;
     VkSemaphore timeline = VK_NULL_HANDLE;
     uint64_t signalled = 0;
     std::vector<VkCommandPool> pools;
@@ -533,8 +589,10 @@ struct Run {
             if (b.buf) vkDestroyBuffer(d.dev, b.buf, nullptr);
             if (b.mem) vkFreeMemory(d.dev, b.mem, nullptr);
         }
-        if (image.img) vkDestroyImage(d.dev, image.img, nullptr);
-        if (image.mem) vkFreeMemory(d.dev, image.mem, nullptr);
+        for (Image* im : {&image, &target}) {
+            if (im->img) vkDestroyImage(d.dev, im->img, nullptr);
+            if (im->mem) vkFreeMemory(d.dev, im->mem, nullptr);
+        }
         if (timeline) vkDestroySemaphore(d.dev, timeline, nullptr);
     }
 
@@ -559,10 +617,11 @@ struct Run {
     }
 
     void record(VkCommandBuffer cb, const Cmd& c, uint32_t word) {
+        const VkDeviceSize k = scale;  // offsets and sizes of buffer commands scaled (image commands run unscaled)
         switch (c.op) {
-            case Op::Fill: vkCmdFillBuffer(cb, bufs[c.dst].buf, c.dstOff, c.size, c.word ? c.word : word); break;
+            case Op::Fill: vkCmdFillBuffer(cb, bufs[c.dst].buf, c.dstOff * k, c.size * k, c.word ? c.word : word); break;
             case Op::Copy: {
-                const VkBufferCopy rg{c.srcOff, c.dstOff, c.size};
+                const VkBufferCopy rg{c.srcOff * k, c.dstOff * k, c.size * k};
                 vkCmdCopyBuffer(cb, bufs[c.src].buf, bufs[c.dst].buf, 1, &rg);
                 break;
             }
@@ -582,8 +641,8 @@ struct Run {
                 bb.dstStageMask = c.bar.dstStage, bb.dstAccessMask = c.bar.dstAccess;
                 bb.srcQueueFamilyIndex = bb.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
                 bb.buffer = bufs[c.dst].buf;
-                bb.offset = c.dstOff;
-                bb.size = c.size;
+                bb.offset = c.dstOff * k;
+                bb.size = c.size * k;
                 VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
                 di.bufferMemoryBarrierCount = 1;
                 di.pBufferMemoryBarriers = &bb;
@@ -603,7 +662,32 @@ struct Run {
                 rg.bufferOffset = c.dstOff;
                 rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                 rg.imageExtent = {16, 16, 1};
-                vkCmdCopyImageToBuffer(cb, image.img, VK_IMAGE_LAYOUT_GENERAL, bufs[c.dst].buf, 1, &rg);
+                vkCmdCopyImageToBuffer(cb, c.img ? target.img : image.img, VK_IMAGE_LAYOUT_GENERAL, bufs[c.dst].buf, 1,
+                                       &rg);
+                break;
+            }
+            case Op::BufferToImage: {
+                VkBufferImageCopy rg{};
+                rg.bufferOffset = c.srcOff;
+                rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
+                rg.imageExtent = {16, 16, 1};
+                vkCmdCopyBufferToImage(cb, bufs[c.src].buf, target.img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+                break;
+            }
+            case Op::ImageInit: {
+                VkImageMemoryBarrier2 ib{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
+                ib.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
+                ib.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
+                ib.dstAccessMask = kMemRW;
+                ib.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+                ib.newLayout = VK_IMAGE_LAYOUT_GENERAL;
+                ib.srcQueueFamilyIndex = ib.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+                ib.image = target.img;
+                ib.subresourceRange = kColor;
+                VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
+                di.imageMemoryBarrierCount = 1;
+                di.pImageMemoryBarriers = &ib;
+                vkCmdPipelineBarrier2(cb, &di);
                 break;
             }
         }
@@ -676,24 +760,36 @@ struct Run {
         waitSignalled();
     }
 
-    // The sentinels variant's earlier submission: S's slots filled with two sentinels, waited, ending with a barrier
-    // that orders the fills before every later copy and fill.
-    void prepareSentinels() {
+    // The prefill: an earlier submission filling each buffer's low slot with kSentinelX and its high slot with
+    // kSentinelY, ending with a barrier that orders the fills before every later copy and fill (by submission order, so
+    // also when it is not waited), waited unless `wait` is false.
+    void prefill(const std::vector<VkBuffer>& which, bool wait) {
         VkCommandBuffer cb = begin();
-        record(cb, fill(S, 0, kSentinelX), 0);
-        record(cb, fill(S, kSlot, kSentinelY), 0);
+        for (VkBuffer b : which) {
+            vkCmdFillBuffer(cb, b, 0, kSlot * scale, kSentinelX);
+            vkCmdFillBuffer(cb, b, kSlot * scale, kSlot * scale, kSentinelY);
+        }
         record(cb, barrier({VK_PIPELINE_STAGE_2_CLEAR_BIT, kCopyClear, VK_ACCESS_2_TRANSFER_WRITE_BIT,
                             VK_ACCESS_2_TRANSFER_READ_BIT | VK_ACCESS_2_TRANSFER_WRITE_BIT}),
                0);
         VKC(vkEndCommandBuffer(cb));
         submit({cb}, true);
-        waitSignalled();
+        if (wait) waitSignalled();
+    }
+
+    void makeTimeline() {
+        VkSemaphoreTypeCreateInfo tci{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
+        tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
+        VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
+        sci.pNext = &tci;
+        VKC(vkCreateSemaphore(d.dev, &sci, nullptr, &timeline));
     }
 };
 
 struct RunResult {
     std::string tokens;  // per execution: the probe kilobyte's first word read, and the word expected
     bool right = true;   // every execution's kilobyte is its word throughout
+    uint64_t sAddr = 0;  // S's device address: compared across runs, never printed
 };
 
 std::string hex(uint32_t v) {
@@ -704,6 +800,9 @@ std::string hex(uint32_t v) {
 
 RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
     Run r(d);
+    r.scale = p.scale;
+    const VkDeviceSize slotBytes = kSlot * p.scale, bufferBytes = kBufferBytes * p.scale;
+    std::string earlierToken;  // the earlier-buffer variants: whether S's device address is the earlier buffer's
     // S and R first, in that order (as the excerpt creates them), then whatever else the plan names.
     r.used[S] = r.used[R] = true;
     const Cmd* probeCmd = nullptr;
@@ -712,30 +811,84 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
             if (c.op == Op::Fill || c.op == Op::Copy || c.op == Op::BufferBarrier2 || c.op == Op::ImageToBuffer)
                 r.used[c.dst] = true;
             if (c.op == Op::Copy) r.used[c.src] = true;
-            if (c.op == Op::ImageToBuffer) r.usesImage = true;
+            if (c.op == Op::ImageToBuffer) (c.img ? r.usesTarget : r.usesImage) = true;
+            if (c.op == Op::BufferToImage) r.used[c.src] = r.usesTarget = true;
             if (c.probe) probeCmd = &c;
         }
+    for (Buf b : p.prefill) r.used[b] = true;
+    if (p.stagingT) r.used[T] = true;
     if (!probeCmd) throw VkFailure("the plan has no probe");
+    if (p.scale != 1 && (r.usesImage || r.usesTarget)) throw VkFailure("a scaled plan with an image");
+    if (p.earlier == Plan::Earlier::FreedMemory) {
+        // The earlier buffer, filled by a waited submission, then destroyed and its memory freed, before S exists.
+        r.makeTimeline();
+        Buffer e = makeBuffer(d, Kind::Scratch, bufferBytes);
+        const uint64_t eAddr = e.addr;
+        r.prefill({e.buf}, true);
+        vkDestroyBuffer(d.dev, e.buf, nullptr);
+        vkFreeMemory(d.dev, e.mem, nullptr);
+        r.bufs[S] = makeBuffer(d, Kind::Scratch, bufferBytes);
+        earlierToken = std::string(" (S's address the freed buffer's: ") + (r.bufs[S].addr == eAddr ? "yes" : "no") + ")";
+    }
     for (int b = 0; b < kBufCount; ++b) {
-        if (!r.used[b]) continue;
+        if (!r.used[b] || r.bufs[b].buf) continue;
         const Kind k = (b == R || b == R2) ? Kind::Readback
+                       : b == T                        ? Kind::Staging
                        : (b == S && p.sNotHostVisible) ? Kind::ScratchNotHostVisible
                                                        : Kind::Scratch;
-        r.bufs[b] = makeBuffer(d, k);
+        r.bufs[b] = makeBuffer(d, k, bufferBytes);
     }
     if (r.usesImage) r.image = makeImage(d);
-    VkSemaphoreTypeCreateInfo tci{VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO};
-    tci.semaphoreType = VK_SEMAPHORE_TYPE_TIMELINE;
-    VkSemaphoreCreateInfo sci{VK_STRUCTURE_TYPE_SEMAPHORE_CREATE_INFO};
-    sci.pNext = &tci;
-    VKC(vkCreateSemaphore(d.dev, &sci, nullptr, &r.timeline));
+    if (r.usesTarget) r.target = makeImage(d);
+    if (!r.timeline) r.makeTimeline();
+    if (p.earlier == Plan::Earlier::RecycledMemory) {
+        // S's memory first bound to an earlier VkBuffer that a waited submission fills; that buffer destroyed, the
+        // memory kept, and S a new VkBuffer bound to it at offset 0.
+        Buffer& s = r.bufs[S];
+        const uint64_t eAddr = s.addr;
+        r.prefill({s.buf}, true);
+        vkDestroyBuffer(d.dev, s.buf, nullptr);
+        s.buf = createBuffer(d, bufferBytes);
+        VkMemoryRequirements req;
+        vkGetBufferMemoryRequirements(d.dev, s.buf, &req);
+        if (!(req.memoryTypeBits & (1u << s.type))) throw VkFailure("the new buffer cannot take the kept memory's type");
+        VKC(vkBindBufferMemory(d.dev, s.buf, s.mem, 0));
+        s.addr = addressOf(d, s.buf);
+        earlierToken = std::string(" (S's address the destroyed buffer's: ") + (s.addr == eAddr ? "yes" : "no") + ")";
+    }
+    if (p.hostPrefillS) {
+        // The host writes the sentinels into S through its mapping; no GPU work has touched S.
+        Buffer& s = r.bufs[S];
+        if (!s.map) throw NotAvailable("S is not host-visible on this device");
+        auto* w = static_cast<uint32_t*>(s.map);
+        for (VkDeviceSize i = 0; i < slotBytes / 4; ++i) w[i] = kSentinelX, w[slotBytes / 4 + i] = kSentinelY;
+        if (!(s.flags & kC)) {
+            const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, s.mem, 0, VK_WHOLE_SIZE};
+            VKC(vkFlushMappedMemoryRanges(d.dev, 1, &mr));
+        }
+    }
 
     RunResult out;
     const int executions = p.twice ? 2 : 1;
     for (int e = 0; e < executions; ++e) {
         const uint32_t word = e == 0 ? firstWord : ~firstWord;
         if (r.usesImage) r.prepareImage(word);
-        if (p.sentinels) r.prepareSentinels();
+        if (!p.prefill.empty()) {
+            std::vector<VkBuffer> which;
+            for (Buf b : p.prefill) which.push_back(r.bufs[b].buf);
+            r.prefill(which, !p.prefillNotWaited);
+        }
+        if (p.stagingT) {
+            // The head forms' staging buffer: the host writes the execution's word into T [0, slot).
+            Buffer& t = r.bufs[T];
+            if (!t.map) throw VkFailure("T is not host-visible");
+            auto* w = static_cast<uint32_t*>(t.map);
+            for (VkDeviceSize i = 0; i < slotBytes / 4; ++i) w[i] = word;
+            if (!(t.flags & kC)) {
+                const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, t.mem, 0, VK_WHOLE_SIZE};
+                VKC(vkFlushMappedMemoryRanges(d.dev, 1, &mr));
+            }
+        }
         std::vector<VkCommandBuffer> cbs;
         for (const CB& cmds : p.cbs) {
             VkCommandBuffer cb = r.begin();
@@ -755,13 +908,16 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
             const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, dst.mem, 0, VK_WHOLE_SIZE};
             VKC(vkInvalidateMappedMemoryRanges(d.dev, 1, &mr));
         }
-        const auto* w = static_cast<const uint32_t*>(dst.map) + probeCmd->dstOff / 4;
+        const VkDeviceSize probeOff = probeCmd->op == Op::ImageToBuffer ? probeCmd->dstOff : probeCmd->dstOff * p.scale;
+        const auto* w = static_cast<const uint32_t*>(dst.map) + probeOff / 4;
         uint32_t bad = 0;
-        for (VkDeviceSize i = 0; i < kSlot / 4; ++i) bad += w[i] == word ? 0 : 1;
+        for (VkDeviceSize i = 0; i < slotBytes / 4; ++i) bad += w[i] == word ? 0 : 1;
         out.tokens += std::string(e ? "/" : "") + hex(w[0]) + (bad ? "!=" : "=") + hex(word) +
                       (bad ? "*(" + std::to_string(bad) + " words)" : "");
         out.right = out.right && bad == 0;
     }
+    out.tokens += earlierToken;
+    out.sAddr = r.bufs[S].addr;
     return out;
 }
 
@@ -785,7 +941,7 @@ public:
         std::printf("[vk-copy-order] %s: the table (wrong k/n: k of n runs read wrong bytes; expected is on this driver)\n",
                     executor().c_str());
         for (const Row& r : rows())
-            std::printf("[vk-copy-order]   %-27s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
+            std::printf("[vk-copy-order]   %-29s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
         std::fflush(stdout);
     }
 };
@@ -798,10 +954,12 @@ void printDevice(const Device& d) {
     const char* il = std::getenv("VK_INSTANCE_LAYERS");
     const char* le = std::getenv("VK_LOADER_LAYERS_ENABLE");
     std::printf("[vk-copy-order] %s: device %s, driver %s (driver id %d, version 0x%08x), Vulkan %u.%u.%u; validation %s"
-                " (VK_INSTANCE_LAYERS=%s, VK_LOADER_LAYERS_ENABLE=%s); %d runs a variant\n",
+                " %s (VK_INSTANCE_LAYERS=%s, VK_LOADER_LAYERS_ENABLE=%s); %d runs a variant\n",
                 executor().c_str(), d.props.deviceName, d.driver.c_str(), int(d.driverId), d.props.driverVersion,
                 VK_API_VERSION_MAJOR(d.props.apiVersion), VK_API_VERSION_MINOR(d.props.apiVersion),
-                VK_API_VERSION_PATCH(d.props.apiVersion), instance().validation ? "on" : "off", il ? il : "",
+                VK_API_VERSION_PATCH(d.props.apiVersion), instance().validation ? "on" : "off",
+                instance().validation ? (instance().unlimited ? ", message limit off" : ", message limit ON (no VK_EXT_layer_settings)") : "",
+                il ? il : "",
                 le ? le : "", kRuns);
     for (uint32_t i = 0; i < d.mem.memoryTypeCount; ++i)
         std::printf("[vk-copy-order]   memory type %u: heap %u, %s\n", i, d.mem.memoryTypes[i].heapIndex,
@@ -822,8 +980,9 @@ void printDevice(const Device& d) {
 // its row. Wrong bytes fail the case, naming the variant; every variant runs whatever the others' verdicts.
 void runVariant(const char* name, const std::string& change, const Plan& p, Expect onL4) {
     if (const std::string why = skipReason(); !why.empty()) GTEST_SKIP() << why;
-    std::string words, error, enabled;
+    std::string words, error, enabled, sameAddr;
     int wrong = 0, done = 0;
+    uint64_t firstAddr = 0;
     bool na = false;
     Expect expected = Expect::Unknown;
     const uint32_t errorsBefore = gValidationErrors.load();
@@ -841,6 +1000,8 @@ void runVariant(const char* name, const std::string& change, const Plan& p, Expe
                 const RunResult rr = runOnce(d, p, runWord(name, i));
                 words += " " + rr.tokens;
                 wrong += rr.right ? 0 : 1;
+                if (done == 0) firstAddr = rr.sAddr;
+                else sameAddr += rr.sAddr == firstAddr ? " yes" : " no";
                 ++done;
             }
         } catch (const NotAvailable& e) {
@@ -863,7 +1024,9 @@ void runVariant(const char* name, const std::string& change, const Plan& p, Expe
     const std::string fullChange = change + (p.layerDevice ? " [" + enabled + "]" : "");
     std::string line = "[vk-copy-order] " + executor() + " " + name + ": runs " + std::to_string(p.runs) + ":" + words +
                        " -> " + verdict + (instance().validation ? ", validation errors " + std::to_string(vErrors) : "") +
-                       (error.empty() ? "" : " (" + error + ")") + " | " + fullChange;
+                       (error.empty() ? "" : " (" + error + ")") +
+                       (sameAddr.empty() ? "" : "; S's device address run 1's, runs 2 on:" + sameAddr) + " | " +
+                       fullChange;
     std::printf("%s\n", line.c_str());
     std::fflush(stdout);
     rows().push_back({name, fullChange, verdict});
@@ -1050,14 +1213,189 @@ TEST(VkCopyOrder, ImageWriter) {
 }
 TEST(VkCopyOrder, Sentinels) {
     Plan p = base();
-    p.sentinels = true;
-    runVariant("Sentinels", "(added) an earlier waited submission fills S [0,1024) with 0x5e7a5e7a and S [1024,2048) with 0x5e7b5e7b: a wrong read of 0x5e7b5e7b means the probe ran before the writer copy, of 0x5e7a5e7a the writer copy before the fill", p,
+    p.prefill = {S};
+    runVariant("Sentinels", "(added) an earlier waited submission fills S [0,1024) with 0x5e7a5e7a and S [1024,2048) with 0x5e7b5e7b (S only: R is untouched before the base, so this is the base with only S prefilled): a wrong read of 0x5e7b5e7b means the probe ran before the writer copy, of 0x5e7a5e7a the writer copy before the fill", p,
                E::Wrong);  // guess
 }
 TEST(VkCopyOrder, LayerDevice) {
     Plan p = base();
     p.layerDevice = true;
     runVariant("LayerDevice", "(added) the device opened with the layer's extensions and features (the excerpt's), where present", p, E::Wrong);
+}
+
+// ---- Round 2: registered before its first run (2026-12-13), the coordinator's list with the additions marked ----------
+// "The fix shape" is BBarrierFirst's plan: B = [barrier; copy S low -> R low; probe S high -> R high]. Expectations
+// marked "low" are guesses held with low confidence; each is the verdict on the L4's driver.
+
+Plan fixShape() {
+    Plan p = base();
+    p.cbs[kB] = {barrier(), copy(S, 0, R, 0), probe(S, kSlot, R, kSlot)};
+    return p;
+}
+
+// What counts as a first use (the prefill not waited is what pipelined frames do).
+TEST(VkCopyOrder, PrefillNotWaited) {
+    Plan p = base();
+    p.prefill = {S};
+    p.prefillNotWaited = true;
+    runVariant("PrefillNotWaited", "Sentinels' prefill of S submitted and not waited before the base's submission (ordered by its barrier and submission order only)", p,
+               E::Right);
+}
+
+// The writer into an image: the target image made per run, moved UNDEFINED -> GENERAL by an image barrier in a head
+// command buffer of its own first in the same submission, as the layer's head does (cpp/gpu/vulkan/device_vk.cpp).
+Plan imageTarget(bool fix) {
+    Plan p;
+    p.cbs = {
+        {imageInit()},
+        {fill(S, 0), barrier(), bufferToTarget(S, 0)},
+        fix ? CB{barrier(), copy(S, 0, R, 0), targetToBuffer(R, kSlot)} : CB{copy(S, 0, R, 0), barrier(), targetToBuffer(R, kSlot)},
+        {barrier(kHostBar)},
+    };
+    p.submits = {{0, 1, 2, 3}};
+    return p;
+}
+TEST(VkCopyOrder, ImageTarget) {
+    runVariant("ImageTarget", "A's writer a vkCmdCopyBufferToImage of S [0,1024) into a new 16x16 R32_UINT image in GENERAL (moved from UNDEFINED in a head command buffer before A, as the layer); B's probe a vkCmdCopyImageToBuffer of it into R at 1024; B = [copy; barrier; probe]",
+               imageTarget(false), E::Wrong);
+}
+TEST(VkCopyOrder, BaseWithLeadingCommandBuffer) {
+    // ImageTarget's control: its head command buffer without the image (a global barrier with the image barrier's
+    // stages and accesses: NONE -> ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE).
+    Plan p = base();
+    p.cbs.insert(p.cbs.begin(), CB{barrier({VK_PIPELINE_STAGE_2_NONE, VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT, 0, kMemRW})});
+    p.submits = {{0, 1, 2, 3}};
+    runVariant("BaseWithLeadingCommandBuffer", "one command buffer before A in the same submit holding one global barrier NONE -> ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE (ImageTarget's head without the image)", p,
+               E::Wrong);
+}
+TEST(VkCopyOrder, FixImageTarget) {
+    runVariant("FixImageTarget", "ImageTarget with B's barrier first: B = [barrier; copy; probe from the image]", imageTarget(true), E::Right);
+}
+
+// The head forms: the layer's first command buffer of a submission ends with the barrier for what follows.
+TEST(VkCopyOrder, HeadForm) {
+    Plan p = base();
+    p.stagingT = true;
+    p.cbs[kA] = {copy(T, 0, S, 0), copy(T, 0, S, kSlot), barrier()};
+    p.cbs[kB] = {copy(S, 0, R, 0), probe(S, kSlot, R, kSlot)};
+    runVariant("HeadForm", "A = [copy staging T -> S low; copy T -> S high (the writer); B's barrier as A's last command], B = [copy S low -> R low; probe], no barrier in B; the host writes the word into T", p,
+               E::Right);
+}
+TEST(VkCopyOrder, HeadFormMidBarrier) {
+    Plan p = base();
+    p.cbs[kA].push_back(barrier());
+    p.cbs[kB].erase(p.cbs[kB].begin() + 1);
+    runVariant("HeadFormMidBarrier", "B's barrier moved to A's end: A = [fill; barrier; writer; barrier], B = [copy; probe]", p,
+               E::Right);  // low
+}
+
+// The fix shape over other forms.
+TEST(VkCopyOrder, FixSecondBarrierInB) {
+    Plan p = fixShape();
+    p.cbs[kB].insert(p.cbs[kB].begin() + 2, barrier());
+    runVariant("FixSecondBarrierInB", "the fix shape and a second, identical barrier between B's copy and its probe", p, E::Right);
+}
+TEST(VkCopyOrder, FixImageWriter) {
+    Plan p = fixShape();
+    p.cbs[kA][2] = imageToBuffer(S, kSlot);
+    runVariant("FixImageWriter", "the fix shape with ImageWriter's A (writer a vkCmdCopyImageToBuffer)", p, E::Right);
+}
+TEST(VkCopyOrder, FixWriterFromOtherBuffer) {
+    Plan p = fixShape();
+    p.cbs[kA][0] = fill(S2, 0);
+    p.cbs[kA][2] = copy(S2, 0, S, kSlot);
+    runVariant("FixWriterFromOtherBuffer", "the fix shape with AWriterFromOtherBuffer's A (fill S2, writer S2 -> S high)", p, E::Right);
+}
+TEST(VkCopyOrder, FixWriterIntoOtherBuffer) {
+    Plan p = fixShape();
+    p.cbs[kA][2] = copy(S, 0, S2, kSlot);
+    p.cbs[kB][2] = probe(S2, kSlot, R, kSlot);
+    runVariant("FixWriterIntoOtherBuffer", "the fix shape with AWriterIntoOtherBuffer's A and probe (writer S -> S2 high, probe S2 high -> R)", p, E::Right);
+}
+TEST(VkCopyOrder, FixLarge) {
+    Plan p = fixShape();
+    p.scale = 4096;
+    runVariant("FixLarge", "(added) the fix shape with 4 MiB slots (every offset and size times 4096)", p, E::Right);
+}
+
+// Three command buffers: does a list that begins with the hoisted barrier act as the A of the next one?
+Plan chained(bool fix) {
+    Plan p = base();
+    p.cbs = {
+        p.cbs[kA],
+        {barrier(), copy(S, 0, R, 0), barrier(), copy(S, kSlot, S2, kSlot)},
+        fix ? CB{barrier(), copy(S, 0, R2, 0), probe(S2, kSlot, R, kSlot)} : CB{copy(S, 0, R2, 0), barrier(), probe(S2, kSlot, R, kSlot)},
+        {barrier(kHostBar)},
+    };
+    p.submits = {{0, 1, 2, 3}};
+    return p;
+}
+TEST(VkCopyOrder, Chained) {
+    runVariant("Chained", "A as the base; B = [barrier; copy S low -> R low; barrier; writer S high -> S2 high, last]; C = [copy S low -> R2 low; barrier; probe S2 high -> R high]", chained(false),
+               E::Wrong);
+}
+TEST(VkCopyOrder, FixChained) {
+    runVariant("FixChained", "Chained with C's barrier first: C = [barrier; copy S low -> R2 low; probe S2 high -> R high]", chained(true), E::Right);
+}
+TEST(VkCopyOrder, ALeadingBarrier) {
+    Plan p = base();
+    p.cbs[kA].insert(p.cbs[kA].begin(), barrier());
+    runVariant("ALeadingBarrier", "(added) one more barrier as A's first command: A = [barrier; fill; barrier; writer] (A as the fix records it; Chained's B in two command buffers)", p,
+               E::Wrong);  // low
+}
+
+// Which buffer's first use matters.
+TEST(VkCopyOrder, BNoBarrierSentinels) {
+    Plan p = base();
+    p.cbs[kB].erase(p.cbs[kB].begin() + 1);
+    p.prefill = {S};
+    runVariant("BNoBarrierSentinels", "BNoBarrier with Sentinels' prefill of S (nothing orders the probe after the writer here: a sentinel read is allowed by the specification)", p,
+               E::Right);
+}
+Plan intoOtherBuffer() {
+    Plan p = base();
+    p.cbs[kA][2] = copy(S, 0, S2, kSlot);
+    p.cbs[kB][2] = probe(S2, kSlot, R, kSlot);
+    return p;
+}
+TEST(VkCopyOrder, OnlySPrefilled) {
+    Plan p = intoOtherBuffer();
+    p.prefill = {S};
+    runVariant("OnlySPrefilled", "AWriterIntoOtherBuffer with S alone prefilled (sentinels, waited); S2, which the probe reads, new", p, E::Wrong);  // low
+}
+TEST(VkCopyOrder, OnlyS2Prefilled) {
+    Plan p = intoOtherBuffer();
+    p.prefill = {S2};
+    runVariant("OnlyS2Prefilled", "AWriterIntoOtherBuffer with S2 alone prefilled (sentinels, waited); S new", p, E::Right);  // low
+}
+TEST(VkCopyOrder, OnlyRPrefilled) {
+    Plan p = base();
+    p.prefill = {R};
+    runVariant("OnlyRPrefilled", "the base with R alone prefilled (sentinels, waited); S new", p, E::Wrong);  // low
+}
+
+// What counts as a first use.
+TEST(VkCopyOrder, RecycledMemoryNewBuffer) {
+    Plan p = base();
+    p.earlier = Plan::Earlier::RecycledMemory;
+    runVariant("RecycledMemoryNewBuffer", "S's memory first bound to an earlier VkBuffer that a waited submission fills with the sentinels; that buffer destroyed, the memory kept, S a new VkBuffer bound to it", p,
+               E::Right);  // low
+}
+TEST(VkCopyOrder, FreedMemoryNewBuffer) {
+    Plan p = base();
+    p.earlier = Plan::Earlier::FreedMemory;
+    runVariant("FreedMemoryNewBuffer", "an earlier buffer filled with the sentinels by a waited submission, then it and its memory freed, before S is made anew", p,
+               E::Wrong);
+}
+TEST(VkCopyOrder, HostPrefill) {
+    Plan p = base();
+    p.hostPrefillS = true;
+    runVariant("HostPrefill", "the host writes the sentinels into S through its mapping before the base; no GPU work on S before", p, E::Wrong);
+}
+TEST(VkCopyOrder, Large) {
+    Plan p = base();
+    p.scale = 4096;
+    runVariant("Large", "the base with 4 MiB slots (every offset and size times 4096)", p, E::Wrong);
 }
 
 }  // namespace
