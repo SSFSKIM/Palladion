@@ -1006,7 +1006,8 @@ public:
     // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
     // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero when a segment
-    // cannot be submitted. A null recording, or one of another device, gives zero, counts nothing and touches no
+    // cannot be submitted. The references are looked at in order and the first that cannot be submitted decides, those
+    // after it not looked at: a null recording, or one of another device, gives zero, counts nothing and touches no
     // recording (that recording stays usable on its own device). Under Oracle, a submit of no segments on the
     // delivering thread (the Delivering role, above) gives zero and counts nothing, naming no recording. Of a recording
     // that has stopped (Refused or Dropped), no error is counted and nothing changes: its stop said why, and a cancel
