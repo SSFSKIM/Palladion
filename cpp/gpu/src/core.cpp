@@ -441,6 +441,7 @@ struct SegLedger {
     uint64_t recording = 0;  // the recording's id
     std::vector<Serial> serial;
     std::vector<Verdict> verdict;
+    int32_t stoppedAt = INT32_MAX;  // its first segment that will never be submitted (the recording stopped there)
 };
 
 // A segment of a recording, as other objects refer to it.
@@ -451,6 +452,7 @@ struct SegRef {
     bool operator==(const SegRef& o) const { return ledger == o.ledger && seg == o.seg; }
     Verdict verdict() const { return ledger->verdict[size_t(seg)]; }
     Serial serial() const { return ledger->serial[size_t(seg)]; }
+    bool neverSubmitted() const { return serial() == 0 && seg >= ledger->stoppedAt; }
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -655,6 +657,9 @@ struct Kept {
     uint64_t bytes = 0;
     Obligations obligations;  // concrete: what a carrying graph's dependency names
     SegRef lastWriter;        // the segment holding its last write (empty: none known)
+    // The segments that read what its last write left (of the graph that wrote it and of later graphs that carried it
+    // unwritten): an overwrite is submitted after each of them, or a dependency could not order the read before it.
+    std::vector<SegRef> readers;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -839,6 +844,7 @@ struct SlotBind {
     std::byte* cpu = nullptr;
     uint64_t texture = 0;  // a texture slot's object
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
+    std::vector<SegRef> carriedReaders;  // a carried slot: the readers of what that writer left (Kept::readers)
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
     uint64_t productGeneration = 0;
     bool productFailed = false;  // a product read here was Failed when bound: no producer to wait for (its refusal)
@@ -2018,6 +2024,7 @@ int32_t RecordingImpl::lastSubmitted() const { return int32_t(submittedCount) - 
 
 void RecordingImpl::stop(RecordingState st, std::string why, Deferred& d) {
     state_ = st;
+    ledger->stoppedAt = int32_t(submittedCount);
     if (refusal_.empty()) refusal_ = std::move(why);
     // What it had not submitted never runs: its products fail, its kept slots go, its surfaces are not given.
     if (submittedCount < segs.size()) dev->settleBad(*this, submittedCount);
@@ -3281,6 +3288,26 @@ std::shared_ptr<Recording> DeviceImpl::record(const std::shared_ptr<Frame>& fram
     }
 }
 
+namespace {
+// Whether segment `seg` of `g` has a reading use of slot `slot`, and a writing one.
+bool readsIn(const PassGraph& g, uint32_t slot, uint32_t seg) {
+    const SegmentDecl& sg = g.segments[seg];
+    for (uint32_t l = sg.firstList; l < sg.firstList + sg.listCount; ++l)
+        for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p)
+            for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u)
+                if (g.uses[u].slot == slot && g.uses[u].access != Access::Write) return true;
+    return false;
+}
+bool writesIn(const PassGraph& g, uint32_t slot, uint32_t seg) {
+    const SegmentDecl& sg = g.segments[seg];
+    for (uint32_t l = sg.firstList; l < sg.firstList + sg.listCount; ++l)
+        for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p)
+            for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u)
+                if (g.uses[u].slot == slot && g.uses[u].access != Access::Read) return true;
+    return false;
+}
+}  // namespace
+
 std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& frameIn, const PassGraph& graph,
                                                   const Bindings& bindings, const GraphLabels& labels, Growth* need) {
     Deferred d;
@@ -3579,6 +3606,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         } else if (sd.carried) {
                             const Kept& k = fr.kept[sd.key];
                             sb.carriedFrom = k.lastWriter;
+                            sb.carriedReaders = k.readers;
                             Seed& seed = r->seeds[s];
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
@@ -3607,6 +3635,11 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         }
                         k.lastWriter = dv.slots[s].lastWriteSegment >= 0 ? SegRef{r->ledger, dv.slots[s].lastWriteSegment}
                                                                          : r->slots[s].carriedFrom;
+                        // Its readers: this graph's segments that read it, after the earlier graph's when this one
+                        // leaves what that one wrote (it carried the slot and wrote none of it).
+                        if (sd.carried && dv.slots[s].lastWriteSegment < 0) k.readers = r->slots[s].carriedReaders;
+                        for (int32_t seg = 0; seg < int32_t(g.segments.size()); ++seg)
+                            if (readsIn(g, s, uint32_t(seg))) k.readers.push_back({r->ledger, seg});
                         kept[sd.key] = k;
                     }
                     for (auto& [key, k] : fr.kept) fr.unhold(k.block);
@@ -3665,18 +3698,6 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
     queuedUploads_.clear();
     if (rec.queue == 0) lowerUploadBatch(rec.head, api_, opts_.sync, opts_.mutation);
 }
-
-namespace {
-// Whether segment `seg` of `g` has a writing use of slot `slot`.
-bool writesIn(const PassGraph& g, uint32_t slot, uint32_t seg) {
-    const SegmentDecl& sg = g.segments[seg];
-    for (uint32_t l = sg.firstList; l < sg.firstList + sg.listCount; ++l)
-        for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p)
-            for (uint32_t u = g.passes[p].firstUse; u < g.passes[p].firstUse + g.passes[p].useCount; ++u)
-                if (g.uses[u].slot == slot && g.uses[u].access != Access::Read) return true;
-    return false;
-}
-}  // namespace
 
 // The bookkeeping is under the device's lock; the backend's queue submission is not (NX3), only under submitM_, which
 // submitters alone take (before the device's lock): serials reach the backend in the order they were given, and no
@@ -3754,6 +3775,17 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 if (sd.own == Ownership::FrameLocal && sd.carried && !submitted(sb.carriedFrom))
                     why = "segment " + std::to_string(ref.segment) + " reads carried slot " + r->slotName(s) +
                           " before its last writer is submitted";
+                // An overwrite goes after every reader of what it overwrites (the last writer's own graph's, and
+                // those of graphs that carried it unwritten), in submission order, this submit's included.
+                if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && writesIn(g, s, ref.segment))
+                    for (const SegRef& reader : sb.carriedReaders)
+                        if (!submitted(reader) && !reader.neverSubmitted()) {
+                            why = "segment " + std::to_string(ref.segment) + " writes carried slot " + r->slotName(s) +
+                                  " before segment " + std::to_string(reader.seg) + " of recording " +
+                                  std::to_string(reader.ledger->recording) +
+                                  ", which reads what the slot holds, is submitted";
+                            break;
+                        }
                 // A carried Readback slot's bytes are read by the CPU in the hook of its last writer's segment: a
                 // write of it waits for that hook to return (the CPU reads between graphs).
                 if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && sb.block &&
