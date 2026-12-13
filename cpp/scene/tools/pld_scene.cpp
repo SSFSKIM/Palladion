@@ -567,6 +567,7 @@ int cost(const Args& a) {
   // clock's own cost per read measured and taken out: a transform and a paint step of a node under
   // the view group, and the rest, per frame after the first.
   std::uint64_t timed_ns[3] = {}, timed_n[3] = {}, timed_frames = 0;
+  std::uint64_t range_header = 0, range_record = 0, range_ns = 0;  // compare.h's range tests, timed
   double clock_ns = 0;
   {
     scene::WorkerOptions opts;
@@ -588,6 +589,9 @@ int cost(const Args& a) {
         timed_ns[k] += after.steps_ns_by_class[k] - before.steps_ns_by_class[k];
         timed_n[k] += after.steps_by_class[k] - before.steps_by_class[k];
       }
+      range_header += after.range_header_tests - before.range_header_tests;
+      range_record += after.range_record_tests - before.range_record_tests;
+      range_ns += after.range_ns - before.range_ns;
     }
     constexpr int kReads = 1 << 16;
     const auto c0 = Clock::now();
@@ -602,10 +606,13 @@ int cost(const Args& a) {
   std::printf("{\"n1_steps_per_frame\": {\"frames\": %llu, \"advance_ms_untimed\": %.4f, "
               "\"under_group_transform\": {\"count\": %.1f, \"ms\": %.4f}, "
               "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.4f}, \"rest\": {\"count\": %.1f, \"ms\": %.4f}, "
+              "\"range_tests\": {\"header\": %.1f, \"record\": %.1f, \"ms\": %.5f}, "
               "\"clock_read_ns\": %.1f}}\n",
               static_cast<unsigned long long>(timed_frames), double(advance_ns) * 1e-6 / after_first,
               double(by_class[0]) / after_first, step_ms(0), double(by_class[1]) / after_first, step_ms(1),
-              double(by_class[2]) / after_first, step_ms(2), clock_ns);
+              double(by_class[2]) / after_first, step_ms(2), per_frame(double(range_header)),
+              per_frame(double(range_record)),
+              per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6), clock_ns);
   const bool complete = n1_refused == 0 && snapshot_refused == 0 && key_refused == 0;
   std::printf(
       "{\"package\": \"%s\", \"steps\": %u, \"frames\": %.0f, \"ms_per_frame\": {\"snapshot\": %.4f, "
@@ -1011,6 +1018,8 @@ Hash l2(std::span<const Hash> leaves, std::vector<Hash>& gh, std::span<const std
 /// The block counts of a list's whole leaves of four (the built framing; the short last leaf left
 /// out), counted.
 std::map<std::size_t, std::size_t> blocks_g4(const List& l);
+std::vector<std::map<std::size_t, std::size_t>> window_blocks_g4(const List& l);
+std::string histogram(const std::map<std::size_t, std::size_t>& h);
 std::string histogram(const std::map<std::size_t, std::size_t>& h);
 
 std::vector<std::size_t> iota(std::size_t n) {
@@ -1124,10 +1133,21 @@ bool check(const List& l) {
         }
       }
     }
-  if (l.name.rfind("adv3-", 0) == 0 && l.name.find("sorted") == std::string::npos && blocks_g4(l).size() < 3) {
-    std::fprintf(stderr, "pld-scene leaf-table: %s: its leaves fall in %zu block counts, not three: %s\n", l.name.c_str(),
-                 blocks_g4(l).size(), histogram(blocks_g4(l)).c_str());
-    ok = false;
+  // adv3's worst order: three block counts in every full staging window (Leaf4Hasher stages one
+  // window of kWindowRecords records at a time), not only over the whole list.
+  if (l.name.rfind("adv3-", 0) == 0 && l.name.find("sorted") == std::string::npos) {
+    const auto windows = window_blocks_g4(l);
+    for (std::size_t w = 0; w < windows.size(); ++w)
+      if (windows[w].size() < 3) {
+        std::fprintf(stderr, "pld-scene leaf-table: %s: window %zu's leaves fall in %zu block counts, not three: %s\n",
+                     l.name.c_str(), w, windows[w].size(), histogram(windows[w]).c_str());
+        ok = false;
+        break;
+      }
+    if (windows.empty()) {
+      std::fprintf(stderr, "pld-scene leaf-table: %s: no full staging window\n", l.name.c_str());
+      ok = false;
+    }
   }
   Form built("built", 4, false, true, true);
   if (ok && built.full(l) != scene::draw2_list_hash(kListDomain, n, enc)) {
@@ -1142,6 +1162,15 @@ std::map<std::size_t, std::size_t> blocks_g4(const List& l) {
   std::map<std::size_t, std::size_t> h;
   for (std::size_t lf = 0; lf < l.size() / 4; ++lf) ++h[g.stage(l, lf) / 64];  // whole leaves only
   return h;
+}
+
+std::vector<std::map<std::size_t, std::size_t>> window_blocks_g4(const List& l) {
+  Groups g(4, true, scene::kDraw2Leaf4Domain);
+  constexpr std::size_t kLeaves = scene::kWindowRecords / 4;
+  std::vector<std::map<std::size_t, std::size_t>> out(l.size() / scene::kWindowRecords);
+  for (std::size_t w = 0; w < out.size(); ++w)
+    for (std::size_t lf = w * kLeaves; lf < (w + 1) * kLeaves; ++lf) ++out[w][g.stage(l, lf) / 64];
+  return out;
 }
 
 std::string histogram(const std::map<std::size_t, std::size_t>& h) {
@@ -1225,13 +1254,17 @@ int leaf_table_cmd(const Args& a) {
       std::fprintf(stderr, "pld-scene leaf-table: --fill needs fills and --stroke strokes\n");
       return 1;
     }
-    // adv3's strokes: the longest-encoded ones (a stroke in view, 119 bytes in draw2.v2), so that
-    // its leaves' block counts are three whatever else the stroke package holds.
-    std::vector<const Draw2*> S_long;
+    // adv3's records: the shortest-encoded fills and the longest-encoded strokes (a stroke in view,
+    // 119 bytes in draw2.v2), so that its leaves' block counts are three in every staging window
+    // whatever else the packages hold.
+    std::vector<const Draw2*> F_short, S_long;
     {
       std::uint8_t buf[scene::kRecordMax];
-      std::size_t longest = 0;
+      std::size_t shortest = scene::kRecordMax, longest = 0;
+      for (const Draw2* r : F) shortest = std::min(shortest, scene::encode_draw2(*r, buf));
       for (const Draw2* r : S) longest = std::max(longest, scene::encode_draw2(*r, buf));
+      for (const Draw2* r : F)
+        if (scene::encode_draw2(*r, buf) == shortest) F_short.push_back(r);
       for (const Draw2* r : S)
         if (scene::encode_draw2(*r, buf) == longest) S_long.push_back(r);
     }
@@ -1248,7 +1281,7 @@ int leaf_table_cmd(const Args& a) {
       List adv{"adv3-" + std::to_string(n), {}};
       static constexpr bool kStroke[12] = {0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 1, 1};
       for (std::size_t i = 0, fi = 0, si = 0; i < n; ++i)
-        adv.recs.push_back(kStroke[i % 12] ? S_long[si++ % S_long.size()] : F[fi++ % F.size()]);
+        adv.recs.push_back(kStroke[i % 12] ? S_long[si++ % S_long.size()] : F_short[fi++ % F_short.size()]);
       List sorted{"adv3-sorted-" + std::to_string(n), adv.recs};
       std::stable_sort(sorted.recs.begin(), sorted.recs.end(),
                        [](const Draw2* x, const Draw2* y) { return !x->stroke && y->stroke; });
@@ -1278,6 +1311,21 @@ int leaf_table_cmd(const Args& a) {
   std::printf(", \"g4_blocks\": {");
   for (std::size_t li = 0; li < lists.size(); ++li)
     std::printf("%s\"%s\": %s", li ? ", " : "", lists[li].name.c_str(), histogram(blocks_g4(lists[li])).c_str());
+  std::printf("}");
+  // Every full staging window's histogram, by list: each distinct one with the windows that have it.
+  std::printf(", \"g4_window_blocks\": {");
+  for (std::size_t li = 0; li < lists.size(); ++li) {
+    std::map<std::string, std::size_t> distinct;
+    for (const auto& h : window_blocks_g4(lists[li])) ++distinct[histogram(h)];
+    std::printf("%s\"%s\": {", li ? ", " : "", lists[li].name.c_str());
+    std::size_t k = 0;
+    for (const auto& [h, count] : distinct) {
+      std::string quoted;
+      for (char ch : h) quoted += ch == '"' ? std::string("\\\"") : std::string(1, ch);
+      std::printf("%s\"%s\": %zu", k++ ? ", " : "", quoted.c_str(), count);
+    }
+    std::printf("}");
+  }
   std::printf("}");
   if (!ok || a.has("--check-only")) {
     std::printf("}\n");
