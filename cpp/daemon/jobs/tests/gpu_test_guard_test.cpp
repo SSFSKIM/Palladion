@@ -12,6 +12,8 @@ extern "C" bool pld_gpu_test_guard_active();
 
 #if defined(__linux__)
 
+#include <fcntl.h>
+#include <poll.h>
 #include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
@@ -20,6 +22,7 @@ extern "C" bool pld_gpu_test_guard_active();
 #include <unistd.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -27,7 +30,9 @@ extern "C" bool pld_gpu_test_guard_active();
 #include <regex>
 #include <sstream>
 #include <string>
+#include <cstring>
 #include <thread>
+#include <vector>
 
 namespace {
 
@@ -201,6 +206,86 @@ TEST(CrashReport, APlainThreadNameIsPrinted) {
   EXPECT_NE(c.err.find(" ([vkps] Update), not the main thread"), std::string::npos) << c.err;
 }
 
+// Frames of 16 KiB whose first touch is their lowest byte, so that sp can move into the guard before
+// anything faults. Built here it faults on a push with sp still on the readable stack (palladion-cpu,
+// 2026-12-13), so this test does not show the unreadable-sp case; it checks that an overflow still gives
+// one whole report and dies of SIGSEGV. The guard's scan reads only readable mappings for that case.
+[[gnu::noinline]] int recurse(int depth) {
+  volatile char* frame = static_cast<volatile char*>(__builtin_alloca(16 * 1024));
+  frame[0] = static_cast<char>(depth);
+  return recurse(depth + 1) + frame[0];
+}
+
+// A stack overflow on a thread with its own signal stack and a wide guard: one whole report, and the
+// signal is the overflow's (a fault in the guard, SEGV_ACCERR).
+TEST(CrashReport, AStackOverflowIsReportedWithoutReadingTheGuard) {
+  SKIP_UNLESS_ACTIVE();
+  const Child c = run_child([] {
+    pthread_attr_t attr;
+    ::pthread_attr_init(&attr);
+    ::pthread_attr_setstacksize(&attr, 256 * 1024);
+    ::pthread_attr_setguardsize(&attr, 64 * 1024);  // wider than a frame: sp lands in it, not past it
+    pthread_t t;
+    ::pthread_create(
+        &t, &attr,
+        [](void*) -> void* {
+          static char alt[64 * 1024];  // the handler needs a stack of its own on an overflowed thread
+          stack_t ss{};
+          ss.ss_sp = alt;
+          ss.ss_size = sizeof alt;
+          ::sigaltstack(&ss, nullptr);
+          recurse(0);
+          return nullptr;
+        },
+        nullptr);
+    ::pthread_join(t, nullptr);
+  });
+  ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
+  EXPECT_EQ(WTERMSIG(c.status), SIGSEGV);
+  EXPECT_EQ(c.err.find('/'), std::string::npos) << c.err;
+  EXPECT_EQ(count(c.err, "pld crash report: signal "), 1) << c.err;
+  EXPECT_EQ(count(c.err, "pld crash report: end\n"), 1) << c.err;
+  EXPECT_NE(c.err.find("code 2,"), std::string::npos) << "not a guard fault (SEGV_ACCERR): " << c.err;
+}
+
+// stderr a pipe that is full and not read until the child has ended: the report gives up within its
+// budget and the child still dies of its signal, within a bound.
+TEST(CrashReport, AFullStderrDoesNotHoldTheProcess) {
+  SKIP_UNLESS_ACTIVE();
+  int fds[2];
+  ASSERT_EQ(::pipe(fds), 0);
+  const int flags = ::fcntl(fds[1], F_GETFL);
+  ::fcntl(fds[1], F_SETFL, flags | O_NONBLOCK);
+  const char fill[4096] = {};
+  while (::write(fds[1], fill, sizeof fill) > 0) {
+  }
+  ::fcntl(fds[1], F_SETFL, flags);  // the child's stderr blocks, as a real one does
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    const rlimit no_core{0, 0};
+    ::setrlimit(RLIMIT_CORE, &no_core);
+    ::dup2(fds[1], 2);
+    ::close(fds[0]);
+    ::close(fds[1]);
+    fault();
+    std::_Exit(0);
+  }
+  ::close(fds[1]);
+  int status = 0;
+  const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(15);
+  pid_t done = 0;
+  while ((done = ::waitpid(pid, &status, WNOHANG)) == 0 && std::chrono::steady_clock::now() < until)
+    ::poll(nullptr, 0, 50);
+  if (done == 0) {
+    ::kill(pid, SIGKILL);
+    ::waitpid(pid, &status, 0);
+  }
+  ::close(fds[0]);
+  ASSERT_NE(done, 0) << "the child was still writing its report after 15 s";
+  ASSERT_TRUE(WIFSIGNALED(status)) << status;
+  EXPECT_EQ(WTERMSIG(status), SIGSEGV);
+}
+
 TEST(CrashReport, NothingIsWrittenWhenNothingCrashes) {
   SKIP_UNLESS_ACTIVE();
   const Child c = run_child([] {});
@@ -242,10 +327,10 @@ SelfRun run_self(const std::string& test) {
     ::dup2(fds[1], 2);
     ::close(fds[0]);
     ::close(fds[1]);
-    for (const char* v : {"GTEST_SHARD_INDEX", "GTEST_TOTAL_SHARDS", "GTEST_SHARD_STATUS_FILE", "GTEST_FILTER",
-                          "GTEST_OUTPUT", "GTEST_REPEAT", "GTEST_SHUFFLE", "GTEST_RANDOM_SEED", "GTEST_COLOR",
-                          "GTEST_BRIEF", "GTEST_FAIL_FAST", "GTEST_ALSO_RUN_DISABLED_TESTS"})
-      ::unsetenv(v);
+    std::vector<std::string> gtest;  // every GTEST_* variable, by prefix (copied: unsetenv changes environ)
+    for (char** e = environ; *e != nullptr; ++e)
+      if (std::strncmp(*e, "GTEST_", 6) == 0) gtest.emplace_back(*e, std::strcspn(*e, "="));
+    for (const std::string& v : gtest) ::unsetenv(v.c_str());
     ::execl("/proc/self/exe", "pld_daemon_gpu_test_guard_test", filter.c_str(), "--gtest_also_run_disabled_tests",
             output.c_str(), "--gtest_color=no", "--gtest_repeat=1", "--gtest_shuffle=0", "--gtest_brief=0",
             static_cast<char*>(nullptr));
@@ -310,10 +395,18 @@ TEST(ExitAfterTests, TheChildRunIgnoresTheParentsGoogleTestEnvironment) {
   ::setenv("GTEST_SHARD_INDEX", "6", 1);
   ::setenv("GTEST_COLOR", "yes", 1);
   ::setenv("GTEST_REPEAT", "2", 1);
+  ::setenv("GTEST_BREAK_ON_FAILURE", "1", 1);
+  ::setenv("GTEST_THROW_ON_FAILURE", "1", 1);
   const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndPasses");
-  for (const char* v : {"GTEST_TOTAL_SHARDS", "GTEST_SHARD_INDEX", "GTEST_COLOR", "GTEST_REPEAT"}) ::unsetenv(v);
+  const SelfRun f = run_self("DISABLED_RegistersAnExitHandlerAndFails");
+  for (const char* v : {"GTEST_TOTAL_SHARDS", "GTEST_SHARD_INDEX", "GTEST_COLOR", "GTEST_REPEAT", "GTEST_BREAK_ON_FAILURE",
+                        "GTEST_THROW_ON_FAILURE"})
+    ::unsetenv(v);
   expect_passing_run(r);
   EXPECT_EQ(r.out.find("\033["), std::string::npos) << "colour codes: " << r.out;
+  // a failure neither traps nor throws: the run ends with GoogleTest's own failing status
+  ASSERT_TRUE(WIFEXITED(f.status)) << f.status << ": " << f.out;
+  EXPECT_EQ(WEXITSTATUS(f.status), 1) << f.out;
 }
 
 }  // namespace

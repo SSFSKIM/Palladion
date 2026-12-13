@@ -20,7 +20,9 @@
 // them, and the reader picks them out. Modules come from /proc/self/maps read in the handler, not
 // dladdr(), which takes the loader's lock. One thread reports (an atomic claim); another that faults
 // meanwhile waits for it, and re-raises its own signal after 2 s if the report has not ended the
-// process. A thread name is printed only if it is up to 15 letters, digits, spaces and []()_-:
+// process. Its writes share a 2 s budget (stderr polled for room before each), past which the rest is
+// dropped and the signal re-raised; a stack that cannot be read (sp in a guard after an overflow) is not
+// read. A thread name is printed only if it is up to 15 letters, digits, spaces and []()_-:
 // (a free-form name could carry a path into a public log). The sanitizers keep their own reports.
 //
 // Also on Linux outside the sanitizer builds, the binary ends without running exit handlers or library
@@ -57,6 +59,7 @@
 #if defined(__linux__) && !defined(PLD_GUARD_SANITIZED)
 #define PLD_GUARD_CRASH_REPORT 1
 #include <fcntl.h>
+#include <poll.h>
 #include <signal.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
@@ -123,11 +126,33 @@ std::atomic<bool> program_ended{false};
 static_assert(std::atomic<bool>::is_always_lock_free);
 std::atomic_flag claimed = ATOMIC_FLAG_INIT;  // the thread that reports
 
+// The report's writes share a budget of 2 s from the claim: before each, stderr is polled for room, so a
+// full pipe nobody drains cannot hold the process (its flags are not changed: the description is shared
+// with the parent). Once the budget is spent the rest of the report is dropped. Each write is a short line,
+// under PIPE_BUF, so a pipe that polls writable takes it whole.
+timespec deadline{};
+bool gave_up = false;
+
+long remaining_ms() {
+  timespec now{};
+  ::clock_gettime(CLOCK_MONOTONIC, &now);
+  return (deadline.tv_sec - now.tv_sec) * 1000 + (deadline.tv_nsec - now.tv_nsec) / 1'000'000;
+}
+
 void put(const char* s) {
   std::size_t n = std::strlen(s);
-  while (n > 0) {
+  while (n > 0 && !gave_up) {
+    const long ms = remaining_ms();
+    pollfd out{2, POLLOUT, 0};
+    if (ms <= 0 || ::poll(&out, 1, static_cast<int>(ms)) <= 0 || (out.revents & POLLOUT) == 0) {
+      gave_up = true;  // no room within the budget (a poll interrupted by a signal ends it too)
+      return;
+    }
     ssize_t w = ::write(2, s, n);
-    if (w <= 0) return;
+    if (w <= 0) {
+      gave_up = true;
+      return;
+    }
     s += w;
     n -= static_cast<std::size_t>(w);
   }
@@ -163,7 +188,7 @@ void put_dec(long v) {
 // allocation). base is the lowest start of any mapping of the same file.
 struct Mapping {
   unsigned long start, end;
-  bool exec;
+  bool read, exec;
   int name;  // offset of the file name (no directory) in names, or -1
 };
 constexpr int kMaxMappings = 4096;
@@ -200,6 +225,7 @@ void read_maps() {
     m.end = parse_hex(p);
     m.name = -1;
     while (p < eol && *p == ' ') ++p;
+    m.read = eol - p > 0 && p[0] == 'r';
     m.exec = eol - p > 2 && p[2] == 'x';
     // five fields (perms, offset, dev, inode) then the path, if any
     int field = 0;
@@ -312,6 +338,8 @@ void on_crash(int s, siginfo_t* info, void* context) {
     reraise(s, pid, tid);
     return;
   }
+  ::clock_gettime(CLOCK_MONOTONIC, &deadline);
+  deadline.tv_sec += 2;
   read_maps();
   put("\npld crash report: signal ");
   put_dec(s);
@@ -345,12 +373,26 @@ void on_crash(int s, siginfo_t* info, void* context) {
   put(program_ended.load() ? "; the test program had ended (exit was under way)\n"
                            : "; the test program had not ended\n");
   // The words from sp to the end of its mapping (this thread's stack), at most 4096 of them, that point into
-  // a module's code: the return addresses are among them.
+  // a module's code: the return addresses are among them. Only a readable mapping is scanned: after a stack
+  // overflow sp is in the thread's guard, which cannot be read, and the scan starts at the first readable
+  // mapping above it (the stack itself), if one begins within 1 MiB.
   put("pld crash report: stack words that point into code (return addresses among them):\n");
-  const int st = mapping_of(sp);
-  const unsigned long end = st < 0 ? sp : mappings[st].end;
+  unsigned long from = sp, end = sp;
+  if (const int st = mapping_of(sp); st >= 0 && mappings[st].read) {
+    end = mappings[st].end;
+  } else {
+    int above = -1;
+    for (int i = 0; i < mapping_count; ++i)
+      if (mappings[i].start >= sp && (above < 0 || mappings[i].start < mappings[above].start)) above = i;
+    if (above >= 0 && mappings[above].read && mappings[above].start - sp <= (1UL << 20)) {
+      from = mappings[above].start;
+      end = mappings[above].end;
+    }
+  }
+  if (from == end) put("pld crash report: stack not readable\n");
   int shown = 0;
-  for (unsigned long w = sp; w + sizeof(unsigned long) <= end && w < sp + 4096 * sizeof(unsigned long) && shown < 48;
+  for (unsigned long w = from;
+       w + sizeof(unsigned long) <= end && w < from + 4096 * sizeof(unsigned long) && shown < 48 && !gave_up;
        w += sizeof(unsigned long)) {
     const unsigned long v = *reinterpret_cast<const unsigned long*>(w);
     const int m = mapping_of(v);
