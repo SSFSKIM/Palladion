@@ -2049,6 +2049,108 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
         raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
 
 
+# -- the frame clock's declarations (`Scene(frame_clock="manim")`; the frame-clock plan's B3) --
+
+def _declare_steps(h, compiler) -> None:
+    """The handle's declarations for Manim's frame clock (`Compiler._declare`, which asks
+    every reached handle once, before any interval exists): each attachment of an updater
+    with a parameter named `dt` (Manim's static test reads the signature, not the body,
+    `_takes_dt`) declares `compiler.declare_steps(node, (start, end))` over its window cut
+    to where `on_lists` holds the handle. The window runs from the scene's start (a call on
+    the handle) or an `AddUpdater` item to a `RemoveUpdater` or `ClearUpdaters` item, or the
+    scene's end; suspension neither ends nor splits it. Each end is a root child as the
+    compile flattens the root (`calls.root_children`), zero-length children passed as they
+    stand (`declare_steps` moves them). An `on_lists` edge maps to its `Edge.child`, covered,
+    by `child_bound` alone: an `on` at the child's "end" starts at the next child, an `off`
+    at its "begin" ends at the previous one, an `off` of None or `STOPPED` is the scene's
+    end. A window that meets no span declares nothing; one that meets two (a return) and a
+    call on a handle the model never listed before it stopped declare nothing here and are
+    refused at the plan (`_Lists`), after the admission. Asks no `frames()` of a wait: a
+    wait's count waits on these declarations. Nothing under the default clock."""
+    if compiler.frame_clock != "manim":
+        return
+    node = getattr(h, "node", None)
+    if node is None:  # no node: the admission refuses it (clause 2)
+        return
+    from .calls import root_children
+
+    kids = root_children(compiler)
+    windows = _dt_windows(h, kids)
+    if not windows:
+        return
+    got = compiler.on_lists(h)
+    at = {id(k): i for i, k in enumerate(kids)}
+
+    def index(edge) -> int:
+        from palladion.timeline.animation import played
+
+        return at[id(played(edge.child))]
+
+    spans = []
+    for sp in got.spans:
+        start = index(sp.on) + (1 if compiler.child_bound(sp.on) == "end" else 0)
+        off = sp.off
+        if off is None or not (hasattr(off, "child") and hasattr(off, "at")):  # the scene's end, or STOPPED
+            end = None
+        else:
+            end = index(off) - (1 if compiler.child_bound(off) == "begin" else 0)
+        spans.append((start, end))
+    last = len(kids) - 1
+    declared = set()
+    for ws, we, by_item in windows:
+        met = [(s, e) for s, e in spans if max(ws, s) <= min(last if we is None else we, last if e is None else e)]
+        if len(met) >= 2:  # a return: refused at the plan
+            continue
+        if met:
+            s, e = met[0]
+            a = max(ws, s)
+            b = None if we is None and e is None else min(last if we is None else we, last if e is None else e)
+        elif got.stop is not None and not got.spans and by_item:  # the model stopped before it came on
+            a, b = ws, we
+        else:
+            continue
+        if b is not None and b < a or (a, b) in declared:
+            continue
+        declared.add((a, b))
+        compiler.declare_steps(node, (kids[a], None if b is None else kids[b]))
+
+
+def _dt_windows(h, kids: list) -> list:
+    """`(start, end, by an item)` for each attachment of an updater of `h` with a parameter
+    named `dt`: indices into the root children `kids`, `end` None to the scene's end; a call
+    on the handle at index 0, an `AddUpdater` at its own index, a removal ending at its own
+    index (the declaration moves both off a child of zero length). Suspension is not read: it
+    neither ends nor splits a span (B3)."""
+    def dt(fn) -> bool:
+        try:
+            return _takes_dt(fn)
+        except (TypeError, ValueError):  # unreadable: the admission refuses it (clause 5)
+            return False
+
+    attached: list = []  # [fn, start, by an item]
+    out: list = []
+    for e in _events(h):
+        if e.kind == "add":
+            attached.append([e.fn, 0, False])
+        elif e.kind == "remove":  # a removal before time runs: never attached
+            attached = [a for a in attached if not a[0] == e.fn]
+        elif e.kind == "clear":
+            attached = []
+    for i, k in enumerate(kids):
+        if not isinstance(k, _UpdaterItem):
+            continue
+        if k.kind == "add" and k.mobject is h:
+            attached.append([k.update_function, i, True])
+        elif k.kind in ("remove", "clear"):
+            hit = [a for a in attached if a[0] == k.update_function] if k.kind == "remove" and k.mobject is h else \
+                list(attached) if k.kind == "clear" and any(m is h for m in _family(k.mobject, k.recursive)) else []
+            for a in hit:
+                out.append((a[0], a[1], i, a[2]))
+                attached.remove(a)
+    out += [(a[0], a[1], None, a[2]) for a in attached]
+    return [(s, e, by) for fn, s, e, by in out if dt(fn)]
+
+
 # -- the admission (C3's ruling (a): the allow-list) ---------------------------------------
 
 @dataclass(eq=False)
@@ -3377,11 +3479,13 @@ def _lines(lines: list) -> str:
 def _install() -> None:
     """The compile's two updater hooks (`Compiler._updaters`), which the SDK leaves empty
     (`mobject.handle`): `plan` and `emit`, filled once this module is imported, each read
-    from this module when called."""
+    from this module when called; and the frame clock's declaration on every handle
+    (`Compiler._declare` asks `_declare_steps(compiler)`), `_declare_steps` here."""
     from palladion.mobject.handle import Mobject
 
     Mobject._plan_updaters = staticmethod(lambda compiler, handles: plan(compiler, handles))
     Mobject._emit_updaters = staticmethod(lambda compiler, handles: emit(compiler, handles))
+    Mobject._declare_steps = lambda self, compiler: _declare_steps(self, compiler)  # the frame clock's pass
 
 
 _install()
