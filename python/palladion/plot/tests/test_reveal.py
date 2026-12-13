@@ -275,12 +275,12 @@ def test_a_mid_reveal_frame_draws_the_half_range_plot(pld_ir_build) -> None:
 def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_ir_build, name) -> None:
     """Golden `v7_reveal`'s rows with both ends, through the engine at 60 fps: each frame's drawn
     curve starts and ends where the pinned Manim's visible part does, `Uncreate`'s end moving back
-    to the start and the flash's two ends moving at once. Each end is within the curve's tolerance
-    (2^-13 of a unit, a float32 of the snapshot beside) of the curve's point at Manim's input. One
-    end lies inside a curve beside a short last one, where Manim's smoothed Bezier is not linear in
-    its parameter: there the input agrees within 0.06 of a step, the golden test's allowance, and the
-    end is on the curve. At 1, `Uncreate`'s finish, the plot is removed as Manim removes it, and the
-    engine draws nothing."""
+    to the start, the flash's leading edge entering at 1/60 and its two ends moving at once. Each end
+    is within the curve's tolerance (2^-13 of a unit, a float32 of the snapshot beside) of the
+    curve's point at Manim's input, inside a curve as on a sample. One end lies inside the curve
+    beside a short last one, where Manim's smoothed Bezier is not linear in its parameter: there the
+    input agrees within 0.06 of a step, the golden test's allowance, and the end is on the curve. At
+    1, `Uncreate`'s finish, the plot is removed as Manim removes it, and the engine draws nothing."""
     case = next(c for c in json.loads(GOLDEN.read_text())["cases"] if c["name"] == name)
     make = {"Uncreate": lambda g: Uncreate(g, rate_func=R.linear, run_time=1.0),
             "ShowPassingFlash": lambda g: ShowPassingFlash(g, time_width=0.4, rate_func=R.linear, run_time=1.0)}
@@ -294,6 +294,7 @@ def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_
         p = pld_ir_build(s)
     assert p.returncode == 0, p.stderr
     tol = 2 ** -13 + 1e-6
+    short = abs((hi - lo) / 0.1 - round((hi - lo) / 0.1)) > 1e-9  # the last curve shorter than a step
 
     def on_curve(got) -> float:
         x = ax.p2c(np.array([*got, 0.0]))[0]
@@ -308,7 +309,7 @@ def test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw(pld_
         drawn = _draw_points(pld_ir_build.snapshot_json(frame))
         for got, x in ((drawn[0], x0), (drawn[-1], x1)):
             on_a_sample = x == hi or abs((x - lo) / 0.1 - round((x - lo) / 0.1)) < 1e-9
-            if on_a_sample:
+            if on_a_sample or not (short and x > hi - 2 * 0.1):
                 np.testing.assert_allclose(got, ax.c2p(x, np.sin(x))[:2], atol=tol, err_msg=f"{name}, frame {frame}")
             else:
                 assert ax.p2c(np.array([*got, 0.0]))[0] == pytest.approx(x, abs=0.06 * 0.1), (name, frame)

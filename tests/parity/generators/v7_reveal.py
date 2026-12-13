@@ -12,8 +12,9 @@ is not a whole number of steps (its last curve is short), and two with declared 
 
 The cases with an `animation` (`Uncreate`, linear; `ShowPassingFlash`, `time_width` 0.4,
 linear) record both ends of the visible part, `start_x` and `end_x`, at their own
-`proportions` (each a frame of a one-second animation at 60 fps, 59/60 the last frame
-before a flash's finish): the reveals whose ends both move, or move from the end.
+`proportions` (each a frame of a one-second animation at 60 fps: 1/60 a flash's leading edge
+entering, 59/60 the last frame before its finish): the reveals whose ends both move, or move
+from the end.
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def main() -> None:
         for label, make, proportions in (("Uncreate", lambda g: Uncreate(g, rate_func=linear), [0.25, 0.5, 0.75, 1.0]),
                                          ("ShowPassingFlash",
                                           lambda g: ShowPassingFlash(g, time_width=0.4, rate_func=linear),
-                                          [0.0, 0.5, 59 / 60])):
+                                          [0.0, 1 / 60, 0.5, 59 / 60])):
             ax = Axes()
             g = ax.plot({"sin": np.sin, "tan": np.tan}[fn], x_range=x_range, **kw)
             anim = make(g)

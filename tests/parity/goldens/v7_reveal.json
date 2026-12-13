@@ -123,23 +123,23 @@
   {
    "animation": "ShowPassingFlash",
    "end_x": {
-    "f64le": "/f//////B8BCMzMzMzPzPwAAAAAAAAhA",
+    "f64le": "/f//////B8DhehSuR+EGwEIzMzMzM/M/AAAAAAAACEA=",
     "shape": [
-     3
+     4
     ]
    },
    "function": "sin",
    "name": "sin, ShowPassingFlash",
    "proportions": {
-    "f64le": "AAAAAAAAAAAAAAAAAADgP3d3d3d3d+8/",
+    "f64le": "AAAAAAAAAAARERERERGRPwAAAAAAAOA/d3d3d3d37z8=",
     "shape": [
-     3
+     4
     ]
    },
    "start_x": {
-    "f64le": "/f//////B8AwMzMzMzPzv+x6FK5H4QZA",
+    "f64le": "/f//////B8D9//////8HwDAzMzMzM/O/7HoUrkfhBkA=",
     "shape": [
-     3
+     4
     ]
    },
    "x_range": [
@@ -177,23 +177,23 @@
   {
    "animation": "ShowPassingFlash",
    "end_x": {
-    "f64le": "/f//////B8BCMzMzMzPzP/soXI/C9QdA",
+    "f64le": "/f//////B8DhehSuR+EGwEIzMzMzM/M/+yhcj8L1B0A=",
     "shape": [
-     3
+     4
     ]
    },
    "function": "sin",
    "name": "sin, a short last curve, ShowPassingFlash",
    "proportions": {
-    "f64le": "AAAAAAAAAAAAAAAAAADgP3d3d3d3d+8/",
+    "f64le": "AAAAAAAAAAARERERERGRPwAAAAAAAOA/d3d3d3d37z8=",
     "shape": [
-     3
+     4
     ]
    },
    "start_x": {
-    "f64le": "/f//////B8AwMzMzMzPzv1wH6SoW4gZA",
+    "f64le": "/f//////B8D9//////8HwDAzMzMzM/O/XAfpKhbiBkA=",
     "shape": [
-     3
+     4
     ]
    },
    "x_range": [
