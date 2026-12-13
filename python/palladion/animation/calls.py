@@ -181,11 +181,9 @@ def run_frames(schedule, run) -> tuple[int, int]:
 
 class _Model:
     """Every read of V3's scene-list model (`listpresence`, `scenelist`), in one place: its
-    public seam (`initial_lists`, `SceneList.apply_event`, `Event`, `is_scene_add`,
-    `is_scene_remove`) and its public names (`Play`, `Wait`, `SceneAdd`, `SceneRemove`,
-    `animation_of`, the model's animation classes and its two raises). One private read is
-    left (`lists`): the seam starts the lists unguarded, and the compile's own run of the
-    model is guarded."""
+    public seam (`initial_lists`, `SceneList.start_run`, `SceneList.apply_event`, `Event`,
+    `is_scene_add`, `is_scene_remove`) and its public names (`Play`, `Wait`, `SceneAdd`,
+    `SceneRemove`, `animation_of`, the model's animation classes and its two raises)."""
 
     def __init__(self):
         from palladion.timeline import listpresence as LP, scenelist as SL
@@ -193,15 +191,11 @@ class _Model:
         self.LP, self.SL = LP, SL
 
     def lists(self, scene):
-        """The lists before the timeline, set up as the compile's run of the model sets them up
-        (`scenelist.run(..., guard=True)`, no order check): the guard's state is the one read of
-        the model's privates, until the seam starts guarded lists itself."""
+        """The lists before the timeline, started as the compile's run of the model starts them
+        (guarded, no marks). The producer plays one `Play` per root child, in sequence, so no
+        play of its own has a `Par` above it: the run's timeline is given as none."""
         sl = self.LP.initial_lists(scene)
-        sl._guarded = True
-        sl._open = set()
-        sl._pads, sl._reversed = {}, {}
-        sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
-        sl._marks = None
+        sl.start_run(None, guard=True)
         return sl
 
     def apply(self, kind: str, play, data, sl, plans: dict, fps: float) -> None:
