@@ -27,6 +27,7 @@ set(PALLADION_DIRECTORIES
   rust/palladion_typeset                            # K3
   shaders/common                                    # K2
   shaders/gpu                                       # N2
+  shaders/graph                                     # N3 (C12)
   shaders/tier0                                     # K5
   shaders/tier1 shaders/frame                       # K6
   shaders/media                                     # K7
