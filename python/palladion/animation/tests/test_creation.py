@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 import numpy as np
 import pytest
 
@@ -313,9 +315,11 @@ SHEAR = [[1.0, 0.5], [0.0, 1.0]]
 
 def test_a_reveal_of_a_traced_plot_after_or_beside_a_warp_is_refused_with_the_remedy() -> None:
     from palladion.animation import ApplyMatrix, ShowPassingFlash, Uncreate
+    from palladion.animation.creation import _PLOT_WARP_REMEDY
 
-    remedy = (r"a plot is revealed by its parameter range, which is not yet kept through a warp; reveal it before "
-              r"the warp, or warp and reveal a VMobject made of the plot's points")
+    remedy = (r"a plot is revealed by its parameter range, which this build does not yet keep through a warp; warp "
+              r"and reveal a path made of the plot's points instead, whose curves are Manim's: "
+              + re.escape(_PLOT_WARP_REMEDY) + "$")
     for reveal in (lambda g: Uncreate(g, rate_func=R.linear), lambda g: ShowPassingFlash(g, time_width=0.4),
                    lambda g: Create(g)):
         with pytest.raises(NotImplementedError, match=r"after ApplyMatrix: " + remedy):
@@ -348,3 +352,91 @@ def test_a_sampled_plot_under_a_warp_is_not_this_checks() -> None:
     from palladion.animation import ApplyMatrix, Uncreate
 
     _plot_wire(lambda g: ApplyMatrix(SHEAR, g), lambda g: Uncreate(g), samples=40)
+
+
+def _warp_cases():
+    """The three cases the warp check refuses, each a timeline made from its subject: a reveal
+    after a warp, one beside it, and a warp that starts on a part the reveal left."""
+    from palladion.animation import ApplyMatrix, Uncreate
+
+    return {"after": lambda g: Sequential(ApplyMatrix(SHEAR, g, run_time=1), Uncreate(g, rate_func=R.linear,
+                                                                                    run_time=1)),
+            "beside": lambda g: AnimationGroup(ApplyMatrix(SHEAR, g, run_time=1), Create(g, run_time=1)),
+            "on a part": lambda g: Sequential(Create(g, rate_func=lambda t: 0.5 * t, run_time=1),
+                                              ApplyMatrix(SHEAR, g, run_time=1))}
+
+
+@pytest.mark.parametrize("case", ["after", "beside", "on a part"])
+def test_the_remedy_as_the_refusal_types_it_builds_and_draws_the_releases_points(case, pld_ir, tmp_path) -> None:
+    """Each refused case, written again as the refusal says: the path its remedy makes (the
+    call evaluated as typed, `plot` the plot) builds, and the engine draws the pinned
+    release's picture of the plot, whose points the path holds: Manim's points sheared about
+    the origin, cut by Manim's curves. After the warp, `Uncreate` at frames where a whole
+    number of curves is left (the plot has 40); beside it, the end, the whole curve sheared;
+    the warp on the half left by `Create`, at its end, the first 20 curves sheared. A part
+    that ends on a curve's boundary is Manim's `pointwise_become_partial`'s: the curves before
+    it, and one of no length at the boundary or the last nearly whole, as the proportion's
+    rounding falls; the curve of no length is set aside."""
+    from palladion.animation.creation import _PLOT_WARP_REMEDY
+    from palladion.mobject import VMobject
+    from palladion.plot import Axes
+
+    make = _warp_cases()[case]
+    plot = Axes().plot(lambda x: x * x, x_range=(-2, 2))
+    s = Scene(fps=30)
+    s.add(plot)
+    s.timeline = make(plot)
+    with pytest.raises(NotImplementedError, match=re.escape(_PLOT_WARP_REMEDY)):
+        s.to_wire()
+    path = eval(_PLOT_WARP_REMEDY, {"VMobject": VMobject, "plot": plot})  # noqa: S307 (the message's own text)
+    path.node.key = "path"
+    s = Scene(fps=30)
+    s.add(path)
+    s.timeline = make(path)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    n = len(plot.points) // 4
+    assert n == 40
+    sheared = plot.points @ np.array([[1.0, 0.5, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]]).T
+    last = len(ev.frames) - 1
+    left = {"after": {30 + j: n - n * j // 30 for j in (3, 15, 27)}, "beside": {last: n},
+            "on a part": {last: n // 2}}[case]
+    for frame, k in left.items():
+        got = ev.points("path", frame)[:, :2]
+        while len(got) > 4 and np.ptp(got[-4:], axis=0).max() < 1e-12:  # a curve of no length at the boundary
+            got = got[:-4]
+        np.testing.assert_allclose(got, sheared[:4 * k, :2], atol=1e-9, err_msg=f"{case}, frame {frame}")
+
+
+@pytest.mark.parametrize("order", ["before", "beside", "after a part"])
+def test_a_morph_around_a_traced_plots_partial_reveal_is_not_refused(order, pld_ir, tmp_path) -> None:
+    """A morph is a node of its own that reads the plot and writes none of its points: the check
+    names only warps, as the engine refuses only a warp clip holding a curve's points. Each
+    order builds, and every frame's snapshot is drawn."""
+    import subprocess
+
+    from palladion.animation import ReplacementTransform, Uncreate
+    from palladion.plot import Axes
+
+    ax = Axes()
+    g = ax.plot(lambda x: x * x, x_range=(-2, 2))
+    other = ax.plot(lambda x: x * x * x / 4, x_range=(-2, 2))
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = {"before": Sequential(ReplacementTransform(other, g), Uncreate(g, rate_func=R.linear)),
+                  "beside": AnimationGroup(Create(g, rate_func=R.linear), ReplacementTransform(other, g)),
+                  "after a part": Sequential(Create(g, rate_func=lambda t: 0.5 * t), ReplacementTransform(g, other))
+                  }[order]
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    for frame in range(len(ev.frames)):
+        snap = subprocess.run([pld_ir, "snapshot", str(ev.package), "--frame", str(frame), "-o",
+                               str(tmp_path / "frame.snap")], capture_output=True, text=True)
+        assert snap.returncode == 0, (order, frame, snap.stderr)
+
+
+def test_the_sdks_remedy_and_the_engines_fix_name_the_same_call() -> None:
+    """PLOT_TRIM_UNDER_WARP (c3.toml) meets packages the SDK did not refuse; its fix names the call
+    the SDK's refusal types, so the two cannot drift apart."""
+    from palladion.animation.creation import _PLOT_WARP_REMEDY
+    from palladion.ir import diagnostics
+
+    assert _PLOT_WARP_REMEDY in diagnostics.load()["PLOT_TRIM_UNDER_WARP"].fix

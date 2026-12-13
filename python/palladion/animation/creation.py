@@ -225,6 +225,13 @@ def _check_dashes(anim, compiler) -> None:
                 "a shape made as it will be drawn")
 
 
+# The one remedy for a reveal of a traced plot across a warp, as an author types it: a path of the
+# plot's points (Manim's), styled as the plot, which the engine trims by Manim's curves through any
+# warp. PLOT_TRIM_UNDER_WARP's fix (cpp/ir/diagnostics/c3.toml) names the same call; a test holds
+# the two together.
+_PLOT_WARP_REMEDY = "VMobject().add_subpath(plot.points).match_style(plot)"
+
+
 def _check_warps(anim, compiler) -> None:
     """Refuses a reveal of a traced plot that a warp would hold partly revealed. A traced plot's
     trim is a position on its parameter range (package.fbs TrimMode), which the engine does not
@@ -233,7 +240,12 @@ def _check_warps(anim, compiler) -> None:
     reveal or beside it; and a warp after it where the trim the reveal leaves when the warp starts
     is known and not whole. A warp after a reveal that leaves the plot whole (`Create`, then
     `ApplyMatrix`) is not refused; one whose trim is not known at compile builds, and the engine
-    refuses what it draws."""
+    refuses what it draws.
+
+    The writers of a node's geometry are its warps and nothing else (`compiler.warp` is the one
+    place that records one), as the engine's geometry track holds only warp clips; a morph is a
+    node of its own that reads the plot and writes nothing of it, so a morph before, beside or
+    after a reveal is not refused, here or by the engine."""
     from palladion.core import ParametricCurve as TracedCurve
     from palladion.ir import schema_fb as fb
 
@@ -258,9 +270,9 @@ def _check_warps(anim, compiler) -> None:
                     order = f"after {type(w).__name__}" if compiler.before(w, anim) else f"beside {type(w).__name__}"
                 raise NotImplementedError(
                     f"{what} at {anim.site[0]}:{anim.site[1]} of {node.type_name} {node.key or ''}".rstrip()
-                    + f" {order}: a plot is revealed by its parameter range, which is not yet kept through a warp; "
-                    "reveal it before the warp, or warp and reveal a VMobject made of the plot's points, whose "
-                    "curves are Manim's")
+                    + f" {order}: a plot is revealed by its parameter range, which this build does not yet keep "
+                    "through a warp; warp and reveal a path made of the plot's points instead, whose curves are "
+                    f"Manim's: {_PLOT_WARP_REMEDY}")
 
 
 def _keeps_cut(w, equal_lengths: bool) -> str | None:
