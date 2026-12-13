@@ -12,25 +12,31 @@
 #include <vector>
 
 #include "palladion/ir/diagnostics.h"
+#include "palladion/scene/frame_program.h"
 
 namespace palladion::scene {
 
 struct VerifyMode {
   std::string name;
   std::uint32_t steps = 1;  // shutter steps
+  /// The frames asked: each once in order, each once shuffled, or as many drawn at random.
   enum class Order { InOrder, Shuffled, Random } order = Order::InOrder;
   bool every_step_varies = false;  // OpenOptions::every_step_varies
-  bool shortcut = true;            // reuse the previous description where holds_between says so
-  std::uint32_t threads = 1;       // workers (one thread until M3)
-  std::uint32_t memo_cap = 0;      // entries per memo, 0 for the default (no memo until M3)
-  bool memos = true;
+  bool shortcut = true;            // reuse the worker's previous description where holds_between says so
+  std::uint32_t threads = 1;       // workers, one thread each
+  /// How the asked frames are dealt to the workers: a contiguous run each (each worker in the
+  /// order asked), one by one in turn, or each to whichever worker asks next (as a pool deals).
+  enum class Deal { Blocks, Interleaved, Claimed } deal = Deal::Interleaved;
+  std::uint32_t memo_cap = 0;      // entries per memo, 0 for WorkerOptions' default
+  bool memos = true;               // false: every memo off
+  bool empty_memos = false;        // each worker's memos emptied between its frames
 };
 
 /// The ten runs of `--all-modes` (the plan's Acceptance section): 1 and 8 shutter steps, each in
 /// order, shuffled and at random access; 8 steps at random access on 4 threads with every memo
 /// capped at one entry; 1 step with every step treated as varying on 3 threads; 1 step with the
-/// repeat-frame shortcut off; 8 steps in order with the memos off. Before M3 the threaded and
-/// memo variants run on what exists: one worker, no memo.
+/// repeat-frame shortcut off; 8 steps in order with the memos off. The threaded variants deal the
+/// frames in turn, so a run asks every worker the same frames each time.
 std::vector<VerifyMode> all_modes();
 
 struct VerifyResult {
@@ -39,11 +45,21 @@ struct VerifyResult {
   std::uint64_t differing = 0;         // frames whose bytes or refusal messages differ
   std::uint64_t refused_one_side = 0;  // refused by one side only
   std::uint64_t refused_both = 0;
+  /// Frames N1 refused as past K5.d's switch (D11's guard until M3b carries the re-based form),
+  /// whatever production did with them (wrote them, culled the draw, or refused for its own
+  /// reason): their own bucket, never compared, never refused_one_side. Not in ok(); the corpus
+  /// and pld-scene verify's exit hold it at 0 on every package that does not cross the switch.
+  std::uint64_t refused_past_switch = 0;
+  /// Frames production (the oracle) was asked for: every frame but those past the switch, which
+  /// are never compared, so a dense frame past it costs production nothing.
+  std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
   std::uint64_t merged = 0;  // digests whose frames have more than one production key
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
-  std::uint64_t scene_copies = 0, steps_run = 0;
-  std::size_t max_state_bytes = 0;
+  std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
+  std::uint64_t records_made = 0, records_kept = 0;
+  MemoCounts geometry, narrow, lattice;  // over every worker
+  std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader
   bool ok() const { return differing == 0 && refused_one_side == 0 && split == 0 && merged == 0; }
 };
@@ -56,7 +72,35 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
                                    std::int64_t last, ir::Diagnostics& diagnostics,
                                    std::span<const double> inputs = {});
 
-/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, ...".
+/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, past_switch 0, ...".
 std::string summary(const VerifyResult& r);
+
+/// The first two counts of the plan's D8, on a contact sheet: `frames` frames spread evenly over
+/// the scene, described by a fresh worker of a scene opened through a SceneCache; then the same
+/// package opened again through the same cache and the same frames described by another fresh
+/// worker.
+struct SheetResult {
+  std::uint32_t requested = 0;       // the frames asked for (two may land on one frame of a short scene)
+  std::vector<std::int64_t> frames;  // the distinct frames
+  std::uint64_t described = 0;       // frames not refused
+  std::vector<std::pair<std::int64_t, std::string>> refused;  // per frame refused: its diagnostics
+  // (1) What the sheet realized of the resident slots, against what its descriptions reference.
+  std::uint64_t realized_draws = 0, realized_paths = 0;
+  std::uint64_t referenced_draws = 0, referenced_paths = 0;  // of those realized, referenced
+  // (2) The second open: the same opened scene, no evaluator created, nothing realized.
+  bool same_scene = false;
+  std::uint64_t opened_again = 0, realized_again = 0;
+  OpenStages stages;          // the first open's
+  double second_verify_ms = 0;  // the full verification the second open still pays
+  /// Every frame described, and both counts as D8 states them.
+  bool ok() const {
+    return !frames.empty() && described == frames.size() && realized_draws == referenced_draws &&
+           realized_paths == referenced_paths && same_scene && opened_again == 0 && realized_again == 0;
+  }
+};
+/// Nothing, with a SNAPSHOT_INVALID error, for 0 frames or 0 shutter steps; nothing, with the
+/// opening's diagnostics, for a package that does not open.
+std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
+                                         std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
 
 }  // namespace palladion::scene

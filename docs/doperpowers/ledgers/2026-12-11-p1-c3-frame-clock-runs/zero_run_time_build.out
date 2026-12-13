@@ -1,0 +1,33 @@
+beside another leaf: the release plays it: marker start 30, root end 33
+  [exact] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1
+  [manim] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1
+in an AnimationGroup: the release plays it: marker start 30, root end 33
+  [exact] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1
+  [manim] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1
+a non-last member of a Succession: the release plays it: marker start 30, root end 33
+  [exact] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1
+  [manim] builds: marker start 30, root end 33
+    against the release: differs on frames none
+    frame 0: blue:0,-1,1 red:0,1,1
+    frame 1: blue:0.033333,-1,1 red:0,1,1
+    frame 29: blue:0.966667,-1,1 red:0,1,1

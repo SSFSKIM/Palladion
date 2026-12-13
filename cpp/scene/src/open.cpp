@@ -1,10 +1,13 @@
-// Opening a package (the plan's D8, without the cache and without laziness in M2): the bytes
-// owned and verified, the evaluator created with default options (D11), the analysis of what
-// varies (D5), the resident evaluation at the first instant, the paint order, and the records of
-// every node that cannot vary, made once.
+// Opening a package (the plan's D8): the bytes owned and verified, the evaluator created with
+// default options (D11), the analysis of what varies (D5), the resident evaluation at the first
+// instant, the paint order, which records are resident and which a worker keeps (D17), and the
+// first generation of the resident slots, empty: every resident realization is made at its first
+// use (D7). The cache of opened scenes is scene_cache.h's.
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
+#include <cstdlib>
 #include <span>
 
 #include "palladion/ir/container.h"
@@ -54,14 +57,43 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_file(const std::filesystem:
 
 std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> bytes, ir::Diagnostics& diagnostics,
                                                      const OpenOptions& options) {
+  return open_bytes(std::move(bytes), false, diagnostics, options);
+}
+
+namespace detail {
+
+void check_place(std::span<const std::int32_t> place, std::size_t owned) {
+  std::vector<std::int64_t> by(owned, -1);  // the node at each place
+  for (std::size_t i = 0; i < place.size(); ++i) {
+    const std::int32_t k = place[i];
+    if (k == -1) continue;
+    if (k < 0 || std::size_t(k) >= owned) {
+      std::fprintf(stderr, "palladion: N1 open: node %zu has place %d, outside the %zu owned nodes\n", i, k, owned);
+      std::abort();
+    }
+    if (by[std::size_t(k)] >= 0) {
+      std::fprintf(stderr, "palladion: N1 open: node %zu has place %d, which node %lld has (%zu owned nodes)\n", i, k,
+                   static_cast<long long>(by[std::size_t(k)]), owned);
+      std::abort();
+    }
+    by[std::size_t(k)] = std::int64_t(i);
+  }
+}
+
+}  // namespace detail
+
+std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint8_t> bytes, bool verified,
+                                                           ir::Diagnostics& diagnostics, const OpenOptions& options) {
   std::shared_ptr<OpenedScene> out(new OpenedScene());
   Impl& o = *out->impl_;
   o.bytes = std::move(bytes);
 
   auto t = Clock::now();
-  auto container = ir::parse_container(o.bytes, ir::Verify::Full, diagnostics);
+  auto container = ir::parse_container(o.bytes, verified ? ir::Verify::Structure : ir::Verify::Full, diagnostics);
   if (!container) return nullptr;
   o.container = std::move(*container);
+  // The same bytes a full verification accepted: the evaluator need not verify them again.
+  if (verified && o.container.built()) o.container.verified = ir::Verify::Full;
   o.stages.verify_ms = ms_since(t);
 
   t = Clock::now();
@@ -122,61 +154,176 @@ std::shared_ptr<const OpenedScene> OpenedScene::open(std::vector<std::uint8_t> b
     };
     visit(visit, e.roots);
   }
-  // A node's overlay records are made once when none of its steps can vary, and, for a lattice,
+  // A node's overlay records are resident when none of its steps can vary, and, for a lattice,
   // the view group it measures its zoom by cannot move either.
   const bool view_moves = view_transform >= 0 && o.varies->step_ever(std::uint32_t(view_transform));
+  o.view_transform = view_transform;
+  std::vector<std::int32_t> geometry_step(count, -1);
+  for (std::uint32_t s = 0; s < e.order.size(); ++s)
+    if (e.order[s].kind == detail::EvalStep::Kind::Geometry) geometry_step[e.order[s].node] = std::int32_t(s);
   o.record_resident.assign(count, 0);
-  o.node_records.assign(count, {});
+  o.draw_slot.assign(count, -1);
+  o.geometry_slot.assign(count, -1);
+  o.constant_geometry.assign(count, 0);
+  o.scene_map_at.assign(count, -1);
   bool overlay_resident = o.order_static;
   for (std::uint32_t i = 0; i < count; ++i) {
     const eval::NodePrep& p = e.nodes[i];
-    if (!p.draws_2d() || p.embedding != schema::Embedding::Screen) continue;
+    if (!p.draws_2d()) continue;
+    const std::int32_t g = geometry_step[i];
+    const bool geometry_varies = g >= 0 && o.varies->step_ever(std::uint32_t(g));
+    // A geometry step whose sources N1 states an input list for goes through the worker's memo
+    // (D7; worker.cpp geometry_key): a curve (not under a box read in a frame, whose stretch is
+    // its locals'), a per-instant ExprPath, a morph, or a trim or dash, with no warp. Anything
+    // else is run as it is (D3).
+    const bool warped = p.track[std::size_t(schema::PropertyId::Geometry)] >= 0;
+    if (geometry_varies && !warped && !p.surface && e.masked.empty() && !(p.curve && p.in_framed_box) &&
+        (p.curve || p.expr_path.per_instant || p.morph || p.ops.any))
+      o.geometry_slot[i] = std::int32_t(o.geometry_slots++);
+    if (p.embedding != schema::Embedding::Screen) continue;
     o.record_resident[i] = !o.varies->node_varies(i) && !(p.lattice && view_moves);
     overlay_resident = overlay_resident && o.record_resident[i];
-  }
-  {
-    auto block = std::make_shared<std::vector<Draw2>>();
-    detail::EvaluatedScene* scenes[1] = {&o.resident};
-    const std::int64_t times[1] = {o.resident_time};
-    detail::Writer w(o, scenes, times, false);
-    for (std::uint32_t i = 0; i < count; ++i) {
-      if (!o.record_resident[i]) continue;
-      Impl::NodeRecords& r = o.node_records[i];
-      r.first = std::uint32_t(block->size());
-      const std::size_t unresolved = w.unresolved().size();
-      w.overlay_draws(o.resident, i, *block);
-      r.count = std::uint32_t(block->size() - r.first);
-      r.unresolved = w.unresolved().size() > unresolved;
+    if (o.record_resident[i]) {
+      // Its scene map from the resident scene now, before it is shared (D6).
+      if (p.in_view) {
+        o.scene_map_at[i] = std::int32_t(o.scene_maps.size());
+        o.scene_maps.push_back(e.relative(o.resident, i, e.view_group, eval::Activation{}));
+      }
+      continue;
     }
-    o.counts.resident_draws = std::uint32_t(block->size());
-    o.counts.resident_record_bytes = block->capacity() * sizeof(Draw2);
-    auto finite = [](std::span<const float> v) {
-      return std::all_of(v.begin(), v.end(), [](float x) { return std::isfinite(x); });
+    o.draw_slot[i] = std::int32_t(o.draw_slots++);
+    if (p.lattice) o.lattice_slots.push_back(std::uint32_t(o.draw_slot[i]));
+    o.constant_geometry[i] = !p.lattice && !geometry_varies &&
+                             o.resident.nodes[i].geometry.kind == eval::NodeGeometry::Kind::Path &&
+                             o.resident.nodes[i].geometry.path != nullptr;
+  }
+  o.overlay_resident = overlay_resident;
+  if (o.order_static && !overlay_resident) {
+    // The static paint walk (Impl::walk). A node whose paint step never varies keeps the resident
+    // scene's visibility at every instant (nothing else writes it).
+    std::vector<char> visibility_varies(count, 0);
+    for (std::uint32_t s = 0; s < e.order.size(); ++s)
+      if (e.order[s].kind == detail::EvalStep::Kind::Paint && o.varies->step_ever(s))
+        visibility_varies[e.order[s].node] = 1;
+    o.run_starts.push_back(0);
+    auto flush = [&] {
+      if (o.run_nodes.size() == o.run_starts.back()) return;
+      o.walk.push_back({Impl::Walk::Kind::Run, std::uint32_t(o.run_starts.size() - 1), 0});
+      o.run_starts.push_back(std::uint32_t(o.run_nodes.size()));
     };
-    for (const Draw2& d : *block)
-      o.resident_finite = o.resident_finite && finite(d.transform) && (!d.scene_map || finite(*d.scene_map));
-    for (const Draw2& d : *block)
-      if (d.geometry.path)
-        o.counts.resident_record_bytes += d.geometry.path->verbs.size() + d.geometry.path->points.size() * sizeof(Vec2);
-    o.resident_block = std::move(block);
+    std::vector<std::pair<std::uint32_t, std::size_t>> open_checks;  // (paint list end, walk item)
+    const auto& list = o.paint_list;
+    for (std::uint32_t x = 0; x <= list.size(); ++x) {
+      while (!open_checks.empty() && open_checks.back().first == x) {  // a checked subtree ends here
+        flush();
+        o.walk[open_checks.back().second].end = std::uint32_t(o.walk.size());
+        open_checks.pop_back();
+      }
+      if (x == list.size()) break;
+      const std::uint32_t i = list[x].node;
+      const eval::NodePrep& p = e.nodes[i];
+      const bool draws = p.draws_2d() && p.embedding == schema::Embedding::Screen;
+      if (visibility_varies[i]) {
+        flush();
+        open_checks.emplace_back(list[x].end, o.walk.size());
+        o.walk.push_back({Impl::Walk::Kind::Check, i, 0});
+        continue;
+      }
+      if (!o.resident.nodes[i].visible) {  // hidden at every instant: its subtree never draws
+        x = list[x].end - 1;
+        continue;
+      }
+      if (!draws) continue;
+      if (o.record_resident[i]) {
+        o.run_nodes.push_back(i);
+      } else {
+        flush();
+        o.walk.push_back({Impl::Walk::Kind::Node, i, 0});
+      }
+    }
+    flush();
   }
-  if (overlay_resident) {
-    detail::EvaluatedScene* scenes[1] = {&o.resident};
-    const std::int64_t times[1] = {o.resident_time};
-    detail::Writer w(o, scenes, times, false);
-    o.resident_overlay = w.overlay_step(o.resident);
-    for (const auto& [node, time] : w.unresolved()) o.resident_overlay_unresolved.push_back(node);
+  // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
+  // from the resident scene.
+  o.place.assign(count, -1);
+  o.no_place.assign(count, -1);
+  for (std::uint32_t s : o.varies->ever()) {
+    const std::uint32_t i = e.order[s].node;
+    if (o.place[i] < 0) o.place[i] = 0;
   }
-  o.resident.in_frame.clear();  // the records' framed products: published empty (D6)
+  for (std::uint32_t i = 0; i < count; ++i)
+    if (o.place[i] >= 0) {
+      o.place[i] = std::int32_t(o.owned.size());
+      o.owned.push_back(i);
+    }
+  detail::check_place(o.place, o.owned.size());
+  o.resident.in_frame.clear();  // the scene maps' framed products: published empty (D6)
+  o.resident_set = std::make_shared<detail::Resident>(count, o.run_starts.empty() ? 0 : o.run_starts.size() - 1);
   o.stages.records_ms = ms_since(t);
 
   o.counts.nodes = std::uint32_t(count);
   o.counts.steps = std::uint32_t(e.order.size());
   o.counts.varying_steps = std::uint32_t(o.varies->ever().size());
   for (std::uint32_t i = 0; i < count; ++i) o.counts.varying_nodes += o.varies->node_varies(i);
+  for (std::uint32_t i = 0; i < count; ++i) o.counts.resident_nodes += o.record_resident[i];
   o.counts.paint_order_static = o.order_static;
-  o.counts.overlay_resident = o.resident_overlay != nullptr;
+  o.counts.overlay_resident = o.overlay_resident;
+  o.counts.memo_nodes = o.geometry_slots;
   o.counts.resident_scene_bytes = scene_bytes(o.resident);
+  return out;
+}
+
+namespace detail {
+
+ResidentView::ResidentView(const OpenedScene::Impl& o) {
+  shell.time = o.resident.time;
+  shell.reads = o.resident.reads;
+  shell.has_read = o.resident.has_read;
+  view = std::make_unique<Scene>(shell, std::span<const eval::EvaluatedNode>(o.resident.nodes),
+                                 std::span<const std::int32_t>(o.no_place));
+}
+
+}  // namespace detail
+
+SlotCounts OpenedScene::slot_counts() const {
+  std::uint64_t epoch = 0;
+  const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
+  SlotCounts c;
+  c.made = impl_->slots_made.load(std::memory_order_relaxed);
+  c.dropped = impl_->slots_dropped.load(std::memory_order_relaxed);
+  c.draws = impl_->slots_draws.load(std::memory_order_relaxed);
+  c.paths = impl_->slots_paths.load(std::memory_order_relaxed);
+  c.emptied = impl_->resident_emptied.load(std::memory_order_relaxed);
+  c.held_draws = r->draws.load(std::memory_order_relaxed);
+  c.held_paths = r->paths.load(std::memory_order_relaxed);
+  return c;
+}
+
+void OpenedScene::empty_slots() const {
+  const std::size_t runs = impl_->run_starts.empty() ? 0 : impl_->run_starts.size() - 1;
+  auto fresh = std::make_shared<detail::Resident>(impl_->e->nodes.size(), runs);
+  std::shared_ptr<detail::Resident> old;  // freed outside the lock, when no frame holds it
+  std::lock_guard lock(impl_->resident_mutex);
+  old = std::move(impl_->resident_set);
+  impl_->resident_set = std::move(fresh);
+  impl_->resident_epoch.fetch_add(1, std::memory_order_release);
+  impl_->resident_emptied.fetch_add(1, std::memory_order_relaxed);
+}
+
+RealizedSlots OpenedScene::realized() const {
+  std::uint64_t epoch = 0;
+  const std::shared_ptr<detail::Resident> r = impl_->generation(epoch);
+  RealizedSlots out;
+  out.pin = r;  // the pointers below are into this generation
+  for (std::size_t i = 0; i < r->count; ++i) {
+    if (const detail::NodeRecords* x = r->records[i].get())
+      for (const Draw2& d : x->draws) {
+        out.draws.push_back(&d);
+        if (d.geometry.path) out.paths.push_back(d.geometry.path.get());
+      }
+    if (const detail::ConstantGeometry* g = r->geometry[i].get())
+      if (g->ref && g->ref->path) out.paths.push_back(g->ref->path.get());
+  }
   return out;
 }
 

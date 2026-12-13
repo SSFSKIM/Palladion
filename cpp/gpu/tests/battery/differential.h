@@ -35,6 +35,9 @@ struct GenGraph {
 };
 
 GenGraph generate(uint32_t seed, const GenOptions&);
+// Differential's graphs for one seed: generate(seed * 8 + k) for k < 6, less any graph of no pass, counted in `dropped`
+// (each of the generator's steps can find nothing live to use, and a device refuses to record a graph of no pass).
+std::vector<GenGraph> seedGraphs(uint32_t seed, const GenOptions&, uint32_t& dropped);
 
 struct GenPipelines {
     explicit GenPipelines(Device&);
