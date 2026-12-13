@@ -2221,6 +2221,12 @@ RecordingImpl::~RecordingImpl() {
 
 void RecordingImpl::callerReleased() {
     if (!dev) return;
+    // As the destructor does: the lists' native recordings end before anything they reference is released, outside the
+    // device's lock. Nothing else touches them now: the caller's handles are all gone, so no thread may use a List of
+    // this recording (gpu.h: its lists go with its last handle) or submit it (a SegmentRef holds a handle); a submitted
+    // list's native recording has moved to its submission, which holds it.
+    for (auto& l : lists_)
+        if (l) l->discardNative();
     Deferred d;
     {
         DeviceLock l(dev->m_);
