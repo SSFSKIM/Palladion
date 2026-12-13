@@ -31,11 +31,13 @@ def test_change_decimal_to_value_writes_the_value_tracker(fake) -> None:
     s.timeline = Sequential(ChangeDecimalToValue(d, 50.5), Wait(0.5))
     v = d.value_tracker
     assert v is not None and v.node.base("value")[0] == 1.0  # it shows the same value until it starts
-    written = tracker_tracks(s.to_wire())
+    wire = s.to_wire()
+    written = tracker_tracks(wire)
     assert [b for _, b in written] == [(1.0, 0.0)]  # the one write is the value tracker's, the one key
     got = d.get_value()
     assert got.op == Op.Read and got.owner.node is v.node and got.owner.component == 0
-    assert not any(g.node._clips for g in d._glyphs)  # the slots only follow it
+    m = Model(wire)
+    assert not any(m.types[n] != "Tracker" for n, _ in m.tracks)  # the slots only follow it
 
 
 def test_changing_decimal_traces_its_function(fake) -> None:
