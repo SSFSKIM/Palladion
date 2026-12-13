@@ -534,6 +534,9 @@ if [ "$gpu" = metal ]; then
      "${BASH_REMATCH[1]}" != "${BASH_REMATCH[2]}" ]] || fail "the probe's salts: $p"
   [[ "$o" == *"salt A 100 ms, salt B 100 ms, salt A again 1 ms: A still warm: uninformative"* ]] || fail "the probe's verdict: $o"
   [ ! -e "$af" ] || fail "the probe left the arm's folder"
+  [[ "$o" == *"archive arm, after its processes: Apple's cache emptied, removed: com.apple.metal ("* &&
+     "$o" == *"eviction probe, after its processes: Apple's cache emptied, removed: com.apple.metal ("* ]] \
+    || fail "the removals at the arm's and the probe's ends say what went: $o"
   o="$(STUB_EVICT=1 cost)" || fail "the eviction probe, evicting: $o"
   [[ "$o" == *"salt A again 100 ms: A cold again: eviction exists and the variable is honoured"* ]] || fail "an eviction: $o"
   pass

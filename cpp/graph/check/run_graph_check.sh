@@ -609,7 +609,12 @@ if [ "$executor" = metal ]; then
       rc=1
     fi
   fi
-  remove_apple_folder || rc=1
+  if remove_apple_folder; then
+    echo "graph-cost $executor archive arm, after its processes: Apple's cache emptied, removed: $apple_emptied" |
+      tee -a "$out/graph-cost.log"
+  else
+    rc=1
+  fi
   apple_active=""
   shared_listing after
 fi
@@ -662,7 +667,12 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
       probe_ms+=("$t")
       apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" || { rc=1; break; }
     done
-    remove_apple_folder || rc=1
+    if remove_apple_folder; then
+      echo "graph-cost $executor eviction probe, after its processes: Apple's cache emptied, removed: $apple_emptied" |
+        tee -a "$out/graph-cost.log"
+    else
+      rc=1
+    fi
   else
     rc=1
   fi
