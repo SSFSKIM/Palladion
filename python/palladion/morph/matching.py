@@ -121,7 +121,6 @@ straight).
 from __future__ import annotations
 
 from contextvars import ContextVar
-
 from dataclasses import dataclass
 
 import numpy as np
@@ -141,10 +140,10 @@ from .morphing import Morphing, child_key
 _MEMBER_KEYWORDS = ("run_time", "rate_func", "lag_ratio", "path_arc", "path_arc_axis", "reverse_rate_function")
 
 
-
 # The compile running now (`Scene._to_wire` sets a new token for each): a matching transform's shape
 # maps are made once per compile and read by its hand-over and by the scene-list model alike.
 COMPILE: ContextVar = ContextVar("palladion_matching_compile", default=None)
+
 
 def shape_key(mobject):
     """Manim's `TransformMatchingShapes.get_mobject_key` of `mobject` as it stands in
