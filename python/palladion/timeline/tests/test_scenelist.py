@@ -735,3 +735,30 @@ def test_the_public_seam_is_the_model_s_own_functions() -> None:
         SLm._apply = real
     assert seen == [("ev", scene, plans, 10)]
     assert SLm.is_scene_add(object()) is False and SLm.is_scene_remove(object(), True) is False
+
+
+def test_start_run_is_the_state_run_sets_before_its_first_event() -> None:
+    """V5's producer starts the lists with `start_run(timeline, guard=True)` and then applies
+    events itself: `run` sets its start state through the same method, with the guard it was
+    given, so the producer's start is the compile's guarded start by construction."""
+    from palladion.timeline import scenelist as SLm
+
+    calls = []
+    real = SLm.SceneList.start_run
+
+    def spy(self, timeline, *, guard=False, marks=None):
+        calls.append((timeline, guard, marks))
+        return real(self, timeline, guard=guard, marks=marks)
+
+    scene = SLm.SceneList()
+    try:
+        SLm.SceneList.start_run = spy
+        assert SLm.run(scene, None, guard=True) == []
+    finally:
+        SLm.SceneList.start_run = real
+    assert calls == [(None, True, None)]
+    assert scene._guarded is True and scene._open == set() and scene._fg_start == [] and scene._marks is None
+    fresh = SLm.SceneList()
+    fresh.start_run(None, guard=True, marks={})
+    assert (fresh._guarded, fresh._open, fresh._pads, fresh._reversed, fresh._fg_start, fresh._marks) == \
+        (True, set(), {}, {}, [], {})

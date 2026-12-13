@@ -225,6 +225,22 @@ class SceneList:
         self.applied: _Order | None = None  # the events of the last `run` that marked, and the tree's order of them
 
     # -- the public seam (V5's call producer drives the lists event by event) ------------
+    def start_run(self, timeline, *, guard: bool = False, marks: dict | None = None) -> None:
+        """Set the state a run of `timeline` keeps on these lists before its first event, as
+        `run` sets it (`run` calls this): `guard` (a play the model does not port raises
+        `Unported` at its begin, as the compile runs it), the guard's records kept across
+        runs, the plays another may be open beside, the foreground entries before the
+        timeline with their families, and `marks` (`run`'s)."""
+        self._guarded = guard
+        # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
+        # (a replay) see what earlier ones marked
+        self._pads, self._reversed = getattr(self, "_pads", {}), getattr(self, "_reversed", {})
+        self._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
+        # the foreground entries before the timeline, each with its family then (what a stop's
+        # foreground entries come from: `_run`)
+        self._fg_start = [(f, self.family(f)) for f in self.foreground_mobjects]
+        self._marks = marks
+
     def apply_event(self, event: "Event", plans: dict, fps: float) -> None:
         """Apply one event of a play (`Event`: its begin, a frame's activations, or its
         finish) to these lists, as `run` does in order; `plans` is the caller's dict, kept
@@ -1738,18 +1754,11 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     a frame is ordered by them."""
     order = _Order(timeline, fps, solved)
     scene.contradicted = list(order.contradicted)  # the Pars ordered by the tree's windows (`Contradicted`)
-    scene._guarded = guard
-    # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
-    # (a replay) see what earlier ones marked
-    scene._pads, scene._reversed = getattr(scene, "_pads", {}), getattr(scene, "_reversed", {})
-    scene._open = _under_par(timeline)  # `_guard`'s: plays another play may be open beside
+    scene.start_run(timeline, guard=guard)
     if not order.events:
         return []
     check = check_order and order.concurrent
     entries, foreground = list(scene.mobjects), list(scene.foreground_mobjects)
-    # the foreground entries before the timeline, each with its family then (what a stop's
-    # foreground entries come from: `_run`)
-    scene._fg_start = [(f, scene.family(f)) for f in foreground]
     scene._marks = marks
     if marks is not None:
         scene.applied = order
