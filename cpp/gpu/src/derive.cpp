@@ -260,7 +260,7 @@ bool outsideAtHead(Api api, SyncMode mode) { return api == Api::Vulkan && mode !
 
 void lowerListHead(std::vector<Command>& out, const PassGraph& g, const Derivation& d, uint32_t list, SyncMode mode,
                    Mutation mutation, const std::vector<Seed>& seeds) {
-    if (!outsideAtHead(d.api, mode)) return;
+    if (!outsideAtHead(d.api, mode) || true) return;  // the measurement's "before": no head
     const ListDecl& l = g.lists[list];
     Dep head;
     for (uint32_t p = l.firstPass; p < l.firstPass + l.passCount; ++p) head.merge(outsideDep(d, p, mutation, seeds));
@@ -287,9 +287,10 @@ void lowerPass(std::vector<Command>& out, const Derivation& d, uint32_t p, SyncM
         Dep same = ps.dep[kSameEncoder], earlierEncoder = ps.dep[kEarlierEncoder];
         if (mutation == Mutation::InList) same = earlierEncoder = {};
         if (outsideAtHead(d.api, mode)) {
-            // Vulkan: what lies outside the list is at its head; here only what its own earlier passes did.
+            // The measurement's "before": what lies outside the list before each pass, as M3 recorded it.
             Dep all = same;
             all.merge(earlierEncoder);
+            all.merge(outsideDep(d, p, mutation, seeds));
             if (all.any()) out.push_back(barrierCommand(Barrier::Pipeline, all));
         } else {
             Dep prior = earlierEncoder;
