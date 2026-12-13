@@ -441,6 +441,9 @@ struct SegLedger {
     uint64_t recording = 0;  // the recording's id
     std::vector<Serial> serial;
     std::vector<Verdict> verdict;
+    // Accepted as already Invalidated (empty: gpu.h, Outcome): known bad at submit, while its verdict stays Pending
+    // until its event, so that Recording::settled and the Readback hook's wait see its hook as not yet returned.
+    std::vector<uint8_t> emptyAtSubmit;
     int32_t stoppedAt = INT32_MAX;  // its first segment that will never be submitted (the recording stopped there)
 };
 
@@ -3386,6 +3389,7 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             r->ledger->recording = r->id_;
             r->ledger->serial.assign(g.segments.size(), 0);
             r->ledger->verdict.assign(g.segments.size(), Verdict::Pending);
+            r->ledger->emptyAtSubmit.assign(g.segments.size(), 0);
             r->timestamps.assign(g.passes.size(), 0);
             r->timestampSerial.assign(g.passes.size(), 0);
             for (uint32_t i = 0; i < g.lists.size(); ++i) {
@@ -3817,7 +3821,8 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
         std::set<const SegLedger*> emptyRecordings;
         std::vector<char> emptyOf(refs.size(), 0);
         auto doomed = [&](const SegRef& w) {
-            return w && (w.verdict() == Verdict::Bad || w.neverSubmitted() || emptyHere.count({w.ledger.get(), w.seg}));
+            return w && (w.verdict() == Verdict::Bad || w.ledger->emptyAtSubmit[size_t(w.seg)] || w.neverSubmitted() ||
+                         emptyHere.count({w.ledger.get(), w.seg}));
         };
         size_t refIndex = 0;
         for (const SegmentRef& ref : refs) {
@@ -4027,8 +4032,8 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 if (!emptyOf[ri]) continue;
                 auto r = static_cast<RecordingImpl*>(refs[ri].recording.get())->shared_from_this();
                 const uint32_t seg = refs[ri].segment;
-                r->ledger->verdict[seg] = Verdict::Bad;  // its recording is poisoned at its delivery, behind its earlier
-                settleBad(*r, seg);                      // segments, which complete as they would have
+                r->ledger->emptyAtSubmit[seg] = 1;  // its verdict at its event; its recording is poisoned there, behind
+                settleBad(*r, seg);                 // its earlier segments, which complete as they would have
                 if (r->live() && r->submittedCount < r->segs.size())
                     r->stop(RecordingState::Refused,
                             "segment " + std::to_string(seg) + " was invalidated at submit: what it reads failed or "
