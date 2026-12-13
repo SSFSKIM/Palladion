@@ -54,5 +54,27 @@ ABSENT='lavapipe' expect 0 "$hw" ${others[@]+"${others[@]}"}
 # With no selection and a driver that is there, lavapipe runs beside the host's other executors.
 expect 0 '^ran lavapipe$' ${others[@]+"${others[@]}"} PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
+# The job gpu-driver-cases (ci/jobs.d/n2.toml) sets what its cases need in its own line, since the gate carries no
+# environment: its line, run with a stand-in binary that prints what reached it, must hand it the variable and the filter.
+root="$(cd "$here/../../.." && pwd)"
+printf '#!/bin/sh\necho "cases $PALLADION_GPU_DRIVER_CASES filter $GTEST_FILTER on $PALLADION_GPU_EXECUTOR"\n' > "$tmp/fake-env"
+chmod +x "$tmp/fake-env"
+if ! line="$(python3 -c 'import sys, tomllib
+print(next(j["run"] for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["name"] == "gpu-driver-cases"))' \
+  "$root/ci/jobs.d/n2.toml")"; then
+  echo "FAIL: no job gpu-driver-cases in ci/jobs.d/n2.toml" >&2
+  fail=1
+else
+  if [ "$(uname -s)" = Darwin ]; then hwExec=metal; else hwExec=vulkan; fi
+  line="${line//cpp\/gpu\/testkit\/run_battery.sh/$here/run_battery.sh}"
+  line="${line//build\/release\/cpp\/gpu\/tests\/pld_gpu_battery/$tmp/fake-env}"
+  out="$(env -u PALLADION_GPU_DRIVER_CASES -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_LAVAPIPE_ICD \
+    PALLADION_BATTERY_EXECUTORS=$hwExec PALLADION_ARTIFACTS="$tmp/out" TMPDIR="$tmp" bash -c "$line" 2>&1)"
+  if [ "$?" != 0 ] || ! grep -qE "^cases 1 filter VkCopyOrder\.\* on $hwExec\$" <<<"$out"; then
+    echo "FAIL: gpu-driver-cases' line does not hand the binary PALLADION_GPU_DRIVER_CASES=1 and the filter; output:" >&2
+    sed 's/^/  /' <<<"$out" >&2
+    fail=1
+  fi
+fi
 expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
 exit "$fail"

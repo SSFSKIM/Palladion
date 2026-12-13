@@ -61,3 +61,16 @@ hosts = ["linux"]
 needs = ["build"]
 run = 'tools/bootstrap --require-extra cpu-vulkan && PALLADION_MUTATION_VALIDATION=1 PALLADION_BATTERY_EXECUTORS=lavapipe cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+# On demand (no group: `tools/gate run build gpu-driver-cases --host l4`; issue #343): a copy read too early on the
+# L4's driver, in bare Vulkan (cpp/gpu/tests/battery/vk_copy_order_test.cpp, the VkCopyOrder cases: no part of the
+# layer), the base and its one-change variants, each on a device of its own, without validation. Every Vulkan executor
+# of the host runs them (Metal skips them): the L4's GPU, and KosmicKrisp on the mini. The line sets the variable and
+# the filter itself (the gate carries no environment). A wrong variant fails the job by design; the log's table (each
+# variant's words read, its verdict and the verdict registered as expected on the L4's driver) is the result.
+name = "gpu-driver-cases"
+hosts = ["l4", "mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_DRIVER_CASES=1 GTEST_FILTER="VkCopyOrder.*" cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 15
