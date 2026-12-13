@@ -92,7 +92,9 @@ animation that plays on it, and the animation's copies may run them):
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
   compile places no hold over them (so the updater would step through them; the solve
   route places them); an updater that writes what an animation writes while nothing holds its own
-  updaters (which of the two a frame shows is not decided here).
+  updaters (which of the two a frame shows is not decided here); a stateful write under frozen
+  copies that Manim holds past where this build resumes it (a group shorter than its play,
+  which Manim finishes only at the play's end; `_refuse_short_hold`).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 - A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
@@ -119,6 +121,10 @@ animation that plays on it, and the animation's copies may run them):
   attachment's frame. It is seen where the value in force differs from the function's
   first write (an absolute follower attached away from its target). Head 2 removes it
   under `frame_clock="manim"`.
+- A stateless follower under frozen copies shorter than their play (`AnimationGroup(Indicate(x))`
+  beside a longer member) follows again from the group's end, where Manim holds it to the
+  play's end, and equals the release from there (`shorter_holder.out` and
+  `shorter_holder_build.out`, case (d), in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
 
 **Named differences past a model stop**, in a stateful or foreign write only:
 
@@ -2381,6 +2387,7 @@ def emit(compiler, handles) -> None:
         gaps = _gaps(compiler, clock, pw)
         upd = _who(w, pw.fns)
         _refuse_unplaced_hold(compiler, clock, pw, gaps, upd)
+        _refuse_short_hold(compiler, clock, pw, gaps, upd)
         ivs = _between(clock, pw.start, pw.end, gaps)
         _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
@@ -3106,8 +3113,11 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
     that only a span over a cluster of leaves the tree does not order against one another
     and whose starts it does not prove equal covers (`_unproved`): where the solve was
     read, V3's `suspension_spans` gives such a cluster the union of its solved intervals,
-    which ends at the latest leaf's end, while Manim resumes the updater when the first of
-    them finishes (`unplaced_holds.out` in
+    which ends at the latest leaf's end, while Manim resumes the updater where it finishes a
+    holder: every member of one play, or of a group, at the play's or the group's end (R3,
+    R4 of `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`), and a
+    `Succession`'s member at its own end, a hand-off that resumes the updater while another
+    holder still plays (R5, R1; `unplaced_holds.out` in
     `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`); without the solve, no span
     (or a live play's drop may cover them: the check knows only that no span names them).
     Refused where two or more are left, listing each, before the write's pieces are checked
@@ -3123,6 +3133,105 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
         f"{_and([f'{_play(g)} at {_where(g.site)}' for g in left])}: these hold {pw.h!r}'s updaters, and this "
         "build places no hold over them. Put the animations listed in one Sequential, in the order they should "
         "play, with no .at or .until on any of them.")
+
+
+def _release_finish(compiler, clock: _Clock, g):
+    """Where the release finishes frozen holder `g`, which resumes its object's updaters
+    (V3's suspension runs, R3 to R5, `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`):
+    a `Succession`'s member at its own end, the last included (R5); a member of an
+    `AnimationGroup` when its group finishes (R4), so a group that is itself a `Succession`'s
+    member finishes `g` at the group's end; anything else at the end of its play, the root
+    child that holds it (R3; `Compiler.root_child`), which no member's finish outlasts. A
+    `_Pt`, or None where the tree does not place `g`."""
+    from palladion.timeline.animation import played
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    try:
+        child = played(compiler.root_child(g))
+    except ValueError:
+        return None
+    x = played(g)
+    while x is not child:
+        p = clock.parent.get(id(x))
+        if p is None:
+            return None
+        if isinstance(p, Succession):
+            return _Pt(x, "end")
+        if not isinstance(p, AnimationGroup):
+            break
+        x = p
+    return _Pt(child, "end")
+
+
+def _solved_at(compiler, pt: _Pt):
+    """`pt`'s solved frame (`Compiler.solved_frame`; an edge of a span `suspension_spans`
+    gave, by its interval), or None where the compile cannot answer it (no solve read and the
+    tree does not prove the frame, or no interval)."""
+    from palladion.timeline import solve
+
+    if pt.item is None:
+        return None
+    try:
+        return compiler.solved_frame(pt.iv if pt.iv is not None else pt.item, pt.which)
+    except solve.NoSolverAnswered:  # a build with no solver: refused as the compile refuses it
+        raise
+    except (ValueError, solve.SolverMissing):
+        return None
+
+
+def _no_later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
+    """Whether `a` is proved no later than `b`: by the tree (`_Clock.le`), else by the solved
+    frames (`_solved_at`). False where neither tells."""
+    if clock.le(a, b):
+        return True
+    fa, fb = _solved_at(compiler, a), _solved_at(compiler, b)
+    return fa is not None and fb is not None and fa <= fb
+
+
+def _later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
+    """Whether `a` is proved later than `b`, by the times the tree fixes or the solved frames."""
+    ta, tb = clock.time(a), clock.time(b)
+    if ta is not None and tb is not None:
+        return ta > tb
+    fa, fb = _solved_at(compiler, a), _solved_at(compiler, b)
+    return fa is not None and fb is not None and fa > fb
+
+
+def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
+    """A stateful write (`_Planned.stateful`) under a frozen holder (`_kind`) whose
+    suspension the release ends later than this build does: the build resumes the write
+    where the span `_gaps` took for the holder ends (the holder's own end, or its cluster's;
+    where no span took it, nothing holds the write past the holder's end), while the release
+    resumes it where it finishes the holder (`_release_finish`), and the offset carried from
+    there on never recovers (`shorter_holder.out` and `shorter_holder_build.out` in
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, case (c)). Refused unless the
+    release's finish is proved no later than the build's end (`_no_later`), so a shape whose
+    finish or times this build cannot tell is refused too (a holder anchored inside its play,
+    on the windows route). The remedy, the holder in a play of its own, ends its play with
+    it, and matches the release per frame but for the named zero step at a wait's entry (the
+    same runs, case (c-ii)). A stateless follower is right again from the play's end and
+    builds (this module's named differences)."""
+    if not pw.stateful:
+        return
+    for g, giv in pw.splits:
+        if _kind(g, pw.h.node) != "frozen":
+            continue
+        ends = [b for _, b, items in gaps if any(x is g for x in items)]
+        built = ends[-1] if ends else _Pt(g, "end", giv)
+        finish = _release_finish(compiler, clock, g)
+        if finish is not None and _no_later(compiler, clock, finish, built):
+            continue
+        if finish is None:
+            where = ", whose finish in Manim this build cannot tell"
+        else:
+            where = f", which Manim resumes only at the end of {_play(finish.item)} at {_where(finish.item.site)}"
+            if not _later(compiler, clock, finish, built):
+                where += f", an instant this build cannot order against the end of {_play(g)}"
+        raise UpdaterRefused(
+            f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {pw.write.handle!r}'s {pw.write.prop} from "
+            f"state it carries from frame to frame, and {_play(g)} at {_where(g.site)} holds {pw.h!r}'s "
+            f"updaters{where}: this build does not yet place the updater's suspension where Manim ends it. Put "
+            f"{_play(g)} at {_where(g.site)} in a play of its own, a child of the scene's root Sequential.")
 
 
 def _and(names: list) -> str:

@@ -2574,8 +2574,11 @@ def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds
     together and a later third), two anchored apart inside a `Parallel`, and two whose
     anchors overlap. Each is refused listing the groups; the groups put in one `Sequential`,
     in the order they should play, with no anchor, build and solve (evaluated). Refused even
-    where the solve spans the cluster: Manim resumes the updater at the first suspender's
-    finish, before the cluster's latest end (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/unplaced_holds.out`)."""
+    where the solve spans the cluster: Manim finishes every member of one play at the play's
+    end (R3 of `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`), but the
+    later group written as a `Succession`'s member is finished at its own end, a hand-off that
+    resumes the updater before the cluster's latest end while the longer group still plays
+    (R5, R1; `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/unplaced_holds.out`)."""
     lengths = {"pair": [2, 1], "three": [2, 2, 1], "pinned": [1, 1], "pinned-overlap": [2, 1]}[case]
     pins = {"pinned": [1, 3], "pinned-overlap": [1, 2]}.get(case)
 
@@ -2594,6 +2597,151 @@ def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds
     e.add_updater(mover())
     ev = golden.Evaluated(pld_ir, scene(e, timeline=Sequential(Sequential(*groups(e, False)), Wait(0.5))), tmp_path)
     assert len(ev.frames) == FPS * (sum(lengths) + 0.5) + 1
+
+
+# The scenes of `shorter_holder.py` and `shorter_holder_build.py` in
+# `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`: x carries the updater, y moves for
+# two seconds beside the holder, a wait follows.
+
+def _advance(m, dt):
+    m.shift(C.RIGHT * dt)
+
+
+def _short(x, y, holder=None, shape="play"):
+    """`Sequential(Parallel(holder, y's two-second move), Wait(1))`, the holder by default
+    `AnimationGroup(Indicate(x, run_time=1))`; `shape` "own play" puts the holder in a play of
+    its own (the refusal's remedy)."""
+    g = holder if holder is not None else AnimationGroup(Indicate(x, run_time=1))
+    move = y.animate(run_time=2).shift(C.RIGHT)
+    if shape == "own play":
+        return Sequential(g, move, Wait(1))
+    return Sequential(Parallel(g, move), Wait(1))
+
+
+def _short_scene(timeline_of, fn=_advance):
+    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    x.add_updater(fn)
+    return scene(x, y, timeline=timeline_of(x, y))
+
+
+def _short_text(g="AnimationGroup", unordered="", written="<Dot key='x'>"):
+    """The refusal of a stateful write under frozen holder `g` that Manim finishes at its
+    play's end, `unordered` the clause where this build cannot order the two ends."""
+    return _site(f"the updater _advance, attached to <Dot key='x'> at @, steps {written}'s translation from state it "
+                 f"carries from frame to frame, and {g} at @ holds <Dot key='x'>'s updaters, which Manim resumes only "
+                 f"at the end of Parallel at @{unordered}: this build does not yet place the updater's suspension "
+                 f"where Manim ends it. Put {g} at @ in a play of its own, a child of the scene's root Sequential.")
+
+
+def test_a_stateful_write_under_a_group_shorter_than_its_play_is_refused_and_the_remedy_builds(
+        suspending, pld_ir, tmp_path):
+    """Case (c) of the shorter-holder runs: Manim finishes the group only at its play's end,
+    2 s, where this build would resume the step from the group's own end, 1 s, and the offset
+    never recovers. Refused, with the one remedy; the remedy as worded (case (c-ii)) builds
+    and matches the release per frame (`shorter_holder.out`) through the play's end, from
+    which Manim's zero step at the wait's entry, a named difference, keeps it a frame
+    behind."""
+    with pytest.raises(UpdaterRefused, match=_short_text()):
+        _short_scene(_short).to_wire()
+    ev = golden.Evaluated(pld_ir, _short_scene(lambda x, y: _short(x, y, shape="own play")), tmp_path)
+    release = [0.0] * 11 + [round(0.1 * k, 4) for k in range(1, 20)]  # (c-ii), t 0.0 .. 2.9
+    assert [round(x(ev, "x", k), 4) for k in range(30)] == release
+    assert x(ev, "x", 30) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
+
+
+@pytest.mark.parametrize("shape", ["nested group", "lagged", "brief", "after a wait inside the play",
+                                   "anchored early", "another object's write"])
+def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending, shape, request):
+    """Every frozen holder that is no `Succession`'s member is finished at its play's end
+    (R3, R4), whatever it is nested in: a group inside a group, a `LaggedStart`, a hold that
+    rounds to no frames (no span here, two seconds of hold in Manim), a group after a wait in
+    a `Sequential` inside the play, one anchored to end before the play does; and a captured
+    write of another object stops with the carrier's updaters all the same. The anchored one
+    is told by its solved frames (the solve needs `pld-ir`)."""
+    if shape == "anchored early":
+        request.getfixturevalue("pld_ir")
+    def holder(x, y):
+        return {"nested group": lambda: AnimationGroup(AnimationGroup(Indicate(x, run_time=1))),
+                "lagged": lambda: LaggedStart(Indicate(x), Wait(0.5), lag_ratio=1),
+                "brief": lambda: AnimationGroup(Wait(0.01), group=x),
+                "anchored early": lambda: AnimationGroup(Indicate(x, run_time=1)).at(0.5)}.get(
+            shape, lambda: AnimationGroup(Indicate(x, run_time=1)))()
+
+    g = {"lagged": "LaggedStart"}.get(shape, "AnimationGroup")
+    if shape == "after a wait inside the play":
+        timeline_of = lambda x, y: Sequential(Parallel(Sequential(Wait(0.5), holder(x, y)),  # noqa: E731
+                                                       y.animate(run_time=2).shift(C.RIGHT)), Wait(1))
+    else:
+        timeline_of = lambda x, y: _short(x, y, holder(x, y))  # noqa: E731
+    if shape == "another object's write":
+        x, y, inc = dot("x"), dot("y", (-2.0, -1.0, 0.0)), dot("inc", (0.0, -2.0, 0.0))
+
+        def _advance(m, dt):  # the same name, for the same message
+            inc.shift(C.RIGHT * dt)
+
+        x.add_updater(_advance)
+        with pytest.raises(UpdaterRefused, match=_short_text(written="<Dot key='inc'>")):
+            scene(x, y, inc, timeline=timeline_of(x, y)).to_wire()
+        return
+    with pytest.raises(UpdaterRefused, match=_short_text(g)):
+        _short_scene(timeline_of).to_wire()
+
+
+@pytest.mark.parametrize("shape", ["as long as its play", "ending its play after a wait", "anchored to the play's end",
+                                   "its own play"])
+def test_a_frozen_holder_that_ends_its_play_builds(suspending, pld_ir, shape):
+    """A frozen holder that ends with its play is finished where this build resumes the step:
+    a group given the play's length (case (c-i), which matches the release frame for frame), a
+    group after a wait that ends the play, one anchored to end with it (the solve proves it),
+    and one in a play of its own. Each builds."""
+    g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
+    timeline_of = {
+        "as long as its play": lambda x, y: _short(x, y, AnimationGroup(Indicate(x, run_time=1), run_time=2)),
+        "ending its play after a wait": lambda x, y: Sequential(
+            Parallel(Sequential(Wait(1), g(x)), y.animate(run_time=2).shift(C.RIGHT)), Wait(1)),
+        "anchored to the play's end": lambda x, y: _short(x, y, g(x).at(1)),
+        "its own play": lambda x, y: _short(x, y, shape="own play")}[shape]
+    _short_scene(timeline_of).to_wire()
+
+
+@pytest.mark.parametrize("shape", ["first", "last", "a group's member"])
+def test_a_frozen_holder_a_succession_hands_off_is_not_refused(suspending, shape):
+    """A `Succession` finishes each member at the member's own end, the last included (R5),
+    and a group that is its member finishes its own members there (R4): where this build
+    resumes the step. A one-second group as a `Succession`'s first member, as its last after a
+    wait, and inside a group that is a `Succession`'s member, beside a longer move: each builds."""
+    g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
+    su = {"first": lambda x: Succession(g(x), Wait(1)),
+          "last": lambda x: Succession(Wait(0.5), g(x)),
+          "a group's member": lambda x: Succession(AnimationGroup(g(x), Wait(1.5)), Wait(1))}[shape]
+    _short_scene(lambda x, y: Sequential(Parallel(su(x), y.animate(run_time=3).shift(C.RIGHT)), Wait(1))).to_wire()
+
+
+def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspending, steps):
+    """Case (d): a follower carries nothing past the group, follows again from its end, where
+    Manim holds it to the play's end, and equals the release from there (a named difference):
+    it builds, split around the group."""
+    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    x.add_updater(lambda m: m.next_to(y, C.UP))
+    scene(x, y, timeline=_short(x, y)).to_wire()
+    assert len(on(steps, x.node)) == 1
+
+
+def test_a_frozen_holder_whose_end_this_build_cannot_order_against_its_plays_is_refused(suspending, pld_ir,
+                                                                                         monkeypatch):
+    """A group anchored to end with its play: with the solve, its frames prove it and it builds;
+    with no solver (the windows route) neither the tree nor a solved frame orders its end
+    against the play's, and it is refused, saying so, never building on a guess."""
+    from palladion.timeline import solve
+
+    def timeline_of(x, y):
+        return _short(x, y, AnimationGroup(Indicate(x, run_time=1)).at(1))
+
+    _short_scene(timeline_of).to_wire()
+    monkeypatch.setattr(solve, "tool", lambda: None)
+    with pytest.raises(UpdaterRefused, match=_short_text(
+            unordered=", an instant this build cannot order against the end of AnimationGroup")):
+        _short_scene(timeline_of).to_wire()
 
 
 def _manim_clock(text: str) -> str:
