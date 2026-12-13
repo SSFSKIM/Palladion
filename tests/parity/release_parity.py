@@ -25,7 +25,7 @@ import numpy as np
 
 GOLDENS = Path(__file__).resolve().parent / "goldens"
 STEMS = ("release_parity_floor_step", "release_parity_floor_argument", "release_parity_forms_step",
-         "release_parity_forms_argument", "release_parity_back_to_back")
+         "release_parity_forms_argument", "release_parity_back_to_back", "release_parity_exemption")
 DIGITS = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 
 

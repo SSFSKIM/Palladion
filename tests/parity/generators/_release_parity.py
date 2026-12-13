@@ -4,15 +4,17 @@ as a `Succession`'s first or last member and inside a group, at two durations, w
 played through the pinned release's own loop. Its five goldens are written by `release_parity_floor_step.py`,
 `release_parity_floor_argument.py`, `release_parity_forms_step.py`, `release_parity_forms_argument.py` and
 `release_parity_back_to_back.py` (the floor and the forms split by the updater's write, so each file stays under the
-README's 1 MB); this module holds the grid and the runner. Runs under the pinned release's venv, never in a test:
+README's 1 MB), and `release_parity_exemption.py` (a top-level live animation of each live class with writes it does not
+make itself, the cases that reach head 1's one exemption); this module holds the grid and the runner. Runs under the pinned release's venv, never in a test:
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/release_parity_floor_step.py
 
 A case is source text, one text for both sides: each play is a list of expressions over the objects `x`, `y`, `z`,
 `w` and the names of Manim's vocabulary (`AnimationGroup`, `Succession`, `LaggedStart`, `LaggedStartMap`, `Wait`,
-`Indicate`, `FadeIn`, `VGroup`, `RIGHT`, `UP`), which the SDK spells the same; `release_parity.form(case)` gives the
-timeline as the SDK writes it, `Sequential(<play>, ..., Wait(1))`, a play of several members a `Parallel`. The
-release side plays each list with `Scene.play`, then `self.wait(1, frozen_frame=False)`.
+`Indicate`, `FadeIn`, `FadeOut`, `VGroup`, `RIGHT`, `UP`), which the SDK spells the same;
+`release_parity.form(case)` gives the timeline as the SDK writes it, `Sequential(<play>, ..., Wait(1))`, a play of
+several members a `Parallel`. The release side plays each list with `Scene.play`, then
+`self.wait(1, frozen_frame=False)`.
 
 The objects: x = Dot() at the origin, y = Dot((-2, -1, 0)), z = Dot((1, 1, 0)) (with x in `VGroup(x, z)`), w =
 Dot((0, -2, 0)); `add` lists those on the scene before the first play (x is left off where a member introduces it).
@@ -130,6 +132,26 @@ def forms_cases(writes=("step", "argument", "stroke")):
     return out
 
 
+LIVE = {  # V5's exemption: a top-level live animation, each with the writes it does not itself make
+    "Indicate": ("Indicate(x, run_time=1.5)", ("stroke", "argument")),
+    "FadeIn": ("FadeIn(x, run_time=1.5)", ("stroke", "step", "argument")),
+    "FadeOut": ("FadeOut(x, run_time=1.5)", ("stroke", "step", "argument")),
+    ".animate": ("x.animate(run_time=1.5).shift(UP)", ("stroke", "argument")),
+}
+
+
+def exemption_cases():
+    """A top-level live animation on x (1.5 s) alone, beside M at 1 s and 2 s (shorter and longer), and back to back
+    (with itself, before M, after M), with a write the class does not make itself (C3's relay of V5, 2026-12-13)."""
+    m1, m2 = ((f"M bare d={d}", CORE["M"].format(d=d)) for d in (1, 2))
+    out = []
+    for cls, (text, writes) in LIVE.items():
+        lv = (f"{cls} top-level 1.5 s", text)
+        for plays in ([[lv]], [[lv, m1]], [[lv, m2]], [[lv], [lv]], [[lv], [m1]], [[m1], [lv]]):
+            out += [case(plays, wr) for wr in writes]
+    return out
+
+
 def back_to_back_cases():
     first = core_variants("H")
     second = [b for k in CORE for b in core_variants(k, {"bare": "{m}"})]
@@ -157,7 +179,7 @@ def _run(c):
     from manim.animation.animation import Animation, prepare_animation
 
     ns = {n: getattr(manim, n) for n in ("AnimationGroup", "Succession", "LaggedStart", "LaggedStartMap", "Wait",
-                                         "Indicate", "FadeIn", "VGroup", "RIGHT", "UP")}
+                                         "Indicate", "FadeIn", "FadeOut", "VGroup", "RIGHT", "UP")}
     rows, marks, frames_calls, flags, events = [], [], [], [], []
     manim_dir = os.path.dirname(manim.__file__)
     paths: dict = {}  # id(animation) -> its index path in the case's plays ("play.item.member...")
