@@ -749,6 +749,10 @@ public:
     // Per component: the stages that wrote it (its latest producer's), and every stage a reader read it at.
     std::vector<Obligations> writes;
     std::vector<uint32_t> readerStages;
+    // Per component: what productions that never completed wrote (generations failed or dropped, some of whose
+    // segments may still be running), which every later producer's dependency names beside the latest producer's
+    // writes. Cleared when the component's memory is new.
+    std::vector<Obligations> abandoned;
     bool writesKnown = false;  // a producer has been recorded since the product's memory was made
     SegRef producer;           // Producing: the segment holding the product's last write
     uint64_t generation = 0;   // counts productions begun
@@ -1932,6 +1936,7 @@ bool ProductImpl::resize(size_t i, uint64_t bytes) {
     // New memory: nothing wrote it and nothing reads it.
     writes[i] = {};
     readerStages[i] = 0;
+    abandoned[i] = {};
     return true;
 }
 
@@ -3563,8 +3568,16 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                             if (sd.produced) {
                                 // What an earlier, failed production wrote, and what readers read meanwhile.
                                 seed.obligations = p->writes[b.component];
+                                seed.obligations.writeStages |= p->abandoned[b.component].writeStages;
+                                seed.obligations.writeAccess |= p->abandoned[b.component].writeAccess;
                                 seed.obligations.readStages = p->readerStages[b.component];
                                 if (p->producer.ledger != r->ledger) {  // once per product, not per component
+                                    // The generation it replaces, unless it completed, may have segments running.
+                                    if (p->writesKnown && p->state_ != ProductState::Complete)
+                                        for (size_t c = 0; c < p->comps_.size(); ++c) {
+                                            p->abandoned[c].writeStages |= p->writes[c].writeStages;
+                                            p->abandoned[c].writeAccess |= p->writes[c].writeAccess;
+                                        }
                                     p->state_ = ProductState::Producing;
                                     p->producer = {r->ledger, lastOfProduct.at(p.get())};
                                     ++p->generation;
@@ -4327,6 +4340,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     for (const ComponentDesc& c : p->comps_) total += alignUp(c.kind == SlotKind::Bytes ? c.bytes : textureBytes(c.texture));
     p->writes.resize(p->comps_.size());
     p->readerStages.resize(p->comps_.size());
+    p->abandoned.resize(p->comps_.size());
     p->memIds.resize(p->comps_.size());
     if (!b) {
         p->state_ = ProductState::Refused;
