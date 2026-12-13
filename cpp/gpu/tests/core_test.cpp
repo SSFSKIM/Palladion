@@ -386,6 +386,43 @@ TEST(Record, AProducerBindsEveryComponentOfItsProduct) {
     EXPECT_EQ(r2->state(), RecordingState::Recording) << r2->refusal();
 }
 
+// A kept slot read by every graph of a frame, as a renderer reads one every frame: what the layer retains of its
+// readers (to hold an overwrite until each is submitted) is bounded by the readers still pending, not by the graphs
+// that read it, with every handle kept; and the overwrite after them is accepted.
+TEST(Record, AKeptSlotsReadersRetainedAreThosePendingThroughThousandsOfCarries) {
+    Fixture f;
+    auto frame = f.admit();
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    const PassGraph writer = w.build();
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true, rd.slot(c).kept = true;
+    rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+    const PassGraph reader = rd.build();
+    std::vector<std::shared_ptr<Recording>> kept;
+    kept.push_back(f.record(frame, writer));
+    ASSERT_NE(f.submitAll(kept.back()), 0u);
+    f.t->completeAll();
+    size_t most = 0;
+    for (int i = 0; i < 3000; ++i) {
+        kept.push_back(f.record(frame, reader));
+        ASSERT_EQ(kept.back()->state(), RecordingState::Recording) << kept.back()->refusal();
+        most = std::max(most, detail::retainedReaders(*frame));
+        ASSERT_NE(f.submitAll(kept.back()), 0u);
+        f.t->completeAll();
+    }
+    EXPECT_LE(most, 1u) << "retained readers grew with the graphs that read the slot";
+    Builder ow;
+    const uint32_t o = ow.scratch(256, 9);
+    ow.slot(o).carried = true;
+    ow.compute({{o, W, kStageCompute}});
+    auto r = f.record(frame, ow.build());
+    EXPECT_NE(f.submitAll(r), 0u) << r->refusal();
+}
+
 TEST(Record, ACarriedKeyIsOneThePreviousRecordingKeptAtTheSameSize) {
     Fixture f;
     auto frame = f.admit();

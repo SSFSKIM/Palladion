@@ -453,6 +453,7 @@ struct SegRef {
     Verdict verdict() const { return ledger->verdict[size_t(seg)]; }
     Serial serial() const { return ledger->serial[size_t(seg)]; }
     bool neverSubmitted() const { return serial() == 0 && seg >= ledger->stoppedAt; }
+    bool pending() const { return serial() == 0 && seg < ledger->stoppedAt; }  // may still be submitted
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -658,7 +659,10 @@ struct Kept {
     Obligations obligations;  // concrete: what a carrying graph's dependency names
     SegRef lastWriter;        // the segment holding its last write (empty: none known)
     // The segments that read what its last write left (of the graph that wrote it and of later graphs that carried it
-    // unwritten): an overwrite is submitted after each of them, or a dependency could not order the read before it.
+    // unwritten) and may still be submitted: an overwrite is submitted after each of them, or a dependency could not
+    // order the read before it. One per recording, its last reading segment (submitting and stopping both act on a
+    // prefix of a recording's segments), and only those pending: bounded by the readers in flight, however many
+    // graphs read the slot.
     std::vector<SegRef> readers;
 };
 
@@ -848,7 +852,7 @@ struct SlotBind {
     std::byte* cpu = nullptr;
     uint64_t texture = 0;  // a texture slot's object
     SegRef carriedFrom;  // a carried slot: its last writer when it was bound
-    std::vector<SegRef> carriedReaders;  // a carried slot: the readers of what that writer left (Kept::readers)
+    std::vector<SegRef> carriedReaders;  // a carried slot this graph writes: the pending readers it waits for
     SegRef producedBy;   // a product read here: its producer when bound (empty: Complete then)
     uint64_t productGeneration = 0;
     bool productFailed = false;  // a product read here was Failed when bound: no producer to wait for (its refusal)
@@ -3643,7 +3647,10 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         } else if (sd.carried) {
                             const Kept& k = fr.kept[sd.key];
                             sb.carriedFrom = k.lastWriter;
-                            sb.carriedReaders = k.readers;
+                            // Only a graph that overwrites it waits for the readers: a reading one passes them on.
+                            if (dv.slots[s].lastWriteSegment >= 0)
+                                for (const SegRef& x : k.readers)
+                                    if (x.pending()) sb.carriedReaders.push_back(x);
                             Seed& seed = r->seeds[s];
                             seed.obligations = k.obligations;
                             seed.writerSeen = !k.lastWriter ||
@@ -3672,11 +3679,17 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
                         }
                         k.lastWriter = dv.slots[s].lastWriteSegment >= 0 ? SegRef{r->ledger, dv.slots[s].lastWriteSegment}
                                                                          : r->slots[s].carriedFrom;
-                        // Its readers: this graph's segments that read it, after the earlier graph's when this one
-                        // leaves what that one wrote (it carried the slot and wrote none of it).
-                        if (sd.carried && dv.slots[s].lastWriteSegment < 0) k.readers = r->slots[s].carriedReaders;
-                        for (int32_t seg = 0; seg < int32_t(g.segments.size()); ++seg)
-                            if (readsIn(g, s, uint32_t(seg))) k.readers.push_back({r->ledger, seg});
+                        // Its readers: this graph's last reading segment, after the earlier graphs' still pending when
+                        // this one leaves what they read (it carried the slot and wrote none of it).
+                        if (sd.carried && dv.slots[s].lastWriteSegment < 0)
+                            if (auto old = fr.kept.find(sd.key); old != fr.kept.end())
+                                for (const SegRef& x : old->second.readers)
+                                    if (x.pending()) k.readers.push_back(x);
+                        for (int32_t seg = int32_t(g.segments.size()) - 1; seg >= 0; --seg)
+                            if (readsIn(g, s, uint32_t(seg))) {
+                                k.readers.push_back({r->ledger, seg});
+                                break;
+                            }
                         kept[sd.key] = k;
                     }
                     for (auto& [key, k] : fr.kept) fr.unhold(k.block);
@@ -4588,6 +4601,17 @@ uint64_t budgetUnderruns(Device& d) {
     auto& di = static_cast<DeviceImpl&>(d);
     DeviceLock l(di.m_);
     return di.budgetUnderruns_;
+}
+
+size_t retainedReaders(Frame& f) {
+    auto& fi = static_cast<FrameImpl&>(f);
+    DeviceLock l(fi.dev_->m_);
+    size_t n = 0;
+    for (const auto& [key, k] : fi.kept) n += k.readers.size();
+    for (const auto& [id, w] : fi.recs_)
+        if (auto r = w.lock())
+            for (const SlotBind& sb : r->slots) n += sb.carriedReaders.size();
+    return n;
 }
 
 uint64_t creditsOnThisThread() { return tlCredits; }
