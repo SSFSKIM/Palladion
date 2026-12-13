@@ -894,7 +894,7 @@ private:
                 // gpu.h, the Delivering role: a segment's hook, an empty one's included, runs delivering and, under
                 // Derived, never inside the submit that made it. This manual trace device has no completion thread
                 // (the test's complete() delivers); "on the completion thread, never the submitter's" is asserted on
-                // the threaded trace device and on hardware (battery/submission_test.cpp).
+                // the threaded trace device and on hardware (battery/errors_test.cpp, EmptySubmissions).
                 if (detail::role() != detail::Role::Delivering || inSubmit_) c->notDelivering = true;
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;

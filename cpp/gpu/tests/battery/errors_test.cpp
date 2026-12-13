@@ -7,6 +7,8 @@
 #include <atomic>
 #include <chrono>
 #include <future>
+#include <mutex>
+#include <thread>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -341,6 +343,93 @@ TEST(Errors, ACaseThatReturnsWithItsWorkOutstandingIsReportedNotFatal) {
     const ::testing::AssertionResult r = testkit::derivedEqualsOracle(leaves);
     EXPECT_FALSE(r);
     EXPECT_NE(std::string(r.message()).find("captured nothing"), std::string::npos) << r.message();
+}
+
+// A submission of empty segments alone (gpu.h, Outcome: accepted as Invalidated, nothing run) is an ordinary
+// submission with no command buffers: it completes in serial order between two real ones, and alone on an idle device,
+// and its hooks run delivering on the completion thread, never the submitter's, with no backend error.
+TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCompletionThread) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const std::thread::id submitter = std::this_thread::get_id();
+    std::mutex m;
+    std::vector<Serial> order;
+    std::vector<std::thread::id> hookThreads;
+    // A writer of a kept slot and a reader that carries it, in one frame; the writer dropped before its submit, so the
+    // reader's segment is empty (its slot's last write will never be written).
+    Builder wb;
+    const uint32_t K = wb.scratch(kN * 4, 9);
+    wb.slot(K).kept = true;
+    wb.compute({{K, W, kStageCompute}});
+    const PassGraph writer = wb.build();
+    Builder rb;
+    const uint32_t C = rb.scratch(kN * 4, 9), O = rb.scratch(kN * 4);
+    rb.slot(C).carried = true;
+    rb.compute({{O, W, kStageCompute}, {C, R, kStageCompute}});
+    const PassGraph reader = rb.build();
+    const auto emptyOne = [&](std::vector<std::shared_ptr<Frame>>& frames,
+                              std::vector<std::shared_ptr<Recording>>& keep) -> Serial {
+        Reservation r = d->need(writer);
+        const Reservation rr = d->need(reader);
+        r.scratch += rr.scratch, r.stream += rr.stream, r.readback += rr.readback, r.textures += rr.textures;
+        Admission a = d->admit(d->frameBudget(), r);
+        if (!a.frame) return 0;
+        frames.push_back(a.frame);
+        auto w = d->record(a.frame, writer);
+        auto rd = d->record(a.frame, reader);
+        if (rd->state() != RecordingState::Recording) return 0;
+        rd->onSegment([&](SegmentEvent& e) {
+            std::lock_guard<std::mutex> l(m);
+            hookThreads.push_back(std::this_thread::get_id());
+            EXPECT_EQ(e.completion().outcome, Outcome::Invalidated);
+        });
+        keep.push_back(w), keep.push_back(rd);
+        if (!recordList(*rd, reader, 0, *a.frame, writeAll(*write, 3))) return 0;
+        w->drop();
+        const SegmentRef ref{rd, 0};
+        return d->submit({&ref, 1});
+    };
+    const auto note = [&](Serial s) {
+        d->onComplete(s, [&, s](const Completion& c) {
+            std::lock_guard<std::mutex> l(m);
+            order.push_back(c.serial);
+            EXPECT_EQ(c.serial, s);
+        });
+    };
+    std::vector<std::shared_ptr<Frame>> frames;
+    std::vector<std::shared_ptr<Recording>> keep;
+    // Between two real ones.
+    const Busy first = submitBusy(*d, *write, kN, 2000);
+    ASSERT_NE(first.serial, 0u);
+    note(first.serial);
+    const Serial between = emptyOne(frames, keep);
+    ASSERT_NE(between, 0u);
+    note(between);
+    const Busy last = submitBusy(*d, *write, kN, 0);
+    ASSERT_NE(last.serial, 0u);
+    note(last.serial);
+    EXPECT_EQ(outcomeOf(*d, between), Outcome::Invalidated);
+    EXPECT_EQ(outcomeOf(*d, last.serial), Outcome::Completed);
+    d->wait(d->mark());
+    // Alone, on an idle device.
+    const Serial alone = emptyOne(frames, keep);
+    ASSERT_NE(alone, 0u);
+    note(alone);
+    EXPECT_EQ(outcomeOf(*d, alone), Outcome::Invalidated);
+    d->wait(d->mark());
+    {
+        std::lock_guard<std::mutex> l(m);
+        EXPECT_EQ(order, (std::vector<Serial>{first.serial, between, last.serial, alone}));
+        ASSERT_EQ(hookThreads.size(), 2u);
+        for (const std::thread::id t : hookThreads) EXPECT_NE(t, submitter) << "a hook ran on the submitter's thread";
+    }
+    for (auto& f : frames) f->release();
+    std::printf("[gpu-battery] %s: %s; empty submissions %llu and %llu delivered in serial order\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), (unsigned long long)between,
+                (unsigned long long)alone);
+    EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 }  // namespace
