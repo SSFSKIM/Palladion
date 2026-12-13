@@ -703,6 +703,12 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+# Checks every wire passes before it is written (`_Emitter.emit`, which `to_wire` and
+# `timing_wire` reach): `check(scene)` refuses by raising, and may return a function called
+# once the wire is written or not. The SDK registers its own (C3 V3: `mobject.constant_points`).
+WIRE_CHECKS: list = []
+
+
 class _Emitter:
     def __init__(self, scene: Scene):
         self.s = scene
@@ -1136,6 +1142,20 @@ class _Emitter:
 
     # -- the package ---------------------------------------------------------------
     def emit(self) -> bytes:
+        """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
+        the scene first; what a check returns is called once the wire is written or not."""
+        after = []
+        try:
+            for check in WIRE_CHECKS:
+                done = check(self.s)
+                if done is not None:
+                    after.append(done)
+            return self._emit()
+        finally:
+            for done in after:
+                done()
+
+    def _emit(self) -> bytes:
         s, b = self.s, self.b
         stack = [(s.root, -1)]
         order: list[tuple[N.Node, int]] = []
