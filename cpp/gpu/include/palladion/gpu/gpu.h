@@ -827,7 +827,8 @@ enum class NativeSafety : uint8_t { Undeclared, MutationSafe };
 // threads, at once (tests: Differential.DerivedEqualsOracleOnManyThreads records a segment's lists on threads of their
 // own); within a list, passes are opened in graph order (Recording.PassesOpenInGraphOrderAndAsDeclared). Opening a pass out of
 // order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
-// recording Refused). Level, layer and area are arguments of recording and no part of the graph, whose use names the
+// recording Refused). Opening a pass of a recording that has stopped gives null (false for the calls that answer
+// bool) and counts nothing: a cancel may race a recorder. Level, layer and area are arguments of recording and no part of the graph, whose use names the
 // whole slot, so they change no dependency. Every pointer it hands out is valid until the pass's end().
 class List {
 public:
@@ -844,7 +845,8 @@ public:
     virtual bool fill(uint32_t pass, uint64_t offset, uint64_t size, uint32_t value) = 0;
     virtual bool handOff(uint32_t pass) = 0;
     virtual bool timestamp(uint32_t pass) = 0;
-    // Closes the list; every pass of it must have been recorded.
+    // Closes the list; every pass of it must have been recorded: one with passes not yet recorded is refused (false, a
+    // counted error, and the recording Refused).
     virtual bool end() = 0;
 };
 
@@ -979,7 +981,8 @@ public:
     virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
-    // or a Recording already Refused with the rule broken (a counted error, delivered by its onDone).
+    // or a Recording already Refused with the rule broken (a counted error, delivered by its onDone), a frame already
+    // released among them.
     virtual std::shared_ptr<Recording> record(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings& = {},
                                               const GraphLabels& = {}) = 0;
 

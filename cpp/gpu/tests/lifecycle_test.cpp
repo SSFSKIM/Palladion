@@ -471,8 +471,7 @@ public:
     std::vector<Op> candidates() const {
         std::vector<Op> c;
         auto has = [&](K k) { return w_.alphabet.count(k) != 0; };
-        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings &&
-            (w_.frames == Frames::PerRecording || !mf_[0].released))
+        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings)
             for (size_t g = 0; g < w_.graphs.size(); ++g) {
                 const GraphT& t = w_.graphs[g];
                 bool ok = true;
@@ -485,14 +484,16 @@ public:
             if (!m.handle) continue;
             const GraphT& t = w_.graphs[m.graph];
             const bool live = m.stop == Stop::None && !m.failed;
-            if (w_.fine && live) {
+            if (w_.fine && !m.atRecord) {  // a recording refused at record has no lists to open (below)
+                // A list's first pass, on a live recording and (refused, counting nothing) on a stopped one.
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
-                    if (!m.begun[l] && int(t.listSeg[l]) >= m.next) c.push_back({K::Begin, int(r), int(l)});
-                if (has(K::OpenWrong) && !m.begun[0]) c.push_back({K::OpenWrong, int(r)});
+                    if (!m.begun[l] && !m.ended[l] && int(t.listSeg[l]) >= m.next) c.push_back({K::Begin, int(r), int(l)});
+                if (live && has(K::OpenWrong) && !m.begun[0]) c.push_back({K::OpenWrong, int(r)});
+                // A list's end, and on a live recording also before its pass is recorded (refused).
+                for (size_t l = 0; l < t.g.lists.size(); ++l)
+                    if ((m.begun[l] || live) && !m.ended[l] && int(t.listSeg[l]) >= m.next)
+                        c.push_back({K::End, int(r), int(l)});
             }
-            if (w_.fine)
-                for (size_t l = 0; l < t.g.lists.size(); ++l)
-                    if (m.begun[l] && !m.ended[l]) c.push_back({K::End, int(r), int(l)});
             if (has(K::Submit)) c.push_back({K::Submit, int(r)});
             if (has(K::SubmitSkip) && m.next + 1 < int(t.segs)) c.push_back({K::SubmitSkip, int(r)});
             if (has(K::SubmitPair) && m.next < int(t.segs))
@@ -561,9 +562,8 @@ public:
             case K::Fail: complete(true); break;
             case K::Drop: drop(o.a, false); break;
             case K::Release: drop(o.a, true); break;
-            case K::ReleaseFrame: {
+            case K::ReleaseFrame: {  // the handle is kept: a record on a released frame is generated
                 frames_[o.a]->release();
-                frames_[o.a].reset();
                 mf_[o.a].released = true;
                 break;
             }
@@ -635,6 +635,7 @@ public:
             if (mr_[r].handle) apply({K::Release, int(r)});
         for (size_t f = 0; f < mf_.size() && !failed(); ++f)
             if (!mf_[f].released) apply({K::ReleaseFrame, int(f)});
+        for (auto& f : frames_) f.reset();
         for (size_t p = 0; p < mp_.size() && !failed(); ++p)
             if (mp_[p].handle) apply({K::ReleaseProduct, int(p)});
         if (failed()) return;
@@ -782,6 +783,8 @@ private:
         // The prediction: the checks gpu.h lists for record ("Checked at record", Bindings).
         std::vector<std::pair<std::string, std::string>> reasons;  // (rule, a text its refusal names)
         std::string why;
+        // gpu.h, Device::record: "a Recording already Refused ..., a frame already released among them".
+        if (w_.frames == Frames::Shared && mf_[fi].released) reasons.push_back({"a released frame", ""});
         if (t.carries) {
             const MKept& k = mf_[fi].kept;
             // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure, a
@@ -817,6 +820,9 @@ private:
             // gpu.h, Device::record: "a Recording already Refused with the rule broken (a counted error, delivered by
             // its onDone)"; onDone: "at once when it had submitted none".
             if (refusal.empty()) disagree("a recording refused at record names no rule");
+            if (w_.fine)
+                unstated("the lists of a recording refused at record [the core gives lists() " +
+                         std::to_string(rec->lists()) + ", list(0) " + (rec->list(0) ? "a list" : "null") + "]");
             if (d.errorCount() != errs + 1)
                 disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
             m.atRecord = true, m.stop = Stop::Refused;
@@ -896,13 +902,33 @@ private:
         const bool ok = recordPass(*recs_[r]->list(l), t.g, p, t.g.passes[p].kind == PassKind::Compute ? &e : nullptr);
         m.begun[l] = 1;
         enc_[r][l] = e;
-        // gpu.h, List: passes "are opened in graph order"; the lists "in any order". A live recording's pass opens.
-        if (!ok) disagree("a live recording's list " + std::to_string(l) + " did not open its first pass");
+        const bool live = m.stop == Stop::None && !m.failed;
+        // gpu.h, List: passes "are opened in graph order"; the lists "in any order". A live recording's pass opens;
+        // "Opening a pass of a recording that has stopped gives null (false ...) and counts nothing".
+        if (ok != live)
+            disagree(std::string("opening list ") + std::to_string(l) + "'s first pass on a " +
+                     (live ? "live" : "stopped") + " recording " + (ok ? "succeeded" : "failed"));
         if (h_->d().errorCount() != errs) disagree("opening a pass in order counted an error");
     }
     void end(int r, int l) {
         MRec& m = mr_[r];
         const bool live = m.stop == Stop::None && !m.failed;
+        if (live && !m.begun[l]) {
+            // gpu.h, List::end: "one with passes not yet recorded is refused (false, a counted error, and the recording
+            // Refused)".
+            const uint64_t errs = h_->d().errorCount();
+            const bool ok = recs_[r]->list(l)->end();
+            m.begun[l] = m.ended[l] = 1;
+            if (ok) return disagree("ending a list with its pass not recorded returned true");
+            if (h_->d().errorCount() != errs + 1)
+                return disagree("ending a list with its pass not recorded counted " +
+                                std::to_string(h_->d().errorCount() - errs) + " errors, not one");
+            errors_ = h_->d().errorCount();
+            m.stop = Stop::Refused;
+            stopped(r);
+            deliverDone();
+            return;
+        }
         if (PassEncoder* e = enc_[r][l]) {
             // gpu.h, PassEncoder::address: "Zero ... once the recording has stopped".
             const uint64_t a = e->address(0);
