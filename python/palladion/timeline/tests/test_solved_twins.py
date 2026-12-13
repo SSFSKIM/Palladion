@@ -413,3 +413,67 @@ def test_a_rank_step_the_tree_leaves_unsettled_reads_the_solve_as_step_three_doe
     c, asks = _compiled_with(monkeypatch, LD.scene_of(case))
     assert c.order_route == "none" and c.model_frames() is None
     assert c.__dict__.get("_solved") is not None and asks == 2  # the rank's read, then the end check's
+
+
+def _rank_frames_of(wire) -> dict:
+    """`key -> [start frame of each paint_rank clip]` for every node with one, laid out by the
+    tree (`listdiff.solve`)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    m = Model(wire)
+    spans = LD.solve(m, 30)
+    out = {}
+    for i in range(m.comp.NodesLength()):
+        cs = m.clips(i, fb.PropertyId.PaintRank)
+        if cs:
+            out[m.keys[i] or i] = [spans[c.interval][0] for c in cs]
+    return out
+
+
+@pytest.fixture
+def counted_solver(monkeypatch):
+    """A solver that is found and is never to be asked: every `_ask_solver` is recorded and
+    answers as a missing one would (no frames), so a test can assert that none was made."""
+    asks: list = []
+    monkeypatch.setattr(solve, "tool", lambda: "/nonexistent/pld-ir")
+    monkeypatch.setattr(C.Compiler, "_ask_solver", lambda self, wire: asks.append(None))
+    return asks
+
+
+def _squares(*keys):
+    import palladion as P
+
+    return [P.Square(key=k).shift(P.RIGHT * i) for i, k in enumerate(keys)]
+
+
+def test_a_grouped_placements_window_is_the_groups(counted_solver) -> None:
+    """The high read's case: a grouped animation's clean-up sits on the group's interval while
+    its event names the member, so the tree's proved window is the group's (`_edge_owner`):
+    `AnimationGroup(FadeTransform(a, b))`, a wait, then `FadeTransform(b, c)` places b at
+    frames 30 and 60, which the tree proves, and no solver is asked."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c = _squares("a", "b", "c")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(TL.AnimationGroup(P.FadeTransform(a, b)), TL.Wait(1), P.FadeTransform(b, c))
+    got = _rank_frames_of(s.to_wire())
+    assert counted_solver == [] and got["b"] == [30, 60]
+
+
+def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windows_route) -> None:
+    """With the group in a `Parallel` and no wait, the group's clean-up and the next transform's
+    start both place b on frame 30, which the tree proves: one step, on the windows route too."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    a, b, c, d = _squares("a", "b", "c", "d")
+    s = TL.Scene(fps=30)
+    s.add(a, d)
+    s.timeline = TL.Sequential(TL.Parallel(TL.AnimationGroup(P.FadeTransform(a, b)), P.Indicate(d)),
+                               P.FadeTransform(b, c), TL.Wait(1))
+    got = _rank_frames_of(s.to_wire())
+    assert all(len(v) == len(set(v)) for v in got.values()), got

@@ -956,18 +956,29 @@ class PresenceMixin:
         return {k: self.solved_frame(ev.interval, ev.which) for k, ev in keys.items()}
 
     def _rank_window(self, ev) -> tuple | None:
-        """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item's own
-        interval (`compile._proved_frames`, the windows route's); None where it proves none."""
+        """The frames the tree proves `ev`'s edge may fall on, `(lo, hi)`, for the item whose
+        interval the edge is (`_edge_owner`; `compile._proved_frames`, the windows route's);
+        None where it proves none."""
         from .compile import _proved_frames
 
-        if self.__dict__.get("intervals", {}).get(id(ev.item)) is not ev.interval:
+        owner = self._edge_owner(ev)
+        if owner is None:
             return None
         proved = self.__dict__.get("_proved")
         if proved is None:
             proved = self.__dict__["_proved"] = _proved_frames(self.root_item, self.core.frame)
-        got = proved.get(id(self.stood.get(id(ev.item), ev.item)))
+        got = proved.get(id(self.stood.get(id(owner), owner)))
         lo, hi = (None, None) if got is None else got[0 if ev.which == "start" else 1]
         return None if lo is None else (lo, hi)
+
+    def _edge_owner(self, ev):
+        """The item whose interval `ev`'s edge lies on (`item_of`): the event's own item, or the
+        group whose interval a member's placement carries (a grouped animation's clean-up sits
+        on the group's end); None for an interval no item owns."""
+        owner = self.item_of.get(id(ev.interval))
+        if owner is None and self.__dict__.get("intervals", {}).get(id(ev.item)) is ev.interval:
+            owner = ev.item
+        return owner
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:
         """Where `node`'s presence is written, as `(node, property, value of present,
