@@ -43,6 +43,20 @@ run = 'PALLADION_GPU_HANG_TESTS=1 cpp/gpu/testkit/run_battery.sh build/release/c
 timeout = 10
 
 [[job]]
+# On demand, on the coordinator's word only (no group: `tools/gate run gpu-frame-churn --host mac`; never in
+# gpu-battery): the FrameChurn case alone (main's form, battery/basics_test.cpp; the plan's M3 item G), Metal under the battery's
+# validated pass's switches (the debug layer, shader validation, errors as assertions), one device through 5 GiB of
+# frame memory of a new size every frame. Another lane's validated run crashed inside Apple's GPU validation at a queue
+# commit in such a life. The case fails past 180 s between frames, the layer's watchdog aborts a frame that stops
+# making progress, and the job's timeout bounds the rest; its flushed lines and the process's exit status (printed by
+# run_battery.sh) are in the log.
+name = "gpu-frame-churn"
+hosts = ["mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_FRAME_CHURN=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 10
+
+[[job]]
 # On demand (no group: `tools/gate run gpu-derivation-cpu`; request 3 of the plan). The battery's lavapipe arm on the
 # `linux` role, where no GPU is: Mesa 25.3.6's lavapipe with one patch (deps.d/n2.lock, the extra cpu-vulkan, built on
 # that machine by `tools/bootstrap --extra cpu-vulkan`), the Vulkan SDK's loader and validation layers from the install.
