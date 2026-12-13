@@ -2416,6 +2416,7 @@ def _exported_fixtures(a, b, line, arrow):
         "AddUpdater": P.AddUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "RemoveUpdater": P.RemoveUpdater(a, lambda m, dt: m.shift(P.RIGHT * dt)),
         "ClearUpdaters": P.ClearUpdaters(a),
+        "Do": P.Do(lambda: None),
     }
 
 
@@ -2455,6 +2456,8 @@ _RECEIVERS = {
     # An updater item writes no property and stands only between the root Sequential's children:
     # its footprint is its handle's.
     "AddUpdater": ("a",), "RemoveUpdater": ("a",), "ClearUpdaters": ("a",),
+    # A `Do` runs a Python function at its instant and names no object: it writes nothing.
+    "Do": (),
 }
 
 
