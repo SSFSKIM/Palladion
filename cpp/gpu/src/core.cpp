@@ -3794,6 +3794,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     // Under Oracle, submit waits for the submission (Backend::drain). On the delivering thread (inside a segment hook or
     // a completion waiter) it would wait for the thread that has to complete it.
     const bool waitsForItself = opts_.sync == SyncMode::Oracle && (role() == Role::Delivering || tlDelivering > 0);
+    if (waitsForItself && refs.empty()) return 0;  // a submission of nothing would wait for itself too; it names no one
     RoleScope role_(Role::Submitting);
     struct Timed {
         uint64_t t0 = nowNs();

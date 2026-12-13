@@ -1548,6 +1548,25 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
 }
 
+// Under Oracle a submit of no segments from a hook would wait for itself as any other: it gives zero, and counts nothing
+// (it names no recording).
+TEST(Submit, UnderOracleASubmitOfNoSegmentsFromAHookGivesZero) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g);
+    Serial inner = ~Serial(0);
+    first->onSegment([&](SegmentEvent&) { inner = f.d().submit({}); });
+    const uint64_t before = f.d().errorCount();
+    ASSERT_NE(f.submitAll(first), 0u);
+    EXPECT_EQ(inner, 0u) << "a submit of no segments from a hook made a submission it would wait for";
+    EXPECT_EQ(f.d().errorCount(), before);
+}
+
 // The delivering thread stays the delivering thread inside what a hook's call runs at once: a refusal's onDone, run by
 // the refused submit before it returns, is still on it, and an Oracle submit from there is refused by name too.
 TEST(Submit, UnderOracleASubmitFromARefusalsImmediateOnDoneInAHookIsRefusedByName) {
