@@ -30,7 +30,7 @@ add_custom_command(OUTPUT "${_classic_h}"
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp
-  battery/vk_copy_order_test.cpp "${_classic_h}")
+  battery/vk_copy_order_test.cpp battery/copy_order_343_test.cpp "${_classic_h}")
 target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
 # Vulkan structures are initialised as {sType} with the rest zeroed.
 set_source_files_properties(battery/validation_test.cpp battery/vk_copy_order_test.cpp

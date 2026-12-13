@@ -5,6 +5,11 @@
 
 #include "differential.h"
 
+#include "../list_heads.h"
+
+#include <cstdio>
+#include <random>
+
 namespace palladion::gpu::battery {
 namespace {
 
@@ -51,6 +56,115 @@ void recordsWhole(DeviceClass cls, const GenOptions& o, uint32_t firstSeed, uint
     EXPECT_GT(passes, uint64_t(seeds) * 4);
     for (int k = 0; k < 5; ++k)
         if (k != Op::Args || o.gpuArgs) EXPECT_GT(kinds[k], 0u) << "no op of kind " << k;
+}
+
+// The battery's graphs as the differential runs them (runPacks: each graph in a frame of its own, in packs of one to
+// four graphs a submission, segment by segment, three submissions in flight), on the trace device of the Vulkan class;
+// what list_heads.h judges of every submission made (judged while the device is open: a submission's record holds the
+// lists' native recordings, which are the device's).
+listheads::Report packed(const std::vector<GenGraph>& graphs, uint32_t packSeed) {
+    DeviceOptions opts;
+    opts.budgets.frame = opts.budgets.resident = opts.budgets.derived = opts.budgets.surface = 1ull << 30;
+    auto t = trace::TraceDevice::create(DeviceClass::VulkanCore, opts);
+    const Completed completed{*t};
+    Device& d = t->device();
+    GenPipelines P(d);
+    std::mt19937 rng(packSeed);
+    std::vector<std::shared_ptr<Frame>> frames;
+    size_t next = 0;
+    while (next < graphs.size()) {
+        const size_t packSize = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+        std::vector<std::shared_ptr<Recording>> recs;
+        uint32_t segments = 0;
+        for (size_t i = next; i < next + packSize; ++i) {
+            auto f = testkit::admit(d, graphs[i].g);
+            EXPECT_TRUE(f);
+            if (!f) return {};
+            writeStreamArgs(graphs[i], *f);
+            recs.push_back(d.record(f, graphs[i].g));
+            EXPECT_EQ(recs.back()->state(), RecordingState::Recording) << recs.back()->refusal();
+            frames.push_back(f);
+            segments = std::max(segments, uint32_t(graphs[i].g.segments.size()));
+        }
+        for (uint32_t s = 0; s < segments; ++s) {
+            std::vector<SegmentRef> refs;
+            for (size_t k = 0; k < packSize; ++k) {
+                const GenGraph& G = graphs[next + k];
+                if (s >= G.g.segments.size()) continue;
+                for (uint32_t l = G.g.segments[s].firstList; l < G.g.segments[s].firstList + G.g.segments[s].listCount; ++l) {
+                    List* list = recs[k]->list(l);
+                    for (uint32_t p = G.g.lists[l].firstPass; p < G.g.lists[l].firstPass + G.g.lists[l].passCount; ++p)
+                        EXPECT_TRUE(recordOp(G, P, *list, p)) << recs[k]->refusal();
+                    EXPECT_TRUE(list->end());
+                }
+                refs.push_back({recs[k], s});
+            }
+            EXPECT_NE(d.submit(refs), 0u);
+            while (t->pending().size() > 3) t->complete();
+        }
+        next += packSize;
+    }
+    t->completeAll();
+    for (auto& f : frames) f->release();
+    std::vector<std::shared_ptr<const detail::SubmissionRec>> subs;
+    for (Serial s : t->submitted()) subs.push_back(t->submission(s));
+    return listheads::judge(subs);
+}
+
+std::string firstViolations(const listheads::Report& r) {
+    std::string s;
+    for (size_t i = 0; i < r.violations.size() && i < 5; ++i) s += "\n  " + r.violations[i];
+    return s;
+}
+
+// The structural rule of issue #343 (list_heads.h) over the battery's fixed seeds (the differential's 24, under the
+// battery's options on a device with vertex stores, as the L4 runs them) and the graph of each seed of the issue: no
+// list records a barrier for a use of what an earlier command buffer did after its first command. Prints what the
+// lowering records over the fixed seeds (the cost: barriers, and per list the largest at its first command).
+TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {
+    GenOptions o;
+    o.vertexWrites = true;
+    listheads::Report all;
+    std::string firstBad;
+    uint32_t badSeeds = 0;
+    auto add = [&](const listheads::Report& r, const std::string& what) {
+        all.commandBuffers += r.commandBuffers, all.lists += r.lists, all.barriers += r.barriers;
+        all.outsideHazards += r.outsideHazards, all.orderedByListHead += r.orderedByListHead;
+        all.orderedEarlier += r.orderedEarlier, all.largestHead = std::max(all.largestHead, r.largestHead);
+        if (!r.violations.empty()) {
+            ++badSeeds;
+            all.violations.insert(all.violations.end(), r.violations.begin(), r.violations.end());
+            if (firstBad.empty()) firstBad = what + ":" + firstViolations(r);
+        }
+    };
+    for (uint32_t seed = 1; seed <= 24; ++seed) {
+        uint32_t dropped = 0;
+        add(packed(seedGraphs(seed, o, dropped), seed), "seed " + std::to_string(seed));
+    }
+    const listheads::Report fixedSeeds = all;
+    std::printf("[list-heads] the fixed seeds 1..24: %llu command buffers, %llu lists, %llu barriers; per list the largest "
+                "at its first command %llu bits; %llu hazards on an earlier command buffer's use, %llu ordered by the "
+                "list's first command, %llu by an earlier command buffer; %zu violations in %u seeds\n",
+                (unsigned long long)all.commandBuffers, (unsigned long long)all.lists, (unsigned long long)all.barriers,
+                (unsigned long long)all.largestHead, (unsigned long long)all.outsideHazards,
+                (unsigned long long)all.orderedByListHead, (unsigned long long)all.orderedEarlier, all.violations.size(),
+                badSeeds);
+    // The graphs #343 named, each alone (seed 670's graph 0, and the graphs of seeds 796 and 975 that hold the captures
+    // the record names), and the whole of those seeds as the warmed run packs them.
+    for (uint32_t seed : {670u, 796u, 975u}) {
+        uint32_t dropped = 0;
+        const std::vector<GenGraph> graphs = seedGraphs(seed, o, dropped);
+        add(packed(graphs, seed), "seed " + std::to_string(seed));
+        for (size_t gi = 0; gi < graphs.size(); ++gi) {
+            std::vector<GenGraph> one;
+            one.push_back(graphs[gi]);
+            add(packed(one, seed), "seed " + std::to_string(seed) + " graph " + std::to_string(gi));
+        }
+    }
+    EXPECT_TRUE(all.violations.empty()) << all.violations.size() << " violations, first:\n" << firstBad;
+    EXPECT_GT(fixedSeeds.outsideHazards, 0u) << "the fixed seeds hold no use of an earlier command buffer's: vacuous";
+    EXPECT_GT(fixedSeeds.orderedByListHead + fixedSeeds.violations.size(), 0u)
+        << "no list orders an outside use itself: vacuous";
 }
 
 TEST(BatteryGraphs, TheDifferentialsGraphsRecordWhole) {

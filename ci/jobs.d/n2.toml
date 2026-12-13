@@ -74,3 +74,63 @@ hosts = ["l4", "mac"]
 needs = ["build"]
 run = 'PALLADION_GPU_DRIVER_CASES=1 GTEST_FILTER="VkCopyOrder.*" cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 15
+
+[[job]]
+# On demand (no group): the differential generator in its fresh-memory mode (cpp/gpu/tests/battery/differential_test.cpp,
+# Differential.FreshMemory; issue #343): every graph of the window alone, first on a Derived device opened for it, so that
+# every buffer is new, against Oracle; on every executor of the host under its validation. The window is the fixed 1024
+# seeds, in chunks of 64 that each print their seconds a graph and the window's projected time; a failing graph prints
+# one line at once and the run goes on, so the log's last line counts and lists every failing graph. The window and the
+# chunk are in the line (the gate carries no environment): the entries below are the same run over other windows. With
+# the warmed gpu-fuzz, what a head that changes the derivation, a lowering or the generator runs on both hosts before it
+# is proposed for landing (the plan's #343 item).
+name = "gpu-fuzz-fresh"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
+# On demand: the fresh-memory mode over seeds 1..16 in one chunk, for its cost a graph on the host before a whole window.
+name = "gpu-fuzz-fresh-probe"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=16 PALLADION_DIFFERENTIAL_CHUNK=16 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 60
+
+# On demand, never what a landing runs: the fresh-memory mode over the 10,000 seeds beyond the fixed window (1025..11024),
+# in five windows of 2000, each pre-checked on the CPU first.
+[[job]]
+name = "gpu-fuzz-fresh-new-1"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-2"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=3025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-3"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=5025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-4"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=7025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-5"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=9025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900

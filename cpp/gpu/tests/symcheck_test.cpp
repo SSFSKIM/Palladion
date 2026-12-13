@@ -21,6 +21,7 @@
 
 #include "../src/core.h"
 #include "builder.h"
+#include "list_heads.h"
 #include "random_graph.h"
 #include "sync_model.h"
 
@@ -904,6 +905,93 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+
+// ---- Issue #343's structural rule (list_heads.h) ----------------------------------------------------------------------
+
+// Every submission the harness's device made, in order.
+std::vector<std::shared_ptr<const detail::SubmissionRec>> submissions(Harness& h) {
+    std::vector<std::shared_ptr<const detail::SubmissionRec>> out;
+    for (Serial s : h.trace().submitted()) out.push_back(h.trace().submission(s));
+    return out;
+}
+
+// #343's minimal graph: list 0 [fill S0; copy S0 -> S1], list 1 [copy S0 -> R2; copy S1 -> R3].
+void minimal343(Harness& h) {
+    Builder b;
+    const uint32_t s0 = b.scratch(), s1 = b.scratch(), r2 = b.readback(), r3 = b.readback();
+    b.fill(s0), b.copy(s0, s1), b.copy(s0, r2), b.copy(s1, r3);
+    auto f = h.admit();
+    auto r = h.record(f, b.lists({2}).build());
+    h.submit({{r, 0}});
+    h.completeAll();
+}
+// The same over a segment's end, both segments in one submission.
+void acrossAnEnd343(Harness& h) {
+    Builder b;
+    const uint32_t s0 = b.scratch(), s1 = b.scratch(), r1 = b.readback(), r2 = b.readback(), r3 = b.readback();
+    b.fill(s0), b.copy(s0, r1), b.copy(s0, s1), b.copy(s0, r2), b.copy(s1, r3);
+    auto f = h.admit();
+    auto r = h.record(f, b.lists({3}).segments({1}).build());
+    h.submit({{r, 0}, {r, 1}});
+    h.completeAll();
+}
+// Uses of what an earlier graph left, each after its list's first command, the earlier graph in the same submission:
+// a product's reader and a carried slot's reader and writer.
+void seededAfterFirst(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "list-heads product");
+    Builder pb;
+    const uint32_t made = pb.product(true), k = pb.scratch(256, 7);
+    pb.slot(k).kept = true;
+    pb.compute({{made, W, kStageCompute}, {k, W, kStageCompute}});
+    pb.render({{k, R, kStageFragment}});
+    Bindings mb;
+    mb.slots = {{prod, 0, nullptr, 0}, {}};
+    auto f = h.admit();
+    auto producer = h.record(f, pb.build(), mb);
+    Builder rb;
+    const uint32_t read = rb.product(false), out = rb.scratch(), c = rb.scratch(256, 7);
+    rb.slot(c).carried = true;
+    rb.compute({{out, W, kStageCompute}});
+    rb.copy(read, out);
+    rb.compute({{c, R, kStageCompute}, {out, W, kStageCompute}});
+    rb.compute({{c, W, kStageCompute}});
+    Bindings ab;
+    ab.slots = {{prod, 0, nullptr, 0}, {}, {}};
+    auto reader = h.record(f, rb.build(), ab);
+    h.submit({{producer, 0}, {reader, 0}});
+    h.completeAll();
+}
+
+// The rule over hand-made cases and the checker's random scenarios (frames, carried slots, products, uploads, the
+// transfer queue), on the Vulkan lowering. Each hand-made case orders at least one outside use itself.
+TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {
+    for (Scenario scenario : {minimal343, acrossAnEnd343, seededAfterFirst, earlierList, productRead, carriedRead, carriedWrite,
+                        uploadRead}) {
+        Harness h(kVulkan, 1, true);
+        scenario(h);
+        const listheads::Report r = listheads::judge(submissions(h));
+        EXPECT_TRUE(r.violations.empty()) << r.violations.front();
+        if (scenario == minimal343 || scenario == acrossAnEnd343 || scenario == seededAfterFirst)
+            EXPECT_GT(r.orderedByListHead + r.violations.size(), 0u) << "a hand-made case orders no outside use itself";
+    }
+    for (const Config& c : {kVulkan, kVulkanTransfer}) {
+        uint64_t hazards = 0, byHead = 0;
+        std::string first;
+        size_t violations = 0;
+        for (uint32_t seed = 1; seed <= 1000; ++seed) {
+            Harness h(c, seed);
+            runScenario(h, seed, false, false);
+            if (::testing::Test::HasFatalFailure()) return;
+            const listheads::Report r = listheads::judge(submissions(h));
+            hazards += r.outsideHazards, byHead += r.orderedByListHead;
+            violations += r.violations.size();
+            if (!r.violations.empty() && first.empty()) first = "seed " + std::to_string(seed) + ": " + r.violations.front();
+        }
+        EXPECT_EQ(violations, 0u) << nameOf(c) << ", first: " << first;
+        EXPECT_GT(hazards, 0u) << nameOf(c);
+        EXPECT_GT(byHead + violations, 0u) << nameOf(c) << ": no list orders an outside use itself";
+    }
 }
 
 // The sweep finds each mutation: seeds of the random scenarios have findings on the mutated device (how many is
