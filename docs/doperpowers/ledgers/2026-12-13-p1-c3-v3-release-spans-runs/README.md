@@ -24,6 +24,9 @@ What the runs show beyond R1–R6:
   member begins, a nested group's own group included, so it opens the span (2l, `lagged-animate`, `nested-*`); the
   first member to finish closes it, though the group still holds the object, since one flag serves every holder
   (2l, 4b, `nested-implicit`).
+- **A Succession's `group=` reaches the group holding it.** `AnimationGroup(Succession(Wait(1), group=d))` suspends d
+  for its whole play, by the outer group, whose group holds the Succession's `group=` though the Succession suspends
+  nothing itself (`nested-succession-group`, V3's case).
 - **A Succession under a lagged group begins early.** `LaggedStart(Wait(1), Succession(H(1), Wait(.5)), lag_ratio=1)`
   begins the holder at the group's begin, a second before the Succession's window, and the holder resumes x at 2 s
   inside the group's hold (`succession-early-begin`).

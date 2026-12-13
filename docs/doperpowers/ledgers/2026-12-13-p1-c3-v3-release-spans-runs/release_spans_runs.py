@@ -190,6 +190,8 @@ class S(Scene):
         R("zero-member-succession", xy(), adding(lambda x, y: (P(Succession(H(y, 0, "z"), Wait(1)), H(x, 1)), W())))
         R("subframe-alone", x1(), adding(lambda x: (P(H(x, .05)), W())))
         R("subframe-beside-wait", x1(), adding(lambda x: (P(H(x, .05), Wait(1)), W())))
+        R("nested-succession-group", {"d": Square()}, adding(lambda d: (  # V3's unsequenced case, 2026-12-13
+            W(.5), P(tag(AnimationGroup(tag(Succession(Wait(1), group=d), "succ")), "outer")), W(.5))))
         # -- V5's head-1 shapes (holder_ends.py), the flag of x -------------------------------------
         mv = lambda y: tag(y.animate(run_time=2).shift(RIGHT), "move")  # noqa: E731
         R("v5-brief", xy(), adding(lambda x, y: (P(H(x, .01), mv(y)), W())))

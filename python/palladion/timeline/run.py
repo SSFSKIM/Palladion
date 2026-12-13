@@ -43,8 +43,11 @@ from . import solve
 from .animation import Animation, Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
 
-# Classes whose phases recorded runs of the pinned release pin (AD18 B7): what begin and finish do to the flag. A
-# leaf of another class that may hold a node makes that node's answer `Unknown`.
+# Classes whose phases recorded runs of the pinned release pin (AD18 B7): what begin and finish do to the flag and
+# which copies they call (the release-spans runs ledger and V10's release-parity grid). A leaf of another class that
+# acts on a node makes its play's answers `Unknown`; a class the release plays as a group the SDK plays as one leaf
+# (`TransformMatchingShapes`, an `AnimationGroup` of its matched parts in the release) stays off this list until it
+# is ported as that group.
 ADMITTED = frozenset({"Wait", "Indicate", "FadeIn", "FadeOut", "AnimationBuilder"})
 
 

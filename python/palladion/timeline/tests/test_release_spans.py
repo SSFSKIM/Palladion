@@ -169,6 +169,8 @@ SHAPES = {
                                                                   W())),
     "subframe-alone": lambda: _sh(x1(), lambda s, x: S(s.H(x, .05), W())),
     "subframe-beside-wait": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, .05), W(1)), W())),
+    "nested-succession-group": lambda: _sh({"d": P.Square()}, lambda s, d: S(W(.5), s.tag(P.AnimationGroup(
+        s.tag(P.Succession(W(1), group=d), "succ")), "outer"), W(.5))),
     # V5's head-1 shapes (holder_ends.py in its runs ledger)
     "v5-brief": lambda: _sh(xy(), lambda s, x, y: S(Pa(s.H(x, .01), _mv(s, y)), W())),
     "v5-brief-ii": lambda: _sh(xy(), lambda s, x, y: S(s.H(x, .01), _mv(s, y), W())),
@@ -220,7 +222,7 @@ FACTS = {
     "R6 one frame, two branches, in the listed order": ["r8a", "r8b"],
     "pins are Wait-led branches (the page's item 4)": ["r9a", "r9b", "v5-pinned-dropped"],
     "group construction: group=, else the non-introducing members' mobjects": [
-        "nested-implicit", "nested-explicit", "nested-outer-group", "fadein-group"],
+        "nested-implicit", "nested-explicit", "nested-outer-group", "fadein-group", "nested-succession-group"],
     "eager begins": ["succession-early-begin", "lagged-animate"],
     "a Succession's hand-off at frame times": ["succession-wait-.9", "succession-rt-1.9", "succession-lagged",
                                                 "squish-early-finish"],
@@ -411,3 +413,29 @@ def test_a_class_no_run_admits_makes_its_objects_answer_unknown(monkeypatch, nee
     got = asked(monkeypatch, s, lambda c: [c.release_spans(n.node) for n in (x, y, z)])
     assert all(isinstance(v, RUN.Unknown) and "Rotate's phases are not admitted" in v.reason for v in got[:2])
     assert got[2] == []
+
+
+def test_a_succession_that_suspends_nothing_gives_its_group_to_the_group_holding_it(monkeypatch, needs_solver) -> None:
+    """V3's unsequenced case: `AnimationGroup(Succession(Wait(1), group=d))` suspends d from frame 5 to 15, by the
+    outer group, whose group holds the Succession's `group=` although the Succession suspends nothing itself. The
+    release calls d's updater with dt on 1-4 and 16-19 (V3's run): the update pass on 0-4 and 15-19, each play's
+    first frame (0, 5, 15) at dt 0."""
+    sh = SHAPES["nested-succession-group"]()
+    d = sh.tracked["d"]
+    spans, calls = asked(monkeypatch, sh.scene, lambda c: (c.release_spans(d.node), c.release_calls(d)))
+    assert spans == [(5, 15, played(sh.tags["outer"]), played(sh.tags["outer"]))]
+    assert calls.original == [(0, 5), (15, 20)] and {0, 5, 15} <= calls.firsts
+    stepped = {f for a, b in calls.original for f in range(a, b)} - calls.firsts
+    assert sorted(stepped) == [1, 2, 3, 4, 16, 17, 18, 19]
+
+
+def test_transform_matching_shapes_is_not_a_single_animation_to_the_run(monkeypatch, needs_solver) -> None:
+    """The release plays `TransformMatchingShapes` as an `AnimationGroup` of its matched parts and the SDK as one
+    animation: no record pins its phases (AD18 B7), so the run does not take it as a leaf; its objects are
+    `Unknown`."""
+    a, b = P.Square(), P.Circle()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Sequential(P.TransformMatchingShapes(a, b), P.Wait(1))
+    got = asked(monkeypatch, s, lambda c: c.release_spans(a.node))
+    assert isinstance(got, RUN.Unknown) and "TransformMatchingShapes's phases are not admitted" in got.reason

@@ -1666,6 +1666,40 @@
    ]
   ]
  },
+ "nested-succession-group": {
+  "frames": 20,
+  "flags": {
+   "d": ".....ssssssssss....."
+  },
+  "spans": {
+   "d": [
+    [
+     5,
+     15,
+     "outer",
+     "outer"
+    ]
+   ]
+  },
+  "events": [
+   [
+    5,
+    "suspend",
+    "outer",
+    [
+     "d"
+    ]
+   ],
+   [
+    15,
+    "resume",
+    "outer",
+    [
+     "d"
+    ]
+   ]
+  ]
+ },
  "v5-brief": {
   "frames": 30,
   "flags": {
