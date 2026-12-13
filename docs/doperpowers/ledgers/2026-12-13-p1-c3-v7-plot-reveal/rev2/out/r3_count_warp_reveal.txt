@@ -1,0 +1,11 @@
+warp shapes anywhere in the set (calls): {'ApplyMatrix': 11, 'Homotopy': 0, 'ComplexHomotopy': 0, 'SmoothedVectorizedHomotopy': 0, 'ApplyWave': 3, 'ApplyPointwiseFunction': 3, 'ApplyComplexFunction': 0, 'ApplyFunction': 27, 'PhaseFlow': 0, 'Wiggle': 59, 'ApplyMethod': 0, '.apply_matrix': 5, '.apply_function': 14, '.apply_complex_function': 0, '.apply_points_function_about_point': 0}
+   4334  files
+   9941  classes
+    739  classes with a plot name
+   1226  plot names
+    567  plot names under Create/Write/DrawBorderThenFill (any)
+     15  plot names under Uncreate/Unwrite/ShowPassingFlash (any)
+warp shapes on plot names: {}
+      2  classes with a plot name and a warp shape on anything
+      0  ... and a later Uncreate/Unwrite/ShowPassingFlash of anything
+      2  ... and a later Create/Write/DrawBorderThenFill of anything

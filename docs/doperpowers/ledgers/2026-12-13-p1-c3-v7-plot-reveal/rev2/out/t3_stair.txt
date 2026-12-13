@@ -1,0 +1,19 @@
+load 22.08
+
+==== T3: A stair function floor(N t)/N on [0, 1]: the whole plot, and a reveal held by its rate to the first 1%.
+  N=256 whole plot: node ParametricCurve; 16640 points, complete True, evaluated in 0.06 s | snapshot exit 0 
+  N=256 reveal to 1%, frame 1: 65 points, last x [-3.998666666666667], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=256 reveal to 1%, frame 30: 130 points, last x [-3.96], complete True, evaluated in 0.00 s | snapshot exit 0 
+  N=256 reveal to 1%, frame 59: 195 points, last x [-3.921333333333333], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=1024 whole plot: node ParametricCurve; 66560 points, complete True, evaluated in 0.17 s | snapshot exit 0 
+  N=1024 reveal to 1%, frame 1: 65 points, last x [-3.998666666666667], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=1024 reveal to 1%, frame 30: 390 points, last x [-3.96], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=1024 reveal to 1%, frame 59: 715 points, last x [-3.921333333333333], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=2048 whole plot: node ParametricCurve; 96850 points, complete False, evaluated in 0.22 s | snapshot exit 1 {"code":"PLOT_UNRESOLVED","severity":"error","message":"frame 0, node 1: its curve was not resolved within the sampling limits at t = 0 Flicks","fix":"Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a 
+  N=2048 reveal to 1%, frame 1: 65 points, last x [-3.998666666666667], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=2048 reveal to 1%, frame 30: 715 points, last x [-3.96], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=2048 reveal to 1%, frame 59: 1365 points, last x [-3.921333333333333], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=4096 whole plot: node ParametricCurve; 101465 points, complete False, evaluated in 0.17 s | snapshot exit 1 {"code":"PLOT_UNRESOLVED","severity":"error","message":"frame 0, node 1: its curve was not resolved within the sampling limits at t = 0 Flicks","fix":"Narrow the curve's parameter range, or plot a smoother function (an oscillation's envelope, a staircase as a 
+  N=4096 reveal to 1%, frame 1: 65 points, last x [-3.998666666666667], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=4096 reveal to 1%, frame 30: 1365 points, last x [-3.96], complete True, evaluated in 0.01 s | snapshot exit 0 
+  N=4096 reveal to 1%, frame 59: 2665 points, last x [-3.921333333333333], complete True, evaluated in 0.02 s | snapshot exit 0 

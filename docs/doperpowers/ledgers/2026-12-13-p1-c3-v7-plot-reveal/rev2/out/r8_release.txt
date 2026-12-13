@@ -1,0 +1,41 @@
+== x2
+  frame   0: 4 points, y in [-3.05, -3.05] | dot (-6.25, -3.05), drawn at [np.float64(-6.25), np.float64(-3.05)]
+  frame   1: 4 points, y in [-3.05, -3.05] | dot (-6.229, -3.05), drawn at [np.float64(-6.2293), np.float64(-3.0499)]
+  frame   7: 8 points, y in [-3.05, -3.046] | dot (-6.105, -3.048), drawn at [np.float64(-6.1048), np.float64(-3.0481)]
+  frame 120: 84 points, y in [-3.05, -1.939] | dot (-3.761, -2.494), drawn at [np.float64(-3.7611), np.float64(-2.4944)]
+  frame 240: 160 points, y in [-3.05, 1.394] | dot (-1.272, -0.8278), drawn at [np.float64(-1.2722), np.float64(-0.8277)]
+== tan_breaks
+  frame   0: 4 points, y in [0.1069, 0.1069] | dot (-2.421, 0.1069), drawn at [np.float64(-2.4214), np.float64(0.1069)]
+  frame  30: 32 points, y in [-2846, 1151] | dot (-1.757, -985.8), drawn at None
+  frame  57: 60 points, y in [-1.16e+07, 4.927e+07] | dot (-1.199, 2.463e+07), drawn at None
+  frame  58: 60 points, y in [-1.16e+07, 7.342e+07] | dot (-1.197, 3.671e+07), drawn at None
+  frame  59: 64 points, y in [-7.5e+07, 7.5e+07] | dot (-1.176, 0.4592), drawn at [np.float64(-1.1757), np.float64(0.4592)]
+  frame  60: 64 points, y in [-7.5e+07, 7.5e+07] | dot (-1.154, 0.4592), drawn at [np.float64(-1.1536), np.float64(0.4592)]
+  frame 100: 104 points, y in [-7.5e+07, 7.5e+07] | dot (-0.2678, 0.4592), drawn at [np.float64(-0.2679), np.float64(0.4592)]
+  frame 150: 156 points, y in [-7.5e+07, 7.5e+07] | dot (0.8393, 0.4592), drawn at [np.float64(0.8392), np.float64(0.4592)]
+  frame 181: 188 points, y in [-7.5e+07, 7.5e+07] | dot (1.491, 0.4592), drawn at [np.float64(1.4908), np.float64(0.4592)]
+  frame 182: 192 points, y in [-7.5e+07, 7.5e+07] | dot (1.498, 0), drawn at [np.float64(1.4978), np.float64(0.0)]
+  frame 183: 192 points, y in [-7.5e+07, 7.5e+07] | dot (1.52, 0), drawn at [np.float64(1.5199), np.float64(0.0)]
+  frame 200: 208 points, y in [-7.5e+07, 7.5e+07] | dot (1.896, 0), drawn at [np.float64(1.8964), np.float64(0.0)]
+  frame 239: 248 points, y in [-7.5e+07, 7.5e+07] | dot (2.719, 0), drawn at [np.float64(2.7189), np.float64(0.0)]
+  frame 240: 248 points, y in [-7.5e+07, 7.5e+07] | dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)]
+== inv_break
+  frame   0: 4 points, y in [-0.25, -0.25] | dot (-2.421, -0.25), drawn at [np.float64(-2.4215), np.float64(-0.2499)]
+  frame  60: 64 points, y in [-0.5, -0.25] | dot (-1.136, -0.375), drawn at [np.float64(-1.1355), np.float64(-0.375)]
+  frame 119: 120 points, y in [-5.154e+07, 1.16e+07] | dot (0.1286, -2.577e+07), drawn at None
+  frame 120: 124 points, y in [-7.5e+07, 7.5e+07] | dot (0.15, 0), drawn at [np.float64(0.15), np.float64(0.0)]
+  frame 121: 124 points, y in [-7.5e+07, 7.5e+07] | dot (0.1714, 0), drawn at [np.float64(0.1714), np.float64(0.0)]
+  frame 150: 152 points, y in [-7.5e+07, 7.5e+07] | dot (0.7929, 0), drawn at [np.float64(0.7928), np.float64(0.0)]
+  frame 200: 204 points, y in [-7.5e+07, 7.5e+07] | dot (1.864, 0), drawn at [np.float64(1.8644), np.float64(0.0)]
+  frame 240: 240 points, y in [-7.5e+07, 7.5e+07] | dot (2.721, 0), drawn at [np.float64(2.7214), np.float64(0.0)]
+== line
+  frame   0: 4 points, y in [-1, -1] | dot (-2.85, -1), drawn at [np.float64(-2.85), np.float64(-1.0)]
+  frame   1: 4 points, y in [-1, -0.9917] | dot (-2.829, -0.9958), drawn at [np.float64(-2.8292), np.float64(-0.9958)]
+  frame 120: 4 points, y in [-1, -8.327e-17] | dot (-0.35, -0.5), drawn at [np.float64(-0.35), np.float64(-0.5)]
+  frame 240: 4 points, y in [-1, 1] | dot (2.15, 0), drawn at [np.float64(2.15), np.float64(0.0)]
+== uncreate at alpha 0.0: 160 points, first [-6.4, -3.05] | dot (-1.2722, -0.8278)
+== uncreate at alpha 0.5: 84 points, first [-6.4, -3.05] | dot (-3.7611, -2.4944)
+== uncreate at alpha 1.0: 4 points, first [-6.4, -3.05] | dot (-6.2500, -3.0500)
+== flash at alpha 0.0: 4 points, first [-6.4, -3.05] | dot (-6.2500, -3.0500)
+== flash at alpha 0.5: 72 points, first [-4.9067, -2.65] | dot (-2.7656, -1.7611)
+== flash at alpha 1.0: 4 points, first [-1.4222, 1.3944] | dot (-1.2722, 1.3944)
