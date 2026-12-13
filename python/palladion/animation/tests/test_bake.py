@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import AddUpdater, Dot, FadeIn, ValueTracker
+from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker
 from palladion.animation import bake, running
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -434,3 +434,67 @@ def test_a_body_write_at_the_first_instant_is_one_write_or_refused(pld_ir, tmp_p
     assert "sets fill_opacity of Dot['d'] to 0.9 at frame 3, and the updater fade's first step leaves it at 0.5, " \
            "which Manim draws there." in msg
     assert msg.count(" Fix: ") == 1
+
+
+# -- a write of an object a play animates (BAKE_LIVE_OBJECT_WRITE) ----------------------------
+
+def _refused_live(s, path: str, play: str):
+    """`s` is refused while it records, so no samples exist for a compile to play."""
+    with pytest.raises(DiagnosticError, match="BAKE_LIVE_OBJECT_WRITE") as err:
+        bake.record(s)
+    msg = str(err.value)
+    assert f"writes translation of Dot['x'] at frame 2 through {path}, while {play} at test_bake.py:" in msg
+    assert "animates Dot['x'] over frames 2 to " in msg
+    assert "so the release draws the play's value there, not this write." in msg
+    assert msg.count(" Fix: ") == 1
+    with pytest.raises(DiagnosticError, match="BAKE_NEEDS_RUNNER"):  # nothing was published
+        s.to_wire()
+
+
+def test_a_captured_write_of_the_object_under_an_indicate_is_refused(pld_ir):
+    """The object's own updater, stateless, writes the object through a captured name: under
+    a live `Indicate` Manim calls it on the play's copies and the play rewrites the object,
+    so the release draws the play's value."""
+    x = dot("x")
+    x.add_updater(lambda m: x.set_x(1.0))
+    s = scene(x, timeline=Sequential(Wait(0.2), Indicate(x), Wait(0.2)))
+    _refused_live(s, "the real object, not its argument", "Indicate")
+
+
+def test_another_objects_updater_writing_the_object_under_a_fade_in_is_refused(pld_ir):
+    """`FadeIn` is a `Transform` in Manim, whose interpolate rewrites the object's points: a
+    write of its translation by another object's updater is dropped there, though this
+    build's `FadeIn` animates only the opacity and no clip overlaps the write."""
+    x, y = dot("x"), dot("y")
+    y.add_updater(lambda m: x.set_x(1.0))
+    s = scene(x, y, timeline=Sequential(Wait(0.2), FadeIn(x), Wait(0.2)))
+    _refused_live(s, "another object's updater (it is called on <Dot key='y'>)", "FadeIn")
+
+
+def test_the_same_writes_outside_the_play_build(pld_ir, tmp_path):
+    x, y = dot("x"), dot("y")
+    y.add_updater(lambda m: x.set_x(1.0))
+    s = scene(x, y, timeline=Sequential(Wait(0.3)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, tmp_path)
+    assert [x_ for x_ in (ev.prop("x", "translation", k)[0] for k in range(4))] == [1.0] * 4
+
+
+def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir):
+    """The same write through the argument reaches the play's copies in Manim, which this
+    bake does not draw yet: the hold's refusal, not the live object's, from the play's first
+    frame (the calls before it run)."""
+    st = SimpleNamespace(k=0)
+
+    def step(m):
+        m.set_x(0.1 * st.k)
+        st.k += 1
+
+    y = dot("y")
+    y.add_updater(step)
+    s = scene(y, timeline=Sequential(Wait(0.2), Indicate(y), Wait(0.2)))
+    with pytest.raises(UpdaterRefused, match=r"the updater step steps <Dot key='y'> in Python, and Indicate at "
+                                             r"test_bake\.py:\d+ suspends it within its window: a bake does not "
+                                             r"step around a hold yet\."):
+        bake.record(s)
+    assert st.k == 3  # frames 0 and 1, then the call at frame 2 that met the hold

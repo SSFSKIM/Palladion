@@ -416,6 +416,7 @@ def _redirecting(cls):
         if fam is not None and name not in ("__class__", "__dict__"):
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
+                fam.captured.add(id(self))  # reached by a path other than the argument
                 return getattr(fam.view(self), name)
         return super(got, self).__getattribute__(name)
 
@@ -424,6 +425,7 @@ def _redirecting(cls):
         if fam is not None:
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
+                fam.captured.add(id(self))
                 setattr(fam.view(self), name, value)
                 return
         super(got, self).__setattr__(name, value)
@@ -489,6 +491,7 @@ def _bake_family():
         def __init__(self):
             super().__init__()
             self.made: list = []  # (view, its attributes as made): what the call sets on a handle
+            self.captured: set = set()  # ids of the real handles the author's code reached itself
 
     return BakeFamily
 
@@ -509,8 +512,12 @@ class Builder:
     once on running views whose reads come from `source`, and gives what they wrote. The caller
     keeps the working values (the loop, `_Loop`; under Y the stage's builder session)."""
 
-    def __init__(self, source: running.Source):
+    def __init__(self, source: running.Source, targets=None):
         self.source = source
+        # called with `(id(node), prop) -> node` for what a call wrote, before its values are
+        # taken (the loop's refusals that hold whatever the values are)
+        self.targets = targets
+        self.captured: frozenset = frozenset()
 
     def call(self, handle, steps, frame: int) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -533,6 +540,9 @@ class Builder:
         finally:
             _CALL.family = None
             _STEP.fn = None
+        self.captured = frozenset(fam.captured)
+        if self.targets is not None:
+            self.targets({(id(c.node), c.prop): c.node for _, changes in _changes(fam) for c in changes}, who[0])
         return _written(fam, reads, who[0], frame)
 
     def run_do(self, item) -> None:
@@ -744,17 +754,20 @@ class _Loop:
     def __init__(self, compiler, p: _Plan):
         self.compiler, self.p = compiler, p
         self.working = _Working(compiler)
-        self.builder = Builder(self.working)
+        self.builder = Builder(self.working, self._targets)
+        self.plays: list = []
+        self.current = None
         self.history: dict = {}  # (id(node), prop) -> {frame: components at the frame's end}
         self.writers: dict = {}  # (id(node), prop) -> {run index}
         self.sites: dict = {}  # (id(node), prop) -> the last writer's site
+        self.overlaps: dict = {}  # (id(node), prop) -> (frame, refusal): another clip writes it there
 
     def run(self) -> Samples:
         p, sched = self.p, self.p.sched
-        index = {id(r): i for i, r in enumerate(p.runs)}
+        index = self.index = {id(r): i for i, r in enumerate(p.runs)}
         self.frames = [sched.frames(r) for r in p.runs]
-        for i, r in enumerate(p.runs):
-            self._refuse_held(r)
+        self.held = {i: self._held(r) for i, r in enumerate(p.runs)}
+        self.plays = self._plays()
         dos = {}
         for d in p.dos:
             dos.setdefault(self.compiler.solved_frame(d, "start"), []).append(d)
@@ -771,6 +784,8 @@ class _Loop:
                 self._calls(calls[cut:], index, k)
                 for key, v in self.working.values.items():
                     self.history.setdefault(key, {})[k] = v
+        for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window
+            raise refusal
         return self._samples()
 
     def _calls(self, calls, index, k) -> None:
@@ -788,8 +803,13 @@ class _Loop:
                 raise UpdaterRefused(f"{_updater_name(steps[0][0])} is called on a live copy of {run.handle!r}, "
                                      "which a bake does not draw yet: the copies' writes reach the picture through "
                                      "the live rule, not built yet.")
+            self.current = (run, k)
             writes = self.builder.call(run.handle, steps, k)
+            self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
+                pending = self.overlaps.get(key)
+                if pending is not None and k >= pending[0]:
+                    raise pending[1]
                 self._check_finite(steps[-1][0], node, key[1], value, k)
                 if id(node) not in self.p.nodes:
                     raise UpdaterRefused(f"{_updater_name(steps[0][0])} writes {key[1]} of {_node_text(node)}, a node "
@@ -814,10 +834,12 @@ class _Loop:
                 continue
             if a == b == f0 == k or b < k or a > f1 or (b == k and a < b):
                 continue  # the instant, before the window, after it, or ending where the step starts
-            raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} at frames {k} to {f1}, "
-                                 f"and the item at {_where(c.site)} writes it at frames {a} to {b}: two writers of one "
-                                 "property in one frame. Animate a different property, or move the item outside "
-                                 "the updater's window.")
+            # raised from the first frame they share, after that frame's other refusals
+            self.overlaps.setdefault(key, (max(a, k), UpdaterRefused(
+                f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} at frames {k} to {f1}, and the item at "
+                f"{_where(c.site)} writes it at frames {a} to {b}: two writers of one property in one frame. Move "
+                "the item outside the updater's window.")))
+            break
         if k == f0:
             return
         before = self.working.read(node, key[1])
@@ -844,9 +866,12 @@ class _Loop:
                               f"frame {k} ({what}; the frame before: {before!r}); a baked table holds finite numbers "
                               "whose neighbouring differences are finite.", site)
 
-    def _refuse_held(self, run) -> None:
-        """A run whose handle a play suspends: the bake does not step around a hold yet (head 1
-        splits a traced step clip around it; the default clock's calls do not skip it)."""
+    def _held(self, run):
+        """`(frame, refusal)` for a run whose handle a play suspends within its window, raised at
+        the run's first call from that play's first frame on (after the call's writes are
+        checked against the plays, `_refuse_live_object`); None for a run no play holds. The
+        bake does not step around a hold yet (head 1 splits a traced step clip around it; the
+        default clock's calls do not skip it)."""
         from .schedule import suspenders
 
         h = run.handle
@@ -859,11 +884,96 @@ class _Loop:
             if got:
                 from .updaters import _play
 
-                it = got[0][0]
+                it, iv = got[0]
                 fn = run.entries[0][1]
-                raise UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
-                                     f"{_where(it.site)} suspends it within its window: a bake does not step around "
-                                     "a hold yet.")
+                try:
+                    a = self.compiler.solved_frame(iv, "start")
+                except Exception:  # noqa: BLE001  an interval the solve does not hold: from the window's start
+                    a = 0
+                return a, UpdaterRefused(f"{_updater_name(fn)} steps {h!r} in Python, and {_play(it)} at "
+                                         f"{_where(it.site)} suspends it within its window: a bake does not step "
+                                         "around a hold yet.")
+        return None
+
+    def _plays(self) -> list:
+        """`(first frame, last frame, item, ids of the nodes it animates)` for each play of
+        positive length: its subjects' nodes and every node beneath them."""
+        from palladion.timeline.animation import Animation
+
+        from .do import Do
+        from .updaters import _UpdaterItem
+
+        out = []
+        for it in self.compiler.items:
+            if not isinstance(it, Animation) or isinstance(it, (_UpdaterItem, Do)):
+                continue
+            try:
+                a, b = self.compiler.solved_frame(it, "start"), self.compiler.solved_frame(it, "end")
+            except Exception:  # noqa: BLE001  not on the solve: plays nothing
+                continue
+            if b <= a:
+                continue
+            ids, stack = set(), list(it.subjects())
+            while stack:
+                n = stack.pop()
+                if id(n) not in ids:
+                    ids.add(id(n))
+                    stack.extend(n.children)
+            if ids:
+                out.append((a, b, it, ids))
+        return out
+
+    def _targets(self, targets, fn) -> None:
+        run, k = self.current
+        self._refuse_live_object(targets, run, fn, k)
+        self._refuse_held(run, k)
+
+    def _refuse_held(self, run, k: int) -> None:
+        held = self.held[self.index[id(run)]]
+        if held is not None and k >= held[0]:
+            raise held[1]
+
+    def _refuse_live_object(self, targets, run, fn, k: int) -> None:
+        """A write by a baked call, at frame `k`, of a node a play animates over frames that hold
+        `k`, made by a path other than the call's argument (the real object through a captured
+        name, or another object's node): Manim's play rewrites the object from its copies in
+        that frame, so the release draws the play's value, not the write. Refused by name,
+        facts only (`BAKE_LIVE_OBJECT_WRITE`); a write that reaches the play's copies through
+        the argument is not this refusal's (the hold's, while the bake draws no copies)."""
+        if not self.plays or not targets:
+            return
+        own = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None
+               and id(x) not in self.builder.captured}
+        for (nid, prop), node in targets.items():
+            if self._argument_reaches(node, own):
+                continue
+            for a, b, it, ids in self.plays:
+                if a <= k <= b and nid in ids:
+                    from .updaters import _play
+
+                    raise _diagnostic("BAKE_LIVE_OBJECT_WRITE",
+                                      f"{_updater_name(fn)} writes {prop} of {_node_text(node)} at frame {k} through "
+                                      f"{self._path(node, run)}, while {_play(it)} at {_where(it.site)} animates "
+                                      f"{_node_text(node)} over frames {a} to {b}; Manim's play rewrites it from its "
+                                      "copies in that frame, so the release draws the play's value there, not this "
+                                      "write.", _site(fn))
+
+    def _argument_reaches(self, node, own) -> bool:
+        n = node
+        while n is not None:
+            if id(n) in own:
+                return True
+            n = n.parent
+        return False
+
+    def _path(self, node, run) -> str:
+        fam = {id(x.node) for x in run.handle.get_family() if getattr(x, "node", None) is not None}
+        n = node
+        while n is not None:
+            if id(n) in fam:
+                return "the real object, not its argument"
+            n = n.parent
+        return f"another object's updater (it is called on {run.handle!r})"
 
     def _samples(self) -> Samples:
         p = self.p

@@ -146,6 +146,11 @@ severity = "error"
 summary = "A body item sets a property a Python stepped bake writes, at the instant the bake's window starts, to a value that differs from what the bake's first step leaves there (which Manim draws, since it runs the body and then the updater). The message names the item, its line, the property, both values and the instant."
 fix = "No form of this builds yet: this build does not order two writes of one property in one instant."
 
+[BAKE_LIVE_OBJECT_WRITE]
+severity = "error"
+summary = "A Python stepped bake's step wrote a node of an object a play animates, while the play runs, by a path other than the play's copies (the real object through a captured name, or another object's updater). Manim's play rewrites the object from its copies each frame, so the release draws the play's value there and not the write. The message names the updater and its line, the node and property written, the frame and the play."
+fix = "No form of this builds yet: this build does not yet drop a write that the play rewrites in the same frame."
+
 # -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
 
 [PLANE_LINES_END_IN_VIEW]
