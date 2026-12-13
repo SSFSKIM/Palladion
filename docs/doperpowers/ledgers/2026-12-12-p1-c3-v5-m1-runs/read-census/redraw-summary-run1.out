@@ -1,0 +1,1528 @@
+units 129, late 0, nonzero exit 0, unit-seconds 7645; scenes 377, raised 0; rider errors {}
+scenes with a closure that ran: 377; closures 1081 (ran 1081)
+
+closures by kind and form (closures, scenes):
+      495   285  always_redraw | c
+      351   205  always_redraw | a
+      102    76  always_redraw | b
+       69    46  always_redraw | a-text
+       27    26  become in an updater | c
+       23    20  become in an updater | a
+       11     8  become in an updater | b
+        3     2  become in an updater | a-text
+
+scenes by the worst form they hold (c > b > a-text > a): a scene opens with the forms it needs
+      302  c
+       42  a
+       28  b
+        5  a-text
+
+form (a): the recognised constructor (closures, scenes)
+      100    79  Rectangle
+       81    69  Dot
+       58    51  Line
+       52    39  ParametricFunction
+       25    22  Arrow
+       13    11  Circle
+       11    10  Square
+       11    11  DashedLine
+        9     9  Triangle
+        6     6  Arc
+        4     4  Polygon
+        2     2  Brace
+        2     1  RoundedRectangle
+
+form (c): why (closures)
+      218  its members with points change
+      140  its style changes
+       40  recipe Line
+       27  recipe Rectangle
+       19  recipe VMobject
+       17  recipe Arrow
+       14  recipe Dot
+       14  recipe Circle
+        6  recipe FunctionGraph
+        5  recipe Arc
+        4  recipe Polygon
+        4  recipe Square
+        3  recipe VGroup
+        3  recipe BraceBetweenPoints
+        2  recipe Ellipse
+        2  recipe ParametricFunction
+        1  recipe none
+        1  recipe Brace
+        1  recipe DashedLine
+        1  recipe CubicBezier
+
+per closure that ran: (1) members change, (2) style changes, (3) anchors a frame, distinct outputs, (4) strings, (5) read by another updater / animated by a play
+   (1) members change: 278 of 1081
+   (2) style changes: 428 of 1081
+   (3) anchors a frame, over closures: median of medians 8, p90 of maxima 237, max 1603
+   frames called 984425, distinct outputs 458595 (47%); anchors x frames ~60766479, anchors x distinct outputs ~32325764 (each at the closure's median anchors)
+   (4) text-bearing closures: 208 of 1081; distinct strings over them: 18654
+   (5) read by another updater: 50 of 1081; animated by a play: 725 of 1081
+       animating classes (closures): FadeOut 466, FadeIn 430, Indicate 53, Create 46, _AnimationBuilder 11, GrowArrow 6, GrowFromEdge 3, ReplacementTransform 2, Write 2, Wait 1
+
+per scene: frames, and the closures' anchors a frame summed at each closure's median (what one frame redraws)
+   frames per scene: median 1475, p90 2140, max 3315; anchors a frame per scene: median 44, p90 648, max 2582
+   text-bearing closures 219: distinct strings median 2, p90 232, max 1315, total 18654
+
+per scene (scene, frames, closures: form/why, outputs, anchors median/max, strings, read_by, animated_by):
+   apchem-u1c01-moles-mass-spectra/scenes.py/S03_Spectrometer frames 1134
+      updater @ scenes.py:233 | c its style changes | out 166 of 509 | anchors 4/4 | strings 1 | read_by 0 | animated {'Indicate': 3}
+   ap1-u6c01-rotational-energy-rolling/repair/scenes.py/S03_WorkByTorque frames 2923
+      updater @ repair/style.py:333 | c its members with points change | out 1650 of 330 | anchors 8/8 | strings 2 | read_by 0 | animated {'Indicate': 1}
+   ap1-u6c01-rotational-energy-rolling/scenes.py/S03_WorkByTorque frames 2923
+      updater @ style.py:333 | c its members with points change | out 1650 of 330 | anchors 8/8 | strings 2 | read_by 0 | animated {'Indicate': 1}
+   amc10-u5c03-parity/repair/scenes.py/S08_PolySolve frames 1351
+      always_redraw @ repair/scenes.py:751 | a Dot | out 321 of 606 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:781 | b a string that changes | out 2 of 539 | anchors 237/237 | strings 2 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   amc10-u5c03-parity/scenes.py/S08_PolySolve frames 1351
+      always_redraw @ scenes.py:745 | a Dot | out 321 of 606 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:775 | b a string that changes | out 2 of 539 | anchors 237/237 | strings 2 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap1-u4c01-momentum-impulse/scenes.py/S03_BriefEvents frames 2413
+      always_redraw @ scenes.py:509 | c recipe VGroup x1 | out 1 of 2021 | anchors 0/0 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:600 | c its members with points change | out 36 of 785 | anchors 0/10 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u4c01-momentum-impulse/scenes.py/S06_BounceVsStop frames 1741
+      always_redraw @ scenes.py:991 | c its members with points change | out 337 of 1509 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+   apchem-u5c01-rates-rate-law/scenes.py/S07_TempCatalyst frames 1144
+      always_redraw @ scenes.py:681 | a Rectangle | out 68 of 308 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+      always_redraw @ scenes.py:684 | b a string that changes | out 12 of 308 | anchors 63/69 | strings 11 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+   ap1-u3c03-energy-conservation-power/scenes.py/S09_Friction_Inside frames 2029
+      always_redraw @ scenes.py:778 | a Square | out 489 of 1076 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:799 | b a string that changes | out 489 of 1076 | anchors 137/150 | strings 31 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:149 | c its members with points change | out 491 of 1051 | anchors 8/12 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+      always_redraw @ style.py:150 | b a string that changes | out 491 of 1051 | anchors 108/167 | strings 20 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+      always_redraw @ scenes.py:853 | a Rectangle | out 255 of 406 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap2-u15c02-photons-compton-matter-waves/scenes.py/S11_ElectronFringes frames 1063
+      always_redraw @ scenes.py:1054 | b a string that changes | out 107 of 431 | anchors 70/145 | strings 107 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u5c01-rotational-kinematics/scenes.py/S06_AngularAcceleration frames 2385
+      always_redraw @ scenes.py:770 | c recipe Dot x2, Line x1, VGroup x1 | out 1758 of 2386 | anchors 17/17 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:805 | c its members with points change | out 390 of 2326 | anchors 190/199 | strings 1 | read_by 0 | animated {}
+   apchem-u2c02-ionic-solids-metals-alloys/scenes.py/S06_Metal frames 1323
+      always_redraw @ style.py:273 | c recipe Line x5, VGroup x1 | out 445 of 436 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:494 | a Circle | out 2 of 436 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u2c02-ionic-solids-metals-alloys/scenes.py/S08_SlipReveal frames 1119
+      always_redraw @ style.py:273 | c recipe Line x5, VGroup x1 | out 546 of 509 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:612 | a Circle | out 2 of 509 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u15c01-blackbody-photoelectric/scenes.py/S01_Hook frames 1214
+      always_redraw @ scenes.py:15 | c recipe VGroup x1, VMobject x10 | out 1181 of 1203 | anchors 50/50 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:16 | c its style changes | out 218 of 1215 | anchors 100/100 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u15c01-blackbody-photoelectric/scenes.py/S08_PhotoSetup frames 1917
+      always_redraw @ style.py:430 | c its style changes | out 25 of 1405 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+   ap2-u15c01-blackbody-photoelectric/scenes.py/S09_Experiment frames 1221
+      always_redraw @ style.py:430 | c its style changes | out 309 of 1222 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:827 | a Dot | out 292 of 1192 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:828 | c its style changes | out 332 of 1192 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:838 | a Rectangle | out 272 of 1192 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u15c01-blackbody-photoelectric/scenes.py/S12_StoppingPotential frames 1681
+      always_redraw @ style.py:430 | c its style changes | out 43 of 1652 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1179 | a ParametricFunction | out 366 of 528 | anchors 66/220 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1180 | a Dot | out 597 of 1315 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1204 | a ParametricFunction | out 193 of 205 | anchors 103/220 | strings 1 | read_by 0 | animated {}
+   ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S01_Hook frames 1214
+      always_redraw @ repair/scenes.py:15 | c recipe VGroup x1, VMobject x10 | out 1181 of 1203 | anchors 50/50 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:16 | c its style changes | out 218 of 1215 | anchors 100/100 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S08_PhotoSetup frames 1917
+      always_redraw @ repair/style.py:430 | c its style changes | out 25 of 1405 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+   ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S09_Experiment frames 1221
+      always_redraw @ repair/style.py:430 | c its style changes | out 309 of 1222 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:827 | a Dot | out 292 of 1192 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:828 | c its style changes | out 332 of 1192 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:838 | a Rectangle | out 272 of 1192 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u15c01-blackbody-photoelectric/repair/scenes.py/S12_StoppingPotential frames 1681
+      always_redraw @ repair/style.py:430 | c its style changes | out 43 of 1652 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1179 | a ParametricFunction | out 366 of 528 | anchors 66/220 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1180 | a Dot | out 597 of 1315 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1204 | a ParametricFunction | out 193 of 205 | anchors 103/220 | strings 1 | read_by 0 | animated {}
+   ap1-u3c02-potential-energy/scenes.py/S03_Drop frames 1886
+      always_redraw @ scenes.py:233 | c recipe Circle x1, Dot x1, VGroup x1 | out 172 of 1887 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:234 | c its members with points change | out 168 of 1887 | anchors 0/69 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:235 | a-text a text whose string never changes, placed by what it reads | out 79 of 97 | anchors 140/140 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:246 | b a string that changes | out 181 of 1875 | anchors 208/233 | strings 71 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 2, 'FadeOut': 1}
+      always_redraw @ scenes.py:266 | a-text a text whose string never changes, placed by what it reads | out 1 of 543 | anchors 157/157 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap1-u3c02-potential-energy/scenes.py/S12_Payoff frames 2135
+      always_redraw @ scenes.py:1293 | a-text a text whose string never changes, placed by what it reads | out 28 of 28 | anchors 48/48 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1333 | c recipe Circle x1, Dot x1, VGroup x1 | out 163 of 1498 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1352 | b a string that changes | out 56 of 1259 | anchors 228/239 | strings 24 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u3c02-potential-energy/repair/scenes.py/S03_Drop frames 1886
+      always_redraw @ repair/scenes.py:233 | c recipe Circle x1, Dot x1, VGroup x1 | out 172 of 1887 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:234 | c its members with points change | out 168 of 1887 | anchors 0/69 | strings 2 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:235 | a-text a text whose string never changes, placed by what it reads | out 79 of 97 | anchors 140/140 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:250 | b a string that changes | out 181 of 1875 | anchors 208/233 | strings 71 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 2, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:270 | a-text a text whose string never changes, placed by what it reads | out 1 of 543 | anchors 157/157 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap1-u3c02-potential-energy/repair/scenes.py/S12_Payoff frames 2135
+      always_redraw @ repair/scenes.py:1330 | a-text a text whose string never changes, placed by what it reads | out 28 of 28 | anchors 48/48 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1370 | c recipe Circle x1, Dot x1, VGroup x1 | out 163 of 1498 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:1389 | b a string that changes | out 56 of 1259 | anchors 228/239 | strings 24 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u5c05-multistep-profiles-catalysis/scenes.py/S02_TwoSteps frames 1248
+      always_redraw @ style.py:126 | c its members with points change | out 464 of 1144 | anchors 3/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:162 | c its style changes | out 461 of 1144 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u5c05-multistep-profiles-catalysis/scenes.py/S03_Receipt frames 1130
+      always_redraw @ style.py:126 | c recipe Line x6, VGroup x1 | out 1 of 1 | anchors 6/6 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:162 | c its style changes | out 2 of 1 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:335 | a Dot | out 154 of 154 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u5c05-multistep-profiles-catalysis/scenes.py/S09_Enzyme frames 1418
+      always_redraw @ style.py:126 | c its members with points change | out 348 of 850 | anchors 3/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:162 | c its style changes | out 207 of 850 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:335 | a Dot | out 33 of 33 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u5c05-multistep-profiles-catalysis/scenes.py/S11_Payoff frames 1152
+      always_redraw @ style.py:335 | a Dot | out 1270 of 639 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S02_TwoSteps frames 1248
+      always_redraw @ repair/style.py:126 | c its members with points change | out 464 of 1144 | anchors 3/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/style.py:162 | c its style changes | out 461 of 1144 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S03_Receipt frames 1130
+      always_redraw @ repair/style.py:126 | c recipe Line x6, VGroup x1 | out 1 of 1 | anchors 6/6 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/style.py:162 | c its style changes | out 2 of 1 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/style.py:335 | a Dot | out 154 of 154 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S09_Enzyme frames 1418
+      always_redraw @ repair/style.py:126 | c its members with points change | out 348 of 850 | anchors 3/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/style.py:162 | c its style changes | out 207 of 850 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/style.py:335 | a Dot | out 33 of 33 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u5c05-multistep-profiles-catalysis/repair/scenes.py/S11_Payoff frames 1152
+      always_redraw @ repair/style.py:335 | a Dot | out 1270 of 639 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u10c04-capacitors/scenes.py/S12_Deflection frames 1350
+      always_redraw @ scenes.py:1187 | c recipe Dot x1, Line x1, VGroup x1 | out 1252 of 1260 | anchors 9/9 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1188 | c recipe VMobject x1 | out 1276 of 1260 | anchors 641/1276 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1214 | c its members with points change | out 1252 of 1260 | anchors 47/49 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1215 | c its members with points change | out 835 of 1187 | anchors 101/101 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1243 | a Dot | out 691 of 940 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1244 | a ParametricFunction | out 692 of 940 | anchors 4/7 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1255 | b a string that changes | out 578 of 827 | anchors 505/517 | strings 578 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u11c04-capacitors-in-circuits/scenes.py/S03_FillingUp frames 1192
+      always_redraw @ scenes.py:275 | c recipe Rectangle x2, VGroup x1 | out 620 of 781 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u11c04-capacitors-in-circuits/scenes.py/S04_InBetween frames 1337
+      always_redraw @ scenes.py:403 | a ParametricFunction | out 418 of 814 | anchors 220/240 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:404 | a ParametricFunction | out 418 of 814 | anchors 220/240 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:405 | a Dot | out 654 of 802 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:406 | a Dot | out 654 of 802 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:407 | c recipe Line x2, VGroup x1 | out 341 of 477 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:434 | a Line | out 341 of 477 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u11c04-capacitors-in-circuits/scenes.py/S12_Payoff frames 1112
+      always_redraw @ scenes.py:1338 | a ParametricFunction | out 363 of 396 | anchors 110/320 | strings 1 | read_by 0 | animated {}
+   ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S01_Hook frames 1489
+      always_redraw @ patch/2026-11-03-t195/scenes.py:119 | c its members with points change | out 640 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      updater @ patch/2026-11-03-t195/style.py:194 | a Rectangle | out 610 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:170 | c its style changes | out 412 of 563 | anchors 4/4 | strings 1 | read_by 1 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:187 | a DashedLine | out 196 of 563 | anchors 14/14 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S04_TheCeiling frames 2506
+      always_redraw @ patch/2026-11-03-t195/scenes.py:609 | c its members with points change | out 2146 of 2507 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:662 | c its members with points change | out 426 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:667 | c its members with points change | out 148 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:671 | a Dot | out 585 of 2311 | anchors 8/8 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:819 | a Dot | out 171 of 268 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S06_KineticModel frames 2203
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1142 | c its members with points change | out 512 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1144 | c its members with points change | out 190 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1147 | a Dot | out 538 of 1943 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1247 | a Rectangle | out 176 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1251 | a Rectangle | out 162 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap1-u2c05-friction-springs/patch/2026-11-03-t195/scenes.py/S08_DirectionOfKinetic frames 2032
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1683 | c its members with points change | out 2 of 1164 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 2, 'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1685 | c its members with points change | out 2 of 1164 | anchors 4/4 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1790 | a Dot | out 190 of 614 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1791 | c its members with points change | out 62 of 611 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1817 | a Arrow | out 1 of 307 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap1-u2c05-friction-springs/scenes.py/S01_Hook frames 1489
+      always_redraw @ scenes.py:119 | c its members with points change | out 640 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      updater @ style.py:194 | a Rectangle | out 610 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:170 | c its style changes | out 412 of 563 | anchors 4/4 | strings 1 | read_by 1 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:187 | a DashedLine | out 196 of 563 | anchors 14/14 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/scenes.py/S04_TheCeiling frames 2506
+      always_redraw @ scenes.py:609 | c its members with points change | out 2146 of 2507 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:662 | c its members with points change | out 426 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ scenes.py:667 | c its members with points change | out 148 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:671 | a Dot | out 585 of 2311 | anchors 8/8 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ scenes.py:819 | a Dot | out 171 of 268 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/scenes.py/S06_KineticModel frames 2203
+      always_redraw @ scenes.py:1107 | c its members with points change | out 512 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1109 | c its members with points change | out 190 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1112 | a Dot | out 538 of 1943 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1212 | a Rectangle | out 176 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1216 | a Rectangle | out 162 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap1-u2c05-friction-springs/scenes.py/S08_DirectionOfKinetic frames 2032
+      always_redraw @ scenes.py:1648 | c its members with points change | out 2 of 1164 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 2, 'FadeOut': 1}
+      always_redraw @ scenes.py:1650 | c its members with points change | out 2 of 1164 | anchors 4/4 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1755 | a Dot | out 190 of 614 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1756 | c its members with points change | out 62 of 611 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ scenes.py:1782 | a Arrow | out 1 of 307 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap1-u2c05-friction-springs/repair/scenes.py/S01_Hook frames 1489
+      always_redraw @ repair/scenes.py:119 | c its members with points change | out 640 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      updater @ repair/style.py:194 | a Rectangle | out 610 of 777 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:170 | c its style changes | out 412 of 563 | anchors 4/4 | strings 1 | read_by 1 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:187 | a DashedLine | out 196 of 563 | anchors 14/14 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/repair/scenes.py/S04_TheCeiling frames 2506
+      always_redraw @ repair/scenes.py:609 | c its members with points change | out 2146 of 2507 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:662 | c its members with points change | out 426 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ repair/scenes.py:667 | c its members with points change | out 148 of 2311 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:671 | a Dot | out 585 of 2311 | anchors 8/8 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ repair/scenes.py:819 | a Dot | out 171 of 268 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c05-friction-springs/repair/scenes.py/S06_KineticModel frames 2203
+      always_redraw @ repair/scenes.py:1142 | c its members with points change | out 512 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1144 | c its members with points change | out 190 of 1943 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1147 | a Dot | out 538 of 1943 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1247 | a Rectangle | out 176 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1251 | a Rectangle | out 162 of 896 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap1-u2c05-friction-springs/repair/scenes.py/S08_DirectionOfKinetic frames 2032
+      always_redraw @ repair/scenes.py:1683 | c its members with points change | out 2 of 1164 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 2, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1685 | c its members with points change | out 2 of 1164 | anchors 4/4 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1790 | a Dot | out 190 of 614 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1791 | c its members with points change | out 62 of 611 | anchors 0/4 | strings 1 | read_by 0 | animated {'Indicate': 1}
+      always_redraw @ repair/scenes.py:1817 | a Arrow | out 1 of 307 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u7c01-dynamic-equilibrium-direction/repair/scenes.py/S02_Surface frames 1560
+      updater @ repair/style.py:159 | a Rectangle | out 123 of 1556 | anchors 4/4 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 1}
+   apchem-u7c01-dynamic-equilibrium-direction/repair/scenes.py/S11_Echo frames 977
+      updater @ repair/style.py:159 | a Rectangle | out 5 of 955 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u7c01-dynamic-equilibrium-direction/scenes.py/S02_Surface frames 1560
+      updater @ style.py:159 | a Rectangle | out 123 of 1556 | anchors 4/4 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 1}
+   apchem-u7c01-dynamic-equilibrium-direction/scenes.py/S11_Echo frames 977
+      updater @ style.py:159 | a Rectangle | out 5 of 955 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u7c03-magnitude-properties-of-k/scenes.py/S03_Dial frames 1433
+      always_redraw @ scenes.py:264 | a Triangle | out 451 of 1287 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u7c03-magnitude-properties-of-k/scenes.py/S04_Air frames 1313
+      always_redraw @ scenes.py:421 | a Triangle | out 74 of 1272 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+   apchem-u7c03-magnitude-properties-of-k/scenes.py/S06_Scale frames 1330
+      always_redraw @ scenes.py:582 | a Triangle | out 121 of 1295 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:629 | a Line | out 121 of 432 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c02-heat-specific-heat-conduction/scenes.py/S11_ConductionRate frames 1170
+      always_redraw @ scenes.py:1613 | a Rectangle | out 91 of 944 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1614 | c its style changes | out 181 of 907 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1625 | b a string that changes | out 91 of 846 | anchors 157/164 | strings 21 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:1604 | b a string that changes | out 31 of 631 | anchors 503/514 | strings 31 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1631 | b a string that changes | out 92 of 631 | anchors 52/52 | strings 2 | read_by 0 | animated {'FadeIn': 2}
+   ap2-u9c02-heat-specific-heat-conduction/scenes.py/S12_ThicknessMaterial frames 1095
+      always_redraw @ scenes.py:1676 | c its members with points change | out 438 of 1096 | anchors 157/157 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1677 | b a string that changes | out 122 of 1096 | anchors 52/52 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1604 | b a string that changes | out 23 of 868 | anchors 511/771 | strings 23 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c02-heat-specific-heat-conduction/scenes.py/S15_Payoff frames 1335
+      always_redraw @ scenes.py:33 | a Rectangle | out 1 of 1260 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1918 | a Rectangle | out 2 of 1155 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'Indicate': 1}
+   apchem-u9c01-entropy/scenes.py/S01_Hook frames 1147
+      always_redraw @ scenes.py:153 | c its members with points change | out 379 of 1148 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c01-entropy/scenes.py/S04_Boltzmann frames 1997
+      always_redraw @ scenes.py:441 | c recipe Line x3, VGroup x1 | out 77 of 874 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:445 | a Line | out 77 of 874 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:456 | b a string that changes | out 76 of 874 | anchors 43/43 | strings 2 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c01-entropy/scenes.py/S14_Payoff frames 1219
+      always_redraw @ scenes.py:1501 | c its members with points change | out 121 of 607 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S04_OneWayEdge.py/S04_OneWayEdge frames 1214
+      always_redraw @ S04_OneWayEdge.py:61 | c its style changes | out 97 of 97 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   apchem-u3c04-solutions-molarity-representations/scenes.py/S02_Homogeneous frames 1107
+      always_redraw @ scenes.py:55 | c recipe Line x2, VGroup x1 | out 289 of 882 | anchors 2/2 | strings 1 | read_by 0 | animated {'Create': 1}
+   apchem-u3c04-solutions-molarity-representations/scenes.py/S03_Heterogeneous frames 984
+      always_redraw @ scenes.py:55 | c recipe Line x2, VGroup x1 | out 187 of 454 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u3c04-solutions-molarity-representations/scenes.py/S06_Molarity frames 1638
+      always_redraw @ scenes.py:573 | a Rectangle | out 389 of 1619 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S02_Homogeneous frames 1107
+      always_redraw @ repair/scenes.py:55 | c recipe Line x2, VGroup x1 | out 289 of 882 | anchors 2/2 | strings 1 | read_by 0 | animated {'Create': 1}
+   apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S03_Heterogeneous frames 984
+      always_redraw @ repair/scenes.py:55 | c recipe Line x2, VGroup x1 | out 187 of 454 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ repair/scenes.py:367 | c recipe Arrow x1, VGroup x1 | out 387 of 396 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      updater @ repair/scenes.py:370 | c recipe Arrow x1, VGroup x1 | out 300 of 307 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   apchem-u3c04-solutions-molarity-representations/repair/scenes.py/S06_Molarity frames 1638
+      always_redraw @ repair/scenes.py:596 | a Rectangle | out 389 of 1619 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S01_Hook frames 819
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 93 of 818 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S02_InternalEnergy frames 1912
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 76 of 1908 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:168 | c its style changes | out 293 of 302 | anchors 32/32 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:194 | a Rectangle | out 121 of 1361 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S04_FirstLaw frames 1670
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 67 of 1666 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:408 | a Rectangle | out 157 of 1630 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:468 | c its style changes | out 67 of 655 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:471 | a-text a text whose string never changes, placed by what it reads | out 70 of 655 | anchors 38/38 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S09_ConstantVolume frames 1012
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 1 of 977 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:1004 | a Dot | out 166 of 977 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S10_ConstantPressure frames 1693
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 182 of 1694 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1004 | a Dot | out 230 of 1694 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1140 | a Rectangle | out 182 of 1583 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1187 | c its members with points change | out 136 of 136 | anchors 62/62 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S11_Isothermal frames 1520
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 244 of 1521 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1004 | a Dot | out 247 of 1521 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1298 | c its members with points change | out 151 of 166 | anchors 62/62 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1332 | c its members with points change | out 121 of 121 | anchors 62/62 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S12_Cycle frames 1518
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 95 of 1517 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1004 | a Dot | out 252 of 1517 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/repair/scenes.py/S13_Adiabatic frames 1899
+      always_redraw @ repair/style.py:164 | c recipe Rectangle x2, VGroup x1 | out 166 of 1879 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1004 | a Dot | out 166 of 1879 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1536 | c its members with points change | out 166 of 166 | anchors 62/62 | strings 1 | read_by 0 | animated {'Indicate': 2, 'FadeOut': 1}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S07_TowerReveal.py/S07_TowerReveal frames 1380
+      always_redraw @ S07_TowerReveal.py:149 | c recipe Circle x1, Line x13, VGroup x2 | out 18 of 834 | anchors 21/21 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S07_TowerReveal.py:150 | c recipe Circle x1, Line x13, VGroup x2 | out 28 of 834 | anchors 21/21 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S01_Hook frames 1147
+      always_redraw @ patch/2026-11-03-t195/scenes.py:153 | c its members with points change | out 379 of 1148 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S04_Boltzmann frames 1997
+      always_redraw @ patch/2026-11-03-t195/scenes.py:441 | c recipe Line x3, VGroup x1 | out 77 of 874 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:445 | a Line | out 77 of 874 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-11-03-t195/scenes.py:456 | b a string that changes | out 76 of 874 | anchors 43/43 | strings 2 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c01-entropy/patch/2026-11-03-t195/scenes.py/S14_Payoff frames 1219
+      always_redraw @ patch/2026-11-03-t195/scenes.py:1501 | c its members with points change | out 121 of 607 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u8c06-ph-and-solubility/scenes.py/S06_OtherBases frames 1215
+      always_redraw @ scenes.py:388 | a Rectangle | out 1 of 46 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:391 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 25/25 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:414 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 290/290 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ scenes.py:610 | c recipe none | out 259 of 307 | anchors 11/11 | strings 1 | read_by 1 | animated {}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S01_Hook frames 819
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 93 of 818 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S02_InternalEnergy frames 1912
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 76 of 1908 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:168 | c its style changes | out 293 of 302 | anchors 32/32 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:194 | a Rectangle | out 121 of 1361 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S04_FirstLaw frames 1670
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 67 of 1666 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:408 | a Rectangle | out 157 of 1630 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:468 | c its style changes | out 67 of 655 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:471 | a-text a text whose string never changes, placed by what it reads | out 70 of 655 | anchors 38/38 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S09_ConstantVolume frames 1012
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 1 of 977 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1004 | a Dot | out 166 of 977 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S10_ConstantPressure frames 1693
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 182 of 1694 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1004 | a Dot | out 230 of 1694 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1140 | a Rectangle | out 182 of 1583 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1187 | c its members with points change | out 136 of 136 | anchors 62/62 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S11_Isothermal frames 1520
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 244 of 1521 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1004 | a Dot | out 247 of 1521 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1298 | c its members with points change | out 151 of 166 | anchors 62/62 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1332 | c its members with points change | out 121 of 121 | anchors 62/62 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S12_Cycle frames 1518
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 95 of 1517 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1004 | a Dot | out 252 of 1517 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c03-first-law-pv-diagrams/scenes.py/S13_Adiabatic frames 1899
+      always_redraw @ style.py:164 | c recipe Rectangle x2, VGroup x1 | out 166 of 1879 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1004 | a Dot | out 166 of 1879 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1536 | c its members with points change | out 166 of 166 | anchors 62/62 | strings 1 | read_by 0 | animated {'Indicate': 2, 'FadeOut': 1}
+   apchem-u7c02-reaction-quotient-k/scenes.py/S05_QTravels frames 1264
+      always_redraw @ scenes.py:519 | c its members with points change | out 324 of 905 | anchors 205/239 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:520 | c its style changes | out 377 of 952 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u7c02-reaction-quotient-k/scenes.py/S09_PureLiquid frames 1446
+      always_redraw @ scenes.py:932 | a Line | out 121 of 1309 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u7c02-reaction-quotient-k/scenes.py/S10_Limestone frames 770
+      always_redraw @ scenes.py:932 | a Line | out 182 of 346 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u6c02-calorimetry-phase-changes/scenes.py/S01_Hook frames 804
+      always_redraw @ scenes.py:60 | c recipe VMobject x1 | out 655 of 655 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+      updater @ style.py:183 | c recipe Polygon x14, VGroup x1 | out 855 of 805 | anchors 42/42 | strings 1 | read_by 1 | animated {}
+   apchem-u6c02-calorimetry-phase-changes/scenes.py/S02_HeatIsNotTemperature frames 1269
+      updater @ style.py:183 | c recipe Polygon x14, VGroup x1 | out 939 of 787 | anchors 42/42 | strings 1 | read_by 2 | animated {'FadeOut': 2}
+   apchem-u6c02-calorimetry-phase-changes/scenes.py/S08_ThePlateau frames 1606
+      updater @ style.py:183 | c recipe Polygon x14, VGroup x1 | out 1695 of 1607 | anchors 42/42 | strings 1 | read_by 4 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1007 | a Rectangle | out 172 of 1318 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1008 | a Rectangle | out 707 of 1318 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1009 | a Dot | out 884 of 1294 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1010 | c its members with points change | out 884 of 1294 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+   apchem-u6c02-calorimetry-phase-changes/scenes.py/S10_Payoff frames 1191
+      updater @ style.py:183 | c recipe Polygon x14, VGroup x1 | out 1300 of 1192 | anchors 42/42 | strings 1 | read_by 2 | animated {'_AnimationBuilder': 1}
+   apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S01_Hook frames 986
+      always_redraw @ scenes.py:114 | b a string that changes | out 195 of 426 | anchors 328/347 | strings 195 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S02_IceInRoom frames 1123
+      always_redraw @ scenes.py:182 | c recipe Ellipse x1, Square x1, VGroup x1 | out 286 of 1050 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c02-gibbs-favorability-kinetic-control/scenes.py/S03_RoomEntropy frames 1584
+      always_redraw @ scenes.py:445 | a Rectangle | out 256 of 410 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowFromEdge': 1}
+      always_redraw @ scenes.py:446 | b a string that changes | out 28 of 370 | anchors 65/74 | strings 28 | read_by 0 | animated {}
+      always_redraw @ scenes.py:447 | b a string that changes | out 56 of 410 | anchors 345/355 | strings 56 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:453 | c its style changes | out 256 of 330 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:454 | b a string that changes | out 29 of 330 | anchors 333/342 | strings 29 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:455 | b a string that changes | out 2 of 300 | anchors 145/199 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u5c03-collisions-energy-profile/scenes.py/S07_EnergySpread frames 1350
+      always_redraw @ scenes.py:678 | c its members with points change | out 1125 of 1125 | anchors 56/56 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:760 | c its members with points change | out 107 of 108 | anchors 108/128 | strings 1 | read_by 3 | animated {'FadeOut': 1, 'Create': 1, 'FadeIn': 1}
+   apchem-u5c03-collisions-energy-profile/scenes.py/S08_Heat frames 1350
+      always_redraw @ scenes.py:678 | c its members with points change | out 1330 of 1351 | anchors 56/56 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:850 | a Line | out 91 of 1351 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:852 | a-text a text whose string never changes, placed by what it reads | out 91 of 1351 | anchors 67/67 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:856 | c its style changes | out 153 of 1351 | anchors 180/180 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:857 | a Polygon | out 243 of 1351 | anchors 82/82 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S07_FairValue.py/S07_FairValue frames 2098
+      always_redraw @ S07_FairValue.py:140 | c recipe VMobject x1 | out 1955 of 1956 | anchors 397/787 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S07_FairValue.py:214 | a Dot | out 1408 of 1487 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S07_FairValue.py:31 | b a string that changes | out 52 of 29 | anchors 399/450 | strings 52 | read_by 0 | animated {'FadeOut': 4}
+      always_redraw @ S07_FairValue.py:288 | a Dot | out 108 of 683 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S09_Competition.py/S09_Competition frames 1678
+      updater @ S09_Competition.py:130 | b a string that changes | out 194 of 199 | anchors 108/134 | strings 41 | read_by 0 | animated {'FadeOut': 3}
+      updater @ S09_Competition.py:108 | b a string that changes | out 9 of 9 | anchors 84/93 | strings 9 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u5c03-collisions-energy-profile/repair/scenes.py/S07_EnergySpread frames 1350
+      always_redraw @ repair/scenes.py:685 | c its members with points change | out 1125 of 1125 | anchors 56/56 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:768 | c its members with points change | out 107 of 108 | anchors 108/128 | strings 1 | read_by 3 | animated {'FadeIn': 2}
+   apchem-u5c03-collisions-energy-profile/repair/scenes.py/S08_Heat frames 1350
+      always_redraw @ repair/scenes.py:685 | c its members with points change | out 1330 of 1351 | anchors 56/56 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:859 | a Line | out 91 of 1351 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:861 | a-text a text whose string never changes, placed by what it reads | out 91 of 1351 | anchors 67/67 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:865 | c its style changes | out 153 of 1351 | anchors 180/180 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:866 | a Polygon | out 243 of 1351 | anchors 82/82 | strings 1 | read_by 0 | animated {}
+   apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S01_Hook frames 986
+      always_redraw @ repair/scenes.py:114 | b a string that changes | out 195 of 426 | anchors 328/347 | strings 195 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S02_IceInRoom frames 1123
+      always_redraw @ repair/scenes.py:182 | c recipe Ellipse x1, Square x1, VGroup x1 | out 286 of 1050 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c02-gibbs-favorability-kinetic-control/repair/scenes.py/S03_RoomEntropy frames 1584
+      always_redraw @ repair/scenes.py:445 | a Rectangle | out 256 of 410 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowFromEdge': 1}
+      always_redraw @ repair/scenes.py:446 | b a string that changes | out 28 of 370 | anchors 65/74 | strings 28 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:447 | b a string that changes | out 56 of 410 | anchors 345/355 | strings 56 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:453 | c its style changes | out 256 of 330 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:454 | b a string that changes | out 29 of 330 | anchors 333/342 | strings 29 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:455 | b a string that changes | out 2 of 300 | anchors 145/199 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S10_SweptIn.py/S10_SweptIn frames 1245
+      always_redraw @ S10_SweptIn.py:189 | c its members with points change | out 299 of 400 | anchors 13/13 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-d2-white-holes-d1-762584d9-20261103-072027-fcc1/S13_RiverTurns.py/S13_RiverTurns frames 1161
+      always_redraw @ S13_RiverTurns.py:105 | c its members with points change | out 412 of 1161 | anchors 8/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S13_RiverTurns.py:106 | c its members with points change | out 500 of 1161 | anchors 0/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S13_RiverTurns.py:135 | b a string that changes | out 10 of 1161 | anchors 221/221 | strings 4 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S13_RiverTurns.py:136 | c its members with points change | out 345 of 1161 | anchors 4/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S13_RiverTurns.py:157 | c its members with points change | out 97 of 103 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S14_CreateRedeem.py/S14_CreateRedeem frames 1984
+      updater @ S14_CreateRedeem.py:64 | b a string that changes | out 266 of 212 | anchors 147/271 | strings 266 | read_by 0 | animated {'FadeOut': 3}
+   apchem-u7c02-reaction-quotient-k/repair/scenes.py/S05_QTravels frames 1264
+      always_redraw @ repair/scenes.py:521 | c its members with points change | out 324 of 905 | anchors 205/239 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:522 | c its style changes | out 377 of 952 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u7c02-reaction-quotient-k/repair/scenes.py/S09_PureLiquid frames 1446
+      always_redraw @ repair/scenes.py:934 | a Line | out 121 of 1309 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u7c02-reaction-quotient-k/repair/scenes.py/S10_Limestone frames 770
+      always_redraw @ repair/scenes.py:934 | a Line | out 182 of 346 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S05_BreakEvenSpread.py/S05_BreakEvenSpread frames 1648
+      updater @ S05_BreakEvenSpread.py:69 | b a string that changes | out 32 of 56 | anchors 542/591 | strings 32 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S16_Signal.py/S16_Signal frames 1894
+      always_redraw @ S16_Signal.py:89 | c its style changes | out 314 of 890 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+      always_redraw @ S16_Signal.py:99 | a Triangle | out 157 of 214 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S24_Knight.py/S24_Knight frames 1614
+      always_redraw @ S24_Knight.py:103 | a Triangle | out 256 of 589 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S24_Knight.py:105 | a Line | out 256 of 589 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S24_Knight.py:118 | a Rectangle | out 159 of 492 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S06_EffectiveLength.py/S06_EffectiveLength frames 1788
+      always_redraw @ S06_EffectiveLength.py:50 | a Rectangle | out 1810 of 454 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 10, 'ReplacementTransform': 10}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S11_RocketProbe.py/S11_RocketProbe frames 914
+      always_redraw @ S11_RocketProbe.py:160 | c its members with points change | out 450 of 655 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S11_RocketProbe.py:162 | c its members with points change | out 450 of 655 | anchors 8/157 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S14_WatchersView.py/S14_WatchersView frames 1471
+      always_redraw @ S14_WatchersView.py:242 | c its members with points change | out 994 of 1429 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S07_DurationOnAFactsheet.py/S07_DurationOnAFactsheet frames 1818
+      always_redraw @ S07_DurationOnAFactsheet.py:100 | a Dot | out 196 of 315 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S07_DurationOnAFactsheet.py:102 | a Circle | out 196 of 315 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S07_DurationOnAFactsheet.py:104 | a Line | out 196 of 270 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-144603-ffc9/S07_Inventory.py/S07_Inventory frames 1480
+      always_redraw @ S07_Inventory.py:69 | a Rectangle | out 116 of 869 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S07_Inventory.py:199 | c its style changes | out 631 of 237 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 3}
+   c2-2-proof-d2-white-holes-d0-fbb87060-20261102-091950-85a8/S16_Fountain.py/S16_Fountain frames 1200
+      always_redraw @ S16_Fountain.py:52 | c its style changes | out 157 of 250 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd/S23_SharedRisk.py/S23_SharedRisk frames 1458
+      updater @ S23_SharedRisk.py:29 | b a string that changes | out 117 of 121 | anchors 77/119 | strings 117 | read_by 2 | animated {'Indicate': 1}
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S08_ConcentrationCell frames 1800
+      always_redraw @ style.py:274 | a-text a text whose string never changes, placed by what it reads | out 343 of 1036 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ style.py:287 | a Line | out 329 of 883 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S09_RunItUphill frames 1199
+      always_redraw @ style.py:274 | a-text a text whose string never changes, placed by what it reads | out 576 of 1057 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c05-nonstandard-cells-electrolysis-faraday/scenes.py/S12_Payoff frames 1109
+      always_redraw @ scenes.py:1226 | a Rectangle | out 43 of 876 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:274 | a-text a text whose string never changes, placed by what it reads | out 342 of 833 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:287 | a Line | out 341 of 791 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S13_PricedIn.py/S13_PricedIn frames 2076
+      always_redraw @ S13_PricedIn.py:66 | c its style changes | out 333 of 328 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 2}
+      always_redraw @ S13_PricedIn.py:90 | a Circle | out 167 of 328 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S13_PricedIn.py:155 | a DashedLine | out 76 of 76 | anchors 42/42 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S13_PricedIn.py:157 | a-text a text whose string never changes, placed by what it reads | out 76 of 76 | anchors 515/515 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u9c03-free-energy-equilibrium-coupling/scenes.py/S03_SignSweep frames 1091
+      always_redraw @ scenes.py:233 | b a string that changes | out 19 of 1056 | anchors 130/148 | strings 19 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:260 | a Triangle | out 213 of 722 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:273 | b a string that changes | out 186 of 722 | anchors 344/390 | strings 186 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u9c03-free-energy-equilibrium-coupling/scenes.py/S04_RTRuler frames 1255
+      always_redraw @ scenes.py:233 | b a string that changes | out 81 of 1239 | anchors 133/148 | strings 21 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:377 | a ParametricFunction | out 391 of 776 | anchors 96/100 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:379 | a Dot | out 378 of 776 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u9c03-free-energy-equilibrium-coupling/scenes.py/S08_EntropyOfDissolving frames 1381
+      updater @ scenes.py:813 | c recipe Circle x18.1364, VGroup x6.04545 | out 17116 of 703 | anchors 24/24 | strings 1 | read_by 0 | animated {'FadeIn': 4, 'FadeOut': 1}
+   c43fork-u9c01-kinetic-theory-ideal-gas/S01_Hook.py/S01_Hook frames 929
+      always_redraw @ S01_Hook.py:93 | b a string that changes | out 12 of 297 | anchors 161/169 | strings 12 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S01_Hook.py:94 | b a string that changes | out 139 of 297 | anchors 83/89 | strings 11 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S35_SVB.py/S35_SVB frames 1872
+      always_redraw @ S35_SVB.py:76 | a Rectangle | out 157 of 962 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S35_SVB.py:77 | c its members with points change | out 216 of 962 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S35_SVB.py:93 | a Rectangle | out 187 of 811 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowFromEdge': 1, 'FadeOut': 1}
+      always_redraw @ S35_SVB.py:110 | c its members with points change | out 187 of 690 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S35_SVB.py:160 | c its members with points change | out 65 of 219 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-quant-b-d0-3ba6a3d3-20261114-102105-78b1/S21_KnightCapital.py/S21_KnightCapital frames 2089
+      always_redraw @ S21_KnightCapital.py:58 | a DashedLine | out 537 of 840 | anchors 18/18 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ S21_KnightCapital.py:80 | b a string that changes | out 322 of 695 | anchors 420/487 | strings 322 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S21_KnightCapital.py:88 | c its members with points change | out 496 of 640 | anchors 69/180 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S21_KnightCapital.py:113 | c its members with points change | out 501 of 585 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S21_RealRateRules.py/S21_RealRateRules frames 1524
+      updater @ S21_RealRateRules.py:78 | c recipe Rectangle x10, VGroup x1 | out 270 of 270 | anchors 40/40 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S21_RealRateRules.py:107 | a Arrow | out 270 of 270 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S21_RealRateRules.py:188 | a Rectangle | out 150 of 75 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 2}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S32_QEandQT.py/S32_QEandQT frames 1752
+      always_redraw @ S32_QEandQT.py:47 | a Rectangle | out 286 of 783 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S32_QEandQT.py:48 | a Rectangle | out 286 of 656 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S32_QEandQT.py:115 | a Rectangle | out 97 of 338 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S32_QEandQT.py:116 | a-text a text whose string never changes, placed by what it reads | out 97 of 338 | anchors 386/386 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S32_QEandQT.py:118 | c recipe Brace x1, Line x1 | out 97 of 338 | anchors 25/25 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S32_QEandQT.py:186 | a Rectangle | out 67 of 98 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c43fork-u9c01-kinetic-theory-ideal-gas/S08_TemperatureIsEnergy.py/S08_TemperatureIsEnergy frames 1800
+      always_redraw @ S08_TemperatureIsEnergy.py:38 | a Dot | out 103 of 124 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   c46val-higgs-mass-d0/S07_LampClicks.py/S07_LampClicks frames 1038
+      always_redraw @ S07_LampClicks.py:42 | c its style changes | out 301 of 1013 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_LampClicks.py:50 | c its style changes | out 301 of 1013 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_LampClicks.py:60 | a Line | out 301 of 957 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_LampClicks.py:74 | c its style changes | out 85 of 1013 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_LampClicks.py:93 | c its members with points change | out 164 of 927 | anchors 0/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S07_LampClicks.py:119 | c recipe VMobject x1 | out 928 of 979 | anchors 600/600 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S07_LampClicks.py:120 | a Dot | out 314 of 979 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S07_LampClicks.py:173 | c its style changes | out 190 of 190 | anchors 8/8 | strings 1 | read_by 1 | animated {}
+      always_redraw @ S07_LampClicks.py:174 | c its style changes | out 190 of 190 | anchors 246/246 | strings 1 | read_by 0 | animated {}
+   c43fork-u9c01-kinetic-theory-ideal-gas/S06_Squeeze.py/S06_Squeeze frames 1199
+      always_redraw @ S06_Squeeze.py:46 | c recipe Line x1, Rectangle x2, VGroup x1 | out 431 of 1189 | anchors 9/9 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S06_Squeeze.py:148 | a Dot | out 326 of 554 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd/S11_Competition.py/S11_Competition frames 1458
+      updater @ S11_Competition.py:115 | c its style changes | out 520 of 591 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S11_Competition.py:88 | b a string that changes | out 69 of 77 | anchors 595/627 | strings 69 | read_by 0 | animated {}
+      updater @ S11_Competition.py:84 | b a string that changes | out 16 of 18 | anchors 346/364 | strings 16 | read_by 0 | animated {}
+      updater @ S11_Competition.py:58 | b a string that changes | out 19 of 26 | anchors 206/224 | strings 19 | read_by 0 | animated {}
+   c46val-higgs-mass-d0/S09_BeadRow.py/S09_BeadRow frames 1192
+      always_redraw @ S09_BeadRow.py:49 | c recipe Arc x1, Line x1, VGroup x1 | out 49 of 81 | anchors 9/9 | strings 1 | read_by 0 | animated {'FadeIn': 1, '_AnimationBuilder': 1}
+      always_redraw @ S09_BeadRow.py:89 | c its members with points change | out 195 of 430 | anchors 27/27 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S10_TermPremium.py/S10_TermPremium frames 1446
+      always_redraw @ S10_TermPremium.py:101 | a Rectangle | out 31 of 373 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:176 | a Rectangle | out 143 of 348 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:177 | c recipe Line x3, VGroup x1 | out 145 of 348 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:178 | a-text a text whose string never changes, placed by what it reads | out 143 of 348 | anchors 240/240 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:180 | a-text a text whose string never changes, placed by what it reads | out 53 of 83 | anchors 315/315 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:187 | a-text a text whose string never changes, placed by what it reads | out 91 of 293 | anchors 386/386 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:193 | a Rectangle | out 91 of 241 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:194 | c recipe Line x3, VGroup x1 | out 91 of 241 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:195 | a-text a text whose string never changes, placed by what it reads | out 91 of 241 | anchors 255/255 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:197 | a-text a text whose string never changes, placed by what it reads | out 91 of 241 | anchors 386/386 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S10_TermPremium.py:211 | a Dot | out 91 of 210 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c46val-higgs-mass-d0/S17_NothingSticks.py/S17_NothingSticks frames 1380
+      updater @ helpers.py:370 | a Line | out 4 of 1357 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/repair/scenes.py/S01_Hook frames 1449
+      always_redraw @ repair/scenes.py:20 | c its members with points change | out 1109 of 1435 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c03-second-law/repair/scenes.py/S02_Law frames 2503
+      always_redraw @ repair/scenes.py:104 | c its members with points change | out 2232 of 2495 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:136 | c its members with points change | out 331 of 2459 | anchors 0/58 | strings 2 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:137 | c its members with points change | out 84 of 2459 | anchors 0/69 | strings 2 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:138 | c its members with points change | out 405 of 2459 | anchors 0/43 | strings 2 | read_by 0 | animated {}
+   ap1-u2c03-second-law/repair/scenes.py/S03_FlatFBD frames 2690
+      always_redraw @ repair/scenes.py:244 | c its members with points change | out 2590 of 2691 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/repair/scenes.py/S04_Incline frames 2777
+      always_redraw @ repair/scenes.py:385 | a Square | out 43 of 2729 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:386 | a-text a text whose string never changes, placed by what it reads | out 43 of 2729 | anchors 137/137 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:387 | a Square | out 43 of 347 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:388 | a-text a text whose string never changes, placed by what it reads | out 43 of 347 | anchors 145/145 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:400 | c its members with points change | out 43 of 2699 | anchors 0/185 | strings 2 | read_by 0 | animated {}
+   ap1-u2c03-second-law/repair/scenes.py/S05_WholeTrain frames 2620
+      always_redraw @ repair/scenes.py:558 | c its members with points change | out 2444 of 2621 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/repair/scenes.py/S06_PerCart frames 2140
+      always_redraw @ repair/scenes.py:649 | c its members with points change | out 2082 of 2132 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c03-second-law/repair/scenes.py/S07_Stacked frames 2687
+      always_redraw @ repair/scenes.py:796 | c its members with points change | out 2397 of 2688 | anchors 6/6 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/repair/scenes.py/S08_PulleySetup frames 2510
+      always_redraw @ repair/scenes.py:984 | a-text a text whose string never changes, placed by what it reads | out 38 of 2442 | anchors 297/297 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'Indicate': 7, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:994 | c its members with points change | out 38 of 2406 | anchors 0/8 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/repair/scenes.py/S09_PulleySolve frames 2558
+      always_redraw @ repair/scenes.py:1070 | a-text a text whose string never changes, placed by what it reads | out 38 of 2559 | anchors 297/297 | strings 1 | read_by 0 | animated {'FadeOut': 1, 'FadeIn': 1}
+      always_redraw @ repair/scenes.py:1080 | c its members with points change | out 38 of 2559 | anchors 0/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1166 | a Rectangle | out 544 of 808 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/repair/scenes.py/S10_Payoff frames 1940
+      always_redraw @ repair/scenes.py:1248 | c its members with points change | out 824 of 838 | anchors 744/745 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   c2-2-proof-fin-rates-b-d0-3ba6a3d3-20261114-102719-fb90/S20_GrowthIsALongBond.py/S20_GrowthIsALongBond frames 1427
+      always_redraw @ S20_GrowthIsALongBond.py:115 | c its members with points change | out 266 of 383 | anchors 120/120 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 1}
+   calcab-u5c03-first-derivative-test/scenes.py/S01_Hook frames 1497
+      updater @ scenes.py:87 | a ParametricFunction | out 695 of 1080 | anchors 23/23 | strings 1 | read_by 0 | animated {}
+   calcab-u5c03-first-derivative-test/scenes.py/S12_Payoff frames 1469
+      always_redraw @ scenes.py:1399 | c its style changes | out 3 of 956 | anchors 2/2 | strings 1 | read_by 0 | animated {'Create': 1}
+      updater @ scenes.py:1383 | a ParametricFunction | out 563 of 956 | anchors 23/23 | strings 1 | read_by 0 | animated {'Indicate': 1}
+   calcab-u5c03-first-derivative-test/patch/2026-12-02-s12-one-verdict/scenes.py/S01_Hook frames 1497
+      updater @ patch/2026-12-02-s12-one-verdict/scenes.py:87 | a ParametricFunction | out 695 of 1080 | anchors 23/23 | strings 1 | read_by 0 | animated {}
+   calcab-u5c03-first-derivative-test/patch/2026-12-02-s12-one-verdict/scenes.py/S12_Payoff frames 1469
+      always_redraw @ patch/2026-12-02-s12-one-verdict/scenes.py:1399 | c its style changes | out 3 of 956 | anchors 2/2 | strings 1 | read_by 0 | animated {'Create': 1}
+      updater @ patch/2026-12-02-s12-one-verdict/scenes.py:1383 | a ParametricFunction | out 563 of 956 | anchors 23/23 | strings 1 | read_by 0 | animated {'Indicate': 1, 'Write': 1}
+   c46val-higgs-mass-d0/S19_PondOnTrial.py/S19_PondOnTrial frames 1792
+      always_redraw @ S19_PondOnTrial.py:56 | c recipe Circle x1, Line x5, RoundedRectangle x2, VGroup x2 | out 583 of 746 | anchors 29/29 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S19_PondOnTrial.py:70 | c its members with points change | out 588 of 675 | anchors 24/24 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S19_PondOnTrial.py:72 | c its style changes | out 628 of 675 | anchors 167/167 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S19_PondOnTrial.py:169 | c its members with points change | out 350 of 356 | anchors 40/40 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S19_PondOnTrial.py:170 | c its members with points change | out 14 of 356 | anchors 112/112 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S19_PondOnTrial.py:171 | c its style changes | out 22 of 356 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S19_PondOnTrial.py:232 | c recipe Line x3, VGroup x1 | out 262 of 266 | anchors 3/3 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/scenes.py/S01_Hook frames 1449
+      always_redraw @ scenes.py:20 | c its members with points change | out 1109 of 1435 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c03-second-law/scenes.py/S02_Law frames 2503
+      always_redraw @ scenes.py:104 | c its members with points change | out 2232 of 2495 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:136 | c its members with points change | out 331 of 2459 | anchors 0/58 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:137 | c its members with points change | out 84 of 2459 | anchors 0/69 | strings 2 | read_by 0 | animated {}
+      always_redraw @ scenes.py:138 | c its members with points change | out 405 of 2459 | anchors 0/43 | strings 2 | read_by 0 | animated {}
+   ap1-u2c03-second-law/scenes.py/S03_FlatFBD frames 2690
+      always_redraw @ scenes.py:244 | c its members with points change | out 2590 of 2691 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/scenes.py/S04_Incline frames 2777
+      always_redraw @ scenes.py:377 | a-text a text whose string never changes, placed by what it reads | out 52 of 2729 | anchors 141/141 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:378 | a-text a text whose string never changes, placed by what it reads | out 49 of 347 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:379 | a-text a text whose string never changes, placed by what it reads | out 51 of 347 | anchors 145/145 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:393 | c its members with points change | out 52 of 2699 | anchors 0/185 | strings 2 | read_by 0 | animated {}
+   ap1-u2c03-second-law/scenes.py/S05_WholeTrain frames 2620
+      always_redraw @ scenes.py:549 | c its members with points change | out 2444 of 2621 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/scenes.py/S06_PerCart frames 2140
+      always_redraw @ scenes.py:640 | c its members with points change | out 2082 of 2132 | anchors 6/7 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap1-u2c03-second-law/scenes.py/S07_Stacked frames 2687
+      always_redraw @ scenes.py:787 | c its members with points change | out 2397 of 2688 | anchors 6/6 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap1-u2c03-second-law/scenes.py/S08_PulleySetup frames 2570
+      always_redraw @ scenes.py:964 | a-text a text whose string never changes, placed by what it reads | out 38 of 2502 | anchors 297/297 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'Indicate': 7, 'FadeOut': 1}
+      always_redraw @ scenes.py:974 | c its members with points change | out 38 of 2466 | anchors 0/8 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/scenes.py/S09_PulleySolve frames 2558
+      always_redraw @ scenes.py:1046 | a-text a text whose string never changes, placed by what it reads | out 38 of 2559 | anchors 297/297 | strings 1 | read_by 0 | animated {'FadeOut': 1, 'FadeIn': 1}
+      always_redraw @ scenes.py:1056 | c its members with points change | out 38 of 2559 | anchors 0/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1142 | a Rectangle | out 544 of 808 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap1-u2c03-second-law/scenes.py/S10_Payoff frames 1940
+      always_redraw @ scenes.py:1224 | c its members with points change | out 824 of 838 | anchors 744/745 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   c46val-higgs-mass-d0/S15_SpeedingUp.py/S15_SpeedingUp frames 2044
+      always_redraw @ S15_SpeedingUp.py:81 | a Rectangle | out 189 of 1725 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   c2-2-proof-owner-quant-firms-d0-2dffbb86-20261109-050448-7cbd/S18_Signal.py/S18_Signal frames 1625
+      always_redraw @ S18_Signal.py:160 | b a string that changes | out 151 of 151 | anchors 106/151 | strings 151 | read_by 0 | animated {'FadeOut': 1}
+   c43fork-u9c01-kinetic-theory-ideal-gas/S12_TirePayoff.py/S12_TirePayoff frames 1561
+      always_redraw @ S12_TirePayoff.py:34 | b a string that changes | out 97 of 1217 | anchors 173/173 | strings 34 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S12_TirePayoff.py:35 | b a string that changes | out 97 of 1217 | anchors 86/93 | strings 31 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1}
+   c46val-higgs-mass-d0/S16_HiggsDial.py/S16_HiggsDial frames 2044
+      updater @ helpers.py:370 | a Line | out 117 of 1251 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S16_HiggsDial.py:93 | c its members with points change | out 231 of 399 | anchors 164/164 | strings 2 | read_by 0 | animated {'FadeOut': 2}
+      always_redraw @ S16_HiggsDial.py:131 | c recipe Line x3, VGroup x1 | out 270 of 287 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   linalg-u6c02-engineering/scenes.py/S01_Hook frames 1082
+      always_redraw @ style.py:276 | c its style changes | out 887 of 896 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 2}
+   linalg-u6c02-engineering/scenes.py/S05_Stiffness frames 1594
+      always_redraw @ style.py:276 | c its style changes | out 139 of 172 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   linalg-u6c02-engineering/scenes.py/S07_FixedFree frames 1007
+      always_redraw @ style.py:276 | c its style changes | out 251 of 278 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   linalg-u6c02-engineering/scenes.py/S09_Solvability frames 1354
+      always_redraw @ style.py:276 | c its members with points change | out 303 of 478 | anchors 8/12 | strings 1 | read_by 0 | animated {'FadeIn': 2}
+   apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S02_Inside frames 1489
+      updater @ style.py:197 | c its style changes | out 140 of 70 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S06_Squeeze frames 1933
+      always_redraw @ scenes.py:760 | c recipe Line x1, Rectangle x1, VGroup x1 | out 95 of 1846 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:709 | c its style changes | out 92 of 1810 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ scenes.py:756 | a Rectangle | out 91 of 1810 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      updater @ style.py:197 | c its style changes | out 240 of 127 | anchors 8/8 | strings 1 | read_by 5 | animated {'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S07_Argon frames 1042
+      always_redraw @ scenes.py:709 | a Rectangle | out 1 of 975 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:857 | a Line | out 11 of 825 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ style.py:197 | c its style changes | out 142 of 71 | anchors 8/8 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S08_Dilution frames 1743
+      always_redraw @ scenes.py:969 | c its style changes | out 92 of 1712 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ scenes.py:952 | a Rectangle | out 91 of 1706 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ style.py:197 | c its style changes | out 300 of 157 | anchors 8/8 | strings 1 | read_by 3 | animated {'FadeOut': 1, 'Wait': 1}
+      always_redraw @ scenes.py:1026 | a Rectangle | out 1 of 433 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/scenes.py/S09_Heat frames 1475
+      always_redraw @ scenes.py:1077 | c its style changes | out 186 of 1378 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1064 | c its style changes | out 186 of 1256 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:615 | b a string that changes | out 188 of 1256 | anchors 161/161 | strings 2 | read_by 0 | animated {}
+      updater @ style.py:197 | c its style changes | out 217 of 116 | anchors 8/8 | strings 1 | read_by 3 | animated {}
+   local-chemcmp3-u8c04-structure-strength-ph-pka/S11_Indicators.py/S11_Indicators frames 1950
+      updater @ S11_Indicators.py:137 | c its style changes | out 40 of 126 | anchors 507/640 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   local-apcmp1-u12c03-induction-faraday/S02_CountTheLines.py/S02_CountTheLines frames 939
+      updater @ S02_CountTheLines.py:166 | c its style changes | out 101 of 724 | anchors 1387/1603 | strings 1 | read_by 0 | animated {}
+   leanval-u1c01-vectors-1d-motion/scenes.py/S11_SameSpeed frames 2131
+      always_redraw @ scenes.py:1236 | a Dot | out 126 of 348 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1237 | b a string that changes | out 126 of 348 | anchors 79/79 | strings 2 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1242 | a Line | out 43 of 126 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1317 | a Dot | out 572 of 1122 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1318 | a Arrow | out 572 of 1122 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1326 | b a string that changes | out 3 of 1049 | anchors 159/169 | strings 3 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1331 | b a string that changes | out 2 of 1049 | anchors 124/124 | strings 2 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walka-u3c01-kinetic-energy-work-k2/scenes.py/S09_AreaIdea frames 1287
+      always_redraw @ scenes.py:987 | c its members with points change | out 51 of 335 | anchors 40/240 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55e-u3c01-kinetic-energy-work-k2/scenes.py/S02_ForceTimesDistance frames 2202
+      always_redraw @ scenes.py:139 | c recipe Circle x2, VGroup x1 | out 134 of 1261 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:140 | a Arrow | out 134 of 1243 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:143 | a Arrow | out 134 of 1243 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:152 | b a string that changes | out 134 of 1243 | anchors 147/154 | strings 134 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   c43fork-u9c01-kinetic-theory-ideal-gas/S10_SpeedDistribution.py/S10_SpeedDistribution frames 1259
+      always_redraw @ S10_SpeedDistribution.py:113 | c its members with points change | out 133 of 435 | anchors 56/56 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ S10_SpeedDistribution.py:162 | a ParametricFunction | out 134 of 301 | anchors 250/250 | strings 1 | read_by 0 | animated {}
+   c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S12_PVGraph frames 1561
+      always_redraw @ scenes.py:1191 | c recipe Line x1, Rectangle x1, VGroup x1 | out 405 of 1562 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1213 | a Dot | out 480 of 1484 | anchors 8/8 | strings 1 | read_by 1 | animated {'FadeIn': 1}
+   c43ctl-u9c01-kinetic-theory-ideal-gas/scenes.py/S14_Payoff frames 1064
+      always_redraw @ style.py:345 | a Line | out 136 of 1051 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S02_InsideTheFlask frames 1520
+      always_redraw @ style.py:201 | a Rectangle | out 1 of 1410 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:140 | a Circle | out 257 of 259 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:384 | a Line | out 1 of 550 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S03_MoreMolecules frames 930
+      always_redraw @ style.py:201 | a Rectangle | out 1 of 931 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:384 | a Line | out 229 of 931 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S04_Squeeze frames 1002
+      always_redraw @ style.py:201 | a Rectangle | out 166 of 1003 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:384 | a Line | out 213 of 1003 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:212 | c recipe Line x1, Rectangle x1, VGroup x1 | out 166 of 924 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S05_HeatAndAbsoluteZero frames 1419
+      always_redraw @ style.py:201 | a Rectangle | out 61 of 1420 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:384 | a Line | out 460 of 1420 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:212 | c recipe Line x1, Rectangle x1, VGroup x1 | out 61 of 133 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S06_KelvinAndKineticEnergy frames 1336
+      always_redraw @ style.py:201 | a Rectangle | out 1 of 1337 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:384 | a Line | out 1 of 1337 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S07_SpeedDistribution frames 1462
+      always_redraw @ style.py:201 | a Rectangle | out 49 of 1463 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:384 | a Line | out 1 of 37 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:737 | c its style changes | out 244 of 247 | anchors 48/48 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:768 | c its members with points change | out 127 of 196 | anchors 100/104 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:802 | a ParametricFunction | out 151 of 528 | anchors 200/200 | strings 1 | read_by 0 | animated {}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S08_SameTemperatureDifferentGas frames 1184
+      always_redraw @ style.py:201 | a Rectangle | out 1 of 37 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S09_MassCancels frames 1510
+      always_redraw @ style.py:384 | a Line | out 2 of 1511 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ style.py:201 | a Rectangle | out 10 of 1511 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S11_DaltonPartialPressures frames 1271
+      always_redraw @ style.py:201 | a Rectangle | out 5 of 1272 | anchors 4/4 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S12_SizeMatters frames 1161
+      always_redraw @ style.py:201 | a Rectangle | out 315 of 920 | anchors 4/4 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ style.py:212 | c recipe Line x1, Rectangle x1, VGroup x1 | out 315 of 920 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S13_AttractionMatters frames 993
+      always_redraw @ style.py:201 | a Rectangle | out 1 of 940 | anchors 4/4 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:1411 | c its members with points change | out 929 of 940 | anchors 9/52 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1458 | c its style changes | out 181 of 254 | anchors 36/36 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1459 | c its style changes | out 181 of 254 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1491 | c its members with points change | out 282 of 371 | anchors 8/32 | strings 1 | read_by 0 | animated {}
+   apchem-u3c03-ideal-gas-kmt-real-gases/scenes.py/S15_Payoff frames 1309
+      always_redraw @ style.py:384 | a Line | out 227 of 820 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 2}
+      always_redraw @ scenes.py:1676 | c recipe Line x1, Rectangle x1, VGroup x1 | out 332 of 820 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 2}
+   local-apcmp2-u12c03-induction-faraday/S04_FluxSign.py/S04_FluxSign frames 2220
+      always_redraw @ S04_FluxSign.py:71 | c its style changes | out 403 of 1369 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S04_FluxSign.py:83 | c its members with points change | out 352 of 1369 | anchors 22/22 | strings 2 | read_by 0 | animated {}
+      always_redraw @ S04_FluxSign.py:107 | b a string that changes | out 21 of 1219 | anchors 196/218 | strings 21 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S04_FluxSign.py:130 | c its members with points change | out 362 of 1219 | anchors 90/180 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S04_FluxSign.py:131 | a Dot | out 367 of 1219 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      updater @ S04_FluxSign.py:52 | a-text a text whose string never changes, placed by what it reads | out 367 of 1369 | anchors 50/50 | strings 1 | read_by 0 | animated {}
+   precalc-unit-circle-voiceB/scenes.py/S07_WrapTheLine frames 1947
+      always_redraw @ scenes.py:671 | a Dot | out 440 of 1514 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:672 | c recipe DashedLine x2, VGroup x1 | out 1 of 49 | anchors 11/11 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:695 | a Arc | out 377 of 1278 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      updater @ scenes.py:721 | a ParametricFunction | out 199 of 982 | anchors 126/126 | strings 1 | read_by 0 | animated {'Indicate': 2, 'Write': 1}
+      updater @ scenes.py:726 | a Line | out 1204 of 981 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   regress-c416-581d9246-eval23-4wqm8h/S01_Hook.py/S01_Hook frames 1304
+      always_redraw @ S01_Hook.py:38 | a Line | out 443 of 917 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ S01_Hook.py:39 | a Dot | out 430 of 917 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S01_Hook.py:58 | a Dot | out 375 of 713 | anchors 8/8 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+   regress-c416-581d9246-eval23-4wqm8h/S06_CosineCheck.py/S06_CosineCheck frames 1019
+      updater @ S06_CosineCheck.py:26 | a Arc | out 127 of 538 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S06_CosineCheck.py:27 | a-text a text whose string never changes, placed by what it reads | out 127 of 538 | anchors 29/29 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S06_CosineCheck.py:28 | a Dot | out 127 of 538 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      updater @ S06_CosineCheck.py:24 | c recipe Arc x1, Line x3, VGroup x1 | out 127 of 538 | anchors 11/11 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+      updater @ S06_CosineCheck.py:25 | a-text a text whose string never changes, placed by what it reads | out 127 of 538 | anchors 189/189 | strings 1 | read_by 0 | animated {'Indicate': 1, 'FadeOut': 1}
+   osc-fr/scenes.py/S02_Spine frames 1272
+      always_redraw @ scenes.py:61 | c recipe Square x1, VGroup x1, VMobject x1 | out 1273 of 1273 | anchors 36/36 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:64 | c recipe Dot x1, Line x1, VGroup x1 | out 1273 of 1273 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S04_FR1_Watch frames 1542
+      always_redraw @ scenes.py:164 | a Square | out 1543 of 1543 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:167 | c recipe VMobject x1 | out 1543 of 1543 | anchors 32/32 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:192 | c its members with points change | out 1148 of 1181 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:201 | b a string that changes | out 1181 of 1181 | anchors 171/185 | strings 1181 | read_by 0 | animated {'FadeIn': 1}
+   osc-fr/scenes.py/S05_FR1_Graphs frames 1203
+      always_redraw @ scenes.py:252 | a Square | out 1204 of 1204 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:254 | c recipe VMobject x1 | out 1204 of 1204 | anchors 32/32 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S06_FR1_Energy frames 1206
+      always_redraw @ scenes.py:369 | a Square | out 1207 of 1207 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:371 | c recipe VMobject x1 | out 1207 of 1207 | anchors 32/32 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:391 | a Rectangle | out 1016 of 1055 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:393 | a Rectangle | out 893 of 930 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S07_FR1_Formula frames 1341
+      always_redraw @ scenes.py:448 | a Square | out 1342 of 1342 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:450 | c recipe VMobject x1 | out 1342 of 1342 | anchors 32/32 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S17_FR4_Statement frames 714
+      always_redraw @ scenes.py:1399 | c recipe Dot x1, Line x1, VGroup x1 | out 715 of 715 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S18_FR4_SinTheta frames 1759
+      always_redraw @ scenes.py:1453 | c recipe Dot x1, Line x1, VGroup x1 | out 419 of 1760 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S19_FR4_Divergence frames 1314
+      always_redraw @ scenes.py:1570 | c recipe Dot x1, Line x1, VGroup x1 | out 1315 of 1315 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1572 | c recipe Dot x1, Line x1, VGroup x1 | out 1315 of 1315 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1574 | b a string that changes | out 1315 of 1315 | anchors 86/105 | strings 1315 | read_by 0 | animated {}
+   osc-fr/scenes.py/S21_FR5_Inertia frames 1870
+      always_redraw @ scenes.py:1728 | a-text a text whose string never changes, placed by what it reads | out 1871 of 1871 | anchors 126/126 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S22_FR6_Statement frames 930
+      always_redraw @ scenes.py:1796 | c recipe Square x1, VGroup x1, VMobject x1 | out 931 of 931 | anchors 36/36 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1798 | c recipe Dot x1, Line x1, VGroup x1 | out 931 of 931 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S23_FR6_Pendulum frames 1332
+      always_redraw @ scenes.py:1867 | c recipe Dot x1, Line x1, VGroup x1 | out 1333 of 1333 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1868 | c recipe Dot x1, Line x1, VGroup x1 | out 1334 of 1333 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+   osc-fr/scenes.py/S24_FR6_Spring frames 1263
+      always_redraw @ scenes.py:1930 | c recipe Square x1, VGroup x1, VMobject x2 | out 2528 of 1264 | anchors 76/76 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1968 | c recipe Square x1, VGroup x1, VMobject x1 | out 976 of 488 | anchors 36/36 | strings 1 | read_by 0 | animated {}
+   pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S08_AreaGraph frames 1253
+      always_redraw @ scenes.py:1166 | a-text a text whose string never changes, placed by what it reads | out 367 of 455 | anchors 108/108 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1168 | c its members with points change | out 357 of 418 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1180 | c its style changes | out 355 of 418 | anchors 3/52 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S09_FrictionExample frames 1188
+      always_redraw @ scenes.py:1245 | a Square | out 61 of 532 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1247 | a Arrow | out 61 of 452 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1248 | a Arrow | out 61 of 450 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1249 | c its members with points change | out 62 of 449 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1252 | c its members with points change | out 59 of 502 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1317 | a Rectangle | out 61 of 212 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55f-u3c01-kinetic-energy-work-k2/scenes.py/S11_Conservative frames 1510
+      always_redraw @ scenes.py:1525 | a Dot | out 240 of 1507 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1527 | a Arrow | out 240 of 1471 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1528 | c its members with points change | out 225 of 1471 | anchors 1/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1536 | a Dot | out 245 of 1384 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1558 | a Square | out 211 of 948 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1559 | c its members with points change | out 218 of 912 | anchors 1/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1572 | a Dot | out 220 of 948 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-holda-u3c01-kinetic-energy-work-k2/scenes.py/S08_SignOfWork frames 2085
+      always_redraw @ scenes.py:1091 | c its members with points change | out 301 of 531 | anchors 50/59 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ style.py:198 | b a string that changes | out 903 of 501 | anchors 105/122 | strings 903 | read_by 0 | animated {'FadeIn': 3, 'FadeOut': 1}
+      always_redraw @ scenes.py:1105 | a Rectangle | out 301 of 501 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1146 | c recipe Arrow x2, Circle x1, Line x1, VGroup x1 | out 890 of 934 | anchors 17/17 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-holda-u3c01-kinetic-energy-work-k2/scenes.py/S12_ThermalEnergy frames 1772
+      always_redraw @ scenes.py:1781 | c its members with points change | out 122 of 1773 | anchors 4/9 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1782 | c recipe Dot x37, VGroup x1 | out 1917 of 1773 | anchors 296/296 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1}
+      always_redraw @ style.py:198 | b a string that changes | out 121 of 1680 | anchors 137/154 | strings 121 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1798 | a Rectangle | out 121 of 1680 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1799 | a Rectangle | out 91 of 920 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1800 | a Rectangle | out 91 of 920 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   regress-cand-91f7c536-eval69-dw8zpk/scene.py/S07_TestCharge frames 809
+      always_redraw @ scene.py:656 | c its style changes | out 196 of 196 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-spot55e-u3c01-kinetic-energy-work-k1/scenes.py/S10_Payoff frames 1453
+      always_redraw @ scenes.py:77 | c its style changes | out 181 of 683 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 3}
+      always_redraw @ scenes.py:84 | a Arrow | out 202 of 683 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1434 | c its members with points change | out 61 of 683 | anchors 0/2 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1479 | c recipe Arrow x2, VGroup x1 | out 758 of 758 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   pilot-spot55b-u3c01-kinetic-energy-work-k1/scenes.py/S08_HookPayoff frames 1199
+      always_redraw @ scenes.py:835 | a Line | out 1131 of 1176 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:836 | c recipe Arrow x1, VGroup x1 | out 1131 of 1176 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:837 | c recipe Arrow x1, VGroup x1 | out 1131 of 1176 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:847 | c its members with points change | out 1001 of 1146 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:866 | b a string that changes | out 13 of 1146 | anchors 876/876 | strings 13 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:895 | c recipe Arrow x1, VGroup x1 | out 402 of 471 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:896 | c recipe Arrow x1, VGroup x1 | out 402 of 471 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:911 | c recipe Arrow x1, VGroup x1 | out 55 of 306 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:912 | c recipe Arrow x1, VGroup x1 | out 55 of 306 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   regress-c416-581d9246-eval23-4wqm8h/S07_Payoff.py/S07_Payoff frames 1349
+      always_redraw @ S07_Payoff.py:33 | a Line | out 775 of 1137 | anchors 1/1 | strings 1 | read_by 3 | animated {'Create': 1, 'Indicate': 1, 'FadeOut': 1}
+      always_redraw @ S07_Payoff.py:34 | a Dot | out 775 of 1137 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ S07_Payoff.py:35 | a Line | out 775 of 1071 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_Payoff.py:36 | a Line | out 769 of 1071 | anchors 1/1 | strings 1 | read_by 2 | animated {'FadeIn': 1}
+      always_redraw @ S07_Payoff.py:37 | a Line | out 775 of 1071 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_Payoff.py:38 | a Arc | out 764 of 1071 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_Payoff.py:41 | a Dot | out 775 of 1071 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ S07_Payoff.py:42 | a Arrow | out 775 of 1041 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+      always_redraw @ S07_Payoff.py:43 | c its members with points change | out 770 of 1005 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S01_Hook frames 1065
+      always_redraw @ scenes.py:138 | c its members with points change | out 1042 of 1057 | anchors 4/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:139 | c its members with points change | out 1042 of 1057 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S02_PushAlongLine frames 1114
+      always_redraw @ scenes.py:274 | c its members with points change | out 225 of 885 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S07_HookResolved frames 1434
+      always_redraw @ scenes.py:940 | c its members with points change | out 1419 of 1435 | anchors 10/21 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:962 | a DashedLine | out 768 of 779 | anchors 9/9 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k2/scenes.py/S13_Payoff frames 1084
+      always_redraw @ scenes.py:1738 | c its members with points change | out 1070 of 1085 | anchors 4/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1749 | c recipe Arrow x2, VGroup x3, VMobject x1 | out 1070 of 1085 | anchors 10/10 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-spot55b-u3c01-kinetic-energy-work-k2/scenes.py/S01_Hook frames 1278
+      always_redraw @ scenes.py:82 | c recipe Circle x2, VGroup x1 | out 1252 of 1279 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:90 | c its style changes | out 1253 of 1279 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:100 | c its style changes | out 1254 of 1279 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:103 | b a string that changes | out 146 of 1279 | anchors 224/252 | strings 146 | read_by 0 | animated {}
+   pilot-spot55b-u3c01-kinetic-energy-work-k2/scenes.py/S13_Echo frames 1154
+      always_redraw @ scenes.py:82 | c recipe Circle x2, VGroup x1 | out 1081 of 1155 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:90 | c its style changes | out 1082 of 1155 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:100 | c its style changes | out 1083 of 1155 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1654 | b a string that changes | out 2 of 1155 | anchors 101/112 | strings 2 | read_by 1 | animated {}
+      always_redraw @ scenes.py:1673 | b a string that changes | out 913 of 1155 | anchors 511/605 | strings 913 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1713 | c recipe Line x1, VGroup x1, VMobject x1 | out 820 of 830 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook frames 980
+      always_redraw @ scenes.py:26 | c its members with points change | out 165 of 772 | anchors 0/87 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:27 | a-text a text whose string never changes, placed by what it reads | out 582 of 772 | anchors 87/87 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S02_EveryMeter frames 1310
+      always_redraw @ scenes.py:95 | a-text a text whose string never changes, placed by what it reads | out 245 of 657 | anchors 111/111 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:101 | a Arrow | out 245 of 620 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:110 | c its style changes | out 245 of 657 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S05_Frames frames 1499
+      always_redraw @ scenes.py:476 | c recipe Arrow x1, Circle x2, Rectangle x1, VGroup x2 | out 181 of 633 | anchors 24/24 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:480 | a Circle | out 181 of 602 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:481 | a Circle | out 181 of 602 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:491 | c its members with points change | out 182 of 578 | anchors 0/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:492 | c its members with points change | out 182 of 578 | anchors 0/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S07_Area frames 1553
+      always_redraw @ scenes.py:771 | c recipe Arrow x1, Polygon x1, VGroup x2, VMobject x1 | out 91 of 180 | anchors 10/10 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:781 | c its members with points change | out 91 of 140 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:829 | c its members with points change | out 131 of 567 | anchors 187/187 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:839 | c its members with points change | out 93 of 500 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:897 | c its members with points change | out 92 of 157 | anchors 179/244 | strings 1 | read_by 0 | animated {}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S08_NetWork frames 1233
+      always_redraw @ scenes.py:953 | c its members with points change | out 124 of 641 | anchors 14/14 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S09_RoundTrip frames 1538
+      always_redraw @ scenes.py:1105 | c its members with points change | out 241 of 1276 | anchors 12/16 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1147 | c its members with points change | out 141 of 933 | anchors 4/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1166 | a Rectangle | out 139 of 903 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1169 | c its style changes | out 139 of 903 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1}
+      always_redraw @ scenes.py:1189 | c its members with points change | out 140 of 873 | anchors 0/48 | strings 1 | read_by 0 | animated {}
+   pilot-spot55d-u3c01-kinetic-energy-work-k1/scenes.py/S11_Payoff frames 975
+      always_redraw @ scenes.py:1381 | c its members with points change | out 197 of 967 | anchors 0/87 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1382 | c recipe Arrow x1, Circle x1, Line x1, VGroup x1 | out 739 of 967 | anchors 13/13 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/scenes.py/S04_Contact frames 1125
+      always_redraw @ scenes.py:601 | c its style changes | out 66 of 653 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/scenes.py/S05_WhyItStops frames 1229
+      always_redraw @ scenes.py:646 | a Arrow | out 1 of 826 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:709 | c its style changes | out 308 of 666 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 2}
+      always_redraw @ scenes.py:730 | c its style changes | out 203 of 630 | anchors 162/162 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   regress-g2-w7-eval934-8yldrw/S07_FourthElectron.py/S07_FourthElectron frames 1349
+      always_redraw @ S07_FourthElectron.py:54 | c its style changes | out 103 of 103 | anchors 1290/1290 | strings 1 | read_by 0 | animated {}
+      always_redraw @ S07_FourthElectron.py:233 | a Circle | out 239 of 241 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/repair/scenes.py/S04_Contact frames 1125
+      always_redraw @ repair/scenes.py:601 | c its style changes | out 66 of 653 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   apchem-u6c01-endo-exo-energy-diagrams-heat-transfer/repair/scenes.py/S05_WhyItStops frames 1229
+      always_redraw @ repair/scenes.py:646 | a Arrow | out 1 of 826 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:709 | c its style changes | out 308 of 666 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 2}
+      always_redraw @ repair/scenes.py:730 | c its style changes | out 203 of 630 | anchors 162/162 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   regress-g2-w7-eval934-8yldrw/scene.py/S07_FourthElectron frames 1349
+      always_redraw @ scene.py:1550 | c its style changes | out 103 of 103 | anchors 1290/1290 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scene.py:1729 | a Circle | out 239 of 241 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S03_WhereSineLives frames 1350
+      always_redraw @ style.py:289 | c its members with points change | out 2600 of 1048 | anchors 0/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:319 | c its style changes | out 498 of 249 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 2}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S04_Nudge frames 1379
+      always_redraw @ style.py:289 | c its members with points change | out 285 of 757 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S05_TangentStep frames 1379
+      always_redraw @ style.py:289 | c its members with points change | out 3016 of 910 | anchors 0/1 | strings 1 | read_by 0 | animated {}
+      updater @ style.py:297 | b a string that changes | out 596 of 910 | anchors 128/128 | strings 2 | read_by 0 | animated {}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S06_SimilarTriangles frames 2100
+      always_redraw @ style.py:289 | c its members with points change | out 3415 of 1516 | anchors 0/8 | strings 1 | read_by 0 | animated {}
+      updater @ style.py:297 | b a string that changes | out 712 of 1516 | anchors 128/128 | strings 2 | read_by 0 | animated {}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S07_Formalize frames 1139
+      always_redraw @ style.py:289 | c its members with points change | out 3771 of 934 | anchors 0/8 | strings 1 | read_by 1 | animated {}
+   regress-pin-e3a922fd-eval23-wqm4jl/scenes.py/S08_Echo frames 959
+      always_redraw @ style.py:289 | c its members with points change | out 1654 of 786 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1019 | a Line | out 316 of 594 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1020 | a Dot | out 316 of 594 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1040 | a Line | out 316 of 564 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   regress-c414-04b306b4-eval75-es6jwg/scene.py/HeatSpeedsReaction frames 3315
+      updater @ scene.py:351 | c its style changes | out 360 of 180 | anchors 1005/1005 | strings 1 | read_by 0 | animated {}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S01_Hook frames 1016
+      always_redraw @ style.py:305 | a Line | out 1 of 912 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:310 | a-text a text whose string never changes, placed by what it reads | out 1 of 852 | anchors 174/174 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S02_OneMolecule frames 1358
+      always_redraw @ scenes.py:238 | b a string that changes | out 569 of 1053 | anchors 57/115 | strings 6 | read_by 0 | animated {}
+      always_redraw @ scenes.py:183 | a Dot | out 795 of 1323 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S03_AverageForce frames 1475
+      always_redraw @ scenes.py:183 | a Dot | out 1079 of 1476 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:424 | c recipe VMobject x1 | out 557 of 943 | anchors 219/517 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S04_ManyMolecules frames 1343
+      always_redraw @ scenes.py:539 | c its style changes | out 163 of 1335 | anchors 11/11 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:561 | a Brace | out 139 of 1335 | anchors 25/25 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:562 | a-text a text whose string never changes, placed by what it reads | out 139 of 1335 | anchors 26/26 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:626 | a Polygon | out 91 of 731 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:627 | a-text a text whose string never changes, placed by what it reads | out 91 of 731 | anchors 27/27 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:639 | a Rectangle | out 91 of 590 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S08_GasLawFallsOut frames 1544
+      always_redraw @ scenes.py:1216 | a Rectangle | out 722 of 636 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S09_SpeedDistribution frames 1384
+      always_redraw @ scenes.py:1275 | a Rectangle | out 49 of 1385 | anchors 4/4 | strings 1 | read_by 1 | animated {}
+      always_redraw @ scenes.py:1276 | a-text a text whose string never changes, placed by what it reads | out 49 of 1385 | anchors 120/120 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1285 | a ParametricFunction | out 171 of 929 | anchors 238/238 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:1286 | c recipe ParametricFunction x1, Polygon x1 | out 171 of 881 | anchors 956/956 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'Indicate': 1}
+      always_redraw @ scenes.py:1305 | c its members with points change | out 330 of 169 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1349 | b a string that changes | out 139 of 753 | anchors 139/159 | strings 139 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S11_PVGraph frames 1511
+      always_redraw @ scenes.py:1473 | c recipe Line x1, Rectangle x1, VGroup x1 | out 494 of 1512 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1480 | b a string that changes | out 1084 of 1476 | anchors 139/159 | strings 1084 | read_by 0 | animated {'FadeIn': 3}
+      always_redraw @ scenes.py:1495 | a Dot | out 542 of 1428 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1502 | a ParametricFunction | out 344 of 369 | anchors 88/150 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1535 | a ParametricFunction | out 91 of 91 | anchors 61/120 | strings 1 | read_by 0 | animated {}
+   ap2-u9c01-kinetic-theory-ideal-gas/scenes.py/S12_Payoff frames 1357
+      always_redraw @ style.py:305 | a Line | out 121 of 908 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ style.py:310 | b a string that changes | out 34 of 908 | anchors 171/184 | strings 31 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1590 | b a string that changes | out 31 of 872 | anchors 136/149 | strings 31 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S03_HitsPerSecond frames 1636
+      always_redraw @ scenes.py:287 | c recipe VMobject x1 | out 294 of 930 | anchors 959/959 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:288 | a DashedLine | out 294 of 521 | anchors 30/30 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S04_ManyMolecules frames 1448
+      always_redraw @ scenes.py:388 | c recipe VMobject x1 | out 161 of 357 | anchors 1199/1199 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_SqueezeTheBox frames 1797
+      always_redraw @ scenes.py:627 | c recipe Rectangle x2, VGroup x1 | out 339 of 1798 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:672 | a Dot | out 184 of 1161 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:679 | c its members with points change | out 115 of 1028 | anchors 10/10 | strings 1 | read_by 0 | animated {}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S07_HeatTheFlask frames 1621
+      always_redraw @ scenes.py:767 | c its style changes | out 118 of 686 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:772 | a Line | out 118 of 686 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_AbsoluteZero frames 1482
+      always_redraw @ scenes.py:899 | a Dot | out 396 of 1424 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:902 | a Rectangle | out 385 of 1424 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S11_SpeedSpread frames 1559
+      always_redraw @ scenes.py:1271 | c its members with points change | out 420 of 561 | anchors 108/120 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1272 | a ParametricFunction | out 428 of 561 | anchors 300/300 | strings 1 | read_by 0 | animated {}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S12_LightAndHeavy frames 1419
+      always_redraw @ scenes.py:1348 | a ParametricFunction | out 91 of 466 | anchors 300/300 | strings 1 | read_by 0 | animated {}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook frames 1305
+      always_redraw @ scenes.py:58 | c its members with points change | out 3632 of 1306 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S02_PushAlong frames 1469
+      always_redraw @ scenes.py:280 | c its members with points change | out 950 of 611 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2}
+      always_redraw @ scenes.py:281 | c its members with points change | out 91 of 475 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S05_FrameDependence frames 1814
+      always_redraw @ scenes.py:722 | c its members with points change | out 699 of 906 | anchors 17/17 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:729 | a Circle | out 302 of 1205 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:738 | c its members with points change | out 601 of 906 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:771 | a-text a text whose string never changes, placed by what it reads | out 873 of 906 | anchors 125/125 | strings 1 | read_by 0 | animated {'FadeOut': 1, 'FadeIn': 1}
+      always_redraw @ scenes.py:772 | a Circle | out 873 of 906 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1, 'FadeIn': 1}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S07_AreaUnderGraph frames 1785
+      always_redraw @ scenes.py:1127 | a Polygon | out 79 of 79 | anchors 62/62 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1141 | c its members with points change | out 271 of 207 | anchors 21/24 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 2}
+      always_redraw @ scenes.py:1188 | c its members with points change | out 302 of 246 | anchors 0/24 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 2}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem frames 1635
+      always_redraw @ scenes.py:1262 | c recipe Line x2, Square x1, VGroup x1 | out 177 of 667 | anchors 6/6 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1263 | b a string that changes | out 178 of 624 | anchors 563/563 | strings 2 | read_by 0 | animated {}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S10_FrictionDissipates frames 1499
+      always_redraw @ scenes.py:1547 | a Square | out 231 of 513 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 2, 'FadeOut': 2}
+      always_redraw @ scenes.py:1548 | a Arrow | out 251 of 462 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1660 | c its members with points change | out 121 of 294 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1661 | c its style changes | out 121 of 325 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1662 | c its members with points change | out 121 of 294 | anchors 0/24 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1681 | c recipe Rectangle x3, VGroup x1 | out 121 of 294 | anchors 12/12 | strings 1 | read_by 0 | animated {}
+   pilot-spot55g-u3c01-kinetic-energy-work-k1/scenes.py/S11_Payoff frames 975
+      always_redraw @ scenes.py:58 | c its members with points change | out 3441 of 976 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1787 | a Rectangle | out 170 of 929 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1788 | a Rectangle | out 180 of 929 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S01_Hook frames 1657
+      always_redraw @ scenes.py:88 | c its members with points change | out 383 of 396 | anchors 352/352 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S02_Diffraction frames 1951
+      always_redraw @ scenes.py:218 | c recipe Rectangle x2, VGroup x1 | out 446 of 1952 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:235 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 46/46 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:239 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 120/120 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:245 | a-text a text whose string never changes, placed by what it reads | out 355 of 734 | anchors 127/127 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:268 | c recipe Arc x5, VGroup x1 | out 181 of 284 | anchors 40/40 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:276 | a Line | out 125 of 179 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:288 | a Arc | out 146 of 199 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S03_TwoWavesOverlap frames 1531
+      always_redraw @ scenes.py:382 | c its members with points change | out 64 of 1529 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:399 | c recipe Dot x2, VGroup x1 | out 104 of 233 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S04_PathDifference frames 1757
+      always_redraw @ scenes.py:624 | a Dot | out 417 of 1638 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:625 | a-text a text whose string never changes, placed by what it reads | out 417 of 1638 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:629 | a ParametricFunction | out 1548 of 1564 | anchors 674/689 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:630 | a ParametricFunction | out 1548 of 1564 | anchors 717/809 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:587 | c its members with points change | out 334 of 1373 | anchors 13/13 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:645 | c recipe FunctionGraph x3, VGroup x1 | out 1154 of 1162 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:570 | b a string that changes | out 417 of 899 | anchors 93/111 | strings 417 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S05_BrightDarkRule frames 1015
+      always_redraw @ scenes.py:686 | a ParametricFunction | out 44 of 46 | anchors 689/689 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:687 | a ParametricFunction | out 44 of 46 | anchors 809/809 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:587 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 13/13 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:689 | c recipe FunctionGraph x3, VGroup x1 | out 44 of 46 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:570 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 96/96 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S07_FringeSpacing frames 1555
+      always_redraw @ scenes.py:949 | c recipe BraceBetweenPoints x1 | out 271 of 510 | anchors 25/25 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:952 | a-text a text whose string never changes, placed by what it reads | out 272 of 510 | anchors 42/42 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:960 | b a string that changes | out 543 of 479 | anchors 169/184 | strings 543 | read_by 1 | animated {'FadeIn': 3, 'FadeOut': 3}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S09_SingleSlitPairing frames 1873
+      always_redraw @ scenes.py:1161 | c its style changes | out 43 of 85 | anchors 80/80 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1177 | c recipe Line x10, VGroup x1 | out 235 of 678 | anchors 10/10 | strings 1 | read_by 0 | animated {'Create': 1, '_AnimationBuilder': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1183 | a ParametricFunction | out 125 of 602 | anchors 84/150 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1184 | a Triangle | out 136 of 602 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1196 | c its members with points change | out 61 of 502 | anchors 43/44 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1199 | a Line | out 61 of 502 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1201 | b a string that changes | out 61 of 466 | anchors 191/200 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1226 | a Line | out 61 of 313 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1228 | a DashedLine | out 61 of 313 | anchors 20/20 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1230 | b a string that changes | out 61 of 313 | anchors 218/225 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S10_SingleSlitRule frames 1612
+      always_redraw @ scenes.py:1329 | a ParametricFunction | out 91 of 159 | anchors 640/640 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1331 | c recipe Rectangle x2, VGroup x1 | out 91 of 159 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S11_Envelope frames 1594
+      always_redraw @ scenes.py:1376 | a ParametricFunction | out 195 of 539 | anchors 840/840 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 1}
+      always_redraw @ scenes.py:1414 | a ParametricFunction | out 195 of 227 | anchors 840/840 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1418 | b a string that changes | out 195 of 227 | anchors 189/199 | strings 195 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S12_ManySlits frames 1258
+      always_redraw @ scenes.py:1481 | a ParametricFunction | out 97 of 569 | anchors 699/699 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 3, 'FadeOut': 1}
+      always_redraw @ scenes.py:1484 | c its members with points change | out 4 of 569 | anchors 84/84 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1489 | b a string that changes | out 4 of 569 | anchors 79/79 | strings 4 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S13_WhiteLight frames 1272
+      always_redraw @ scenes.py:1621 | c its style changes | out 182 of 260 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/scenes.py/S14_WaveEvidence frames 1608
+      always_redraw @ scenes.py:1663 | c its style changes | out 97 of 528 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ scenes.py:1680 | a Rectangle | out 121 of 240 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S01_Hook frames 1657
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:88 | c its members with points change | out 383 of 396 | anchors 352/352 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S02_Diffraction frames 1951
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:218 | c recipe Rectangle x2, VGroup x1 | out 446 of 1952 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:235 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 46/46 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:239 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 120/120 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:245 | a-text a text whose string never changes, placed by what it reads | out 355 of 734 | anchors 127/127 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:268 | c recipe Arc x5, VGroup x1 | out 181 of 284 | anchors 40/40 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:276 | a Line | out 125 of 179 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:288 | a Arc | out 146 of 199 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S03_TwoWavesOverlap frames 1531
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:382 | c its members with points change | out 64 of 1529 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:399 | c recipe Dot x2, VGroup x1 | out 104 of 233 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S04_PathDifference frames 1757
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:624 | a Dot | out 417 of 1638 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:625 | a-text a text whose string never changes, placed by what it reads | out 417 of 1638 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:629 | a ParametricFunction | out 1548 of 1564 | anchors 674/689 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:630 | a ParametricFunction | out 1548 of 1564 | anchors 717/809 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:587 | c its members with points change | out 334 of 1373 | anchors 13/13 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:645 | c recipe FunctionGraph x3, VGroup x1 | out 1154 of 1162 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:570 | b a string that changes | out 417 of 899 | anchors 93/111 | strings 417 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S05_BrightDarkRule frames 1015
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:688 | a ParametricFunction | out 44 of 46 | anchors 689/689 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:689 | a ParametricFunction | out 44 of 46 | anchors 809/809 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:587 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 13/13 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:691 | c recipe FunctionGraph x3, VGroup x1 | out 44 of 46 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:570 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 96/96 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S07_FringeSpacing frames 1555
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:951 | c recipe BraceBetweenPoints x1 | out 271 of 510 | anchors 25/25 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:954 | a-text a text whose string never changes, placed by what it reads | out 272 of 510 | anchors 42/42 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:962 | b a string that changes | out 543 of 479 | anchors 169/184 | strings 543 | read_by 1 | animated {'FadeIn': 3, 'FadeOut': 3}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S09_SingleSlitPairing frames 1873
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1163 | c its style changes | out 43 of 85 | anchors 80/80 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1179 | c recipe Line x10, VGroup x1 | out 235 of 678 | anchors 10/10 | strings 1 | read_by 0 | animated {'Create': 1, '_AnimationBuilder': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1185 | a ParametricFunction | out 125 of 602 | anchors 84/150 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1186 | a Triangle | out 136 of 602 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1198 | c its members with points change | out 61 of 502 | anchors 43/44 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1201 | a Line | out 61 of 502 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1203 | b a string that changes | out 61 of 466 | anchors 191/200 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1228 | a Line | out 61 of 313 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1230 | a DashedLine | out 61 of 313 | anchors 20/20 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1232 | b a string that changes | out 61 of 313 | anchors 218/225 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S10_SingleSlitRule frames 1612
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1331 | a ParametricFunction | out 91 of 159 | anchors 640/640 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1333 | c recipe Rectangle x2, VGroup x1 | out 91 of 159 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S11_Envelope frames 1594
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1378 | a ParametricFunction | out 195 of 539 | anchors 840/840 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1416 | a ParametricFunction | out 195 of 227 | anchors 840/840 | strings 1 | read_by 0 | animated {}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1420 | b a string that changes | out 195 of 227 | anchors 189/199 | strings 195 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S12_ManySlits frames 1258
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1483 | a ParametricFunction | out 97 of 569 | anchors 699/699 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 3, 'FadeOut': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1486 | c its members with points change | out 4 of 569 | anchors 84/84 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1491 | b a string that changes | out 4 of 569 | anchors 79/79 | strings 4 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S13_WhiteLight frames 1272
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1623 | c its style changes | out 182 of 260 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/patch/2026-12-01-s04-delta-label/scenes.py/S14_WaveEvidence frames 1608
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1665 | c its style changes | out 97 of 528 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ patch/2026-12-01-s04-delta-label/scenes.py:1682 | a Rectangle | out 121 of 240 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S01_Hook frames 1657
+      always_redraw @ repair/scenes.py:88 | c its members with points change | out 383 of 396 | anchors 352/352 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S02_Diffraction frames 1951
+      always_redraw @ repair/scenes.py:218 | c recipe Rectangle x2, VGroup x1 | out 446 of 1952 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:235 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 46/46 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:239 | a-text a text whose string never changes, placed by what it reads | out 145 of 145 | anchors 120/120 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:245 | a-text a text whose string never changes, placed by what it reads | out 355 of 734 | anchors 127/127 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:268 | c recipe Arc x5, VGroup x1 | out 181 of 284 | anchors 40/40 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:276 | a Line | out 125 of 179 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:288 | a Arc | out 146 of 199 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S03_TwoWavesOverlap frames 1531
+      always_redraw @ repair/scenes.py:382 | c its members with points change | out 64 of 1529 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:399 | c recipe Dot x2, VGroup x1 | out 104 of 233 | anchors 16/16 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S04_PathDifference frames 1757
+      always_redraw @ repair/scenes.py:624 | a Dot | out 417 of 1638 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:625 | a-text a text whose string never changes, placed by what it reads | out 417 of 1638 | anchors 28/28 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:629 | a ParametricFunction | out 1548 of 1564 | anchors 674/689 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ repair/scenes.py:630 | a ParametricFunction | out 1548 of 1564 | anchors 717/809 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ repair/scenes.py:587 | c its members with points change | out 334 of 1373 | anchors 13/13 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:645 | c recipe FunctionGraph x3, VGroup x1 | out 1154 of 1162 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:570 | b a string that changes | out 417 of 899 | anchors 93/111 | strings 417 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S05_BrightDarkRule frames 1015
+      always_redraw @ repair/scenes.py:686 | a ParametricFunction | out 44 of 46 | anchors 689/689 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:687 | a ParametricFunction | out 44 of 46 | anchors 809/809 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:587 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 13/13 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:689 | c recipe FunctionGraph x3, VGroup x1 | out 44 of 46 | anchors 975/975 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ repair/scenes.py:570 | a-text a text whose string never changes, placed by what it reads | out 1 of 46 | anchors 96/96 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S07_FringeSpacing frames 1555
+      always_redraw @ repair/scenes.py:949 | c recipe BraceBetweenPoints x1 | out 271 of 510 | anchors 25/25 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:952 | a-text a text whose string never changes, placed by what it reads | out 272 of 510 | anchors 42/42 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:960 | b a string that changes | out 543 of 479 | anchors 169/184 | strings 543 | read_by 1 | animated {'FadeIn': 3, 'FadeOut': 3}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S09_SingleSlitPairing frames 1873
+      always_redraw @ repair/scenes.py:1161 | c its style changes | out 43 of 85 | anchors 80/80 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1177 | c recipe Line x10, VGroup x1 | out 235 of 678 | anchors 10/10 | strings 1 | read_by 0 | animated {'Create': 1, '_AnimationBuilder': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1183 | a ParametricFunction | out 125 of 602 | anchors 84/150 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:1184 | a Triangle | out 136 of 602 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1196 | c its members with points change | out 61 of 502 | anchors 43/44 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1199 | a Line | out 61 of 502 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1201 | b a string that changes | out 61 of 466 | anchors 191/200 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1226 | a Line | out 61 of 313 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1228 | a DashedLine | out 61 of 313 | anchors 20/20 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1230 | b a string that changes | out 61 of 313 | anchors 218/225 | strings 61 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S10_SingleSlitRule frames 1612
+      always_redraw @ repair/scenes.py:1329 | a ParametricFunction | out 91 of 159 | anchors 640/640 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1331 | c recipe Rectangle x2, VGroup x1 | out 91 of 159 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S11_Envelope frames 1594
+      always_redraw @ repair/scenes.py:1376 | a ParametricFunction | out 195 of 539 | anchors 840/840 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 1}
+      always_redraw @ repair/scenes.py:1414 | a ParametricFunction | out 195 of 227 | anchors 840/840 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1418 | b a string that changes | out 195 of 227 | anchors 189/199 | strings 195 | read_by 0 | animated {'FadeIn': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S12_ManySlits frames 1258
+      always_redraw @ repair/scenes.py:1481 | a ParametricFunction | out 97 of 569 | anchors 699/699 | strings 1 | read_by 0 | animated {'Create': 1, 'Indicate': 3, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1484 | c its members with points change | out 4 of 569 | anchors 84/84 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:1489 | b a string that changes | out 4 of 569 | anchors 79/79 | strings 4 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S13_WhiteLight frames 1272
+      always_redraw @ repair/scenes.py:1621 | c its style changes | out 182 of 260 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   ap2-u14c04-diffraction-double-slit/repair/scenes.py/S14_WaveEvidence frames 1608
+      always_redraw @ repair/scenes.py:1663 | c its style changes | out 97 of 528 | anchors 1/1 | strings 1 | read_by 0 | animated {'Create': 1}
+      always_redraw @ repair/scenes.py:1680 | a Rectangle | out 121 of 240 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S01_Hook frames 1305
+      always_redraw @ style.py:422 | a Line | out 162 of 1122 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:381 | a Rectangle | out 162 of 625 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S03_HowOften frames 1930
+      always_redraw @ scenes.py:272 | a Square | out 67 of 1931 | anchors 4/4 | strings 1 | read_by 1 | animated {}
+      always_redraw @ scenes.py:273 | a Brace | out 67 of 1922 | anchors 25/25 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:274 | a-text a text whose string never changes, placed by what it reads | out 69 of 1922 | anchors 26/26 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:275 | a Dot | out 1892 of 1922 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:335 | c its members with points change | out 5 of 330 | anchors 8/16 | strings 1 | read_by 0 | animated {'ReplacementTransform': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S06_HeatTheCan frames 1176
+      always_redraw @ style.py:381 | a Rectangle | out 502 of 894 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:722 | c its style changes | out 505 of 578 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:729 | c its style changes | out 506 of 578 | anchors 8/8 | strings 1 | read_by 1 | animated {'FadeOut': 2}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S07_AbsoluteZero frames 1566
+      always_redraw @ style.py:381 | a Rectangle | out 114 of 1565 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:830 | a Dot | out 134 of 1309 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S09_SpeedDistribution frames 1590
+      always_redraw @ scenes.py:1073 | c its members with points change | out 260 of 1304 | anchors 104/172 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S10_IdealGasLaw frames 1632
+      always_redraw @ scenes.py:1166 | a Rectangle | out 183 of 797 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walka-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S11_PVGraph frames 1740
+      always_redraw @ scenes.py:1232 | c recipe Line x12, VGroup x2 | out 425 of 1736 | anchors 12/12 | strings 1 | read_by 0 | animated {'Create': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1244 | c recipe Line x1, Polygon x1, RoundedRectangle x1, VGroup x1 | out 425 of 1736 | anchors 13/13 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1259 | c its members with points change | out 313 of 663 | anchors 28/39 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1260 | a Dot | out 426 of 1694 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S01_Hook frames 1573
+      always_redraw @ scenes.py:56 | c recipe Arrow x2, Circle x2, Line x1, VGroup x2 | out 1557 of 1574 | anchors 25/25 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:106 | c its members with points change | out 885 of 895 | anchors 8/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:110 | a Arrow | out 177 of 895 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:112 | c its members with points change | out 2 of 839 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S02_DeriveWork frames 3007
+      always_redraw @ scenes.py:177 | a-text a text whose string never changes, placed by what it reads | out 294 of 294 | anchors 50/50 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:178 | a Arrow | out 294 of 294 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:180 | c its members with points change | out 203 of 294 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:183 | a-text a text whose string never changes, placed by what it reads | out 294 of 294 | anchors 18/18 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:185 | c its style changes | out 203 of 294 | anchors 40/40 | strings 2 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S04_Frames frames 2315
+      always_redraw @ scenes.py:461 | c recipe Line x12, VGroup x1 | out 948 of 1545 | anchors 12/12 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:464 | c recipe Circle x4, Rectangle x2, VGroup x2 | out 1180 of 1545 | anchors 40/40 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:465 | a RoundedRectangle | out 301 of 1545 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:466 | a RoundedRectangle | out 1180 of 1545 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:467 | c its members with points change | out 301 of 301 | anchors 12/12 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:468 | c its members with points change | out 301 of 301 | anchors 12/12 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:472 | a Arrow | out 663 of 1028 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S05_ForceAtAngle frames 2486
+      always_redraw @ style.py:245 | b a string that changes | out 1692 of 768 | anchors 70/70 | strings 5 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S06_Perpendicular frames 2300
+      always_redraw @ style.py:245 | b a string that changes | out 4072 of 696 | anchors 70/74 | strings 5 | read_by 0 | animated {}
+      always_redraw @ scenes.py:826 | c its style changes | out 460 of 617 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:868 | c recipe Arrow x2, Circle x2, Line x1, VGroup x2 | out 881 of 898 | anchors 25/25 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:903 | c recipe VMobject x1 | out 456 of 464 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S07_StoppingDistance frames 1350
+      always_redraw @ scenes.py:966 | c recipe Circle x1, RoundedRectangle x2, VGroup x1 | out 284 of 425 | anchors 32/32 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:967 | a Line | out 284 of 425 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:970 | c its members with points change | out 273 of 425 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:972 | c its members with points change | out 283 of 379 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:982 | a Rectangle | out 274 of 425 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S08_AreaUnderGraph frames 2404
+      always_redraw @ scenes.py:1163 | c its members with points change | out 389 of 450 | anchors 24/24 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1175 | c its members with points change | out 387 of 450 | anchors 62/124 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S09_NetWork frames 2017
+      always_redraw @ scenes.py:1322 | a-text a text whose string never changes, placed by what it reads | out 61 of 107 | anchors 372/372 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1323 | c its members with points change | out 59 of 107 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S11_WhereEnergyGoes frames 2000
+      always_redraw @ scenes.py:1505 | a-text a text whose string never changes, placed by what it reads | out 481 of 909 | anchors 99/99 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1510 | c its members with points change | out 466 of 704 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1512 | c its members with points change | out 481 of 679 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1515 | c its style changes | out 481 of 909 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1530 | c its members with points change | out 481 of 704 | anchors 24/24 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1547 | a Rectangle | out 462 of 704 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1548 | a Rectangle | out 481 of 704 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1549 | a Rectangle | out 465 of 704 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k2/scenes.py/S12_Payoff frames 1350
+      always_redraw @ scenes.py:1617 | c recipe Arrow x2, Circle x2, Line x1, VGroup x2 | out 1304 of 1321 | anchors 25/25 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1625 | c recipe VMobject x1 | out 1268 of 1284 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1659 | c its members with points change | out 1304 of 1321 | anchors 8/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1663 | a Arrow | out 180 of 1321 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1665 | c its members with points change | out 2 of 1062 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S02_OneMolecule frames 3253
+      always_redraw @ scenes.py:209 | a-text a text whose string never changes, placed by what it reads | out 2336 of 3176 | anchors 42/42 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:251 | c its style changes | out 6699 of 2227 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:252 | a-text a text whose string never changes, placed by what it reads | out 2229 of 2227 | anchors 47/47 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:253 | a-text a text whose string never changes, placed by what it reads | out 2233 of 2227 | anchors 48/48 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:310 | c its members with points change | out 7 of 1914 | anchors 12/21 | strings 1 | read_by 0 | animated {}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S03_ManyMolecules frames 2448
+      always_redraw @ scenes.py:474 | c recipe VMobject x1 | out 90 of 1526 | anchors 239/239 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S05_AbsoluteZero frames 2112
+      always_redraw @ scenes.py:828 | c its style changes | out 356 of 356 | anchors 1/1 | strings 1 | read_by 2 | animated {}
+      always_redraw @ scenes.py:832 | c its style changes | out 561 of 1622 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S08_SpeedDistribution frames 1695
+      always_redraw @ scenes.py:1195 | c its members with points change | out 270 of 483 | anchors 96/108 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1220 | a Dot | out 498 of 830 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1235 | a ParametricFunction | out 498 of 565 | anchors 184/184 | strings 1 | read_by 0 | animated {}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S11_Isotherms frames 1788
+      always_redraw @ scenes.py:1456 | c recipe Line x1, Rectangle x1, VGroup x1 | out 462 of 1613 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1505 | c its style changes | out 610 of 1413 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1510 | a ParametricFunction | out 377 of 506 | anchors 10/26 | strings 1 | read_by 0 | animated {}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S13_Echo frames 839
+      always_redraw @ scenes.py:1686 | a Circle | out 510 of 509 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1688 | c its style changes | out 510 of 509 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   ap2-u12c03-induction-faraday/scenes.py/S02_ThreeKnobs frames 1245
+      always_redraw @ scenes.py:121 | c its members with points change | out 155 of 1237 | anchors 570/570 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:122 | a Rectangle | out 223 of 1135 | anchors 4/4 | strings 1 | read_by 0 | animated {'Create': 1}
+   ap2-u12c03-induction-faraday/scenes.py/S13_Payoff frames 825
+      always_redraw @ scenes.py:21 | c recipe CubicBezier x6, Triangle x6, VGroup x7 | out 125 of 826 | anchors 24/24 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1569 | c recipe VMobject x1 | out 825 of 808 | anchors 432/843 | strings 1 | read_by 0 | animated {}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S04_ManyMolecules frames 1812
+      always_redraw @ scenes.py:508 | c its members with points change | out 51 of 517 | anchors 29/99 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S09_SpeedDistribution frames 1596
+      always_redraw @ scenes.py:1118 | c its style changes | out 501 of 527 | anchors 24/24 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1152 | c its members with points change | out 240 of 316 | anchors 84/88 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 1}
+      always_redraw @ scenes.py:1173 | c its style changes | out 157 of 564 | anchors 275/275 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1197 | c its members with points change | out 158 of 370 | anchors 18/19 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k1/scenes.py/S10_PVGraph frames 1533
+      always_redraw @ scenes.py:1260 | c recipe Line x1, Rectangle x1, VGroup x1 | out 511 of 1442 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:1293 | a Dot | out 585 of 1388 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1317 | c its members with points change | out 276 of 1364 | anchors 150/150 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S04_ManyMolecules frames 1486
+      always_redraw @ scenes.py:393 | b a string that changes | out 27 of 1487 | anchors 95/104 | strings 27 | read_by 0 | animated {}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_Boyle frames 1272
+      always_redraw @ scenes.py:610 | c recipe Line x1, Rectangle x1, VGroup x1 | out 332 of 1273 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:622 | b a string that changes | out 21 of 1231 | anchors 98/104 | strings 21 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:625 | b a string that changes | out 156 of 1231 | anchors 170/187 | strings 156 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:645 | a Dot | out 149 of 562 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S07_AbsoluteZero frames 1464
+      always_redraw @ scenes.py:722 | c recipe Circle x1, Rectangle x1, RoundedRectangle x1, VGroup x1 | out 161 of 1465 | anchors 20/20 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:723 | b a string that changes | out 101 of 1429 | anchors 116/122 | strings 101 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:726 | b a string that changes | out 38 of 1429 | anchors 173/182 | strings 38 | read_by 0 | animated {'FadeIn': 1}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_TemperatureIsEnergy frames 2026
+      always_redraw @ scenes.py:891 | b a string that changes | out 134 of 785 | anchors 101/151 | strings 134 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:894 | b a string that changes | out 63 of 785 | anchors 280/300 | strings 63 | read_by 0 | animated {'FadeIn': 1}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S09_SpeedDistribution frames 1410
+      always_redraw @ scenes.py:932 | b a string that changes | out 201 of 1411 | anchors 139/159 | strings 186 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:996 | a ParametricFunction | out 271 of 484 | anchors 150/150 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:997 | c recipe ParametricFunction x1, Polygon x1 | out 271 of 484 | anchors 604/604 | strings 1 | read_by 0 | animated {}
+   pilot-walkc-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S13_TirePayoff frames 1759
+      always_redraw @ scenes.py:1255 | b a string that changes | out 51 of 1202 | anchors 141/147 | strings 39 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1260 | b a string that changes | out 36 of 430 | anchors 217/228 | strings 36 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1267 | b a string that changes | out 39 of 374 | anchors 383/401 | strings 39 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S02_IntoTheTire frames 1048
+      always_redraw @ scenes.py:140 | a Circle | out 458 of 466 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:142 | c its style changes | out 458 of 466 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S06_ManyMolecules frames 2289
+      always_redraw @ scenes.py:638 | c recipe VMobject x1 | out 762 of 929 | anchors 383/749 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:647 | a DashedLine | out 369 of 391 | anchors 30/30 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S08_WhereIsTemperature frames 1221
+      always_redraw @ scenes.py:995 | a Line | out 285 of 750 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S11_SpeedSpread frames 1413
+      always_redraw @ scenes.py:1339 | c its style changes | out 138 of 356 | anchors 1204/1204 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1354 | c recipe Rectangle x30, VGroup x1 | out 67 of 71 | anchors 120/120 | strings 1 | read_by 0 | animated {'_AnimationBuilder': 2}
+      always_redraw @ scenes.py:1392 | c its style changes | out 267 of 709 | anchors 120/120 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1394 | c its style changes | out 267 of 709 | anchors 300/300 | strings 1 | read_by 0 | animated {}
+   pilot-walkb-u9c01-kinetic-theory-ideal-gas-k2/scenes.py/S14_Isotherms frames 1468
+      always_redraw @ scenes.py:1623 | a Dot | out 226 of 633 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ scenes.py:1644 | a Rectangle | out 226 of 633 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook frames 1369
+      always_redraw @ scenes.py:64 | a Line | out 1352 of 1370 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:80 | c its style changes | out 121 of 1345 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+      always_redraw @ scenes.py:88 | c its style changes | out 1331 of 1347 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+      always_redraw @ scenes.py:113 | c recipe Line x3, VGroup x1 | out 113 of 761 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S04_WorkDefined frames 1413
+      always_redraw @ scenes.py:654 | c recipe Line x1, RoundedRectangle x1, VGroup x1 | out 156 of 993 | anchors 9/9 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:655 | c its members with points change | out 192 of 993 | anchors 20/20 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:664 | c its members with points change | out 122 of 972 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S05_AngleSweep frames 1804
+      always_redraw @ scenes.py:750 | c recipe Line x1, RoundedRectangle x1, VGroup x1 | out 1 of 1805 | anchors 9/9 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:751 | c its members with points change | out 712 of 1805 | anchors 20/20 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:814 | a ParametricFunction | out 451 of 1321 | anchors 18/36 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:815 | a Dot | out 648 of 1321 | anchors 8/8 | strings 1 | read_by 1 | animated {}
+      always_redraw @ scenes.py:826 | c its members with points change | out 638 of 1321 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S06_WorkEnergyTheorem frames 1660
+      always_redraw @ scenes.py:937 | c its style changes | out 189 of 1661 | anchors 197/197 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:948 | c its members with points change | out 176 of 1634 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:962 | a Rectangle | out 193 of 1634 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:964 | a Rectangle | out 188 of 1634 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S08_Conservative frames 1706
+      always_redraw @ scenes.py:1322 | b a string that changes | out 959 of 1495 | anchors 100/100 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1359 | c its members with points change | out 346 of 938 | anchors 126/126 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S09_Thermal frames 1443
+      always_redraw @ scenes.py:1524 | c its members with points change | out 152 of 1306 | anchors 8/101 | strings 2 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1551 | c its members with points change | out 151 of 1420 | anchors 4/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1625 | c its members with points change | out 705 of 817 | anchors 240/240 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-r1a-u3c01-kinetic-energy-work-k1/scenes.py/S10_Payoff frames 1453
+      always_redraw @ scenes.py:1684 | a Line | out 1419 of 1454 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1691 | c its style changes | out 121 of 1430 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+      always_redraw @ scenes.py:1700 | c its style changes | out 1396 of 1430 | anchors 4/4 | strings 1 | read_by 0 | animated {'GrowArrow': 1}
+      always_redraw @ scenes.py:1703 | c its style changes | out 1396 of 1430 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1729 | a Rectangle | out 119 of 1347 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1731 | a Rectangle | out 1 of 1347 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1766 | c recipe Line x3, VGroup x1 | out 113 of 1247 | anchors 3/3 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:1784 | c recipe Line x2, VGroup x1 | out 854 of 871 | anchors 2/2 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook frames 1170
+      always_redraw @ style.py:182 | b a string that changes | out 3090 of 1171 | anchors 36/36 | strings 4 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S02_VSquared frames 1448
+      always_redraw @ style.py:182 | a Arrow | out 332 of 1249 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem frames 1628
+      always_redraw @ style.py:182 | c its style changes | out 175 of 1593 | anchors 16/16 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S09_AreaUnderGraph frames 2156
+      always_redraw @ style.py:182 | c its members with points change | out 859 of 727 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S13_WhereItGoes frames 1471
+      always_redraw @ style.py:182 | c its members with points change | out 11363 of 1427 | anchors 80/80 | strings 1 | read_by 0 | animated {}
+   pilot-holdb-u3c01-kinetic-energy-work-k1/scenes.py/S14_Payoff frames 1359
+      always_redraw @ style.py:182 | b a string that changes | out 5176 of 1118 | anchors 66/66 | strings 5 | read_by 0 | animated {'FadeOut': 1}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S01_Hook frames 1510
+      always_redraw @ scenes.py:49 | a Dot | out 331 of 537 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 263 of 1141 | anchors 313/348 | strings 263 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ style.py:410 | a Line | out 577 of 585 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:412 | a Dot | out 577 of 585 | anchors 8/8 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ style.py:413 | c its style changes | out 577 of 585 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:113 | c its style changes | out 121 of 303 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S03_Frames frames 1471
+      always_redraw @ scenes.py:447 | c its members with points change | out 382 of 762 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:450 | c its members with points change | out 346 of 762 | anchors 0/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:454 | a Dot | out 402 of 762 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 1206 of 762 | anchors 142/157 | strings 1206 | read_by 0 | animated {'FadeIn': 3}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S04_WorkAlongMotion frames 1861
+      always_redraw @ scenes.py:546 | a Arrow | out 142 of 794 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeOut': 1}
+      always_redraw @ scenes.py:570 | c its members with points change | out 226 of 1570 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 501 of 1597 | anchors 133/156 | strings 501 | read_by 0 | animated {'FadeIn': 2}
+      always_redraw @ style.py:297 | c its style changes | out 248 of 1570 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:639 | c its style changes | out 109 of 823 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S06_ZeroWork frames 1230
+      always_redraw @ style.py:410 | a Line | out 1214 of 1231 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:412 | a Dot | out 1214 of 1231 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:413 | c its style changes | out 1214 of 1231 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 583 of 1201 | anchors 313/313 | strings 583 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ scenes.py:918 | c its style changes | out 1167 of 1180 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:920 | c recipe VMobject x1 | out 1167 of 1180 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:949 | a Arrow | out 618 of 623 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:951 | a Arrow | out 619 of 623 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:953 | c recipe VMobject x1 | out 619 of 623 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:989 | a Dot | out 446 of 450 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:990 | c its style changes | out 446 of 450 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:992 | c its style changes | out 446 of 450 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:993 | c recipe VMobject x1 | out 446 of 450 | anchors 2/2 | strings 1 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S08_WorkEnergyTheorem frames 1681
+      always_redraw @ scenes.py:1239 | a Arrow | out 78 of 1191 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:297 | c its style changes | out 153 of 1073 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 232 of 1073 | anchors 175/195 | strings 232 | read_by 0 | animated {'FadeIn': 3}
+      always_redraw @ scenes.py:1294 | a Line | out 78 of 669 | anchors 1/1 | strings 1 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S09_SameAreaSameSpeed frames 2176
+      always_redraw @ scenes.py:1353 | b a string that changes | out 249 of 2093 | anchors 175/199 | strings 246 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S10_RoundTrip frames 1861
+      always_redraw @ scenes.py:1567 | c its style changes | out 433 of 1659 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 649 of 1659 | anchors 160/181 | strings 649 | read_by 0 | animated {'FadeIn': 2, 'Indicate': 3}
+      always_redraw @ scenes.py:1627 | c its style changes | out 217 of 883 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+   pilot-r1b-u3c01-kinetic-energy-work-k1/scenes.py/S11_WhereItGoes frames 1726
+      always_redraw @ scenes.py:1708 | c its style changes | out 271 of 1694 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ scenes.py:1723 | b a string that changes | out 271 of 1625 | anchors 172/199 | strings 271 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ style.py:297 | c its style changes | out 750 of 1625 | anchors 4/4 | strings 1 | read_by 0 | animated {}
+      always_redraw @ style.py:228 | b a string that changes | out 755 of 1625 | anchors 213/213 | strings 755 | read_by 0 | animated {'FadeIn': 3, 'Indicate': 2}
+   apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S02_Inside frames 1489
+      updater @ repair/style.py:197 | c its style changes | out 140 of 70 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+   apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S06_Squeeze frames 1933
+      always_redraw @ repair/scenes.py:762 | c recipe Line x1, Rectangle x1, VGroup x1 | out 95 of 1846 | anchors 5/5 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:711 | c its style changes | out 92 of 1810 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ repair/scenes.py:758 | a Rectangle | out 91 of 1810 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      updater @ repair/style.py:197 | c its style changes | out 240 of 127 | anchors 8/8 | strings 1 | read_by 5 | animated {'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S07_Argon frames 1042
+      always_redraw @ repair/scenes.py:711 | a Rectangle | out 1 of 975 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:859 | a Line | out 11 of 825 | anchors 1/1 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ repair/style.py:197 | c its style changes | out 142 of 71 | anchors 8/8 | strings 1 | read_by 1 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S08_Dilution frames 1743
+      always_redraw @ repair/scenes.py:972 | c its style changes | out 92 of 1712 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+      updater @ repair/scenes.py:955 | a Rectangle | out 91 of 1706 | anchors 4/4 | strings 1 | read_by 1 | animated {'FadeOut': 1}
+      updater @ repair/style.py:197 | c its style changes | out 304 of 159 | anchors 8/8 | strings 1 | read_by 4 | animated {'FadeIn': 1, 'FadeOut': 1}
+      always_redraw @ repair/scenes.py:1029 | a Rectangle | out 1 of 433 | anchors 4/4 | strings 1 | read_by 0 | animated {'FadeIn': 1, 'FadeOut': 1}
+   apchem-u7c05-le-chatelier-q-vs-k/repair/scenes.py/S09_Heat frames 1475
+      always_redraw @ repair/scenes.py:1080 | c its style changes | out 186 of 1378 | anchors 8/8 | strings 1 | read_by 0 | animated {}
+      always_redraw @ repair/scenes.py:1067 | c its style changes | out 186 of 1256 | anchors 12/12 | strings 1 | read_by 0 | animated {'FadeIn': 1}
+      always_redraw @ repair/scenes.py:617 | b a string that changes | out 188 of 1256 | anchors 161/161 | strings 2 | read_by 0 | animated {}
+      updater @ repair/style.py:197 | c its style changes | out 217 of 116 | anchors 8/8 | strings 1 | read_by 3 | animated {}

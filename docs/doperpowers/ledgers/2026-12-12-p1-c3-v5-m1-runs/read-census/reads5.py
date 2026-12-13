@@ -51,6 +51,10 @@ WORK_DIRS = tuple({os.path.abspath(WORK) + os.sep, os.path.realpath(WORK) + os.s
 DUMP = os.environ.get("DUMP") == "1"  # every check as a line (the self-check on read_versions.py's scenes)
 ONLY = set(sys.argv[6:])
 DIAG = os.environ.get("DIAG") == "1"  # the write log of the UNKNOWN diagnostic (V10, after pass 3)
+REL = os.environ.get("REL") == "1"  # row 3 at O and C by the finish's relation to the read (V10, run 5)
+PTSROW = os.environ.get("PTSROW") == "1"  # job 2's count, if ruled: points reads by the row their geometry is on
+WATCH_EXTRA = int(os.environ.get("WATCH_EXTRA", "0"))  # run 6: pairs watched beyond WATCH_CAP when wanted
+NOMATCH = {"Write", "GrowFromCenter", "GrowFromEdge", "ReplacementTransform", "MoveAlongPath"}
 UNK_CAP = int(os.environ.get("UNK_CAP", "200"))  # UNKNOWN mismatches listed a scene
 TEX_PROGRAMS = {"latex", "xelatex", "lualatex", "pdflatex", "dvisvgm"}
 
@@ -104,7 +108,7 @@ def reset(name):
              refkey=C.defaultdict(C.Counter), refkeyplays=C.defaultdict(lambda: C.defaultdict(set)),
              two=C.defaultdict(C.Counter), fp_entry_all={}, unknown_mism=[], rany=set(),
              wlog=C.defaultdict(lambda: C.deque(maxlen=96)), wseq=0, prev_end_wseq=0, astack=[], famsig_end={},
-             famsig_frame={}, famsig_prev={})
+             famsig_frame={}, famsig_prev={}, fp_fin={}, rel3_sites=[], snap_entry={}, lastupd={})
 
 
 def wctx():
@@ -243,7 +247,7 @@ def norm(v):
     if isinstance(v, np.ndarray):
         if v.size > 12:
             h = HV((v.shape, v.dtype.str, hash(v.tobytes())))
-            if DIAG and v.dtype.kind == "f":
+            if (DIAG or REL) and v.dtype.kind == "f":
                 h.arr = np.array(v, copy=True)
             return h
         return ("a", v.shape, tuple(v.ravel().tolist()))
@@ -376,6 +380,8 @@ def mark(kind, a, members, changed=None, fps=None):
                  by=(type(a).__name__ + f"#{S['top'].get(id(a), -1)}") if a is not None else "-")
         S["ev"][oid] = rec
         S["fp"][oid] = fp
+        if REL and kind == "finish":
+            S["fp_fin"][oid] = (rec[7], fp, rec[2], raw3(x))
         S["objs"][oid] = x
         if a is not None:
             S["aev"][oid] = rec
@@ -610,6 +616,8 @@ def traced(fam, invoke, timed=False):
             if a != b:
                 aspect_write(id(x), changed3(b, a), urec, call)
                 S["fpa"][id(x)] = a
+                if REL:
+                    S["lastupd"][id(x)] = (S["calls"], type(fam[0]).__name__ if fam else "scene")
         own = call["own"]
         for oid, obj in S["p2objs"].items():
             if oid in own or oid not in S["fpa"]:
@@ -1236,6 +1244,30 @@ def finalize(rr):
             row, e, ended = min(rows, key=lambda t: RANK.get(t[0], 9))
         acls = (e[5] if e is not None and e[5] else "-")
         S["counts"][("aspect row", reading, row, rr["phase"], acls)] += 1
+        if REL:
+            tag = row
+            if row == "3" and e is not None:
+                tag = ("3e (ended at an earlier boundary)" if e[2] < rr["item"] else
+                       "3e? (finished in this play, an earlier frame)" if e[1] < rr["frame"] else
+                       "3h (finished in this frame)" if e[1] == rr["frame"] else "3 (finish after the read?)")
+            S["counts"][("rpcb", reading, tag, rr["phase"], acls, rr["bucket"][0])] += 1
+            if PTSROW and "points" in rr["ra"] and (rr["name"] == "points" or rr["name"] in POINT_READS):
+                S["counts"][("ptsrow", reading, tag, rr["phase"], rr["bucket"][0])] += 1
+            if row == "7":
+                c7 = rr.get("check")
+                if c7 is None or c7.get("cand") is None:
+                    res = ("unwatched",) * 4
+                else:
+                    res = (_cmp(c7["value"], c7.get("entry")), _cmp(c7["value"], c7["cand"]["shown"]),
+                           _cmp(c7["value"], c7["cand"]["shown_before"]), _cmp(c7["value"], c7["cand"]["end_prev"]))
+                S["counts"][("row7chk", reading, rr["phase"], "entry " + res[0], "shown " + res[1],
+                             "shown_before " + res[2], "end_prev " + res[3])] += 1
+        if REL and row.startswith("rule 4 narrow"):
+            S["counts"][("narrow line bucket", reading, row, rr["bucket"][0])] += 1
+        if REL and row == "3" and rr["phase"] in ("O", "C") and e is not None:
+            rel3(rr, reading, e, acls, rows2)
+        if REL and row == "interpolate older than k-1" and e is not None:
+            older(rr, reading, e, acls, rows2)
         S["rowsets"][reading].add(row)
         if ref:
             S["refused_n"][reading] += 1
@@ -1256,6 +1288,8 @@ def finalize(rr):
                 and c["cand"]["shown_before"] == c["value"]
             S["counts"][("older", reading, "member's interval ended" if ended else "not ended",
                          "every candidate agrees" if agree else "candidates differ or no check")] += 1
+        if REL:
+            S["counts"][("chk6", reading, tag, rr["phase"], acls, outcome6(rr, row, e, c, rows2))] += 1
         if c is not None and c.get("cand") is not None:
             st, status = status_of(row, rr["phase"], rr.get("before_begin"), False, c["cand"], c["value"])
             S["counts"][("check", reading, row, rr["phase"], acls, st or "-", status)] += 1
@@ -1308,6 +1342,139 @@ def diag_fields(rr):
             "family_changed_since_end_prev": None if wk not in S["famsig_end"] else S["famsig_end"][wk] != rr["fsig"],
             "family_changed_since_frame_k_1": None if wk not in S["famsig_prev"] else S["famsig_prev"][wk] != rr["fsig"],
             "item": rr["item"], "read_frame": rr["frame"], "at_last_event": rr.get("at_last_event")}
+
+
+def _cmp(value, cand):
+    if cand is None:
+        return "no candidate"
+    return "equal" if cand == value else "equal to 1e-9" if close(value, cand) else "differs"
+
+
+def _aspect_close(rb, ra_, rtol=1e-9):
+    """Per aspect, whether two raw3 tuples (points, fill rgbas, stroke rgbas, stroke width) agree to float rounding."""
+    def cl(a, b):
+        if isinstance(a, np.ndarray) and isinstance(b, np.ndarray):
+            if a.shape != b.shape:
+                return False
+            sc = max(1.0, float(np.max(np.abs(a))) if a.size else 1.0)
+            return bool(np.all(np.abs(a - b) <= rtol * sc))
+        return a is b or a == b
+    return {"points": cl(rb[0], ra_[0]), "fill": cl(rb[1], ra_[1]),
+            "stroke": cl(rb[2], ra_[2]) and cl(rb[3], ra_[3])}
+
+
+def later_writers(rr):
+    """At frame k's end, for a read at O or C: the writes to the read object's members after the read, in frame k:
+    marked events (an animation's, an updater's of its own family, with the call) and an unmarked change (the
+    member's fingerprint moved since the read with no marked write)."""
+    out = C.Counter()
+    for oid, (mm, fp0) in rr.get("fp_read", {}).items():
+        marked = False
+        ev = S["ev"].get(oid)
+        if ev is not None and ev[0] != "updater" and ev[7] > rr["rseq"] and ev[1] == rr["frame"]:
+            out[f"{ev[0]} {ev[5] or '-'}"] += 1
+            marked = True
+        for a in ASP3:
+            na = S["na"].get((oid, a))
+            if na is not None and na[7] > rr["rseq"] and na[1] == rr["frame"]:
+                lu = S["lastupd"].get(oid)
+                who = ("the reading call's own later write" if lu is not None and lu[0] == rr["callno6"]
+                       else f"another updater call (of a {lu[1]})" if lu is not None else f"{na[0]} (unattributed)")
+                out[f"{na[0]}: {who}"] += 1
+                marked = True
+                break
+        if not marked and fingerprint(mm) != fp0:
+            out["unmarked change after the read"] += 1
+    return out
+
+
+def outcome6(rr, row, e, c, rows2):
+    """Run 6: a read's check outcome as the stage page's head rule 7 counts it: matched when it equals its row's
+    state exactly or to float rounding (1e-9), or, for a finish read, when every member whose row the finish decides
+    still holds the finish's state in the aspects read (the finish's state, whatever the stand-in fin holds later)."""
+    if c is None or c.get("cand") is None:
+        return "unwatched"
+    st, status = status_of(row, rr["phase"], rr.get("before_begin"), False, c["cand"], c["value"])
+    if status != "mismatch":
+        return status
+    cn = {"shown": "shown", "shown_before": "shown_before",
+          "left": "fin" if rr["phase"] in ("F", "A") else "end_prev"}.get(st)
+    if cn is not None and close(c["value"], c["cand"].get(cn)):
+        return "match (float rounding)"
+    if row == "3" and rr["phase"] == "F" and e is not None:
+        fs = rr.get("fin_state", {})
+        oids = [oid for r2, e2, _en, oid, _a in rows2 if r2 == "3" and e2 is e]
+        stt = [fs[o] for o in oids if o in fs and fs[o][0] == e[7]]
+        if stt and all(all(v.values()) for _s, v in stt):
+            return "match (the finish's state)"
+    return "mismatch"
+
+
+def rel3(rr, reading, e, acls, rows2):
+    """Run 5: a row-3 read at O or C, by when its finish ran (an earlier item; this play at an earlier frame; this
+    frame, the hand-off), and its value against the clip's end (`left`: every member whose row this finish decides
+    still holds the finish's state in the aspects read), shown(k) and shown(k-1)."""
+    if e[2] < rr["item"]:
+        when = "clip ended at an earlier boundary"
+    elif e[1] < rr["frame"]:
+        when = "clip finished in this play, an earlier frame"
+    elif e[1] == rr["frame"]:
+        when = "clip finished in this frame (hand-off)"
+    else:
+        when = "finish after the read (?)"
+    fs = rr.get("fin_state", {})
+    oids = [oid for row, e2, _en, oid, _a in rows2 if row == "3" and e2 is e]
+    st = [fs[o] for o in oids if o in fs and fs[o][0] == e[7]]
+    vals = [x for _s, v in st for x in v.values()]
+    left = ("no finish state" if not st else "equal" if all(x is True for x in vals) else
+            "equal to 1e-9" if all(x in (True, "rounding") for x in vals) else "differs")
+    if left == "differs":
+        for o in oids:
+            ev = S["ev"].get(o)
+            na = [S["na"].get((o, a)) for a in rr["ra"]]
+            na = max((x for x in na if x is not None), key=lambda t: t[7], default=None)
+            last = max((x for x in (ev, na) if x is not None), key=lambda t: t[7], default=None)
+            if last is not None:
+                S["counts"][("rel3 left differs writer", reading, rr["phase"], acls, f"{last[0]} {last[5] or '-'}",
+                             "this frame" if last[1] == rr["frame"] else "earlier frame",
+                             "this item" if last[2] == rr["item"] else "earlier item",
+                             "after the finish" if last[7] > e[7] else "the finish itself")] += 1
+    c = rr.get("check")
+    if c is None or c.get("cand") is None:
+        sh = sb = "unwatched"
+    else:
+        sh, sb = _cmp(c["value"], c["cand"]["shown"]), _cmp(c["value"], c["cand"]["shown_before"])
+    S["counts"][("rel3", reading, rr["phase"], acls, when, "left " + left, "shown " + sh, "shown_before " + sb)] += 1
+    if sh in ("differs",) and left in ("equal", "equal to 1e-9"):
+        for w, n in (rr.get("later") or {"(no later write found)": 1}).items():
+            S["counts"][("rel3 shown differs writer", reading, rr["phase"], acls, w)] += 1
+    if when != "clip ended at an earlier boundary" and len(S["rel3_sites"]) < 60:
+        S["rel3_sites"].append({"reading": reading, "phase": rr["phase"], "class": acls, "when": when,
+                                "left": left, "shown": sh, "shown_before": sb, "frame": rr["frame"],
+                                "reader": rr["site"], "play": rr["play_site"], "getter": rr["name"],
+                                "object": rr["xcls"], "finish_frame": e[1]})
+
+
+def older(rr, reading, e, acls, rows2):
+    """Run 5: a read of a lagged member whose interval ended (row "interpolate older than k-1"): its value against
+    `left` (every member whose row this event decides still holds that event's state in the aspects read),
+    shown(k) and shown(k-1), by whether the member's rate function ends at 1."""
+    a = S["anims"].get(e[4])
+    try:
+        rf = "rate function ends at 1" if a is not None and abs(float(a.rate_func(1.0)) - 1.0) <= 1e-12 \
+            else "rate function does not end at 1" if a is not None else "animation not kept"
+    except Exception:  # noqa: BLE001
+        rf = "rate function not evaluable"
+    es = rr.get("ev_state", {})
+    oids = [oid for row, e2, _en, oid, _a in rows2 if row == "interpolate older than k-1" and e2 is e]
+    st = [es[o] for o in oids if o in es and es[o][0] == e[7]]
+    left = "no event state" if not st else "equal" if all(all(v.values()) for _s, v in st) else "differs"
+    c = rr.get("check")
+    if c is None or c.get("cand") is None:
+        sh = sb = "unwatched"
+    else:
+        sh, sb = _cmp(c["value"], c["cand"]["shown"]), _cmp(c["value"], c["cand"]["shown_before"])
+    S["counts"][("older5", reading, rr["phase"], acls, rf, "left " + left, "shown " + sh, "shown_before " + sb)] += 1
 
 
 def ambiguous(rr):
@@ -1449,6 +1616,30 @@ def note_read(call, x, members, name, args, kw, value, orig, caller=None):
               "lv": lv, "bucket": bk, "famobjs": x.get_family() if len(x.get_family()) <= 256 else []}
         if DIAG:
             rr.update(w0=S["prev_end_wseq"], wr=S["wseq"], fsig=famsig(x), wkey=wk, callno=S["calls"])
+        if REL and call["phase"] in ("O", "C", "F"):
+            fs = {}
+            for oid, mm, _n, _d, _c in snap:
+                ff = S["fp_fin"].get(oid)
+                fpn = fingerprint(mm)
+                rr.setdefault("fp_read", {})[oid] = (mm, fpn)
+                if ff is not None:
+                    now, then = asp3(fpn), asp3(ff[1])
+                    eq = {a: now[a] == then[a] for a in ra}
+                    if not all(eq.values()):
+                        tol = _aspect_close(ff[3], raw3(mm))
+                        eq = {a: True if eq[a] else ("rounding" if tol.get(a) else False) for a in ra}
+                    fs[oid] = (ff[0], eq)
+            rr["fin_state"] = fs
+            rr["rseq"] = S["seq"]
+            rr["callno6"] = S["calls"]
+        if REL:  # a member whose last event is an interpolate older than k-1 (a lagged member that ended)
+            es = {}
+            for oid, mm, _n, _d, _c in snap:
+                ev = S["ev"].get(oid)
+                if ev is not None and ev[0] == "interpolate" and ev[1] < S["frame"] - 1:
+                    now, then = asp3(fingerprint(mm)), asp3(S["fp"][oid])
+                    es[oid] = (ev[7], {a: now[a] == then[a] for a in ra})
+            rr["ev_state"] = es
         for oid, mm, nas, decs, cur in snap:
             for a in ra:
                 S["p2"].setdefault((oid, a), []).append(rr)
@@ -1463,7 +1654,15 @@ def note_read(call, x, members, name, args, kw, value, orig, caller=None):
         S["since_frame_rr"].append(rr)
         call.setdefault("rrs", []).append(rr)
         # the value check: the pair joins the watch set (up to WATCH_CAP pairs a scene)
-        if wk is None or (wk not in S["watch"] and len(S["watch"]) >= WATCH_CAP):
+        cap = WATCH_CAP
+        if WATCH_EXTRA and wk is not None and wk not in S["watch"] and len(S["watch"]) >= WATCH_CAP:
+            for mm in x.get_family():
+                ev = S["ev"].get(id(mm))
+                if ev is not None and (ev[0] == "body" or (ev[0] == "interpolate" and ev[1] < S["frame"] - 1)
+                                       or ev[5] in NOMATCH):
+                    cap = WATCH_CAP + WATCH_EXTRA
+                    break
+        if wk is None or (wk not in S["watch"] and len(S["watch"]) >= cap):
             S["counts"][("check", "all", "no candidate (watch set full or unhashable arguments)")] += 1
             return
         S["watch"].setdefault(wk, (x, orig, args, kw))
@@ -1475,6 +1674,8 @@ def note_read(call, x, members, name, args, kw, value, orig, caller=None):
              "phase": call["phase"], "ended": e is not None and S["alpha"].get(e[4], 0) >= 1}
         if call["phase"] == "A" and S["fin_item"] == S["item"]:
             c["fin"] = S["snap_fin"].get(wk)
+        if REL:
+            c["entry"] = S["snap_entry"].get(wk) if S["inplay"] else None
         rr["check"] = c
         S["checks"].append(c)
         if DIAG:  # does the read see exactly the state each member's last marked event left?
@@ -1642,6 +1843,8 @@ def play(self, *a, **k):
         S["fp_entry_all"] = {id(m): fingerprint(m) for m in self.get_mobject_family_members()}
     except Exception:  # noqa: BLE001
         S["fp_entry_all"] = {}
+    if REL:
+        S["snap_entry"] = snapshot()  # run 6: the watched values at the play's entry, after the body scan
     S["item"] += 1
     S["inplay"] = True
     S["play_first"] = S["frame"]
@@ -1692,6 +1895,10 @@ def frame_end(shown):
     play-long aspect set can still change them."""
     k = S["frame"]
     flush_checks(shown, k)
+    if REL:
+        for rr in S["rrs"]:
+            if rr["frame"] == k and rr["need_frame"] and "fp_read" in rr:
+                rr["later"] = later_writers(rr)
     for rr in S["rrs"]:
         if rr["frame"] == k and rr["need_frame"]:
             rr["need_frame"] = False
@@ -1803,6 +2010,7 @@ def emit_scene(err):
                                      for rd, kc in S["refkey"].items()},
                           "two": {rd: [[list(k), v] for k, v in tc.items()] for rd, tc in S["two"].items()},
                           "unknown_mismatches": S["unknown_mism"], "rany": sorted(S["rany"]),
+                          "rel3_sites": S["rel3_sites"],
                           "diffs": dict(S["diffs"]), "errors": dict(S["errors"]),
                           **({"debug_aset": [[type(S["anims"][aid]).__name__ if aid in S["anims"] else "?",
                                               type(S["objs"].get(oid)).__name__, sorted(v)]
