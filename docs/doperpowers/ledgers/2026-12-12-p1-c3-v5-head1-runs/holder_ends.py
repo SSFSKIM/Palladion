@@ -38,6 +38,13 @@ self.wait(1, frozen_frame=False) unless stated. w is x unless stated.
                  finish at the group's end, as a play's members finish at the play's end (R3, R4):
                  self.play(AnimationGroup(Wait(2), group=x),
                            AnimationGroup(Wait(0.5), Indicate(x, run_time=1), lag_ratio=1))
+  (beside-succession) f as in (brief), a holder of x for the whole play beside a Succession
+                 whose first member holds x, with no move:
+                 self.play(AnimationGroup(Wait(2), group=x), Succession(Indicate(x, run_time=1), Wait(1)))
+  (beside-succession-dropped) the write of (dropped) in the play of (beside-succession)
+  (beside-succession-dropped-ii) the remedy for (beside-succession-dropped), the Succession's
+                 member in a play of its own: self.play(Indicate(x, run_time=1));
+                 self.play(AnimationGroup(Wait(2), group=x), Succession(Wait(1)))
 V3's suspension runs (R3 to R5): every member of a plain play, and every member of a group,
 finishes at the play's end; a Succession finishes each member at its own end. Indicate
 updates its copies of x every frame of the play, and writes x from them to the play's end.
@@ -70,6 +77,12 @@ CASES = {
                      "AnimationGroup(Wait(2), group=x)",
     "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
                        "AnimationGroup(Wait(2), group=x)",
+    "beside-succession": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) beside "
+                         "Succession(Indicate(x, run_time=1), Wait(1))",
+    "beside-succession-dropped": "argument write m.other.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) "
+                                 "beside Succession(Indicate(x, run_time=1), Wait(1))",
+    "beside-succession-dropped-ii": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own "
+                                    "play, then AnimationGroup(Wait(2), group=x) beside Succession(Wait(1))",
     "pinned-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) from 0.5 s inside "
                       "AnimationGroup(Wait(2), group=x)",
 }
@@ -118,6 +131,11 @@ class S(Scene):
                 self.play(AnimationGroup(Wait(0.01), group=x), AnimationGroup(Wait(2), group=x))
             elif case == "overlap-dropped":
                 self.play(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x))
+            elif case == "beside-succession-dropped-ii":
+                self.play(Indicate(x, run_time=1))
+                self.play(AnimationGroup(Wait(2), group=x), Succession(Wait(1)))
+            elif case.startswith("beside-succession"):
+                self.play(AnimationGroup(Wait(2), group=x), Succession(Indicate(x, run_time=1), Wait(1)))
             elif case == "pinned-dropped":
                 self.play(AnimationGroup(Wait(2), group=x),
                           AnimationGroup(Wait(0.5), Indicate(x, run_time=1), lag_ratio=1))

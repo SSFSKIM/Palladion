@@ -22,6 +22,12 @@ the updater writes, is x unless stated:
                  AnimationGroup(Wait(2), group=x)), Wait(1))
   (overlap-dropped) f as in (dropped);
                  Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
+  (beside-succession) f as in (brief); Sequential(Parallel(AnimationGroup(Wait(2), group=x),
+                 Succession(Indicate(x, run_time=1), Wait(1))), Wait(1))
+  (beside-succession-dropped) f as in (dropped), the timeline of (beside-succession)
+  (beside-succession-dropped-ii) f as in (dropped), the refusal's remedy as worded:
+                 Sequential(Indicate(x, run_time=1), Parallel(AnimationGroup(Wait(2), group=x),
+                 Succession(Wait(1))), Wait(1))
   (pinned-dropped) f as in (dropped); Sequential(Parallel(AnimationGroup(Wait(2), group=x),
                  Indicate(x, run_time=1).at(0.5)), Wait(1)): the tree does not order the pinned
                  play's ends against the hold's end, the solve's frames do (needs the solver)
@@ -56,16 +62,34 @@ What the .out shows, against the release:
   frame 30 a frame ahead, Manim's zero step at the wait's entry (a named difference).
 - (live-follower) builds; frames 11-19 follow from Indicate's end where Manim holds x to
   2.0 s, equal from there (the named difference of shorter_holder's case (d)).
+- (beside-succession) and (beside-succession-dropped), new: the release moves w from 1.0 s,
+  where the Succession's Indicate finishes and its one flag for x clears (R1, R5), though
+  the group beside it holds x to 2 s. At 368147199 both built held to 2 s (a silent wrong
+  frame); at e40fa4d18 both are refused: (beside-succession), whose write steps through
+  Indicate, with its facts alone, (beside-succession-dropped) with the remedy, Indicate in a
+  play of its own.
+- (beside-succession-dropped-ii), new: that remedy as worded builds and matches every frame
+  the release draws (frames that differ: none).
 - (pinned-dropped) builds only with the solver (the tree cannot order the pinned play's ends
   against the hold's end; without one it is refused by name): w held to 2.0 s, its one clip
   from the AnimationGroup's end to the scene's end, and every frame the release draws
   matches (frames that differ: none). It is the shape the solved frames newly build: before
   b1541e0ec it reached the timing solve with a backwards piece and failed as infeasible.
 
+The build-side rows (holder_ends_build.out) were run at e40fa4d18. From 211201794 the head
+refuses every stateful write under a suspender of its carrier (the floor), so the cases that
+build here with a stateful write are refused there; the release rows (holder_ends.out) stand
+as the release's pictures, which the release's own spans will be held to.
+
 Run on a Linux host from the checkout's root, under tools/env, with a pld-ir built:
 PALLADION_PLD_IR=<pld-ir> tools/env python3 <this file> > holder_ends_build.out
 
-holder_ends_build.out: rerun whole at b6948886f's tree (this script and holder_ends.py with
+holder_ends_build.out: rerun whole at e40fa4d18's tree on palladion-cpu with the checkout's
+own build/release pld-ir, with the three beside-succession cases added. Since 368147199, which
+keeps a stateful write under a holder only in the plain shapes, (handoff), (handoff-end) and
+(pinned-dropped) are refused there (the lines above give what they drew before); every other
+case prints as at b6948886f but for this file's line numbers. Before that, it was rerun whole
+at b6948886f's tree (this script and holder_ends.py with
 (pinned-dropped) added) on palladion-cpu with that checkout's own build/release pld-ir: every
 earlier case prints as before except the line numbers of this file. Earlier,
 holder_ends_build.out was run at the tree of the commit that files it (3a6e4ca8f, head 1
@@ -122,6 +146,12 @@ TITLES = {
                      "AnimationGroup(Wait(2), group=x)",
     "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
                        "AnimationGroup(Wait(2), group=x)",
+    "beside-succession": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) beside "
+                         "Succession(Indicate(x, run_time=1), Wait(1))",
+    "beside-succession-dropped": "argument write m.other.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) "
+                                 "beside Succession(Indicate(x, run_time=1), Wait(1))",
+    "beside-succession-dropped-ii": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own "
+                                    "play, then AnimationGroup(Wait(2), group=x) beside Succession(Wait(1))",
     "pinned-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1).at(0.5) inside "
                       "AnimationGroup(Wait(2), group=x)",
 }
@@ -149,6 +179,12 @@ def make(case):
                                 Wait(1))
     elif case == "overlap-dropped":
         s.timeline = Sequential(Parallel(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x)), Wait(1))
+    elif case == "beside-succession-dropped-ii":
+        s.timeline = Sequential(Indicate(x, run_time=1), Parallel(AnimationGroup(Wait(2), group=x), Succession(Wait(1))),
+                                Wait(1))
+    elif case.startswith("beside-succession"):
+        s.timeline = Sequential(Parallel(AnimationGroup(Wait(2), group=x), Succession(Indicate(x, run_time=1), Wait(1))),
+                                Wait(1))
     elif case == "pinned-dropped":
         s.timeline = Sequential(Parallel(AnimationGroup(Wait(2), group=x), Indicate(x, run_time=1).at(0.5)),
                                 Wait(1))

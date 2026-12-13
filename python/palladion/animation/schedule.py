@@ -7,7 +7,7 @@ each handle's attachment windows and the segments over which one set of its upda
 in Manim's list order (`_timed`, `_windows`, `_segments`), cut to where the handle is on
 Manim's scene lists (`_Lists`); the runs in Manim's update order and the place of each
 (`Schedule.runs`, `Schedule.place`); the suspensions a run's write is split around (`_gaps`,
-`_runs`, `_resume`, `_meets`); where a write is drawn under live plays (`classify`); one writer per
+`_runs`, `_meets`); where a write is drawn under live plays (`classify`); one writer per
 property per frame (`check_writers`); and the wrappers over V3's reads (`suspenders`,
 `suspension_spans`, `suspended`, `on_lists`).
 
@@ -403,7 +403,8 @@ class _Clock:
         an interval of its own, a Succession at its lag). None for a `Sequential` or
         `Parallel` with a pinned child (`.at`): the implicit hold before the pin, which the
         solve sizes (the compile's module docstring), can lengthen it, so no order is taken
-        as proved from it (the hold checks then ask the solved frames, or cannot tell)."""
+        as proved from it (the hold checks set the tree's times against the solved frames, or cannot
+        tell)."""
         from palladion.core import timing as T
         from palladion.timeline.animation import Animation, Parallel, Sequential, played
         from palladion.timeline.composition import AnimationGroup, Succession
@@ -900,44 +901,37 @@ def _last(clock: _Clock, items):
 
 @dataclass
 class _Runs:
-    """Where a write runs and where it is held over one segment `[s0, s1)` (`_runs`): the
-    pieces it runs over, in order (`pieces`); the uninterrupted runs of gaps (`_gaps`) that
-    hold it, in order, each as `(start, end)` (`held`); and the index in `held` of the last
-    run that holds a gap naming each item (`last`, by id). Where the order it needs is not
-    proved, `unordered` names the two points, and the rest is empty."""
+    """Where a write runs over one segment `[s0, s1)` (`_runs`): the pieces it runs over, in
+    order (`pieces`). Where the order it needs is not proved, `unordered` names the two
+    points, and `pieces` is empty."""
 
     pieces: list
-    held: list
-    last: dict
     unordered: tuple | None = None
 
 
 def _runs(s0: _Pt, s1: _Pt, gaps: list, le) -> _Runs:
     """[s0, s1) less each gap (`_gaps`), as the pieces of positive length the write runs
-    over, and the runs of gaps that hold it, each taken once, by one order: `le(a, b)`, that
-    `a` is proved no later than `b` (`_no_later`: the tree, else the solved frames). A gap
-    proved outside the segment is left out; the rest are put in order of their starts and
-    swept once, a gap that starts no later than where the write is held to joining that run
-    (overlapping or adjacent) and one proved to start later closing it, with a piece between.
-    Every order the sweep needs is proved, or the two points it cannot order are returned
-    (`_Runs.unordered`) and no piece is: the refusal (`_refuse_unordered`) and the clips read
-    this one result, so they cannot disagree and no backwards piece reaches the timing
-    solve. Order-of-the-starts sort, then one pass: the order is asked a number of times
-    that grows with the gaps' count times its logarithm."""
+    over, each gap taken once, by one order: `le(a, b)`, that `a` is proved no later than
+    `b` (the tree's, `_Clock.le`). Only a stateless write reaches it with gaps (a stateful
+    one under a suspender is refused first, `_refuse_held_state`). A gap proved outside the segment is left out; the rest are put in
+    order of their starts and swept once, a gap that starts no later than where the write is
+    held to joining the hold (overlapping or adjacent) and one proved to start later closing
+    it, with a piece between. Every order the sweep needs is proved, or the two points it
+    cannot order are returned (`_Runs.unordered`) and no piece is, so no backwards piece
+    reaches the timing solve from an order the tree does not prove (`_refuse_unordered`). Order-of-the-starts sort, then one pass: the order is asked a
+    number of times that grows with the gaps' count times its logarithm."""
     def none(a, b) -> _Runs:
-        return _Runs([], [], {}, (a, b))
+        return _Runs([], (a, b))
 
-    live = [(i, a, b) for i, (a, b, _) in enumerate(gaps) if not (le(b, s0) or le(s1, a))]
-    live.sort(key=functools.cmp_to_key(lambda x, y: -1 if le(x[1], y[1]) else (1 if le(y[1], x[1]) else 0)))
+    live = [(a, b) for a, b, _ in gaps if not (le(b, s0) or le(s1, a))]
+    live.sort(key=functools.cmp_to_key(lambda x, y: -1 if le(x[0], y[0]) else (1 if le(y[0], x[0]) else 0)))
     for p, q in zip(live, live[1:]):
-        if not le(p[1], q[1]):
-            return none(p[1], q[1])
-    pieces, held, of = [], [], {}  # of: gap index -> its run's index in `held`
-    free, run0 = s0, None  # where the write runs from; the open run's start (None: no run open)
-    for i, a, b in live:
+        if not le(p[0], q[0]):
+            return none(p[0], q[0])
+    pieces = []
+    free = s0  # where the write runs from
+    for a, b in live:
         if le(a, free):  # it holds the write where it is held to, or from before s0
-            if run0 is None:
-                run0 = a
             if not le(b, free):
                 if not le(free, b):
                     return none(free, b)
@@ -947,43 +941,13 @@ def _runs(s0: _Pt, s1: _Pt, gaps: list, le) -> _Runs:
                 return none(free, a)
             if not le(a, s1):
                 return none(a, s1)
-            if run0 is not None:
-                held.append((run0, free))
             pieces.append((free, a))
-            run0, free = a, b
-        of[i] = len(held)
-    if run0 is not None:
-        held.append((run0, free))
+            free = b
     if not le(s1, free):
         if not le(free, s1):
             return none(free, s1)
         pieces.append((free, s1))
-    last: dict = {}
-    for i, r in of.items():
-        for x in gaps[i][2]:
-            last[id(x)] = max(r, last.get(id(x), r))
-    return _Runs(pieces, held, last)
-
-
-def _resume(runs: _Runs, at: _Pt, le):
-    """Where the write held to `at` resumes: the end of the run of gaps (`_Runs.held`) that
-    holds it at `at`, else `at`; None where the order it needs is not proved (`le`). A
-    search of the runs, which are in order."""
-    lo, hi = 0, len(runs.held)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if le(runs.held[mid][0], at):
-            lo = mid + 1
-        elif le(at, runs.held[mid][0]):
-            hi = mid
-        else:
-            return None
-    if lo == 0:
-        return at
-    end = runs.held[lo - 1][1]
-    if le(end, at):
-        return at
-    return end if le(at, end) else None
+    return _Runs(pieces)
 
 
 def _meets(clock: _Clock, item, a: _Pt, b: _Pt, gaps: list) -> bool:

@@ -1,6 +1,6 @@
 (brief) stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside the move:
-  refused (UpdaterRefused): the updater at holder_ends_build.py:135, attached to <Dot key='x'> at holder_ends_build.py:135, steps <Dot key='x'>'s translation from state it carries from frame to frame, and AnimationGroup at holder_ends_build.py:148 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:148: this build does not yet place the updater's suspension where Manim ends it. Play AnimationGroup at holder_ends_build.py:148 on its own, with a run time of one frame (1/10 s).
-    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+  refused (UpdaterRefused): the updater at holder_ends_build.py:155, attached to <Dot key='x'> at holder_ends_build.py:155, steps <Dot key='x'>'s translation from state it carries from frame to frame, and AnimationGroup at holder_ends_build.py:174 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:174: this build does not yet place the updater's suspension where Manim ends it. Play AnimationGroup at holder_ends_build.py:174 on its own, with a run time of one frame (1/10 s).
+    raised through: animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
     planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property []
     suspension_spans(x, translation): none
     _gaps for translation of x: none
@@ -90,82 +90,24 @@
     frame 31 (t 3.1): w.x 3.0000  y.x -1.0000  (no release frame)
     frames that differ from the release: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
 (handoff) stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)):
-  builds
+  refused (UpdaterRefused): the updater at holder_ends_build.py:155, attached to <Dot key='x'> at holder_ends_build.py:155, steps <Dot key='x'>'s translation from state it carries from frame to frame, and AnimationGroup at holder_ends_build.py:180 holds <Dot key='x'>'s updaters in Parallel at holder_ends_build.py:180, which this build does not prove it plays for the whole of: this build places the updater's suspension only where its holder does. Put AnimationGroup at holder_ends_build.py:180 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
     planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property ['Indicate']
     Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
     suspension_spans(x, translation): [['AnimationGroup']]
     _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
     suspension_spans(x, translation): [['AnimationGroup']]
-    Node.step: x.translation
-    centre minus translation at the compile: w 0.0000, y -2.0000
-    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 10), ('Wait', 10, 20), ('Succession', 0, 20), ('AnimationBuilder', 0, 20), ('Parallel', 0, 20), ('Wait', 20, 30), ('Sequential', 0, 30), ('updater', 10, 30)]
-    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
-    frame 1 (t 0.1): w.x 0.0000  y.x -1.9956  =
-    frame 2 (t 0.2): w.x 0.0000  y.x -1.9886  =
-    frame 3 (t 0.3): w.x 0.0000  y.x -1.9771  =
-    frame 4 (t 0.4): w.x 0.0000  y.x -1.9587  =
-    frame 5 (t 0.5): w.x 0.0000  y.x -1.9299  =
-    frame 6 (t 0.6): w.x 0.0000  y.x -1.8860  =
-    frame 7 (t 0.7): w.x 0.0000  y.x -1.8219  =
-    frame 8 (t 0.8): w.x 0.0000  y.x -1.7342  =
-    frame 9 (t 0.9): w.x 0.0000  y.x -1.6241  =
-    frame 10 (t 1.0): w.x 0.0000  y.x -1.5000  release w.x 0.1000  y.x -1.5000
-    frame 11 (t 1.1): w.x 0.1000  y.x -1.3759  release w.x 0.2000  y.x -1.3759
-    frame 12 (t 1.2): w.x 0.2000  y.x -1.2658  release w.x 0.3000  y.x -1.2658
-    frame 13 (t 1.3): w.x 0.3000  y.x -1.1781  release w.x 0.4000  y.x -1.1781
-    frame 14 (t 1.4): w.x 0.4000  y.x -1.1140  release w.x 0.5000  y.x -1.1140
-    frame 15 (t 1.5): w.x 0.5000  y.x -1.0701  release w.x 0.6000  y.x -1.0701
-    frame 16 (t 1.6): w.x 0.6000  y.x -1.0413  release w.x 0.7000  y.x -1.0413
-    frame 17 (t 1.7): w.x 0.7000  y.x -1.0229  release w.x 0.8000  y.x -1.0229
-    frame 18 (t 1.8): w.x 0.8000  y.x -1.0114  release w.x 0.9000  y.x -1.0114
-    frame 19 (t 1.9): w.x 0.9000  y.x -1.0044  release w.x 1.0000  y.x -1.0044
-    frame 20 (t 2.0): w.x 1.0000  y.x -1.0000  =
-    frame 21 (t 2.1): w.x 1.1000  y.x -1.0000  =
-    frame 22 (t 2.2): w.x 1.2000  y.x -1.0000  =
-    frame 23 (t 2.3): w.x 1.3000  y.x -1.0000  =
-    frame 24 (t 2.4): w.x 1.4000  y.x -1.0000  =
-    frame 25 (t 2.5): w.x 1.5000  y.x -1.0000  =
-    frame 26 (t 2.6): w.x 1.6000  y.x -1.0000  =
-    frame 27 (t 2.7): w.x 1.7000  y.x -1.0000  =
-    frame 28 (t 2.8): w.x 1.8000  y.x -1.0000  =
-    frame 29 (t 2.9): w.x 1.9000  y.x -1.0000  =
-    frame 30 (t 3.0): w.x 2.0000  y.x -1.0000  (no release frame)
-    frames that differ from the release: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 (handoff-end) stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), no wait after:
-  builds
+  refused (UpdaterRefused): the updater at holder_ends_build.py:155, attached to <Dot key='x'> at holder_ends_build.py:155, steps <Dot key='x'>'s translation from state it carries from frame to frame, and AnimationGroup at holder_ends_build.py:180 holds <Dot key='x'>'s updaters in Parallel at holder_ends_build.py:180, which this build does not prove it plays for the whole of: this build places the updater's suspension only where its holder does. Put AnimationGroup at holder_ends_build.py:180 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
     planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property ['Indicate']
     Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
     suspension_spans(x, translation): [['AnimationGroup']]
     _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
     suspension_spans(x, translation): [['AnimationGroup']]
-    Node.step: x.translation
-    centre minus translation at the compile: w 0.0000, y -2.0000
-    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 10), ('Wait', 10, 20), ('Succession', 0, 20), ('AnimationBuilder', 0, 20), ('Parallel', 0, 20), ('Sequential', 0, 20), ('updater', 10, 20)]
-    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
-    frame 1 (t 0.1): w.x 0.0000  y.x -1.9956  =
-    frame 2 (t 0.2): w.x 0.0000  y.x -1.9886  =
-    frame 3 (t 0.3): w.x 0.0000  y.x -1.9771  =
-    frame 4 (t 0.4): w.x 0.0000  y.x -1.9587  =
-    frame 5 (t 0.5): w.x 0.0000  y.x -1.9299  =
-    frame 6 (t 0.6): w.x 0.0000  y.x -1.8860  =
-    frame 7 (t 0.7): w.x 0.0000  y.x -1.8219  =
-    frame 8 (t 0.8): w.x 0.0000  y.x -1.7342  =
-    frame 9 (t 0.9): w.x 0.0000  y.x -1.6241  =
-    frame 10 (t 1.0): w.x 0.0000  y.x -1.5000  release w.x 0.1000  y.x -1.5000
-    frame 11 (t 1.1): w.x 0.1000  y.x -1.3759  release w.x 0.2000  y.x -1.3759
-    frame 12 (t 1.2): w.x 0.2000  y.x -1.2658  release w.x 0.3000  y.x -1.2658
-    frame 13 (t 1.3): w.x 0.3000  y.x -1.1781  release w.x 0.4000  y.x -1.1781
-    frame 14 (t 1.4): w.x 0.4000  y.x -1.1140  release w.x 0.5000  y.x -1.1140
-    frame 15 (t 1.5): w.x 0.5000  y.x -1.0701  release w.x 0.6000  y.x -1.0701
-    frame 16 (t 1.6): w.x 0.6000  y.x -1.0413  release w.x 0.7000  y.x -1.0413
-    frame 17 (t 1.7): w.x 0.7000  y.x -1.0229  release w.x 0.8000  y.x -1.0229
-    frame 18 (t 1.8): w.x 0.8000  y.x -1.0114  release w.x 0.9000  y.x -1.0114
-    frame 19 (t 1.9): w.x 0.9000  y.x -1.0044  release w.x 1.0000  y.x -1.0044
-    frame 20 (t 2.0): w.x 1.0000  y.x -1.0000  (no release frame)
-    frames that differ from the release: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
 (live) captured stateful x.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move:
-  refused (UpdaterRefused): the updater at holder_ends_build.py:133, attached to <Dot key='x'> at holder_ends_build.py:133, steps <Dot key='x'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:159 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:159: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:159 in a play of its own, a child of the scene's root Sequential.
-    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+  refused (UpdaterRefused): the updater at holder_ends_build.py:153, attached to <Dot key='x'> at holder_ends_build.py:153, steps <Dot key='x'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:185 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:185: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:185 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
     planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['Indicate'], dropped [], live ['Indicate']; writers of its property ['Indicate']
     Compiler._gap cluster ['Indicate']: solve read True; spans [['Indicate']]
     suspension_spans(x, translation): [['Indicate']]
@@ -266,8 +208,8 @@
     frame 30 (t 3.0): w.x -1.0000  y.x -1.0000  (no release frame)
     frames that differ from the release: [11, 12, 13, 14, 15, 16, 17, 18, 19]
 (dropped) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move:
-  refused (UpdaterRefused): the updater at holder_ends_build.py:129, attached to <Dot key='x'> at holder_ends_build.py:129, steps <Dot key='w'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:159 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:159: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:159 in a play of its own, a child of the scene's root Sequential.
-    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+  refused (UpdaterRefused): the updater at holder_ends_build.py:149, attached to <Dot key='x'> at holder_ends_build.py:149, steps <Dot key='w'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:185 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:185: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:185 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
     planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits [], dropped ['Indicate'], live ['Indicate']; writers of its property []
     _gaps for translation of w: ['(Indicate.start .. Indicate.end)']
 (dropped-ii) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play:
@@ -403,16 +345,32 @@
     frame 29 (t 2.9): w.x 0.9000  y.x -2.0000  =
     frame 30 (t 3.0): w.x 1.0000  y.x -2.0000  (no release frame)
     frames that differ from the release: none
-(pinned-dropped) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1).at(0.5) inside AnimationGroup(Wait(2), group=x):
-  builds
+(beside-succession) stateful m.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) beside Succession(Indicate(x, run_time=1), Wait(1)):
+  refused (UpdaterRefused): the updater at holder_ends_build.py:155, attached to <Dot key='x'> at holder_ends_build.py:155, steps <Dot key='x'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:168 holds <Dot key='x'>'s updaters in Parallel at holder_ends_build.py:168, which Manim resumes at the end of Indicate at holder_ends_build.py:168, before the end of Parallel: this build does not yet place the updater's suspension where Manim ends it.
+    raised through: animation/updaters.py:_refuse_early_finish <- animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live ['Indicate']; writers of its property ['Indicate']
+    Compiler._gap cluster ['AnimationGroup', 'Indicate']: solve read True; spans [['AnimationGroup', 'Indicate']]
+    suspension_spans(x, translation): [['AnimationGroup', 'Indicate']]
+    _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
+    suspension_spans(x, translation): [['AnimationGroup', 'Indicate']]
+(beside-succession-dropped) argument write m.other.shift(RIGHT * dt), AnimationGroup(Wait(2), group=x) beside Succession(Indicate(x, run_time=1), Wait(1)):
+  refused (UpdaterRefused): the updater at holder_ends_build.py:149, attached to <Dot key='x'> at holder_ends_build.py:149, steps <Dot key='w'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:168 holds <Dot key='x'>'s updaters in Parallel at holder_ends_build.py:168, which Manim resumes at the end of Indicate at holder_ends_build.py:168, before the end of Parallel: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:168 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_early_finish <- animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit
     planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped ['Indicate'], live ['Indicate']; writers of its property []
     Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
     suspension_spans(x, None): [['AnimationGroup']]
     _gaps for translation of w: ['(AnimationGroup.start .. AnimationGroup.end)', '(Indicate.start .. Indicate.end)']
     suspension_spans(x, None): [['AnimationGroup']]
+(beside-succession-dropped-ii) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play, then AnimationGroup(Wait(2), group=x) beside Succession(Wait(1)):
+  builds
+    planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped ['Indicate'], live ['Indicate']; writers of its property []
+    Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
+    suspension_spans(x, None): [['AnimationGroup']]
+    _gaps for translation of w: ['(Indicate.start .. Indicate.end)', '(AnimationGroup.start .. AnimationGroup.end)']
+    suspension_spans(x, None): [['AnimationGroup']]
     Node.step: w.translation
     centre minus translation at the compile: w 0.0000, y -2.0000
-    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 20), ('Indicate', 5, 15), ('hold', 0, 5), ('hold', 0, 15), ('Parallel', 0, 20), ('Wait', 20, 30), ('Sequential', 0, 30), ('updater', 20, 30)]
+    every interval (label, solved start, end; frames): [('Indicate', 0, 10), ('AnimationGroup', 10, 30), ('Wait', 10, 20), ('Succession', 10, 20), ('Parallel', 10, 30), ('Wait', 30, 40), ('Sequential', 0, 40), ('updater', 30, 40)]
     frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
     frame 1 (t 0.1): w.x 0.0000  y.x -2.0000  =
     frame 2 (t 0.2): w.x 0.0000  y.x -2.0000  =
@@ -434,14 +392,32 @@
     frame 18 (t 1.8): w.x 0.0000  y.x -2.0000  =
     frame 19 (t 1.9): w.x 0.0000  y.x -2.0000  =
     frame 20 (t 2.0): w.x 0.0000  y.x -2.0000  =
-    frame 21 (t 2.1): w.x 0.1000  y.x -2.0000  =
-    frame 22 (t 2.2): w.x 0.2000  y.x -2.0000  =
-    frame 23 (t 2.3): w.x 0.3000  y.x -2.0000  =
-    frame 24 (t 2.4): w.x 0.4000  y.x -2.0000  =
-    frame 25 (t 2.5): w.x 0.5000  y.x -2.0000  =
-    frame 26 (t 2.6): w.x 0.6000  y.x -2.0000  =
-    frame 27 (t 2.7): w.x 0.7000  y.x -2.0000  =
-    frame 28 (t 2.8): w.x 0.8000  y.x -2.0000  =
-    frame 29 (t 2.9): w.x 0.9000  y.x -2.0000  =
-    frame 30 (t 3.0): w.x 1.0000  y.x -2.0000  (no release frame)
+    frame 21 (t 2.1): w.x 0.0000  y.x -2.0000  =
+    frame 22 (t 2.2): w.x 0.0000  y.x -2.0000  =
+    frame 23 (t 2.3): w.x 0.0000  y.x -2.0000  =
+    frame 24 (t 2.4): w.x 0.0000  y.x -2.0000  =
+    frame 25 (t 2.5): w.x 0.0000  y.x -2.0000  =
+    frame 26 (t 2.6): w.x 0.0000  y.x -2.0000  =
+    frame 27 (t 2.7): w.x 0.0000  y.x -2.0000  =
+    frame 28 (t 2.8): w.x 0.0000  y.x -2.0000  =
+    frame 29 (t 2.9): w.x 0.0000  y.x -2.0000  =
+    frame 30 (t 3.0): w.x 0.0000  y.x -2.0000  =
+    frame 31 (t 3.1): w.x 0.1000  y.x -2.0000  =
+    frame 32 (t 3.2): w.x 0.2000  y.x -2.0000  =
+    frame 33 (t 3.3): w.x 0.3000  y.x -2.0000  =
+    frame 34 (t 3.4): w.x 0.4000  y.x -2.0000  =
+    frame 35 (t 3.5): w.x 0.5000  y.x -2.0000  =
+    frame 36 (t 3.6): w.x 0.6000  y.x -2.0000  =
+    frame 37 (t 3.7): w.x 0.7000  y.x -2.0000  =
+    frame 38 (t 3.8): w.x 0.8000  y.x -2.0000  =
+    frame 39 (t 3.9): w.x 0.9000  y.x -2.0000  =
+    frame 40 (t 4.0): w.x 1.0000  y.x -2.0000  (no release frame)
     frames that differ from the release: none
+(pinned-dropped) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1).at(0.5) inside AnimationGroup(Wait(2), group=x):
+  refused (UpdaterRefused): the updater at holder_ends_build.py:149, attached to <Dot key='x'> at holder_ends_build.py:149, writes <Dot key='w'>'s translation around the holds of <Dot key='x'>'s updaters by AnimationGroup at holder_ends_build.py:171 and Indicate at holder_ends_build.py:171, and Parallel at holder_ends_build.py:171, the play that holds them, carries the .at of Indicate at holder_ends_build.py:171, whose times this build does not take from the timeline's tree: this build cannot place the updater's suspension there.
+    raised through: animation/updaters.py:_refuse_cannot_tell <- animation/updaters.py:_refuse_unplain <- animation/updaters.py:emit <- holder_ends_build.py:emit
+    planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped ['Indicate'], live ['Indicate']; writers of its property []
+    Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
+    suspension_spans(x, None): [['AnimationGroup']]
+    _gaps for translation of w: ['(AnimationGroup.start .. AnimationGroup.end)', '(Indicate.start .. Indicate.end)']
+    suspension_spans(x, None): [['AnimationGroup']]
