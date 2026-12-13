@@ -960,7 +960,9 @@ struct Realized {
 Realized realize(const SceneEvaluator::Impl& e, std::span<const std::int64_t> times, bool reference) {
   const Realizer realizer(e, times, reference);
   const auto snapshot = realizer.run();
-  const SharedDraws shared = realizer.take_shared();  // after the snapshot: released before it
+  // After the snapshot: released before it. Once `shared` is gone the later steps' shared slots
+  // are null, so the snapshot object is unusable past this function: only its packed bytes leave.
+  const SharedDraws shared = realizer.take_shared();
   Realized out;
   out.unresolved = realizer.unresolved();
   out.rebase = realizer.rebase_counts();
