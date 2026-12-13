@@ -260,6 +260,9 @@ struct BinaryKey {
   bool operator==(const BinaryKey& o) const { return text == o.text; }
 };
 
+// As this kernel reports it; on a network file system, the server's stamps and, under an attribute
+// cache, possibly an old key for a binary another host rebuilt (an accepted limit, as client.py's
+// _binary_key states).
 std::optional<BinaryKey> binary_key(const fs::path& path) {
   struct stat st {};
   if (::stat(path.c_str(), &st) != 0) return std::nullopt;
@@ -324,6 +327,8 @@ std::optional<std::string> remembered_id(const std::string& resolved, const fs::
   const std::string key = std::string(fields[2]) + ' ' + std::string(fields[3]) + ' ' + std::string(fields[4]) + ' ' +
                           std::string(fields[5]) + ' ' + std::string(fields[6]);
   const auto now = binary_key(resolved);
+  // Blind to one ordering, an accepted limit: the clock stepped back into the exact tick of the
+  // binary's last change, then a same-size rewrite in place within it (client.py states it).
   if (!now || now->text != key || now->newest > mtime_ns(st) - kRacyMarginNs) return std::nullopt;
   return std::string(fields[7]);
 }
@@ -388,6 +393,9 @@ std::string build_id_of(const fs::path& daemon) {
   if (!fs::exists(daemon))
     throw DaemonError("no palladiond at " + daemon.string() + ": build it, or name one with $PALLADION_DAEMON");
   std::string resolved;
+  // realpath gives the disk's spelling on a case-insensitive volume where Python's Path.resolve
+  // keeps the caller's: such a path gets one entry from each client, each correct (an accepted
+  // limit: only their sharing is lost).
   if (char* r = ::realpath(daemon.c_str(), nullptr)) {
     resolved = r;
     std::free(r);

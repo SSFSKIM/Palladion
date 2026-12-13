@@ -141,6 +141,9 @@ def build_id_of(daemon: Path) -> str:
     if not daemon.exists():
         raise DaemonError(f"no palladiond at {daemon}: build it (cmake --build --preset release) "
                           "or name one with $PALLADION_DAEMON")
+    # An accepted limit: on a case-insensitive volume, Path.resolve keeps a spelling the disk does
+    # not hold, where the native client's realpath gives the disk's; such a path gets one entry
+    # from each client, each correct, and only their sharing is lost.
     resolved = daemon.resolve()
     directory = runtime_dir()
     remembered = _remembered_id(resolved, directory)
@@ -198,23 +201,21 @@ def build_id_of(daemon: Path) -> str:
 # temporary or wrote the entry, never a clock this process reads. A kernel stamps its local file
 # systems from its one real-time clock, so the comparison is sound for a binary on a local file
 # system. A clock stepped backwards gives a later change of the binary a different key unless
-# that change lands in the very tick of its previous stamp; and an entry written after such a
-# step is stamped early, so it stays a miss (both stamps it compares are fixed) until a miss
-# rewrites it. A same-size rewrite
-# in place, in the exact tick of the binary's previous change, after the clock was stepped back
-# into that tick, is the one ordering the key cannot see: an accepted limit (linkers write a new
-# file and rename it, which changes the inode). Two limits of the same kind:
-#   - a binary on a network file system is stamped by its server's clock, so the margin also
-#     bounds the skew it tolerates (with the server's timestamp granularity), and a client caching the server's attributes may see the
-#     old key for a binary another host rebuilt until its attribute cache expires;
-#   - on a case-insensitive volume a path spelled in another case than on disk resolves here to
-#     the caller's spelling (Path.resolve) and in the native client to the disk's (realpath):
-#     the two keep separate entries for it, each correct, and only the sharing is lost.
+# that change lands in the very tick of its previous stamp; an entry written after such a step is
+# stamped early, so it stays a miss (both stamps it compares are fixed) until a miss rewrites it.
+# The limits this rule accepts are each stated where the code meets them: _binary_key (a network
+# file system), _remembered_id's margin check (a clock stepped back into the same tick), and
+# build_id_of's resolution (case on a case-insensitive volume).
 RACY_MARGIN_NS = 2_000_000_000
 _ENTRY_MAGIC = b"palladion-build-id 1"
 
 
 def _binary_key(path: Path) -> tuple[int, int, int, int, int] | None:
+    """The binary's key as this kernel reports it. An accepted limit: on a network file system the
+    key is the server's stamps, at its clock and granularity (the margin bounds the skew it
+    tolerates), and a client caching the server's attributes may report the old key for a binary
+    another host rebuilt until that cache expires; build trees and runtime directories are local
+    to each host."""
     try:
         st = os.stat(path)
     except OSError:
@@ -265,6 +266,9 @@ def _remembered_id(resolved: Path, directory: Path) -> str | None:
     now = _binary_key(resolved)  # compared as the decimal text both clients write, so they agree
     if now is None or fields[2:7] != [str(v).encode() for v in now]:
         return None
+    # The one ordering this cannot see, an accepted limit: the clock stepped back into the exact
+    # tick of the binary's last change, then a same-size rewrite in place within that tick, which
+    # leaves all five fields as recorded (linkers write a new file and rename it: a new inode).
     if max(now[3], now[4]) + RACY_MARGIN_NS > st.st_mtime_ns:
         return None
     return fields[7].decode("ascii")
