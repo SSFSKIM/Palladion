@@ -7,11 +7,21 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 # The stand-in prints "ran <executor>", with " cost" for a cost run, and a cost run's arguments; FAKE_FAIL_VALIDATED=1
-# fails its validated runs.
+# fails its validated runs; FAKE_NO_KERNELS=1 reports, in the gtest report it is asked for, a case skipped as on a
+# device that runs no kernels.
 cat > "$tmp/fake" <<'EOF'
 #!/bin/sh
 echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
 [ -n "${PALLADION_GPU_COST:-}" ] && echo "cost arguments $*"
+for a in "$@"; do
+  case "$a" in --gtest_output=xml:*)
+    if [ "${FAKE_NO_KERNELS:-}" = 1 ]; then
+      echo '<testcase result="skipped"><skipped message="x.cpp:1&#x0A;this executor runs no kernels&#x0A;"/></testcase>' > "${a#--gtest_output=xml:}"
+    else
+      echo '<testcase result="completed"/>' > "${a#--gtest_output=xml:}"
+    fi ;;
+  esac
+done
 [ "${FAKE_FAIL_VALIDATED:-}" = 1 ] && [ -z "${PALLADION_GPU_NO_VALIDATION:-}" ] && exit 1
 exit 0
 EOF
@@ -90,6 +100,10 @@ expect 0 "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu
 expect 0 "^cost arguments --gtest_filter=$cases" PALLADION_BATTERY_EXECUTORS=$gpu
 expect 1 "skipped $cases: the validated pass failed on $gpu" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
 expect_not "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
+# Every executor the script runs runs kernels: a case skipped as on a device that runs none fails the run.
+expect 1 "$gpu runs kernels, and 1 case\(s\) skipped as on a device that runs none" PALLADION_BATTERY_EXECUTORS=$gpu \
+  FAKE_NO_KERNELS=1
+expect_not "skipped as on a device that runs none" PALLADION_BATTERY_EXECUTORS=$gpu
 # The job gpu-driver-cases (ci/jobs.d/n2.toml) sets what its cases need in its own line, since the gate carries no
 # environment: its line, run with a stand-in binary that prints what reached it, must hand it the variable and the filter.
 root="$(cd "$here/../../.." && pwd)"

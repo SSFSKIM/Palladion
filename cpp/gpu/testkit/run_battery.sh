@@ -84,7 +84,11 @@ run() {
   [ "$#" -gt 0 ] && shift
   echo "== $executor ${vars[*]:-}"
   runs=$((runs + 1))
-  env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" &
+  # Every executor here runs kernels: a case skipped as on a device that runs none (testkit::kRunsNoKernels, gtest's
+  # report of the run) is a hardware-only case that did not run, and fails the run.
+  local report="$out/$executor-run$runs.xml"
+  rm -f "$report"
+  env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" --gtest_output="xml:$report" &
   local pid=$!
   echo "$pid" > "$lock"
   last=0
@@ -93,6 +97,12 @@ run() {
   wait "$pid" || { rc=1; last=1; }
   trap - TERM INT
   rm -f "$lock"
+  if [ -f "$report" ] && grep -q "this executor runs no kernels" "$report"; then
+    echo "run_battery.sh: $executor runs kernels, and $(grep -c 'this executor runs no kernels' "$report") case(s) skipped" \
+      "as on a device that runs none (see $report): a hardware-only case did not run"
+    rc=1
+    last=1
+  fi
 }
 
 # The cost run's cases: the timed ones, and the steady loop's, whose driver calls on a frame's path read zero of every

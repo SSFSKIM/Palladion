@@ -90,6 +90,10 @@ void tableLine(const std::string& name, uint32_t wrong, uint32_t runs, bool wron
 //   list 0: fill S0; copy S0 -> S1                 A = [fill; barrier; copy]          (the writer last)
 //   list 1: copy S0 -> R2; copy S1 -> R3           B = [copy; barrier; copy]          (the barrier after B's first)
 TEST(CopyOrder343, MinimalGraphOnNewMemory) {
+    {  // compares bytes a fill or copy writes with the CPU's
+        PLD_GPU_OPEN(probe, testkit::options());
+        PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+    }
     Builder b;
     const uint32_t S0 = b.scratch(kBytes), S1 = b.scratch(kBytes), R2 = b.readback(kBytes), R3 = b.readback(kBytes);
     b.fill(S0);
@@ -118,6 +122,10 @@ TEST(CopyOrder343, MinimalGraphOnNewMemory) {
 //   segment 0, list 0: fill S0; copy S0 -> R1; copy S0 -> S1     A = [fill; barrier; copy; copy]   then its end
 //   segment 1, list 1: copy S0 -> R2; copy S1 -> R3              B = [copy; barrier; copy]
 TEST(CopyOrder343, AcrossASegmentsEndOnNewMemory) {
+    {  // compares bytes a fill or copy writes with the CPU's
+        PLD_GPU_OPEN(probe, testkit::options());
+        PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+    }
     Builder b;
     const uint32_t S0 = b.scratch(kBytes), S1 = b.scratch(kBytes), R1 = b.readback(kBytes), R2 = b.readback(kBytes),
                    R3 = b.readback(kBytes);
@@ -170,6 +178,10 @@ TEST(CopyOrder343, AcrossASegmentsEndOnNewMemory) {
 //                                                                          needing no barrier, then an in-list barrier
 // The head is [upload copy; the upload barrier] in both.
 void uploadReadByTheFirstList(bool kernelFirst) {
+    {  // compares bytes a fill or copy writes with the CPU's
+        PLD_GPU_OPEN(probe, testkit::options());
+        PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
+    }
     Builder b;
     uint32_t F = ~0u, R1 = ~0u;
     if (!kernelFirst) F = b.scratch(kBytes), R1 = b.readback(kBytes);

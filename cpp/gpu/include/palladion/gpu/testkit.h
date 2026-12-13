@@ -27,8 +27,15 @@ namespace palladion::gpu::testkit {
 // submissions complete on their own (trace::TraceDevice::running), on which a GPU test's flow runs on the CPU (its
 // recordings, submissions, refusals, outcomes and memory) and nothing it computes is checked (runsKernels).
 std::string executor();
-// Whether the device runs kernels (false on a trace device): a case checks the bytes it reads back only where it does.
+// Whether the device runs kernels, as the device itself states it (the trace device's backend says it runs none): a
+// case checks the bytes it reads back only where it does.
 bool runsKernels(const Device&);
+// A case that compares bytes a kernel, fill or copy writes against what the CPU knows they must be declares it
+// (PLD_GPU_COMPARES_KERNEL_BYTES): on a device that runs no kernels it is a reported skip with this reason, and
+// run_battery.sh, whose executors all run kernels, fails a run in which any case skipped for it.
+inline constexpr const char* kRunsNoKernels = "this executor runs no kernels";
+#define PLD_GPU_COMPARES_KERNEL_BYTES(device) \
+    if (!::palladion::gpu::testkit::runsKernels(device)) GTEST_SKIP() << ::palladion::gpu::testkit::kRunsNoKernels
 // Whether the executor runs on an Apple GPU (Metal, or KosmicKrisp): where the hang rule binds.
 bool appleGpu();
 

@@ -35,7 +35,7 @@ bool appleGpu() {
     return e == "metal" || e == "kosmickrisp" || e == "trace-apple";
 }
 
-bool runsKernels(const Device& d) { return d.facts().driver != "trace"; }
+bool runsKernels(const Device& d) { return !detail::backendOf(const_cast<Device&>(d)).runsNoKernel(); }
 
 bool required() { return envOn("PALLADION_REQUIRE_GPU"); }
 
