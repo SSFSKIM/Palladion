@@ -314,13 +314,23 @@ ClipGraph::Plan ClipGraph::plan(const Memo& m) const {
 }
 
 void ClipGraph::steps_reached(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
-                              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
+                              std::vector<std::pair<std::uint32_t, std::uint32_t>>& out, bool starting) const {
+  reach(&reads, leave, reader, {}, starting, out);
+}
+
+void ClipGraph::steps_reached_from(const Memo& m, std::int64_t at,
+                                   std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
+  reach(nullptr, Leave{at, true, false, false}, m, {m}, false, out);
+}
+
+void ClipGraph::reach(std::vector<std::uint32_t>* reads, const Leave& leave, const Memo& reader,
+                      std::vector<Memo> memos, bool starting,
+                      std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const {
   // The clips a walk's tracked steps select in its state (as in_force), and the
   // computations it needs at the same instant, each through its own plan; a computation
   // at an earlier instant reads only frames before this one.
   const std::int64_t at = leave.at;
   std::set<std::tuple<std::uint32_t, std::uint32_t, int>> seen;
-  std::vector<Memo> memos;
   auto visit = [&](const Walk* w, const Leave& lv, const Memo& by) {
     if (!w) return;
     for (std::uint32_t pos : *w->steps) {
@@ -334,12 +344,12 @@ void ClipGraph::steps_reached(std::vector<std::uint32_t> reads, const Leave& lea
                              (c.start == at && (lv.steps || c.end > c.start)));
       }, false);
       if (sel.active >= 0 && tr.clips[std::size_t(sel.active)].kind == S::ClipContent::StepClip &&
-          tr.clips[std::size_t(sel.active)].start < at)
+          (tr.clips[std::size_t(sel.active)].start < at || (starting && tr.clips[std::size_t(sel.active)].start == at)))
         out.emplace_back(std::uint32_t(t), std::uint32_t(sel.active));
     }
     memos.insert(memos.end(), w->needs.begin(), w->needs.end());
   };
-  visit(walk(std::move(reads), -1, leave, reader).get(), leave, reader);
+  if (reads) visit(walk(std::move(*reads), -1, leave, reader).get(), leave, reader);
   while (!memos.empty()) {
     const Memo m = memos.back();
     memos.pop_back();

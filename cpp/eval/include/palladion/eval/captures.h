@@ -210,8 +210,13 @@ class ClipGraph {
   /// captures taken at that instant, transitively, over every operand of every expression on
   /// the way. From the package alone: nothing is evaluated. Appended to `out` as (track,
   /// clip), sorted and unique.
+  /// With `starting` (the external stage's read in the state a frame shows, step_bake.h), a step
+  /// clip that starts at `leave.at` is kept as well: its sample 0 there may be unwritten.
   void steps_reached(std::vector<std::uint32_t> reads, const Leave& leave, const Memo& reader,
-                     std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
+                     std::vector<std::pair<std::uint32_t, std::uint32_t>>& out, bool starting = false) const;
+  /// The same from one computation `m` at instant `at` (its end, start or capture there), in
+  /// the left limit: the external stage's check of a clip ending at a cut (step_bake.h).
+  void steps_reached_from(const Memo& m, std::int64_t at, std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
 
   /// EXPR_READ_CYCLE for computations that need one another, AMBIGUOUS_PREDECESSOR
   /// for a tie a state exposes (the header); true when there is neither.
@@ -231,6 +236,8 @@ class ClipGraph {
                 std::vector<std::uint32_t>& reads, std::vector<std::array<std::uint32_t, 3>>* ties) const;
 
  private:
+  void reach(std::vector<std::uint32_t>* reads, const Leave& leave, const Memo& reader, std::vector<Memo> memos,
+             bool starting, std::vector<std::pair<std::uint32_t, std::uint32_t>>& out) const;
   /// `step`, where not -1, is one more step to run (a position), with what it waits for.
   std::shared_ptr<const Walk> walk(std::vector<std::uint32_t> reads, std::int64_t geometry_of, const Leave& leave,
                                    const Memo& reader, std::int64_t step = -1) const;
