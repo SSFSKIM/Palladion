@@ -204,7 +204,7 @@ World carriedWorld(sc::Api api) {
     w.depth = 6;
     w.mustReach = {"a segment accepted as already Invalidated",
                    "empty through an earlier empty segment of the same submission",
-                   "a submission of empty segments alone, delivered on its own in serial order",
+                   "a submission of empty segments alone (on the device with no lists)",
                    "a submission of empty and non-empty segments",
                    "precedence: a counted refusal in a submission where a segment would have been empty",
                    "a segment its owner rejected",
@@ -257,7 +257,7 @@ World retryWorld(sc::Api api) {
     w.alphabet = {K::Record, K::Submit, K::Drop, K::Complete};
     w.depth = 7;
     w.mustReach = {"a segment accepted as already Invalidated",
-                   "a submission of empty segments alone, delivered on its own in serial order"};
+                   "a submission of empty segments alone (on the device with no lists)"};
     return w;
 }
 
@@ -341,7 +341,7 @@ World mixedWorld(sc::Api api) {
     w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject, K::Lose};
     w.depth = 6;
     w.mustReach = {"a segment accepted as already Invalidated",
-                   "a submission of empty segments alone, delivered on its own in serial order",
+                   "a submission of empty segments alone (on the device with no lists)",
                    "a reader of a producer emptied at an earlier submit, submitted alone: empty",
                    "a segment its owner rejected", "a device lost with submissions outstanding"};
     // "a submission of empty segments alone outstanding when the device was lost" is reached from depth 7.
@@ -472,7 +472,7 @@ struct MRec {
 
 struct MSub {
     std::vector<SegRef> refs;
-    bool allEmpty = false;  // reaches no backend: delivered on its own in serial order
+    bool allEmpty = false;  // of empty segments alone: on the device with no lists, completed as any other
 };
 
 struct Counters {
@@ -891,10 +891,11 @@ private:
                 c->outcome[s] = int(e.completion().outcome);
                 // gpu.h, Recording::settled: "completed, and its onSegment hook returned (false inside it)".
                 c->settledInHook[s] = raw->settled(s) ? 1 : 0;
-                // gpu.h, the Delivering role: an empty submission delivered inside its submit is delivering too (an
-                // Oracle submit from its hook is refused by name: core_test's
-                // Submit.ABlockingSubmitOnTheDeliveringThreadIsRefusedByName).
-                if (detail::role() != detail::Role::Delivering) c->notDelivering = true;
+                // gpu.h, the Delivering role: a segment's hook, an empty one's included, runs delivering and, under
+                // Derived, never inside the submit that made it. This manual trace device has no completion thread
+                // (the test's complete() delivers); "on the completion thread, never the submitter's" is asserted on
+                // the threaded trace device and on hardware (battery/submission_test.cpp).
+                if (detail::role() != detail::Role::Delivering || inSubmit_) c->notDelivering = true;
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
@@ -1236,7 +1237,9 @@ private:
         std::vector<RecordingState> before;
         for (const SegRef& r : refs) before.push_back(recs_[r.rec]->state());
         const uint64_t errs = d.errorCount();
+        inSubmit_ = true;
         const Serial s = d.submit(real);
+        inSubmit_ = false;
         h_->noteSubmissions();
         const bool accepted = s != 0;
         Verdict v = pr.verdict;
@@ -1331,10 +1334,9 @@ private:
                 }())
                 reached("a reader of a producer emptied at an earlier submit, submitted alone: empty");
         const bool allEmpty = pr.empty.size() == refs.size();
-        if (allEmpty) reached("a submission of empty segments alone, delivered on its own in serial order");
+        if (allEmpty) reached("a submission of empty segments alone (on the device with no lists)");
         else if (!pr.empty.empty()) reached("a submission of empty and non-empty segments");
         mpending_.push_back({refs, allEmpty});
-        deliverEmpty();
     }
     std::string refusalOf(const std::vector<SegRef>& refs) const {
         std::string s;
@@ -1376,7 +1378,6 @@ private:
         // gpu.h, trace.h: a failed completion is "counted as one error against it".
         if (fail) ++errors_;
         deliver(sub, fail, reject);
-        deliverEmpty();
         deliverDone();
     }
     // gpu.h, Completion::errors: the device's verdict on "every outstanding one (Vulkan: a lost device ...)", counted
@@ -1400,16 +1401,6 @@ private:
         if (!gone.empty()) reached("a device lost with submissions outstanding");
         deliverDone();
     }
-    // A submission of empty segments alone is delivered on its own, in serial order, once every earlier one is.
-    void deliverEmpty() {
-        while (!mpending_.empty() && mpending_.front().allEmpty) {
-            const MSub sub = mpending_.front();
-            mpending_.pop_front();
-            deliver(sub, false);
-        }
-        deliverDone();
-    }
-
     void deliver(const MSub& sub, bool fail, bool reject = false) {
         for (const SegRef& ref : sub.refs) {
             MRec& m = mr_[ref.rec];
@@ -1572,8 +1563,7 @@ private:
         if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
         if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
         if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
-        const size_t realPending = size_t(std::count_if(mpending_.begin(), mpending_.end(),
-                                                         [](const MSub& m) { return !m.allEmpty; }));
+        const size_t realPending = mpending_.size();
         if (t.pending().size() != realPending)
             return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
                             std::to_string(realPending));
@@ -1607,7 +1597,8 @@ private:
                     return disagree(recName(int(r)) + "'s segment " + std::to_string(s) +
                                     (m.out[s] != NotYet ? " is not settled after its event" : " is settled before its event"));
             }
-            if (c.notDelivering) return disagree(recName(int(r)) + "'s segment hook ran outside the Delivering role");
+            if (c.notDelivering)
+                return disagree(recName(int(r)) + "'s segment hook ran outside the Delivering role, or inside a submit");
             // gpu.h, Recording::onDone: "its outcome is the recording's worst" (Failed over Invalidated over
             // Completed), for one that was not stopped.
             if (c.done == 1 && m.stop == Stop::None && m.next > 0) {
@@ -1737,6 +1728,7 @@ private:
     bool dying_ = false, waiting_[2] = {false, false};
     bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
     bool lost_ = false;         // K::Lose: the device was lost
+    bool inSubmit_ = false;     // inside Device::submit: no hook runs there under Derived
     uint64_t allowed_ = ~uint64_t(0);
     std::string fail_;
 };

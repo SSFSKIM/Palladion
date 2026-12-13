@@ -1526,8 +1526,8 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     auto third = f.record(frame, g);
     EXPECT_NE(f.submitAll(third), 0u);
     f.t->completeAll();
-    // A submission of empty segments alone with nothing outstanding before it is delivered inside its submit, on the
-    // caller's thread, which is then the delivering thread: a submit from its hook is refused by name too.
+    // A submission of empty segments alone is an ordinary one: under Oracle its own submit drives it to its end and
+    // delivers it on the caller's thread, which is then the delivering thread: a submit from its hook is refused by name.
     Builder w;
     const uint32_t k = w.scratch(256, 9);
     w.slot(k).kept = true;
@@ -1544,7 +1544,7 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     Serial fromEmpty = ~Serial(0);
     reader->onSegment([&](SegmentEvent&) { fromEmpty = f.submit(fourth, 0); });
     ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
-    EXPECT_EQ(fromEmpty, 0u) << "a submit from an empty segment's hook, delivered inside its submit, was not refused";
+    EXPECT_EQ(fromEmpty, 0u) << "a submit from an empty segment's hook was not refused";
     EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
 }
 
@@ -1612,10 +1612,11 @@ TEST(Submit, ARefusalAfterDoneIsSynchronousOnly) {
     EXPECT_EQ(late.errors, 0u) << "an onDone registered after Done gets the delivered completion";
 }
 
-// gpu.h, the Delivering role and Device::submit: a submit whose segments all run nothing, with nothing outstanding
-// before it, runs their hooks on the caller's thread before it returns, under Derived and under Oracle alike.
-TEST(Submit, AnAllEmptySubmissionWithNothingBeforeItIsDeliveredBeforeSubmitReturns) {
+// A submission of empty segments alone is an ordinary submission with no lists: under Derived its hooks have not run
+// when submit returns (it is delivered at its completion, by whoever delivers), under Oracle they have.
+TEST(Submit, AnAllEmptySubmissionIsDeliveredAtItsCompletionNotInsideSubmitExceptUnderOracle) {
     for (SyncMode mode : {SyncMode::Derived, SyncMode::Oracle}) {
+        SCOPED_TRACE(mode == SyncMode::Oracle ? "Oracle" : "Derived");
         DeviceOptions o;
         o.sync = mode;
         Fixture f(DeviceClass::VulkanCore, o);
@@ -1632,19 +1633,22 @@ TEST(Submit, AnAllEmptySubmissionWithNothingBeforeItIsDeliveredBeforeSubmitRetur
         auto reader = f.record(frame, rd.build());
         ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
         writer->drop();
-        const std::thread::id caller = std::this_thread::get_id();
         int events = 0, dones = 0;
-        bool onCaller = true;
         reader->onSegment([&](SegmentEvent& e) {
             ++events;
-            onCaller &= std::this_thread::get_id() == caller;
             EXPECT_EQ(e.completion().outcome, Outcome::Invalidated);
         });
         reader->onDone([&](const Completion&) { ++dones; });
-        ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
-        EXPECT_EQ(events, 1) << (mode == SyncMode::Oracle ? "Oracle" : "Derived");
-        EXPECT_EQ(dones, 1) << (mode == SyncMode::Oracle ? "Oracle" : "Derived");
-        EXPECT_TRUE(onCaller);
+        const Serial s = f.submitAll(reader);
+        ASSERT_NE(s, 0u) << reader->refusal();
+        if (mode == SyncMode::Derived) {
+            EXPECT_EQ(events, 0) << "delivered inside its submit";
+            EXPECT_EQ(f.t->pending(), std::vector<Serial>{s}) << "not given to the device";
+            EXPECT_TRUE(f.t->submission(s) && f.t->submission(s)->segments.empty()) << "it carries no lists";
+            f.t->completeAll();
+        }
+        EXPECT_EQ(events, 1);
+        EXPECT_EQ(dones, 1);
         EXPECT_TRUE(f.t->pending().empty());
     }
 }
@@ -4381,8 +4385,10 @@ TEST(Surface, AnEmptySegmentsSurfaceIsNotGivenAndGoesBackToFree) {
     const size_t before = f.t->pending().size();
     const Serial serial = f.submitAll(reader);
     ASSERT_NE(serial, 0u) << reader->refusal();
-    EXPECT_EQ(f.t->pending().size(), before) << "an empty segment's submission reached the queue";
-    EXPECT_EQ(outcomes(seen), "0:invalidated ") << "delivered at submit, there being nothing before it";
+    EXPECT_EQ(f.t->pending().size(), before + 1) << "a submission of empty segments alone is an ordinary one";
+    EXPECT_TRUE(seen.empty()) << "delivered inside its submit";
+    f.t->completeAll();
+    EXPECT_EQ(outcomes(seen), "0:invalidated ");
     EXPECT_EQ(s->state(), SurfaceState::Finished);
     EXPECT_EQ(s->finishedBy(), serial);
     EXPECT_FALSE(s->give()) << "its segment did not complete";

@@ -1303,9 +1303,6 @@ public:
     DeviceFacts facts_;
     // detail::waiveIndirectHangRule: the symbolic checker's trace devices only, which run no kernel.
     bool indirectHangRuleWaived_ = false;
-    // The last serial handed to the backend (handToBackend), under the submitters' lock: what an Oracle submit of empty
-    // segments alone drives to its end before its own delivery (no backend tracks a serial it never got).
-    Serial lastToBackend_ = 0;
     // Testing (detail::setFailedGenerationEmpty): a reader bound to a generation the product's state marks Failed is
     // empty at submit; off, only one whose generation was replaced is (the life-cycle check's comparison run).
     bool failedGenerationEmpty_ = true;
@@ -4045,34 +4042,13 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                             "will never be written",
                             d);
             }
-            // Only empty segments, and nothing at its head: no work for the device, no queue submission. Finished at
-            // once, it is delivered in serial order behind every earlier one (as a mark is).
-            if (rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty() &&
-                rec->waits.empty()) {
-                s.finished = true;
-                s.finishedAtNs = nowNs();
-                rec.reset();
-            }
+            // A submission of empty segments alone still goes to the backend, with no lists: an ordinary submission
+            // that signals its serial, delivered in serial order by whoever delivers on the device.
         }
     }
     if (rec) handToBackend(rec);
-    const Serial ahead = lastToBackend_;  // the backend's last serial before this one (under the submitters' lock)
     order.unlock();
     runAll(d);
-    if (serial && !rec) {
-        // A submission of empty segments alone: delivered as soon as its turn comes. Under Oracle submit waits for it:
-        // what the backend has before it is driven to its end (not this serial, which no backend has), then its
-        // delivery is awaited, whichever thread makes it.
-        if (opts_.sync == SyncMode::Oracle && ahead) backend_->drain(ahead);
-        pump();
-        if (opts_.sync == SyncMode::Oracle) {
-            DeviceUniqueLock l(m_);
-            l.unlock();  // what this hold deferred runs before it waits
-            l.runTaken();
-            l.lock();
-            l.waitOn(cv_, [&] { return delivered_ >= serial; });
-        }
-    }
     if (serial && rec && opts_.sync == SyncMode::Oracle) {
         backend_->drain(serial);
         pump();
@@ -4118,7 +4094,7 @@ void DeviceImpl::settleGood(RecordingImpl& r, uint32_t seg) {
 
 void DeviceImpl::pump() {
     // Whoever pumps delivers (gpu.h, the Delivering role): the completion thread, and a caller's thread whose call
-    // completes work itself (mark, Oracle, a submit whose segments all run nothing).
+    // completes work itself (mark, Oracle).
     RoleScope role_(Role::Delivering);
     DeviceUniqueLock l(m_);
     if (delivering_) return;
@@ -4465,7 +4441,6 @@ Serial DeviceImpl::flushUploads() {
 }
 
 void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
-    lastToBackend_ = rec->serial;
     tlSubmitting = rec->serial;
     parkAt(ParkPoint::Submission);
     const uint64_t t0 = nowNs();
