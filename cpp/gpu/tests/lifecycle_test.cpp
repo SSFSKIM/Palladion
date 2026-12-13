@@ -178,10 +178,11 @@ World carriedWorld(sc::Api api) {
         w.graphs.push_back(makeGraph("write|read", b, {}));
     }
     {
-        Builder b;
-        const uint32_t c = b.scratch(256, 7), out = b.scratch(256, 1);
+        Builder b;  // its output a Readback slot, and a timestamp: what an observer reads of a segment
+        const uint32_t c = b.scratch(256, 7), out = b.readback(256, 1);
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.compute({{c, R, kStageCompute}, {out, W, kStageCompute}});
+        b.timestamp();
         w.graphs.push_back(makeGraph("carry-read", b, {}));
     }
     {
@@ -191,7 +192,7 @@ World carriedWorld(sc::Api api) {
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("carry-overwrite", b, {}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::Drop, K::Release, K::Complete, K::Fail};
+    w.alphabet = {K::Record, K::Submit, K::SubmitSkip, K::SubmitPair, K::Drop, K::Release, K::Complete, K::Fail};
     w.depth = 6;
     return w;
 }
@@ -396,8 +397,9 @@ struct MRec {
 
 struct Counters {
     int done = 0;
-    std::vector<int> events;   // per segment: onSegment calls
-    std::vector<int> outcome;  // per segment: the event's outcome
+    std::vector<int> events;    // per segment: onSegment calls
+    std::vector<int> outcome;   // per segment: the event's outcome
+    std::vector<int> readable;  // per segment: inside its hook, the Readback slots it last wrote were readable (-1: none)
 };
 
 struct Failure {
@@ -752,16 +754,33 @@ private:
         auto c = std::make_shared<Counters>();
         c->events.assign(t.segs, 0);
         c->outcome.assign(t.segs, -1);
+        c->readable.assign(t.segs, -1);
         const bool refused = rec->state() != RecordingState::Recording;
         const std::string refusal = rec->refusal();
         rec->onDone([c, this, r](const Completion&) {
             ++c->done;
             hookCheck("in " + recName(r) + "'s onDone");
         });
-        rec->onSegment([c](SegmentEvent& e) {
-            if (e.segment() < c->events.size()) {
-                ++c->events[e.segment()];
-                c->outcome[e.segment()] = int(e.completion().outcome);
+        // Inside the hook, where an owner reads a Readback slot to give its verdict (gpu.h, Recording::readback), the
+        // slots whose last write lies in this segment are read.
+        std::vector<std::vector<uint32_t>> lastWrites(t.segs);
+        for (uint32_t sl = 0; sl < t.g.slots.size(); ++sl)
+            if (t.g.slots[sl].own == Ownership::FrameLocal && t.g.slots[sl].memory == Memory::Readback)
+                for (int s = int(t.segs) - 1; s >= 0; --s)
+                    if (t.wr[s][sl]) {
+                        lastWrites[s].push_back(sl);
+                        break;
+                    }
+        Recording* raw = rec.get();  // alive inside its own hook
+        rec->onSegment([c, raw, lastWrites](SegmentEvent& e) {
+            const uint32_t s = e.segment();
+            if (s < c->events.size()) {
+                ++c->events[s];
+                c->outcome[s] = int(e.completion().outcome);
+                if (!lastWrites[s].empty()) {
+                    c->readable[s] = 1;
+                    for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
+                }
             }
         });
         recs_.push_back(rec);
@@ -887,6 +906,7 @@ private:
             }
             case PassKind::Copy: return list.copy(p, 0, 0, 16);
             case PassKind::Fill: return list.fill(p, 0, 16, 0);
+            case PassKind::Timestamp: return list.timestamp(p);
             default: return false;
         }
     }
@@ -1361,6 +1381,26 @@ private:
                 if (want && m.out[s] == OUnknown && c.outcome[s] >= 0) m.out[s] = int8_t(c.outcome[s]);
             }
             if (!recs_[r]) continue;
+            // gpu.h, Recording::readback: "only when every submission that wrote it has completed and none failed or
+            // was invalidated. Readable inside the onSegment hook of the segment that holds its last write";
+            // Recording::timestamp: "once the segment that wrote it has Completed".
+            for (uint32_t s = 0; s < g.segs; ++s) {
+                if (c.readable[s] < 0 || m.out[s] == NotYet || m.out[s] == OUnknown) continue;
+                bool want = true;
+                for (uint32_t s2 = 0; s2 <= s; ++s2) want = want && m.out[s2] == OCompleted;
+                if ((c.readable[s] == 1) != want)
+                    return disagree(recName(int(r)) + "'s Readback slot last written in segment " + std::to_string(s) +
+                                    (want ? " was not readable in its hook" : " was readable in its hook") +
+                                    ", the segment " + (want ? "Completed" : "not Completed"));
+            }
+            for (uint32_t s = 0; s < g.segs; ++s)
+                for (uint32_t l = g.g.segments[s].firstList; l < g.g.segments[s].firstList + g.g.segments[s].listCount; ++l)
+                    for (uint32_t p = g.g.lists[l].firstPass; p < g.g.lists[l].firstPass + g.g.lists[l].passCount; ++p)
+                        if (g.g.passes[p].kind == PassKind::Timestamp &&
+                            recs_[r]->timestamp(p).has_value() != (m.out[s] == OCompleted))
+                            return disagree(recName(int(r)) + "'s timestamp " + std::to_string(p) +
+                                            (m.out[s] == OCompleted ? " has no value" : " has a value") +
+                                            ", its segment " + std::to_string(s) + " not Completed or Completed");
             const RecordingState st = recs_[r]->state();
             const bool quiet = m.completed == m.next;
             std::vector<RecordingState> ok;
