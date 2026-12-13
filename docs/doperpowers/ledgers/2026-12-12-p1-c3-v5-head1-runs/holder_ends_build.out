@@ -1,0 +1,321 @@
+(brief) stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside the move:
+  refused (UpdaterRefused): the updater at holder_ends_build.py:118, attached to <Dot key='x'> at holder_ends_build.py:118, steps <Dot key='x'>'s translation from state it carries from frame to frame, and AnimationGroup at holder_ends_build.py:123 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:123: this build does not yet place the updater's suspension where Manim ends it. Play AnimationGroup at holder_ends_build.py:123 on its own, with a run time of at least one frame (1/10 s).
+    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property []
+    suspension_spans(x, translation): none
+    _gaps for translation of x: none
+    suspension_spans(x, translation): none
+(brief-ii) stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) in its own play:
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property []
+    suspension_spans(x, translation): none
+    _gaps for translation of x: none
+    suspension_spans(x, translation): none
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 0), ('AnimationBuilder', 0, 20), ('Wait', 20, 30), ('Sequential', 0, 30), ('updater', 0, 30)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.1000  y.x -1.9956  release w.x 0.0000  y.x -2.0000
+    frame 2 (t 0.2): w.x 0.2000  y.x -1.9886  release w.x 0.1000  y.x -1.9956
+    frame 3 (t 0.3): w.x 0.3000  y.x -1.9771  release w.x 0.2000  y.x -1.9886
+    frame 4 (t 0.4): w.x 0.4000  y.x -1.9587  release w.x 0.3000  y.x -1.9771
+    frame 5 (t 0.5): w.x 0.5000  y.x -1.9299  release w.x 0.4000  y.x -1.9587
+    frame 6 (t 0.6): w.x 0.6000  y.x -1.8860  release w.x 0.5000  y.x -1.9299
+    frame 7 (t 0.7): w.x 0.7000  y.x -1.8219  release w.x 0.6000  y.x -1.8860
+    frame 8 (t 0.8): w.x 0.8000  y.x -1.7342  release w.x 0.7000  y.x -1.8219
+    frame 9 (t 0.9): w.x 0.9000  y.x -1.6241  release w.x 0.8000  y.x -1.7342
+    frame 10 (t 1.0): w.x 1.0000  y.x -1.5000  release w.x 0.9000  y.x -1.6241
+    frame 11 (t 1.1): w.x 1.1000  y.x -1.3759  release w.x 1.0000  y.x -1.5000
+    frame 12 (t 1.2): w.x 1.2000  y.x -1.2658  release w.x 1.1000  y.x -1.3759
+    frame 13 (t 1.3): w.x 1.3000  y.x -1.1781  release w.x 1.2000  y.x -1.2658
+    frame 14 (t 1.4): w.x 1.4000  y.x -1.1140  release w.x 1.3000  y.x -1.1781
+    frame 15 (t 1.5): w.x 1.5000  y.x -1.0701  release w.x 1.4000  y.x -1.1140
+    frame 16 (t 1.6): w.x 1.6000  y.x -1.0413  release w.x 1.5000  y.x -1.0701
+    frame 17 (t 1.7): w.x 1.7000  y.x -1.0229  release w.x 1.6000  y.x -1.0413
+    frame 18 (t 1.8): w.x 1.8000  y.x -1.0114  release w.x 1.7000  y.x -1.0229
+    frame 19 (t 1.9): w.x 1.9000  y.x -1.0044  release w.x 1.8000  y.x -1.0114
+    frame 20 (t 2.0): w.x 2.0000  y.x -1.0000  release w.x 1.9000  y.x -1.0044
+    frame 21 (t 2.1): w.x 2.1000  y.x -1.0000  release w.x 1.9000  y.x -1.0000
+    frame 22 (t 2.2): w.x 2.2000  y.x -1.0000  release w.x 2.0000  y.x -1.0000
+    frame 23 (t 2.3): w.x 2.3000  y.x -1.0000  release w.x 2.1000  y.x -1.0000
+    frame 24 (t 2.4): w.x 2.4000  y.x -1.0000  release w.x 2.2000  y.x -1.0000
+    frame 25 (t 2.5): w.x 2.5000  y.x -1.0000  release w.x 2.3000  y.x -1.0000
+    frame 26 (t 2.6): w.x 2.6000  y.x -1.0000  release w.x 2.4000  y.x -1.0000
+    frame 27 (t 2.7): w.x 2.7000  y.x -1.0000  release w.x 2.5000  y.x -1.0000
+    frame 28 (t 2.8): w.x 2.8000  y.x -1.0000  release w.x 2.6000  y.x -1.0000
+    frame 29 (t 2.9): w.x 2.9000  y.x -1.0000  release w.x 2.7000  y.x -1.0000
+    frame 30 (t 3.0): w.x 3.0000  y.x -1.0000  release w.x 2.8000  y.x -1.0000
+    frames that differ from the release: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+(brief-1f) stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x, run_time=0.1) in its own play:
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property []
+    Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
+    suspension_spans(x, translation): [['AnimationGroup']]
+    _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
+    suspension_spans(x, translation): [['AnimationGroup']]
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 1), ('AnimationBuilder', 1, 21), ('Wait', 21, 31), ('Sequential', 0, 31), ('updater', 1, 31)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -2.0000  =
+    frame 2 (t 0.2): w.x 0.1000  y.x -1.9956  =
+    frame 3 (t 0.3): w.x 0.2000  y.x -1.9886  =
+    frame 4 (t 0.4): w.x 0.3000  y.x -1.9771  =
+    frame 5 (t 0.5): w.x 0.4000  y.x -1.9587  =
+    frame 6 (t 0.6): w.x 0.5000  y.x -1.9299  =
+    frame 7 (t 0.7): w.x 0.6000  y.x -1.8860  =
+    frame 8 (t 0.8): w.x 0.7000  y.x -1.8219  =
+    frame 9 (t 0.9): w.x 0.8000  y.x -1.7342  =
+    frame 10 (t 1.0): w.x 0.9000  y.x -1.6241  =
+    frame 11 (t 1.1): w.x 1.0000  y.x -1.5000  =
+    frame 12 (t 1.2): w.x 1.1000  y.x -1.3759  =
+    frame 13 (t 1.3): w.x 1.2000  y.x -1.2658  =
+    frame 14 (t 1.4): w.x 1.3000  y.x -1.1781  =
+    frame 15 (t 1.5): w.x 1.4000  y.x -1.1140  =
+    frame 16 (t 1.6): w.x 1.5000  y.x -1.0701  =
+    frame 17 (t 1.7): w.x 1.6000  y.x -1.0413  =
+    frame 18 (t 1.8): w.x 1.7000  y.x -1.0229  =
+    frame 19 (t 1.9): w.x 1.8000  y.x -1.0114  =
+    frame 20 (t 2.0): w.x 1.9000  y.x -1.0044  =
+    frame 21 (t 2.1): w.x 2.0000  y.x -1.0000  release w.x 1.9000  y.x -1.0000
+    frame 22 (t 2.2): w.x 2.1000  y.x -1.0000  release w.x 2.0000  y.x -1.0000
+    frame 23 (t 2.3): w.x 2.2000  y.x -1.0000  release w.x 2.1000  y.x -1.0000
+    frame 24 (t 2.4): w.x 2.3000  y.x -1.0000  release w.x 2.2000  y.x -1.0000
+    frame 25 (t 2.5): w.x 2.4000  y.x -1.0000  release w.x 2.3000  y.x -1.0000
+    frame 26 (t 2.6): w.x 2.5000  y.x -1.0000  release w.x 2.4000  y.x -1.0000
+    frame 27 (t 2.7): w.x 2.6000  y.x -1.0000  release w.x 2.5000  y.x -1.0000
+    frame 28 (t 2.8): w.x 2.7000  y.x -1.0000  release w.x 2.6000  y.x -1.0000
+    frame 29 (t 2.9): w.x 2.8000  y.x -1.0000  release w.x 2.7000  y.x -1.0000
+    frame 30 (t 3.0): w.x 2.9000  y.x -1.0000  release w.x 2.8000  y.x -1.0000
+    frame 31 (t 3.1): w.x 3.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+(handoff) stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)):
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property ['Indicate']
+    Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
+    suspension_spans(x, translation): [['AnimationGroup']]
+    _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
+    suspension_spans(x, translation): [['AnimationGroup']]
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 10), ('Wait', 10, 20), ('Succession', 0, 20), ('AnimationBuilder', 0, 20), ('Parallel', 0, 20), ('Wait', 20, 30), ('Sequential', 0, 30), ('updater', 10, 30)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -1.9956  =
+    frame 2 (t 0.2): w.x 0.0000  y.x -1.9886  =
+    frame 3 (t 0.3): w.x 0.0000  y.x -1.9771  =
+    frame 4 (t 0.4): w.x 0.0000  y.x -1.9587  =
+    frame 5 (t 0.5): w.x 0.0000  y.x -1.9299  =
+    frame 6 (t 0.6): w.x 0.0000  y.x -1.8860  =
+    frame 7 (t 0.7): w.x 0.0000  y.x -1.8219  =
+    frame 8 (t 0.8): w.x 0.0000  y.x -1.7342  =
+    frame 9 (t 0.9): w.x 0.0000  y.x -1.6241  =
+    frame 10 (t 1.0): w.x 0.0000  y.x -1.5000  release w.x 0.1000  y.x -1.5000
+    frame 11 (t 1.1): w.x 0.1000  y.x -1.3759  release w.x 0.2000  y.x -1.3759
+    frame 12 (t 1.2): w.x 0.2000  y.x -1.2658  release w.x 0.3000  y.x -1.2658
+    frame 13 (t 1.3): w.x 0.3000  y.x -1.1781  release w.x 0.4000  y.x -1.1781
+    frame 14 (t 1.4): w.x 0.4000  y.x -1.1140  release w.x 0.5000  y.x -1.1140
+    frame 15 (t 1.5): w.x 0.5000  y.x -1.0701  release w.x 0.6000  y.x -1.0701
+    frame 16 (t 1.6): w.x 0.6000  y.x -1.0413  release w.x 0.7000  y.x -1.0413
+    frame 17 (t 1.7): w.x 0.7000  y.x -1.0229  release w.x 0.8000  y.x -1.0229
+    frame 18 (t 1.8): w.x 0.8000  y.x -1.0114  release w.x 0.9000  y.x -1.0114
+    frame 19 (t 1.9): w.x 0.9000  y.x -1.0044  release w.x 1.0000  y.x -1.0044
+    frame 20 (t 2.0): w.x 1.0000  y.x -1.0000  =
+    frame 21 (t 2.1): w.x 1.1000  y.x -1.0000  =
+    frame 22 (t 2.2): w.x 1.2000  y.x -1.0000  =
+    frame 23 (t 2.3): w.x 1.3000  y.x -1.0000  =
+    frame 24 (t 2.4): w.x 1.4000  y.x -1.0000  =
+    frame 25 (t 2.5): w.x 1.5000  y.x -1.0000  =
+    frame 26 (t 2.6): w.x 1.6000  y.x -1.0000  =
+    frame 27 (t 2.7): w.x 1.7000  y.x -1.0000  =
+    frame 28 (t 2.8): w.x 1.8000  y.x -1.0000  =
+    frame 29 (t 2.9): w.x 1.9000  y.x -1.0000  =
+    frame 30 (t 3.0): w.x 2.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+(handoff-end) stateful m.shift(RIGHT * dt), Succession(AnimationGroup(Indicate(x, run_time=1)), Wait(1)), no wait after:
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['AnimationGroup'], dropped [], live []; writers of its property ['Indicate']
+    Compiler._gap cluster ['AnimationGroup']: solve read True; spans [['AnimationGroup']]
+    suspension_spans(x, translation): [['AnimationGroup']]
+    _gaps for translation of x: ['(AnimationGroup.start .. AnimationGroup.end)']
+    suspension_spans(x, translation): [['AnimationGroup']]
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('AnimationGroup', 0, 10), ('Wait', 10, 20), ('Succession', 0, 20), ('AnimationBuilder', 0, 20), ('Parallel', 0, 20), ('Sequential', 0, 20), ('updater', 10, 20)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -1.9956  =
+    frame 2 (t 0.2): w.x 0.0000  y.x -1.9886  =
+    frame 3 (t 0.3): w.x 0.0000  y.x -1.9771  =
+    frame 4 (t 0.4): w.x 0.0000  y.x -1.9587  =
+    frame 5 (t 0.5): w.x 0.0000  y.x -1.9299  =
+    frame 6 (t 0.6): w.x 0.0000  y.x -1.8860  =
+    frame 7 (t 0.7): w.x 0.0000  y.x -1.8219  =
+    frame 8 (t 0.8): w.x 0.0000  y.x -1.7342  =
+    frame 9 (t 0.9): w.x 0.0000  y.x -1.6241  =
+    frame 10 (t 1.0): w.x 0.0000  y.x -1.5000  release w.x 0.1000  y.x -1.5000
+    frame 11 (t 1.1): w.x 0.1000  y.x -1.3759  release w.x 0.2000  y.x -1.3759
+    frame 12 (t 1.2): w.x 0.2000  y.x -1.2658  release w.x 0.3000  y.x -1.2658
+    frame 13 (t 1.3): w.x 0.3000  y.x -1.1781  release w.x 0.4000  y.x -1.1781
+    frame 14 (t 1.4): w.x 0.4000  y.x -1.1140  release w.x 0.5000  y.x -1.1140
+    frame 15 (t 1.5): w.x 0.5000  y.x -1.0701  release w.x 0.6000  y.x -1.0701
+    frame 16 (t 1.6): w.x 0.6000  y.x -1.0413  release w.x 0.7000  y.x -1.0413
+    frame 17 (t 1.7): w.x 0.7000  y.x -1.0229  release w.x 0.8000  y.x -1.0229
+    frame 18 (t 1.8): w.x 0.8000  y.x -1.0114  release w.x 0.9000  y.x -1.0114
+    frame 19 (t 1.9): w.x 0.9000  y.x -1.0044  release w.x 1.0000  y.x -1.0044
+    frame 20 (t 2.0): w.x 1.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [10, 11, 12, 13, 14, 15, 16, 17, 18, 19]
+(live) captured stateful x.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move:
+  refused (UpdaterRefused): the updater at holder_ends_build.py:116, attached to <Dot key='x'> at holder_ends_build.py:116, steps <Dot key='x'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:134 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:134: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:134 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['Indicate'], dropped [], live ['Indicate']; writers of its property ['Indicate']
+    Compiler._gap cluster ['Indicate']: solve read True; spans [['Indicate']]
+    suspension_spans(x, translation): [['Indicate']]
+    _gaps for translation of x: ['(Indicate.start .. Indicate.end)']
+    suspension_spans(x, translation): [['Indicate']]
+(live-ii) captured stateful x.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play:
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful True incremental True; splits ['Indicate'], dropped [], live ['Indicate']; writers of its property ['Indicate']
+    Compiler._gap cluster ['Indicate']: solve read True; spans [['Indicate']]
+    suspension_spans(x, translation): [['Indicate']]
+    _gaps for translation of x: ['(Indicate.start .. Indicate.end)']
+    suspension_spans(x, translation): [['Indicate']]
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('Indicate', 0, 10), ('AnimationBuilder', 10, 30), ('Wait', 30, 40), ('Sequential', 0, 40), ('updater', 10, 40)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -2.0000  =
+    frame 2 (t 0.2): w.x 0.0000  y.x -2.0000  =
+    frame 3 (t 0.3): w.x 0.0000  y.x -2.0000  =
+    frame 4 (t 0.4): w.x 0.0000  y.x -2.0000  =
+    frame 5 (t 0.5): w.x 0.0000  y.x -2.0000  =
+    frame 6 (t 0.6): w.x 0.0000  y.x -2.0000  =
+    frame 7 (t 0.7): w.x 0.0000  y.x -2.0000  =
+    frame 8 (t 0.8): w.x 0.0000  y.x -2.0000  =
+    frame 9 (t 0.9): w.x 0.0000  y.x -2.0000  =
+    frame 10 (t 1.0): w.x 0.0000  y.x -2.0000  =
+    frame 11 (t 1.1): w.x 0.1000  y.x -1.9956  =
+    frame 12 (t 1.2): w.x 0.2000  y.x -1.9886  =
+    frame 13 (t 1.3): w.x 0.3000  y.x -1.9771  =
+    frame 14 (t 1.4): w.x 0.4000  y.x -1.9587  =
+    frame 15 (t 1.5): w.x 0.5000  y.x -1.9299  =
+    frame 16 (t 1.6): w.x 0.6000  y.x -1.8860  =
+    frame 17 (t 1.7): w.x 0.7000  y.x -1.8219  =
+    frame 18 (t 1.8): w.x 0.8000  y.x -1.7342  =
+    frame 19 (t 1.9): w.x 0.9000  y.x -1.6241  =
+    frame 20 (t 2.0): w.x 1.0000  y.x -1.5000  =
+    frame 21 (t 2.1): w.x 1.1000  y.x -1.3759  =
+    frame 22 (t 2.2): w.x 1.2000  y.x -1.2658  =
+    frame 23 (t 2.3): w.x 1.3000  y.x -1.1781  =
+    frame 24 (t 2.4): w.x 1.4000  y.x -1.1140  =
+    frame 25 (t 2.5): w.x 1.5000  y.x -1.0701  =
+    frame 26 (t 2.6): w.x 1.6000  y.x -1.0413  =
+    frame 27 (t 2.7): w.x 1.7000  y.x -1.0229  =
+    frame 28 (t 2.8): w.x 1.8000  y.x -1.0114  =
+    frame 29 (t 2.9): w.x 1.9000  y.x -1.0044  =
+    frame 30 (t 3.0): w.x 2.0000  y.x -1.0000  release w.x 1.9000  y.x -1.0000
+    frame 31 (t 3.1): w.x 2.1000  y.x -1.0000  release w.x 2.0000  y.x -1.0000
+    frame 32 (t 3.2): w.x 2.2000  y.x -1.0000  release w.x 2.1000  y.x -1.0000
+    frame 33 (t 3.3): w.x 2.3000  y.x -1.0000  release w.x 2.2000  y.x -1.0000
+    frame 34 (t 3.4): w.x 2.4000  y.x -1.0000  release w.x 2.3000  y.x -1.0000
+    frame 35 (t 3.5): w.x 2.5000  y.x -1.0000  release w.x 2.4000  y.x -1.0000
+    frame 36 (t 3.6): w.x 2.6000  y.x -1.0000  release w.x 2.5000  y.x -1.0000
+    frame 37 (t 3.7): w.x 2.7000  y.x -1.0000  release w.x 2.6000  y.x -1.0000
+    frame 38 (t 3.8): w.x 2.8000  y.x -1.0000  release w.x 2.7000  y.x -1.0000
+    frame 39 (t 3.9): w.x 2.9000  y.x -1.0000  release w.x 2.8000  y.x -1.0000
+    frame 40 (t 4.0): w.x 3.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [30, 31, 32, 33, 34, 35, 36, 37, 38, 39]
+(live-follower) captured follower x.next_to(y, UP), Indicate(x, run_time=1) beside the move:
+  builds
+    planned: x.translation over (the scene's start .. the scene's end) stateful False incremental False; splits ['Indicate'], dropped [], live ['Indicate']; writers of its property ['Indicate']
+    Compiler._gap cluster ['Indicate']: solve read True; spans [['Indicate']]
+    suspension_spans(x, translation): [['Indicate']]
+    _gaps for translation of x: ['(Indicate.start .. Indicate.end)']
+    suspension_spans(x, translation): [['Indicate']]
+    Node.step: x.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('Indicate', 0, 10), ('AnimationBuilder', 0, 20), ('Parallel', 0, 20), ('Wait', 20, 30), ('Sequential', 0, 30), ('updater', 10, 30)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -1.9956  =
+    frame 2 (t 0.2): w.x 0.0000  y.x -1.9886  =
+    frame 3 (t 0.3): w.x 0.0000  y.x -1.9771  =
+    frame 4 (t 0.4): w.x 0.0000  y.x -1.9587  =
+    frame 5 (t 0.5): w.x 0.0000  y.x -1.9299  =
+    frame 6 (t 0.6): w.x 0.0000  y.x -1.8860  =
+    frame 7 (t 0.7): w.x 0.0000  y.x -1.8219  =
+    frame 8 (t 0.8): w.x 0.0000  y.x -1.7342  =
+    frame 9 (t 0.9): w.x 0.0000  y.x -1.6241  =
+    frame 10 (t 1.0): w.x 0.0000  y.x -1.5000  =
+    frame 11 (t 1.1): w.x -1.3759  y.x -1.3759  release w.x 0.0000  y.x -1.3759
+    frame 12 (t 1.2): w.x -1.2658  y.x -1.2658  release w.x 0.0000  y.x -1.2658
+    frame 13 (t 1.3): w.x -1.1781  y.x -1.1781  release w.x 0.0000  y.x -1.1781
+    frame 14 (t 1.4): w.x -1.1140  y.x -1.1140  release w.x 0.0000  y.x -1.1140
+    frame 15 (t 1.5): w.x -1.0701  y.x -1.0701  release w.x 0.0000  y.x -1.0701
+    frame 16 (t 1.6): w.x -1.0413  y.x -1.0413  release w.x 0.0000  y.x -1.0413
+    frame 17 (t 1.7): w.x -1.0229  y.x -1.0229  release w.x 0.0000  y.x -1.0229
+    frame 18 (t 1.8): w.x -1.0114  y.x -1.0114  release w.x 0.0000  y.x -1.0114
+    frame 19 (t 1.9): w.x -1.0044  y.x -1.0044  release w.x 0.0000  y.x -1.0044
+    frame 20 (t 2.0): w.x -1.0000  y.x -1.0000  =
+    frame 21 (t 2.1): w.x -1.0000  y.x -1.0000  =
+    frame 22 (t 2.2): w.x -1.0000  y.x -1.0000  =
+    frame 23 (t 2.3): w.x -1.0000  y.x -1.0000  =
+    frame 24 (t 2.4): w.x -1.0000  y.x -1.0000  =
+    frame 25 (t 2.5): w.x -1.0000  y.x -1.0000  =
+    frame 26 (t 2.6): w.x -1.0000  y.x -1.0000  =
+    frame 27 (t 2.7): w.x -1.0000  y.x -1.0000  =
+    frame 28 (t 2.8): w.x -1.0000  y.x -1.0000  =
+    frame 29 (t 2.9): w.x -1.0000  y.x -1.0000  =
+    frame 30 (t 3.0): w.x -1.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [11, 12, 13, 14, 15, 16, 17, 18, 19]
+(dropped) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move:
+  refused (UpdaterRefused): the updater at holder_ends_build.py:112, attached to <Dot key='x'> at holder_ends_build.py:112, steps <Dot key='w'>'s translation from state it carries from frame to frame, and Indicate at holder_ends_build.py:134 holds <Dot key='x'>'s updaters, which Manim resumes only at the end of Parallel at holder_ends_build.py:134: this build does not yet place the updater's suspension where Manim ends it. Put Indicate at holder_ends_build.py:134 in a play of its own, a child of the scene's root Sequential.
+    raised through: animation/updaters.py:_refuse_short_hold <- animation/updaters.py:emit <- holder_ends_build.py:emit <- animation/updaters.py:<lambda>
+    planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits [], dropped ['Indicate'], live ['Indicate']; writers of its property []
+    _gaps for translation of w: ['(Indicate.start .. Indicate.end)']
+(dropped-ii) argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play:
+  builds
+    planned: w.translation over (the scene's start .. the scene's end) stateful True incremental True; splits [], dropped ['Indicate'], live ['Indicate']; writers of its property []
+    _gaps for translation of w: ['(Indicate.start .. Indicate.end)']
+    Node.step: w.translation
+    centre minus translation at the compile: w 0.0000, y -2.0000
+    every interval (label, solved start, end; frames): [('Indicate', 0, 10), ('AnimationBuilder', 10, 30), ('Wait', 30, 40), ('Sequential', 0, 40), ('updater', 10, 40)]
+    frame 0 (t 0.0): w.x 0.0000  y.x -2.0000  =
+    frame 1 (t 0.1): w.x 0.0000  y.x -2.0000  =
+    frame 2 (t 0.2): w.x 0.0000  y.x -2.0000  =
+    frame 3 (t 0.3): w.x 0.0000  y.x -2.0000  =
+    frame 4 (t 0.4): w.x 0.0000  y.x -2.0000  =
+    frame 5 (t 0.5): w.x 0.0000  y.x -2.0000  =
+    frame 6 (t 0.6): w.x 0.0000  y.x -2.0000  =
+    frame 7 (t 0.7): w.x 0.0000  y.x -2.0000  =
+    frame 8 (t 0.8): w.x 0.0000  y.x -2.0000  =
+    frame 9 (t 0.9): w.x 0.0000  y.x -2.0000  =
+    frame 10 (t 1.0): w.x 0.0000  y.x -2.0000  =
+    frame 11 (t 1.1): w.x 0.1000  y.x -1.9956  =
+    frame 12 (t 1.2): w.x 0.2000  y.x -1.9886  =
+    frame 13 (t 1.3): w.x 0.3000  y.x -1.9771  =
+    frame 14 (t 1.4): w.x 0.4000  y.x -1.9587  =
+    frame 15 (t 1.5): w.x 0.5000  y.x -1.9299  =
+    frame 16 (t 1.6): w.x 0.6000  y.x -1.8860  =
+    frame 17 (t 1.7): w.x 0.7000  y.x -1.8219  =
+    frame 18 (t 1.8): w.x 0.8000  y.x -1.7342  =
+    frame 19 (t 1.9): w.x 0.9000  y.x -1.6241  =
+    frame 20 (t 2.0): w.x 1.0000  y.x -1.5000  =
+    frame 21 (t 2.1): w.x 1.1000  y.x -1.3759  =
+    frame 22 (t 2.2): w.x 1.2000  y.x -1.2658  =
+    frame 23 (t 2.3): w.x 1.3000  y.x -1.1781  =
+    frame 24 (t 2.4): w.x 1.4000  y.x -1.1140  =
+    frame 25 (t 2.5): w.x 1.5000  y.x -1.0701  =
+    frame 26 (t 2.6): w.x 1.6000  y.x -1.0413  =
+    frame 27 (t 2.7): w.x 1.7000  y.x -1.0229  =
+    frame 28 (t 2.8): w.x 1.8000  y.x -1.0114  =
+    frame 29 (t 2.9): w.x 1.9000  y.x -1.0044  =
+    frame 30 (t 3.0): w.x 2.0000  y.x -1.0000  release w.x 1.9000  y.x -1.0000
+    frame 31 (t 3.1): w.x 2.1000  y.x -1.0000  release w.x 2.0000  y.x -1.0000
+    frame 32 (t 3.2): w.x 2.2000  y.x -1.0000  release w.x 2.1000  y.x -1.0000
+    frame 33 (t 3.3): w.x 2.3000  y.x -1.0000  release w.x 2.2000  y.x -1.0000
+    frame 34 (t 3.4): w.x 2.4000  y.x -1.0000  release w.x 2.3000  y.x -1.0000
+    frame 35 (t 3.5): w.x 2.5000  y.x -1.0000  release w.x 2.4000  y.x -1.0000
+    frame 36 (t 3.6): w.x 2.6000  y.x -1.0000  release w.x 2.5000  y.x -1.0000
+    frame 37 (t 3.7): w.x 2.7000  y.x -1.0000  release w.x 2.6000  y.x -1.0000
+    frame 38 (t 3.8): w.x 2.8000  y.x -1.0000  release w.x 2.7000  y.x -1.0000
+    frame 39 (t 3.9): w.x 2.9000  y.x -1.0000  release w.x 2.8000  y.x -1.0000
+    frame 40 (t 4.0): w.x 3.0000  y.x -1.0000  (no release frame)
+    frames that differ from the release: [30, 31, 32, 33, 34, 35, 36, 37, 38, 39]

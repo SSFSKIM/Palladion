@@ -13,9 +13,9 @@ CASES = LD.cases()
 KINDS = ["indicate", "fadein_new", "fadeout", "fadein_same"]
 
 
-@pytest.mark.parametrize("kind", KINDS)
-@pytest.mark.parametrize("name", list(CASES))
-def test_native(name, kind):
+def native_scene(name: str, kind: str):
+    """The case's scene, its timeline one branch of a Parallel beside a long Wait and an
+    anchored animation of `kind`."""
     case = CASES[name]
     from palladion.timeline.tests.test_owners import Script
     ns: dict = {}
@@ -39,7 +39,15 @@ def test_native(name, kind):
         extra = P.FadeIn(handle).at(at)
     s._timeline = None
     s.timeline = TL.Parallel(TL.Wait(8), old, extra)
+    return s
+
+
+@pytest.mark.parametrize("kind", KINDS)
+@pytest.mark.parametrize("name", list(CASES))
+def test_native(name, kind):
+    s = native_scene(name, kind)
     try:
         s.to_wire()
     except Exception:
         pytest.skip("refused")
+

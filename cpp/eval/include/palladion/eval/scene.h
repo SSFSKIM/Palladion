@@ -127,10 +127,20 @@ struct NodeGeometry {
                    // scene sees the whole curve
     Mesh,          // a MeshData resource of the package
     Kernel,        // a ParametricSurface: an ExprGraph resource the evaluator derived (resource())
+    Trail,         // a StepTrail (C3 V7, trail.h): a range of its polyline (`resource`, Baked.trails'), not
+                   // its points: segments `first`..`last` (nothing when `last` is 0), then the head point's
+                   // LineTo where `head` is set; drawn by its hash where whole, else materialised
   };
   Kind kind = Kind::None;
-  ir::Hash resource;                          // PathResource, Mesh, Kernel
+  ir::Hash resource;                          // PathResource, Mesh, Kernel, Trail
   std::shared_ptr<const EvaluatedPath> path;  // Path: shared while it does not change
+  // Trail (trail.h): the range, its head point, and the drawn window's box in local units, head
+  // included, for a trail some box read of the package names (empty otherwise; NaN for a trail not
+  // baked yet, EvaluatorOptions::defer_missing_bakes). Its local bounds are the whole polyline's.
+  std::uint64_t first = 0, last = 0;
+  bool head = false;
+  std::array<double, 2> head_point{};
+  Bounds window_bounds{};
 };
 
 struct EvaluatedNode {

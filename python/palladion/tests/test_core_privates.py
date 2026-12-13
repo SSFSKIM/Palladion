@@ -35,9 +35,21 @@ ALLOWED: dict[tuple[str, str], str] = {
     # #84's `frame.authored`: the object a node stores for a property, whose identity tells a
     # typeset's centring from a later write of equal numbers (`Node.base` builds a new value).
     ("mobject/frame.py", "_props"): "a public read of the object a node stores for a property (C1)",
-    # AD17's census plugin (a measuring tool, not run by the suite): a step's interval as the
-    # wire numbers it, to read its solved frames from the built package.
-    ("timeline/tests/listcensus/plugin.py", "_intervals"): "a public index of a scene's intervals in wire order (C1)",
+}
+
+# Private names of one C3 lane read from another, pinned so that a rename fails here, with
+# its reader, rather than at the reader's first run. (reader, owner, name) -> what replaces the
+# read; `Class.name` is a method or class attribute, a bare name a module-level one. A pin
+# catches a rename, not a change of what the name does: the head that changes the rule a
+# pinned read copies moves the reader onto a public read and drops its pins.
+PINNED: dict[tuple[str, str, str], str] = {
+    # V5's `_unproved` (head 1): the hold clusters `suspension_spans` gives no span, read with
+    # the rule it uses. V3's span-correction head adds that read to `Compiler` and drops these.
+    ("animation/updaters.py", "timeline/compile.py", "_clusters"): "V3's public read of unproved suspensions",
+    ("animation/updaters.py", "timeline/compile.py", "Compiler._ordered"): "V3's public read of unproved suspensions",
+    ("animation/updaters.py", "timeline/presence.py", "_Event"): "V3's public read of unproved suspensions",
+    ("animation/updaters.py", "timeline/presence.py", "PresenceMixin.canonical"):
+        "V3's public read of unproved suspensions",
 }
 
 
@@ -157,3 +169,56 @@ def test_the_scan_names_what_it_finds(tmp_path) -> None:
                    "        return getattr(node, '_clips', None), vars(node)['_props'], node.__dict__['_clips']\n")
     assert _hits(src, _core_names()) == [(5, "_props"), (5, "_intervals"), (5, "_frame"), (7, "_clips"),
                                          (7, "_props"), (7, "_clips")]
+
+
+def _module(rel: str) -> str:
+    return "palladion." + rel.removesuffix(".py").replace("/", ".")
+
+
+def _defines(tree: ast.Module, name: str) -> bool:
+    """`name` (`f`, or `Class.f`) is defined at the top of `tree`, or on that class."""
+    cls, _, attr = name.rpartition(".")
+    body = tree.body
+    if cls:
+        body = next((b.body for b in tree.body if isinstance(b, ast.ClassDef) and b.name == cls), [])
+    for b in body:
+        if isinstance(b, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and b.name == attr:
+            return True
+        targets = b.targets if isinstance(b, ast.Assign) else [b.target] if isinstance(b, ast.AnnAssign) else []
+        if any(isinstance(t, ast.Name) and t.id == attr for t in targets):
+            return True
+    return False
+
+
+def _reads(tree: ast.Module, owner: str, name: str) -> bool:
+    """`tree` imports `name` from `owner` (a module-level name), or reads `.name` (a method)."""
+    cls, _, attr = name.rpartition(".")
+    for node in ast.walk(tree):
+        if not cls and isinstance(node, ast.ImportFrom) and node.module == _module(owner) \
+                and any(a.name == attr for a in node.names):
+            return True
+        if cls and isinstance(node, ast.Attribute) and node.attr == attr:
+            return True
+    return False
+
+
+def test_a_private_read_across_lanes_is_pinned_where_it_is_defined_and_read() -> None:
+    """Each pinned name is still defined by its owner and still read by its reader: a rename
+    fails here with both files named, and a pin whose read is gone must be removed."""
+    gone, stale = [], []
+    for (reader, owner, name), _ in PINNED.items():
+        if not _defines(ast.parse((PY / owner).read_text()), name):
+            gone.append(f"python/palladion/{owner} no longer defines {name}, read by python/palladion/{reader}")
+        if not _reads(ast.parse((PY / reader).read_text()), owner, name):
+            stale.append(f"python/palladion/{reader} no longer reads {name}: remove its pin")
+    assert not gone, "a pinned private read lost its name:\n" + "\n".join(gone)
+    assert not stale, "pinned but no longer read:\n" + "\n".join(stale)
+
+
+def test_the_pin_names_a_lost_name_and_a_stale_pin(tmp_path) -> None:
+    owner = ast.parse("def _f():\n    pass\nclass C:\n    def _m(self):\n        pass\n")
+    reader = ast.parse("def g(c):\n    from palladion.timeline.compile import _f\n    return c._m()\n")
+    assert _defines(owner, "_f") and _defines(owner, "C._m")
+    assert not _defines(owner, "_g") and not _defines(owner, "D._m") and not _defines(owner, "_m")
+    assert _reads(reader, "timeline/compile.py", "_f") and _reads(reader, "timeline/compile.py", "C._m")
+    assert not _reads(reader, "timeline/presence.py", "_f") and not _reads(reader, "timeline/compile.py", "C._n")

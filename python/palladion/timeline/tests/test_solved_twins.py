@@ -1,0 +1,323 @@
+"""Solved twins (C3 V3, the solve page): each test of test_owners and test_listpresence whose
+verdict the build's solve changes keeps its assertion, pinned to the windows route
+(`windows_route`: the route a compile with no solver takes, as before the solve was asked);
+its twin here states the solved route's verdict for the same scene (`solved_scenes`). Where
+the solve orders the scene, it decides, or the scene reaches its next refusal, which the twin
+names as it is given. A twin that decides is checked against the pinned Manim's record where
+one exists for the order the solve gives."""
+
+from __future__ import annotations
+
+import json
+import os
+import runpy
+import subprocess
+
+import pytest
+
+from palladion.timeline import compile as C
+from palladion.timeline import owners as O
+from palladion.timeline import scenelist as SL
+from palladion.timeline import solve
+
+from . import arms as A
+from . import listdiff as LD
+from . import test_owners as TO
+from .solved_scenes import SCENES
+from .test_listpresence import PROVISIONAL, _stop_of, _verdicts
+
+
+def _solved(monkeypatch, name):
+    """`(compiler, handles)` of the scene `name` compiled on the solved route (it builds)."""
+    s, h = SCENES[name]()
+    got: dict = {}
+    real = C.Compiler.check_solve
+
+    def check(self, wire):
+        got["c"] = self
+        return real(self, wire)
+
+    monkeypatch.setattr(C.Compiler, "check_solve", check)
+    s.to_wire()
+    monkeypatch.setattr(C.Compiler, "check_solve", real)
+    assert got["c"].order_route == "solved"
+    return got["c"], h
+
+
+def _refusal(name, kind=Exception) -> Exception:
+    s, h = SCENES[name]()
+    with pytest.raises(kind) as e:
+        s.to_wire()
+    return e.value, h
+
+
+def _at(item) -> str:
+    return f"{item.site[0]}:{item.site[1]}"
+
+
+# -- the shared case (`owners_manim.json`'s `shared`): where the replacement writes -----------
+SHARED = TO.MANIM["shared"]
+
+
+@pytest.mark.parametrize("name, fade_in_first", [
+    ("shared_placed", True),  # both branches after an elastic hold of none: the fade in begins at 0, the fade out ends at 30
+    ("pinned_branches", True),  # both pinned at 2 s: the same frames from 60
+    ("crossed_anchor", True),  # the fade out anchored to the fade in's start
+    ("a5_pinned_leaves", True),  # both leaves pinned at 2 s: the fade in begins at 60, the fade out ends at 90
+    ("a4_succession_in_a_parallel", True),  # the rate function sets the fade in up near 1.4 s, the fade out ends at 2 s
+    ("order_by_times", False),  # the fade out from 0 s to 1 s, the fade in at 2 s
+    ("reads_order_fixed_by_lengths", False),  # the fade out to 1 s, the fade in from 3 s
+    ("a3_anchor_from_outside", False),  # the fade out to 2 s, the fade in from 3 s
+])
+def test_the_solve_orders_the_shared_pair_and_the_replacement_writes_where_manim_writes(monkeypatch, needs_solver,
+                                                                                      name, fade_in_first) -> None:
+    """The twins of the order refusals over the shared case (`m` and `E` share `b`; a fade
+    out of `c` and a fade in of `m` in two branches, then `ReplacementTransform(s, t)`):
+    test_edits_the_solve_orders_are_refused_…, test_c13_…, test_p2_9_…, test_a5_…,
+    test_a4_…, test_every_refusal_…[order], test_the_reads_cases_… (its first scene) and
+    test_a3_…. The solve orders the pair, and the scene builds with the replacement
+    written where the pinned Manim writes in that order: into `E` where the fade in's add
+    comes first (`written_yx`: `E` is `[t, b]`), at the top level otherwise (`written_xy`:
+    `E` stays `[s, b]`)."""
+    comp, h = _solved(monkeypatch, name)
+    [w] = comp.owners.scene_list.writes
+    want = SHARED["written_yx" if fade_in_first else "written_xy"]
+    assert (w.owner is h["E"]) == (want["E"] == ["t", "b"])
+    assert (w.owner is None) == (want["E"] == ["s", "b"])
+
+
+def test_the_solve_places_the_three_branches_and_the_scene_builds(monkeypatch, needs_solver) -> None:
+    """test_branches_the_solve_places_…'s placed scene: every branch after an elastic hold
+    of none, the three edits at frame 0 in authored order (`Add(h)`, the indication's
+    begin, `Add(j)`) and the indication's removal of `j` at 30. The replacement then writes
+    into `h`, which `FadeOut(j)` does not name: it builds. (The pinned Manim's record is of
+    the ordered scene, another order.)"""
+    comp, h = _solved(monkeypatch, "three_branches_placed")
+    [w] = comp.owners.scene_list.writes
+    assert w.owner is h["h"]
+
+
+def test_the_solve_orders_the_three_branches_with_adds_and_the_fade_is_refused_as_ordered(needs_solver) -> None:
+    """test_branches_the_solve_places_…'s scene with `Add`s timed by waits: the solve orders it
+    as its waits do (1, 3, 5 s), so the fade of `j` meets the refusal the Sequential gets
+    (`ordered`: Manim's `j` lost `t`), the order refusal's next one."""
+    e, h = _refusal("three_branches_timed_add", O.OwnerRefused)
+    assert e.kind == "ordered" and e.owner is h["j"]
+    assert str(e).startswith("The FadeOut at ") and "names, as its subject, the VGroup made at " in str(e)
+
+
+def test_the_solve_places_the_use_beside_both_replacements_and_the_scene_builds(monkeypatch, needs_solver) -> None:
+    """test_an_unordered_use_is_ordered_then_remedied_…'s refused scene: the replacement and
+    the indication of `g` each after an elastic hold of none, both from frame 0; the
+    indication reads `g` at its start, before the replacement's clean-up writes into it, so
+    nothing is refused and the replacements write into `g`. (Manim's record is of the
+    ordered scene.)"""
+    comp, h = _solved(monkeypatch, "unordered_use_ordered_then_remedied")
+    assert [w.owner for w in comp.owners.scene_list.writes] == [h["g"], h["g"]]
+
+
+def test_the_solve_puts_the_anchored_use_at_the_replacements_start_and_the_scene_builds(monkeypatch,
+                                                                                       needs_solver) -> None:
+    """test_an_unordered_use_states_…: the `.animate` anchored to the replacement's start
+    begins on its frame and reads `g` before the replacement's clean-up: it builds."""
+    comp, h = _solved(monkeypatch, "unordered_use_ends_before")
+    [w] = comp.owners.scene_list.writes
+    assert w.owner is h["grp"]
+
+
+@pytest.mark.parametrize("name, kind, starts", [
+    ("a2_pair_the_replay_raises_in", "in_play", "The Indicate at {ind} names, as its subject, the VGroup made at "),
+    ("use_pinned_to_the_replacements_start", "in_play", "The FadeOut at {out} names, as its subject, the VGroup made "),
+    ("unordered_after_a_write", "ordered", "The .animate at {use} names, as its argument, the VGroup made at "),
+    ("p1_1_replay_that_stops", "ordered", "The FadeOut at {E_fade} names, as its subject, the VGroup made at "),
+])
+def test_the_solve_orders_the_use_and_the_owners_refusal_follows(needs_solver, name, kind, starts) -> None:
+    """The twins of test_a2_…, test_an_order_refusal_of_a_use_pinned_…, test_every_refusal_…
+    [unordered] and test_p1_1_a_replay_that_stops_…: the solve orders the pair, and the use
+    meets the owners' refusal that order gives (its next refusal). test_p1_1's matches the
+    pinned Manim (`p1_1_yx`: the fade in of `m` first, `E` is `[t, v]`, written into)."""
+    e, h = _refusal(name, O.OwnerRefused)
+    assert e.kind == kind
+    fill = {k: _at(v) for k, v in h.items() if hasattr(v, "site") and hasattr(v, "length")}
+    if name == "p1_1_replay_that_stops":
+        fill["E_fade"] = str(e).split("The FadeOut at ", 1)[1].split(" ", 1)[0]
+        assert TO.R3["p1_1_yx"] == ["t", "v"] and e.owner is h["E"]
+    assert str(e).startswith(starts.format(**fill))
+
+
+def test_the_solve_orders_the_raise_pair_and_the_morphs_opacity_refusal_follows(needs_solver) -> None:
+    """test_a_raise_in_some_orders_…: the solve gives both branches frame 0 to 30 (elastic
+    holds of none), the fade of `p` playing while its replacement morphs it: the morph's
+    refusal of an opacity that changes during it is the next refusal."""
+    e, h = _refusal("raise_in_some_orders", NotImplementedError)
+    assert str(e) == (f"ReplacementTransform at {_at(h['rt'])}: FadeOut changes its source's opacity while it plays; "
+                      "a morph's opacity changing during it is not supported yet. Fade before the morph, or fade the "
+                      "result after it")
+
+
+def test_the_solve_orders_the_neighbour_and_the_alignment_stop_follows(needs_solver) -> None:
+    """test_a_neighbours_possible_stop_…: the solve puts the FadeTransform at the matching's
+    start, and the model stops at the FadeTransform's alignment (`unported`), its next
+    stop, where the tree left the pair unordered (`neighbour`)."""
+    e, h = _refusal("neighbours_possible_stop", O.ModelStopped)
+    assert e.kind == "unported"
+    assert str(e).startswith(f"The FadeTransform at {_at(h['ft'])} plays from the Triangle made at ")
+
+
+def test_the_solve_refuses_pins_it_cannot_meet_with_the_builds_own_conflict(needs_solver) -> None:
+    """test_a_neighbours_stop_names_no_anchor_…'s ordered scene with its anchors kept, which
+    the build refuses: the compile's solve now refuses it, with the build's own code and
+    text (TIMING_CONFLICT)."""
+    from palladion import Dot, FadeIn, ReplacementTransform, Square, Star, Succession, TransformMatchingShapes
+    from palladion import VGroup
+    from palladion.timeline import Parallel, Scene, Sequential, Wait
+
+    piece, tgt, dot, src, star = Square(), Square(), Dot(), Dot(), Star()
+    s = Scene(fps=30)
+    s.add(piece, src)
+    tm = TransformMatchingShapes(piece, tgt, run_time=2)
+    fade = FadeIn(VGroup(piece, dot))
+    sg = Succession(Wait(.5), fade)
+    w = Wait(1).at(fade.start).until(1.5)
+    s.timeline = Sequential(Parallel(Sequential(tm, sg), w), ReplacementTransform(src, star))
+    with pytest.raises(solve.SolveRefused) as e:
+        s.to_wire()
+    assert e.value.code == "TIMING_CONFLICT" and needs_solver[-1].order_route == "refused"
+    text = str(e.value)
+    wait, match = (f"{os.path.relpath(x.site[0])}:{x.site[1]}" for x in (w, tm))  # sites as a wire names them
+    assert text.startswith(f"{wait}: TIMING_CONFLICT: these timing requirements contradict each other:")
+    assert f"constraint 'Wait.until' ({wait})" in text and f"interval 'TransformMatchingShapes' ({match}) lasts at " \
+        "least 2 s" in text
+
+
+def test_the_solve_orders_the_neighbour_into_a_group_member_and_the_stop_stays(needs_solver) -> None:
+    """test_a_neighbours_stop_names_no_anchor_…'s refused scene: on the solved route the stop
+    is the same kind, naming the Succession."""
+    e, h = _refusal("neighbours_stop_into_a_group_member", O.ModelStopped)
+    assert e.kind == "neighbour" and e.taker is h["sg"]
+
+
+def test_the_raise_in_every_order_leaves_the_solved_pair_unjudged_and_it_builds(monkeypatch, needs_solver) -> None:
+    """test_events_not_proven_after_a_raise_…: the solve orders the shared pair, so it is no
+    pair to judge; Manim raises at the replacement of `p` by its group in every order, and
+    the scene builds with what follows it unjudged, as test_a_raise_in_every_order_passes_…."""
+    comp, _ = _solved(monkeypatch, "events_not_proven_after_a_raise")
+    assert isinstance(comp.owners.stopped, SL.ManimRaises)
+
+
+def test_own0455_with_its_parallels_ordered_by_the_solve_is_refused_by_the_raise_rule(tmp_path, monkeypatch,
+                                                                                       needs_solver) -> None:
+    """test_a_raise_in_every_order_with_writes_before_it_…: with the tree's windows off, the
+    solve orders own0455's Parallels, so no pair is left unordered before the raise for
+    the part rule to refuse, and the scene builds."""
+    monkeypatch.setattr(SL, "_TIMED", False)
+    path = tmp_path / "own0455.py"
+    path.write_text(TO.Script(TO._recorded("own0455")).source()[0])
+    s = runpy.run_path(str(path))["s"]
+    s.to_wire()
+
+
+# -- the scene-list model's verdicts (test_listpresence) ---------------------------------------
+@pytest.mark.parametrize("name", ["edits_whatever_they_reach", "two_introductions_of_one_shape"])
+def test_the_solve_orders_the_native_edits_and_the_model_decides(needs_solver, name) -> None:
+    """test_edits_with_no_proven_order_… (the Indicate pinned at 1.5 s falls in the FadeOut's
+    frames, 30 to 60, apart from every other edit) and test_two_introductions_… (one at 1 s,
+    the other at 5 s): ordered by the solve, the model decides."""
+    assert _stop_of(SCENES[name]()[0]) is None
+
+
+def test_the_solve_orders_a_wait_beside_edits_and_the_model_draws_manims_lists(monkeypatch, needs_solver) -> None:
+    """test_a_wait_beside_edits_…: the Wait pinned at 0.5 s begins before the FadeOut's
+    clean-up at 30, so the Wait's add comes first, and the pinned Manim's lists for that
+    order hold `p` (['p', 'Mobject', 'f']): the model decides and keeps `p` on."""
+    from palladion.mobject.handle import Mobject
+
+    s, h = SCENES["wait_beside_edits_with_a_foreground"]()
+    got: dict = {}
+    monkeypatch.setattr(Mobject, "_plan_updaters", staticmethod(lambda c, _r: got.update(p=c.on_lists(h["p"]))))
+    s.to_wire()
+    assert got["p"].stop is None and [sp.off for sp in got["p"].spans] == [None]
+
+
+def test_the_zero_length_adds_reach_the_one_frame_stop(tmp_path, monkeypatch, needs_solver) -> None:
+    """test_an_add_of_no_length_beside_…'s four rows: the solve puts the `Add` of no length on
+    the frame the animation beside it begins, after that begin in authored order, so each
+    reaches P4's one-frame stop (Manim's one play adds before the Add's set-up)."""
+    import palladion.timeline.owners as owners
+
+    monkeypatch.setattr(owners, "table", lambda compiler: owners.Owners())
+    monkeypatch.setattr(owners, "refuse", lambda compiler: None)
+    stops = {}
+    for case in TO.ROWS["zero"]:
+        path = tmp_path / f"{case['name']}.py"
+        path.write_text(TO.Script(case).source()[0])
+        stops[case["name"]] = _stop_of(runpy.run_path(str(path))["s"]) or ""
+    assert len(stops) == 4 and all(v.startswith("on one frame the model takes a begin before an end: ")
+                                   and "before Add at " in v for v in stops.values()), stops
+
+
+def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -> None:
+    """test_where_manim_raises_or_…[own0789]: a member's set-up on the frame a FadeOut ends
+    (the census's half of the one-frame stops a set-up meets)."""
+    v = _verdicts(LD.cases()["own0789"])
+    assert v.stop is not None and v.stop.startswith("on one frame the model takes a begin before an end: Succession at "
+                                                    "<own0789>:17 (frame) before FadeOut at <own0789>:18 (end)")
+
+
+# The recorded cases the solve decides where the tree's windows did not (the census's six); a
+# change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
+# the timeline takes off by identity at the top level), which decides it on the windows route too.
+NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
+# Decided cases whose model's-arm wire the provisional order writer cannot build (as
+# `PROVISIONAL`): own0120's two rank steps of one node solve to one frame.
+PROVISIONAL_SOLVED = {"own0120": "z_index"}
+
+
+@pytest.fixture(scope="module")
+def decided_by_route():
+    """The recorded cases the model decides, on each route: `(solved, windows)`."""
+    def decided():
+        out = set()
+        for n, case in LD.cases().items():
+            try:
+                v = _verdicts(case)
+            except Exception:  # noqa: BLE001 - refused: decided on neither route
+                continue
+            if v.stop is None:
+                out.add(n)
+        return out
+
+    if solve.tool() is None:
+        return None
+    solved = decided()
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(solve, "tool", lambda: None)
+        windows = decided()
+    return solved, windows
+
+
+def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_route, needs_solver, pld_ir) -> None:
+    """test_every_case_the_model_decides_builds_and_draws_manims_record's solved twin: every
+    recorded case the model decides on the solved route draws the pinned Manim's record at
+    every boundary on the model's arm and builds (but where the provisional order writer
+    cannot build it, `PROVISIONAL` and `PROVISIONAL_SOLVED`, or the tree's arm is rejected
+    too); the cases it newly decides are exactly `NEWLY_DECIDED`, and none it decided is lost."""
+    solved, windows = decided_by_route
+    assert solved - windows == NEWLY_DECIDED and windows <= solved
+    tmp = pld_ir.tmp
+
+    def build(wire: bytes) -> bool:
+        (tmp / "case.wire").write_bytes(wire)
+        return subprocess.run([pld_ir.exe, "build", str(tmp / "case.wire"), "-o", str(tmp / "case.pldn")],
+                              capture_output=True).returncode == 0
+
+    cases = LD.cases()
+    tree_rejected = {n for n, r in json.loads(LD.RESIDUE.read_text()).items() if "rejected" in r}
+    wrong = {}
+    for n in sorted(solved):
+        got = LD.reading(cases[n], build, A.MODEL)
+        if got is None or got == {"rejected": True} and (n in PROVISIONAL or n in PROVISIONAL_SOLVED
+                                                         or n in tree_rejected):
+            continue
+        wrong[n] = got
+    assert wrong == {}

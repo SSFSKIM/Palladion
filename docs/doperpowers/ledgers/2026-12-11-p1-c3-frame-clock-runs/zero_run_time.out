@@ -1,0 +1,184 @@
+manim 0.20.1; python 3.12.16 at ~/c1/c3-v10-suspension/env/bin/python
+beside another leaf: marker start 30, root end 33
+  values frame 0: a at 0.0,1.0; b at 0.0,-1.0
+  values frame 1: a at 0.0,1.0; b at 0.0333333333,-1.0
+  values frame 2: a at 0.0,1.0; b at 0.0666666667,-1.0
+  values frame 3: a at 0.0,1.0; b at 0.1,-1.0
+  values frame 4: a at 0.0,1.0; b at 0.1333333333,-1.0
+  values frame 5: a at 0.0,1.0; b at 0.1666666667,-1.0
+  values frame 6: a at 0.0,1.0; b at 0.2,-1.0
+  values frame 7: a at 0.0,1.0; b at 0.2333333333,-1.0
+  values frame 8: a at 0.0,1.0; b at 0.2666666667,-1.0
+  values frame 9: a at 0.0,1.0; b at 0.3,-1.0
+  values frame 10: a at 0.0,1.0; b at 0.3333333333,-1.0
+  values frame 11: a at 0.0,1.0; b at 0.3666666667,-1.0
+  values frame 12: a at 0.0,1.0; b at 0.4,-1.0
+  values frame 13: a at 0.0,1.0; b at 0.4333333333,-1.0
+  values frame 14: a at 0.0,1.0; b at 0.4666666667,-1.0
+  values frame 15: a at 0.0,1.0; b at 0.5,-1.0
+  values frame 16: a at 0.0,1.0; b at 0.5333333333,-1.0
+  values frame 17: a at 0.0,1.0; b at 0.5666666667,-1.0
+  values frame 18: a at 0.0,1.0; b at 0.6,-1.0
+  values frame 19: a at 0.0,1.0; b at 0.6333333333,-1.0
+  values frame 20: a at 0.0,1.0; b at 0.6666666667,-1.0
+  values frame 21: a at 0.0,1.0; b at 0.7,-1.0
+  values frame 22: a at 0.0,1.0; b at 0.7333333333,-1.0
+  values frame 23: a at 0.0,1.0; b at 0.7666666667,-1.0
+  values frame 24: a at 0.0,1.0; b at 0.8,-1.0
+  values frame 25: a at 0.0,1.0; b at 0.8333333333,-1.0
+  values frame 26: a at 0.0,1.0; b at 0.8666666667,-1.0
+  values frame 27: a at 0.0,1.0; b at 0.9,-1.0
+  values frame 28: a at 0.0,1.0; b at 0.9333333333,-1.0
+  values frame 29: a at 0.0,1.0; b at 0.9666666667,-1.0
+  frame 0: 0,-1,1 0,1,1
+  frame 1: 0,1,1 0.033333,-1,1
+  frame 2: 0,1,1 0.066667,-1,1
+  frame 3: 0,1,1 0.1,-1,1
+  frame 4: 0,1,1 0.133333,-1,1
+  frame 5: 0,1,1 0.166667,-1,1
+  frame 6: 0,1,1 0.2,-1,1
+  frame 7: 0,1,1 0.233333,-1,1
+  frame 8: 0,1,1 0.266667,-1,1
+  frame 9: 0,1,1 0.3,-1,1
+  frame 10: 0,1,1 0.333333,-1,1
+  frame 11: 0,1,1 0.366667,-1,1
+  frame 12: 0,1,1 0.4,-1,1
+  frame 13: 0,1,1 0.433333,-1,1
+  frame 14: 0,1,1 0.466667,-1,1
+  frame 15: 0,1,1 0.5,-1,1
+  frame 16: 0,1,1 0.533333,-1,1
+  frame 17: 0,1,1 0.566667,-1,1
+  frame 18: 0,1,1 0.6,-1,1
+  frame 19: 0,1,1 0.633333,-1,1
+  frame 20: 0,1,1 0.666667,-1,1
+  frame 21: 0,1,1 0.7,-1,1
+  frame 22: 0,1,1 0.733333,-1,1
+  frame 23: 0,1,1 0.766667,-1,1
+  frame 24: 0,1,1 0.8,-1,1
+  frame 25: 0,1,1 0.833333,-1,1
+  frame 26: 0,1,1 0.866667,-1,1
+  frame 27: 0,1,1 0.9,-1,1
+  frame 28: 0,1,1 0.933333,-1,1
+  frame 29: 0,1,1 0.966667,-1,1
+in an AnimationGroup: marker start 30, root end 33
+  values frame 0: a at 0.0,1.0; b at 0.0,-1.0
+  values frame 1: a at 0.0,1.0; b at 0.0333333333,-1.0
+  values frame 2: a at 0.0,1.0; b at 0.0666666667,-1.0
+  values frame 3: a at 0.0,1.0; b at 0.1,-1.0
+  values frame 4: a at 0.0,1.0; b at 0.1333333333,-1.0
+  values frame 5: a at 0.0,1.0; b at 0.1666666667,-1.0
+  values frame 6: a at 0.0,1.0; b at 0.2,-1.0
+  values frame 7: a at 0.0,1.0; b at 0.2333333333,-1.0
+  values frame 8: a at 0.0,1.0; b at 0.2666666667,-1.0
+  values frame 9: a at 0.0,1.0; b at 0.3,-1.0
+  values frame 10: a at 0.0,1.0; b at 0.3333333333,-1.0
+  values frame 11: a at 0.0,1.0; b at 0.3666666667,-1.0
+  values frame 12: a at 0.0,1.0; b at 0.4,-1.0
+  values frame 13: a at 0.0,1.0; b at 0.4333333333,-1.0
+  values frame 14: a at 0.0,1.0; b at 0.4666666667,-1.0
+  values frame 15: a at 0.0,1.0; b at 0.5,-1.0
+  values frame 16: a at 0.0,1.0; b at 0.5333333333,-1.0
+  values frame 17: a at 0.0,1.0; b at 0.5666666667,-1.0
+  values frame 18: a at 0.0,1.0; b at 0.6,-1.0
+  values frame 19: a at 0.0,1.0; b at 0.6333333333,-1.0
+  values frame 20: a at 0.0,1.0; b at 0.6666666667,-1.0
+  values frame 21: a at 0.0,1.0; b at 0.7,-1.0
+  values frame 22: a at 0.0,1.0; b at 0.7333333333,-1.0
+  values frame 23: a at 0.0,1.0; b at 0.7666666667,-1.0
+  values frame 24: a at 0.0,1.0; b at 0.8,-1.0
+  values frame 25: a at 0.0,1.0; b at 0.8333333333,-1.0
+  values frame 26: a at 0.0,1.0; b at 0.8666666667,-1.0
+  values frame 27: a at 0.0,1.0; b at 0.9,-1.0
+  values frame 28: a at 0.0,1.0; b at 0.9333333333,-1.0
+  values frame 29: a at 0.0,1.0; b at 0.9666666667,-1.0
+  frame 0: 0,-1,1 0,1,1
+  frame 1: 0,1,1 0.033333,-1,1
+  frame 2: 0,1,1 0.066667,-1,1
+  frame 3: 0,1,1 0.1,-1,1
+  frame 4: 0,1,1 0.133333,-1,1
+  frame 5: 0,1,1 0.166667,-1,1
+  frame 6: 0,1,1 0.2,-1,1
+  frame 7: 0,1,1 0.233333,-1,1
+  frame 8: 0,1,1 0.266667,-1,1
+  frame 9: 0,1,1 0.3,-1,1
+  frame 10: 0,1,1 0.333333,-1,1
+  frame 11: 0,1,1 0.366667,-1,1
+  frame 12: 0,1,1 0.4,-1,1
+  frame 13: 0,1,1 0.433333,-1,1
+  frame 14: 0,1,1 0.466667,-1,1
+  frame 15: 0,1,1 0.5,-1,1
+  frame 16: 0,1,1 0.533333,-1,1
+  frame 17: 0,1,1 0.566667,-1,1
+  frame 18: 0,1,1 0.6,-1,1
+  frame 19: 0,1,1 0.633333,-1,1
+  frame 20: 0,1,1 0.666667,-1,1
+  frame 21: 0,1,1 0.7,-1,1
+  frame 22: 0,1,1 0.733333,-1,1
+  frame 23: 0,1,1 0.766667,-1,1
+  frame 24: 0,1,1 0.8,-1,1
+  frame 25: 0,1,1 0.833333,-1,1
+  frame 26: 0,1,1 0.866667,-1,1
+  frame 27: 0,1,1 0.9,-1,1
+  frame 28: 0,1,1 0.933333,-1,1
+  frame 29: 0,1,1 0.966667,-1,1
+a non-last member of a Succession: marker start 30, root end 33
+  values frame 0: a at 0.0,1.0; b at 0.0,-1.0
+  values frame 1: a at 0.0,1.0; b at 0.0333333333,-1.0
+  values frame 2: a at 0.0,1.0; b at 0.0666666667,-1.0
+  values frame 3: a at 0.0,1.0; b at 0.1,-1.0
+  values frame 4: a at 0.0,1.0; b at 0.1333333333,-1.0
+  values frame 5: a at 0.0,1.0; b at 0.1666666667,-1.0
+  values frame 6: a at 0.0,1.0; b at 0.2,-1.0
+  values frame 7: a at 0.0,1.0; b at 0.2333333333,-1.0
+  values frame 8: a at 0.0,1.0; b at 0.2666666667,-1.0
+  values frame 9: a at 0.0,1.0; b at 0.3,-1.0
+  values frame 10: a at 0.0,1.0; b at 0.3333333333,-1.0
+  values frame 11: a at 0.0,1.0; b at 0.3666666667,-1.0
+  values frame 12: a at 0.0,1.0; b at 0.4,-1.0
+  values frame 13: a at 0.0,1.0; b at 0.4333333333,-1.0
+  values frame 14: a at 0.0,1.0; b at 0.4666666667,-1.0
+  values frame 15: a at 0.0,1.0; b at 0.5,-1.0
+  values frame 16: a at 0.0,1.0; b at 0.5333333333,-1.0
+  values frame 17: a at 0.0,1.0; b at 0.5666666667,-1.0
+  values frame 18: a at 0.0,1.0; b at 0.6,-1.0
+  values frame 19: a at 0.0,1.0; b at 0.6333333333,-1.0
+  values frame 20: a at 0.0,1.0; b at 0.6666666667,-1.0
+  values frame 21: a at 0.0,1.0; b at 0.7,-1.0
+  values frame 22: a at 0.0,1.0; b at 0.7333333333,-1.0
+  values frame 23: a at 0.0,1.0; b at 0.7666666667,-1.0
+  values frame 24: a at 0.0,1.0; b at 0.8,-1.0
+  values frame 25: a at 0.0,1.0; b at 0.8333333333,-1.0
+  values frame 26: a at 0.0,1.0; b at 0.8666666667,-1.0
+  values frame 27: a at 0.0,1.0; b at 0.9,-1.0
+  values frame 28: a at 0.0,1.0; b at 0.9333333333,-1.0
+  values frame 29: a at 0.0,1.0; b at 0.9666666667,-1.0
+  frame 0: 0,-1,1 0,1,1
+  frame 1: 0,1,1 0.033333,-1,1
+  frame 2: 0,1,1 0.066667,-1,1
+  frame 3: 0,1,1 0.1,-1,1
+  frame 4: 0,1,1 0.133333,-1,1
+  frame 5: 0,1,1 0.166667,-1,1
+  frame 6: 0,1,1 0.2,-1,1
+  frame 7: 0,1,1 0.233333,-1,1
+  frame 8: 0,1,1 0.266667,-1,1
+  frame 9: 0,1,1 0.3,-1,1
+  frame 10: 0,1,1 0.333333,-1,1
+  frame 11: 0,1,1 0.366667,-1,1
+  frame 12: 0,1,1 0.4,-1,1
+  frame 13: 0,1,1 0.433333,-1,1
+  frame 14: 0,1,1 0.466667,-1,1
+  frame 15: 0,1,1 0.5,-1,1
+  frame 16: 0,1,1 0.533333,-1,1
+  frame 17: 0,1,1 0.566667,-1,1
+  frame 18: 0,1,1 0.6,-1,1
+  frame 19: 0,1,1 0.633333,-1,1
+  frame 20: 0,1,1 0.666667,-1,1
+  frame 21: 0,1,1 0.7,-1,1
+  frame 22: 0,1,1 0.733333,-1,1
+  frame 23: 0,1,1 0.766667,-1,1
+  frame 24: 0,1,1 0.8,-1,1
+  frame 25: 0,1,1 0.833333,-1,1
+  frame 26: 0,1,1 0.866667,-1,1
+  frame 27: 0,1,1 0.9,-1,1
+  frame 28: 0,1,1 0.933333,-1,1
+  frame 29: 0,1,1 0.966667,-1,1

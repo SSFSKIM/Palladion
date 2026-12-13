@@ -926,10 +926,13 @@ void RangeEvaluator::Impl::geometry(std::uint32_t i, const TypesetIndex& typeset
           p.lattice_moves = spec.follows_view || comp->view_group() != kWorldFrame;
           return;
         }
+        case S::PathSource::StepTrail:  // C3 V7: its polyline is Baked.trails', written by a bake
+          return refused(ir::code("BAKE_INPUT_UNAVAILABLE"),
+                         "a StepTrail's polyline is the trail stage's output, which runs after layout");
         case S::PathSource::NONE:
           return refused(ir::code("PACKAGE_INVALID"), "a Path2D with no source");
       }
-      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "Impl::geometry: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "Impl::geometry: a new PathSource member");
       return refused(ir::code("LAYOUT_UNSUPPORTED"), "a path source this file does not know");
     }
     case S::NodeKind::Text:

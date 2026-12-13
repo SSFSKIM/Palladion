@@ -285,7 +285,10 @@ struct LocalPath {
 /// frame); min x, y, z then max x, y, z, and zeros when the subtree has no point.
 /// `children` lists each node's children; `path(i)` gives node i's path, or nothing
 /// for a node without one, whose bounds' corners stand in (a surface): its world
-/// bounds, or its local bounds through `in_frame(m)`.
+/// bounds, or its local bounds through `in_frame(m)`. For a StepTrail (trail.h) it gives
+/// the whole polyline's points (no verbs), which the box indexes by segment: the drawn
+/// window's box carried through serves where each output coordinate takes one input
+/// coordinate, and those points, the window's and the head, under any other transform.
 std::array<double, 6> subtree_box(std::uint32_t node, bool anchors, const EvaluatedScene& scene,
                                   std::span<const std::vector<std::uint32_t>> children,
                                   const std::function<std::optional<LocalPath>(std::uint32_t)>& path,
