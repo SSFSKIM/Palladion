@@ -394,6 +394,7 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   made->unresolved = unresolved_.size() > u;
   unresolved_.resize(u);
   made->finite = finite_draws(made->draws);
+  made->in_view = std::any_of(made->draws.begin(), made->draws.end(), [](const Draw2& d) { return d.place == Place::InView; });
   std::uint64_t paths = 0;
   for (const Draw2& d : made->draws) paths += d.geometry.path ? 1 : 0;
   const std::uint64_t count = made->draws.size();
@@ -414,6 +415,7 @@ const RunRecords& Writer::resident_run(std::uint32_t run) {
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) made->draws.push_back(&d);
     made->ends.push_back(std::uint32_t(made->draws.size()));
+    made->view_ends.push_back((made->view_ends.empty() ? 0 : made->view_ends.back()) + (r.in_view ? 1 : 0));
   }
   return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
 }
@@ -441,6 +443,7 @@ const ResidentOverlay& Writer::resident_overlay() {
     const NodeRecords& r = resident_records(i);
     if (r.unresolved) made->unresolved.push_back(i);
     made->finite = made->finite && r.finite;
+    made->in_view = made->in_view || r.in_view;
     for (const Draw2& d : r.draws) draws.push_back(&d);
   }
   made->step = *make_overlay_step(std::move(draws), {}, std::nullopt);  // its draws live in the generation that owns it
@@ -831,6 +834,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
   bool resident = false;
+  bool in_view = false;  // a draw of the list is in view: the step carries a header (header_of)
   // The list's pieces in order (Kept::pieces), and where records were written again.
   std::vector<Piece> pieces;
   std::vector<std::pair<std::size_t, std::size_t>> written;  // (first position, count)
@@ -849,6 +853,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       piece(i, 0, r.draws.size());
       for (const Draw2& d : r.draws) list.push_back(&d);
       resident = true;
+      ++counts.presence_reads;
+      in_view = in_view || r.in_view;
       return;
     }
     // A varying node: its records from this scene's previous instant unless a step of it ran
@@ -877,6 +883,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         kn.own_by_presence = presence_differs(node(sc, i), kn.below, node(sc, i)[P::StrokeOpacity][0], sc);
       }
       kn.finite = finite_draws(*block);
+      kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
       kn.inline_ = cut;
       kn.written = true;
       kn.made_at = kept.advance;
@@ -888,6 +895,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     kept.moved[slot] = 0;
     if (kn.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && kn.finite;
+    ++counts.presence_reads;
+    in_view = in_view || (kn.block && kn.in_view);
     piece(i, 0, kn.block ? kn.block->size() : 0);
     if (kn.block) {
       for (const Draw2& d : *kn.block) list.push_back(&d);
@@ -904,6 +913,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     piece(Kept::kRunPiece | run, d0, d1 - d0);
     list.insert(list.end(), r.draws.begin() + d0, r.draws.begin() + d1);
     resident = true;
+    ++counts.presence_reads;
+    in_view = in_view || r.view_ends[to - 1] > (from ? r.view_ends[from - 1] : 0);
     if (ctx_.check)
       walked.insert(walked.end(), o_.run_nodes.begin() + o_.run_starts[run] + from,
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
@@ -1113,7 +1124,15 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
                  static_cast<long long>(ctx_.frame), ctx_.steps, k);
     std::abort();
   }
-  std::optional<OverlayHeader> h = header(k, list);
+  if (ctx_.check &&
+      in_view != std::any_of(list.begin(), list.end(), [](const Draw2* d) { return d->place == Place::InView; })) {
+    std::fprintf(stderr,
+                 "palladion: N1 frame %lld at %u shutter steps: overlay step %zu's header presence differs from its "
+                 "list's (a record's or a run's presence not made with it)\n",
+                 static_cast<long long>(ctx_.frame), ctx_.steps, k);
+    std::abort();
+  }
+  std::optional<OverlayHeader> h = header_of(k, in_view);
   auto out = make_overlay_step(std::move(list), std::move(blocks), h, hash);
   const auto t2 = std::chrono::steady_clock::now();
   counts.overlay_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t2 - t0).count());
@@ -1139,8 +1158,14 @@ std::shared_ptr<const OverlayStep> Writer::oracle_step(std::size_t k) {
 
 std::optional<OverlayHeader> Writer::header(std::size_t k, std::span<const Draw2* const> draws) {
   if (e_.view_group == eval::kWorldFrame) return std::nullopt;
-  if (std::none_of(draws.begin(), draws.end(), [](const Draw2* d) { return d->place == Place::InView; }))
-    return std::nullopt;
+  return header_of(k, std::any_of(draws.begin(), draws.end(), [&](const Draw2* d) {
+                     ++ctx_.counts->presence_reads;
+                     return d->place == Place::InView;
+                   }));
+}
+
+std::optional<OverlayHeader> Writer::header_of(std::size_t k, bool in_view) const {
+  if (e_.view_group == eval::kWorldFrame || !in_view) return std::nullopt;
   const EvaluatedNode& g = node(*scenes_[k], e_.view_group);
   return OverlayHeader{eval::affine2(g.world), g.stroke_scale};
 }
@@ -1157,10 +1182,11 @@ std::vector<std::shared_ptr<const OverlayStep>> Writer::overlay() {
       for (std::uint32_t i : r.unresolved) unresolved_.emplace_back(i, times_[k]);
     finite_ = finite_ && r.finite;
     std::shared_ptr<const OverlayStep> list(ctx_.resident_pin, &r.step);
-    if (!header(0, list->draws))
+    ++ctx_.counts->presence_reads;
+    if (!header_of(0, r.in_view))
       steps.push_back(std::move(list));
     else  // the list holds still; the camera is the header's, per step
-      for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(with_header(list, header(k, list->draws)));
+      for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(with_header(list, header_of(k, r.in_view)));
   } else {
     for (std::size_t k = 0; k < scenes_.size(); ++k) steps.push_back(overlay_step(k));
   }

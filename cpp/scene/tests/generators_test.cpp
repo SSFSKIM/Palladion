@@ -782,6 +782,49 @@ TEST(SceneGenerators, AHudOnlyOverlayUnderAPanningCameraKeysAsProductionDoes) {
   EXPECT_EQ(digests.size(), 1u);
 }
 
+/// Whether a step carries a header is read from what the walk visits (D6): a resident node's or
+/// run's presence of a draw in view is made with its records, so a HUD-only overlay under a panning
+/// camera reads as many draws for it at 100 copies as at 1,000; whole (every copy resident) and
+/// with one HUD node varying.
+TEST(SceneGenerators, AStepsHeaderPresenceIsReadFromWhatTheWalkVisits) {
+  for (const bool varying : {false, true}) {
+    std::vector<std::uint64_t> reads;
+    for (const int copies : {100, 1000}) {
+      Package s;
+      Spans span{s, {}};
+      const auto view = s.group();
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({2, 1, 0}));
+      for (int k = 0; k < copies; ++k) {
+        const auto n = s.path(0, unit_square());
+        styled(s, n);
+        s.base(n, P::Translation, constant({k * 0.01, 0, 0}));
+      }
+      if (varying) {
+        const auto m = s.path(0, unit_square());
+        styled(s, m);
+        s.tween(m, P::Translation, span(0, 8), constant({0, 0, 0}), constant({1, 0, 0}));
+      }
+      span.finish(8);
+      auto b = build(s);
+      ASSERT_TRUE(b);
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(b->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      Worker w(o);
+      for (std::int64_t f = 0; f < 2; ++f) ASSERT_TRUE(w.describe(f, 8, d)) << messages(d);
+      const std::uint64_t before = w.counts().presence_reads;
+      for (std::int64_t f = 2; f < 8; ++f) {
+        const auto desc = w.describe(f, 8, d);
+        ASSERT_TRUE(desc) << messages(d);
+        for (const auto& st : desc->overlay) EXPECT_FALSE(st->header);
+      }
+      reads.push_back(w.counts().presence_reads - before);
+    }
+    EXPECT_EQ(reads[0], reads[1]) << (varying ? "one node varying" : "every copy resident");
+  }
+}
+
 /// The scene-unit map (D18, the composite's 4.3): the same bits at two zooms of one package, and
 /// so the stroke's coincidence test (cpp/curve's manim_points_equal_2d on a subpath's ends in scene
 /// units) joins the same subpaths. A path whose ends lie about 5e-7 apart is one closed subpath in

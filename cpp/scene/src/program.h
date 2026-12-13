@@ -125,6 +125,7 @@ struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
   bool finite = true;
+  bool in_view = false;  // a draw of them is in view (Writer::header_of)
 };
 
 /// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
@@ -133,6 +134,7 @@ struct ResidentOverlay {
   OverlayStep step;
   std::vector<std::uint32_t> unresolved;
   bool finite = true;
+  bool in_view = false;  // a draw of it is in view (Writer::header_of)
 };
 
 /// A run of resident nodes the static paint walk always draws together (OpenedScene::Impl::walk):
@@ -144,6 +146,7 @@ struct RunRecords {
   /// the run at a mover names them part by part.
   std::vector<std::uint32_t> unresolved;
   bool finite = true;
+  std::vector<std::uint32_t> view_ends;  // per node of the run: its nodes up to and including it with a draw in view
 };
 
 /// The drawn geometry of a node whose geometry never varies (a constant inline path): narrowed

@@ -77,6 +77,7 @@ struct Kept {
     bool finite = true;
     bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
     bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
+    bool in_view = false;          // a draw of its block is in view (Writer::header_of)
     bool presence = false;         // a draw in view: `below` and `own_by_presence` hold (Writer::presence_differs)
     bool own_by_presence = false;  // its stroke written own, the two widths disagreeing on presence
     double below = 0;              // its width below the view group when written
@@ -239,6 +240,8 @@ class Writer {
   /// draw is in view, so a step the camera cannot change (HUD only, or everything culled) keys
   /// as it reads.
   std::optional<OverlayHeader> header(std::size_t k, std::span<const Draw2* const> draws);
+  /// The same, given whether a draw is in view (aggregated from what the walk visits: D6).
+  std::optional<OverlayHeader> header_of(std::size_t k, bool in_view) const;
 
   const OpenedScene::Impl& o_;
   const EvalImpl& e_;

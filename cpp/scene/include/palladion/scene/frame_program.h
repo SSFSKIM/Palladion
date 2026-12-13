@@ -191,6 +191,9 @@ struct WorkerCounts {
   /// Strokes in view written own (D18) because the width below the group and production's root-down
   /// width disagree on whether they show (past float64's range); 0 on the corpus.
   std::uint64_t own_by_presence = 0;
+  /// Reads made deciding whether overlay steps carry a header (a draw's place, or a resident node's
+  /// or run's presence made with its records): what the walk visits, not one per resident draw.
+  std::uint64_t presence_reads = 0;
   std::uint64_t curves_cut = 0;  // clipped curves cut to the view (drawn_path), not taken from a memo
   /// The evaluation steps run, by class: [0] a transform step and [1] a paint step of a node under
   /// the view group (which a draw in view's record does not read once written), [2] any other;
