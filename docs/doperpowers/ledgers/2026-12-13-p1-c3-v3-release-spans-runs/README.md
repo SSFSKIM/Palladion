@@ -65,6 +65,13 @@ what the read now answers (the admission of C3's ruling on that read):
   beside the frozen starting copy); the read's copies of x and y are `Unknown`, its flags and the calls on the
   objects answered.
 
+- `animate-target-hand-suspended`, C3's counter-scene to the `.animate` fence: x suspended by hand, then
+  `Succession(Rotate(x), x.animate.shift(RIGHT))`. The target is copied frozen at construction; Rotate's finish
+  resumes x, so the starting copy is live, and the release calls copies on 11–19 (the flag is the hand's from frame
+  0, with no animation opening it). The SDK has no hand suspension; its nearest form, `animate-after-holder` (an
+  `.animate` after a holder in a `Succession`), gives the release's span and `Unknown` copies: an `.animate`'s copies
+  are answered only as a play's own member beginning on a live object, the shapes V10's grid pins.
+
 ## V10's grid under the admission (`grid.out`)
 
 `test_release_spans_grid.py` over `tests/parity/release_parity.py` and its goldens at 7d655236c (2,864 scenes), on
