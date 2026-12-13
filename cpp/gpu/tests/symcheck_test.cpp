@@ -456,8 +456,23 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         // A recording whose kept Readback slot this one carries: its segments settle first (the CPU reads the slot in
         // their hooks; a write of it is refused before then).
         std::shared_ptr<Recording> settledFirst;
+        // Per segment: (recording, n), that recording's first n segments go first. A successive graph's segment that
+        // uses a carried slot waits for the earlier graph's last writer of it, and one that writes it for every earlier
+        // graph of the frame whole (its readers); its other segments may go between the earlier graph's.
+        std::vector<std::vector<std::pair<std::shared_ptr<Recording>, uint32_t>>> segAfter = {};
     };
     std::vector<Unit> units;
+    auto submittedOf = [&](const std::shared_ptr<Recording>& r) {
+        for (const Unit& o : units)
+            if (o.rec == r) return o.next;
+        return 0u;
+    };
+    auto segReady = [&](const Unit& u, uint32_t seg) {
+        if (seg >= u.segAfter.size()) return true;
+        for (auto& [r, n] : u.segAfter[seg])
+            if (submittedOf(r) < n) return false;
+        return true;
+    };
     auto ready = [&](const Unit& u) {
         if (u.next >= u.rec->segments() || u.rec->state() != RecordingState::Recording) return false;
         if (u.settledFirst && u.settledFirst->state() == RecordingState::Submitted) return false;
@@ -465,7 +480,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             for (const Unit& o : units)
                 if (o.rec == a && o.next < o.rec->segments()) return false;
         }
-        return true;
+        return segReady(u, u.next);
     };
     auto submitSome = [&]() {
         std::vector<size_t> can;
@@ -479,7 +494,9 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         for (size_t i : can) {
             if (refs.size() >= n) break;
             Unit& u = units[i];
-            const uint32_t k = 1 + pick(std::min<uint32_t>(2, u.rec->segments() - u.next));
+            uint32_t k = 1 + pick(std::min<uint32_t>(2, u.rec->segments() - u.next));
+            for (uint32_t s = 1; s < k; ++s)
+                if (!segReady(u, u.next + s)) k = s;
             for (uint32_t s = 0; s < k; ++s) refs.push_back({u.rec, u.next + s});
             u.next += k;
             taken.push_back(i);
@@ -528,8 +545,29 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         for (uint32_t c = 0; c < components; ++c) b.slots[c] = {p, c, nullptr, 0};
         auto r = h.record(frame, gg.graph, b);
         units.push_back({r, 0, {}, nullptr});
-        products.push_back({p, r, components});
         frame->release();
+        // Now and then the producer is abandoned with its first segment in flight, and a retry follows at once (the
+        // retry is a producer graph of its own, over the same memory), sometimes after a retry recorded and dropped
+        // without submitting anything: what a frame loop's single-flight producer does when it judges a frame wrong.
+        if (gg.graph.segments.size() > 1 && coin(30)) {
+            h.submit({{r, 0}});
+            units.back().next = 1;
+            r->drop();
+            // Failed when its final write was in a later segment; otherwise it completes as it is, and is not retried.
+            for (int retry = p->state() != ProductState::Failed ? 0 : coin(40) ? 2 : 1; retry > 0; --retry) {
+                GenGraph rg = randomGraph(rng, o);
+                auto rf = h.admit();
+                producerFrames.push_back(rf);
+                Bindings rb;
+                rb.slots.resize(rg.graph.slots.size());
+                for (uint32_t c = 0; c < components; ++c) rb.slots[c] = {p, c, nullptr, 0};
+                r = h.record(rf, rg.graph, rb);
+                rf->release();
+                if (retry == 2) r->drop();
+                else units.push_back({r, 0, {}, nullptr});
+            }
+        }
+        products.push_back({p, r, components});
         churn();
     }
     // Uploads, some now and some later.
@@ -560,6 +598,10 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         std::vector<KeptKey> keptKeys;
         std::set<uint32_t> readbackKeys;  // kept keys whose memory is a Readback slot's
         std::shared_ptr<Recording> previous;
+        const PassGraph* previousGraph = nullptr;
+        std::vector<std::shared_ptr<Recording>> earlierGraphs;  // the frame's graphs so far
+        std::vector<PassGraph> frameGraphs;
+        frameGraphs.reserve(graphs);
         for (uint32_t gi = 0; gi < graphs; ++gi) {
             GenOptions o;
             o.metal = metal, o.surfaces = false, o.indirectFromStreamOnly = streamIndirect;
@@ -597,7 +639,50 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             b.slots.resize(gg.graph.slots.size());
             size_t readIndex = 0;
             std::vector<std::shared_ptr<Recording>> after;
-            if (previous) after.push_back(previous);
+            // A carried Readback slot is written only after its writer's hooks have run (settledFirst): that graph
+            // goes whole first.
+            if (previous && carriesReadback) after.push_back(previous);
+            // What each segment waits for of the frame's earlier graphs (the carried slots' rules, Unit::segAfter).
+            std::vector<std::vector<std::pair<std::shared_ptr<Recording>, uint32_t>>> segAfter(gg.graph.segments.size());
+            if (previous) {
+                const PassGraph& pg = *previousGraph;
+                for (uint32_t s = 0; s < gg.graph.slots.size(); ++s) {
+                    if (!gg.graph.slots[s].carried) continue;
+                    // The previous graph's last segment writing the key, or all of it when it wrote none.
+                    uint32_t through = uint32_t(pg.segments.size());
+                    for (uint32_t ps = 0; ps < pg.slots.size(); ++ps)
+                        if (pg.slots[ps].kept && pg.slots[ps].key == gg.graph.slots[s].key) {
+                            int32_t last = -1;
+                            for (uint32_t seg = 0; seg < pg.segments.size(); ++seg)
+                                for (uint32_t l = pg.segments[seg].firstList;
+                                     l < pg.segments[seg].firstList + pg.segments[seg].listCount; ++l)
+                                    for (uint32_t pp = pg.lists[l].firstPass;
+                                         pp < pg.lists[l].firstPass + pg.lists[l].passCount; ++pp)
+                                        for (uint32_t u = pg.passes[pp].firstUse;
+                                             u < pg.passes[pp].firstUse + pg.passes[pp].useCount; ++u)
+                                            if (pg.uses[u].slot == ps && pg.uses[u].access != Access::Read)
+                                                last = int32_t(seg);
+                            if (last >= 0) through = uint32_t(last) + 1;
+                        }
+                    for (uint32_t seg = 0; seg < gg.graph.segments.size(); ++seg) {
+                        bool uses = false, writes = false;
+                        for (uint32_t l = gg.graph.segments[seg].firstList;
+                             l < gg.graph.segments[seg].firstList + gg.graph.segments[seg].listCount; ++l)
+                            for (uint32_t pp = gg.graph.lists[l].firstPass;
+                                 pp < gg.graph.lists[l].firstPass + gg.graph.lists[l].passCount; ++pp)
+                                for (uint32_t u = gg.graph.passes[pp].firstUse;
+                                     u < gg.graph.passes[pp].firstUse + gg.graph.passes[pp].useCount; ++u)
+                                    if (gg.graph.uses[u].slot == s) {
+                                        uses = true;
+                                        writes |= gg.graph.uses[u].access != Access::Read;
+                                    }
+                        if (writes)
+                            for (auto& e : earlierGraphs) segAfter[seg].push_back({e, e->segments()});
+                        else if (uses)
+                            segAfter[seg].push_back({previous, through});
+                    }
+                }
+            }
             for (uint32_t s = 0; s < gg.slots.size(); ++s) {
                 if (gg.slots[s].role == GenSlot::ProductRead) {
                     const Prod& pr = products[reads[readIndex++]];
@@ -610,7 +695,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             // Pins: some of the uploaded ranges.
             for (auto& range : ranges)
                 if (coin(50)) EXPECT_TRUE(r->pin(range).ok());
-            units.push_back({r, 0, after, carriesReadback ? previous : nullptr});
+            units.push_back({r, 0, after, carriesReadback ? previous : nullptr, segAfter});
             keptKeys.clear();
             for (uint32_t s = 0; s < gg.graph.slots.size(); ++s)
                 if (gg.graph.slots[s].kept)
@@ -621,6 +706,9 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             for (const KeptKey& k : keptKeys)
                 if (k.readback) readbackKeys.insert(k.key);
             previous = r;
+            frameGraphs.push_back(gg.graph);
+            previousGraph = &frameGraphs.back();
+            earlierGraphs.push_back(r);
             if (coin(30)) ranges.push_back(h.upload("late range"));
             churn();
             // A retry that writes the surface again waits for the earlier hand-off's completion.
