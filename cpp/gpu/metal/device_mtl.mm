@@ -463,35 +463,6 @@ private:
     FeedbackHold hold;  // under holdM
     id<MTLResidencySet> residency;
     bool residencyDirty = false;
-    // The lifetime rule (binding): an object named by a residency-set removal that is not yet committed stays alive
-    // until that commit has returned. The SDK headers state neither that a residency set retains its allocations nor
-    // how long a removed one must live, so the backend holds the reference itself. It keeps it longer than the rule
-    // asks, through the completion of the next submission committed after the removal, so that no queue commit (nor
-    // Apple's GPU validation, which walks the heaps at a commit) meets an object released while a set named it. A
-    // defensive order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
-    // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
-    // claimed by the next submission, whose completion releases them). The close releases what is left.
-    std::vector<id> removing;
-    std::mutex parkM;
-    std::vector<id> removed;
-    std::vector<std::pair<Serial, std::vector<id>>> parked;
-    // A submission about to be committed claims every removal committed before it (under parkM).
-    void claimRemoved(Serial serial) {
-        std::lock_guard<std::mutex> pl(parkM);
-        if (!removed.empty()) parked.emplace_back(serial, std::move(removed)), removed.clear();
-    }
-    // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
-    void releaseParked(Serial done) {
-        std::vector<std::pair<Serial, std::vector<id>>> go;
-        {
-            std::lock_guard<std::mutex> pl(parkM);
-            auto it = std::partition(parked.begin(), parked.end(), [&](const auto& x) { return x.first > done; });
-            go.assign(std::make_move_iterator(it), std::make_move_iterator(parked.end()));
-            parked.erase(it, parked.end());
-        }
-        Pool pool;
-        go.clear();
-    }
     uint64_t resAdded = 0, resRemoved = 0;  // since the last commit
     ResidencyStats resStats;
     // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
@@ -513,12 +484,6 @@ private:
         resStats.added += resAdded, resStats.removed += resRemoved;
         resAdded = resRemoved = 0;
         residencyDirty = false;
-        if (!removing.empty()) {
-            std::lock_guard<std::mutex> pl(parkM);
-            removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
-                           std::make_move_iterator(removing.end()));
-            removing.clear();
-        }
     }
     id<MTLSharedEvent> event;
     id<MTL4Archive> archive;
@@ -781,11 +746,7 @@ MtlBackend::~MtlBackend() {
                              written ? long(errno) : err ? long(err.code) : 0L);
             }
         }
-        // Released inside this pool: their deallocation autoreleases. The removals still held (item G) go first: no
-        // submission is left to complete, and the set goes below.
-        removing.clear();
-        removed.clear();
-        parked.clear();
+        // Released inside this pool: their deallocation autoreleases.
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -925,7 +886,6 @@ void MtlBackend::free(const Allocation& a) {
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
-            removing.push_back(t->texture);  // released after the removal's commit and the next submission
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
@@ -943,8 +903,8 @@ void MtlBackend::free(const Allocation& a) {
     // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
     countDriver(DriverOp::Released, DriverClass::Memory);
     std::lock_guard<std::mutex> rl(resM);
-    if (mem.buffer) [residency removeAllocation:mem.buffer], removing.push_back(mem.buffer);
-    if (mem.heap) [residency removeAllocation:mem.heap], removing.push_back(mem.heap);
+    if (mem.buffer) [residency removeAllocation:mem.buffer];
+    if (mem.heap) [residency removeAllocation:mem.heap];
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
@@ -1753,7 +1713,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
-    claimRemoved(serial);  // what free() removed stays alive until this submission completes
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
@@ -1991,7 +1950,6 @@ void MtlBackend::complete() {
             doneSerial = serial;
         }
         retire(std::move(done));
-        releaseParked(serial);
         cv.notify_all();
     }
 }
