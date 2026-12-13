@@ -49,6 +49,14 @@ TOL = 1e-9
 VERBS = MOVE, LINE, QUAD, CUBIC, CLOSE = "MoveTo", "LineTo", "QuadTo", "CubicTo", "Close"
 
 
+def paint_key(node_frame: dict) -> tuple:
+    """A node's place among its siblings in an evaluated frame (`Evaluated.frames`): the
+    engine's order, `z_index` and then `paint_rank` (presence's rank, C3 AD17 stage B'),
+    ties in node order."""
+    props = node_frame["properties"]
+    return tuple(float.fromhex(props.get(p, ["0x0p+0"])[0]) for p in ("z_index", "paint_rank"))
+
+
 def load(stem: str) -> list:
     doc = json.loads((PARITY / "goldens" / f"{stem}.json").read_text())
     assert doc["manim"] == "0.20.1" and doc["generator"] == f"tests/parity/generators/{stem}.py"

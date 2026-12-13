@@ -39,7 +39,7 @@ def _slots(pld_ir, tmp_path):
     def drawn(frame: int) -> list:
         fr = ev.frames[frame]
         top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-        top.sort(key=lambda n: _paint_key(fr[str(n["id"])]))
+        top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
         return [n.get("key") for n in top]
 
     return drawn
@@ -233,9 +233,3 @@ def test_what_is_between_the_members_but_not_drawn_there_is_not_refused(pld_ir, 
     assert ev.visible("m.morph.0", 15) and not ev.visible("t", 31)
     ev = golden.Evaluated(pld_ir, _interleaved(between=True, faded=True), tmp_path, name="faded")
     assert ev.visible("m.morph.0", 15) and not ev.visible("c", 15)
-
-def _paint_key(node_frame: dict) -> tuple:
-    """A node's place among its siblings in an evaluated frame: the engine's order, `z_index`
-    and then `paint_rank` (presence's rank, AD17 stage B'), ties in node order."""
-    props = node_frame["properties"]
-    return tuple(float.fromhex(props.get(p, ["0x0p+0"])[0]) for p in ("z_index", "paint_rank"))

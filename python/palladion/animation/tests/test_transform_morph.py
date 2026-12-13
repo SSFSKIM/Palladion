@@ -22,7 +22,7 @@ def _drawn(ev, dump: dict, frame: int) -> list:
     nodes = dump["composition"]["nodes"]
     fr = ev.frames[frame]
     top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-    top.sort(key=lambda n: _paint_key(fr[str(n["id"])]))
+    top.sort(key=lambda n: golden.paint_key(fr[str(n["id"])]))
     return [n.get("key") for n in top]
 
 
@@ -499,9 +499,3 @@ def test_the_check_refuses_only_a_writer_beside_the_morph() -> None:
     with pytest.raises(NotImplementedError, match="before it and is written after it on the timeline"):
         morph._check(Faded(before))
     morph._check(Compiler(before))  # held back at its authored 1: what the morph read
-
-def _paint_key(node_frame: dict) -> tuple:
-    """A node's place among its siblings in an evaluated frame: the engine's order, `z_index`
-    and then `paint_rank` (presence's rank, AD17 stage B'), ties in node order."""
-    props = node_frame["properties"]
-    return tuple(float.fromhex(props.get(p, ["0x0p+0"])[0]) for p in ("z_index", "paint_rank"))
