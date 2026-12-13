@@ -3911,7 +3911,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 // write of it waits for that hook to return (the CPU reads between graphs).
                 if (why.empty() && sd.own == Ownership::FrameLocal && sd.carried && sb.block &&
                     sb.block->kind == MemKind::Readback && sb.carriedFrom && sb.carriedFrom.verdict() == Verdict::Pending &&
-                    writesIn(g, s, ref.segment))
+                    !sb.carriedFrom.neverSubmitted() && writesIn(g, s, ref.segment))  // never submitted: no hook to wait for
                     why = "segment " + std::to_string(ref.segment) + " of recording " + std::to_string(r->id_) +
                           " writes carried Readback slot " + r->slotName(s) + " before the onSegment hook of segment " +
                           std::to_string(sb.carriedFrom.seg) + " of recording " +
