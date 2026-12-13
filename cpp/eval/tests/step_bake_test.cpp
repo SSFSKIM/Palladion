@@ -7,23 +7,30 @@
 // refusals around the stage (5, 6, 7).
 #include <gtest/gtest.h>
 
+#include <array>
 #include <bit>
 #include <cmath>
+#include <cstdio>
 #include <cstdint>
+#include <cstdio>
 #include <functional>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <string>
 #include <tuple>
 #include <vector>
 
 #include "../src/scene_impl.h"
 #include "hand_glyphs.h"
+#include "palladion/curve/shape_key.h"
 #include "palladion/eval/expr_program.h"
 #include "palladion/eval/properties.h"
 #include "palladion/eval/range.h"
 #include "palladion/eval/reads.h"
+#include "palladion/eval/resources.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/ir/hash.h"
 
@@ -35,6 +42,8 @@ using P = S::PropertyId;
 /// A scene of step clips: spans placed by their first frame, trackers and reads.
 struct Steps {
   Package s;
+  Steps() = default;
+  explicit Steps(std::int64_t fps) : s(fps) {}
   std::vector<std::uint32_t> roots;
   std::optional<HandEquation> glyphs;  // typeset by hand when set
 
@@ -989,6 +998,373 @@ TEST(StepBake, TheRangeEvaluatorRefusesAStepClipsHeldEnd) {
   EXPECT_TRUE(named) << messages(q);
 }
 
+// ------------------------------------------------------------------ the Manim frame clock
+
+// Scene(frame_clock="manim") translates a Manim updater's dt as one step clip per root child,
+// the clips consecutive: dt = where(progress == 1, 0, frame period), value <- value + dt. Its
+// zero step on each child's first frame holds only if a clip's progress is exactly 1 at its
+// last sample and below 1 at every sample before, whatever its length in frames.
+TEST(StepBake, ProgressIsOneAtTheLastSampleOnly) {
+  const std::vector<std::int64_t> lengths = {1,   2,   3,    23,   24,   31,   32,   47,     122,
+                                             123, 245, 246, 1799, 1800, 1801, 9973, 108000, 108001};
+  for (const std::int64_t fps : {30, 60, 24}) {
+    SCOPED_TRACE(std::to_string(fps) + " fps");
+    Steps f(fps);
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> clips;  // (tracker, clip)
+    std::int64_t total = 0;
+    for (std::size_t n = 0; n < lengths.size(); ++n) {
+      const std::int64_t from = std::int64_t(n * 7 % 13);  // start frames other than 0 too
+      const auto x = f.tracker();
+      clips.emplace_back(x, f.value_step(x, f.span(from, lengths[n]), f.p(0), 0));  // records progress
+      total = std::max(total, from + lengths[n]);
+    }
+    f.finish(total);
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    for (std::size_t n = 0; n < lengths.size(); ++n) {
+      const std::int64_t N = lengths[n];
+      SCOPED_TRACE(std::to_string(N) + " frames");
+      const std::vector<double> v = samples_of(*b, f.track(clips[n].first, P::Value), clips[n].second);
+      ASSERT_EQ(v.size(), std::size_t(N + 1) * 2);
+      for (std::int64_t j = 1; j < N; ++j)
+        ASSERT_LT(v[std::size_t(j) * 2], 1.0) << "progress at sample " << j << " of " << N;
+      EXPECT_TRUE(same_bits(v[std::size_t(N) * 2], 1.0)) << "progress at the last sample is " << v[std::size_t(N) * 2];
+    }
+  }
+}
+
+/// SHA-256 of 64-bit words, each little-endian, in order.
+std::string sha256_hex(const std::vector<std::uint64_t>& words) {
+  std::vector<std::uint8_t> bytes;
+  bytes.reserve(words.size() * 8);
+  for (const std::uint64_t w : words)
+    for (int b = 0; b < 8; ++b) bytes.push_back(std::uint8_t(w >> (8 * b)));
+  std::string hex;
+  for (const std::uint8_t b : curve::sha256(bytes)) {
+    char two[3];
+    std::snprintf(two, sizeof two, "%02x", b);
+    hex += two;
+  }
+  return hex;
+}
+
+/// SHA-256 of doubles as little-endian IEEE-754 binary64, in order.
+std::string sha256_hex(const std::vector<double>& xs) {
+  std::vector<std::uint64_t> words;
+  for (const double x : xs) words.push_back(std::bit_cast<std::uint64_t>(x));
+  return sha256_hex(words);
+}
+
+std::string hexd(double x) {
+  char buf[40];
+  std::snprintf(buf, sizeof buf, "%a", x);
+  return buf;
+}
+
+// Manim 0.20.1's run of one dt updater across play 0.5 s, wait 0.5 s, play 0.5 s at 30 fps, as
+// Scene(frame_clock="manim") translates it: one step clip per root child, dt = where(progress == 1,
+// 0, j T - (j - 1) T), j = floor(elapsed / T + 0.5), T the frame period (the long run below says why
+// that form). The reference is Manim's own doubles: clock_hex.py
+// (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/, run in the pinned 0.20.1 venv)
+// reran clock.py's scene and wrote each frame's dt and accumulated dt as hex (clock_hex.out). A
+// child's first frame steps by 0, so frame k of child i holds about (k - i)/30; the engine's
+// values must equal Manim's bit for bit at every frame, and evaluation must show the bake.
+TEST(StepBake, ManimFrameClockAcrossPlayWaitPlay) {
+  // Manim's accumulated dt at each of the 45 frames, and its dt at a child's frames 0..14 (the
+  // same in each of the three 15-frame children).
+  static constexpr double manim[45] = {
+      0x0.0p+0,              0x1.1111111111111p-5,  0x1.1111111111111p-4,  0x1.999999999999ap-4,
+      0x1.1111111111111p-3,  0x1.5555555555555p-3,  0x1.999999999999ap-3,  0x1.ddddddddddddep-3,
+      0x1.1111111111111p-2,  0x1.3333333333333p-2,  0x1.5555555555555p-2,  0x1.7777777777777p-2,
+      0x1.999999999999ap-2,  0x1.bbbbbbbbbbbbcp-2,  0x1.ddddddddddddep-2,  0x1.ddddddddddddep-2,
+      0x1.0000000000000p-1,  0x1.1111111111111p-1,  0x1.2222222222222p-1,  0x1.3333333333333p-1,
+      0x1.4444444444444p-1,  0x1.5555555555555p-1,  0x1.6666666666666p-1,  0x1.7777777777777p-1,
+      0x1.8888888888888p-1,  0x1.9999999999999p-1,  0x1.aaaaaaaaaaaaap-1,  0x1.bbbbbbbbbbbbcp-1,
+      0x1.ccccccccccccdp-1,  0x1.ddddddddddddep-1,  0x1.ddddddddddddep-1,  0x1.eeeeeeeeeeeefp-1,
+      0x1.0000000000000p+0,  0x1.0888888888889p+0,  0x1.1111111111112p+0,  0x1.199999999999ap+0,
+      0x1.2222222222223p+0,  0x1.2aaaaaaaaaaacp+0,  0x1.3333333333334p+0,  0x1.3bbbbbbbbbbbcp+0,
+      0x1.4444444444444p+0,  0x1.4ccccccccccccp+0,  0x1.5555555555555p+0,  0x1.5dddddddddddep+0,
+      0x1.6666666666666p+0};
+  static constexpr double manim_dt[15] = {
+      0x0.0p+0,             0x1.1111111111111p-5, 0x1.1111111111111p-5, 0x1.1111111111112p-5,
+      0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111114p-5, 0x1.1111111111110p-5,
+      0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5,
+      0x1.1111111111118p-5, 0x1.1111111111110p-5, 0x1.1111111111110p-5};
+  Steps f(30);
+  const auto x = f.tracker();
+  const std::uint32_t children[3] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "wait 0.5 s"),
+                                     f.s.frames(15, "play 0.5 s")};
+  f.s.t().root = f.s.seq({children[0], children[1], children[2]});
+  const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+  const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+  std::uint32_t clips[3];
+  for (int i = 0; i < 3; ++i) clips[i] = f.s.step(x, P::Value, children[i], {(f.p(1) + dt).id, dt.id});
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::uint32_t t = f.track(x, P::Value);
+  const double period = FrameGrid::seconds(e->grid().frame_start(1));
+  double constant_sum = 0;  // the constant-period form: k - i additions of the period
+  int constant_apart = 0;
+  for (std::int64_t k = 0; k < 45; ++k) {
+    const std::int64_t i = k / 15, q = k - 15 * i;  // child i, its sample q
+    SCOPED_TRACE("frame " + std::to_string(k) + ", child " + std::to_string(i));
+    const std::vector<double> v = samples_of(*b, t, clips[i]);
+    ASSERT_EQ(v.size(), 16u * 2);
+    const double baked = v[std::size_t(q) * 2], baked_dt = v[std::size_t(q) * 2 + 1];
+    EXPECT_TRUE(same_bits(baked, manim[k])) << "engine " << hexd(baked) << ", Manim " << hexd(manim[k]);
+    EXPECT_TRUE(same_bits(baked_dt, manim_dt[q])) << "dt: engine " << hexd(baked_dt) << ", Manim " << hexd(manim_dt[q]);
+    const double shown = e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0];
+    EXPECT_TRUE(same_bits(shown, baked)) << "evaluated " << hexd(shown) << ", baked " << hexd(baked);
+    if (q > 0) constant_sum += period;
+    constant_apart += !same_bits(constant_sum, manim[k]);
+  }
+  EXPECT_EQ(constant_apart, 22) << "frames where a constant-period sum differs from Manim's (clock_hex.out)";
+}
+
+// Manim hands an updater dt = t_q - t_{q-1} over np.arange's times, not a constant period, and its
+// accumulated sum drifts from a sum of 1/30 by thousands of ulp over a long scene: enough that a
+// timer `acc >= n` fires a frame apart from Manim's at 313 of 600 whole seconds. Written with the
+// step clip's parameters, dt = j T - (j - 1) T, j = floor(elapsed / T + 0.5), T the frame period,
+// is Manim's arithmetic; one step clip per root child, 0 at progress 1 (the child's last sample,
+// so the zero step lands on the next child's first frame).
+//
+// The reference is Manim's own run, not a formula: drift_hex.py (beside drift.py in
+// docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/, run in the pinned 0.20.1 venv)
+// reran drift.py's scene, six children, 18,026 frames at 30 fps, and wrote every frame's dt and
+// accumulated dt as hex doubles (drift_hex.out). Embedded here: the frame count, each child's
+// frames, SHA-256 of the 18,026 dt doubles and of the 18,026 accumulated doubles (each as little-endian binary64 in
+// frame order), spot values, and SHA-256 of the frames where `acc >= n` first holds (int64 LE).
+//
+// On a mismatch the test says where: it recomputes Manim's values by the np.arange rule
+// (numpy fills arange(0, r, step) as start + i * delta, start 0 and delta fl(step), so
+// t_q = fl(q T); dt_q = t_q - t_{q-1}, 0 on a child's first frame), which drift_hex.py found
+// bit-identical to Manim's at every frame here, and names the first frame that differs with
+// both hex values. The digests are the reference; the rule only locates a difference.
+//
+// Architecture: every double the engine produces here comes from single IEEE operations: the
+// period is FrameGrid::seconds(23,520,000 Flicks) = 23520000.0 / 705600000.0, the correctly
+// rounded 1/30 (Python's 1/30, 0x1.1111111111111p-5, asserted below); elapsed is the same
+// division of local Flicks; then a division, an add, floor, two products, a difference and the
+// sum. cmake/Palladion.cmake compiles all C and C++ with -ffp-contract=off -fno-fast-math (root
+// I3), so no product is fused into the difference. A host that fused a multiply-add, or rounded
+// elapsed / T or j T differently, would change some double and with it a digest: this test then
+// fails by name on that host (it runs on arm64 here and on x86-64 in the gate's unit job).
+TEST(StepBake, ManimFrameClockBitIdenticalOverALongRun) {
+  constexpr std::int64_t kFrames = 18026;
+  constexpr std::int64_t kChildren[6] = {15, 15, 15, 6000, 3002, 8979};  // play .5, wait .5, play .5, play 200,
+                                                                         // wait 100.05, play 299.3
+  const std::string kManimDt = "146103f23ab09c8a6a40703a058df01828cba20a46ac1f633d6ecd5cefe69be7";
+  const std::string kManimAcc = "8cae57c63be5097ee5d188c5a46dc8f14dbd85440a79711106226050fa37856d";
+  const std::string kManimFired = "e66cc8c023f0b3cb67aca0dd317415fa7a14f50481a51ac309b6317d729166aa";
+  struct Spot {
+    std::int64_t k;
+    double dt, acc;
+  };
+  const Spot kSpots[] = {{0, 0x0.0p+0, 0x0.0p+0},
+                         {1, 0x1.1111111111111p-5, 0x1.1111111111111p-5},
+                         {14, 0x1.1111111111110p-5, 0x1.ddddddddddddep-2},
+                         {15, 0x0.0p+0, 0x1.ddddddddddddep-2},
+                         {16, 0x1.1111111111111p-5, 0x1.0000000000000p-1},
+                         {44, 0x1.1111111111110p-5, 0x1.6666666666666p+0},
+                         {45, 0x0.0p+0, 0x1.6666666666666p+0},
+                         {46, 0x1.1111111111111p-5, 0x1.6eeeeeeeeeeefp+0},
+                         {6044, 0x1.1111111111000p-5, 0x1.92bbbbbbbbbb3p+7},
+                         {6045, 0x0.0p+0, 0x1.92bbbbbbbbbb3p+7},
+                         {6046, 0x1.1111111111111p-5, 0x1.92cccccccccc4p+7},
+                         {9046, 0x1.1111111111000p-5, 0x1.2d6666666650cp+8},
+                         {9047, 0x0.0p+0, 0x1.2d6666666650cp+8},
+                         {9048, 0x1.1111111111111p-5, 0x1.2d6eeeeeeed95p+8},
+                         {18025, 0x1.1111111110000p-5, 0x1.2c55555554fc4p+9}};
+
+  Steps f(30);
+  const auto clock = f.tracker(), timer = f.tracker(), constant_timer = f.tracker();
+  std::vector<std::uint32_t> children;
+  for (const std::int64_t n : kChildren) children.push_back(f.s.frames(n));
+  f.s.t().root = f.s.seq(children);
+  const E last = eq(f.p(0), f.c(1)), T = f.p(4);
+  const E j = floor(f.p(3) / T + 0.5);
+  const E dt = select(last, f.c(0), j * T - (j - 1.0) * T);
+  const E acc = f.p(1) + dt, constant_acc = f.p(1) + select(last, f.c(0), T);
+  // A timer counting whole seconds crossed: its count steps from n - 1 to n where acc >= n first holds.
+  auto count = [&](E a) { return f.p(2) + select(lt(a, f.p(2) + 1.0), f.c(0), f.c(1)); };
+  std::vector<std::uint32_t> clock_clips, timer_clips, constant_clips;
+  for (const std::uint32_t iv : children) {
+    clock_clips.push_back(f.s.step(clock, P::Value, iv, {acc.id, dt.id}));
+    timer_clips.push_back(f.s.step(timer, P::Value, iv, {acc.id, count(acc).id}));
+    constant_clips.push_back(f.s.step(constant_timer, P::Value, iv, {constant_acc.id, count(constant_acc).id}));
+  }
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const double period = FrameGrid::seconds(e->grid().frame_start(1));
+  EXPECT_TRUE(same_bits(period, 1.0 / 30)) << hexd(period);
+  EXPECT_TRUE(same_bits(period, 0x1.1111111111111p-5)) << hexd(period);
+
+  // A tracker's component at every absolute frame: frame k of child i shows its clip's sample k - start.
+  auto per_frame = [&](std::uint32_t node, const std::vector<std::uint32_t>& clips, std::uint32_t component) {
+    std::vector<double> out;
+    for (std::size_t i = 0; i < clips.size(); ++i) {
+      const std::vector<double> v = samples_of(*b, f.track(node, P::Value), clips[i]);
+      EXPECT_EQ(v.size(), std::size_t(kChildren[i] + 1) * 2);
+      for (std::int64_t q = 0; q < kChildren[i] && std::size_t(q * 2 + component) < v.size(); ++q)
+        out.push_back(v[std::size_t(q) * 2 + component]);
+    }
+    return out;
+  };
+  const std::vector<double> engine_dt = per_frame(clock, clock_clips, 1), engine_acc = per_frame(clock, clock_clips, 0);
+  ASSERT_EQ(std::int64_t(engine_dt.size()), kFrames);
+  ASSERT_EQ(std::int64_t(engine_acc.size()), kFrames);
+
+  // Manim's values by the np.arange rule, to locate a difference only.
+  std::vector<double> rule_dt, rule_acc;
+  double sum = 0;
+  for (const std::int64_t n : kChildren)
+    for (std::int64_t q = 0; q < n; ++q) {
+      const double d = q == 0 ? 0.0 : double(q) * period - double(q - 1) * period;
+      rule_dt.push_back(d);
+      rule_acc.push_back(sum += d);
+    }
+  auto first_difference = [&](const std::vector<double>& engine, const std::vector<double>& rule, const char* what) {
+    for (std::int64_t k = 0; k < kFrames; ++k)
+      if (!same_bits(engine[std::size_t(k)], rule[std::size_t(k)]))
+        return std::string(what) + " first differs at frame " + std::to_string(k) + ": engine " +
+               hexd(engine[std::size_t(k)]) + ", the np.arange rule " + hexd(rule[std::size_t(k)]);
+    return std::string(what) + " equals the np.arange rule at every frame";
+  };
+  const std::string rule_note = sha256_hex(rule_dt) == kManimDt && sha256_hex(rule_acc) == kManimAcc
+                                    ? " (the rule's digests equal Manim's on this host)"
+                                    : " (the rule's own digests differ from Manim's on this host)";
+  EXPECT_EQ(sha256_hex(engine_dt), kManimDt) << first_difference(engine_dt, rule_dt, "dt") << rule_note;
+  EXPECT_EQ(sha256_hex(engine_acc), kManimAcc) << first_difference(engine_acc, rule_acc, "accumulated dt") << rule_note;
+  for (const Spot& s : kSpots) {
+    EXPECT_TRUE(same_bits(engine_dt[std::size_t(s.k)], s.dt))
+        << "dt at frame " << s.k << ": engine " << hexd(engine_dt[std::size_t(s.k)]) << ", Manim " << hexd(s.dt);
+    EXPECT_TRUE(same_bits(engine_acc[std::size_t(s.k)], s.acc))
+        << "accumulated dt at frame " << s.k << ": engine " << hexd(engine_acc[std::size_t(s.k)]) << ", Manim "
+        << hexd(s.acc);
+  }
+
+  // The timer: the frame where its count reaches n, for each whole second n.
+  auto fired = [&](std::uint32_t node, const std::vector<std::uint32_t>& clips) {
+    const std::vector<double> c = per_frame(node, clips, 1);
+    std::vector<std::int64_t> out;
+    for (std::size_t k = 1; k < c.size(); ++k)
+      if (c[k] != c[k - 1]) out.push_back(std::int64_t(k));
+    return out;
+  };
+  const std::vector<std::int64_t> form = fired(timer, timer_clips), constant = fired(constant_timer, constant_clips);
+  ASSERT_EQ(form.size(), 600u);
+  ASSERT_EQ(constant.size(), 600u);
+  const std::vector<std::uint64_t> frames(form.begin(), form.end());  // as int64 LE
+  EXPECT_EQ(sha256_hex(frames), kManimFired) << "the form's timer fires apart from Manim's";
+  std::size_t apart = 0;
+  for (std::size_t n = 0; n < form.size(); ++n) apart += form[n] != constant[n];
+  EXPECT_EQ(apart, 313u) << "seconds where a constant-period sum's timer fires apart from Manim's";
+}
+
+// The first child of a span under Scene(frame_clock="manim") (the frame-clock plan, section 5's
+// boundary rows): Manim calls an updater once with dt = 0 before the span's first frame is
+// written (attach_first_frame.out: (0, 1, 1) at the scene's start). Form (2), at t = 0: the
+// property's base is the updater traced once over its authored value with dt = 0, its reads of
+// other nodes kept live, and the step clip from t = 0 has no predecessor, so its v[0] is that base
+// taken at frame 0 with the read evaluated there (captures.cpp's ClipGraph::plan Start). Here the
+// updater is fn(v, r, dt) = v / 2 + r + dt over a tracker a tween moves from 1.5, with Manim's dt
+// (the form of the long run above).
+//
+// "Evaluated there" is state 2 of instant 0 (captures.h): a clip of positive length that starts at
+// 0 is not yet active, so the read sees the tracker's value before the tween. Manim's call reads
+// the tween at alpha 0. The two agree where the tween starts from the value in force (the first
+// case, a ValueTracker's own animation), and part where an animation starting at frame 0 has an
+// authored start of its own (the second case: Manim's call would read 1.5): what form (2) writes
+// against.
+TEST(StepBake, ManimFrameClockFirstChildAtTheStartReadsLive) {
+  for (const double before : {1.5, 0.25}) {  // the tracker's value before its tween from 1.5
+    SCOPED_TRACE("the tracker's value before its tween: " + std::to_string(before));
+    Steps f(30);
+    const auto t = f.tracker(before), x = f.tracker();
+    const std::uint32_t children[2] = {f.s.frames(15, "play 0.5 s"), f.s.frames(15, "play 0.5 s")};
+    f.s.t().root = f.s.seq({children[0], children[1]});
+    f.s.tween(t, P::Value, children[0], constant({1.5, 0}), constant({4.5, 0}));
+    const auto r = f.read_index(t);
+    auto fn = [&](E v, E dt) { return v * 0.5 + f.read(r) + dt; };
+    f.value(x, fn(f.c(0.5), f.c(0)));  // the authored 0.5, the updater applied once with dt = 0
+    const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+    const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+    std::uint32_t clips[2];
+    for (int i = 0; i < 2; ++i) clips[i] = f.s.step(x, P::Value, children[i], {fn(f.p(1), dt).id, f.p(2).id});
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    const std::uint32_t track = f.track(x, P::Value);
+    const std::vector<double> first = samples_of(*b, track, clips[0]), second = samples_of(*b, track, clips[1]);
+    ASSERT_EQ(first.size(), 16u * 2);
+    ASSERT_EQ(second.size(), 16u * 2);
+    const double want = 0.5 * 0.5 + before + 0.0;  // fn(authored, the read at t = 0 in state 2, 0)
+    EXPECT_TRUE(same_bits(first[0], want)) << "v[0] " << hexd(first[0]) << ", fn over the read " << hexd(want);
+    auto e = evaluator(*b);
+    ASSERT_TRUE(e);
+    const double shown = e->evaluate(0).nodes[x].properties[std::size_t(P::Value)][0];
+    EXPECT_TRUE(same_bits(shown, want)) << "frame 0 shows " << hexd(shown);
+    EXPECT_TRUE(same_bits(second[0], first[30])) << "the second child starts from the first's v[N]";
+    // Each later sample is the updater over the sample before, the read taken at its own frame.
+    for (int i = 0; i < 2; ++i) samples_equal_evaluation(*b, {track, clips[i], {{r, false}}});
+  }
+}
+
+// Form (3), the fallback where form (1)'s clip from f0 - 1 meets PROPERTY_CONFLICT (a play that
+// animates the property ends at f0, the attachment's frame): the span's first step applies fn twice,
+// first with dt = 0, as where(elapsed < 1.5 T, fn(fn(v, 0), dt), fn(v, dt)). Frame f0 shows the value
+// before the first call, a one-frame named difference (the plan's section 10); from f0 + 1 on, every
+// frame equals Manim's: m[f0] = fn(v, 0), m[k] = fn(m[k - 1], dt_k), dt_k = q T - (q - 1) T over
+// np.arange's times (attach_first_frame.out: mid-scene (5, 1, 0) then (6, 1, 1)).
+TEST(StepBake, ManimFrameClockFirstChildMidSceneFallback) {
+  constexpr std::int64_t kF0 = 15, kN = 15;
+  auto make = [&](Steps& f, bool early) {
+    const auto x = f.tracker(0.25);
+    const std::uint32_t played = f.s.frames(kF0, "play animating x");
+    const std::uint32_t after = early ? f.s.frames(kN + 1, "form (1): from f0 - 1") : f.s.frames(kN, "play after");
+    f.s.t().root = early ? f.s.par({played, f.s.seq({f.s.frames(kF0 - 1), after})}) : f.s.seq({played, after});
+    f.s.tween(x, P::Value, played, constant({0.25, 0}), constant({3, 0}));
+    auto fn = [&](E v, E dt) { return v * 0.5 + 1.0 + dt; };
+    const E T = f.p(4), j = floor(f.p(3) / T + 0.5);
+    const E dt = select(eq(f.p(0), f.c(1)), f.c(0), j * T - (j - 1.0) * T);
+    const E step = early ? fn(f.p(1), dt) : select(lt(f.p(3), T * 1.5), fn(fn(f.p(1), f.c(0)), dt), fn(f.p(1), dt));
+    return std::pair{x, f.s.step(x, P::Value, after, {step.id, f.p(2).id})};
+  };
+  {  // form (1) here: its first frame is the play's last, where the tween writes the property
+    Steps f(30);
+    make(f, true);
+    ir::Diagnostics d;
+    EXPECT_FALSE(build_steps(f, d));
+    EXPECT_TRUE(d.contains("PROPERTY_CONFLICT")) << messages(d);
+  }
+  Steps f(30);
+  const auto [x, clip] = make(f, false);
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::vector<double> v = samples_of(*b, f.track(x, P::Value), clip);
+  ASSERT_EQ(v.size(), std::size_t(kN + 1) * 2);
+  const double T = FrameGrid::seconds(e->grid().frame_start(1));
+  auto fn = [](double s, double dt) { return s * 0.5 + 1.0 + dt; };
+  auto shown = [&](std::int64_t k) { return e->evaluate(e->grid().frame_start(k)).nodes[x].properties[std::size_t(P::Value)][0]; };
+  EXPECT_TRUE(same_bits(v[0], 3.0)) << "v[0] " << hexd(v[0]);
+  EXPECT_TRUE(same_bits(shown(kF0), 3.0)) << "frame f0 shows " << hexd(shown(kF0)) << ", the unstepped value";
+  double manim = fn(3.0, 0.0);  // Manim's frame f0: the first call, with dt = 0
+  EXPECT_FALSE(same_bits(shown(kF0), manim)) << "the named difference at f0 does not show here";
+  for (std::int64_t q = 1; q < kN; ++q) {
+    manim = fn(manim, double(q) * T - double(q - 1) * T);
+    SCOPED_TRACE("frame f0 + " + std::to_string(q));
+    EXPECT_TRUE(same_bits(v[std::size_t(q) * 2], manim)) << "engine " << hexd(v[std::size_t(q) * 2]) << ", Manim " << hexd(manim);
+    EXPECT_TRUE(same_bits(shown(kF0 + q), manim)) << "evaluated " << hexd(shown(kF0 + q)) << ", Manim " << hexd(manim);
+  }
+  // The last sample is the zero step, on the next child's first frame.
+  EXPECT_TRUE(same_bits(v[std::size_t(kN) * 2], fn(manim, 0.0))) << hexd(v[std::size_t(kN) * 2]);
+}
+
 // ------------------------------------------------------------------ property 6's fixture
 
 TEST(StepBake, ArithmeticOnlyFixture) {
@@ -1014,6 +1390,409 @@ TEST(StepBake, ArithmeticOnlyFixture) {
   auto built = built_of(std::move(*x));
   ASSERT_TRUE(built);
   std::printf("step-clip cross-host fixture: package %s\n", built->container->package_hash.hex().c_str());
+}
+
+
+// ------------------------------------------------------------------ a constant table read at the step's frame
+
+// A StepClip that plays back a table computed elsewhere (a per-frame bake made in Python, say)
+// reads it at its own frame index, j = floor(elapsed / period + 0.5) from the step's own params.
+// Sampled's rule (expr_ops.cpp sampled_value) takes s = (x - lo) / (hi - lo) * (n - 1): over
+// [0, 2^m] with 2^m + 1 samples both the quotient and the product are exact, so s = j, f = +0
+// and the read is a + 0 * (b - a), which is a bit for bit except for a = -0 with b - a >= +0
+// (-0 + +0 = +0). Over a domain whose length is not a power of two s can miss j by an ulp and
+// the read mixes in the next sample. The table's non-finite samples, and neighbours whose
+// difference overflows, are refused by the build (resources.cpp sampled_expression_problem), so
+// the NaN 0 * (b - a) would give cannot reach a step.
+//
+// Alignment: sample s_j, j >= 1, is the step at frame f0 + j, whose elapsed seconds are j frame
+// periods, so it reads table index j; s_0 is the property's value at f0, here its base value,
+// set to the table's sample 0. A clip of N < 2^m frames pads the table with its last sample.
+
+/// A sampled table added to a package as one resource, its samples by (index, component).
+struct Table {
+  std::uint32_t dims = 1;
+  std::vector<double> v;
+  std::uint32_t resource = 0;
+  std::shared_ptr<const SampledTable> table;
+  double at(std::size_t j, std::uint32_t c) const { return v[j * dims + c]; }
+};
+
+Table add_table(Package& s, double lo, double hi, std::uint32_t dims, std::vector<double> v) {
+  Table t;
+  t.dims = dims;
+  t.v = std::move(v);
+  std::vector<std::uint8_t> bytes = sampled_function(lo, hi, dims, t.v);
+  const auto parsed = sampled_table(bytes);
+  if (parsed) t.table = std::make_shared<const SampledTable>(*parsed);
+  t.resource = s.resource(std::move(bytes));
+  return t;
+}
+
+/// A clip's step that reads `t` at its own frame index: one Sampled node per component of a
+/// property of `dims` components, all on the one table.
+std::vector<std::uint32_t> table_step(Steps& f, const Table& t, std::uint32_t dims) {
+  const E j = floor(f.p(dims + 1) / f.p(dims + 2) + 0.5);
+  std::vector<std::uint32_t> out;
+  for (std::uint32_t c = 0; c < dims; ++c) out.push_back(f.s.b.sampled(t.table, t.resource, j, c).id);
+  return out;
+}
+
+/// Random finite samples from `seed`, by bit pattern so that every host draws the same: any
+/// sign, any biased exponent up to 2045 (|v| < 2^1022, so a neighbour's difference stays
+/// finite), subnormals included; every fourth sample an ordinary number in [1, 2) times a sign,
+/// beside which its neighbours differ wildly in magnitude. Never -0 (the known exception).
+std::vector<double> random_samples(std::size_t count, std::uint64_t seed) {
+  std::mt19937_64 g(seed);
+  std::vector<double> v(count);
+  for (std::size_t k = 0; k < count; ++k) {
+    const std::uint64_t r = g(), sign = r >> 63, mantissa = g() & ((std::uint64_t(1) << 52) - 1);
+    std::uint64_t exponent = k % 4 == 3 ? 1023 : (g() % 2046);
+    std::uint64_t bits = (sign << 63) | (exponent << 52) | mantissa;
+    if ((bits << 1) == 0) bits = 1;  // a zero becomes the smallest subnormal
+    v[k] = std::bit_cast<double>(bits);
+  }
+  return v;
+}
+
+/// The bake of a step clip, as playback reads it.
+const S::BakedTrackData* baked_of(const Built& b, std::uint32_t track, std::uint32_t clip) {
+  const S::ScenePackage& pkg = *b.container->package();
+  const auto* rows = pkg.baked() ? pkg.baked()->tracks() : nullptr;
+  for (std::uint32_t k = 0; rows && k < rows->size(); ++k)
+    if (const S::BakedTrack* row = rows->Get(k); row->track() == track && row->clip() == clip)
+      return flatbuffers::GetRoot<S::BakedTrackData>(b.container->resource(row->data()->index()).data());
+  return nullptr;
+}
+
+/// What one clip should give: samples 0..n of `t`, `dims` components each.
+struct Want {
+  std::string name;
+  std::uint32_t track = 0, clip = 0;
+  P property = P::Translation;
+  std::int64_t n = 0;
+  const Table* t = nullptr;
+};
+
+/// The clip's baked samples and its playback by sample_step at whole frames, bit for bit
+/// against the table's samples 0..n; the mismatches counted, the first few named.
+void bakes_the_table(const Built& b, const Want& w) {
+  SCOPED_TRACE(w.name);
+  const std::uint32_t dims = property_info(w.property)->components;
+  const S::BakedTrackData* data = baked_of(b, w.track, w.clip);
+  ASSERT_NE(data, nullptr);
+  ASSERT_EQ(data->dims(), dims);
+  ASSERT_EQ(data->values()->size(), std::size_t(w.n + 1) * dims);
+  std::size_t baked_misses = 0, played_misses = 0;
+  std::array<double, 4> out{};
+  for (std::int64_t j = 0; j <= w.n; ++j) {
+    sample_step(*data, w.property, j * data->step(), std::span<double>(out.data(), dims));
+    for (std::uint32_t c = 0; c < dims; ++c) {
+      const double want = w.t->at(std::size_t(j), c), got = data->values()->Get(std::uint32_t(j * dims + c));
+      if (!same_bits(got, want) && ++baked_misses <= 5)
+        ADD_FAILURE() << "sample " << j << " component " << c << ": baked " << got << ", table " << want;
+      if (!same_bits(out[c], want) && ++played_misses <= 5)
+        ADD_FAILURE() << "played at frame " << j << " component " << c << ": " << out[c] << ", table " << want;
+    }
+  }
+  EXPECT_EQ(baked_misses, 0u);
+  EXPECT_EQ(played_misses, 0u);
+}
+
+/// Translation and Visible stepped on one node in one order group (one updater's writes), and
+/// a z_index on another at a lower order starting at frame 3 (a padded table); each read at
+/// its frame index from a table of 2^m + 1 samples over [0, 2^m]. The scene evaluator also
+/// shows the samples for the smallest table.
+void exact_form(std::uint32_t m) {
+  SCOPED_TRACE("2^" + std::to_string(m) + " + 1 samples");
+  const std::int64_t n = std::int64_t(1) << m, late = 3, nz = n - late;
+  const double hi = double(n);
+  Steps f;
+  const auto a = f.s.path(0, unit_square()), z = f.s.path(0, unit_square());
+  const Table tt = add_table(f.s, 0, hi, 3, random_samples(std::size_t(n + 1) * 3, 0x9e3779b97f4a7c15ull + m));
+  const Table tv = add_table(f.s, 0, hi, 1, random_samples(std::size_t(n + 1), 0x2545f4914f6cdd1dull + m));
+  std::vector<double> zs = random_samples(std::size_t(nz + 1), 0x5851f42d4c957f2dull + m);
+  zs.resize(std::size_t(n + 1), zs.back());  // padded with the last sample
+  const Table tz = add_table(f.s, 0, hi, 1, std::move(zs));
+  ASSERT_TRUE(tt.table && tv.table && tz.table);
+  f.s.base(a, P::Translation, constant({tt.at(0, 0), tt.at(0, 1), tt.at(0, 2)}));
+  f.s.base(a, P::Visible, constant({tv.at(0, 0)}));
+  f.s.base(z, P::ZIndex, constant({tz.at(0, 0)}));
+  const auto ct = f.s.step(a, P::Translation, f.span(0, n), table_step(f, tt, 3), 1);
+  const auto cv = f.s.step(a, P::Visible, f.span(0, n), table_step(f, tv, 1), 1);
+  const auto cz = f.s.step(z, P::ZIndex, f.span(late, nz), table_step(f, tz, 1), 0);
+  f.finish(n);
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  const std::vector<Want> wants{{"translation", f.track(a, P::Translation), ct, P::Translation, n, &tt},
+                                {"visible", f.track(a, P::Visible), cv, P::Visible, n, &tv},
+                                {"z_index", f.track(z, P::ZIndex), cz, P::ZIndex, nz, &tz}};
+  for (const Want& w : wants) bakes_the_table(*b, w);
+  if (m > 4) return;
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  for (std::int64_t k = 0; k < n; ++k) {
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(k));
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_TRUE(same_bits(sc.nodes[a][P::Translation][c], tt.at(std::size_t(k), c))) << "frame " << k << " c " << c;
+    EXPECT_TRUE(same_bits(sc.nodes[a][P::Visible][0], tv.at(std::size_t(k), 0))) << "frame " << k;
+    if (k >= late) EXPECT_TRUE(same_bits(sc.nodes[z][P::ZIndex][0], tz.at(std::size_t(k - late), 0))) << "frame " << k;
+  }
+}
+
+TEST(StepBake, ConstantTableReadIsExact) {
+  for (std::uint32_t m : {4u, 14u, 17u}) exact_form(m);
+}
+
+TEST(StepBake, ConstantTableReadMissesOffAPowerOfTwo) {
+  // The same read over [0, 25] with 26 samples: (7 / 25) * 25 is 7 + 2^-50 and (14 / 25) * 25
+  // is 14 + 2^-49, so samples 7 and 14 mix in their next sample; every other sample is exact.
+  // The same samples padded to 33 over [0, 32] are exact everywhere.
+  std::vector<double> v(26);
+  for (std::size_t j = 0; j < v.size(); ++j) v[j] = double(j);
+  v[8] = 1e6;
+  v[15] = -1e6;
+  for (const bool power : {false, true}) {
+    SCOPED_TRACE(power ? "over [0, 32]" : "over [0, 25]");
+    Steps f;
+    const auto z = f.s.path(0, unit_square());
+    std::vector<double> samples = v;
+    if (power) samples.resize(33, v.back());
+    const Table t = add_table(f.s, 0, power ? 32 : 25, 1, samples);
+    ASSERT_TRUE(t.table);
+    f.s.base(z, P::ZIndex, constant({v[0]}));
+    const auto c = f.s.step(z, P::ZIndex, f.span(0, 25), table_step(f, t, 1));
+    f.finish(25);
+    auto b = must_build(f);
+    ASSERT_TRUE(b);
+    const std::vector<double> got = samples_of(*b, f.track(z, P::ZIndex), c);
+    ASSERT_EQ(got.size(), 26u);
+    std::vector<std::size_t> missed;
+    for (std::size_t j = 0; j < got.size(); ++j)
+      if (!same_bits(got[j], v[j])) missed.push_back(j);
+    EXPECT_EQ(missed, (power ? std::vector<std::size_t>{} : std::vector<std::size_t>{7, 14}));
+    if (!power) {
+      std::printf("over [0, 25]: sample 7 reads %.17g, sample 14 reads %.17g\n", got[7], got[14]);
+      EXPECT_FALSE(same_bits(got[7], 7.0));
+    }
+  }
+}
+
+TEST(StepBake, ConstantTableReadTurnsANegativeZeroBeforeALargerSamplePositive) {
+  // The known exception: a sample of -0 followed by one >= it reads back +0 (-0 + 0 * (b - a)
+  // with b - a >= +0 is -0 + +0); followed by a negative one it stays -0 (-0 + -0), and as the
+  // last sample (read at the domain's end, never interpolated) it stays -0.
+  constexpr std::int64_t n = 16;
+  std::vector<double> v = random_samples(std::size_t(n + 1) * 3, 7);
+  v[5 * 3 + 0] = -0.0, v[6 * 3 + 0] = 1.0;    // -0, then larger: +0
+  v[8 * 3 + 0] = -0.0, v[9 * 3 + 0] = -0.0;   // -0, then -0: +0
+  v[10 * 3 + 0] = -3.0;                       // so the second -0, then smaller: -0
+  v[10 * 3 + 1] = -0.0, v[11 * 3 + 1] = 0.0;  // -0, then +0: +0
+  v[12 * 3 + 1] = -0.0, v[13 * 3 + 1] = -1.0; // -0, then smaller: -0
+  v[n * 3 + 2] = -0.0;                        // the last: -0
+  Steps f;
+  const auto a = f.s.path(0, unit_square());
+  const Table t = add_table(f.s, 0, double(n), 3, v);
+  ASSERT_TRUE(t.table);
+  f.s.base(a, P::Translation, constant({v[0], v[1], v[2]}));
+  const auto c = f.s.step(a, P::Translation, f.span(0, n), table_step(f, t, 3));
+  f.finish(n);
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  const std::vector<double> got = samples_of(*b, f.track(a, P::Translation), c);
+  ASSERT_EQ(got.size(), std::size_t(n + 1) * 3);
+  std::vector<std::size_t> differ;
+  for (std::size_t k = 0; k < got.size(); ++k)
+    if (!same_bits(got[k], v[k])) differ.push_back(k);
+  EXPECT_EQ(differ, (std::vector<std::size_t>{5 * 3 + 0, 8 * 3 + 0, 10 * 3 + 1}));
+  for (std::size_t k : {5 * 3 + 0, 8 * 3 + 0, 10 * 3 + 1}) EXPECT_TRUE(same_bits(got[k], 0.0)) << k;
+  EXPECT_TRUE(same_bits(got[9 * 3 + 0], -0.0));
+  EXPECT_TRUE(same_bits(got[12 * 3 + 1], -0.0));
+  EXPECT_TRUE(same_bits(got[std::size_t(n) * 3 + 2], -0.0));
+}
+
+TEST(StepBake, ConstantTableWithANonFiniteNeighbourIsRefused) {
+  // A non-finite sample would make 0 * (b - a) NaN for its predecessor's read, and so would
+  // neighbours whose difference overflows; the build refuses either table before any step,
+  // so neither read reaches a bake.
+  struct Case {
+    const char* name;
+    double next;
+    double here;
+    const char* says;
+  };
+  const double inf = std::numeric_limits<double>::infinity();
+  for (const Case& x : {Case{"inf after a sample", inf, 1.0, "holds a sample that is not finite"},
+                        Case{"NaN after a sample", std::numeric_limits<double>::quiet_NaN(), 1.0,
+                             "holds a sample that is not finite"},
+                        Case{"a difference that overflows", 1.5e308, -1.5e308, "difference overflows"}}) {
+    SCOPED_TRACE(x.name);
+    Steps f;
+    const auto z = f.s.path(0, unit_square());
+    std::vector<double> v(17, 0.5);
+    v[4] = x.here;
+    v[5] = x.next;
+    const Table t = add_table(f.s, 0, 16, 1, v);
+    EXPECT_FALSE(t.table);
+    f.s.step(z, P::ZIndex, f.span(0, 16), table_step(f, t, 1));
+    f.finish(16);
+    ir::Diagnostics d;
+    EXPECT_FALSE(build_steps(f, d));
+    const std::string m = messages(d);
+    EXPECT_NE(m.find("PACKAGE_INVALID"), std::string::npos) << m;
+    EXPECT_NE(m.find(x.says), std::string::npos) << m;
+    EXPECT_EQ(m.find("STEP_NOT_FINITE"), std::string::npos) << m;
+  }
+}
+
+
+// ------------------------------------------------------------------ the first sample from an instant at the start
+
+// A StepClip starts from its predecessor's end value (tracks.h: the latest absolute writer
+// ending at or before its start, by latest end, then latest start), else the base value. So a
+// zero-length absolute constant Tween at the clip's start, from == to == table[0] (what the
+// SDK's instant writes emit: timeline/presence.py `node.tween(prop, start=v, to=v, during=step)`
+// over a beat of length 0), makes s_0 table[0] whatever the base value, and the step clip then
+// plays the table back exactly from there.
+
+/// What a first-sample scene holds besides the instant and the step clips.
+struct FirstSample {
+  std::int64_t f0 = 0;
+  bool prior = false;   // (a) a positive absolute clip of each property ending at f0
+  bool lower = false;   // (b) a lower-order step clip on another node starting at f0
+  int second = 0;       // a second instant of translation at f0: 1 equal value, 2 a different one
+  bool released = false;  // (f) the translation instant released
+};
+
+/// A zero-length interval at frame `from`, its length fixed.
+std::uint32_t instant_at(Steps& f, std::int64_t from) {
+  const std::uint32_t iv = f.s.frames(0);
+  f.roots.push_back(from == 0 ? iv : f.s.seq({f.s.frames(from), iv}));
+  return iv;
+}
+
+struct FirstSampleScene {
+  Steps f;
+  std::uint32_t a = 0, z = 0, ct = 0, cv = 0, cz = 0;
+  std::int64_t n = 0;
+  Table tt, tv, tz;
+};
+
+void first_sample_scene(FirstSampleScene& x, const FirstSample& w, std::uint32_t m) {
+  Steps& f = x.f;
+  x.n = std::int64_t(1) << m;
+  const double hi = double(x.n);
+  x.a = f.s.path(0, unit_square());
+  x.tt = add_table(f.s, 0, hi, 3, random_samples(std::size_t(x.n + 1) * 3, 0x9e3779b97f4a7c15ull + m + 100));
+  x.tv = add_table(f.s, 0, hi, 1, random_samples(std::size_t(x.n + 1), 0x2545f4914f6cdd1dull + m + 100));
+  // Base values unlike table[0].
+  f.s.base(x.a, P::Translation, constant({9.5, -8.25, 7.125}));
+  f.s.base(x.a, P::Visible, constant({0.375}));
+  const auto t0 = constant({x.tt.at(0, 0), x.tt.at(0, 1), x.tt.at(0, 2)});
+  const auto v0 = constant({x.tv.at(0, 0)});
+  if (w.prior) {  // ending at f0, writing something else
+    const auto iv = f.span(w.f0 - 3, 3);
+    f.s.tween(x.a, P::Translation, iv, constant({1, 2, 3}), constant({-4.5, 5.5, -6.5}));
+    f.s.tween(x.a, P::Visible, iv, constant({0.5}), constant({0.625}));
+  }
+  const std::uint32_t at = instant_at(f, w.f0);
+  const auto first = f.s.tween(x.a, P::Translation, at, t0, t0);
+  if (w.released) f.s.track(x.a, P::Translation).clips[first]->release = true;
+  f.s.tween(x.a, P::Visible, at, v0, v0);
+  if (w.second == 1) f.s.tween(x.a, P::Translation, instant_at(f, w.f0), t0, t0);
+  if (w.second == 2) {
+    // One ulp away: a value that differs in its bytes at all (equal_steps.h) is another write.
+    const double up = std::nextafter(x.tt.at(0, 0), std::numeric_limits<double>::infinity());
+    const auto other = constant({up, x.tt.at(0, 1), x.tt.at(0, 2)});
+    f.s.tween(x.a, P::Translation, instant_at(f, w.f0), other, other);
+  }
+  x.ct = f.s.step(x.a, P::Translation, f.span(w.f0, x.n), table_step(f, x.tt, 3), 1);
+  x.cv = f.s.step(x.a, P::Visible, f.span(w.f0, x.n), table_step(f, x.tv, 1), 1);
+  if (w.lower) {
+    x.z = f.s.path(0, unit_square());
+    x.tz = add_table(f.s, 0, hi, 1, random_samples(std::size_t(x.n + 1), 0x5851f42d4c957f2dull + m + 100));
+    f.s.base(x.z, P::ZIndex, constant({x.tz.at(0, 0)}));
+    x.cz = f.s.step(x.z, P::ZIndex, f.span(w.f0, x.n), table_step(f, x.tz, 1), 0);
+  }
+  f.finish(w.f0 + x.n);
+}
+
+/// The scene builds; every sample, s_0 included, is the table's, baked and played; and the
+/// scene evaluator shows table[0] at f0 and table[j] at f0 + j (for the small table).
+void first_sample_is_the_instants(const FirstSample& w, std::uint32_t m) {
+  SCOPED_TRACE("f0 " + std::to_string(w.f0) + (w.prior ? ", a clip ending at f0" : "") +
+               (w.lower ? ", a lower order" : "") + (w.second ? ", an equal second instant" : "") + ", 2^" +
+               std::to_string(m) + " + 1 samples");
+  FirstSampleScene x;
+  first_sample_scene(x, w, m);
+  Steps& f = x.f;
+  auto b = must_build(f);
+  ASSERT_TRUE(b);
+  std::vector<Want> wants{{"translation", f.track(x.a, P::Translation), x.ct, P::Translation, x.n, &x.tt},
+                          {"visible", f.track(x.a, P::Visible), x.cv, P::Visible, x.n, &x.tv}};
+  if (w.lower) wants.push_back({"z_index", f.track(x.z, P::ZIndex), x.cz, P::ZIndex, x.n, &x.tz});
+  for (const Want& y : wants) bakes_the_table(*b, y);
+  auto e = evaluator(*b);
+  ASSERT_TRUE(e);
+  const std::int64_t last = m > 4 ? 0 : x.n - 1;
+  for (std::int64_t j = 0; j <= last; ++j) {
+    const EvaluatedScene sc = e->evaluate(e->grid().frame_start(w.f0 + j));
+    for (std::uint32_t c = 0; c < 3; ++c)
+      EXPECT_TRUE(same_bits(sc.nodes[x.a][P::Translation][c], x.tt.at(std::size_t(j), c)))
+          << "frame f0 + " << j << " c " << c << ": " << sc.nodes[x.a][P::Translation][c];
+    EXPECT_TRUE(same_bits(sc.nodes[x.a][P::Visible][0], x.tv.at(std::size_t(j), 0)))
+        << "frame f0 + " << j << ": " << sc.nodes[x.a][P::Visible][0];
+  }
+}
+
+TEST(StepBake, FirstSampleFromAnInstantAtTheStart) {
+  for (std::uint32_t m : {4u, 14u}) first_sample_is_the_instants({}, m);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantBeatsAClipEndingThere) {  // (a), under a nonzero f0 (c)
+  first_sample_is_the_instants({.f0 = 5, .prior = true}, 4);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantBesideALowerOrder) {  // (b)
+  first_sample_is_the_instants({.lower = true}, 4);
+  first_sample_is_the_instants({.f0 = 5, .prior = true, .lower = true}, 4);
+}
+
+TEST(StepBake, FirstSampleFromAnInstantUnderANonzeroStart) {  // (c)
+  first_sample_is_the_instants({.f0 = 5}, 4);
+  first_sample_is_the_instants({.f0 = 7}, 14);
+}
+
+TEST(StepBake, FirstSampleFromTwoEqualInstantsIsOneWrite) {  // (e)
+  first_sample_is_the_instants({.second = 1}, 4);
+  first_sample_is_the_instants({.f0 = 5, .second = 1}, 4);
+}
+
+/// The build's refusal of a first-sample scene, its messages.
+std::string first_sample_refusal(const FirstSample& w) {
+  FirstSampleScene x;
+  first_sample_scene(x, w, 4);
+  ir::Diagnostics d;
+  EXPECT_FALSE(build_steps(x.f, d));
+  return messages(d);
+}
+
+TEST(StepBake, FirstSampleFromTwoDifferentInstantsIsAmbiguous) {  // (d)
+  for (std::int64_t f0 : {0, 5}) {
+    const std::string m = first_sample_refusal({.f0 = f0, .second = 2});
+    EXPECT_NE(m.find("AMBIGUOUS_PREDECESSOR: "), std::string::npos) << m;
+    EXPECT_NE(m.find("both end last before it and neither comes first"), std::string::npos) << m;
+    std::printf("two different instants at f0 = %lld:\n%s", static_cast<long long>(f0), m.c_str());
+  }
+}
+
+TEST(StepBake, FirstSampleFromAReleasedInstantIsRefused) {  // (f)
+  for (std::int64_t f0 : {0, 5}) {
+    const std::string m = first_sample_refusal({.f0 = f0, .released = true});
+    EXPECT_NE(m.find("PACKAGE_INVALID: "), std::string::npos) << m;
+    EXPECT_NE(m.find("is released and solves to zero length"), std::string::npos) << m;
+    std::printf("a released instant at f0 = %lld:\n%s", static_cast<long long>(f0), m.c_str());
+  }
 }
 
 }  // namespace

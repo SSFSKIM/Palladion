@@ -43,12 +43,24 @@ struct PathOpsPrep {
   /// The last path drawn, kept for a source and values that repeat (a static or held trim).
   struct Cache;
   std::shared_ptr<Cache> cache;
+  /// The spline of each constant source the operations cut (C3 V7's lift 1; prepare_ops_source):
+  /// made at prepare and only read after it, so the threads that evaluate frames share it unlocked.
+  struct SourceSpline;
+  struct PreparedSource {
+    std::shared_ptr<const EvaluatedPath> source;  // held, so its address names it
+    std::shared_ptr<const SourceSpline> spline;
+  };
+  std::vector<PreparedSource> sources;
 };
 bool prepare_path_ops(const PathOpsSpec& spec, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
 /// A Path2D's: its dash checked (PACKAGE_INVALID), then the spec of its trim mode and dash.
 bool prepare_path_ops(const schema::Path2D& path, const schema::Node& node, bool tracked, PathOpsPrep& out,
                       const std::string& node_name, std::int32_t node_index, ir::Diagnostics& diagnostics);
+/// Makes, after prepare_path_ops, the spline (and the arc lengths the operations read) of `source`, a
+/// path the evaluator holds for its life (a path resource's points): apply_path_ops given that
+/// object cuts it without making them again at each instant its trim changes.
+void prepare_ops_source(PathOpsPrep& ops, std::shared_ptr<const EvaluatedPath> source);
 /// Whether `node` draws as its source at this instant: no path operation, or no dash and a range
 /// [TrimStart, TrimEnd] with TrimStart <= 0 and TrimEnd >= 1 (a NaN end is never that).
 /// apply_path_ops then returns the source itself, and a path resource is drawn by its hash.

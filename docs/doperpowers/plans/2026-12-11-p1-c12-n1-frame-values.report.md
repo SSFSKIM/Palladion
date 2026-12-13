@@ -197,3 +197,461 @@ Not yet. #284 is open and `K5.d` is on its local branch only, so neither fixture
 - `scene3_steps` ignored a kernel's per-step `params`: a kernel surface whose model held and whose params differed per step counted 1. It now counts `params.size() / leaf_count`, and `SceneSteps` has the case at one and two slices.
 - `Writer::card` gave a Tier-1 draw the scene's `time`, which for the resident scene is frame 0's: it now gives the frame's first instant, as `Realizer` gives `scenes_[0]`'s. The constant-unresolved-plot fixture gained an in-world card variant; with the old line restored, that variant fails the comparison with the oracle (`verify` reports differences in its modes), and it passes with the fix.
 - Rerun on `palladion-cpu` after the fixes: `ctest --preset release -R pld_scene` 3 of 3 (corpus 7.2 s); sanitize `ctest --test-dir build/sanitize -R pld_scene` 3 of 3 (corpus 49 s); no new warning.
+
+## M3 — Records kept between frames, generators and memos, threads, opening, L2
+
+Grounded on `c67ba55e2` (main with the twenty-second landing) for every mirrored file, through the merge `26bd3da5e`. Earlier merges of `origin/main`: `2524c95a1` (`ab7047aa8`) and `0ae0c84ff` (`7a4a3a35a`), both docs only; `2739ff554` with the twenty-first landing (`2ab1ed0bb`). Across `2ab1ed0bb`, `D2`'s files, `cpp/ir`, `cpp/scene` and the kit headers were unchanged, and `cpp/eval` changed only in `tests/lattice_lines_test.cpp`: no mirrored region changed. Its `cpp/curve/stroke.{h,cpp}` (K5.f) is not used by `N1`. Its `python/palladion/timeline` change (AD17 stage A) builds the example packages, so they were rebuilt before the final `--all-modes` run: the five examples, `static_paths`, both `read_leaf` packages and `W-math` came out byte for byte the same (`.pldn` and `.wire`), so no package hash moved. The glyph tilings and the sparse, pan and zoom fixtures are written by C++ tests and do not go through the SDK.
+
+The twenty-second landing (`26bd3da5e`, made by the dispatching session; three conflicts, all under `cpp/eval/`, each keeping both sides) does change mirrored regions:
+- `frame_snapshot.cpp`, `D2`a, gets `K5.d`'s re-based form. `N1` carries it in `M3b`; until then a guard refuses such a frame by name (below).
+- `scene.cpp`, `reads.cpp` and `captures.cpp`, `D2`b and c, get the step clip's playback, its cases in the clip graph and captures, and `Leave::shows`. Those reach only the step stage, which `N1` does not create (default `EvaluatorOptions`), and a StepClip's playback, which `N1` inherits by linking. `static_path.cpp`, `run_geometry` and the geometry case of `run_step` are unchanged apart from entry 15's own lines.
+- `cpp/ir`'s own verifier limit (#291, `ir/verifier.h`) removes `D15`'s need (below).
+- `#296` and `#297` touch no C++.
+
+Entry 15 is two commits that go together for `cpp/eval/`'s owner: `6f2a728f7` (cherry-picked from `cc99ffdbc`, with "DRAFT" dropped from the subject) and `f0804522c` (its remedy, cherry-picked by the dispatching session). Both touch only `cpp/eval/`. The first gives the step functions a private view, `StepScene` in `scene_impl.h`, over a whole scene or one that owns a subset of the nodes. The second builds that view once per `evaluate`, and `run_step` calls a file-local `base_value_of`, because callgrind showed the first costing +5.4% instructions a frame on the whole-scene path. The coordinator's entry-15 agent measured the pair (its figures, not mine): 147,920,713 and 147,924,614 instructions a frame at 1 and 8 steps against base's 148,708,669 and 148,712,570 (0.53% under base); the view's remaining cost is its null test, +303,028 branches a frame; all 76 digests equal base's; `pld_eval` 12 of 12 in release and sanitize. `K5.d` (the twenty-third landing, first) inserts `RebaseForm` in `scene_impl.h` at the same place as `StepScene`; the branch keeps both blocks when it merges main, and that hunk gets C3's read. #284 is open and `K5.d` is on its local branch, so neither carried fixture set exists yet. Hosts are aliases; nothing here was timed: every millisecond figure is a steady clock on `palladion-cpu` (AMD EPYC, other lanes loading it at the one-minute load given with each table). The host changed shape on 2026-12-12 at 15:04Z, from 32 vCPUs to 64: every figure before that time came from 32 vCPUs, and only the closing chain's steps from all-modes on (15:06Z on) came from 64. No figure of one shape is compared with one of the other.
+
+### Not met at M3
+
+- **`K5.d`'s re-based form is not carried** (`D11`; ruled into `M3b`). A frame with an in-view overlay draw for which trunk's `overlay_keeps_plain` answers false is refused by name, first and alone, on its own values, and never described in the plain form. On a frame past the switch, N1 declines where production writes, culls or refuses for another reason. M3b's carry closes that by calling `decide_rebase` and removing the guard, its `past_switch` bucket and its fixtures' expectation. No package the gates build reaches the switch (below), and the corpus and `pld-scene verify`'s exit hold the bucket at 0.
+- **macOS**: nothing was built or run on the MacBook or the mini. The census on macOS, the identity on its libSystem, and the mini's NEON figure for BLAKE3 are unverified.
+- **A varying paint order pays for every visible draw (a gap found by M3's review on 2026-12-12, closing in `M3b`'s range; `D6` stays binding).** Once any ZIndex or PaintRank step can vary, the paint walk for the whole package is decided at open (`open.cpp:129–136` sets `order_static` false; `writer.cpp:647` takes the static walk only when it holds; lines at `785bcc0a6`). The worker then keeps one 64-bit order piece per visible resident draw per shutter-step scene, and it walks all of them every step. The case is the sparse 7,143 tiling plus a ZIndex tween on its one moving glyph (`Motion::Rank` in `sparse_test.cpp`). At 100,002 draws and one step this gives 6.0–7.2 ms a frame against sparse's 0.03 ms, and 1,056,890 bytes of worker state against 8,337. At eight steps it is 8,454,945 bytes against 66,584, and 4.0–9.0 ms a step for the walk. These are untimed figures: two rounds on `palladion-cpu`, at a load of 29–33 on its 32 threads. A package that reorders one object once pays this on every frame.
+- Tier 1 draws and a card's content are written in every frame (`D3`: they have no list).
+- **ThreadSanitizer ran from a local configure, not a preset** (a committed `thread-sanitize` preset comes with N2's M3). The lines are in the Proofs.
+
+### What was built
+
+All of it is in `cpp/scene/`.
+
+- **Records kept between frames (`D17`; `src/writer.{h,cpp}`, `src/worker.cpp`).** Each shutter-step scene of a worker keeps its varying nodes' records (`Kept`, by draw slot). The worker's advance marks a slot when a step of its node runs, and marks a lattice's slot when the view group's transform step runs. The writer writes a slot's records again only when it is marked or when the frame's cut rule for it (`drawn_inline`) changed; otherwise it reuses the block. Tier 1 draws and a card's content are written in every frame (`D3`). One finer rule, attempt A below: a record written again keeps its scene map while no property step of a node on its chain below the view group has run since it was made, and no node there has a layout pose or travel. Under the self-check each kept map is compared with one made again. Attempt B, copying a node's records when only its transform step ran, was measured and reverted (below).
+- **The worker's sparse scene (`D6`; `worker.cpp`, `open.cpp`, `program.h`, `writer.{h,cpp}`).** A worker's scene per shutter step owns exactly the nodes with a step that can vary. They are made by one function, `State::owned_scene`, sized to that count, each the resident scene's copy. Every other node is read from the resident scene through a shared place index on entry 15's view.
+  - The index is checked once at open in every build (`detail::check_place`, `open.cpp`). An entry outside the owned nodes, or two nodes at one place, aborts naming the node and the numbers.
+  - The worker and the writer read every node through the view, and the self-check compares each scene with `Impl::evaluate` node for node.
+  - The varies query's per-node scratch and A's per-node stamps are sized by the varying nodes too.
+  - The resident view's copy of the read tables (item 5 of round 2, option (c), agreed by the dispatcher). The copy follows the package's declared reads, is made once per worker, and is counted in `state_bytes`. Worker state at 1 step was 1,488 B on `static_paths` and 9,825 B on sparse 7,143 at round 2 (9,849 B after round 3's finding 4, which counts the kept geometry; the round 3 paragraph under Review fixes gives every figure); of the latter, 1,488 B is the state struct, its slots and the view, against 8,337 B before they were counted. On `W-math` it is 4,389,883 B for 2,384 nodes that can vary (of 2,385), about 1,841 B per varying node. The bulk is the worker's own copy of the evaluated node, `sizeof(EvaluatedNode)` = 1,464 B. Each node also keeps its record slot, `Kept::Node`, at 160 B, and its records at 192 B per `Draw2` (2,567 records over frame 0's 2,384 nodes). Its dirty mark, kept local instant and memo identity add a few bytes more. These are sizes from the release build's flags; the record count comes from `pld-scene open`. None of the three declares a read.
+- **Frames beyond the oracle (`D15`): built, then removed.** Built at `ba4e4b04b` while production refused a snapshot of more than a million FlatBuffers tables. A frame was beyond the oracle exactly when the oracle refused with `SNAPSHOT_INVALID`, the description's bytes failed a default verifier and passed one with `max_tables` raised. It was counted apart and held to a fresh no-memo description. The twenty-second landing brought `cpp/ir`'s own limit (#291), and `fa0270521` removes the rule, its count and its branches as `D15` says. The tripwire test became an ordinary comparison: sparse 7,143 at 8 steps, frames 0 and 1, equal to production. `pld-scene cost` still counts production's refusals instead of dereferencing one.
+- **`K5.d`'s switch guard (`D11`, until `M3b`; `e7be392d1`; `writer.{h,cpp}`, `worker.cpp`, `verify.{h,cpp}`).** `Writer::past_switch` asks trunk's own `overlay_keeps_plain` on the bounds trunk's writer reads (a clipped plot's cut's finite points, else the node's local bounds), after the same gates (the form, the kinds `keeps_plain` draws), and before any validation (round 3): an infinite world is past the switch, and a NaN keeps plain, as in trunk. A draw that fails it is not written, and its frame is refused first and alone with `SCHEMA_MEMBER_UNIMPLEMENTED`: "the overlay draw of node N is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b". The decision rests on that frame's values only; no evaluator is asked and no counter is read (round 2's ruling, `2219ce4a8`). The flag rides kept blocks, resident records, runs and the resident overlay, as `unresolved` does. `verify` and the self-check put such a frame in the `past_switch` bucket, whatever production does with it. The frame is never compared, never counted as `refused_one_side`, and the self-check does not abort on it. `expect_same` and `pld-scene verify`'s exit hold the bucket at 0 on every package that does not cross the switch. `M3b`'s carry removes the guard and its bucket; the comments say so.
+- **The step clip (`D11`; `3d4f2c8c2`; `varies.cpp`).** Its playback is inherited by linking. `N1` opens with default `EvaluatorOptions` (`open.cpp`, `verify.cpp`), so every StepClip reads its package's validated bake through `sample_step`; the step stage's samples and its defect record are never touched. What `N1` carries is the class: a StepClip of a discrete property is *stepped*, its value sample `clamp(t - start, 0, end - start) / F` as `step_value` reads it, so it changes only at a frame's start and holds inside a frame. Every other step clip is moving. An unbaked StepClip is refused at open with the evaluator's message.
+- **Generators and per-worker memos (`D7`; `src/memo.h`, `worker.cpp`, `writer.cpp`).** Each worker has three memos. It takes no lock; each memo is LRU, bounded by entries and bytes (`WorkerOptions`, 16,384 entries and 64 MiB each by default), counts what it made, hit, missed and evicted, and is off at a cap of 0.
+  - Geometry step effect. Key: the node, the step's read values by their bits, the time when the geometry reads its own time, Choice, MorphProgress, TrimStart, TrimEnd, DashOffset, and the curve tolerance exponent, mirrored from `run_geometry`. It serves a curve, a per-instant `ExprPath`, a morph, or a trim or dash, with no warp.
+  - Narrowing to float32 and the cut to the view. Key: the source's identity, plus the world, local bounds and half extents for a cut.
+  - Lattice lines. Key: the node, its world and the zoom.
+
+  Under the self-check every hit is made again and compared, and a difference aborts naming the memo and the node.
+- **Resident slots (`D8`'s laziness; `src/program.h`, `open.cpp`, `writer.cpp`).** Resident records, constant geometry, runs of resident records and the resident overlay are realized at first use into a generation of slots published by compare-and-swap. A description pins the generation it read. `OpenedScene::empty_slots()` replaces the generation, and workers reload at their next frame; an idle worker holds its generation only weakly. `slot_counts()` gives made, dropped, draws and paths over the scene's life, emptied, and what the current generation holds; `realized()` returns its pointers with a pin on their generation. The resident scene is read through a view that owns no node, so a write through it aborts. Scene maps of resident nodes under the view group are made at open, so a realization never writes the shared scene.
+- **The static paint walk.** Where paint order cannot vary, a walk made at open appends each run of resident nodes as one list and reads a node's visibility only where its paint step can vary.
+- **The list hash in two levels (`L2`; `hashes.h`, `hashes.cpp`, `writer.cpp`).** Built as the Contracts section states it. One public template (`list2_hash`, `leaf_group_hash`, `list_root`) serves the overlay step, a card's content and the 3D section's two lists; `kLeafGroup = 512` is written in one place. The writer keeps each scene's list pieces (a node's records or a resident run, by id and size) and its group hashes. When the pieces are those of the scene's previous instant, only the groups holding a record written again are hashed again; otherwise every group is. Card content and the 3D lists are L2 from scratch, because no fixture's card or Draw3 list is large enough to show a cost.
+- **The encoder (`encoder.h`).** Same bytes, other buffering: parts go into a 256-byte stack buffer, and past it BLAKE3 receives whole 16 KiB pieces (sixteen 1 KiB chunks). The largest single update is 16 KiB.
+- **The opened-scene cache (`D8`; `scene_cache.{h,cpp}`).** Its key is the package's hash, the resolved runtime inputs' bits (an omitted input counts as its package default) and the every-step option. Threads that open the same cold key create one scene: later callers wait for the first. A full verify runs before lookup unless the caller hands in a container it has already verified. It is LRU-bounded, `clear()` empties it, and `counts()` gives opened, hits, evicted, uncached, entries and the last verify's time. A wire container is refused by the evaluator and counted as uncached.
+- **Threads (`verify.{h,cpp}`).** `VerifyMode` deals frames to any number of workers on threads: in blocks, interleaved (the default), or claimed from a shared counter. Memos can be capped, turned off, or emptied between frames. The oracle is shared. `--all-modes`'s four threaded and memo variants are real now:
+  - 8 steps at random on 4 threads, every memo capped at one entry;
+  - 1 step with every step varying on 3 threads;
+  - 1 step with the shortcut off;
+  - 8 steps in order with memos off.
+- **`pld-scene`.** `verify` gains `--threads`, `--deal`, `--memo-cap`, `--no-memo` and `--empty-memos`. `sheet` makes a contact sheet through a cache and prints `D8`'s first two counts, exiting non-zero when one is off. `cost` gains the first frame, the frames after it, worker state, the overlay step's split (hash, list, walk), the groups hashed again, the scene maps kept, and the list hash's forms (flat against L2 at groups of 128, 512 and 2,048, from scratch and with one group) over the last frame's lists, the leaf against bare BLAKE3, a group hashed over its records, and production's refusals. `record-form` measures a group hashed over its records against the leaf form over the frames in order. `verify` prints `past_switch` beside the counts.
+- **Math identity and census (`D12`; `math_identity.{h,cpp}`, `tests/math_census_test.cpp`).** The identity hashes the bytes that loading does not write, code and read-only data, of the library that serves each math function the evaluator calls (`dlsym`, `dladdr`); finding 6 widened it from the code alone. The census lists the binary's imported math symbols (`nm -D --undefined-only`, or `nm -u` on macOS, run without a shell) and fails on any symbol outside `D12`'s lists.
+- **Tests.**
+  - `tests/generators_test.cpp`: the one-input fixtures; any number of workers in any order; two workers' `Path32` for one input; slots emptied while workers describe; and L2's directed test.
+  - `tests/opening_test.cpp`: the sheet's counts, the cache, and the third count over the key cases' edit pairs, through `set_edit_pair_observer` in the key-contract library.
+  - `tests/sparse_test.cpp`: the sparse fixture at 715, and the package writer for sparse, pan and zoom at 715 and 7,143.
+  - `tests/math_census_test.cpp`.
+  - The goldens of L2.
+
+### The figures (sent to the dispatching session when they existed)
+
+All untimed: `pld-scene cost`, one thread, production on its own evaluator in the same run, ms a frame; `palladion-cpu`, the one-minute load beside each set.
+
+**`D17` on the `W-math`-sized scene**, all 2,820 frames in order (load 12-16):
+
+| Steps | `snapshot` | `snapshot` + `ir::frame_key` | N1 `describe` (M2) | N1 at `6c2c6a317` | N1 at `368e4c462` | steps run / frame | records made / frame (M2) |
+|---|---|---|---|---|---|---|---|
+| 1 | 1.24-1.39 | 1.62-1.72 | 0.72 | 0.25-0.26 | 0.17-0.18 | 518.2 | 280.4 (2,336) |
+| 8 | 12.7-14.7 | 17.1-17.5 | 6.06 | 2.06-2.10 | 1.7-1.8 | 4,146 | 2,248.6 (18,695) |
+
+The records made per frame are the draws of the nodes whose steps ran: one group's paths during its beat, and the tenth of paths whose opacity reads time. Worker state is 4.0 MB at 1 step and 32.0 MB at 8.
+
+**The sparse fixture** (glyph tiling, one glyph moving over 24 frames; `368e4c462`, load 14-23). N1 is given after the first frame, with the first frame in brackets:
+
+| Copies, steps | `snapshot` | + key | N1 | records made / frame | steps run / frame | worker state |
+|---|---|---|---|---|---|---|
+| 715, 1 | 8.1 | 9.7 | 0.080 (3.4) | 1 | 2 | 15.8 MB |
+| 715, 8 | 36.5 | 43.7 | 0.62 (8.5) | 8 | 16 | 125.7 MB |
+| 7,143, 1 | 116 | 130 | 0.88-1.2 (63) | 1 | 2 | 157.5 MB |
+| 7,143, 8 | 775 | 866 | 6.4-7.7 (333) | 8 | 16 | 1.26 GB |
+
+After L2 a sparse frame rehashes one group per overlay step. `pld_scene_sparse_test` asserts this, along with the one record. The worker state in this table is before `D6`; the `D6` table below gives it after.
+
+**The overlay step's cost, split** (asked by the plan's author, `B3`), per overlay step at 1 step, one record made, ms (ns a draw):
+
+| | 715 copies (10,010 draws) | 7,143 copies (100,002 draws) |
+|---|---|---|
+| before the walk attempt (`fc2bd522f`) | 0.553 = hash 0.457 (46) + list 0.0044 (0.4) + walk 0.091 (9) | 7.86 = hash 5.43 (54) + list 0.047 (0.5) + walk 2.38 (24) |
+| after the walk attempt (`6c2c6a317`) | 0.457: the walk ~0 | 5.32 = hash 5.29 + list 0.044 + walk ~0 |
+| after the buffering attempt (`368e4c462`) | 0.076-0.080: hash 0.075-0.078 | 0.86-0.97: hash 0.86-0.95 |
+| after L2 (`6f63cda7c`), one group | a few µs (one group 0.005 ms, warm) | 0.008-0.010 ms (one group and the root, warm) |
+
+- **Attempt 1, the static walk** (`6c2c6a317`): kept, 32% of the step removed at 100,002 draws and 17% at 10,010.
+- **Attempt 2, the encoder's buffering** (`368e4c462`): kept, 79-83% of the hash removed at every size. The preimage, the domains, the goldens and the public `Encoder`'s meaning are unchanged. Release and sanitize `ctest -R pld_scene` pass.
+  - SIMD: on `palladion-cpu` (AMD EPYC with AVX-512F and VL), the linked BLAKE3 1.8.9 dispatches `blake3_hash_many_avx512`, 16 lanes, so a 16 KiB piece is one batch. Before the change every update was 512 bytes or less and went one 64-byte block at a time.
+  - On the mini, the macOS lock's library exports `blake3_hash_many_neon` (4 lanes) and a portable single-block compress. The mini's gain is unmeasured until `M4`'s timed rows.
+  - The largest single update is 16 KiB.
+- **The tree-form section hash, a deferred option when written, now built.** A hash in two levels by position in the list (`L2`) rehashes only the groups holding a rewritten record. It takes a sparse frame's overlay hash from about 0.9 ms to the list's 0.045 ms at 100,002 draws, and from 0.076 ms to a few µs at 10,010. Its cost was the overlay step's row of the Contracts table, its golden and the sections golden; nothing of `N3`'s changes, because `N3` reads only the section hash's value. It was ruled in on 2026-12-11 (the composite's 4.4) and is built here.
+
+**`L2`'s proof 1** (a list in which every leaf changes hashes at the flat form's speed): the same lists, warm, in one run, ms per overlay step (`6f63cda7c`, load 15-16):
+
+| list | flat (`L`) | `L2`, 128 | `L2`, 512 | `L2`, 2,048 | one group again + root, 512 |
+|---|---|---|---|---|---|
+| `W-math`, 2,336 leaves | 0.0183 | 0.0423 | 0.0195 | 0.0187 | 0.0040 |
+| pan 7,143, 100,002 leaves, every record remade | 0.853 | 1.797 | 0.831 | 0.783 | 0.0084 |
+| zoom 7,143 | 0.875 | 1.886 | 0.888 | 0.825 | 0.0106 |
+
+At 128 a group is 4 KiB, which is less than one 16-lane batch, so the hash doubles. The group size on the mini is the coordinator's run (`pld-scene cost` prints all three sizes, interleaved). Inside `describe`, a fully remade pan step hashes in 1.59 ms against 0.83 ms warm: the leaves sit in 100,000 freshly written blocks.
+
+**What byte parity with the snapshot costs** (asked under the owner's rule on constraints that cap performance). Glyph tiling, 24 frames, everything under one group; pan: the group translates; zoom: the group is the view group and scales. `368e4c462`, 1 step unless stated, ms a frame after the first frame, load 14-23:
+
+| fixture | steps | N1 ms/frame | records made/frame | steps run/frame | overlay step ms: total = hash + records/walk | production ms (snapshot / + key) |
+|---|---|---|---|---|---|---|
+| sparse 7,143 | 1 | 1.2 | 1 | 2 | 1.2 = 1.19 + ~0 | 116 / 130 |
+| pan 7,143 | 1 | 37.2 | 100,002 | 107,147 | 26.9 = 1.39 + 25.5 | 117 / 130 |
+| zoom 7,143 | 1 | 155.1 | 100,002 | 107,147 | 125.9 = 1.98 + 123.8 | 223 / 243 |
+| sparse 7,143 | 8 | 6.4 | 8 | 16 | 0.80 a step | 775 / 866 |
+| pan 7,143 | 8 | 347 | 800,016 | 857,176 | 31.0 a step (walk 29.6) | 877 / 808 |
+| zoom 7,143 | 8 | 824 | 800,016 | 857,176 | 82.9 a step (walk 81.2) | 1,323 / 1,135 |
+| sparse 715 | 1 | 0.080 | 1 | 2 | 0.078 | 8.1 / 9.7 |
+| pan 715 | 1 | 3.40 | 10,010 | 10,727 | 2.59 (walk 2.50) | 8.7 / 11.0 |
+| zoom 715 | 1 | 8.93 | 10,010 | 10,727 | 7.38 (walk 7.24) | 11.3 / 12.8 |
+
+- The pan's frame, split three ways: 37.2 ms at 7,143 is records 25.5, list hash 1.39 (list 0.05), and transform steps with the rest of `describe` 10.2 (107,147 steps, ~95 ns a step). At 715, 3.40 ms is 2.50, 0.083 and 0.81. A form that carries the view's transform by reference removes the records' part and leaves the steps'.
+- The costs parity forces, largest first:
+  1. Every `Draw2` carries its world transform, so a moving ancestor rewrites and rehashes every record under it. Lifting it takes a per-step transform table that records index (`D18`, ruled as `M3b`); its readers are `N3`'s key and `N2`/`N4`'s upload.
+  2. The zoom's scene maps: `Impl::relative` per record through the scene's framed-product map. Removed inside `N1` by attempt A below.
+  3. One list and hash per overlay step; `L2` removes nearly all of it.
+  4. The flattened list: 0.4 ns a draw, not worth a form.
+  5. The per-step vectors' one-encoding rules: tiny on these fixtures; no case found where they cost.
+  6. The narrowing done as the snapshot does it: only curves cut to the view, memoized; not measured on a large fixture.
+
+**Attempt A** (`9b64c234c`): kept. A record written again keeps its scene map while the locals below the view group hold. Two alternated rounds, one binary with switches removed before the commit:
+
+| fixture, 1 step | L2 only | A | load |
+|---|---|---|---|
+| zoom 7,143 | 171 / 97.0 | 112 / 63.7 | 13-20 / 26-29 |
+| zoom 715 | 6.85 / 8.16 | 5.23 / 6.09 | 9.2-9.6 / 30 |
+| pan 7,143 | 41.3 / 73.7 | 40.4 / 70.8 | 10 / 29-30 (a pan has no view group: no map) |
+| pan 715 | 3.88 / 6.57 | 4.02 / 3.77 | 9.2 / 31 |
+
+That removes 34-35% at 7,143 and 24-25% at 715. Under the self-check every kept map is compared with one made again. The dense top-down product, the fallback for frames that must remake the map, was not built: after A a zoom is within noise of a pan at 7,143. At 715 it stays ~1.5x a pan, because the in-view leaf is 24 bytes longer (the scene map), which costs one more compression.
+
+**Attempt B** (copy the kept records and set the transform when only the transform step ran): reverted. pan 715 went from 4.02 to 4.67 ms (load 9) and from 3.77 to 4.61 ms (load 31). At 7,143 it went from 40.4 to 49.2 ms at load 10-13; the second round was inconclusive under load. Per moved record (in-situ clock):
+- pan: copy 33 ns, transform narrowed and set 26 ns, leaf hash 228 ns;
+- zoom: copy 35 ns, set with map 76-195 ns, leaf hash 314-384 ns.
+
+A record written whole costs ~255 ns, so the leaf hash is ~90% of a record either way.
+
+**The leaf's floor** (`743d733d0`, warm, load 21-22):
+- `draw2_leaf` costs 205-208 ns. BLAKE3 alone over the same 113-byte preimage, made beforehand, costs 157-160 ns. The preimage is two 64-byte blocks, so two compressions, the second at finalize.
+- The encoder adds 47-50 ns, 23-24% of the leaf. That is under the quarter that would justify the allowed attempt on N1's per-leaf overhead, so no attempt was made.
+
+**A group hashed over its records' encodings with no per-draw leaf** (a proposal of the plan's author; measured only, no form changed). Same lists and run as the leaf's floor, ms per step, with ns per record in brackets:
+
+| leaves | every record: leaf-then-`L2` | every record: groups over encodings (encode) | one record: leaf + group + root | one record: group of 512 encodings + root (encode) |
+|---|---|---|---|---|
+| 2,337 (`W-math`) | 0.508-0.511 (218) | 0.073-0.079 (32) (0.039-0.044) | 0.0046-0.0047 | 0.0157-0.0160 (0.0084) |
+| 10,010 (pan 715) | 2.15-2.18 (216) | 0.322-0.337 (33) (0.186-0.197) | 0.0057-0.0061 | 0.0176-0.0190 (0.010) |
+| 100,002 (pan 7,143) | 21.58-21.61 (216) | 3.19 (32) (1.86) | 0.0096-0.0097 | 0.0278-0.0280 (0.017) |
+
+**Where a leaf's compressions go.** The linked BLAKE3 is not the portable C:
+- `deps.lock` builds BLAKE3 1.8.9's C project with `CMAKE_BUILD_TYPE=Release` (`tools/lib/bootstrap.py`). The library holds its SSE2, SSE4.1, AVX2 and AVX-512 assembly and its runtime dispatch.
+- `objdump -dr` shows `blake3_compress_in_place` reading a cached feature word, testing the AVX-512 bit (F+VL) first, and tail-jumping to `blake3_compress_in_place_avx512`. `palladion-cpu`'s EPYC has both features.
+- A 113-byte leaf's update therefore compresses its first block, and its finalize its root block, through the AVX-512 single-block assembly (`compress_in_place_avx512`, `compress_xof_avx512`).
+- The ~79 ns a compression is not a portable fallback. Not chased further: `blake3_hasher_update` reserves about 1.2 KiB of stack and walks its chunk-state logic per call, and the host was loaded with shared SMT siblings.
+
+**`D6`, a worker's bytes** (`f4a58c7b9`, all frames in order, load 13-14):
+
+| package | steps | before (`368e4c462`) | after | scene copies |
+|---|---|---|---|---|
+| sparse 715 | 1 | 15.8 MB | 2,705 B | 1 |
+| sparse 715 | 8 | 125.7 MB | 21,528 B | 8 |
+| sparse 7,143 | 1 | 157.5 MB | 8,337 B | 1 |
+| sparse 7,143 | 8 | 1.26 GB | 66,584 B | 8 |
+| `W-math` | 1 | 4.01 MB | 4.39 MB | 1 |
+| `W-math` | 8 | 32.0 MB | 35.0 MB | 8 |
+
+- The difference between 715 and 7,143 is `L2`'s kept group hashes (32 bytes per 512 draws, per shutter step) and the list's pieces, which follow the list, not the scene. At sparse 7,143 that is (196 − 20) × 32 = 5,632 bytes a step. The dispatching session accepted this remainder. Sharing the group hashes of resident runs between workers was sized at 60-80 lines and was not built.
+- `W-math`, where 2,384 of 2,385 nodes vary, grows by A's kept scene maps and stamps.
+- A sparse 7,143 worker's first frame goes from 63 to 28 ms. After it, a frame takes 0.026 ms at 1 step and 0.19 ms at 8. At 715 the same figures are 0.008 and 0.056 ms.
+
+**The verifier's wall** (`743d733d0`, then `ba4e4b04b`):
+- On sparse, pan and zoom at 7,143 copies and 8 steps, the snapshot refuses every frame with `SNAPSHOT_INVALID` "buffer: not a FrameSnapshot FlatBuffer". The production figures given above at 8 steps for those fixtures (775/866, 877/808, 1,323/1,135 ms) are therefore **the cost of frames production refuses after doing the work**. The "+ key" column there was also wrong: `pld-scene cost` dereferenced a refused key until `ba4e4b04b`, which now counts production's refusals instead (sparse 7,143 at 8 steps: 24 of 24).
+- At 100,002 fill draws, 2 and 3 distinct steps pass and 4 refuse. That matches the count: 3·D·S + S + 5 tables against 1,000,000, so D·S above ~333,331 for fill-only draws and ~249,998 for stroked ones. 715 copies at 8 steps pass.
+- Before `D15`, N1's `verify` counted those frames as refused by one side, and its self-check aborted ("refused by the snapshot only").
+
+**A group hashed over its records, at 128, 256 and 512 records** (`2179f9a75`, `pld-scene record-form`, load 17.5-18), ms per step. Frames in order:
+
+| package | records changed / step | leaf form, 512, as built | record form, 128 | 256 | 512 |
+|---|---|---|---|---|---|
+| `W-math` (2,726 steps; 93 with the list's length changed, excluded) | 279.7 | 0.0816 | 0.1137 | 0.0842 | 0.0772 |
+| sparse 715 | 1 | 0.0054 | 0.0085 | 0.0109 | 0.0161 |
+| sparse 7,143 | 1 | 0.0091 | 0.0135 | 0.0140 | 0.0195 |
+| pan 715 | 10,010 | 2.173 | 0.476 | 0.351 | 0.314 |
+| pan 7,143 | 100,002 | 21.55 | 5.10 | 3.72 | 3.29 |
+
+- Over the last list at 100,002 records, every record remade: leaf form 21.5; record form under v1 4.94/3.59/3.17; at v2's in-view size 6.09/4.13/3.36. One record changed: 0.0090 against 0.0144/0.0167/0.0239 (v1).
+- The root alone costs 7.5, 5.4 and 4.2 µs (782, 391 and 196 group hashes).
+- Encodings average 81 bytes per record under v1 and 104 at v2's in-view size.
+- These figures opened the form; the form ruled for `M3b` is a leaf over four records hashed in batches, with M3's two levels above it (see the hand-off at the end). No description in M3 uses it. `pld-scene record-form` stays as measured, at 128, 256 and 512.
+
+**`--all-modes` before `D6`** (`743d733d0`, L2 and A, under the self-check):
+- 10 of 10 modes, none bad, on the five examples, both `read_leaf` packages, `static_paths` (765 s), the 715 and 7,143 tilings in glyph and whole form, and sparse 715.
+- `W-math`: 10 of 10 over every frame with the self-check off, and 10 of 10 over frames 0 to 239 with it on.
+- sparse 7,143 aborted at its first 8-step mode. That run predates `D15`, so the abort is the wall above.
+
+### Review fixes (M3's review, 2026-12-12)
+
+Each finding's test was committed with its fix, and each new test was seen failing first (release build, self-check on). The first run was at a commit with every test and no fix at `f256cabe6` (an earlier sequence of the same tests and fixes). The new tests for findings 2, 4, 5, 6, 9, 10 and 12 failed for the reason each names: the death test "failed to die"; 8 opens against 1; two scenes against one; libm's read-only segments not covered; `pld-scene cost` and `record-form` killed by signal 11; the sheet's `requested` and `refused` empty with `ok()` true; the life counters restarting (7 against 14 made). Finding 1's test passed there, because a freed read shows only under ASan. With an assertion added that the result pins its generation, it failed at `785bcc0a6` ("what realized() gives does not pin its generation"). Finding 3's test depends on finding 1's fix, so it was run at `f64cb1570` (fixes 1 and 2) and failed at `EXPECT_TRUE(old.expired())`. Finding 8's test passes on correct code by construction, so it was seen failing under a mutation instead: `path32_hash` ignoring the points, with the self-check off. The first rewrite, which matched draws by entity, did not catch the mutation, because the plot's edit adds a node and so shifts the entity numbers. Neither did a twelve-frame sheet, because the plot's flattening changes its verb count between those frames. The test as committed holds trunk content and N1 hash one to one over every frame of both packages, and under the mutation it fails with "two geometries trunk draws differently, one N1 hash" at frames 22 and 24 of the plot that reads a late tracker. Finding 11 changes only how `nm` is run, so it has no new test of its own.
+| Finding | Commit | Fix | Test |
+|---|---|---|---|
+| 1 | `3f1684f40` | `realized()` returns `RealizedSlots {pin, draws, paths}`; `pin` holds the generation the pointers are into | `SceneOpening.WhatRealizedGivesOutlivesTheSlotsBeingEmptied` |
+| 2 | `f64cb1570` | `ResidentView` is a subset view over the published nodes with every place -1, its time and reads copied; the published scene is never passed by non-const reference, and a write through the view aborts in every build (entry 15's rule). The writer tells the resident scene by its address (`FrameContext::resident_view`) | `SceneOpeningDeathTest.AWriteThroughTheResidentViewAborts` |
+| 3 | `fa9e76c97` | the worker holds its generation weakly between frames; the frame and its description hold the strong pin | `SceneOpening.AnIdleWorkerHoldsNoEmptiedGeneration` |
+| 4 | `e940eece2` | `SceneCache` keeps an in-flight entry per key: later callers of that key wait for the first caller's result or refusal, and other keys never wait | `SceneOpening.ThreadsOpeningOneColdKeyCreateOneScene` (8 threads, 3 rounds: 1 opened, 7 hits) |
+| 5 | `3a58e2f7e` | the key uses the resolved inputs: the caller's, or else each slot's package default, as `SceneEvaluator::create` resolves them | `SceneOpening.ImplicitAndExplicitDefaultInputsAreOneScene` |
+| 6 | `ce103eab6` | on Linux, every `PT_LOAD` without `PF_W` (code and read-only data) and no writable one; on macOS, `__TEXT`, which holds both; domain `v2`. On `palladion-cpu` it covers 930,713 bytes in 3 ranges of libm, and computing it took 0.144 ms, once per process (untimed, load 24) | `SceneMath.TheIdentityCoversTheLibrarysReadOnlyDataAndNoWritableSegment` |
+| 8 | `20b7ba225` | the test only (above) | `SceneOpening.AnEditNamesNewGeometryOnlyForTheDrawsItChanged` |
+| 9 | `6cf6da3f2` | `cost` skips the one-record line and `record-form` skips the last list's lines when the list is empty | `SceneTool.CostAndRecordFormMeasureAnEmptyOverlayStep` (new `pld_scene_tool_test`; programs are run with no shell, through `tests/spawn.h`) |
+| 10 | `629d328f3` | `contact_sheet` refuses 0 frames or 0 steps (`SNAPSHOT_INVALID`) and records `requested` and each refused frame's diagnostics; `ok()` requires every frame described. `pld-scene sheet` prints the refusals | added to `SceneCorpus.AResidentDrawPastKFiveDsSwitchRefusesEveryFrame` |
+| 11 | `2aa382227` | the census runs `nm` through `posix_spawnp`, with the tool's path as one argument | the census itself |
+| 12 | `b5810d0c0` | `made`, `dropped`, `draws` and `paths` count over the scene's life; `held_draws` and `held_paths` give the current generation's | added to `SceneCorpus.AStillViewGroupKeepsItsResidentRecords` |
+
+Finding 7 was measured and not built (Not met, and the hand-off). None of these commits touches `cpp/eval` or `run_geometry`'s callers' arguments, so the `D2` digests were not rerun.
+
+**Round 2 (2026-12-12), `f36a6715a..4d216926d`.** Each test was seen failing first on the wave's base, `f36a6715a`, which had the wave's tests and none of its fixes (release, self-check on); finding 4 was checked on a variant with its handling removed.
+
+| Finding | Commit | Fix | Test, and its failure before |
+|---|---|---|---|
+| 1 | `41a978a5d` | a limit in what is on main: `scene::describe_snapshot` (`bridge.cpp:311` on main) verified with FlatBuffers' default `Verifier`, which refuses a snapshot above 1,000,000 tables. M3 removes it: the bridge verifies with `ir::verifier_options()`, the limits `cpp/ir` uses for its own buffers. N3's reviewer found the same fault on its own, and N3's key test compares key classes through this bridge | `sparse_test.cpp:120` bridges production's bytes of the 800,016-draw frame 1 at 8 steps and requires N1's digest; before: `bridged` null |
+| 2, 3 | `fbeed9eb2`, `7d724716f`, cut back by `2219ce4a8` | The two first commits are the form not taken: a plain form for the draw, then a private evaluator. `2219ce4a8` removes the private evaluator, its mutex and every production call on the describe path. The guard now refuses first and alone on the frame's own values, and reads no counter of any evaluator. Verify and the self-check put such a frame in the `past_switch` bucket, whatever production did with it | `AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket` (a square 3,000 frame units out under the view group, and one outside it at scale 1e200, which production refuses); before: the self-check aborted with "refused as past K5.d's switch, where the snapshot refuses the frame too", and with the self-check off it gave `differing 6`. The three switch fixtures each hold `past_switch` above 0 and every other bucket 0; `expect_same` and `pld-scene verify`'s exit hold it at 0 elsewhere |
+| 4 | `0c64221eb` | an opening always ends through `SceneCache::finish`, which removes the in-flight entry and wakes the waiters with the scene, the refusal or the exception. An `Opener` seam lets a test supply a failing opener | `AFailedOpenWakesItsWaiterAndTheKeyOpensAgain`; without the handling, it hung until killed at 60 s |
+| 5 (part) | `a2ce2c0fd` | `state_bytes()` counts the view's read tables and framed products, the state struct and its slots | `AWorkersStateCountsTheReadTablesItsViewHolds`; before: 0 against at least 18,432 bytes |
+| 6 | `3b945cad7` | `cost` and `record-form` time only frames that are written or described. They count refusals on each side, print `"complete"`, and exit 1 when the run is incomplete. A described empty overlay is a sample | `CostAndRecordFormCountRefusedFramesApart`; before: no `complete`, and exit 0 on refused frames |
+| 7 | `e2a3e41ff`, `4d216926d` | each discrete step clip keeps its first and last change, sorted, with the latest last change so far; the frame period is kept at open | `ManyStepClipsOnOneTrackAnswerAsEachClipAlone` (1,000 clips, 22,506 spans equal to the clips taken one by one; frames 0-399 equal to production at 1 and 8 steps). A query cost 1,086 ns before and 42-43 ns after (untimed, load 12-17) |
+| 8 | `304803110` | the tool test's package goes in its own `mkdtemp` directory | — |
+| 9 | `1323a8cea` | the edit-pair test requires the same draws on both sides before it holds content to hash, and covers meshes | a strengthening; there was no failure to show |
+
+Item 5's sharing waits for the dispatcher. `StepScene` binds `reads` and `has_read` to an `EvaluatedScene` taken by non-const reference, so sharing the resident's tables would take either the ruled-out `const_cast` or a `cpp/eval` constructor. The copy is sized by the package's declared reads (`scene.cpp:1639`), not by node count: `static_paths`, `W-math` and sparse 7,143 declare none. Their worker state is 1,488 B, 4,389,883 B and 9,825 B at 1 step (frames 0-29, 0-59 and 0-2).
+
+**Round 3 (2026-12-12; the last round), `4d216926d..81f946646`.** Each fix's test was seen failing on the tree before the fix (release, self-check on, `palladion-cpu` at nice 10, untimed); finding 5 tightens assertions only.
+
+| Finding | Commit | Fix | Test, and its failure before |
+|---|---|---|---|
+| 5 | `02738d635` | the switch fixtures hold, in every mode, `past_switch` above 0 and every other bucket 0, `refused_both` included. The allowance assumed for the two frames past the end is gone: such a frame is evaluated as the end holds it, so it is past the switch or compared. The direct `verify` checks assert `clean()`, which is `ok()` and `past_switch` 0 | a tightening; every mode of the three fixtures counts `refused_both` 0 |
+| 1 | `a9340cc53` | trunk's `overlay_keeps_plain` decides before any validation. The guard's early return on a world that is not finite is gone, so an infinite world is past the switch and a NaN keeps plain, as in trunk. A frame the guard refused is not validated | `ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucket` (a square and its parent under the view group, each at x scale 1e200); before: every mode gave `refused_both 6`, `past_switch 0` |
+| 2 | `23e8adcd6` | `verify` checks the worker's past-switch refusal before it asks production, so a dense frame past the switch costs production nothing. `VerifyResult::oracle_frames` counts what production was asked | the switch fixtures require `oracle_frames` = frames less `past_switch`; before: all 26 frames asked, against 6 to 11 compared |
+| 3 | `fc8b13d8f` | the scene cache's insertion, eviction and in-flight removal are one critical section (`end_opening`), and waiters are woken outside the lock on both paths (`wake`). A test hook (`SceneCache`'s third constructor argument, `published`) runs where the opening caller publishes, before it wakes anyone | `ACallerAfterAClearAsAnOpenEndsSharesTheNextCallersScene` forces a `clear()`, then a late caller, then the next caller; before: the late caller got the cleared scene and the next caller opened a second one |
+| 4 | `81f946646` | `state_bytes()` counts each kept block once, the narrowed `Path32` its draws hold, and `touched_reads`. Every allocation is counted once. Geometry a memo holds is the memo's (`counts()`), and the resident scene's is the opened scene's (`Memo::each`) | `AWorkersStateCountsTheGeometryItsKeptRecordsHold` (a plot of sin(40x + 2t), memos off against on); before: 142,904 B against the 202,632 B asked |
+
+Finding 4 moved the figures, before (`fc8b13d8f`) and after (`81f946646`), untimed, load 11:
+- Sparse 715 (`pld-scene open`, frames 0-11): 4,193 → 4,217 B at 1 step, 24,248 → 24,440 B at 8.
+- Sparse 7,143: 9,825 → 9,849 B and 69,304 → 69,496 B. On both sparse sizes the change is the 24 B header of each kept block, per step scene.
+- `static_paths`: 1,488 B, unchanged.
+- `W-math`: 4,389,883 → 4,445,971 B. It adds the kept paths the memos do not hold and drops the scene paths a memo holds.
+
+Gate at `81f946646`: release build, 0 warnings; `ctest -R "pld_eval|pld_scene"` 18/18 in 107.9 s, nice 10, load 10.5 at the start.
+
+Not fixed, residue: finding 6 (`opening_test.cpp:389-396`). No edit pair holds a mesh, so the mesh matching that round 2's finding 9 added is collected but never exercised. The gap predates this wave.
+
+### Proofs
+
+On `palladion-cpu` unless stated. `ctest` under the release preset runs with the self-check on (`PALLADION_SELF_CHECK=1`). The sanitize build always runs with it on.
+
+| Proof | Command | Result |
+|---|---|---|
+| Records kept (`D17`): the records made per frame are the draws of the nodes whose steps ran | `pld-scene cost w_math.pldn --steps {1,8}` | 280.4 records a frame at 1 step (M2: 2,336), 2,248.6 at 8 (M2: 18,695); the bytes are the oracle's in every mode (rows below) |
+| The sparse fixture: a frame writes the moving glyph's records and no other, and after L2 one group per overlay step is hashed again | `SceneSparse.AFrameWritesTheMovingGlyphsRecordsAndNoOther` | passed at 1 and 8 steps, 715 copies; the figures above give both sizes beside production |
+| Generators: each memoized source's one-input fixture. The input changes the output; all ten modes are the oracle's; in order with every memo capped at one entry and off, at 1 and 8 steps, the source's memo is consulted. Sources: a curve reading time, a tracker, an exponent that changes; two curves on one read; an `ExprPath` on time and on a read; a morph's progress; trim start and end and a dash's offset; a glyph choosing under a trim; a curve cut to the view as its world moves and as its stroke widens; a lattice that moves and one under a zoom; a constant path that moves | `SceneGenerators.*` in `pld_scene_corpus_test` | passed |
+| A key that lacked an input is caught: 11 mutations, each removing one input of a key or one rule of the kept records. Geometry key: read values, exponent, node, time, trim, morph progress. Narrowing key: world, half extents. Lattice key: world. Kept records: the dirty mark, the cut rule | a script that edits one line, rebuilds the corpus test, runs the fixture's filter and restores the file (`6c2c6a317`) | 11 of 11 caught. The geometry and narrowing and lattice memos abort with "the … memo's hit for node … differs … (a missing input in its key)"; the kept-record mutations abort with "the description's bytes differ from the snapshot's" |
+| Any number of workers in any order give the same bytes: 1, 4 and every core's worth of workers; frames dealt in order, interleaved and at random; memos at the default, capped at one entry, off, and emptied between frames; at 1 and 8 steps; over the corpus | `SceneGenerators.AnyNumberOfWorkersInAnyOrderGiveTheSameBytes` | passed |
+| The same `Path32` bytes for one input from two workers | `SceneGenerators.TwoWorkersMakeTheSamePath32BytesForOneInput` | passed |
+| `B13`: resident slots, a resident overlay and a constant path that moves. The slots are emptied again and again while four workers describe; every description is held to the end and compared with the oracle | `SceneGenerators.SlotsEmptiedWhileWorkersDescribe…` in release and in the sanitize build | passed in both; under ASan, a freed record read would be a failure |
+| Opening (`D8`): the sheet's two counts on three fixtures at 1 and 8 steps and on a long scene. What was realized equals what the descriptions reference; a second open of the same bytes is the same scene, creates no evaluator and realizes nothing. Then the cache: its key, the buffer freed, the bound, `clear()`, a wire container refused and counted uncached | `SceneOpening.AContactSheetRealizes…`, `…ATwelveFrameSheetOfALongScene…`, `…TheCacheKeysByPackageAndInputs…` in `pld_scene_corpus_test` | passed |
+| Opening's third count: over every edit pair of the key cases, every frame of each side, with what each draw's geometry is taken from trunk's snapshot. One geometry has one N1 hash and two have two, and the hashes new to the edited package are exactly those of the geometries the base never draws (none for a colour or a position) | `SceneOpening.AnEditNamesNewGeometryOnlyForTheDrawsItChanged`, through `set_edit_pair_observer` in the key-contract library | passed |
+| `L2` proof 1: a list in which every leaf changes hashes at the flat form's speed | `pld-scene cost` (`list_hash_ms`) on `W-math` and the pan at 7,143 | the table above: 0.0195 against 0.0183 ms and 0.831 against 0.853 ms |
+| `L2` proof 2: the incremental hash equals the one made from scratch on every frame of every mode | the self-check in the writer (`overlay_step_hash` from scratch, compared, abort on difference) under every `ctest` and every `--all-modes` run below | no abort |
+| `L2` proof 3: a draw enters and leaves the middle of a 1,402-record list, so every later group shifts; a colour near the end is hashed again in place | `SceneGenerators.ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup` | passed. Each frame's hash equals the one from scratch; frames with the same pieces rehash only the groups holding rewritten records; a frame where the blinker enters or leaves rehashes every group; all ten modes match |
+| Goldens: the changed kinds under new names, and lists of 0, 1, 512, 513 and 1,025 leaves and one group, each restated longhand in the test | `SceneHashes.*` with `tests/data/golden_leaves.txt` | passed; the key cases are unchanged and pass |
+| `D12`: the math identity, and the census of the binary's imported math symbols | `pld_scene_math_census_test` | passed on Linux. Imported: acos asin atan atan2 ceil cos cosh exp expm1 floor fma fmod frexp hypot ldexp log nearbyint nextafter pow sin sinh sqrt tan tanh, all on `D12`'s lists |
+| `D6`: a worker's scene owns only the varying nodes; every node is read through the view, and each scene equals `Impl::evaluate` node for node | the self-check in every `ctest` and `--all-modes` run; `SceneOpeningDeathTest.APlaceIndexOutOfRangeOrSharedAborts` for the place index | passed; the bytes table above |
+| `D15` removed: a frame of 800,016 draws is an ordinary comparison | `SceneSparse.AFrameOfEightHundredThousandDrawsIsAnOrdinaryComparison` (sparse 7,143, 8 steps, frames 0-1) | passed at `3d4f2c8c2` (17.9 s) |
+| `K5.d`'s switch guard: frames below the switch are compared; a frame past it is refused by name and goes to the `past_switch` bucket whatever production does with it; every other bucket is 0 | `SceneCorpus.AFramePastKFiveDsSwitchIsRefusedByName` (a square moving out to 2,000 frame units under a view group), `SceneCorpus.AResidentDrawPastKFiveDsSwitchRefusesEveryFrame` (a constant one 3,000 out), `SceneCorpus.AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket` (that, with a square outside the view group at scale 1e200) | passed at `4d216926d` |
+| The step clip: a discrete and a continuous one equal to production in all ten modes, the thread deals (1, 4, 16 workers × each deal × 1 and 8 steps) and sheets; a frame inside the discrete one is one scene at 8 steps, the continuous one eight; a stripped bake refused at open by name | `SceneCorpus.AStepClipOfADiscreteAndOfAContinuousProperty`, `SceneCorpus.AStepClipWithoutItsBakeIsRefusedAtOpen` | passed at `3d4f2c8c2` |
+| Release suite at the M3 head (`f0804522c`, entry 15 whole and the twenty-first landing) | `ctest --preset release -R 'pld_eval|pld_scene'` (02:03Z) | 17 of 17: `pld_eval`'s 12 and `pld_scene`'s 5 (corpus 32 s, sparse 65 s). The release build, with `cpp/scene`'s sources touched first, prints no warning |
+| Sanitize at the M3 head (`f0804522c`) | `ctest --test-dir build/sanitize -R 'pld_eval|pld_scene'` (02:05-02:23Z) | 17 of 17 in 1,092 s (`pld_eval_scene` 191 s, `lattice_lines` 149 s, corpus 233 s, sparse 430 s). The sanitize build, with `cpp/scene`'s sources touched first, prints no warning from `cpp/scene` |
+| Sanitize, earlier heads | the same, `-R pld_scene` | 5 of 5 at `368e4c462`, at `9b64c234c` (L2 and A) and at `2ab1ed0bb` (D6, D15 and the twenty-first landing, before the remedy) |
+
+### The closing runs
+
+All on `palladion-cpu`, untimed. Every all-modes and thread-deal line below has rc 0 and nothing differing, refused on one side, split or merged. The runs at `f0804522c` and the post-merge head ran on 32 vCPUs; the deal table cited for the landing is the one at `d8e126153` (64 vCPUs), and the earlier deal tables stand as 32-vCPU history.
+
+**At `f0804522c`** (entry 15 whole, the twenty-first landing; chain pid 3706472, 02:02:54Z to 05:02:56Z):
+- `ctest --preset release -R 'pld_eval|pld_scene'`: 17 of 17 (corpus 32 s, sparse 65 s). Sanitize `ctest --test-dir build/sanitize -R 'pld_eval|pld_scene'`: 17 of 17 in 1,092 s. With `cpp/scene`'s sources touched before each build, neither build prints a warning from `cpp/scene`.
+- `--all-modes` under the self-check (02:23Z on): 10 of 10 on the five examples, both `read_leaf` packages, `static_paths` (832 s), the four glyph tilings, and sparse, pan and zoom at 715. sparse, pan and zoom at 7,143: 20 runs each (1,931, 1,949 and 2,965 s), the 8-step modes' frames then beyond the oracle with their 3- and 2-step modes equal to production (pre-#291). `W-math`: every frame with the self-check off (303 s), frames 0-239 with it on (119 s).
+- Thread deals (self-check off; the oracle compares every frame): {1, 4, 8} threads × blocks, interleaved, claimed × {1, 8} steps, random order, on 15 packages, 270 runs, loads 11 to 38. The cap at 8 was the coordinator's for the twenty-second landing's window (02:45Z on); the 32-thread deals ran after it, at the post-merge head (below).
+- Sheets: 12 of 12 (the examples and `static_paths` at 1 and 8 steps), `D8`'s two counts right.
+- ThreadSanitizer: `SceneGenerators.*`, 16 of 16, with no report (`halt_on_error=1`), 213 s, under `taskset -c 0-7` (the window), the threaded test still making 32 workers. From a local configure, not a preset:
+
+  ```
+  cmake -S . -B build/tsan -G Ninja --toolchain cmake/toolchain.cmake -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+    -DPALLADION_SANITIZE=OFF -DCMAKE_CXX_FLAGS='-fsanitize=thread -g' -DCMAKE_C_FLAGS='-fsanitize=thread -g' \
+    -DCMAKE_EXE_LINKER_FLAGS=-fsanitize=thread -DCMAKE_SHARED_LINKER_FLAGS=-fsanitize=thread
+  cmake --build build/tsan --target pld_scene_corpus_test -- -l 32
+  PALLADION_SELF_CHECK=1 TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1" \
+    build/tsan/cpp/scene/pld_scene_corpus_test --gtest_filter='SceneGenerators.*'
+  ```
+  Run inside `tools/env` (here through `tools/on`). Only `pld_scene_corpus_test` and what it links are instrumented; BLAKE3, FlatBuffers and the typesetting library come uninstrumented from the dependency install. The build's only warnings are trunk's two in `cpp/eval/src/bake.cpp`.
+
+**Entry 15 on the merged head** (`26bd3da5e`'s `cpp/eval/`, built at `3d4f2c8c2`): `pld-ir keys --steps {1,8}` over the 19 D9 packages rebuilt at schema 27 (`pk27`), landed main's `pld-ir` (`5e1479759`) against the merged head's: 38 of 38 outputs byte-equal, every exit 0 (the entry-15 agent's procedure, run from a copy). `SubsetScene.ASceneOwningNothingReadsItsBase`, `SubsetSceneDeathTest.AWriteOutsideTheSubsetAbortsInEveryBuild` and `SceneOpeningDeathTest.APlaceIndexOutOfRangeOrSharedAborts` pass. The entry-15 agent's own figures, under its name: 147,920,713 and 147,924,614 instructions a frame at 1 and 8 steps against base's 148,708,669 and 148,712,570 (0.53% under base); the view's remaining cost is its null test, +303,028 branches a frame; all 76 digests equal base's; `pld_eval` 12 of 12 in release and sanitize.
+
+**The rebuilt packages at schema 27** (`pk27`): every one of the 19 differs in bytes from its schema-26 build at the same size (the version moved), so no earlier package is reused.
+
+**`K5.d`'s dry run** (`35a67a0c5`: `K5.d` at `78a2053d4` merged into `f0804522c`, local only, removed after; pid 4026423, 03:00:23Z on): the build of `cpp/ir`, `cpp/eval` and `cpp/scene` printed only trunk's warnings; `ctest --preset release -R 'pld_eval|pld_scene'` 17 of 17; `--all-modes` under the self-check equal to production on every package it reached, the examples, both `read_leaf` packages, `static_paths`, the tilings, sparse, pan and zoom, and the 7,143 pan and zoom at 20 runs each (the last line, zoom 7,143, 3,402 s, then stopped by pid at 05:16:49Z before `W-math`; 18 packages, every rc 0, bad 0). No package the gates build reaches the switch: the tiling lies inside the frame (cell = min(14.2 / columns, 8 / rows)), the zoom scales it about the origin from 1 to 1.5 (a magnitude near 11 frame units against 1,024), pan and sparse have no view group, and `camera_pixels` zooms to 4x over a scene of the frame's size.
+
+**At the post-merge head** (`3d4f2c8c2`, 32 vCPUs; chain pid 342671, 05:04:16Z on): release 17 of 17, sanitize 17 of 17 in 1,274.56 s, `--all-modes` clean through `vertex_form`; then stopped by pid at 05:42Z for the twenty-third landing. Superseded by the chain at `d8e126153`.
+
+**At `d8e126153`** (the head the landing request cites): the lines under For the landing request, Checks.
+
+### Decisions the plan did not settle
+
+- **Memo bounds.** Each of the three memos defaults to 16,384 entries and 64 MiB per worker (`WorkerOptions`); a cap of 0 is off. Least-recently-used entries are evicted. A memo is the worker's own and takes no lock.
+- **The geometry memo is first-level only.** It keeps a step's whole effect (the path, its bounds, the identity the narrowing memo keys on), and a hit writes that effect into the scene as the step would have. The curve tolerance exponent in its key mirrors `run_geometry`'s computation exactly. That holds because the build sets `-ffp-contract=off` globally (`cmake/Palladion.cmake`), so the mirror is bit-exact.
+- **Kept records live per shutter-step scene**, each with its own previous instant.
+  - The view group's transform step marks every lattice slot.
+  - The cut rule (`drawn_inline`) is compared at each frame.
+  - A record written again keeps its scene map by attempt A's rule.
+  - On the lattice: a lattice must lie under the view group (package validation refuses one outside it), so its own transform step always runs when the view group moves, and the view-group rule is redundant for valid packages. It is kept because it is the rule `D17` states, and it costs nothing.
+- **`L2`'s incremental path keys on the list's pieces.** A piece is a node's records or a resident run, taken by id and size. When the pieces are the previous instant's, a position holds the same node's record as then, so a record kept or resident has the same bytes there and only the groups holding a rewritten record are hashed again. Otherwise every group is hashed. Card content and the 3D lists use L2 from scratch: no fixture's card or Draw3 list is long enough to show a cost.
+- **Resident slots are a generation published by compare-and-swap.** `empty_slots()` replaces the generation, and a description pins the generation it read. A worker that loses a publish race drops its copy (`dropped`). Scene maps of resident nodes under the view group are made at open, so a realization at first use never writes the shared scene.
+- **The scene cache's key** includes the every-step-varies option. A container already verified skips the full verify. A wire container is refused by the evaluator ("the package is the wire form…") and is counted as uncached, not cached.
+- **The math identity** hashes the segments that loading does not write (ELF `PT_LOAD` without `PF_W`, which is code and read-only data; Mach-O `__TEXT`, which holds both) of each library that serves one of `D12`'s functions, found by `dlsym` and `dladdr`. A writable segment, RELRO included, holds addresses relocated at load and would move the identity from one process to the next. The census reads the binary's undefined symbols with `nm`.
+- **The thread harness** shares one oracle between lanes. A lane owns its worker, so a worker is used by one thread.
+- **The lattice fixture.** Because a lattice lies under the view group, its world carries the zoom. The zoom alone therefore cannot change, and the zooming fixture moves both of its key's inputs; this is documented in the test.
+- **Measurement code without a form.** `pld-scene cost`'s leaf and group-over-records lines and `pld-scene record-form` measure proposals only; nothing they compute enters a description.
+
+- **The switch guard's refusal** uses `SCHEMA_MEMBER_UNIMPLEMENTED`, the existing code for "a member whose evaluation has not landed yet; build with the milestone the message names" (D13 allows no new code). `VerifyResult::ok()` does not count `past_switch`: the frame is refused by name, not described wrongly, and the line stays an honest `refused_one_side 0`. The guard asks for a clipped plot's cut (`drawn_once`, kept for the frame) to take trunk's bounds, even where the narrowing memo would have spared it. That costs a cut per written frame for a clipped plot under the view group, until `M3b`.
+- **The stepped class mirrors the evaluator's sample index**, `clamp(t - start, 0, end - start) / frame_start(1)`, rather than the frame grid's `frame_at`. The two differ only for a rate without a whole number of Flicks a frame, and the index is what playback reads.
+
+- **`N1` constructs evaluators only with default `EvaluatorOptions`**, so `defer_missing_bakes` and `step_stage` are false. In that mode `step_samples` and `step_defect` are never written, and reading the evaluator from many threads is safe. The call sites: `open.cpp:100`, `verify.cpp:90`; `pld_scene.cpp:248` and `:321`; tests `corpus.h:72`, `corpus_test.cpp:148`, `opening_test.cpp:132`, `generators_test.cpp:367` and `:517`. No `N1` entry point accepts an evaluator or options from a caller. If `N1` ever needs the other mode, it goes to C3 first (C3's read of the merge `26bd3da5e`, answered yes).
+- **ThreadSanitizer's local configure** stays until N2's `thread-sanitize` preset (`5c39a9b72`, local branch `c12/n2-m3`) lands and replaces it. It is neither cherry-picked nor rerun here.
+
+### Discoveries
+
+- A lattice outside the view group is refused by package validation. This is the reason given above for why the view-group rule for lattices is reached only through the lattice's own step.
+- Inside `describe`, a fully remade list hashes about twice as slowly as the same list warm (1.59 against 0.83 ms at 100,002 leaves): the leaves are spread over freshly written blocks.
+- The leaf hash is ~90% of a record's cost, ~230 ns for two compressions. That is why attempt B could not win, and why no change to the encoder could reach a quarter of the leaf.
+
+### For M3b's executor
+
+**The paint-order fix is M3b's first item** (the coordinator's ruling on finding 7, 2026-12-12; the plan's `D6` will carry both targets on main). Two targets bind it, and its form is N1's to choose:
+1. The walk's work and a worker's state follow the draws whose rank can vary and the draws they pass, not every visible draw.
+2. Outside the interval where a rank's track is active, the frame takes the fast path with the rank's settled value. A scene that reorders one object once then pays only while the reorder runs.
+
+That case is common, not rare. Today the decision is made once per package at open (`open.cpp:129–136`, `writer.cpp:647`); the fix makes it per mover and per interval. Advisory: the resident paint order stays shared and is never written. A worker carries only the draws whose rank can vary, merged into the resident order at walk time. M3b states which four-to-a-leaf leaves are remade when a draw moves, and whether keeping movers in their own list confines the remade leaves to the movers, measured with its hash figures. The measuring case is `Motion::Rank` (`785bcc0a6`), with the figures under Not met. Nothing of it is built in M3.
+
+**The list hash's form is ruled** (the composite's 4.4 at `4f6728559`; the plan on main at `54951dc2b`). It changes nothing in M3's own code.
+- A leaf is four `Draw2` records by position, the last leaf short. Its value is the public keyed hash of a u32 record count, then per record a u32 length and the encoding, zero-padded to 64-byte blocks.
+- The fast path is `blake3_hash_many` through N1's own prototype, with a known-answer test against the public hash that fails when the pin moves, and a fall-back to the public hasher.
+- Above the leaves, M3's two levels stand unchanged. Record-512 is not built.
+
+Notes from the batched-leaf worker's measurements, for the build:
+1. **Batching, to be measured when built:** one accumulator per block count, kept across chunks and flushed at the SIMD width. Its test case is the adversarial order `adv_g4`, which repeats six fills and then six stroked in-view records. Under per-chunk batching that order costs +31-36% on AVX-512 and +5% on NEON.
+2. **Stage 512 records at a time, not a whole list.** A whole 100,002-record list (10-13 MB) cost 1.13-1.45x record-512 on AVX-512, from cache misses.
+3. **A lone leaf and the short last leaf go through the public hasher.**
+
+Kept for M3b:
+- the local branch `c12/n1-batched-leaf-measure` at `f1dd64256` (not pushed), whose `pld-scene mixed-lists` list orders and equality checks are worth carrying into M3b's own measuring code;
+- the raw tables under `~/.local/share/c12-n1-mini/out/` on the MacBook.
+
+The packages, the measurement worktree and its builds on both machines are removed. `K5.d`'s head for M3b is `78a2053d4`.
+
+### For the landing request
+
+**Range and head.** Branch `c12/n1-frame-values`. The head is the twenty-fourth landing's merge, `bf75ba5f0` (after it, only this report commit); the chain below ran at `d8e126153` (the twenty-third landing merged in with no conflict). Against landed `main` at `72bc1cdf6`, `bf75ba5f0` differs in 44 files, +5,726 −460: the same `cpp/scene/` and `cpp/eval/` content as below, and this report. Range since `5684f9b35` (the twenty-first landing's merge): 44 commits of `M3`'s own and the merges of the twenty-second (`26bd3da5e`) and twenty-third (`d8e126153`) landings. Against landed `main` (`64b38e668`) the head differs in 43 files, +5,279 −460, and nowhere else:
+- `cpp/scene/` 34 files, +4,965 −421: kept records (`D17`), generators and the three memos (`D7`), the threaded harness, opening and the scene cache (`D8`), `L2`'s two-level list hash, the sparse worker state (`D6`), `D15`'s refusals, `K5.d`'s switch guard, `pld-scene` (`verify`, `keys`, `edit`, `open`, `sheet`, `cost`, `record-form`), and their tests;
+- `cpp/eval/` 9 files, +314 −39: entry 15 only (below).
+
+**Checks** (palladion-cpu, untimed. "32 vCPUs" means before 15:04Z on 2026-12-12, "64 vCPUs" after. Load is the one-minute average):
+- Package rebuild at schema 28 (`pk28`), `~/c1/c12-n1-merge-build` at `d8e126153`, 09:51:41–09:52:46Z, load 30.6, 32 vCPUs. All 21 packages are the same size as at schema 27. They differ only in the version field and the package hash (33 bytes; 32 on `W-math`), and their `pld-ir dump`s with `schema_version` masked are equal.
+- Entry 15's digests: `pld-ir keys --steps {1,8}` over `pk28`, landed main's `pld-ir` (`64b38e668`, a fresh build in `~/c1/c12-n1-main-keys`, 09:41:04Z) against the head's. 09:52:58–09:56:45Z, load 32.4, 32 vCPUs. 42 of 42 outputs byte-equal, every exit 0.
+- Release build at `d8e126153`, `~/c1/c12-n1-frame-values`, from 09:38:06Z (load 32.9, 32 vCPUs): rc 0. Of 69 warnings, none is from `cpp/scene`; all are trunk's (`cpp/eval/tests`, `bake.cpp`, `layout.cpp`, render tests). The tree was complete at 09:59:32Z.
+- Entry 15's tests in the release binaries, 10:00:26Z, load 31.0, 32 vCPUs: `SubsetScene.ASceneOwningNothingReadsItsBase`, `SubsetSceneDeathTest.AWriteOutsideTheSubsetAbortsInEveryBuild`, `SceneOpeningDeathTest.AWriteThroughTheResidentViewAborts`, `SceneOpeningDeathTest.APlaceIndexOutOfRangeOrSharedAborts`: 4 of 4.
+- Release `ctest -R "pld_eval|pld_scene"` (self-check on by the preset), 10:00:26Z, load 31.0, 32 vCPUs: 18 of 18 in 127.9 s.
+- Sanitize build, from 10:02:34Z (load 32.7, 32 vCPUs): rc 0, no warning from `cpp/scene`. The tree was complete at 10:31:57Z.
+- Entry 15's tests in the sanitize binaries, 10:32:21Z, load 31.9, 32 vCPUs: 4 of 4.
+- Sanitize `ctest -R "pld_eval|pld_scene"`, 10:32:21–10:56:40Z, load 31.9 to 12.6, 32 vCPUs: 18 of 18 in 1,457.1 s.
+- `--all-modes` under the self-check over the 18 `pk28` packages, 15:06:20–16:18Z, load 0.06 to 119, 64 vCPUs. Every package ran 10 of 10 runs, rc 0. Every summary shows differing 0, refused_one_side 0, split 0, merged 0 and past_switch 0, with no frame beyond the oracle; the 7,143 packages take 962 to 1,291 s.
+- `W-math` both ways, 64 vCPUs. All modes over every frame with the self-check off ran from 16:18:27Z (load 6.0), 250 s. Frames 0–239 with the self-check on followed, to about 16:24:54Z (load 49.6), 137 s. Both runs: 10 of 10, rc 0, bad 0, past_switch 0.
+- Thread deals, 64 vCPUs, about 16:24:54–16:37:20Z, load 5.8 to 68.3. The grid: {1, 4, 8, 32, 64} threads × blocks, interleaved and claimed × {1, 8} steps, random order, on the 14 packages and `W-math`, with the self-check off (the oracle compares every frame). Result: 450 of 450 runs rc 0, every one with differing 0, refused_one_side 0, split 0, merged 0 and past_switch 0. Of those, 90 ran at 64 threads. This is the deal table the request cites. The earlier ones in this section are 32-vCPU history.
+- Sheets, 64 vCPUs, 16:37:20Z, load 68.3: the five examples and `static_paths` at 1 and 8 steps, 12 of 12. Every sheet described its 12 frames, with `ok` true and D8's two counts right.
+- ThreadSanitizer, 64 vCPUs, inside `tools/env`, 16:37:56–16:42:07Z, load 47.7 to 12.7. The build: the local configure, built at `-- -l 64`, unpinned; its only warnings are trunk's two in `cpp/eval/src/bake.cpp`. The run took 231 s, with `halt_on_error=1`: 35 of 35 tests passed and there was no report. The tests are `SceneGenerators.*`, the step-clip and switch tests, and `SceneOpening.*`, which includes the cache's cold-key, throwing-opener and forced-interleaving tests. The chain's first attempt at this step, at 16:37:20Z, ran nothing: the resumed chain had been started over ssh, outside `tools/env`, so `cmake` was not on its path. The `pld-scene` steps above ran in that same shell, from binaries built inside `tools/env`.
+- Before the resize, a restart at 15:02:14Z was cut at 15:04Z inside all-modes. It finished no step, and nothing of it is counted.
+
+**After the twenty-fourth landing** (M3 goes in the twenty-fifth; the branch does not move after the request):
+- The merge of `main` (`72bc1cdf6`) with the twenty-fourth landing: head `bf75ba5f0`, made by N1's controller. It brings C3's fused bounds (`curve_clip`, `frame_snapshot.cpp`, `scene_impl.h`, `k5d_clip_fixtures.h`), the solve job in `cpp/ir`, and `deps.lock` (pytest-xdist 3.9.0, execnet 2.1.2). It changes no `cpp/scene/` file.
+- Hunks resolved by hand in that merge: none. There was no conflict.
+- Checks at `bf75ba5f0`, on palladion-cpu, 64 vCPUs, through `tools/on`, nice 10, `-j 16`, untimed:
+  - `tools/bootstrap` at 21:49Z: current, nothing installed; the venv has pytest-xdist 3.9.0 and execnet 2.1.2.
+  - Release build, 21:51:20–21:59:35Z, load 26.3–28.4: rc 0, no warning from `cpp/scene`. The total rose from 69 to 100 with what the landing adds; this change touches none of those files.
+  - Entry 15's subset and abort tests in the release binaries, 21:59:35Z: 4 of 4.
+  - Release `ctest -R "pld_eval|pld_scene"`, 21:59:36Z, load 28.4: 18 of 18 in 49.0 s.
+  - The corpus rebuilt (`pkL24`), 22:00:25–22:00:39Z, load 34.9: all 21 packages byte-identical to `pk28`.
+  - Sanitize build, 22:00:39–22:13:36Z, load 30.5–31.2: rc 0, no warning from `cpp/scene`.
+  - Entry 15's subset and abort tests in the sanitize binaries, 22:13:36Z: 4 of 4.
+  - Sanitize `ctest -R "pld_eval|pld_scene"`, 22:13:36–22:18:33Z, load 31.2–24.9: 18 of 18 in 297.3 s.
+  - Entry 15's digests, 22:18:45–22:20:38Z, load 24.2–40.1: `pld-ir keys --steps {1,8}` over `pkL24`, with landed main's `pld-ir` (a fresh build at `72bc1cdf6` in `c12-n1-main-keys`, rc 0 at 21:50:44Z) against the merged head's. 42 of 42 byte-equal, every exit 0.
+  - Against the pre-merge build: the merged head's keys over `pkL24` equal `d8e126153`'s over `pk28` (`keys28`), 42 of 42, over the same bytes.
+- Long steps rerun: none. The rule: all-modes again if the merge changes a `cpp/scene/` file, resolves a hunk by hand, or moves any corpus package's keys against the pre-merge build; the deals and TSan again only if `cpp/scene/`'s own code changes. No condition applied: no `cpp/scene/` file changed, no hunk was resolved by hand, and no package's bytes or keys moved. All-modes, `W-math`, the deals, the sheets and TSan stand as run at `d8e126153`.
+- The gate run (`tools/gate run build unit unit-sanitize --host mac,linux`, at the pushed head) follows this commit, on a line from `C12`'s writer. The branch does not move after it is pushed, so the run's result is in the landing request and the landing's ledger entry, not here.
+
+**Reviews** (`doperpowers:review-code`):
+- **Round 1** (high) read `a6a8d34b9..f0804522c` and returned 12 findings.
+  - Fixed: 11, in `3f1684f40..b5810d0c0` plus a test comment at `f36a6715a`.
+  - Logged: finding 7, the paint walk under a changing rank. It was measured and not built, and became the first dated gap below.
+- **Round 2** (high) read `f0804522c..f36a6715a`: the merge `26bd3da5e`'s resolution, the post-merge commits and round 1's fixes.
+  - Fixed: 9 findings, in `41a978a5d..4d216926d`. Finding 2/3's form went through two shapes (`fbeed9eb2`, `7d724716f`) before the ruled guard (`2219ce4a8`).
+  - Item 5 was partly fixed, by counting the copied read tables (`a2ce2c0fd`). The sharing it also asked for was dispositioned as option (c): the copy is sized by the package's declared reads and is made once per worker.
+- **Round 3** (medium, the last) read `f36a6715a..4d216926d` and returned 6 findings.
+  - Fixed: 5, test-first, in `02738d635..81f946646`. N1's controller read those fix diffs, standing in for a further round as the dispatcher ruled. They had no independent review.
+  - Logged: finding 6, in the residue below.
+
+**For `cpp/eval/`'s owner (C3).** Entry 15 is two commits.
+- `6f2a728f7` gives the step functions the private view `StepScene` (`scene_impl.h`).
+- `f0804522c` builds that view once per `evaluate`, and `run_step` calls a file-local `base_value_of`.
+- The merge `26bd3da5e` (the twenty-second landing) had three hunks under `cpp/eval/`: `CMakeLists.txt`, `src/scene.cpp` and `src/scene_impl.h`. Each was resolved by keeping both sides, and C3 read them: N1's delta over trunk equals its delta on the old base, 9 files, +314 −39.
+- The merge `d8e126153` (the twenty-third landing) has no hunk anywhere: no conflict, and nothing under `cpp/eval/` changed.
+- No commit of `M3`'s since touches `cpp/eval/`. The digests (above) are equal to landed main's.
+
+**Two dated gaps, both closing in `M3b`:**
+- **`D6`'s paint walk under a changing rank (2026-12-12).** Once any ZIndex or PaintRank step can vary, the whole package takes the slow walk. The choice is made once at open (`open.cpp:129–136` sets `order_static`; `writer.cpp:647` takes the static walk only when it holds). At 100,002 draws and 1 step that costs 6.0–7.2 ms against 0.03 ms a frame, with 1,056,890 against 8,337 bytes of worker state (32 vCPUs, load 29–33). `M3b`'s first item is held to two targets:
+  1. the walk's work and a worker's state follow the draws whose rank can vary and the draws they pass;
+  2. outside a rank track's active interval, the frame takes the fast path with the settled rank.
+- **The guard at the switch.** A frame with an in-view overlay draw that trunk's `overlay_keeps_plain` sends past the switch is refused by name, first and alone, before any validation. It is refused on its own values, and no evaluator is asked. Verify and the self-check put it in the `past_switch` bucket, whatever production does with it. So on such a frame N1 declines where production writes, culls or refuses for another reason. The corpus and `pld-scene verify`'s exit hold the bucket at 0 on every package that does not cross the switch; no gated package crosses it. `M3b`'s carry closes the gap by calling `decide_rebase` and removing the guard, its bucket and the fixtures' expectation.
+
+**The bridge.** What is on main has a limit (`bridge.cpp:311`, which refuses snapshots above 1,000,000 tables). M3 removes it at `41a978a5d`, with the 800,016-draw test (`sparse_test.cpp:120` bridges production's bytes of that frame at 8 steps and requires N1's digest).
+
+**Worker bytes as now counted.**
+- What is counted: the state, its scenes' own nodes and tables, the resident view's tables, the kept records and the narrowed geometry they hold, and the scratch. Each allocation is counted once. Memo-held geometry is the memos' (`counts()`), and the resident scene's is the opened scene's.
+- The figures, at `81f946646` (the branch's `cpp/scene` unchanged by the merge since) on `pk27`, 32 vCPUs, load 11:
+
+| Package | Run | Bytes |
+|---|---|---|
+| Sparse 715 | `pld-scene open`, frames 0–11 | 4,217 at 1 step, 24,440 at 8 |
+| Sparse 7,143 | `pld-scene open`, frames 0–11 | 9,849 at 1 step, 69,496 at 8 |
+| `static_paths` | `pld-scene cost`, frames 0–29 | 1,488 |
+| `W-math` | `pld-scene cost`, frames 0–59 | 4,445,971 (2,384 varying nodes) |
+
+**What M3 does not carry:**
+- `K5.d`'s `decide_rebase` carry (head `78a2053d4`): `M3b`.
+- `D18`'s form (four `Draw2` records to a leaf, its placements) and the list hash's form as ruled (the composite's 4.4 at `4f6728559`; the plan at `54951dc2b`): `M3b`.
+- The ranged reference (a trail's range against C3's `trail_range` and `materialise_trail`): after C3's source lands.
+- `M4`'s rows: the gate job, the timed rows, the mini's figures and the report.
+
+**Residue, logged:**
+- No edit pair holds a mesh, so the mesh matching in `AnEditNamesNewGeometryOnlyForTheDrawsItChanged` is collected but never exercised. This predates round 3 (its finding 6).
+- The scene cache's diagnostics copy can throw. The opening caller copies its opener's diagnostics into its own after the scene is already in the cache and the key's opening has ended. If that copy throws (allocation), the caller and the key's waiters get the exception though the scene is cached, and the next call is a hit. The window is an allocation failure while copying a few strings, and the cache's state stays consistent.

@@ -11,6 +11,7 @@
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "palladion/eval/timing.h"
+#include "palladion/eval/trail.h"
 #include "palladion/eval/tracks.h"
 #include "palladion/eval/validate.h"
 #include "palladion/ir/node_id.h"
@@ -126,7 +127,7 @@ std::optional<PackageBuild> PackageBuild::from_wire(std::span<const std::uint8_t
     if (count(pkg.entities()) ||
         (baked && (count(baked->solved()) || count(baked->resolved_from()) || count(baked->tracks()) ||
                    count(baked->typeset()) || count(baked->layout()) || count(baked->layout_travel()) ||
-                   count(baked->morphs())))) {
+                   count(baked->morphs()) || count(baked->trails())))) {
       invalid(diagnostics, "the wire carries baked results or an entity table, which only the build writes (FD4)");
       return std::nullopt;
     }
@@ -416,6 +417,25 @@ bool step_bakes(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   return true;
 }
 
+/// The trails (C3 V7; trail.h): each StepTrail's track's samples joined into its polyline, from
+/// the step clips' rows and nothing evaluated; writes `baked.trails`, by node.
+bool trail_bakes(PackageBuild& build, Diagnostics& diagnostics) {
+  const eval::PackageResources resources{[&](std::uint32_t i) { return build.resource(i); },
+                                         std::uint32_t(build.resource_count())};
+  auto trails = eval::bake_trails(build.view(), resources, diagnostics);
+  if (!trails) return false;
+  if (trails->empty()) return true;
+  auto& out = baked(build).trails;
+  out.clear();
+  for (eval::TrailBaked& t : *trails) {
+    auto row = std::make_unique<schema::BakedTrailT>();
+    row->node = t.node;
+    row->path = std::make_unique<schema::ResourceRef>(build.add_resource(std::move(t.data)));
+    out.push_back(std::move(row));
+  }
+  return true;
+}
+
 /// The morphs (C3 AD8; morph_bake.h), on the package with the bakes before them: writes
 /// `baked.morphs`.
 bool morph_bakes(PackageBuild& build, Diagnostics& diagnostics) {
@@ -453,7 +473,8 @@ bool bake_stage(PackageBuild& build, Diagnostics& diagnostics, unsigned threads)
   // and a spring never starts from a step clip's end: eval::resolve_tracks), and before the
   // morphs, whose endpoints may follow a stepped value: morph_bakes reads the step clips' rows.
   if (!step_bakes(build, diagnostics, threads)) return false;
-
+  // The trails from the step clips' rows, before the morphs, whose evaluator draws them (C3 V7).
+  if (!trail_bakes(build, diagnostics)) return false;
   if (!morph_bakes(build, diagnostics)) return false;
 
   // A glyph's constant choice that reads a world or a box, which validation could not evaluate

@@ -5,6 +5,9 @@ value, never evaluated."""
 
 from __future__ import annotations
 
+import functools
+import types
+
 import numpy as np
 import pytest
 
@@ -116,6 +119,7 @@ def one_of(cls: type) -> N.Node:
         Surface: lambda: Surface(lambda u, v: (u, v, u * v)), Camera: lambda: Camera(), Light: lambda: Light(),
         LatticeLines: lambda: LatticeLines(first=(-2, -1), last=(2, 1), domain_min=(-3, -2), domain_max=(3, 2),
                                            follows_view=True, ratios=(2, 5)),
+        N.StepTrail: lambda: N.StepTrail(Tracker(), keep=3, resolver=lambda fps: 2),
     }
     assert cls in makers, f"{cls.__name__}: add it here, and check compiling() restores what it holds"
     return makers[cls]()
@@ -124,7 +128,8 @@ def one_of(cls: type) -> N.Node:
 # Values a compile replaces rather than changes in place; an interval is the scene's
 # (its list is restored) and a node another of the tree's.
 IMMUTABLE = (str, int, float, bool, type(None), tuple, frozenset, E.Expr, np.ndarray, N.TextStyle, N.Dash,
-             N.FromCurrent, T.Interval)
+             N.FromCurrent, T.Interval,
+             types.FunctionType, functools.partial)  # a StepTrail's resolver: called as the scene is written
 
 
 def test_compiling_restores_every_attribute() -> None:
