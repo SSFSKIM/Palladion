@@ -235,6 +235,10 @@ struct PassOpen {
     // Render (and a Native render pass): attachments and the render area (width 0: the whole target).
     std::vector<AttachmentView> attachments;
     RenderArea area;
+    // Render: the pass suspends at its end (the next list resumes it), or resumes the previous list's suspended pass
+    // (detail::continueRenderPass, a test-only hook): the backend begins it with the API's suspending or resuming
+    // option, and nothing is recorded between the two.
+    bool suspending = false, resuming = false;
     Encoder nativeEncoder = Encoder::None;  // Native: the encoder kind its uses imply
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
@@ -318,6 +322,9 @@ public:
     virtual DeviceFacts facts() const = 0;
     // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
     virtual bool runsNoKernel() const { return false; }
+    // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
+    // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
+    virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
     // of MemKind::Textures is memory that textures are placed in (placeTexture).
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
@@ -500,6 +507,18 @@ void waiveIndirectHangRule(Device&);
 // it): the list's own dispatch of `p`, `groups` wide, recorded into the open Native pass `e`'s borrowed encoder exactly
 // as PassEncoder::dispatch records it (the pushed block bound through the list's table), and unchecked.
 void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups);
+
+// The encoder cost row's arm for a boundary inside a suspended render pass (tests/battery/encoder_cost_test.cpp; item
+// B.1 of the plan's M3, on the coordinator's four conditions): list `list`'s first pass resumes the render pass that
+// list `list - 1`'s last pass suspends, as one pass drawn from two command buffers. Called on a fresh recording,
+// before any of its lists opens a pass. Empty when accepted, else why not, by name: a device that cannot (or runs
+// Oracle, or is mutated), no list before it, the two lists in different segments, either pass not a Render pass,
+// different targets, a list resuming and suspending that is not one pass. Then the core refuses, by name, a
+// dependency that would be recorded between the two (what the instance orders itself, target writes before target
+// accesses, is dropped) when the resuming pass opens, and a resumption whose attachments or area differ from the
+// suspended pass's (the same pass: its load and clear are the instance's) at the segment's submit; nothing refused
+// reaches a driver's queue. Not part of gpu.h: the derivation and the list interface do not know it.
+std::string continueRenderPass(Recording&, uint32_t list);
 
 // testkit::hazardProof's run, which only it calls: `open` makes one device with `options` and the in-list mutation,
 // permitted without PALLADION_GPU_MUTATIONS for that one call on this thread; the run records and submits one fixed

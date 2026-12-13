@@ -154,6 +154,8 @@ struct RunOptions {
     bool threads = false;      // each list on a thread of its own
     Completion* last = nullptr;  // the last submission's completion, when given
     std::vector<uint64_t>* stamps = nullptr;  // the graph's Timestamp passes' values, in pass order (0: none), when given
+    // Called on the recording before any of its lists is recorded, when given; a non-empty answer fails the run.
+    std::function<std::string(Recording&)> prepare;
 };
 
 // Runs `g` alone in a frame of its own: records every list (on threads when asked), submits each segment as it is
@@ -169,6 +171,11 @@ inline Captures runGraph(Device& d, const PassGraph& g, const RecordFn& record, 
         ADD_FAILURE() << "record refused: " << r->refusal();
         return {};
     }
+    if (o.prepare)
+        if (const std::string why = o.prepare(*r); !why.empty()) {
+            ADD_FAILURE() << "the recording's preparation was refused: " << why;
+            return {};
+        }
     auto captured = Captured::on(r, slots);
     Serial last = 0;
     for (uint32_t s = 0; s < g.segments.size(); ++s) {

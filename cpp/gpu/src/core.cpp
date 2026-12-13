@@ -929,6 +929,10 @@ public:
     std::vector<Command> commands;
     PassImpl enc;
     std::shared_ptr<NativeList> nat;  // the backend's recording of it (null on the trace device), until submitted
+    // detail::continueRenderPass: the attachments and area of its first pass when it resumes, and of its last when it
+    // suspends (written on the list's thread before its end(); read at submit, after the segment's lists ended).
+    std::vector<Attachment> resumedAtts, suspendedAtts;
+    RenderArea resumedArea, suspendedArea;
 #if PALLADION_GPU_PIPELINE_GUARD
     // The pipelines this list drew or dispatched with, each counted once (the pipeline guard; gpu.h, Pipeline). Written
     // on the list's thread; given back by its recording's release (releaseHeld), after the list has finished.
@@ -1022,6 +1026,10 @@ public:
     std::vector<SlotBind> slots;
     std::unique_ptr<std::atomic<bool>[]> pending_;       // per slot (pendingAt)
     std::unique_ptr<std::atomic<uint32_t>[]> listsEnded_;  // per segment: lists ended, counted as a list's thread ends it
+    // detail::continueRenderPass: per list, whether its first pass resumes the previous list's last (empty: none).
+    // Set before any list opens a pass; read on the lists' threads and at submit.
+    std::vector<uint8_t> resumes;
+    bool resumesAt(uint32_t list) const { return list < resumes.size() && resumes[list]; }
     std::vector<Seed> seeds;
     std::vector<std::unique_ptr<ListImpl>> lists_;
     std::vector<SegState> segs;
@@ -2515,6 +2523,33 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
     const size_t from = commands.size();
     lowerPass(commands, *r.derived, pass, r.dev->opts_.sync, r.dev->opts_.mutation, r.seeds);
+    const bool resuming = kind == PassKind::Render && next == 0 && r.resumesAt(index);
+    const bool suspending = kind == PassKind::Render && next + 1 == g.lists[index].passCount && r.resumesAt(index + 1);
+    if (resuming) {
+        // Nothing may be recorded between a suspended pass and its resumption. What the instance orders itself (the
+        // suspended pass's target writes before this pass's target accesses) is dropped; any other dependency here
+        // would have to be recorded before the pass suspends, which no list can do: refused.
+        constexpr uint32_t kTargets = kStageColorTarget | kStageDepthTarget;
+        std::string bad;
+        size_t to = from;
+        for (size_t i = from; i < commands.size(); ++i) {
+            const Command& cmd = commands[i];
+            if (cmd.kind == Command::Barrier && ((cmd.barrier.dep.srcStages & ~kTargets) ||
+                                                 (cmd.barrier.dep.dstStages & ~kTargets)))
+                bad = "render: pass " + r.passName(pass) + " resumes list " + std::to_string(index - 1) +
+                      "'s render pass, and a dependency (stages " + std::to_string(cmd.barrier.dep.srcStages) +
+                      " before " + std::to_string(cmd.barrier.dep.dstStages) +
+                      ") would be recorded between them: a resumed pass's dependencies are recorded before the pass "
+                      "suspends";
+            if (cmd.kind != Command::Barrier) commands[to++] = cmd;
+        }
+        commands.resize(to);
+        if (!bad.empty()) {
+            commands.resize(from);
+            r.refuseOnRecorder(std::move(bad), true);
+            return refusedBeforeAnyPass();
+        }
+    }
     ++next;
     enc.list = this, enc.pass = pass;
     enc.pools.clear();
@@ -2532,6 +2567,7 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
                                    : Encoder::Compute;
         }
         if (fill) fill(po);
+        po.suspending = suspending, po.resuming = resuming;
         nat->open(po);
     }
     return true;
@@ -2541,6 +2577,9 @@ PassEncoder* ListImpl::compute(uint32_t pass) { return open(pass, PassKind::Comp
 
 PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, RenderArea area) {
     std::vector<Attachment> a(atts.begin(), atts.end());
+    const ListDecl& ld = rec->graph->lists[index];
+    const bool resumes = pass == ld.firstPass && rec->resumesAt(index);
+    const bool suspends = pass + 1 == ld.firstPass + ld.passCount && rec->resumesAt(index + 1);
     const bool ok = open(pass, PassKind::Render, "render", [&]() -> std::string {
         const PassGraph& g = *rec->graph;
         const PassDecl& pd = g.passes[pass];
@@ -2552,7 +2591,9 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
                 return "an attachment names use " + std::to_string(x.use) + ", which is at no target stage";
             if (seen[x.use]++) return "two attachments name use " + std::to_string(x.use);
             if (u.access == Access::Write && x.load) return "an attachment loads where its use is a Write";
-            if (u.access != Access::Write && !x.load) return "an attachment clears or discards where its use reads";
+            // A resuming pass is the suspended one continued: its load and clear are the instance's, applied once.
+            if (u.access != Access::Write && !x.load && !resumes)
+                return "an attachment clears or discards where its use reads";
             if (u.access == Access::Read && x.store) return "an attachment stores where its use is a Read";
         }
         for (uint32_t i = 0; i < pd.useCount; ++i)
@@ -2588,6 +2629,8 @@ PassEncoder* ListImpl::render(uint32_t pass, std::span<const Attachment> atts, R
             po.attachments.push_back(v);
         }
     });
+    if (ok && resumes) resumedAtts = a, resumedArea = area;
+    if (ok && suspends) suspendedAtts = a, suspendedArea = area;
     return ok ? &enc : nullptr;
 }
 
@@ -3770,6 +3813,20 @@ void DeviceImpl::headUploads(SubmissionRec& rec, SubmissionState& s, Serial seri
 // The bookkeeping is under the device's lock; the backend's queue submission is not (NX3), only under submitM_, which
 // submitters alone take (before the device's lock): serials reach the backend in the order they were given, and no
 // recording thread waits on a submission in progress.
+// Whether a resumed pass's attachments and area are the suspended pass's (detail::continueRenderPass).
+static bool sameInstance(const std::vector<Attachment>& a, const RenderArea& aa, const std::vector<Attachment>& b,
+                         const RenderArea& ba) {
+    if (a.size() != b.size() || aa.x != ba.x || aa.y != ba.y || aa.width != ba.width || aa.height != ba.height)
+        return false;
+    for (size_t i = 0; i < a.size(); ++i) {
+        const Attachment &x = a[i], &y = b[i];
+        if (x.use != y.use || x.level != y.level || x.layer != y.layer || x.load != y.load || x.discard != y.discard ||
+            x.store != y.store || x.clearDepth != y.clearDepth || !std::equal(x.clear, x.clear + 4, y.clear))
+            return false;
+    }
+    return true;
+}
+
 Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     // Under Oracle, submit waits for the submission (Backend::drain). On the delivering thread (inside a segment hook or
     // a completion waiter) it would wait for the thread that has to complete it.
@@ -3817,6 +3874,16 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             else if (ref.segment != it->second) why = "segment " + std::to_string(ref.segment) + " is not the recording's next";
             else if (r->listsEnded_[ref.segment].load(std::memory_order_acquire) != g.segments[ref.segment].listCount)
                 why = "segment " + std::to_string(ref.segment) + " has lists not ended";
+            // A resumed render pass is the suspended one: the same attachments, load and clear, store and area.
+            if (why.empty() && ref.segment < g.segments.size())
+                for (uint32_t li = g.segments[ref.segment].firstList + 1;
+                     li < g.segments[ref.segment].firstList + g.segments[ref.segment].listCount && why.empty(); ++li)
+                    if (r->resumesAt(li) && !sameInstance(r->lists_[li - 1]->suspendedAtts, r->lists_[li - 1]->suspendedArea,
+                                                          r->lists_[li]->resumedAtts, r->lists_[li]->resumedArea))
+                        why = "segment " + std::to_string(ref.segment) + ": list " + std::to_string(li) +
+                              " resumes list " + std::to_string(li - 1) +
+                              "'s render pass with other attachments or area (a resumed pass is the suspended one: "
+                              "its attachments, load and clear, store and area are the same)";
             // An unguarded pool's header no fill or copy had covered when it was declared: every earlier pass is
             // recorded now (this segment's lists have ended, and every earlier segment was submitted).
             {
@@ -4678,6 +4745,48 @@ HazardRun runHazardProof(const DeviceOptions& options,
     out.errors = d->errorCount();
     if (const auto ids = backendOf(*d).validationErrorIds(); !ids.empty()) out.firstId = ids.front();
     return out;
+}
+
+std::string continueRenderPass(Recording& recording, uint32_t list) {
+    auto& r = static_cast<RecordingImpl&>(recording);
+    DeviceImpl& dev = *r.dev;
+    DeviceLock l(dev.m_);
+    const PassGraph& g = *r.graph;
+    const auto no = [](const std::string& why) { return "continueRenderPass: " + why; };
+    if (!dev.backend_->suspendsRenderPasses()) return no("this device cannot suspend and resume a render pass");
+    if (dev.opts_.sync == SyncMode::Oracle)
+        return no("the device runs SyncMode::Oracle, which records a dependency before every pass");
+    if (dev.opts_.mutation != Mutation::None) return no("the device is mutated");
+    if (r.state_.load(std::memory_order_seq_cst) != RecordingState::Recording) return no("the recording is not recording");
+    if (list == 0 || list >= g.lists.size()) return no("list " + std::to_string(list) + " has no list before it");
+    for (const auto& li : r.lists_)
+        if (li && (li->next || li->ended)) return no("a list of the recording has opened a pass");
+    if (r.derived->segmentOfList[list - 1] != r.derived->segmentOfList[list])
+        return no("lists " + std::to_string(list - 1) + " and " + std::to_string(list) + " are in different segments");
+    const ListDecl &a = g.lists[list - 1], &b = g.lists[list];
+    const uint32_t last = a.firstPass + a.passCount - 1, first = b.firstPass;
+    if (g.passes[last].kind != PassKind::Render || g.passes[first].kind != PassKind::Render)
+        return no("pass " + r.passName(last) + " or pass " + r.passName(first) + " is not a Render pass");
+    constexpr uint32_t kTargets = kStageColorTarget | kStageDepthTarget;
+    const auto targets = [&](uint32_t p) {
+        std::vector<std::pair<uint32_t, uint32_t>> t;
+        const PassDecl& pd = g.passes[p];
+        for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i)
+            if (g.uses[i].stages & kTargets) t.push_back({g.uses[i].slot, g.uses[i].stages & kTargets});
+        std::sort(t.begin(), t.end());
+        return t;
+    };
+    if (targets(last) != targets(first))
+        return no("passes " + r.passName(last) + " and " + r.passName(first) + " draw into different targets");
+    // Metal: a command buffer starts no suspending pass after a resuming one, so a list that resumes and suspends is
+    // the one pass.
+    if (r.resumesAt(list - 1) && a.passCount > 1)
+        return no("list " + std::to_string(list - 1) + " would resume and suspend in different passes");
+    if (r.resumesAt(list + 1) && b.passCount > 1)
+        return no("list " + std::to_string(list) + " would resume and suspend in different passes");
+    if (r.resumes.empty()) r.resumes.assign(g.lists.size(), 0);
+    r.resumes[list] = 1;
+    return {};
 }
 
 void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups) {

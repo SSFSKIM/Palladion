@@ -9,7 +9,10 @@
 //  - timestamps: 16 small dispatches with a Timestamp pass between each pair, against none;
 //  - list boundaries: the same 32 small Compute passes cut into K lists of one segment (K = 8 and 32), against one
 //    list; each list is a command buffer of its own (Metal: with its allocator and argument table; Vulkan: from the
-//    list's set), all submitted together; each pass writes a slot of its own, so no list boundary needs a barrier.
+//    list's set), all submitted together; each pass writes a slot of its own, so no list boundary needs a barrier;
+//  - a boundary inside a suspended render pass (item B.1, detail::continueRenderPass): the same-target render arm's 8
+//    draws as one pass in 8 lists, each list's pass resuming the previous one's (one instance, cleared once, stored
+//    once), against arms (a) and (b). The validated shape case asserts that its target holds the bytes of (b)'s.
 // It does NOT measure a merged derivation (the single render pass is written by hand: the figure is what the store and
 // load cost, not what a derivation that merged passes would record) nor a render pass suspended and resumed across
 // command buffers. Only the battery's marked kernels, on an unmutated device, nothing indirect.
@@ -50,13 +53,17 @@ struct Run {
     bool ok = false;
     double recordMs = 0, wallMs = 0, gpuMs = 0;
 };
-Run runTimed(Device& d, const PassGraph& g, const RecordFn& record) {
+// `prepare`: the recording's, before its lists (RunOptions::prepare). With `captured`, slot `readback` read back.
+Run runTimed(Device& d, const PassGraph& g, const RecordFn& record,
+             const std::function<std::string(Recording&)>& prepare = {}, Captures* captured = nullptr,
+             uint32_t readback = ~0u) {
     Run out;
     Completion c;
     RunOptions o;
     o.last = &c;
+    o.prepare = prepare;
     const auto t0 = std::chrono::steady_clock::now();
-    runGraph(
+    Captures got = runGraph(
         d, g,
         [&](List& l, uint32_t p, Frame& f) {
             const auto r0 = std::chrono::steady_clock::now();
@@ -64,7 +71,8 @@ Run runTimed(Device& d, const PassGraph& g, const RecordFn& record) {
             out.recordMs += msSince(r0);
             return ok;
         },
-        {}, o);
+        captured ? std::vector<uint32_t>{readback} : std::vector<uint32_t>{}, o);
+    if (captured) *captured = std::move(got);
     out.wallMs = msSince(t0);
     out.ok = c.serial != 0 && c.outcome == Outcome::Completed;
     out.gpuMs = c.gpuEndNs > c.gpuStartNs ? double(c.gpuEndNs - c.gpuStartNs) / 1e6 : 0;
@@ -76,11 +84,12 @@ struct Figures {
     bool ok = true;
     double recordMs = 0, wallMs = 0, gpuMs = 0;
 };
-Figures measure(Device& d, const PassGraph& g, const RecordFn& record, uint32_t warm, uint32_t runs) {
+Figures measure(Device& d, const PassGraph& g, const RecordFn& record, uint32_t warm, uint32_t runs,
+                const std::function<std::string(Recording&)>& prepare = {}) {
     Figures f;
     std::vector<double> rec, wall, gpu;
     for (uint32_t i = 0; i < warm + runs; ++i) {
-        const Run r = runTimed(d, g, record);
+        const Run r = runTimed(d, g, record, prepare);
         if (!r.ok) return f.ok = false, f;
         if (i < warm) continue;
         rec.push_back(r.recordMs), wall.push_back(r.wallMs), gpu.push_back(r.gpuMs);
@@ -100,11 +109,18 @@ constexpr uint32_t kDraws = 8;
 struct Arm {  // a graph and how to record it
     PassGraph graph;
     RecordFn record;
+    std::function<std::string(Recording&)> prepare;  // before its lists are recorded (RunOptions::prepare), if any
+    uint32_t readback = ~0u;                          // its Readback slot, if any
 };
-// `passes` true: kDraws Render passes, each one draw; false: one Render pass of kDraws draws.
-Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes) {
+// `passes` true: kDraws Render passes, each one draw; false: one Render pass of kDraws draws. `suspended` (with
+// passes): each of the kDraws passes in a list of its own, every list after the first resuming the previous one's pass
+// (Arm::prepare, detail::continueRenderPass), every pass given the instance's attachments (cleared once). `readback`:
+// a copy of the colour target to a Readback slot after the last draw (the last list's second pass), its slot in
+// Arm::readback.
+Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes, bool suspended = false,
+              bool readback = false) {
     Builder b;
-    const uint32_t T = b.texture(kTexColorTarget, Format::RGBA16Float, w, h);
+    const uint32_t T = b.texture(kTexColorTarget | (readback ? kTexCopySrc : 0u), Format::RGBA16Float, w, h);
     const uint32_t D = depth ? b.texture(kTexDepthTarget, Format::Depth32Float, w, h) : 0;
     const uint32_t n = passes ? kDraws : 1;
     for (uint32_t p = 0; p < n; ++p) {
@@ -113,12 +129,25 @@ Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes) 
         else b.render({{T, a, kStageColorTarget}});
     }
     Arm arm;
+    if (readback) arm.readback = b.readback(uint64_t(w) * h * 8), b.copy(T, arm.readback);
+    if (suspended) {
+        std::vector<uint32_t> starts;
+        for (uint32_t p = 1; p < n; ++p) starts.push_back(p);
+        b.lists(starts);
+        arm.prepare = [n](Recording& r) {
+            for (uint32_t l = 1; l < n; ++l)
+                if (std::string why = detail::continueRenderPass(r, l); !why.empty()) return why;
+            return std::string();
+        };
+    }
     arm.graph = b.build();
-    arm.record = [blend, depth, passes](List& l, uint32_t p, Frame&) {
+    const uint32_t bytesPerRow = w * 8;
+    arm.record = [blend, depth, passes, suspended, n, bytesPerRow](List& l, uint32_t p, Frame&) {
+        if (p == n) return l.copy(p, 0, 0, 0, 0, bytesPerRow);  // the readback
         Attachment at[2];
-        at[0].use = 0, at[0].load = p > 0;
+        at[0].use = 0, at[0].load = p > 0 && !suspended;
         at[0].clear[3] = 1.0f;
-        at[1].use = 1, at[1].load = p > 0, at[1].clearDepth = 1.0f;
+        at[1].use = 1, at[1].load = p > 0 && !suspended, at[1].clearDepth = 1.0f;
         PassEncoder* e = l.render(p, {at, depth ? 2u : 1u});
         if (!e) return false;
         const BlendPush push;
@@ -183,6 +212,18 @@ TEST(EncoderCostShape, EachArmCompletesWithNoErrorUnderValidation) {
             const Arm a = renderArm(depth ? blendDepth.get() : blend.get(), 64, 64, depth, passes);
             EXPECT_TRUE(runTimed(*d, a.graph, a.record).ok) << shapeName(depth) << (passes ? ", passes" : ", one pass");
         }
+    // The boundary inside a suspended pass: its target holds the one pass's bytes.
+    for (bool depth : {false, true}) {
+        Pipeline* p = depth ? blendDepth.get() : blend.get();
+        const Arm s = renderArm(p, 64, 64, depth, true, true, true), one = renderArm(p, 64, 64, depth, false, false, true);
+        Captures cs, cb;
+        ASSERT_TRUE(runTimed(*d, s.graph, s.record, s.prepare, &cs, s.readback).ok) << shapeName(depth) << ", suspended";
+        ASSERT_TRUE(runTimed(*d, one.graph, one.record, {}, &cb, one.readback).ok) << shapeName(depth) << ", one pass";
+        ASSERT_EQ(cs.size(), 1u);
+        ASSERT_EQ(cb.size(), 1u);
+        if (testkit::runsKernels(*d))
+            EXPECT_TRUE(cs[0] == cb[0]) << shapeName(depth) << ": the suspended pass's target differs from the one pass's";
+    }
     for (bool native : {true, false}) {
         const Arm a = computeArm(write.get(), 32, native, false);
         EXPECT_TRUE(runTimed(*d, a.graph, a.record).ok) << (native ? "native" : "compute");
@@ -231,9 +272,11 @@ TEST(EncoderCost, SameTargetRenderNativeComputeTimestampAndListBoundariesWithout
         for (bool depth : {false, true}) {
             Pipeline* p = depth ? blendDepth.get() : blend.get();
             const Arm a = renderArm(p, s.w, s.h, depth, true), one = renderArm(p, s.w, s.h, depth, false);
+            const Arm sus = renderArm(p, s.w, s.h, depth, true, true);
             const Figures fa = measure(*d, a.graph, a.record, warm, runs);
             const Figures fb = measure(*d, one.graph, one.record, warm, runs);
-            ASSERT_TRUE(fa.ok && fb.ok) << s.w << "x" << s.h << " " << shapeName(depth);
+            const Figures fc = measure(*d, sus.graph, sus.record, warm, runs, sus.prepare);
+            ASSERT_TRUE(fa.ok && fb.ok && fc.ok) << s.w << "x" << s.h << " " << shapeName(depth);
             const double perGpu = (fa.gpuMs - fb.gpuMs) / (kDraws - 1);
             const double perWall = (fa.wallMs - fb.wallMs) / (kDraws - 1);
             std::printf(
@@ -246,6 +289,15 @@ TEST(EncoderCost, SameTargetRenderNativeComputeTimestampAndListBoundariesWithout
                 tag.c_str(), s.w, s.h, shapeName(depth), kDraws, kDraws, fa.gpuMs, fa.wallMs, fa.recordMs, kDraws,
                 fb.gpuMs, fb.wallMs, fb.recordMs, kDraws - 1, perGpu, perWall,
                 fb.gpuMs > 0 ? 100.0 * perGpu / fb.gpuMs : 0.0, runs);
+            std::printf(
+                "[gpu-battery] %s; encoder cost, same-target render %ux%u %s, a boundary inside a suspended pass: (c) "
+                "the %u draws as ONE Render pass in %u lists, each list's pass resuming the previous one's "
+                "(detail::continueRenderPass: cleared once, stored once, %u command buffers): GPU %.3f ms, wall %.3f "
+                "ms, record %.3f ms; per boundary, (c - b) / %u: GPU %.4f ms, wall %.4f ms, record %.4f ms; against "
+                "(a), (a - c) / %u: GPU %.4f ms (what suspending saves of a store-and-load boundary) (medians of %u)\n",
+                tag.c_str(), s.w, s.h, shapeName(depth), kDraws, kDraws, kDraws, fc.gpuMs, fc.wallMs, fc.recordMs,
+                kDraws - 1, (fc.gpuMs - fb.gpuMs) / (kDraws - 1), (fc.wallMs - fb.wallMs) / (kDraws - 1),
+                (fc.recordMs - fb.recordMs) / (kDraws - 1), kDraws - 1, (fa.gpuMs - fc.gpuMs) / (kDraws - 1), runs);
         }
 
     {

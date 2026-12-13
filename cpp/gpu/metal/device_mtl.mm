@@ -361,6 +361,7 @@ public:
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override;
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
+    bool suspendsRenderPasses() const override { return true; }  // MTL4RenderEncoderOptionSuspending, ...Resuming
     void submit(const std::shared_ptr<const SubmissionRec>&) override;
     void drain(Serial) override;
     std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) override;
@@ -1377,7 +1378,10 @@ void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
             }
             w = std::max(1u, d.width >> a.att.level), h = std::max(1u, d.height >> a.att.level);
         }
-        id<MTL4RenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:pd];
+        MTL4RenderEncoderOptions options = MTL4RenderEncoderOptionNone;
+        if (po.suspending) options |= MTL4RenderEncoderOptionSuspending;
+        if (po.resuming) options |= MTL4RenderEncoderOptionResuming;
+        id<MTL4RenderCommandEncoder> re = [cmd renderCommandEncoderWithDescriptor:pd options:options];
         encoder = re;
         [re setViewport:MTLViewport{0, 0, double(w), double(h), 0, 1}];
         MTLScissorRect sc{0, 0, w, h};

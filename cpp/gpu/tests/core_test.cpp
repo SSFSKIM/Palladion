@@ -510,6 +510,155 @@ TEST(Record, ALastHandleReleasedWithAListOpenDiscardsTheNativeListBeforeReleasin
     EXPECT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
 }
 
+// ---- detail::continueRenderPass (the plan's M3 item B.1): a render pass suspended at one list's end and resumed at
+// the next's start, as one pass drawn from two command buffers. The refusals are the core's, held here.
+
+// Two lists of one segment: list 0 a Render pass writing T (cleared), list 1 a Render pass reading and writing T.
+// `computeFirst` adds a Compute pass writing B at list 0's head, which list 1's pass reads at its fragment stage.
+PassGraph twoListRender(bool computeFirst = false, uint32_t* passOfList1 = nullptr) {
+    Builder b;
+    const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 16, 16);
+    const uint32_t B = computeFirst ? b.scratch(256) : 0;  // a slot with no use is refused (rule 5)
+    if (computeFirst) b.compute({{B, W, kStageCompute}});
+    b.render({{T, W, kStageColorTarget}});
+    if (computeFirst) b.render({{T, RW, kStageColorTarget}, {B, R, kStageFragment}});
+    else b.render({{T, RW, kStageColorTarget}});
+    const uint32_t first = computeFirst ? 2 : 1;
+    if (passOfList1) *passOfList1 = first;
+    return b.lists({first}).build();
+}
+
+// Records list `l`'s passes (Compute and Render; every Render pass with `att`), then ends it.
+bool recordWith(Recording& r, const PassGraph& g, uint32_t l, const Attachment& att) {
+    List* list = r.list(l);
+    if (!list) return false;
+    for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+        PassEncoder* e = g.passes[p].kind == PassKind::Render ? list->render(p, {&att, 1}) : list->compute(p);
+        if (!e) return false;
+        e->end();
+    }
+    return list->end();
+}
+
+// A frame for `g` alone, on its need.
+std::shared_ptr<Frame> admitFor(Fixture& f, const PassGraph& g) {
+    const Reservation r = f.d().need(g);
+    return f.admit(r.scratch, r.stream, r.readback, r.textures);
+}
+
+size_t barriersIn(const std::vector<detail::Command>& cmds) {
+    size_t n = 0;
+    for (const detail::Command& c : cmds) n += c.kind == detail::Command::Barrier;
+    return n;
+}
+
+TEST(ContinueRenderPass, AResumedPassHasNothingRecordedBetweenAndIsTheSuspendedPassContinued) {
+    for (DeviceClass cls : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+        SCOPED_TRACE(className(cls));
+        Fixture f(cls);
+        const PassGraph g = twoListRender();
+        Attachment att;  // the instance's: cleared once, stored
+        att.clear[0] = 0.25f, att.clear[3] = 1.0f;
+        // Without the hook the derivation orders list 1's target access after list 0's write: a barrier at its head.
+        {
+            auto r = f.record(admitFor(f, g), g, {}, false);
+            Attachment load = att;
+            load.load = true;
+            ASSERT_TRUE(recordWith(*r, g, 0, att) && recordWith(*r, g, 1, load)) << r->refusal();
+            const Serial s = f.submitAll(r);
+            ASSERT_NE(s, 0u) << r->refusal();
+            ASSERT_GT(barriersIn(f.t->submission(s)->segments[0].lists[1]), 0u) << "no barrier to drop: no power";
+            f.t->completeAll();
+        }
+        auto r = f.record(admitFor(f, g), g, {}, false);
+        ASSERT_EQ(detail::continueRenderPass(*r, 1), "");
+        ASSERT_TRUE(recordWith(*r, g, 0, att) && recordWith(*r, g, 1, att)) << r->refusal();
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u) << r->refusal();
+        const auto rec = f.t->submission(s);
+        ASSERT_EQ(rec->segments.size(), 1u);
+        EXPECT_EQ(barriersIn(rec->segments[0].lists[0]) + barriersIn(rec->segments[0].lists[1]), 0u)
+            << "a barrier at the boundary";
+        EXPECT_TRUE(rec->head.empty() && rec->uploads.empty()) << "glue at the submission's head";
+        EXPECT_TRUE(rec->segments[0].end.empty()) << "glue after the segment";
+    }
+}
+
+TEST(ContinueRenderPass, AResumptionWithOtherAttachmentsIsRefusedAtSubmit) {
+    Fixture f;
+    const PassGraph g = twoListRender();
+    auto r = f.record(admitFor(f, g), g, {}, false);
+    ASSERT_EQ(detail::continueRenderPass(*r, 1), "");
+    Attachment att, other;
+    att.clear[3] = 1.0f, other.clear[3] = 0.5f;
+    ASSERT_TRUE(recordWith(*r, g, 0, att) && recordWith(*r, g, 1, other)) << r->refusal();
+    EXPECT_EQ(f.submitAll(r), 0u);
+    EXPECT_NE(r->refusal().find("segment 0: list 1 resumes list 0's render pass with other attachments or area"),
+              std::string::npos)
+        << r->refusal();
+    EXPECT_TRUE(f.t->submitted().empty()) << "a refused resumption reached the backend";
+}
+
+TEST(ContinueRenderPass, ADependencyBetweenTheSuspendedPassAndItsResumptionIsRefusedWhenItOpens) {
+    Fixture f;
+    uint32_t p1 = 0;
+    const PassGraph g = twoListRender(true, &p1);
+    auto r = f.record(admitFor(f, g), g, {}, false);
+    ASSERT_EQ(detail::continueRenderPass(*r, 1), "");
+    Attachment att;
+    ASSERT_TRUE(recordWith(*r, g, 0, att)) << r->refusal();
+    EXPECT_EQ(r->list(1)->render(p1, {&att, 1}), nullptr);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("resumes list 0's render pass, and a dependency"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find("would be recorded between them"), std::string::npos) << r->refusal();
+}
+
+TEST(ContinueRenderPass, IsRefusedByNameWhereItCannotBe) {
+    const auto refusal = [](Fixture& f, const PassGraph& g, uint32_t list) {
+        auto r = f.record(admitFor(f, g), g, {}, false);
+        return detail::continueRenderPass(*r, list);
+    };
+    Fixture f;
+    const PassGraph g = twoListRender();
+    EXPECT_NE(refusal(f, g, 0).find("list 0 has no list before it"), std::string::npos);
+    EXPECT_NE(refusal(f, g, 2).find("list 2 has no list before it"), std::string::npos);
+    {
+        Builder b;
+        const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 16, 16);
+        b.render({{T, W, kStageColorTarget}});
+        b.render({{T, RW, kStageColorTarget}});
+        EXPECT_NE(refusal(f, b.lists({1}).segments({1}).build(), 1).find("are in different segments"),
+                  std::string::npos);
+    }
+    {
+        Builder b;
+        const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 16, 16);
+        b.render({{T, W, kStageColorTarget}});
+        b.compute({{b.scratch(256), W, kStageCompute}});
+        EXPECT_NE(refusal(f, b.lists({1}).build(), 1).find("is not a Render pass"), std::string::npos);
+    }
+    {
+        Builder b;
+        const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 16, 16);
+        const uint32_t U = b.texture(kTexColorTarget, Format::RGBA8Unorm, 16, 16);
+        b.render({{T, W, kStageColorTarget}});
+        b.render({{U, W, kStageColorTarget}});
+        EXPECT_NE(refusal(f, b.lists({1}).build(), 1).find("draw into different targets"), std::string::npos);
+    }
+    {
+        auto r = f.record(admitFor(f, g), g, {}, false);
+        Attachment att;
+        ASSERT_NE(r->list(0)->render(0, {&att, 1}), nullptr);
+        EXPECT_NE(detail::continueRenderPass(*r, 1).find("has opened a pass"), std::string::npos);
+    }
+    {
+        DeviceOptions o;
+        o.sync = SyncMode::Oracle;
+        Fixture oracle(DeviceClass::VulkanCore, o);
+        EXPECT_NE(refusal(oracle, g, 1).find("SyncMode::Oracle"), std::string::npos);
+    }
+}
+
 TEST(Record, ACarriedKeyIsOneThePreviousRecordingKeptAtTheSameSize) {
     Fixture f;
     auto frame = f.admit();
