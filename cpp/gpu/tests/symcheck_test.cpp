@@ -1077,6 +1077,120 @@ TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
 }
 
+// ---- Schedules of successive and retried graphs (item E of M3: three findings of the review of the #343 fix) ---------
+// Each scenario is a schedule a frame loop makes and the random scenarios do not: an overwrite submitted between a
+// carried slot's write and its read, a producer abandoned with its first segment in flight and retried at once, and a
+// retry dropped before it submitted anything. Each must be refused by name or come out ordered.
+
+// What a scenario ends with: the refusal the layer gave (empty when it accepted everything).
+using Schedule = std::string (*)(Harness&);
+
+// Graph A fills a kept slot in segment 0 and copies it to a readback slot in segment 1; graph B, the frame's next,
+// carries the slot and overwrites it in compute. One submission takes A's segment 0, B's segment 0 and A's segment 1, in
+// that order: B's write comes before A's copy reads what A wrote.
+std::string carriedOverwriteBeforeItsReader(Harness& h) {
+    Builder a;
+    const uint32_t k = a.scratch(256, 7), rb = a.readback(256);
+    a.slot(k).kept = true;
+    a.fill(k);
+    a.copy(k, rb);
+    a.lists({1}).segments({1});
+    Builder b;
+    const uint32_t c = b.scratch(256, 7);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    auto f = h.admit();
+    auto r1 = h.record(f, a.build());
+    auto r2 = h.record(f, b.build());
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{r1, 0}, {r2, 0}, {r1, 1}});
+    h.completeAll();
+    if (s != 0) return {};
+    return r2->refusal().empty() ? r1->refusal() : r2->refusal();
+}
+
+// A producer fills its product and reads it in compute in segment 0, and fills it again in segment 1. Segment 0 is
+// submitted, the recording dropped before segment 1, and a retry of the same graph produces the same allocation at once,
+// while segment 0's read is still running.
+std::string producerReadThenRetry(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "retried product");
+    Builder pb;
+    const uint32_t q = pb.product(true), out = pb.scratch();
+    pb.fill(q);
+    pb.compute({{q, R, kStageCompute}, {out, W, kStageCompute}});
+    pb.fill(q);
+    pb.lists({2}).segments({1});
+    const PassGraph g = pb.build();
+    Bindings mb;
+    mb.slots = {{prod, 0, nullptr, 0}, {}};
+    auto f1 = h.admit();
+    auto first = h.record(f1, g, mb);
+    h.submit({{first, 0}});
+    first->drop();
+    auto f2 = h.admit();
+    auto retry = h.record(f2, g, mb);
+    if (retry->state() != RecordingState::Recording) return retry->refusal();
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}, {retry, 1}});
+    h.completeAll();
+    return s != 0 ? std::string() : retry->refusal();
+}
+
+// A producer writes its product in compute in segment 0 and drops before its final writing segment; a retry that fills
+// it is recorded and dropped without submitting anything; a second retry fills it before the first producer's write
+// has finished.
+std::string abandonedRetryThenRetry(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "retried product");
+    Builder ab;
+    const uint32_t q = ab.product(true);
+    ab.compute({{q, W, kStageCompute}});
+    ab.compute({{q, W, kStageCompute}});
+    ab.lists({1}).segments({1});
+    Bindings mb;
+    mb.slots = {{prod, 0, nullptr, 0}};
+    auto f1 = h.admit();
+    auto first = h.record(f1, ab.build(), mb);
+    h.submit({{first, 0}});
+    first->drop();
+    Builder rb;
+    const uint32_t rq = rb.product(true);
+    rb.fill(rq);
+    const PassGraph fillOnly = rb.build();
+    auto f2 = h.admit();
+    auto dropped = h.record(f2, fillOnly, mb);
+    if (dropped->state() != RecordingState::Recording) return dropped->refusal();
+    dropped->drop();
+    auto f3 = h.admit();
+    auto retry = h.record(f3, fillOnly, mb);
+    if (retry->state() != RecordingState::Recording) return retry->refusal();
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}});
+    h.completeAll();
+    return s != 0 ? std::string() : retry->refusal();
+}
+
+// The schedule on each lowering: refused with a refusal containing `refusal` when that is given, otherwise accepted;
+// and when accepted, no hazard open.
+void ordered(Schedule schedule, const char* refusal = nullptr) {
+    for (const Config& c : {kVulkan, kVulkanTransfer, kMetal}) {
+        SCOPED_TRACE(nameOf(c));
+        Harness h(c, 1, true);
+        const std::string why = schedule(h);
+        if (!why.empty()) {
+            EXPECT_TRUE(refusal && why.find(refusal) != std::string::npos) << "refused: " << why;
+            continue;
+        }
+        const sc::Program p = h.program();
+        const auto v = sc::check(p);
+        EXPECT_TRUE(v.empty()) << firstFindings(c, 0, p, v);
+    }
+}
+
+TEST(SymCheckSchedule, ACarriedSlotIsNotOverwrittenBeforeTheEarlierGraphsReaderIsSubmitted) {
+    ordered(carriedOverwriteBeforeItsReader, "carried slot");
+}
+TEST(SymCheckSchedule, ARetryOfAProducerIsOrderedAfterTheDroppedProducersOwnRead) { ordered(producerReadThenRetry); }
+TEST(SymCheckSchedule, ARetryIsOrderedAfterAnAbandonedProducersWriteThroughADroppedRetry) {
+    ordered(abandonedRetryThenRetry);
+}
+
 // ---- The edges of GPU-written indirect arguments --------------------------------------------------------------------
 // The negative control of these edges lives here. A mutated device refuses indirect arguments a pass wrote on every
 // executor (the hang rule, gpu.h, Mutation), since with one of these edges dropped a dispatch sizes itself by stale
