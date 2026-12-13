@@ -182,6 +182,7 @@ class PathSource(object):
     ExprPath = 4
     Morph = 5
     LatticeLines = 6
+    StepTrail = 7
 
 
 # How TrimStart and TrimEnd measure a path (C3 AD8).
@@ -1919,6 +1920,70 @@ def LatticeLinesStartRatiosVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def LatticeLinesEnd(builder):
+    return builder.EndObject()
+
+
+
+# A path drawn from a track of StepClips' baked samples (C3 V7: Manim's TracedPath, and any
+# stepped state's history). `track` holds only StepClips (two or more components), in time
+# order: the trail's points are components 0 and 1 of samples 1.. of each, in this node's
+# local units, joined across clips (a gap between clips is one straight segment, as Manim's
+# trail crosses a play that suspends it). The build writes them as one open polyline, the first
+# point doubled (Manim's degenerate first curve), a hash-addressed PathData named in
+# Baked.trails. At time t the path is its segments max(1, c - keep + 1)..c, with c the samples
+# reached by t (k = floor((t - start) / frame) in integer Flicks within a clip, capped at its N;
+# held across a gap); nothing when c = 0; `keep` = 0 keeps every segment. At a shutter step
+# inside a clip a final LineTo goes to the holder's playback value there (sample c mixed with
+# sample c + 1, as the clip's own playback mixes them). The whole polyline's bounds are K5.d's
+# switch's. Refused: a track with a clip that is not a StepClip, or with fewer than 2
+# components; a track of this node; a step or spring that reads this node's geometry or box
+# (BAKE_INPUT_UNAVAILABLE).
+class StepTrail(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = StepTrail()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsStepTrail(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def StepTrailBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # StepTrail
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # StepTrail
+    def Track(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # StepTrail
+    def Keep(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+def StepTrailStart(builder):
+    builder.StartObject(2)
+
+def StepTrailAddTrack(builder, track):
+    builder.PrependUint32Slot(0, track, 0)
+
+def StepTrailAddKeep(builder, keep):
+    builder.PrependUint32Slot(1, keep, 0)
+
+def StepTrailEnd(builder):
     return builder.EndObject()
 
 
@@ -6741,6 +6806,62 @@ def MorphBakeEnd(builder):
 
 
 
+# A StepTrail node's polyline, written by the build's trail stage from its track's baked
+# samples (package.fbs StepTrail): `path` names a PathData resource, one MoveTo then LineTos,
+# in the node's local units.
+class BakedTrail(object):
+    __slots__ = ['_tab']
+
+    @classmethod
+    def GetRootAs(cls, buf, offset=0):
+        n = flatbuffers.encode.Get(flatbuffers.packer.uoffset, buf, offset)
+        x = BakedTrail()
+        x.Init(buf, n + offset)
+        return x
+
+    @classmethod
+    def GetRootAsBakedTrail(cls, buf, offset=0):
+        """This method is deprecated. Please switch to GetRootAs."""
+        return cls.GetRootAs(buf, offset)
+    @classmethod
+    def BakedTrailBufferHasIdentifier(cls, buf, offset, size_prefixed=False):
+        return flatbuffers.util.BufferHasIdentifier(buf, offset, b"\x50\x4C\x49\x52", size_prefixed=size_prefixed)
+
+    # BakedTrail
+    def Init(self, buf, pos):
+        self._tab = flatbuffers.table.Table(buf, pos)
+
+    # BakedTrail
+    def Node(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(4))
+        if o != 0:
+            return self._tab.Get(flatbuffers.number_types.Uint32Flags, o + self._tab.Pos)
+        return 0
+
+    # BakedTrail
+    def Path(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(6))
+        if o != 0:
+            x = o + self._tab.Pos
+            obj = ResourceRef()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+def BakedTrailStart(builder):
+    builder.StartObject(2)
+
+def BakedTrailAddNode(builder, node):
+    builder.PrependUint32Slot(0, node, 0)
+
+def BakedTrailAddPath(builder, path):
+    builder.PrependStructSlot(1, flatbuffers.number_types.UOffsetTFlags.py_type(path), 0)
+
+def BakedTrailEnd(builder):
+    return builder.EndObject()
+
+
+
 # A node's travel between layout slots over a declared span (C3 Z6). At a time t
 # with `start` <= frame(t) < `until`, the node's layout origin is
 #   from + (to - from) * rate(p),   p = (t - t(start)) / (t(end) - t(start)),
@@ -7047,8 +7168,32 @@ class Baked(object):
         o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(16))
         return o == 0
 
+    # Baked
+    def Trails(self, j):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            x = self._tab.Vector(o)
+            x += flatbuffers.number_types.UOffsetTFlags.py_type(j) * 4
+            x = self._tab.Indirect(x)
+            obj = BakedTrail()
+            obj.Init(self._tab.Bytes, x)
+            return obj
+        return None
+
+    # Baked
+    def TrailsLength(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        if o != 0:
+            return self._tab.VectorLen(o)
+        return 0
+
+    # Baked
+    def TrailsIsNone(self):
+        o = flatbuffers.number_types.UOffsetTFlags.py_type(self._tab.Offset(18))
+        return o == 0
+
 def BakedStart(builder):
-    builder.StartObject(7)
+    builder.StartObject(8)
 
 def BakedAddSolved(builder, solved):
     builder.PrependUOffsetTRelativeSlot(0, flatbuffers.number_types.UOffsetTFlags.py_type(solved), 0)
@@ -7090,6 +7235,12 @@ def BakedAddLayoutTravel(builder, layoutTravel):
     builder.PrependUOffsetTRelativeSlot(6, flatbuffers.number_types.UOffsetTFlags.py_type(layoutTravel), 0)
 
 def BakedStartLayoutTravelVector(builder, numElems):
+    return builder.StartVector(4, numElems, 4)
+
+def BakedAddTrails(builder, trails):
+    builder.PrependUOffsetTRelativeSlot(7, flatbuffers.number_types.UOffsetTFlags.py_type(trails), 0)
+
+def BakedStartTrailsVector(builder, numElems):
     return builder.StartVector(4, numElems, 4)
 
 def BakedEnd(builder):
