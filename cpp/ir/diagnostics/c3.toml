@@ -118,6 +118,34 @@ severity = "error"
 summary = "An animation needs its subject's points or its box, and they are not there to use. Points: a warp maps a subject's own points and a morph interpolates them, and a layout container (its items are the shapes), a surface (the build samples its function), an in-world card (its node draws its members) or a value tracker holds none. Box: a fade that fits one box onto the other reads a box the build makes (a surface's) or one a layout places, which Python reads only where the run's measure answers the layout."
 fix = "Write the form the message names for the animation and the subject's kind (it differs between them): the shapes the subject holds in its place, the map written into a surface's function, a tracker's value animated, or a fade by a shift given as numbers."
 
+# -- V5, the Python stepped bake (AD13): an updater the tracer cannot follow, run in Python at
+# build and played back from its recorded samples.
+
+[BAKE_NEEDS_RUNNER]
+severity = "error"
+summary = "A scene with Python stepped bakes was compiled to a package in one process. A bake runs the author's step functions on the author's own objects, so the package is built by a second, fresh run of the script that reads no Python state the bake touched, and one process cannot do both."
+fix = "No form builds in one process: a scene with a Python stepped bake builds only from two runs of the script, the first recording the bake's samples and the second reading them."
+
+[BAKE_EDITS_UPDATERS]
+severity = "error"
+summary = "A Python stepped bake's step called add_updater, remove_updater, clear_updaters, suspend_updating or resume_updating while it stepped. The message names the updater, its line, the method and the object."
+fix = "No form of this builds: a bake's calls are fixed when the scene is built, and Manim honours such a call from the next call, which no schedule made before the steps run can foresee."
+
+[BAKE_UNSEEDED_GENERATOR]
+severity = "error"
+summary = "A Python stepped bake's step made a random generator with no seed (random.Random(), numpy.random.default_rng(), numpy.random.RandomState() or numpy.random.Generator(...), with no seed or None). Its draws come from the operating system's entropy, so a second run of the script draws differently and the build cannot repeat them."
+fix = "Give the generator a number as its seed where the step makes it (random.Random(7), numpy.random.default_rng(7))."
+
+[BAKE_MAKES_MOBJECT]
+severity = "error"
+summary = "A Python stepped bake's step, or a Do, made or removed a mobject. A package has a fixed set of nodes, so an object made or removed while the scene runs has no node to draw it."
+fix = "Make the objects before the timeline, as many as the step ever shows at once, and show or hide them in the step."
+
+[BAKE_FIRST_SAMPLE_CONFLICT]
+severity = "error"
+summary = "A body item sets a property a Python stepped bake writes, at the instant the bake's window starts, to a value that differs from what the bake's first step leaves there (which Manim draws, since it runs the body and then the updater). The message names the item, its line, the property, both values and the instant."
+fix = "No form of this builds yet: this build does not order two writes of one property in one instant."
+
 # -- V7, the plots: a plane with no ranges whose two forms can differ under the camera.
 
 [PLANE_LINES_END_IN_VIEW]
