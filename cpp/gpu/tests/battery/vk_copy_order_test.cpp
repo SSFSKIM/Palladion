@@ -61,8 +61,8 @@ constexpr Bar kHostBar{kCopyClear, VK_PIPELINE_STAGE_2_HOST_BIT, VK_ACCESS_2_TRA
 // S, R: the base's scratch and readback buffers. S2: a second scratch buffer, R2 a second readback buffer, U an unrelated
 // scratch buffer, created only for a variant that names them.
 // T: a staging buffer (host-visible and coherent, the layer's staging memory) the host writes the run's word into, for
-// the head forms only.
-enum Buf : uint8_t { S, R, S2, R2, U, T, kBufCount };
+// the head forms only. S3: a third scratch buffer (as S), the probe's destination when the probe writes scratch.
+enum Buf : uint8_t { S, R, S2, R2, U, T, S3, kBufCount };
 
 // ImageToBuffer reads image 0 (the source image, cleared in an earlier waited submission) or image 1 (the target image);
 // BufferToImage writes the target image; ImageInit moves the target image from UNDEFINED to GENERAL as the layer's head
@@ -126,6 +126,9 @@ struct Plan {
     enum class Earlier { None, RecycledMemory, FreedMemory } earlier = Earlier::None;
     VkDeviceSize scale = 1;        // every offset and size times this (the slot kSlot * scale bytes)
     bool stagingT = false;         // the host writes the execution's word into T [0, slot) before the submission
+    // The probe writes a scratch buffer: after the plan's waited submission, a later submission [barrier; copy of the
+    // probe's destination slot into R at the same offset; host barrier], waited, and R is what is judged.
+    bool readbackAfter = false;
     bool layerDevice = false;      // the device opened with the layer's features and extensions
     bool devicePerRun = false;     // a device opened for each run, as the layer's triage did
 };
@@ -902,7 +905,16 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
             r.submit(these, s + 1 == p.submits.size());
         }
         r.waitSignalled();
-        const Buffer& dst = r.bufs[probeCmd->dst];
+        if (p.readbackAfter) {
+            VkCommandBuffer cb = r.begin();
+            r.record(cb, barrier(), word);
+            r.record(cb, copy(probeCmd->dst, probeCmd->dstOff, R, probeCmd->dstOff), word);
+            r.record(cb, barrier(kHostBar), word);
+            VKC(vkEndCommandBuffer(cb));
+            r.submit({cb}, true);
+            r.waitSignalled();
+        }
+        const Buffer& dst = r.bufs[p.readbackAfter ? R : probeCmd->dst];
         if (!dst.map) throw VkFailure("the probe's destination is not host-visible");
         if (!(dst.flags & kC)) {
             const VkMappedMemoryRange mr{VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE, nullptr, dst.mem, 0, VK_WHOLE_SIZE};
@@ -941,7 +953,7 @@ public:
         std::printf("[vk-copy-order] %s: the table (wrong k/n: k of n runs read wrong bytes; expected is on this driver)\n",
                     executor().c_str());
         for (const Row& r : rows())
-            std::printf("[vk-copy-order]   %-29s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
+            std::printf("[vk-copy-order]   %-36s %-44s %s\n", r.name.c_str(), r.verdict.c_str(), r.change.c_str());
         std::fflush(stdout);
     }
 };
@@ -1396,6 +1408,33 @@ TEST(VkCopyOrder, Large) {
     Plan p = base();
     p.scale = 4096;
     runVariant("Large", "the base with 4 MiB slots (every offset and size times 4096)", p, E::Wrong);
+}
+
+// ---- Round 3: registered before its first run (2026-12-13) ----------------------------------------------------------
+// Of the layer's look-alikes on new memory, 822/2 passed with the whole structural shape; it differs from the three
+// failing graphs in B's first copy (from an image, not between buffers) and in the probe's destination (a scratch buffer
+// that later passes overwrite, not a readback buffer). These separate the two.
+
+Plan probeIntoScratch(Plan p) {
+    p.cbs[kB].back() = probe(S, kSlot, S3, kSlot);
+    p.readbackAfter = true;
+    return p;
+}
+TEST(VkCopyOrder, BFirstCopyFromImage) {
+    Plan p = base();
+    p.cbs[kB][0] = imageToBuffer(R, 0);
+    runVariant("BFirstCopyFromImage", "B's first command a vkCmdCopyImageToBuffer of an image (cleared to the word in an earlier waited submission) into R [0,1024), not a buffer copy: separates B's first copy's kind (822/2's first difference)", p,
+               E::Right);  // low
+}
+TEST(VkCopyOrder, BProbeIntoScratch) {
+    runVariant("BProbeIntoScratch", "the probe copies S [1024,2048) into a new scratch buffer S3 (as S), and a later waited submission [barrier; copy S3 -> R; host barrier] makes R what is judged: separates the probe's destination memory (822/2's second difference)", probeIntoScratch(base()),
+               E::Wrong);  // low
+}
+TEST(VkCopyOrder, BFirstCopyFromImageProbeIntoScratch) {
+    Plan p = base();
+    p.cbs[kB][0] = imageToBuffer(R, 0);
+    runVariant("BFirstCopyFromImageProbeIntoScratch", "both: B's first command the image copy into R and the probe into scratch S3, read back later (822/2's form)", probeIntoScratch(p),
+               E::Right);  // low
 }
 
 }  // namespace
