@@ -72,7 +72,7 @@ _SEQ = itertools.count()
 # Manim's methods that change a collection's members or their order.
 FAMILY_METHODS = ("add", "insert", "remove", "add_to_back", "sort", "invert", "shuffle", "submobjects",
                   "add_background_rectangle")
-ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key")
+ANIMATION_ARGS = ("run_time", "rate_func", "lag_ratio", "key", "suspend_mobject_updating")
 # A handle's own bookkeeping, which a view sets itself or shares as it is (every other attribute
 # has its handles rebound to the chain's views, `_Views._make`). A typeset's own paint (`_own_paint`)
 # is copied once: the chain's own record, whose later edits the real one's does not follow.
@@ -287,6 +287,8 @@ class AnimationBuilder(Animation):
             self.lag_ratio = kwargs["lag_ratio"]
         if "key" in kwargs:
             self.key = kwargs["key"]
+        if "suspend_mobject_updating" in kwargs:  # Manim's builder sets each argument on the animation it builds
+            self.suspend_mobject_updating = kwargs["suspend_mobject_updating"]
         return self
 
     def __getattr__(self, name: str):

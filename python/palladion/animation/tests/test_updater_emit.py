@@ -1010,9 +1010,11 @@ def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_reme
     f = mover()
     with pytest.raises(UpdaterRefused, match=r"^AddUpdater\(.*, move, call_updater=True\) at "
                                              r"test_updater_emit\.py:\d+: Manim calls the updater move once when it "
-                                             r"is attached, which this build does not write between two plays yet\. "
-                                             r"Write AddUpdater\(.*, move\) without call_updater=True\.$"):
-        AddUpdater(d, f, call_updater=True)
+                                             r"is attached, a zero step between two plays, which the default clock "
+                                             r"does not make\. Write AddUpdater\(.*, move\) without "
+                                             r"call_updater=True\.$"):
+        scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f, call_updater=True), Wait(0.5))).to_wire()
+    d = dot("d")
     scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5))).to_wire()
     assert len(on(steps, d.node)) == 1
 
@@ -1373,6 +1375,22 @@ def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending,
     d.add_updater(f)
     with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>", "FadeOut")):
         scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
+
+
+def test_a_return_inside_a_nested_sequential_names_the_root_child_and_the_remedy_builds(suspending, placed):
+    """The returning play stands inside a `Sequential` that is itself a child of the root one:
+    the remedy names that child, where an `AddUpdater` may stand, and builds as worded."""
+    d, f = dot("d"), mover()
+    d.add_updater(f)
+    inner = Sequential(_on(d), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match=r"Put AddUpdater\(<Dot key='d'>, move\) after Sequential at "
+                                             rf"test_updater_emit\.py:{inner.site[1]}, the child of the scene's root "
+                                             r"Sequential that brings <Dot key='d'> back on for the last time"):
+        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), inner, Wait(0.5))).to_wire()
+    d = dot("d")
+    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), Sequential(_on(d), Wait(0.5)), AddUpdater(d, f),
+                                 Wait(0.5))).to_wire()
+    assert placed == [(Fraction(7, 2), 4)]
 
 
 def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):

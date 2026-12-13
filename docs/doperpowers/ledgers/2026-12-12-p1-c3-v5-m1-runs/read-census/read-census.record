@@ -1,4 +1,4 @@
-# The read-version census: runs of the pinned release over the 557 core bake scenes (V10 for C3, 2026-12-12; three runs)
+# The read-version census: runs of the pinned release over the 557 core bake scenes (V10 for C3, 2026-12-12 and 13; runs 1 to 6, the closures runs, head 1 on the play trees)
 
 Question (V5's closed table, the Y page's section 2): for every updater read of an animated value in the core bake
 scenes, which row or rule of the table it falls on, so the table's price (the share of scenes with a refused read) is
@@ -27,13 +27,13 @@ pick-reads.json); the reference set is the owner's, read in place and not copied
       <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> diag.jsonl reads5 16 1000 pick-diag.json
     python3 diag_summary.py diag.jsonl reads5.jsonl > diag-summary.out
 
-drive-reads.py is the decisive stage's driver with the modes `reads`, `reads4` and `reads5` added (each run ran it
-before the next mode's line was added), and, for run 4, the DIAG and UNK_CAP variables passed through and BUDGET_MULT
-scaling the reads modes' budget; nothing else differs. reads5.py here is run 4's rider: run 3's (f0dfa528006014ee)
-plus the two-clip test over the object read's family (all three readings) and the DIAG write log, which change no
-classification (the 61 scenes' refused counts are identical in runs 3 and 4); the file differs from what ran in run 4
-(4b340266d78b6558) only by the paragraph at the head of its docstring. Its pass-3 additions are described below and
-commented in place.
+drive-reads.py is the decisive stage's driver with the modes `reads`, `reads4`, `reads5` and `redraw` added (each run
+ran it before the next mode's line was added), the DIAG, UNK_CAP, REL, PTSROW, WATCH_CAP and WATCH_EXTRA variables
+passed through, and BUDGET_MULT scaling the reads modes' budget; nothing else differs. reads5.py here is run 6's rider
+(1e311a787a27f3d6; runs 5 and 6 below): run 3's (f0dfa528006014ee) plus the two-clip test over the object read's
+family (all three readings) and the DIAG write log (run 4, 4b340266d78b6558), then REL, PTSROW and WATCH_EXTRA (runs
+5 and 6), none of which changes a classification (the 61 scenes' refused counts are identical in runs 3 and 4, and
+every scene's in runs 3 and 6). Its pass-3 additions are described below and commented in place.
 
 The records are not in the repository: they stay on palladion-cpu, beside the rider, until C3 closes.
 
@@ -204,7 +204,9 @@ frames run, or a points or colour read through another attribute or an array tak
 
 The value check, kinded (per aspect, both readings): 3,728 mismatches on admitted rows, 22 a write the rider cannot
 see, 3,706 UNKNOWN; 4,216 UNKNOWN cases are listed (both readings), grouped in reads5-summary.out by row, phase,
-class, how and which candidate the value equals. All are on row 3. The largest groups: a finish read (F) whose last
+class, how and which candidate the value equals. Of the 3,706, 3,668 are on row 3, 37 on row 7 (N reads,
+all float rounding) and 1 on row 2 (an F read; of the 3,728 mismatches, row 3 holds 3,669 with one of the 22 writes the
+rider cannot see; rows-by-phase.out). The largest groups: a finish read (F) whose last
 writer is FadeIn, inside move_to on its receiver, the value equal to shown_before (293 box reads, 275 points reads, 7
 scenes); a scene updater's read (O) under `_MethodAnimation`, direct get_center, equal to shown (191) or to both shown
 and shown_before (117, one scene); a copy's read (C) under FadeOut, direct get_value equal to shown_before (144, 8
@@ -233,6 +235,258 @@ table:
 - the rider's two-clip test is not a cause: over the object's family it kinds none of them two-clip (it finds 73
   two-clip reads in one scene where the member test found none, none of them a mismatch). The 22 writes the rider
   cannot see stand.
+
+## Runs 5 and 6 (2026-12-13): row 3's relation, the lagged member, the value check at full width, the price against the stage page
+
+| run | rider | record | sha256 (16) | units | scenes | late / raised | processor time |
+|---|---|---|---|---|---|---|---|
+| 5a, row 3's relation at O and C (130 scenes) | reads5.py, REL=1 (eb0957155f3ab165) | rel.jsonl | 066d10ebd07ee83a | 49 | 130 | 0 / 0 | 8,239 s |
+| 5b, the lagged member (6 scenes) | reads5.py, REL=1 (eb0957155f3ab165 or a later file that adds counts only) | older.jsonl | f5044189dec50175 | 6 | 6 | 0 / 0 | 466 s |
+| 6, all 557: relation, play-entry capture, points by row, wider watch | reads5.py, REL=1 PTSROW=1 (1e311a787a27f3d6) | run6.jsonl | 492a0c0a31173026 | 184 | 557 | 0 / 0 | 48,216 s |
+
+    REL=1 WATCH_CAP=200 BUDGET_MULT=3 LOADMAX=60 <same environment> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> rel.jsonl   reads5 16 1000 pick-rel.json
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> older.jsonl reads5 16 1000 pick-older.json
+    REL=1 PTSROW=1 WATCH_CAP=200 WATCH_EXTRA=1500 BUDGET_MULT=3 LOADMAX=60 <same environment> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> run6.jsonl  reads5 16 1000 pick-reads.json
+    python3 rows_by_phase.py reads5.jsonl diag.jsonl > rows-by-phase.out
+    python3 rel_summary.py rel.jsonl older.jsonl reads5.jsonl > rel-summary.out
+    python3 run6_summary.py run6.jsonl reads5.jsonl page-admissions.json          > run6-summary.out
+    python3 run6_summary.py run6.jsonl reads5.jsonl page-admissions-ffb2638c.json > run6-summary-ffb2638c.out
+    python3 pins_order.py   run6.jsonl reads5.jsonl page-admissions.json          > pins-order.out
+
+reads5.py here is run 6's rider (1e311a787a27f3d6); runs 3 and 4 ran the earlier files named in their rows, and every
+addition since is gated by a variable (REL, PTSROW, WATCH_EXTRA) that changes no classification: run 6's refused
+counts equal run 3's in every scene, and under the census's own admissions run 6 puts the same 76 scenes on the
+K-only line and the same 87 on K or R as run 3. REL adds, per read of row 3 at O and C, when its clip's finish ran
+(`rel3`), the read against `left`, `shown(k)` and `shown(k-1)`, and for a difference the writer after the read; a
+play-entry capture after the body scan (`snap_entry`) that row 7 is checked against; the lagged member's check
+(`older5`); and per-scene counts by row, phase, class and bucket (`rpcb`), which the price below is computed from.
+WATCH_EXTRA widens the watch set for the objects the earlier runs left unwatched. pick-rel.json missed the
+subclasses of `Succession` (`Circumscribe`, `Blink`, `AddTextWordByWord`), which is why run 6 repeats 5a's question
+over all 557 scenes. drive-reads.py adds only the pass-through of these variables. page-admissions.json is the stage
+page's admissions as data (its pins, its 'What the census supplies' block, the rows it always admits or refuses),
+tied to the page's sha256 (851f3cff…; the previous page, ffb2638c…, in page-admissions-ffb2638c.json), so a change of
+the page is a rerun of run6_summary.py, never of the census.
+
+| record | sha256 | bytes | lines |
+|---|---|---|---|
+| rel.jsonl | 066d10ebd07ee83ab903638feb2dc1147ed35914c0f63e0f32aa2c609f70a283 | 2,957,419 | 228 |
+| older.jsonl | f5044189dec50175db996b613762db9433846372eb96be8b170761f9110af7e2 | 158,787 | 18 |
+| run6.jsonl | 492a0c0a31173026fafcc3a604564eaa9af5d88fcb356bbb7563ef8b0a3b4656 | 23,710,896 | 925 |
+
+### The rows by phase
+
+The narrow reading's admitted rows by row and phase, reads (matched in brackets, as head rule 7 counts it), from runs
+3 and 4 (rows-by-phase.out has the same by class, with the reads that had no candidate, were not tested or were
+unwatched, and run 4's mismatch kinds). Run 6 checks row 7 at every phase (below); its cells table
+(run6-summary.out) is the current matched count by row, phase and class.
+
+| row | O | C | F | A | B | E | N | Z | other |
+|---|---|---|---|---|---|---|---|---|---|
+| 1 | 515,766 (371,927) | 4,544 (2,157) |  |  |  |  | 6,016 (4,242) | 71 (68) |  |
+| 2 | 274 (89) | 356,158 (72,701) | 21 (11) |  |  |  |  |  |  |
+| 3 | 3,586,005 (1,409,526) | 107,022 (58,600) | 9,666 (1,613) | 76,433 (32,027) |  | 29,430 (8,926) | 73,594 (27,698) |  | 83 (65) |
+| 5 | 8,585 (2,677) | 14,024 (4,187) |  |  |  |  | 203 (28) | 61 (61) |  |
+| 7 | 143,571 | 2,351 | 231 | 3,053 | 80 | 3,101 | 10,022 (572) |  | 144 |
+| constant so far | 5,932,006 | 724,449 | 69,524 | 123,108 |  | 43,009 | 106,566 | 304 | 18 |
+| narrow a | 3,036 | 6,353 | 20,168 | 2,039 |  |  | 264 |  |  |
+| narrow b | 1,658 | 1,203 |  |  |  |  |  |  |  |
+| narrow c | 300 |  |  | 30 |  |  | 6 |  |  |
+| narrow f |  | 1,770 |  |  |  |  |  |  |  |
+| rule 6 | 52,435,492 | 1,882,278 | 14,163 | 700,825 | 113 | 259,084 | 648,890 | 1,532 | 366 |
+
+Phases as the page names them (O a scene updater's frame call, C a copy's call, F a finish, A the after-loop call, B a
+body call, E a wait's entry, N the next play's first frame, Z frame 0); "other" is a call the rider could not place
+in one of them.
+
+### Row 3 at O and C: the relation (runs 5a and 6)
+
+Every read of row 3 at O and C is of a clip that ended at an earlier boundary: 621,806 reads in 5a's 130 scenes, and
+3,693,027 in run 6's 557 (O 3,586,005, C 107,022 in the narrow reading's unit). None is of a clip that finished
+inside the read's own play at an earlier frame, and none finished inside frame k (no 3h). Against `left` (the members
+still hold the finish's state): 3,653,064 equal, 12,767 equal to 1e-9 relative, 27,196 with no finish state kept
+(the rider keeps `left` only for a finish in the read's own play), and no read that differs. Against `shown(k)`, where
+watched, two residue kinds, each a write after the read and none an animation event:
+- the reading call's own later write, 1,204 reads (move_to or become on its own receiver after it read);
+- another updater's write, 359: 338 by an updater writing outside its family (the rider cannot name the writer), 21
+  by another updater call (of a ValueTracker 14, a VGroup 3, a Dot 2, a Text 2).
+Either way the read got `left`, the state row 3 names; `shown(k)` differs because of what an updater wrote later in
+the same frame. rel-summary.out and run6-summary.out list them by class.
+
+### The lagged member (run 5b, 6 scenes; run 6)
+
+All 8,700 reads on "interpolate older than k−1" equal `left` (the member still holds its last interpolate's state,
+the clamped call on the frame it left the group's window). By the rate function: ending at 1, 6,036; not ending at 1,
+2,664. In 5b, 2,744 of the reads were unwatched against `shown`; in run 6, with the wider watch, every one of the
+8,700 also equals `shown(k)` (159 with no candidate for `shown(k−1)`). As C3 words row 2b's admission: admissible in
+one state, the held last interpolate, for `.animate` under LaggedStart; under a rate not ending at 1 the read gets the
+last clamped value; the 2,744 unwatched reads stay "equal to left, not checked against shown".
+
+### Row 7 (run 6)
+
+Row 7 (a body set) is checked against the watched value at the play's entry, after the body scan. No read differs
+from it at any phase: A 2,735 equal, C 2,299, E 2,638, F 231, N 8,042, O 129,022. Unchecked: B (80 reads, all
+unwatched) and phase "other" (144, no candidate).
+
+### What the 76 assumes, and the range
+
+The census put a scene on the K-only line when one of its reads in bucket K falls on a refused row or rule: 4, 6,
+rule 2, rule 3, "interpolate older than k−1", "other", and the narrow lines d and e. Every other read counts as
+admitted, at every phase and class, so the 76 already assumes row 3 at O and C admitted, and nothing in it depends on
+the value check. Lines c (`suspend_mobject_updating=False`) and f (P's own change in fill, stroke or opacity beside
+the copies' updaters, at C under FadeOut) are counted admitted too. Rule 2 is tested at row 1 only: the
+rider records, for every per-aspect read, whether an updater wrote the read aspect of that member later in the same
+frame (`rr["ow"]`), but turns it into rule 2 only where the row is 1 (reads5.py, the per-aspect classification),
+where the page's rule 2 names rows 1, 2 and 5. Every price here is "rule 2 at row 1"; at rows 2 and 5 the value
+check bounds it (every watched read equal to the row's state, but for 135 reads the rider kinds as writes it cannot
+see), and the unwatched reads are not bounded. Line c is bucket N only (336 reads, 6 scenes) and
+line f bucket R only (1,770 reads, 4 scenes), so neither moves the K-only line; refusing them, and the 952 F reads of
+run 4 (C3's ruling admits them), gives, exactly from run 6:
+
+| refused besides the census's set | K only | K or R |
+|---|---|---|
+| none | 76 | 87 |
+| c | 76 | 87 |
+| f | 76 | 89 |
+| c and f | 76 | 89 |
+| the 952 | 81 | 91 |
+| f and the 952 | 81 | 93 |
+| c, f and the 952 | 81 | 93 |
+
+### The price against the stage page (run 6)
+
+Four modes, each refusing 3h, lines c and f, rows 4 and 6, rules 2 and 3, row 2b outside the page's admission, row
+"other", and the phase "other" (the last mode excepted); a scene is on a line when one of its reads in the line's
+buckets falls in a refused (row, phase, class):
+- pins today: the page's pins only;
+- page list: the pins and the page's 'What the census supplies' block;
+- page list, row 7 by this run: the page list, and row 7 at O, C, A and F, which run 6 checked (above);
+- matched: the pins and every cell with matched reads and no mismatch left after rounding, the finish's state and
+  the scene's unseen writes (head rule 7's test applied to run 6), the phase "other" included.
+
+| mode | K only, page 851f3cff | K or R | K only, page ffb2638c | K or R |
+|---|---|---|---|---|
+| pins today | 461 (82.8%) | 473 | 461 | 473 |
+| page list | 118 (21.2%) | 131 | 124 | 137 |
+| page list, row 7 by this run | 88 (15.8%) | 103 | 94 | 109 |
+| matched | 77 (13.8%) | 91 | 83 | 97 |
+
+The previous page differs only by row 2b (6 scenes, each refused on it alone). Above the census's 76, on page
+851f3cff (run6-summary.out has the refused sets and each scene by name):
+- pins today: 385 more, driven by row 1 at N and 3e at O and C under `.animate`, `FadeIn` and `Create`, which have no
+  pins; pins-order.out orders the census's cells by the scenes each opens.
+- page list (+42): row 7 at O, C, A, F and "other" (the page refuses them until a check is in; row 7 alone refuses
+  33 scenes); 3 at phase "other" under `.animate` (7 scenes alone); `Write` and `GrowFromCenter`
+  at rows 3 and 3e (3 and 1 scenes, the page's "no match"); 3e at O under `MoveAlongPath` (2 scenes).
+- page list, row 7 by this run (+12): 3/other/`.animate` 7 alone and 2 with others; 7/other 3 alone and 2 with
+  others; 3e/O/`MoveAlongPath` 2; `Write` 3 and `GrowFromCenter` 1 (scenes refused on several of their cells).
+- matched (+1): 7/other 5 scenes (144 reads, no candidate) and 3e/O/`MoveAlongPath` 2 scenes (4 reads, no candidate)
+  above the census's line, less 6 that the census refused on 2b and this mode admits. K or R adds 4 scenes for line f
+  at C under `FadeOut` (bucket R).
+
+Run 6 matches what the page lists as "no match": `Write` (rows 3 and 3e at O, C, A, E, F, N: 1,306 reads matched)
+and `GrowFromCenter` (1,154); `GrowFromEdge` at row 2 C (147 of 147) and at 5 C (3 of 3); `ReplacementTransform` at
+2 C (4 of 4) and 5 C (2 of 2);
+the phase "other" holds 65 matched reads of row 3 under `.animate` and none unmatched.
+
+### What the value check leaves
+
+- Mismatches after rounding and the finish's state, in admitted cells: 136 reads. 135 are writes the rider cannot see
+  (its per-scene unseen-write count covers them): row 2 at C under `Indicate`, 124 reads in two scenes
+  (S11_ConductionRate 56, S12_ThicknessMaterial 68), and row 2 at C under `FadeIn`, 11 in S04_ManyMolecules (run 4's
+  site). The wider watch raised the rider's unseen-write count from 22 to 159. One read is not kinded: row 2 at F
+  under `.animate`, S24_Knight frame 607, a ValueTracker's `get_value` from the updater at line 111: the value is
+  4.102259215219976, equal to `shown(k−1)`; `shown(k)` and the finish's state are 4.280618311533888. The rider
+  checked it against the finish's state; row 2 names `shown_before`, which it equals. The cell is a pin.
+- Unchecked cells (no matched or mismatched read, not refused by row): row 7 at B (80 reads), 3e at O under
+  `MoveAlongPath` (4), row 1 at Z under `FadeIn` (1).
+- PTSROW: run 6 counts `.points` reads by row and bucket (run6.jsonl, `ptsrow`); row 3's tags at phases other than O
+  and C are normalised to row 3 when reported.
+
+### Head 1, narrowed (V5's fallback, 368147199), priced on the release's play trees
+
+head1_price.py over shapes5.jsonl (price.record: a run of every bake scene recording each play's tree with two or
+more leaves or a group, every item's interval in its play, each group's kind, and per leaf whether its receiver's
+family carries a dt updater before the play's begin) and run 6's 557 core scenes; head1-price.out (dt updaters) and
+head1-price-ndu.out (non-dt, for comparison). Every figure here rests on a run of each scene: the play's tree is the
+release's own, and the class is a predicate over it, not a match of the scripts' source. A holder is any leaf, of
+any class, live or frozen, whose receiver's family carries the updater; a group's own suspension covers no object
+outside its leaves' families, so a group suspender has such a leaf under it (an explicit `group=` holding an object
+no leaf animates is outside what the record shows). A single-leaf play is
+not recorded and builds (a play of its own). No Manim script writes a pin. The release finishes a leaf at the play's
+end where it is under no `Succession`, or every `Succession` on its path ends at the play's end with the leaf in its
+last slot (V5's reading of `_release_finish`); that predicate is an assumption, but no holder of a dt updater sits
+under a `Succession`, so no figure depends on it.
+
+| plays with a holder of a dt updater | plays | scenes | core |
+|---|---|---|---|
+| every holder spans its play: builds | 313 | 223 | 127 |
+| non-spanning holders only, all finished at the play's end (`LaggedStart`): refused | 4 | 4 | 0 |
+| a holder under a `Succession` | 0 | 0 | 0 |
+| a non-spanning holder beside a spanning one | 0 | 0 | 0 |
+
+Head 1 as narrowed refuses 0 of the 557 core scenes and 4 of the bake set's: S01_Hook play 1 (`LaggedStart`, lag
+0.45, the holder `FadeIn` from 2.18 to 3.80 s of 3.8), S06_FaradayRate play 0 (lag 0.35, 1.33 to 2.60 of 2.6),
+S02_ProtonHop play 2 in two copies (36 `FadeIn` holders at lag 0.03). The release begins and finishes every
+`LaggedStart` member with the group, so its suspension spans the play where the SDK's holder does not.
+
+## The closures runs (2026-12-13): what a redraw closure costs to carry
+
+Question (V5, for the stage page's redraw closures): every `always_redraw` closure, and every author's `become` inside
+an updater, in the census's scenes that have one, measured over the frames of the pinned release's own loop: what
+its output is made of, how often it changes, and who else touches it. redraw.py, one `redraw` line per scene; the 377
+scenes of the core group with such a closure (pick-redraw.json, 129 units).
+
+| run | rider | record | sha256 (16) | units | scenes | late / raised | processor time |
+|---|---|---|---|---|---|---|---|
+| closures 1, every call | redraw.py (e4c6bf616c711466; redraw-run1.py here) | redraw.jsonl | ef125fc54b40b2d6 | 129 | 377 | 0 / 0 | 7,645 s |
+| closures 2, the shown object's last call a frame | redraw.py (e3aaefdc530c4ad8; redraw-run2.py) | redraw2.jsonl | e4902eb686762bd1 | 129 | 377 | 0 / 0 | 11,277 s |
+| closures 3, per shown instance | redraw.py (7ea8e5feaa6fe289) | redraw3.jsonl | 47105568b0464443 | 129 | 377 | 0 / 0 | 9,686 s |
+
+    BUDGET_MULT=1 LOADMAX=60 <same environment> \
+      <0.20.1 venv>/bin/python -I -B drive-reads.py <repo tree> redraw3.jsonl redraw 16 1000 pick-redraw.json
+    python3 redraw_summary.py redraw.jsonl  > redraw-summary-run1.out
+    python3 redraw_summary.py redraw2.jsonl > redraw-summary-run2.out
+    python3 redraw_summary.py redraw3.jsonl > redraw-summary-run3.out
+
+| record | sha256 | bytes | lines |
+|---|---|---|---|
+| redraw.jsonl | ef125fc54b40b2d69189313b862114d8b4004a50b72a2fea146e169eba26a555 | 603,215 | 635 |
+| redraw2.jsonl | e4902eb686762bd18d9dfe22d8ea0225548a07705d437da911a94530de479ba6 | 629,505 | 635 |
+| redraw3.jsonl | 47105568b0464443a660a8775fe69ec8dfca1b9bc16488c4daf909b2b7218da0 | 675,170 | 635 |
+
+A closure is keyed by its site: an `always_redraw` call's line, or an updater function's first line. Run 1 measured
+every call. That counted an animation's copies, whose updaters run too (always_redraw's updater writes the original
+from a copy), and several calls a frame. Run 2 kept the frame's last call whose target is in the scene's family as
+the frame renders, but one site can redraw several objects (a helper attached to many, an `always_redraw` in a
+loop), and run 2 kept only the last of them. Run 3 measures each object a site writes as its own instance, from the
+frame's last call on it while it is shown. Members, style and strings change when they change within an instance;
+outputs and strings are summed over instances, and a frame's anchors over its shown instances. toy4.py checks
+each step (R1 to R4: forms, copies under FadeOut and Indicate, three instances on one site). **Run 3 is the record for
+every measure.** Runs 1 and 2 are kept for the difference: run 1's form counts and its anchors match run 3 to a few
+percent, and its distinct outputs (458,595) exceed run 3's (446,530) by 2.6%; run 2's outputs (371,128) undercount
+the multi-instance sites. The single closure that showed 1,650 outputs over 330 frames in run 1 is five objects on
+one helper (329 outputs per instance).
+
+Over 1,081 closures in 377 scenes (run 3):
+- **Form, by closure:** `always_redraw` c 483, a 364, b 98, a-text 72; `become` in an updater c 27, a 23, b 9,
+  a-text 5. (a) members and style constant and one recognised shape constructed per call; (a-text) a text whose
+  string never changes, only placed; (b) a text whose string changes; (c) anything else. Scenes by the worst form
+  they hold: c 299, a 46, b 27, a-text 5.
+- **Form (a), the constructor** (closures, scenes): Rectangle 107, 82; Dot 83, 71; Line 60, 53; ParametricFunction
+  52, 39; Arrow 25, 22; Circle 15, 13; Square 11, 10; DashedLine 11, 11; Triangle 9, 9; Arc 6, 6; Polygon 4, 4;
+  Brace 2, 2; RoundedRectangle 2, 1.
+- **(1) members change** within an instance: 276 closures. **(2) style changes:** 396.
+- **(3) anchors a frame**, summed over a frame's shown instances: median of the closures' medians 8, p90 of their
+  maxima 265, max 1,603; per scene, summed over its closures at each one's median: median 50, p90 648, max 2,582;
+  frames per scene median 1,475, p90 2,140, max 3,315. **Distinct outputs:** 446,530 over 1,167,445 shown
+  instance-frames (38%); per closure, distinct outputs per shown instance-frame median 0.33, p90 0.99.
+- **(4) strings:** 219 text-bearing closures; distinct strings per closure median 2, p90 232, max 1,314, total 18,781.
+- **(5) read by another updater:** 52 closures (a wrapped getter on a member of the redrawn object, from another
+  updater's call). **Animated by a play:** 723 (FadeOut 464, FadeIn 427, Indicate 53, Create 45, the rest 30).
+- **Instances:** 117 closures in 95 scenes redraw more than one object; per closure median 1, p90 2, max 22.
+- Calls: 1,305,655 over 982,585 shown closure-frames (1.33 a frame); no closure ran without ever being shown.
 
 ## What the riders cannot see
 

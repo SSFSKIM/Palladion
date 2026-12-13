@@ -88,47 +88,9 @@ def suspended(compiler, item) -> list:
                                "Compiler.suspended (AD7)")
 
 
-# The scene-list model's read: V3's types (`palladion.timeline.listpresence`, c3/v3-suspenders),
-# taken from there where they exist, and stood in for here, in this one place, until they do.
-try:
-    from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span
-except ImportError:  # V3's head not here yet
-    class ModelStops(Exception):
-        """Where the scene-list model stops (`OnLists.stop`): `fact` the stop as a clause, no
-        remedy and no final period, for a refusal to quote."""
-
-        def __init__(self, fact: str, reason: str):
-            super().__init__(reason)
-            self.fact = fact
-
-    class Edge(NamedTuple):
-        """An instant the model names: `at` ("begin", "setup" for a `Succession` member's
-        set-up mid-play, "end") of the timeline item `item`, inside the root child `child`; the
-        root item's "begin" is the scene's start, for what is listed before the timeline."""
-
-        child: object
-        item: object
-        at: str
-
-    class _Stopped:
-        def __repr__(self) -> str:
-            return "STOPPED"
-
-    STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
-
-    class Span(NamedTuple):
-        """One stretch over which Manim's lists hold the handle: `on` to `off`, each an `Edge`;
-        `off` None to the scene's end, `STOPPED` where the model stopped while it was open."""
-
-        on: Edge
-        off: object
-
-    class OnLists(NamedTuple):
-        """V3's `Compiler.on_lists(handle)`: every `Span` up to the model's stop, in time order,
-        and `stop`, the `ModelStops` where it stopped (None where it played the whole timeline)."""
-
-        spans: tuple
-        stop: object
+# The scene-list model's read: V3's types (`palladion.timeline.listpresence`). `Edge.child` is
+# the root child as B2 flattens the root (`Compiler.root_child`).
+from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span  # noqa: E402,F401
 
 
 def on_lists(compiler, handle) -> OnLists:
@@ -540,14 +502,17 @@ CALL_UPDATER = "call_updater"  # a body item's `add_updater(call_updater=True)`
 FIRST_FRAME = "first_frame"  # the call at a run's first frame, at dt 0 (`update_to_time(0)`; a bake's j = 0)
 PHASES = (FRAME, FINISH_RESUME, AFTER_LOOP, WAIT_ENTRY, BODY_RESUME, CALL_UPDATER, FIRST_FRAME)
 
-# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`).
-COPY_KINDS = ("start", "target", "target_copy")
+# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`): Manim's
+# `starting_mobject`, `target_mobject` and `target_copy`; `Write`'s `outline` (`DrawBorderThenFill`);
+# `FadeTransform`'s `ending_mobject`.
+COPY_KINDS = ("start", "target", "target_copy", "outline", "ending")
 
 
 @dataclass(frozen=True, eq=False)
 class CopyRef:
     """A live copy a call is bound to: `play`'s copy of kind `kind` (its starting copy, its
-    target, or its target's copy) of `member`'s family; `path` the member inside that copy
+    target, its target's copy, `Write`'s outline or `FadeTransform`'s ending copy) of
+    `member`'s family; `path` the member inside that copy
     (indices down its members), or None for the copy itself."""
 
     play: object
@@ -613,7 +578,7 @@ class Schedule:
         self.clock = _Clock(compiler)
         for it in items:
             _placed(self.clock, it)
-        self.timed = _timed(self.clock, handles)
+        self.timed = _timed(self.clock, handles, compiler.frame_clock == "manim")
         self.planned: list = []
         self.ranks: dict = {}  # id(handle) -> its place
         self.made: list = []  # the runs produced so far, in order
@@ -674,8 +639,9 @@ class Schedule:
         never from the windows route. Asked once the run's points are on the core (the plan
         phase on)."""
         if self.frame_clock == "manim":
-            raise NotImplementedError("Schedule.frames under Manim's frame clock reads the frame clock's own "
-                                      "arithmetic (`compiler.frames`), which its producer gives")
+            from . import calls
+
+            return calls.run_frames(self, run)
         c = self.compiler
         c.require_solve()
         return self._frame_of(run.start), self._frame_of(run.end)
@@ -806,13 +772,19 @@ def _placed(clock: _Clock, it) -> None:
                          "scene's root Sequential.")
 
 
-def _timed(clock: _Clock, handles) -> dict:
+def _timed(clock: _Clock, handles, manim: bool = False) -> dict:
     """`id(handle)` -> `(event, point)` for every attachment, removal and suspension of the
     handle's updaters, in order: its own calls at the scene's start, in the script's order,
-    then the timeline's items in the root `Sequential`'s order, an `AddUpdater` at the
-    start of the next child of positive length, a removal at the end of the previous one."""
+    then the timeline's items in the root `Sequential`'s order, an `AddUpdater` or a
+    `ResumeUpdating` at the start of the next child of positive length, a removal or a
+    `SuspendUpdating` at the end of the previous one (the last three on the family where
+    `recursive`). Under Manim's frame clock (`manim`), a child of positive length also resumes
+    the family of each object its suspending animations resume as they finish
+    (`calls.finish_resumed`), placed at the child's start: the play holds that family
+    suspended until then, so no call of it falls between."""
     from palladion.timeline.animation import Sequential
 
+    from . import calls
     from .updaters import _Event, _UpdaterItem, _events, _family
 
     out: dict = {}
@@ -822,15 +794,19 @@ def _timed(clock: _Clock, handles) -> dict:
     kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else []
     for i, k in enumerate(kids):
         if not isinstance(k, _UpdaterItem):
+            if manim and clock.length(k) != 0:
+                event = _Event("resume", item=True)
+                for h in calls.finish_resumed(k):
+                    out.setdefault(id(h), []).append((event, _Pt(k, "start")))
             continue
-        if k.kind == "add":
+        if k.kind in ("add", "resume"):
             y = next((y for y in kids[i + 1:] if clock.length(y) != 0), None)
             at = END if y is None else _Pt(y, "start")
         else:
             y = next((y for y in reversed(kids[:i]) if clock.length(y) != 0), None)
             at = START if y is None else _Pt(y, "end")
         event = _Event(k.kind, k.update_function, k.index, k.site, item=True)
-        for h in _family(k.mobject, k.recursive) if k.kind == "clear" else [k.mobject]:
+        for h in _family(k.mobject, k.recursive) if k.kind in ("clear", "suspend", "resume") else [k.mobject]:
             out.setdefault(id(h), []).append((event, at))
     return out
 
@@ -903,7 +879,7 @@ class _Lists:
         spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
         met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
         if len(met) >= 2:
-            _refuse_return(h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
+            _refuse_return(clock, h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
         if met:
             on, off, _ = met[0]
             start = on if clock.le(a, on) else a
@@ -953,16 +929,24 @@ def _refuse_stopped(h, fn, site, stop) -> None:
         f"place of {h!r}.add_updater({code}) at {_where(site)}.")
 
 
-def _refuse_return(h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
+def _refuse_return(clock: _Clock, h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
+    from palladion.timeline.animation import played
+
     from .updaters import ITEMS, UpdaterRefused, _code_name, _play, _updater_name, _where
 
+    # The remedy's place: the child of the root `Sequential` that holds the returning edge's
+    # child (`Edge.child` is the flattened root child, which can stand inside a nested
+    # `Sequential`, where no updater item may stand: `_placed`).
+    back, root = played(last.on.child), played(clock.root)
+    while (p := clock.parent.get(id(back))) is not None and played(p) is not root:
+        back = played(p)
     upd, code = _updater_name(fn), _code_name(fn)
     written = f"{ITEMS['add']}({h!r}, {code})" if by_item else f"{h!r}.add_updater({code})"
     raise UpdaterRefused(
         f"{upd}, attached to {h!r} at {_where(site)}, covers {h!r} leaving the scene at {_edge_text(first.off)} and "
         f"coming back at {_edge_text(second.on)}: Manim calls {upd} while {h!r} is on, not while it is off, and again "
         "from the return with the state it had when it left. This build does not carry an updater across a return. "
-        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(last.on.child)} at {_where(last.on.child.site)}, the "
+        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(back)} at {_where(back.site)}, the "
         f"child of the scene's root Sequential that brings {h!r} back on for the last time, in place of {written} "
         f"at {_where(site)}.")
 
