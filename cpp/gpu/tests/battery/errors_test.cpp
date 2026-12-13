@@ -125,7 +125,8 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     const Written w;
     auto f = testkit::admit(*d, w.g);
     auto r = d->record(f, w.g);
-    auto cap = Captured::on(r, {w.RB});
+    std::string segmentWhat;  // the segment's event's text (read after wait(mark()), which follows its hook)
+    auto cap = Captured::on(r, {w.RB}, [&](SegmentEvent& e) { segmentWhat = e.completion().what; });
     Completion done;
     r->onDone([&](const Completion& c) { done = c; });
     ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::FailSubmission));
@@ -141,6 +142,12 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     EXPECT_TRUE(cap->get()[0].empty());
     EXPECT_EQ(done.outcome, Outcome::Failed);
     EXPECT_EQ(d->errorCount(), 1u);
+    // The verdict's text is the submission's (gpu.h, onDone): its completion carries it, and onDone's carries the
+    // recording's outcome with no error of the device's, which the submission delivered.
+    EXPECT_FALSE(verdict.what.empty()) << "the submission's completion carries no text for the device's verdict";
+    EXPECT_FALSE(segmentWhat.empty()) << "the segment's event carries no text for the device's verdict";
+    EXPECT_EQ(done.errors, 0u) << done.what;
+    EXPECT_TRUE(done.what.empty()) << done.what;
     // Metal (not its trace device) injects it at the feedback's classification, as an error that is not a loss: its
     // text names the code.
     if (testkit::runsKernels(*d) && d->facts().backend == Backend::Metal)

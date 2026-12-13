@@ -907,7 +907,9 @@ public:
     virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
     // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
     // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
-    // errors counted against the recording that no submission delivered.
+    // errors counted against the recording that no submission delivered: its outcome is the recording's worst, but its
+    // count and text leave out a device's verdict on a submitted segment, which is on that segment's event and on the
+    // submission's completion (onComplete, wait).
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
     // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
