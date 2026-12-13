@@ -632,6 +632,45 @@ TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
   }
 }
 
+/// D18's second figure (view_form_counts) on the camera fixture: every square drawn in view is
+/// counted at each instant, a fill's six values and a stroke's six and its width; near the origin
+/// none takes another form of K5.d's decision under header times placement.
+TEST(SceneGenerators, TheSecondFigureCountsEachDrawInViewBothWays) {
+  for (Also also : {Also::Nothing, Also::InnerMove}) {
+    std::uint32_t mover = 0;
+    const auto b = camera(also, mover);
+    ASSERT_TRUE(b);
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto c = view_form_counts(b->file, steps, 0, -1, d);
+      ASSERT_TRUE(c) << messages(d);
+      EXPECT_EQ(c->frames, 24u);
+      EXPECT_EQ(c->instants, 24u * steps);
+      EXPECT_EQ(c->draws, 24u * c->instants);
+      EXPECT_EQ(c->values + c->not_finite, 13u * c->draws);
+      EXPECT_EQ(c->not_finite, 0u);
+      EXPECT_EQ(c->past_switch_world, 0u);
+      EXPECT_EQ(c->other_form, 0u);
+      // One node deep, the group's world times one placement is the world bit for bit; two deep, a
+      // translation's cancellation can leave a few ulps of its terms near zero.
+      if (also == Also::Nothing) EXPECT_EQ(c->values_differ, 0u);
+      EXPECT_LE(c->largest_ulps, 1u);
+      ::testing::Test::RecordProperty("view_forms_camera_" + std::to_string(int(also)) + "_s" + std::to_string(steps),
+                                      std::to_string(c->values_differ) + " of " + std::to_string(c->values) +
+                                          " values differ, " + std::to_string(c->values_at_zero) + " at zero");
+    }
+  }
+  ir::Diagnostics d;
+  Package none;  // no view group: nothing counted
+  styled(none, none.path(0, unit_square()));
+  none.t().root = none.frames(2);
+  const auto plain = build(none);
+  ASSERT_TRUE(plain);
+  const auto c = view_form_counts(plain->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_EQ(c->draws, 0u);
+}
+
 /// Presence (D18): the description decides a stroke in view on its width below the group, and a
 /// stroke that does not show after composing is dropped by trunk's stroke_shows on the composed
 /// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale

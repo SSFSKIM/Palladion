@@ -206,6 +206,14 @@ TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
     ASSERT_TRUE(built);
     expect_same(name, *built);
     ir::Diagnostics d;
+    // D18's second figure: past the switch both ways, the decision's form the same each way here.
+    if (const auto c = view_form_counts(built->file, 1, 0, -1, d)) {
+      if (move != Move::Out) EXPECT_GT(c->past_switch_world, 0u) << name;
+      EXPECT_EQ(c->past_switch_composed, c->past_switch_world) << name;
+      EXPECT_EQ(c->other_form, 0u) << name;
+    } else {
+      ADD_FAILURE() << messages(d);
+    }
     auto e = eval::SceneEvaluator::create(*built->container, d);
     ASSERT_TRUE(e) << messages(d);
     const auto o = OpenedScene::open(built->file, d);

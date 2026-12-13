@@ -1332,11 +1332,33 @@ int leaf_table_cmd(const Args& a) {
   return 0;
 }
 
+/// D18's second figure, untimed (verify.h view_form_counts): each draw in view written both ways.
+int view_forms(const Args& a) {
+  if (a.pos.empty()) return 2;
+  const auto bytes = read(a.pos[0]);
+  if (!bytes) return 1;
+  const auto [first, last] = frames_of(a);
+  ir::Diagnostics d;
+  const auto c = palladion::scene::view_form_counts(*bytes, std::uint32_t(std::stoul(a.get("--steps", "1"))), first, last, d);
+  if (!c) {
+    for (const auto& item : d.items()) std::fprintf(stderr, "%s\n", item.message.c_str());
+    return 1;
+  }
+  auto u = [](std::uint64_t v) { return static_cast<unsigned long long>(v); };
+  std::printf("{\"view_forms\": {\"frames\": %llu, \"instants\": %llu, \"draws\": %llu, \"past_switch_world\": %llu, "
+              "\"past_switch_composed\": %llu, \"other_form\": %llu, \"values\": %llu, \"values_differ\": %llu, "
+              "\"values_at_zero\": %llu, \"values_one_ulp\": %llu, \"largest_ulps\": %llu, \"not_finite\": %llu}}\n",
+              u(c->frames), u(c->instants), u(c->draws), u(c->past_switch_world), u(c->past_switch_composed),
+              u(c->other_form), u(c->values), u(c->values_differ), u(c->values_at_zero), u(c->values_one_ulp), u(c->largest_ulps),
+              u(c->not_finite));
+  return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table ...\n");
+    std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms ...\n");
     return 2;
   }
   const std::string cmd = argv[1];
@@ -1350,6 +1372,7 @@ int main(int argc, char** argv) {
   else if (cmd == "cost") rc = cost(a);
   else if (cmd == "record-form") rc = record_form(a);
   else if (cmd == "leaf-table") rc = leaf_table_cmd(a);
-  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table <package> ...\n");
+  else if (cmd == "view-forms") rc = view_forms(a);
+  if (rc == 2) std::fprintf(stderr, "usage: pld-scene verify|keys|edit|open|sheet|cost|record-form|leaf-table|view-forms <package> ...\n");
   return rc;
 }

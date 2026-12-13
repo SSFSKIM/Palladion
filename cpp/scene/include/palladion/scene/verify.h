@@ -108,4 +108,26 @@ struct SheetResult {
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
                                          std::uint32_t shutter_steps, ir::Diagnostics& diagnostics);
 
+/// D18's second figure, untimed (C-C): every draw written in view, at every shutter step of the
+/// frames asked, taken both ways: production's form, from the node's world, and the composed
+/// form, from the header times the placement (composed_affine). Counted per draw: whether K5.d's
+/// decision (decide_rebase, on each form's own world and, for a clipped plot, each world's own cut)
+/// takes another form; and per float32 value a record writes (a transform's six entries, a stroke's
+/// width), whether the two narrowings differ, by one unit in the last place or by more.
+struct ViewFormCounts {
+  std::uint64_t frames = 0, instants = 0;  // the frames, and the shutter-step instants evaluated
+  std::uint64_t draws = 0;                 // nodes drawn in view (a fill or a stroke shows), per instant
+  std::uint64_t past_switch_world = 0, past_switch_composed = 0;  // decisions past the switch, each way
+  std::uint64_t other_form = 0;  // draws whose decision is another form under the composed world
+  std::uint64_t values = 0;      // float32 values compared: six per record written plain, and a width per stroke
+  std::uint64_t values_differ = 0;   // of them, those whose two narrowings differ
+  std::uint64_t values_at_zero = 0;  // of those, where one is zero or their signs differ (no ulp distance)
+  std::uint64_t values_one_ulp = 0;  // of the rest, those one unit in the last place apart
+  std::uint64_t largest_ulps = 0;    // the largest distance among the rest
+  std::uint64_t not_finite = 0;  // values where either narrowing is not finite (not compared)
+};
+/// Nothing, with the package's diagnostics, when it does not open; zeros without a view group.
+std::optional<ViewFormCounts> view_form_counts(std::span<const std::uint8_t> package, std::uint32_t shutter_steps,
+                                               std::int64_t first, std::int64_t last, ir::Diagnostics& diagnostics);
+
 }  // namespace palladion::scene

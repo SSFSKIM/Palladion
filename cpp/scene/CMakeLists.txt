@@ -13,7 +13,7 @@ endfunction()
 pld_library(pld_scene
   SOURCES src/hashes.cpp src/description.cpp src/bridge.cpp
           src/varies.cpp src/writer.cpp src/open.cpp src/worker.cpp src/verify.cpp src/scene_cache.cpp
-          src/math_identity.cpp src/leaf4.cpp src/compose.cpp src/compare.cpp
+          src/math_identity.cpp src/leaf4.cpp src/compose.cpp src/compare.cpp src/view_forms.cpp
   PUBLIC_DEPS pld_ir pld_eval BLAKE3::blake3)  # BLAKE3 public: encoder.h holds its hasher
 pld_scene_private_eval(pld_scene)
 target_link_libraries(pld_scene PRIVATE ${CMAKE_DL_LIBS})  # math_identity.cpp: dlsym, dladdr
