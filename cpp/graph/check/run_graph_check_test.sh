@@ -387,6 +387,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 want_launches+='the kernels|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
+[[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "

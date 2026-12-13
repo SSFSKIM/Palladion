@@ -237,6 +237,9 @@ rm -rf "$layer_cache" "$driver_off" "$driver_on"
 mkdir -p "$layer_cache" "$driver_off" "$driver_on"
 : > "$out/graph-cost.log"
 : > "$raw"
+echo "graph-cost $executor: every launch runs with the Vulkan loader's implicit layers disabled (VK_LOADER_LAYERS_DISABLE" \
+     "set to $VK_LOADER_LAYERS_DISABLE: every implicit Vulkan layer off$([ "$executor" = metal ] &&
+     echo "; Metal reads no Vulkan variable"))" | tee -a "$out/graph-cost.log"
 rc=0
 # No assignment is written literally in the launching lines: a shell that reports a process killed by a signal quotes
 # the command's unexpanded text, and that report must carry no value either.
