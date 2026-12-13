@@ -887,9 +887,20 @@ Tests, each seen failing on the old rule:
   - each composition carries `view_group: 4294967295`, the no-group sentinel (`kWorldFrame`), so neither has a view group;
   - their verify rows above compare byte for byte with 0 composed values;
   - the third clip is private and was not checked.
-- **Worker state on the moving packages,** a finding for the measured runs and not a failure. On the 7,143 pan and zoom, a worker holds 205.8 MB at 1 step (the largest of 4 workers, 1.64 GB at 8 steps). Under both, every node under the group runs its transform step on every frame, so every node is a varying node the worker owns (about 2 KB a node).
-  - Under the zoom, the description writes no record on a camera frame (records made 100,002 on frame 0, then 0; kept 2,300,046), but the worker still holds every node's evaluation.
-  - That is the cost the proposal under "What reads a node's world" would remove. The plan's pan and zoom runs measure it.
+- **Worker state on the moving packages,** a finding for the measured runs and not a failure. On the 7,143 zoom, a camera move of the view group, a worker holds 205.8 MB at 1 step, and the largest of 4 workers holds 1.64 GB at 8 steps.
+  - The cause: every node under the group runs its transform step on every frame, so each is a varying node the worker owns, about 2 KB a node (its evaluated node, record slot and records).
+  - The description writes no record on a camera frame (records made 100,002 on frame 0, then 0; kept 2,300,046), yet the worker still holds every node's evaluation.
+  - The not-built proposal under "What reads a node's world" would remove it: leave out the transform and paint steps whose results nothing reads. Item 4 adds `keeps_plain` to that proposal's list of readers.
+  - The tree's `pan` at 7,143 shows the same 205.8 MB. That package moves a plain group, not the view group, so its nodes vary for real. It is not a camera case (see the pan correction below).
+
+**The pan correction.** The tree's `pan` tiling (`Motion::Pan` in `sparse_test.cpp`) translates the tiling's own group and has no view group. It is not a camera pan. `vpan` (`992bb6a51`) is the camera pan as the SDK emits it: the view group's Translation tweened, its stroke scale read from its scale. The camera-move run measures `{zoom, vpan}`.
+- Which earlier N1 figures used that tiling under the name "pan":
+  - M3's figures (the section above): the L2 table's "pan 7,143, 100,002 leaves"; "What byte parity with the snapshot costs" and its frame split; the scene-map attempt A and the reverted attempt B, both D18's bounded attempts; the leaf and record-form table; and L2 proof 1.
+  - Each of those states the pan as the group translating. "What byte parity costs" says "pan: the group translates" and "a pan has no view group: no map".
+  - So none was reported as a camera move. The pan rows of attempt A (no map kept, since there is no view group) and of attempt B (a plain group's transform step) are what they say.
+- The sparse and rank fixtures do not move a group. The `--all-modes` rows above include `pan` as a package and claim nothing about cameras.
+- The camera figures that are reported, the camera fixture (`AFrameWhereOnlyTheCameraMovesWritesNoRecord`) and `camera_pixels`, move the view group.
+
 - **Slips in the run, none affecting a result:**
   - My first launch's examples failed because the runtime directory was not mode 700, and then because my script replaced `tools/env`'s `PYTHONPATH`. They were rebuilt and verified under `tools/env`'s own path.
   - The first launch gated only once and was stopped by its pid (no step ran past a gate).
