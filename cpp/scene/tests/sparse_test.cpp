@@ -4,7 +4,8 @@
 // copies are reported (the same bytes at both sizes is D6's property, which waits on the plan's
 // entry 15: until then a worker copies the whole scene per shutter step). The packages for
 // `pld-scene` are written by DISABLED_WriteSparsePackages, with a pan and a zoom of the whole tiling
-// beside them, and a camera pan (the view group's translation, `vpan`).
+// beside them, a camera pan (the view group's translation, `vpan`) and a camera zoom as the SDK
+// emits it (`vzoom`).
 #include <cstdio>
 #include <cstdlib>
 #include <utility>
@@ -32,7 +33,7 @@ constexpr std::int64_t kFrames = 24;
 /// (the cost of many movers at once). `RootRank`: the sparse fixture with a square at the roots
 /// whose ZIndex tweens from -1 to 1 over the run, so that once, at the run's middle, it crosses every
 /// equation (the worst case of form A: every leaf after its old place remade on that frame).
-enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank, VPan };
+enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank, VPan, VZoom };
 constexpr std::int64_t kWindow0 = 8, kWindowLength = 4;
 
 /// `count` copies of the tiling's equation in glyph form, `motion` moving over every frame; the
@@ -82,8 +83,14 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
     s.tween(all, P::Translation, run, constant({0, 0, 0}), constant({-0.4, -0.25, 0}));
     s.base(all, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, all, C::Property, 0, P::Scale)).id}));
   } else {
+    // `Zoom`: the view group scaled under a constant stroke scale (not the SDK's zoom: its paint
+    // steps never run). `VZoom`: the SDK's zoom (`stroke_scale_of` in python/palladion/timeline/
+    // view.py), the group's stroke scale read live from |Scale.x|, so every node under the group
+    // runs its paint step on every frame as well as its transform step.
     s.pkg->composition->view_group = all;
     s.tween(all, P::Scale, run, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
+    if (motion == Motion::VZoom)
+      s.base(all, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, all, C::Property, 0, P::Scale)).id}));
   }
   ir::Diagnostics d;
   auto b = build_typeset(s, eqs, ts, d);
@@ -358,7 +365,7 @@ TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const std::pair<Motion, const char*> motions[] = {
       {Motion::Glyph, "sparse"}, {Motion::Pan, "pan"},   {Motion::Zoom, "zoom"},
       {Motion::Rank, "rank"},    {Motion::RankWindow, "rank_window"}, {Motion::Ranks, "ranks"},
-      {Motion::RootRank, "root_rank"}, {Motion::VPan, "vpan"}};
+      {Motion::RootRank, "root_rank"}, {Motion::VPan, "vpan"}, {Motion::VZoom, "vzoom"}};
   for (const auto& [motion, name] : motions) {
     for (int count : {715, 7143}) {
       std::uint32_t moving = 0;

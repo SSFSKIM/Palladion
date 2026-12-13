@@ -328,9 +328,10 @@ struct Worker::State {
       run_list = &o.varies->ever();
     } else if (ss.scene->time == t) {
       return &ss;
-    } else {
-      o.varies->steps(detail::Span::between(ss.scene->time, t), scratch, rerun);
     }
+    using Clock = std::chrono::steady_clock;
+    const auto v0 = Clock::now();
+    if (run_list == &rerun) o.varies->steps(detail::Span::between(ss.scene->time, t), scratch, rerun);
     EvaluatedScene& sc = *ss.scene;
     sc.time = t;
     if (!run_list->empty()) {
@@ -339,8 +340,8 @@ struct Worker::State {
       std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
       sc.in_frame.clear();
       ++ss.kept.advance;
-      using Clock = std::chrono::steady_clock;
       const auto t0 = Clock::now();
+      counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(t0 - v0).count());
       for (std::uint32_t s : *run_list) {
         const eval::EvalStep& step = o.e->order[s];
         const bool under = o.e->nodes[step.node].in_view;
@@ -358,6 +359,8 @@ struct Worker::State {
       }
       counts.advance_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
       counts.steps_run += run_list->size();
+    } else {
+      counts.varies_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - v0).count());
     }
     return &ss;
   }
@@ -386,9 +389,15 @@ void Worker::empty_memos() {
 }
 
 std::size_t Worker::state_bytes() const {
+  const StateParts p = state_parts();
+  return p.fixed + p.nodes + p.node_paths + p.slots + p.records + p.record_paths + p.lists;
+}
+
+Worker::StateParts Worker::state_parts() const {
   // The geometry a memo holds is the memo's (counts() gives its bytes), and the resident scene's is
   // the opened scene's; any other allocation the worker holds is counted once, wherever it is
   // reached from (a step scene's path, a kept record's narrowed path, the same in several steps).
+  StateParts out;
   std::unordered_set<const void*> counted;
   const detail::Memos& memos = s_->memos;
   memos.geometry.each([&](const detail::GeometryEffect& g) { counted.insert(g.geometry.path.get()); });
@@ -405,43 +414,45 @@ std::size_t Worker::state_bytes() const {
   auto once = [&](const void* p) { return p && counted.insert(p).second; };
   // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
   // framed products, which the view keeps apart from the published scene).
-  std::size_t out = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() +
-                    s_->scenes.capacity() * sizeof(State::StepScene);
+  out.fixed = sizeof(State) - sizeof(Leaf4Hasher) + s_->leaves.bytes() + s_->scenes.capacity() * sizeof(State::StepScene);
   const EvaluatedScene& shell = s_->resident_view.shell;
-  out += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
-         shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
+  out.fixed += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
+               shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
   auto kept_bytes = [&](const detail::Kept& k) {
-    std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
-                    k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
-                    k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
-                    k.movers.capacity() * sizeof(detail::Kept::Placed) +
-                    k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
-    for (const std::vector<ir::Hash>& l : k.leaves) b += l.capacity() * sizeof(ir::Hash);
+    out.slots += k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() + k.moved.capacity() +
+                 k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
+                 k.movers.capacity() * sizeof(detail::Kept::Placed);
+    out.lists += k.pieces.capacity() * sizeof(detail::Kept::Piece) + k.groups.capacity() * sizeof(ir::Hash) +
+                 k.leaves.capacity() * sizeof(std::vector<ir::Hash>);
+    for (const std::vector<ir::Hash>& l : k.leaves) out.lists += l.capacity() * sizeof(ir::Hash);
     for (const detail::Kept::Node& n : k.nodes) {
       if (!n.block || !once(n.block.get())) continue;
-      b += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);
+      out.records += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);
+      out.kept_records += n.block->size();
       for (const Draw2& x : *n.block)
         if (const Path32* p = x.geometry.path.get(); once(p))
-          b += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
+          out.record_paths += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
     }
-    return b;
   };
   for (const auto& ss : s_->scenes) {
     if (!ss.scene) continue;
+    ++out.step_scenes;
     const EvaluatedScene& sc = *ss.scene;  // its own nodes only (D6)
-    out += sizeof(EvaluatedScene) + sizeof(Scene) + sc.nodes.capacity() * sizeof(eval::EvaluatedNode) +
-           sc.reads.capacity() * sizeof(double) + sc.has_read.capacity() +
-           sc.in_frame.size() * (sizeof(eval::Mat4) + 32);
+    out.nodes += sizeof(EvaluatedScene) + sizeof(Scene) + sc.nodes.capacity() * sizeof(eval::EvaluatedNode) +
+                 sc.reads.capacity() * sizeof(double) + sc.has_read.capacity() +
+                 sc.in_frame.size() * (sizeof(eval::Mat4) + 32);
     for (const eval::EvaluatedNode& n : sc.nodes)
       if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
-        out += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
-    out += kept_bytes(ss.kept);
+        out.node_paths += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+    kept_bytes(ss.kept);
   }
-  out += kept_bytes(s_->none);
+  kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
-  out += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
-         x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
-         s_->rerun.capacity() * sizeof(std::uint32_t);
+  out.fixed += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
+               x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
+               s_->rerun.capacity() * sizeof(std::uint32_t);
+  out.owned_nodes = s_->o.owned.size();
+  out.draw_slots = s_->o.draw_slots;
   return out;
 }
 

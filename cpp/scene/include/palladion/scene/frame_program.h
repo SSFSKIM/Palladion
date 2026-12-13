@@ -205,6 +205,13 @@ struct WorkerCounts {
   std::uint64_t steps_by_class[3] = {};
   std::uint64_t steps_ns_by_class[3] = {};
   std::uint64_t advance_ns = 0;  // every scene advance's steps, timed as a whole (untimed figures)
+  /// Untimed figures beside advance_ns: finding which steps run again between two instants and
+  /// clearing the scene's reads (`varies_ns`), and the view and 3D sections (`sections_ns`).
+  std::uint64_t varies_ns = 0, sections_ns = 0;
+  /// The walk's checks on a record kept as moved (Writer::still_holds), and of them the K5.d cheap
+  /// test at their end (keeps_plain); with WorkerOptions::time_steps, their time (each including one
+  /// clock read).
+  std::uint64_t still_holds_calls = 0, still_holds_ns = 0, keeps_plain_calls = 0, keeps_plain_ns = 0;
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts cut;       // a clipped curve's cut to the view and its bounds (D11), across frames
@@ -240,6 +247,24 @@ class Worker {
   /// framed products, its kept records and the narrowed geometry they hold, and its scratch; each
   /// allocation once, and none a memo holds, since counts() gives the memos'.
   std::size_t state_bytes() const;
+
+  /// state_bytes() by what holds it (their sum is state_bytes()), for the bound on a worker's
+  /// state: the state's fixed part, and per shutter-step scene its evaluated nodes, their paths,
+  /// the kept records' slots, the records themselves and their narrowed paths, and the list's
+  /// leaves, groups and pieces.
+  struct StateParts {
+    std::size_t fixed = 0;           // the state, its scenes' slots, the resident view's tables, scratch
+    std::size_t step_scenes = 0;     // shutter-step scenes made
+    std::size_t nodes = 0;           // every step scene's evaluated nodes (own nodes only), reads, framed products
+    std::size_t node_paths = 0;      // the paths those nodes hold that the resident scene does not
+    std::size_t slots = 0;           // per draw slot: Kept::Node, dirty, moved; identities, local_at, movers
+    std::size_t records = 0;         // the kept records' blocks (Draw2)
+    std::size_t record_paths = 0;    // the narrowed paths those records hold
+    std::size_t lists = 0;           // the list's leaves, groups and pieces
+    std::size_t owned_nodes = 0, draw_slots = 0;  // per step scene
+    std::size_t kept_records = 0;  // over every step scene
+  };
+  StateParts state_parts() const;
 
  private:
   struct State;

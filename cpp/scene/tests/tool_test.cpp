@@ -142,6 +142,15 @@ TEST(SceneTool, CostGivesTheFrameARootMoverCrossesTheListOnApart) {
   EXPECT_GE(number_after(c.out, most, "leaves_hashed"), 15) << c.out;  // 61 records, four to a leaf
   EXPECT_EQ(number_after(c.out, most, "groups_hashed"), 1) << c.out;
   EXPECT_GE(number_after(c.out, "\"slowest\"", "frame"), 1) << c.out;
+  // The whole frame's split: every part a clock inside describe's, so what none covers is not
+  // negative; a rank moves the mover's place, not its record, so no record is made.
+  const std::string split = "\"n1_frame_split_ms\"";
+  const std::size_t rest = c.out.find("\"rest\": ", c.out.find(split));
+  ASSERT_NE(rest, std::string::npos) << c.out;
+  EXPECT_GE(std::atof(c.out.c_str() + rest + 8), 0.0) << c.out;
+  const std::size_t made = c.out.find("\"records_made\": ", c.out.find(split));
+  ASSERT_NE(made, std::string::npos) << c.out;
+  EXPECT_EQ(std::atof(c.out.c_str() + made + 16), 0.0) << c.out;
 }
 
 }  // namespace

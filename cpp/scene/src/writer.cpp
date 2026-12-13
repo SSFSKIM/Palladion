@@ -172,8 +172,11 @@ Writer::Writer(const OpenedScene::Impl& o, std::span<const Scene* const> scenes,
 
 std::shared_ptr<FrameDescription> Writer::run(std::shared_ptr<const void> pin) {
   auto d = std::make_shared<FrameDescription>();
+  const auto t0 = std::chrono::steady_clock::now();
   d->scene3 = tier1();
   d->view = view(d->scene3->draws.empty() && d->scene3->cards.empty());
+  ctx_.counts->sections_ns +=
+      std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
   d->overlay = overlay();
   if (!unresolved_.empty()) return nullptr;
   std::vector<Hash> steps;
@@ -701,7 +704,13 @@ bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn
   // per step, as a re-based record. And a header outside its budget writes every draw in view own.
   if (kn.by_range || !step_header_ok_) return false;
   const EvaluatedNode& n = node(sc, i);
-  return keeps_plain(n, i, n.world);
+  ++ctx_.counts->keeps_plain_calls;
+  if (!ctx_.time) return keeps_plain(n, i, n.world);
+  const auto a = std::chrono::steady_clock::now();
+  const bool plain = keeps_plain(n, i, n.world);
+  ctx_.counts->keeps_plain_ns +=
+      std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
+  return plain;
 }
 
 bool Writer::keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) const {
@@ -921,8 +930,16 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     const std::size_t slot = std::size_t(o_.draw_slot[i]);
     Kept::Node& kn = kept.nodes[slot];
     const bool cut = drawn_inline(i);
-    if (kn.written && !kept.dirty[slot] && kn.inline_ == cut &&
-        (!kept.moved[slot] || still_holds(i, kept, kn, sc))) {
+    const auto holds = [&] {
+      ++counts.still_holds_calls;
+      if (!ctx_.time) return still_holds(i, kept, kn, sc);
+      const auto a = std::chrono::steady_clock::now();
+      const bool held = still_holds(i, kept, kn, sc);
+      counts.still_holds_ns +=
+          std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - a).count());
+      return held;
+    };
+    if (kn.written && !kept.dirty[slot] && kn.inline_ == cut && (!kept.moved[slot] || holds())) {
       counts.records_kept += kn.block ? kn.block->size() : 0;
     } else {
       auto block = std::make_shared<std::vector<Draw2>>();

@@ -373,6 +373,8 @@ int cost(const Args& a) {
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
   std::uint64_t advance_ns = 0, by_class[3] = {};  // after the first frame: the steps, as a whole and by class
+  double made_after = 0;  // records made after the first frame
+  std::uint64_t frames_ns = 0, steps_after = 0, varies_ns = 0, sections_ns = 0;  // after the first frame (describe as timed)
   double list_ns = 0;  // a list of every draw made again from the last description, per overlay step
   double flat_ms = 0, l2_ms[3] = {}, one_ms[3] = {};  // the list hash's forms, per overlay step
   double leaf_ms = 0, bare_ms = 0, all_leaf_ms = 0, all_group_ms = 0, all_encode_ms = 0, one_leaf_ms = 0,
@@ -406,6 +408,10 @@ int cost(const Args& a) {
       first_ms = dt;
       continue;
     }
+    made_after += double(after.records_made - before.records_made);
+    steps_after += after.steps_run - before.steps_run;
+    varies_ns += after.varies_ns - before.varies_ns;
+    sections_ns += after.sections_ns - before.sections_ns;
     const OneFrame one{f,
                        dt,
                        double(after.overlay_ns - before.overlay_ns) * 1e-6,
@@ -419,6 +425,7 @@ int cost(const Args& a) {
     overlay_ns += after.overlay_ns - before.overlay_ns;
     hash_ns += after.overlay_hash_ns - before.overlay_hash_ns;
     advance_ns += after.advance_ns - before.advance_ns;
+    frames_ns += std::uint64_t(dt * 1e6);
     for (int k = 0; k < 3; ++k) by_class[k] += after.steps_by_class[k] - before.steps_by_class[k];
     groups_hashed += after.overlay_groups_hashed - before.overlay_groups_hashed;
     groups_all += after.overlay_groups - before.overlay_groups;
@@ -586,6 +593,7 @@ int cost(const Args& a) {
   // the view group, and the rest, per frame after the first.
   std::uint64_t timed_ns[3] = {}, timed_n[3] = {}, timed_frames = 0;
   std::uint64_t range_header = 0, range_record = 0, range_ns = 0;  // compare.h's range tests, timed
+  std::uint64_t sh_n = 0, sh_ns = 0, kp_n = 0, kp_ns = 0;  // still_holds and its keeps_plain, timed
   double clock_ns = 0;
   {
     scene::WorkerOptions opts;
@@ -610,6 +618,10 @@ int cost(const Args& a) {
       range_header += after.range_header_tests - before.range_header_tests;
       range_record += after.range_record_tests - before.range_record_tests;
       range_ns += after.range_ns - before.range_ns;
+      sh_n += after.still_holds_calls - before.still_holds_calls;
+      sh_ns += after.still_holds_ns - before.still_holds_ns;
+      kp_n += after.keeps_plain_calls - before.keeps_plain_calls;
+      kp_ns += after.keeps_plain_ns - before.keeps_plain_ns;
     }
     constexpr int kReads = 1 << 16;
     const auto c0 = Clock::now();
@@ -625,12 +637,51 @@ int cost(const Args& a) {
               "\"under_group_transform\": {\"count\": %.1f, \"ms\": %.4f}, "
               "\"under_group_paint\": {\"count\": %.1f, \"ms\": %.4f}, \"rest\": {\"count\": %.1f, \"ms\": %.4f}, "
               "\"range_tests\": {\"header\": %.1f, \"record\": %.1f, \"ms\": %.5f}, "
+              "\"still_holds\": {\"count\": %.1f, \"ms\": %.4f}, \"of_which_keeps_plain\": {\"count\": %.1f, \"ms\": %.4f}, "
               "\"clock_read_ns\": %.1f}}\n",
               static_cast<unsigned long long>(timed_frames), double(advance_ns) * 1e-6 / after_first,
               double(by_class[0]) / after_first, step_ms(0), double(by_class[1]) / after_first, step_ms(1),
               double(by_class[2]) / after_first, step_ms(2), per_frame(double(range_header)),
               per_frame(double(range_record)),
-              per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6), clock_ns);
+              per_frame(std::max(0.0, double(range_ns) - clock_ns * double(range_header + range_record)) * 1e-6),
+              per_frame(double(sh_n)), per_frame(std::max(0.0, double(sh_ns) - clock_ns * double(sh_n + kp_n)) * 1e-6),
+              per_frame(double(kp_n)), per_frame(std::max(0.0, double(kp_ns) - clock_ns * double(kp_n)) * 1e-6), clock_ns);
+  {
+    // A frame after the first, whole: describe as timed, split into the evaluation steps run
+    // (advance), finding which steps run again and clearing the scenes' reads (varies), the view
+    // and 3D sections, the overlay steps (the walk, with still_holds inside it, then the list's
+    // hash), and what none of those clocks covers (the writer's set-up, the digest, describe's
+    // checks); with the steps and the walk per unit.
+    const double f = described > 1 ? double(described - 1) : 1.0;
+    const double total = double(frames_ns) * 1e-6 / f, adv = double(advance_ns) * 1e-6 / f,
+                 var = double(varies_ns) * 1e-6 / f, sec = double(sections_ns) * 1e-6 / f,
+                 ov = double(overlay_ns) * 1e-6 / f, hs = double(hash_ns) * 1e-6 / f;
+    const double run_after = double(steps_after) / f, draws_after = double(draws) / f;
+    std::printf("{\"n1_frame_split_ms\": {\"total\": %.4f, \"advance\": %.4f, \"varies\": %.4f, \"sections\": %.4f, "
+                "\"walk\": %.4f, \"list_hash\": %.4f, \"rest\": %.4f, \"records_made\": %.1f, \"steps_run\": %.1f, "
+                "\"draws\": %.1f, \"ns_per_step_run\": {\"advance\": %.1f, \"varies\": %.1f}, "
+                "\"ns_per_draw\": {\"walk\": %.1f, \"list_hash\": %.1f}}}\n",
+                total, adv, var, sec, ov - hs, hs, total - adv - var - sec - ov, made_after / f, run_after, draws_after,
+                run_after ? adv * 1e6 / run_after : 0.0, run_after ? var * 1e6 / run_after : 0.0,
+                draws_after ? (ov - hs) * 1e6 / draws_after : 0.0, draws_after ? hs * 1e6 / draws_after : 0.0);
+  }
+  {
+    // The worker's state by what holds it, after the last frame (Worker::state_parts), with each
+    // part per owned node (per shutter-step scene), per kept record, or per draw a step's list holds.
+    const scene::Worker::StateParts p = w.state_parts();
+    const double per_node = p.owned_nodes && p.step_scenes ? 1.0 / double(p.owned_nodes * p.step_scenes) : 0.0;
+    const double per_record = p.kept_records ? 1.0 / double(p.kept_records) : 0.0;
+    const double listed = overlay_steps ? double(draws) / double(overlay_steps) * double(p.step_scenes) : 0.0;
+    std::printf("{\"n1_worker_state_parts\": {\"bytes\": {\"fixed\": %zu, \"nodes\": %zu, \"node_paths\": %zu, "
+                "\"slots\": %zu, \"records\": %zu, \"record_paths\": %zu, \"lists\": %zu}, \"step_scenes\": %zu, "
+                "\"owned_nodes\": %zu, \"draw_slots\": %zu, \"kept_records\": %zu, "
+                "\"per_owned_node_per_step\": {\"nodes\": %.1f, \"node_paths\": %.1f, \"slots\": %.1f}, "
+                "\"per_kept_record\": {\"records\": %.1f, \"record_paths\": %.1f}, \"lists_per_listed_draw\": %.1f}}\n",
+                p.fixed, p.nodes, p.node_paths, p.slots, p.records, p.record_paths, p.lists, p.step_scenes, p.owned_nodes,
+                p.draw_slots, p.kept_records, double(p.nodes) * per_node, double(p.node_paths) * per_node,
+                double(p.slots) * per_node, double(p.records) * per_record, double(p.record_paths) * per_record,
+                listed ? double(p.lists) / listed : 0.0);
+  }
   {
     const auto one = [](const char* name, const OneFrame& o) {
       std::printf("\"%s\": {\"frame\": %lld, \"ms\": %.4f, \"overlay_ms\": %.4f, \"hash_ms\": %.4f, "
