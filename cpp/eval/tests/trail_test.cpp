@@ -17,6 +17,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "../src/scene_impl.h"
@@ -1062,6 +1063,168 @@ TEST(PathOpsLift, CostOfATrimmedResourcePerFrame) {
     }
     std::printf("lift 1, %s trim of 3600 cubics: %.0f ns a cut prepared, %.0f ns made at each cut (%.2fx)\n",
                 mode == curve::TrimMode::Proportion ? "proportion" : "arc-length", ns[1], ns[0], ns[0] / ns[1]);
+  }
+}
+
+// ---------------------------------------------------------------- lift 1 on a constant evaluated source
+
+/// A plot given `samples=`, as the SDK writes its SampledCurve: `n` samples of a wave, x and y
+/// interleaved, with one undefined sample (a break: two polylines).
+std::vector<double> plot_samples(std::uint32_t n) {
+  std::vector<double> v;
+  for (std::uint32_t k = 0; k < n; ++k) {
+    const double x = -4 + 8.0 * k / (n - 1);
+    v.push_back(x);
+    v.push_back(k == n / 3 ? std::numeric_limits<double>::quiet_NaN() : std::sin(3 * x) + 0.1 * x);
+  }
+  return v;
+}
+
+/// Node `node`, a Path2D, revealed: its trim mode, `dash` as ops_of's kinds, and its TrimEnd tweened
+/// from 0 to 1 over frames [0, 12), then held for 2.
+void reveal(Package& s, std::uint32_t node, S::TrimMode mode, int dash) {
+  S::Path2DT& p = *s.pkg->composition->nodes[node]->kind.AsPath2D();
+  p.trim_mode = mode;
+  if (dash) {
+    p.dash = std::make_unique<S::DashT>();
+    p.dash->count = 40;
+    p.dash->ratio = 0.5;
+    p.dash->equal_lengths = dash != 2;
+    if (dash == 3) p.dash->count = 0, p.dash->pattern = {0.03, 0.02, 0.01, 0.02};
+    if (dash == 4) p.dash->count = 0, p.dash->dash_length = 0.05;
+  }
+  s.base(node, P::StrokeOpacity, constant({1}));
+  const std::uint32_t iv = s.frames(12);
+  s.t().root = s.seq({iv, s.frames(2)});
+  s.tween(node, P::TrimEnd, iv, constant({0}), constant({1}));
+}
+
+/// An ExprPath of wavy(n)'s verbs and points, each coordinate a constant expression, or, with
+/// `timed`, its last y the time.
+std::uint32_t constant_expr_path(Package& s, std::uint32_t n, bool timed = false) {
+  const auto [verbs, points] = wavy(n);
+  std::vector<E> xy;
+  for (double v : points) xy.push_back(s.b.constant(v));
+  if (timed) xy.back() = s.b.time();
+  return s.expr_path(0, path_verbs(verbs), xy);
+}
+
+/// The tree without lift 1's call for `node`: its prepared splines dropped before any frame, so
+/// apply_path_ops makes each at the call, as before the call existed.
+void unprepare(const SceneEvaluator& e, std::uint32_t node) {
+  const_cast<NodePrep&>(impl_of(e).nodes[node]).ops.sources.clear();
+}
+
+TEST(PathOpsLift, AConstantEvaluatedSourceIsPreparedAndCutsToTheSameBytes) {
+  // The SampledCurve and the constant ExprPath the evaluator holds as Kind::Path: prepared once,
+  // the object each instant starts from; each cut on it, by the two forms called directly, the same.
+  const double nan = std::numeric_limits<double>::quiet_NaN();
+  const std::vector<std::array<double, 3>> cuts{{0, 0.37, 0},   {0.2, 0.9, 0.3}, {0.5, 0.5, 0}, {0, 1, 0.75},
+                                                {-1, 2, 0.1},   {0.8, 0.3, 0},   {nan, 1, 0},   {0, nan, 0},
+                                                {0.999, 1, 0},  {0, 1e-9, 0},    {0.25, 0.75, -0.4}};
+  for (const bool sampled : {true, false})
+    for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+      for (int dash = 0; dash <= 4; ++dash) {
+        const std::string what = std::string(sampled ? "SampledCurve" : "ExprPath") + " mode " +
+                                 std::to_string(int(mode)) + " dash " + std::to_string(dash);
+        Package s;
+        const std::uint32_t node = sampled ? s.sampled(0, 0, 1, 2, plot_samples(801)) : constant_expr_path(s, 200);
+        reveal(s, node, mode, dash);
+        auto built = build(s);
+        ASSERT_TRUE(built) << what;
+        auto e = evaluator(*built);
+        ASSERT_TRUE(e) << what;
+        const NodePrep& prep = impl_of(*e).nodes[node];
+        ASSERT_EQ(prep.geometry.kind, NodeGeometry::Kind::Path) << what;
+        ASSERT_EQ(prep.ops.sources.size(), 1u) << what;  // made at prepare
+        EXPECT_EQ(prep.ops.sources[0].source, prep.geometry.path) << what;
+        const auto& source = prep.geometry.path;
+        PathOpsPrep fresh = prep.ops;
+        fresh.sources.clear();
+        fresh.cache.reset();
+        PathOpsPrep prepared = prep.ops;
+        prepared.cache.reset();  // each call computes
+        for (const auto& [a, b, offset] : cuts) {
+          const EvaluatedNode cut = trimmed(a, b, offset);
+          expect_same_path(*apply_path_ops(prepared, source, cut), *apply_path_ops(fresh, source, cut),
+                           what + " [" + std::to_string(a) + ", " + std::to_string(b) + "]");
+        }
+      }
+}
+
+TEST(PathOpsLift, ASourceWhosePointsVaryPerInstantIsNotPrepared) {
+  Package s;
+  const std::uint32_t node = constant_expr_path(s, 50, true);
+  reveal(s, node, S::TrimMode::Proportion, 0);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const NodePrep& prep = impl_of(*e).nodes[node];
+  EXPECT_TRUE(prep.ops.any);
+  EXPECT_FALSE(prep.geometry.path);  // realized at each instant
+  EXPECT_TRUE(prep.ops.sources.empty());
+}
+
+TEST(PathOpsLift, ARevealedSampledCurveSnapshotsAsItsUnpreparedForm) {
+  // Every frame of the reveal, at 1 and 8 shutter steps, in both modes, undashed and dashed: the
+  // snapshot's bytes with the spline made at prepare and with it made at each cut.
+  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+    for (const int dash : {0, 1}) {
+      Package s;
+      const std::uint32_t node = s.sampled(0, 0, 1, 2, plot_samples(801));
+      reveal(s, node, mode, dash);
+      auto built = build(s);
+      ASSERT_TRUE(built);
+      auto prepared = evaluator(*built), before = evaluator(*built);
+      ASSERT_TRUE(prepared && before);
+      ASSERT_EQ(impl_of(*prepared).nodes[node].ops.sources.size(), 1u);
+      unprepare(*before, node);
+      for (const std::uint32_t steps : {1u, 8u})
+        for (std::int64_t f = 0; f < prepared->duration(); ++f)
+          EXPECT_EQ(snapshot_of(*prepared, f, steps), snapshot_of(*before, f, steps))
+              << "mode " << int(mode) << " dash " << dash << " steps " << steps << " frame " << f;
+    }
+}
+
+TEST(PathOpsLift, ARevealedSampledCurveFromManyThreadsAtOnce) {
+  // The prepared spline read unlocked: eight threads on one evaluator, each walking every frame at
+  // 8 steps from its own start, each snapshot the unprepared form's serial bytes. Checked as each
+  // call returns and asserted after the join: no EXPECT off the main thread.
+  Package s;
+  const std::uint32_t node = s.sampled(0, 0, 1, 2, plot_samples(801));
+  reveal(s, node, S::TrimMode::ArcLength, 0);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto serial = evaluator(*built);
+  ASSERT_TRUE(serial);
+  unprepare(*serial, node);
+  const std::int64_t frames = serial->duration();
+  std::vector<std::vector<std::uint8_t>> want;
+  for (std::int64_t f = 0; f < frames; ++f) want.push_back(snapshot_of(*serial, f, 8));
+  auto shared = evaluator(*built);
+  ASSERT_TRUE(shared);
+  ASSERT_EQ(impl_of(*shared).nodes[node].ops.sources.size(), 1u);
+  constexpr int kThreads = 8, kRounds = 3;
+  std::vector<std::int64_t> calls(kThreads, 0);
+  std::vector<std::vector<std::int64_t>> wrong(kThreads);
+  std::vector<std::thread> pool;
+  for (int k = 0; k < kThreads; ++k)
+    pool.emplace_back([&, k] {
+      for (std::int64_t i = 0; i < kRounds * frames; ++i) {
+        const std::int64_t f = (i + k * frames / kThreads) % frames;
+        ir::Diagnostics d;
+        const auto b = shared->snapshot(f, 8, d);
+        ++calls[std::size_t(k)];
+        if (!b || *b != want[std::size_t(f)]) wrong[std::size_t(k)].push_back(f);
+      }
+    });
+  for (std::thread& t : pool) t.join();
+  for (int k = 0; k < kThreads; ++k) {
+    EXPECT_EQ(calls[std::size_t(k)], kRounds * frames) << "thread " << k;
+    EXPECT_TRUE(wrong[std::size_t(k)].empty())
+        << "thread " << k << ": " << wrong[std::size_t(k)].size() << " calls wrong, the first at frame "
+        << wrong[std::size_t(k)].front();
   }
 }
 
