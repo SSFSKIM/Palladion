@@ -25,6 +25,11 @@ self.wait(1, frozen_frame=False) unless stated. w is x unless stated.
                  Dot at (0, -2, 0), f = lambda m, dt: m.other.shift(RIGHT * dt) on x, as in (live);
                  Indicate's copies of x hold clones of w, whose changes the play's end drops
   (dropped-ii)   (dropped) with Indicate in its own play
+  (overlap-brief) f as in (brief), the hold that rounds to no frame beside a two-second hold of
+                 x, with no move: self.play(AnimationGroup(Wait(0.01), group=x),
+                 AnimationGroup(Wait(2), group=x))
+  (overlap-dropped) the write of (dropped) under Indicate beside the same two-second hold of x,
+                 with no move: self.play(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x))
 V3's suspension runs (R3 to R5): every member of a plain play, and every member of a group,
 finishes at the play's end; a Succession finishes each member at its own end. Indicate
 updates its copies of x every frame of the play, and writes x from them to the play's end.
@@ -53,6 +58,10 @@ CASES = {
     "live-follower": "captured follower x.next_to(y, UP), Indicate(x, run_time=1) beside the move",
     "dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside the move",
     "dropped-ii": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) in its own play",
+    "overlap-brief": "stateful m.shift(RIGHT * dt), AnimationGroup(Wait(0.01), group=x) beside "
+                     "AnimationGroup(Wait(2), group=x)",
+    "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
+                       "AnimationGroup(Wait(2), group=x)",
 }
 
 
@@ -62,7 +71,7 @@ class S(Scene):
             x, y = Dot(), Dot(np.array([-2.0, -1.0, 0.0]))
             w, extra = x, []
             called = []
-            if case.startswith("dropped"):
+            if "dropped" in case:
                 w = Dot(np.array([0.0, -2.0, 0.0]))
                 x.other = w
                 extra = [w]
@@ -95,7 +104,11 @@ class S(Scene):
 
             self.renderer.render = render
             move = y.animate(run_time=2).shift(RIGHT)
-            if case == "brief":
+            if case == "overlap-brief":
+                self.play(AnimationGroup(Wait(0.01), group=x), AnimationGroup(Wait(2), group=x))
+            elif case == "overlap-dropped":
+                self.play(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x))
+            elif case == "brief":
                 self.play(AnimationGroup(Wait(0.01), group=x), move)
             elif case == "brief-ii":
                 self.play(AnimationGroup(Wait(0.01), group=x))

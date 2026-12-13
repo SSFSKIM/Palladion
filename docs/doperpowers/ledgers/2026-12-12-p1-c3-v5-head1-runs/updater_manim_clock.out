@@ -1,2 +1,3 @@
 attached by a call: t 0.0: x 0.0; t 0.1: x 0.4; t 0.2: x 0.8; t 0.3: x 1.2; t 0.4: x 1.6; t 0.5: x 1.6; t 0.6: x 2.0; t 0.7: x 2.4; t 0.8: x 2.8; t 0.9: x 3.2
 attached by AddUpdater: t 0.5: x 0.0; t 0.6: x 0.4; t 0.7: x 0.8; t 0.8: x 1.2; t 0.9: x 1.6
+attached by a call, frozen_frame=False: t 0.0: x 0.0; t 0.1: x 0.4; t 0.2: x 0.8; t 0.3: x 1.2; t 0.4: x 1.6; t 0.5: x 1.6; t 0.6: x 2.0; t 0.7: x 2.4; t 0.8: x 2.8; t 0.9: x 3.2
