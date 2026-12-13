@@ -103,7 +103,7 @@ Children merge to trunk in milestones, behind CI. One schema owner, the session 
 
 | Prerequisite | Needed by | Owner |
 |---|---|---|
-| A cloud account able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | done 2026-12-06: Jarvislabs, prepaid by the owner; provisioned by this composite's session |
+| A cloud account able to start an L4 instance | Linux measurements in Wave 0; all Linux acceptance | done 2026-12-06: Jarvislabs, prepaid by the owner; provisioned by this composite's session. Replaced by Google Compute Engine on 2026-12-12 |
 | Topics of the three `A1` videos | `C10` | done 2026-12-07: the owner chose three of their OpenCognita chapters (`A1`) |
 | Provider keys for real calls | `S4`, `C6`, `C10` | the owner |
 | A cloud account for the speed-ceiling machine | `C11`, `P2` | done 2026-12-07: Nebius, the owner's account; the VM, its price cap and an agent service account that starts and stops it are provisioned by this composite's session |
@@ -131,7 +131,7 @@ Dated rulings by the owner.
 | Decision | Ruling | Date |
 |---|---|---|
 | GPU backends | Vulkan and Metal 4, both hand-written in Phase 1 | 2026-12-06 |
-| Linux reference machine | NVIDIA L4, rented hourly as a Jarvislabs GPU VM (a VM, so the driver is pinned on our disk); the prepaid balance bounds spend | 2026-12-06 |
+| Linux reference machine | NVIDIA L4, an on-demand Google Compute Engine VM (a VM, so the driver is pinned on our disk), stopped after 3 idle hours and moved between zones by its wake when its home zone has no capacity; billed hourly to the owner's account, with no prepaid bound. It replaced the Jarvislabs L4 on 2026-12-12 after producing that machine's frames exactly on all 14 L4 jobs; the Jarvislabs instance was destroyed on 2026-12-13 | 2026-12-06, revised 2026-12-13 |
 | Speed in acceptance | no speed goal; measure, and aim as high as possible | 2026-12-06 |
 | Agent-authoring spike | none; models write unfamiliar code when given enough information | 2026-12-06 |
 | Spend | no cap on GPU rental or on real provider calls; spend is reported | 2026-12-06 |
