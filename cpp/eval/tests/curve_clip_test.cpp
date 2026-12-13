@@ -1780,7 +1780,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
             closed += want.verbs.size() > out->verbs.size();
           }
           if (drawn->verbs != want.verbs || drawn->points.size() != want.points.size() ||
-              std::memcmp(drawn->points.data(), want.points.data(), want.points.size() * sizeof(double)) != 0)
+              (!want.points.empty() &&
+               std::memcmp(drawn->points.data(), want.points.data(), want.points.size() * sizeof(double)) != 0))
             closure.note(1, where());
         }
         const double dx = b[0] - a[0], dy = b[1] - a[1];
@@ -2685,7 +2686,7 @@ TEST(CurveClip, TheSameRectangleBelowTheSwitchIsWelded) {
 /// Whether two paths hold the same verbs and the same points, bit for bit (a NaN equal to itself).
 bool same_path(const EvaluatedPath& a, const EvaluatedPath& b) {
   return a.verbs == b.verbs && a.points.size() == b.points.size() &&
-         std::memcmp(a.points.data(), b.points.data(), a.points.size() * sizeof(double)) == 0;
+         (a.points.empty() || std::memcmp(a.points.data(), b.points.data(), a.points.size() * sizeof(double)) == 0);
 }
 
 /// An open polyline through `pts`, the first a MoveTo.
