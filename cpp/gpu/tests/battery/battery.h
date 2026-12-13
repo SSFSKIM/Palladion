@@ -10,6 +10,7 @@
 
 #include <gtest/gtest.h>
 
+#include <cstddef>
 #include <cstring>
 #include <functional>
 #include <memory>
@@ -62,7 +63,23 @@ struct DiffPush {
     uint32_t n = 0, width = 0, salt = 0, flags = 0, iters = 0, depth = 0;
     uint64_t texIn = 0, texOut = 0;
 };
-static_assert(sizeof(DiffPush) == 64);
+// Each mirror against the tool's record of its block (push::<module>::<block>: the padded size, the alignment, the
+// fields' offsets), so a block that moves fails the build here.
+#define PLD_MIRRORS(T, B)                                                                                         \
+    static_assert(sizeof(T) == B::size && alignof(T) == B::alignment, #T " is not " #B " as the tool records it")
+PLD_MIRRORS(WritePush, push::basics::gWrite);
+PLD_MIRRORS(DrawPush, push::basics::gDraw);
+PLD_MIRRORS(PointerPush, push::forms::gPointer);
+PLD_MIRRORS(BumpPush, push::forms::gBump);
+PLD_MIRRORS(DiffPush, push::differential::gDiff);
+#undef PLD_MIRRORS
+static_assert(offsetof(WritePush, iters) == push::basics::gWrite::offset::iters);
+static_assert(offsetof(DrawPush, flags) == push::basics::gDraw::offset::flags);
+static_assert(offsetof(PointerPush, pad) == push::forms::gPointer::offset::pad);
+static_assert(offsetof(BumpPush, form) == push::forms::gBump::offset::form);
+static_assert(offsetof(DiffPush, iters) == push::differential::gDiff::offset::iters &&
+              offsetof(DiffPush, texIn) == push::differential::gDiff::offset::texIn &&
+              offsetof(DiffPush, texOut) == push::differential::gDiff::offset::texOut);
 enum DiffFlags : uint32_t {
     kReadSrc0 = 1, kReadSrc1 = 2, kWriteDst = 4, kReadTex = 8, kWriteTex = 16, kVertexWrite = 32, kFragmentWrite = 64,
     kDegenerate = 128, kNoVertices = 256,

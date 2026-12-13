@@ -21,6 +21,7 @@
 
 #include "../src/core.h"
 #include "builder.h"
+#include "battery/differential.h"
 #include "random_graph.h"
 #include "sync_model.h"
 
@@ -32,6 +33,7 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace palladion::gpu {
 namespace {
@@ -109,8 +111,14 @@ public:
         if (c.mutation != Mutation::None) setenv("PALLADION_GPU_MUTATIONS", "1", 1);
         t_ = TraceDevice::create(cls, facts, o);
         if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
+        // A mutated device refuses indirect arguments a pass wrote (the hang rule); a trace device runs no kernel, so
+        // here it records them and the checker judges what the mutation drops on the way to them.
+        if (c.mutation != Mutation::None) detail::waiveIndirectHangRule(t_->device());
     }
-    ~Harness() { EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive"; }
+    ~Harness() {
+        t_->completeAll();  // what a case left pending, at a failed assertion: the close's contract (gpu.h, Device)
+        EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive";
+    }
     Device& d() { return t_->device(); }
     TraceDevice& trace() { return *t_; }
 
@@ -199,6 +207,9 @@ public:
     sc::Program program();
     std::vector<sc::Violation> check() { return sc::check(program()); }
     int graphs() const { return graphs_; }
+    // The resources of every use a laid-out pass declared at kStageIndirect, on either API (Metal's commands record an
+    // indirect read as a dispatch's or a vertex stage's, so the program alone cannot name them there).
+    const std::set<int>& indirectResources() const { return indirect_; }
 
 private:
     void noteSubmissions() {
@@ -231,6 +242,7 @@ private:
     int graphs_ = 0;
     bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
     std::set<std::pair<uint64_t, uint32_t>> writtenInGraph_;  // (recording, slot) whose first write was laid out
+    std::set<int> indirect_;
 };
 
 // The op of one access, at a layer stage bit, in the model's stage and access types. `family`: what a shader reaches it
@@ -281,6 +293,7 @@ void Harness::passOps(std::vector<sc::Command>& out, const detail::SegmentRec& s
         const Location& place = seg.slotPlace[u.slot];
         if (!place.buffer) continue;  // memoryless
         const int res = resource(place.buffer, place.offset);
+        if (u.stages & kStageIndirect) indirect_.insert(res);
         const uint32_t family = g.slots[u.slot].kind == SlotKind::Texture ? 1 : 0;
         const bool r = u.access != Access::Write, w = u.access != Access::Read;
         // Rule 3's claim, which is the lowering's: a slot whose contents are dead when the graph starts (frame-local and
@@ -750,6 +763,164 @@ TEST(SymCheckHost, TheLoweringEndsAReadbacksSegmentWithTheHostBarrier) {
     EXPECT_FALSE(sc::check(q).empty()) << sc::describe(q);
 }
 
+Config mutated(Config c, Mutation m);
+
+// The battery's mutation arm (battery/mutations_test.cpp) runs the differential generator's graphs in packs: segment k
+// of each graph of a pack in one submission. On the L4 on 2026-12-12, with GPU-written indirect arguments, which the
+// hang rule now keeps from every mutated device, it stalled at the pack of seeds 1041 to 1043 (its second submission)
+// with the arm at 128 seeds. Here the derivation, unmutated, orders every hazard of those graphs' first 128 seeds, each
+// alone and that pack as the arm submitted it, the edges into and out of an Args kernel's slot among them; and under
+// either mutation the pack has an open hazard on memory an indirect use reads, which a dispatch then sizes itself by.
+// The limits are the checker's (sync_model.h).
+uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
+    uint32_t n = 0;
+    for (const battery::Op& a : G.ops)
+        if (a.kind == battery::Op::Args)
+            for (const battery::Op& u : G.ops) n += u.kind != battery::Op::Args && u.args == a.dst;
+    return n;
+}
+
+// The graphs recorded on frames of their own and submitted as the arm's packs are: segment k of each in one submission.
+void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
+    std::vector<std::shared_ptr<Recording>> recs;
+    size_t steps = 0;
+    for (const battery::GenGraph& G : graphs) {
+        Admission a = h.d().admit(h.d().frameBudget(), h.d().need(G.g));
+        ASSERT_TRUE(a.frame) << a.what;
+        recs.push_back(h.record(a.frame, G.g));
+        steps = std::max(steps, G.g.segments.size());
+    }
+    for (uint32_t step = 0; step < steps; ++step) {
+        std::vector<SegmentRef> refs;
+        for (size_t i = 0; i < graphs.size(); ++i)
+            if (step < graphs[i].g.segments.size()) refs.push_back({recs[i], step});
+        h.submit(refs);
+    }
+    h.completeAll();
+}
+
+// Hazards the checker leaves open on memory some indirect use the harness laid out reads.
+uint32_t onIndirectMemory(const Harness& h, const std::vector<sc::Violation>& v) {
+    const std::set<int>& args = h.indirectResources();
+    return uint32_t(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return args.count(x.earlier.resource); }));
+}
+
+TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
+    battery::GenOptions go;
+    go.width = 64, go.maxIters = 64, go.gpuArgs = true;  // the arm's options on a Vulkan executor before the hang rule
+    std::vector<battery::GenGraph> pack;
+    for (uint32_t s = 1041; s <= 1043; ++s) pack.push_back(battery::generate(s, go));
+    for (const Config& c : {kVulkan, kMetal}) {
+        uint32_t uses = 0;
+        for (uint32_t s = 0; s < 128; ++s) {
+            const battery::GenGraph G = battery::generate(1000 + s, go);
+            uses += gpuWrittenIndirectUses(G);
+            Harness h(c, 1000 + s, true);
+            runPack(h, {G});
+            const sc::Program p = h.program();
+            const auto v = sc::check(p);
+            EXPECT_TRUE(v.empty()) << firstFindings(c, 1000 + s, p, v);
+        }
+        EXPECT_GT(uses, 0u) << "no GPU-written indirect use: the seeds would not test the Args kernels' edges";
+        Harness h(c, 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        const auto v = sc::check(p);
+        EXPECT_TRUE(v.empty()) << firstFindings(c, 1041, p, v);
+    }
+    for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+        Harness h(mutated(kVulkan, m), 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        EXPECT_GT(onIndirectMemory(h, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
+    }
+}
+
+// The mutation arm as it runs since the hang rule binds every executor (battery/mutations_test.cpp, generatorShows: no
+// GPU-written arguments), at its seeds (PALLADION_MUTATION_SEEDS, default 16, from 1000), one list a graph or not, in its
+// packs (packSeed 1): no graph of no pass, no GPU-written indirect use, and under either mutation no open hazard on
+// memory an indirect use reads, Stream slots' included, on a device of either class. Before the rule, at the default
+// seeds, the in-list arm had such hazards in 7 seeds and the earlier-list arm in 7.
+TEST(SymCheck, TheMutationArmHasNoHazardOnIndirectMemory) {
+    const uint32_t seeds = battery::envOr("PALLADION_MUTATION_SEEDS", 16);
+    for (bool oneList : {false, true}) {
+        battery::GenOptions go;
+        go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
+        std::vector<battery::GenGraph> graphs;
+        for (uint32_t s = 0; s < seeds; ++s) {
+            graphs.push_back(battery::generate(1000 + s, go));
+            EXPECT_FALSE(graphs.back().g.passes.empty()) << "seed " << 1000 + s << " has no pass";
+            EXPECT_EQ(gpuWrittenIndirectUses(graphs.back()), 0u) << "seed " << 1000 + s;
+        }
+        for (const Config& c : {kVulkan, kMetal})
+            for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+                Harness h(mutated(c, m), 1, true);
+                std::mt19937 rng(1);  // runPacks' packing: PackOptions::packSeed 1, maxPack 4
+                for (size_t next = 0; next < graphs.size();) {
+                    const size_t n = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+                    runPack(h, std::vector<battery::GenGraph>(graphs.begin() + next, graphs.begin() + next + n));
+                    next += n;
+                }
+                const sc::Program p = h.program();
+                EXPECT_EQ(onIndirectMemory(h, sc::check(p)), 0u)
+                    << nameOf(c) << " under " << mutationName(m) << ", oneList " << oneList;
+            }
+    }
+}
+
+// gpu-fuzz's precheck (ci/jobs.d/n2.toml): the graphs the job runs, ordered by the derivation before a GPU runs them, since
+// a fault on an edge into indirect arguments shows on a GPU as a dispatch sized by stale words (on an Apple GPU, a GPU
+// held long after the process ends), not as a differing capture. The job's window by the job's own variables
+// (PALLADION_DIFFERENTIAL_FIRST_SEED, default 25, and PALLADION_DIFFERENTIAL_SEEDS, default 1000); per seed the graphs
+// Differential.DerivedEqualsOracle* run (seedGraphs, which drops a graph of no pass as the job does), at the generator's
+// defaults (GPU-written arguments on) under each of the options the battery sets per device (vertex stores or not, one
+// list a graph or not), on a device of each class, in Differential's packs (packSeed the seed). It fails, as the job
+// does, when more than one graph and more than 1 in 100 are dropped. The limits of the check are the checker's
+// (sync_model.h).
+TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
+    const uint32_t first = battery::envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 25),
+                   count = battery::envOr("PALLADION_DIFFERENTIAL_SEEDS", 1000);
+    for (bool vertexWrites : {false, true})
+        for (bool oneList : {false, true}) {
+            battery::GenOptions go;
+            go.vertexWrites = vertexWrites, go.oneList = oneList;
+            uint64_t graphs = 0, uses = 0;
+            uint32_t dropped = 0;
+            std::string droppedAt;
+            for (const Config& c : {kVulkan, kMetal})
+                for (uint32_t seed = first; seed < first + count; ++seed) {
+                    SCOPED_TRACE(std::string(nameOf(c)) + ", seed " + std::to_string(seed) + ", vertexWrites " +
+                                 std::to_string(vertexWrites) + ", oneList " + std::to_string(oneList));
+                    uint32_t here = 0;
+                    const std::vector<battery::GenGraph> all = battery::seedGraphs(seed, go, here);
+                    if (c.api == sc::Api::Vulkan) {
+                        dropped += here;
+                        if (here) droppedAt += " " + std::to_string(seed);
+                    }
+                    Harness h(c, seed, true);
+                    std::mt19937 rng(seed);  // runPacks' packing: PackOptions::packSeed = seed, maxPack 4
+                    for (size_t next = 0; next < all.size();) {
+                        const size_t n = std::min<size_t>(1 + rng() % 4, all.size() - next);
+                        std::vector<battery::GenGraph> pack;
+                        for (size_t i = next; i < next + n; ++i) pack.push_back(all[i]), uses += gpuWrittenIndirectUses(all[i]);
+                        next += n, graphs += n;
+                        runPack(h, pack);
+                    }
+                    const sc::Program p = h.program();
+                    const auto v = sc::check(p);
+                    ASSERT_TRUE(v.empty()) << firstFindings(c, seed, p, v);
+                    ASSERT_EQ(h.graphs(), int(all.size())) << "a graph was not recorded";
+                }
+            std::printf("[symcheck] seeds %u to %u, vertexWrites %d, oneList %d: %llu graphs ordered over both classes, "
+                        "%llu GPU-written indirect uses among them; %u of %u generated graphs dropped (no pass)%s%s\n",
+                        first, first + count - 1, vertexWrites, oneList, (unsigned long long)graphs,
+                        (unsigned long long)uses, dropped, count * 6, droppedAt.empty() ? "" : ", seeds", droppedAt.c_str());
+            EXPECT_GT(uses, 0u);
+            EXPECT_FALSE(dropped > 1 && uint64_t(dropped) * 100 > uint64_t(count) * 6)
+                << "more than 1 graph in 100 of the window has no pass";
+        }
+}
+
 // ---- The mutations ----------------------------------------------------------------------------------------------------
 
 Config mutated(Config c, Mutation m) {
@@ -904,6 +1075,101 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+
+// ---- The edges of GPU-written indirect arguments --------------------------------------------------------------------
+// The negative control of these edges lives here. A mutated device refuses indirect arguments a pass wrote on every
+// executor (the hang rule, gpu.h, Mutation), since with one of these edges dropped a dispatch sizes itself by stale
+// words, which no count of wrong pixels shows; so the battery's mutation arm runs none, and each edge stands on its
+// witness below: the mutation that drops exactly that edge, in its in-list form and its earlier-list form, leaves one
+// open hazard, of that kind, on the arguments' slot, and nothing else; unmutated, none. (One form cannot isolate its
+// edge, and says so: (iii)'s earlier-list form, below.)
+
+constexpr int kWAW = int(sc::Violation::WriteAfterWrite);
+
+// The arguments are scratch slot 0 and a dispatch's output slot 1; `build` adds the passes and the list cuts, and the
+// graph is recorded and submitted as one segment. `indirectEnd`: which end of the hazard is the indirect read (1 the
+// earlier, 2 the later, 0 neither), checked on Vulkan, whose stages name it. `plusWaw`: the mutation also leaves a
+// write-after-write on the arguments' slot, neither end indirect, beside the hazard of `kind`.
+void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind, int indirectEnd, bool plusWaw = false) {
+    auto run = [&](const Config& cc) {
+        Harness h(cc, 1, true);
+        Builder b;
+        EXPECT_EQ(b.scratch(), 0u);
+        EXPECT_EQ(b.scratch(), 1u);
+        build(b);
+        auto r = h.record(h.admit(), b.build());
+        h.submit({{r, 0}});
+        h.completeAll();
+        const sc::Program p = h.program();
+        // The arguments' slot is the graph's one use at kStageIndirect: its resource, as the harness numbered it.
+        const std::set<int>& args = h.indirectResources();
+        EXPECT_EQ(args.size(), 1u) << "the graph's uses at kStageIndirect are not on one slot";
+        return std::tuple{p, sc::check(p), args.empty() ? 0 : *args.begin()};
+    };
+    {
+        const auto [p, v, args] = run(c);
+        EXPECT_TRUE(v.empty()) << nameOf(c) << " unmutated:\n" << sc::describe(p);
+    }
+    const auto [p, v, args] = run(mutated(c, m));
+    ASSERT_EQ(v.size(), plusWaw ? 2u : 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
+    for (const sc::Violation& x : v) {
+        EXPECT_EQ(x.earlier.resource, args) << "not on the arguments' slot (resource " << args << "): " << x.what;
+        const bool main = int(x.kind) == kind;  // plusWaw is used only with a kind other than WAW
+        EXPECT_TRUE(main || int(x.kind) == kWAW) << x.what;
+        if (c.api != sc::Api::Vulkan) continue;
+        const bool earlier = x.earlier.stage & sc::vk::DrawIndirect, later = x.later.stage & sc::vk::DrawIndirect;
+        EXPECT_EQ(earlier, main && indirectEnd == 1) << x.what;
+        EXPECT_EQ(later, main && indirectEnd == 2) << x.what;
+    }
+    EXPECT_EQ(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return int(x.kind) == kind; }), 1)
+        << nameOf(c) << " under " << mutationName(m);
+}
+
+constexpr U kArgsWrite{0, W, kStageCompute}, kArgsRead{0, R, kStageIndirect}, kOutWrite{1, W, kStageCompute};
+
+// (i) The argument write before its indirect use: a kernel writes the arguments, a dispatch reads them.
+TEST(SymCheckIndirect, TheArgumentWriteBeforeItsIndirectUse) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite});
+        }, kRAW, 2);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kRAW, 2);
+    }
+}
+
+// (ii) A write that must land before the argument write: an earlier pass writes the arguments' slot, then the kernel
+// writes the arguments into it, which a dispatch of a later list reads (that edge kept). One slot written twice: in the
+// pack that stalled on the L4 on 2026-12-12, seed 1043's indirect dispatch wrote its output to the slot the generator
+// then gave its Args kernel (one buffer and offset in the checker). This is the in-list device's one open hazard on
+// indirect memory in that pack, so the stall may have been this edge; the earlier-list device's there are edge (i),
+// and the logs do not say which device stalled.
+TEST(SymCheckIndirect, AnEarlierWriteLandsBeforeTheArgumentWrite) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({2});
+        }, kWAW, 0);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kWAW, 0);
+    }
+}
+
+// (iii) A later write that must not overtake the indirect read: the arguments written (that edge kept), read by a
+// dispatch, then written again. In the earlier-list form the later write's list follows both the argument write and the
+// read, so the mutation also drops the write-after-write from the argument write: lists are contiguous, and no cut
+// keeps that edge while dropping this one.
+TEST(SymCheckIndirect, ALaterWriteDoesNotOvertakeTheIndirectRead) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({1});
+        }, kWAR, 1);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({2});
+        }, kWAR, 1, true);
+    }
 }
 
 // The sweep finds each mutation: seeds of the random scenarios have findings on the mutated device (how many is

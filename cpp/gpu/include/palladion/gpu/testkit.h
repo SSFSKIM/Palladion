@@ -23,8 +23,12 @@ namespace palladion::gpu::testkit {
 
 // The executor this process runs on, as run_battery.sh names it in PALLADION_GPU_EXECUTOR: "metal", "kosmickrisp"
 // (Vulkan on macOS), "vulkan" (a Linux GPU) or "lavapipe" (the CPU driver, M4). Unset: the host's default ("metal" on
-// macOS, "vulkan" elsewhere).
+// macOS, "vulkan" elsewhere). "trace-apple" and "trace-vulkan" are no GPU: a trace device of that class whose
+// submissions complete on their own (trace::TraceDevice::running), on which a GPU test's flow runs on the CPU (its
+// recordings, submissions, refusals, outcomes and memory) and nothing it computes is checked (runsKernels).
 std::string executor();
+// Whether the device runs kernels (false on a trace device): a case checks the bytes it reads back only where it does.
+bool runsKernels(const Device&);
 // Whether the executor runs on an Apple GPU (Metal, or KosmicKrisp): where the hang rule binds.
 bool appleGpu();
 
@@ -45,18 +49,15 @@ std::unique_ptr<Device> open(DeviceOptions o = options(), std::string* why = nul
         GTEST_SKIP() << "no device: " << dev##Why_;                                      \
     }                                                                                    \
     ::palladion::gpu::testkit::Drained dev##Drained_(dev)
-// Before the device it guards closes (declared after it, after the case's recordings went): waits for a mark, so a
-// case that ends early, at a failed assertion, closes as the contract asks (gpu.h, Device) and reports its own
-// failure.
+// What a device opened by a test needs before it closes, after the case's recordings went: a wait for a mark, so a case
+// that ends early, at a failed assertion, closes as the contract asks (gpu.h, Device) and reports its own failure. A
+// failed mark is reported, unless the case has failed already (its own failure is the one to read).
+void drain(std::unique_ptr<Device>& d);
+// drain() as the guard's destructor runs it: declared after the device (PLD_GPU_OPEN declares one), or after any
+// `std::unique_ptr<Device>` a test opens itself.
 struct Drained {
     explicit Drained(std::unique_ptr<Device>& d) : d_(d) {}
-    ~Drained() {
-        if (!d_) return;
-        try {
-            d_->wait(d_->mark());
-        } catch (const SubmissionFailed&) {
-        }
-    }
+    ~Drained() { drain(d_); }
     Drained(const Drained&) = delete;
     Drained& operator=(const Drained&) = delete;
     std::unique_ptr<Device>& d_;
@@ -101,15 +102,173 @@ std::string difference(const Captures& a, const Captures& b);
 std::string validationTag(const Device&);
 ::testing::AssertionResult unvalidated(const Device&);
 
+// Whether validation opened with `options` in this process reports a hazard: it opens one device of its own with
+// `options` and the in-list mutation (permitted for this call alone; no PALLADION_GPU_MUTATIONS needed), records and
+// submits a fill of 4 KiB then a copy of it with their dependency dropped, and closes the device. Vulkan: Proven only
+// when the first error counted there is a synchronisation hazard by its message id (`id`, SYNC-HAZARD-...), its text
+// as the driver gave it in `what`; NotProven otherwise, `what` saying why (the device did not open, no API validation,
+// no error counted, or an error of another kind, its id and text quoted). Metal: NoHazardTracking (Metal 4's debug
+// layer tracks no hazards), `what` the device's validation; that is not a proof. Its limit: it vouches for a device
+// opened with these options in this process; the caller's own device is vouched for by its validationState(), which
+// the caller prints beside this.
+struct HazardProof {
+    enum State { Proven, NoHazardTracking, NotProven } state = NotProven;
+    uint64_t errors = 0;  // counted on the proof's device
+    std::string id;       // the first validation error's message id (Vulkan), empty if none
+    std::string what;
+};
+HazardProof hazardProof(const DeviceOptions& options);
+const char* hazardProofStateName(HazardProof::State);
+
 // The backend's test hooks, for the battery (not for rendering).
-enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback };
+// LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
+// loss (Vulkan and the trace device; the device stays lost: a test opens its own).
+enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
+// The instrumented arm: the device reports when each submission ended on it, in the host's clock, while a hook runs too
+// (Vulkan: a thread of its own that waits on the completion signal and stamps the clock; Metal and the trace device
+// report it always). Off by default, so a timed arm carries no observer.
+void observeDeviceEnds(Device&);
+// Metal, with the observer on: its stamp less the backend's own end time (commit feedback), per submission, ns: how
+// late a wait-only observer's wake is (the row's distribution on the mini). Empty elsewhere.
+std::vector<int64_t> observerLateness(Device&);
+// A point in the layer where a thread is held while the test watches the others (NX3: nothing a recording thread does
+// waits on another thread's submission, admission or completion): inside the backend's queue submission, and inside
+// the device allocation of a new pool chunk (an admission or a slot that grows the pool). Every backend has them.
+// PipelineCreate: Device::computePipeline or ::renderPipeline, just before the driver's create call. Only the first
+// thread to arrive is held there, so that a second creation can be shown to pass beside it; the other points hold every
+// arrival.
+enum class Park : uint8_t { Submission, Growth, PipelineCreate };
+void park(Device&, Park);                       // the next thread to reach it is held there
+bool parked(Device&, Park, uint32_t ms);        // a thread is held there (false: none reached it within ms)
+void unpark(Device&, Park);                     // it goes on, as does any thread that reaches it later
 uint64_t fullBarriers(Device&);                // full dependencies the backend recorded
 uint64_t bufferAddress(Device&, uint64_t buffer);  // the API's GPU address of a backend buffer object
 struct CacheStats {
     uint64_t hits = 0, misses = 0;
+    // What making pipelines cost, the backend's host clock around each driver call (two clock reads a creation, off a
+    // frame's path; nothing else runs when no test reads them). The front end: Metal's library compiles of a module's
+    // source (once per module per device: the device keeps the library) or Vulkan's shader-module creations (once per
+    // pipeline: the module is not kept). The back end: the pipeline-state creations, split by whether the cache the
+    // device opened with had the pipeline (every one a miss without a cache; on Metal the archive's lookup, which
+    // decides it, timed apart). driverNs: Vulkan's creation feedback, the driver's own duration of each pipeline
+    // creation, summed (0 on Metal). The cache-hit bit is the VkPipelineCache's own: a driver's disk cache (NVIDIA's)
+    // shows as a miss with a small driverNs, so driverNs is the figure that exposes a warm driver cache. On Metal
+    // archiveLookupNs (hits and misses alike) is disjoint from the builds' times. The counters are sums written from
+    // any thread (pipelines are made beside live frames, under no layer lock): read them once creations are done, not
+    // as a snapshot while they run.
+    uint64_t frontEnds = 0, frontEndNs = 0;
+    // Metal: the libraries loaded from a metallib handed in (useMetallib, below) in place of a front end, and their
+    // time, -[MTLDevice newLibraryWithData:error:] alone; dataLoadFailures of them failed (counted in dataLoads and
+    // dataLoadNs too, so the loads that made a library are dataLoads - dataLoadFailures). frontEnds counts only the
+    // compiles of text, so the two never overlap. 0 elsewhere.
+    uint64_t dataLoads = 0, dataLoadNs = 0, dataLoadFailures = 0;
+    uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
+    uint64_t archiveLookups = 0, archiveLookupNs = 0;
+    uint64_t driverNs = 0;
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
+// The metallib measurement's seam (testing only; C12 N2, not for rendering): the device makes the library of module
+// `moduleId` by loading these bytes of a metallib (-[MTLDevice newLibraryWithData:error:]) in place of compiling its
+// Metal text. Hand them in before the module's first pipeline is made on this device; a module given no bytes compiles
+// its text, as always. False, with `why` naming the module, when refused: no bytes, or bytes handed in once the
+// device has begun to make the module's library (its first pipeline was asked for). Bytes handed in again before
+// then replace the earlier ones. Bytes that do not load are not refused here: each pipeline of the module fails as one
+// whose text does not compile fails, its error naming the module ("... its metallib does not load: ..."), and nothing
+// falls back to the text. One load per module per device whatever the threads, as for text (CacheStats::dataLoads).
+// A Vulkan device ignores the bytes (its modules are SPIR-V): kept, never read, never refused as late.
+bool useMetallib(Device&, const std::string& moduleId, std::vector<uint8_t> metallib, std::string* why = nullptr);
+// The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it
+// asked the device for, gave back, and lent again; its bound (the frame budget's limit).
+struct FramePool {
+    uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+};
+FramePool framePool(Device&);
+// Driver calls by the calling thread's role (the plan's NX3 Budget, "A steady frame frees nothing and creates
+// nothing"): made (a driver object created or device memory allocated), released (destroyed or freed) and residency
+// (Metal's set changed or committed), process-wide since the last reset. On a trace device, the core's calls into it.
+enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting, Delivering, Reclaiming };
+inline constexpr size_t kRoles = 7;
+// Each count is of a class. ValidationArgumentTable: Metal under its API validation layer takes a fresh argument table
+// for each encoder and never pools it (a pooled one carries another pass's bindings, which the layer reports), so
+// there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ResidencySet: Metal's set
+// changed or committed (the residency counts). A trace device counts Memory (allocate and free) and Texture (place
+// and unplace): it has no driver, so nothing of the other classes and no encoders.
+enum class DriverClass : uint8_t {
+    Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
+    QueryPool, ResidencySet,
+};
+inline constexpr size_t kDriverClasses = 11;
+static_assert(size_t(DriverClass::ResidencySet) + 1 == kDriverClasses, "kDriverClasses counts every class");
+const char* driverClassName(DriverClass);
+struct DriverCounts {
+    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
+    uint64_t madeOf[kDriverClasses][kRoles] = {}, releasedOf[kDriverClasses][kRoles] = {};
+    uint64_t encoders[kRoles] = {};  // Metal's encoders begun; zero on other backends
+    // Made, released and residency on a frame's path (recording, committing, submitting, delivering) and admitting.
+    uint64_t onFramePath() const;
+    uint64_t madeOnFramePath(DriverClass) const;
+    uint64_t releasedOnFramePath(DriverClass) const;
+    uint64_t encodersOnFramePath() const;
+    uint64_t onFramePathExcept(DriverClass) const;  // every other class's made and released, and residency
+    std::string describe() const;  // every nonzero count, by class and role
+};
+DriverCounts driverCounts();
+void resetDriverCounts();
+// The reclaim step (gpu.h, "Release"): its runs, the frees it made to relieve pressure (zero in a steady loop) and at
+// idle, the retire list, the images kept placed, the staging pool, and the frames in flight now.
+struct Reclaim {
+    uint64_t runs = 0, pressureFrees = 0, idleFrees = 0, retired = 0, keptImages = 0;
+    uint64_t stagingBytes = 0, stagingIdleBytes = 0, stagingMade = 0, stagingReused = 0;
+    uint32_t framesInFlight = 0;
+};
+Reclaim reclaim(Device&);
+// What the pipelined-rate row prints beside the fps, process-wide since the last reset: CPU time inside submit (and
+// the backend's queue submission alone), waits for a device lock by role, the delivering thread's delay from a
+// submission's end reaching the layer to its delivery (and how often an earlier one's delivery held it), the hooks'
+// time, and admissions that said "wait".
+struct Instruments {
+    uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
+    uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t endedOnHost = 0;  // deliveries whose backend reported the host time the device ended them
+    uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0, delayedBehindEarlier = 0;
+    uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
+    uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
+    uint64_t admissions = 0, admissionsWaited = 0;
+    // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
+    // what a hold's work grows with, beyond what its call touches.
+    uint64_t walkVisits = 0;
+    uint64_t recordLockWaits = 0, recordLockWaitNs = 0;  // the device's lock inside record (not in lockWaits[Recording])
+    uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock
+    uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock, timed arm only
+    bool holdsTimed = false;
+};
+Instruments instruments();
+void resetInstruments();
+// The instrumented arm (holds timed; reads a clock at every outermost hold of the device's lock): on only for a row
+// that says it carried it.
+void timeLockHolds(bool on);
+// Metal: how long the completion thread's wait for a commit's feedback held a submission after its shared event had
+// signalled (zero elsewhere).
+struct FeedbackHold {
+    uint64_t count = 0, ns = 0, maxNs = 0;
+};
+FeedbackHold feedbackHold(Device&);
+// Metal's residency set: its commits, timed (wall clock), and the allocations they added and removed. Zero elsewhere.
+struct Residency {
+    uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
+};
+Residency residency(Device&);
+// The CPU's view of a frame-local, product or surface slot of a recording while it binds it (mapped memory; empty
+// otherwise): where a case looks at memory no submission of its own reads back (the poison a refused pass never
+// replaced).
+std::span<std::byte> slotBytes(Device&, Recording&, uint32_t slot);
+// An error raised with no recording or submission in scope, as a validation message on a driver thread is (gpu.h,
+// Completion::errors): counted against every outstanding submission, or the next one if none is.
+void raise(Device&, const std::string& what);
+// Surfaces of one plane each, of `format` and extent, in memory the device allocates (no encoder session; M5's
+// testing::surfaces adds the encoder's own memory): the class's state machine, with the case as the consumer.
+std::vector<std::shared_ptr<Surface>> surfaces(Device&, Format, uint32_t width, uint32_t height, uint32_t count);
 // Metal: the commits of a recently completed submission, in order, each its GPU start and end in host seconds (from its
 // commit feedback; 0 where Metal reported none). Empty elsewhere, and for a submission long done.
 std::vector<std::pair<double, double>> commitTimes(Device&, Serial);

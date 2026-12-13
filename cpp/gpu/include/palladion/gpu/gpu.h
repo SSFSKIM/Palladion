@@ -14,13 +14,36 @@
 //
 // Threads. Everything may be called from any thread unless said otherwise. One List is used by one thread at a time;
 // different lists of a recording by different threads at once. Completion events run on the device's completion
-// thread, in serial order; they must not block, and may call into the device.
+// thread, in serial order; they must not block, and may call into the device. Nothing a recording thread does (opening,
+// recording and ending passes and lists, Staged::commit) waits on a submission, an admission or a completion another
+// thread has in progress: the backend's queue submission and the pool's growth run outside the device's lock, a staged
+// copy is recorded on the committing thread, and a completion event runs with no lock held.
+// A call is made in one of these roles (a callback takes the role of the call it makes):
+//  - Admitting: admit, and the growth an admission, Frame::grow or Frame::stream causes. It may wait on nothing; a
+//    frame that does not fit is an answer (wait, with Budget::whenRoom), never a block.
+//  - Recording: record, every List and PassEncoder call, pin, the bump declarations, writes into slot and stream
+//    memory; one thread per list, many at once. It waits on no submission, admission or completion (above).
+//  - Committing: stage and Staged::commit, on the committing thread; it waits on nothing another thread has in progress.
+//  - Submitting: submit, flushUploads, mark, from one or several threads; never blocking (but SyncMode::Oracle's
+//    submit, which waits for its own submission).
+//  - Delivering: outcomes settled and onSegment, onDone, onComplete called, in serial order, one thread at a time (the
+//    completion thread; a caller's own thread only where its call completes work itself: mark, Oracle). Its callbacks
+//    run with no layer lock held, must not block, and may call into the device, but neither wait nor an Oracle
+//    submit (refused by name) nor reclaim (refused): each would wait for the thread that has to deliver.
+//  - Reclaiming: the reclaim step, on the device's reclaim thread or the caller of Device::reclaim.
+//  - Owner: everything else (making and dropping handles, release, resize, registering hooks and waiters, wait,
+//    closing); wait blocks, and is for tests, tools and teardown.
+// Recording, Committing, Submitting and Delivering are the frame's path.
 //
 // Synchronisation (what the layer derives from a graph; tests/derive_test.cpp, tests/symcheck_test.cpp):
 //  - Execution order is segment order, then list order, then pass order. Pass b depends on an earlier pass a exactly
 //    when they share a slot and one of the two writes it. Dependencies come from shared slots only: two chains of
 //    passes with no slot in common are unordered in effect and overlap as far as the driver allows. Several passes
 //    that write disjoint parts of one slot are ordered Write uses of it, which costs an ordering and nothing else.
+//  - On Metal a list is recorded in encoders: consecutive compute, copy and fill passes share one compute encoder, a
+//    render or native pass is an encoder of its own, and a timestamp ends one; so a change of encoder kind starts a new
+//    encoder. A dependency's reach ends at its encoder, so what a pass needs is stated again at its first use in each
+//    encoder, which is why passes that alternate render and compute cost more barriers on Metal than on Vulkan.
 //  - Inside a graph, by the obligation model cpp/rhi reached at K2.d: a declared write adds to a slot's obligations
 //    and never replaces them; a read needs the writes not yet made visible to its stages; a write needs every earlier
 //    write and read; completion never makes a write visible to a later reader. The result is a function of the graph's
@@ -76,12 +99,17 @@ using Serial = uint64_t;  // 0 is never a submission's
 enum class SyncMode : uint8_t { Derived, Oracle };
 
 // Derived with one part removed; a device is made with one only when PALLADION_GPU_MUTATIONS=1 is set (the battery's
-// script). Each has a witness in tests/symcheck_test.cpp. On an Apple GPU (Metal, and the Vulkan-on-Metal pre-flight)
-// a device made with a mutation refuses a pipeline from a module without the `mutation-safe` mark, a Native pass its
-// recording call does not declare mutation-safe (List::native, NativeSafety), and a pass with a use at kStageIndirect
-// of anything but a Stream slot (the hang rule, kept by the device: a negative control is safe
-// on an Apple GPU only if no loop bound, index, address or table index of a reachable kernel depends on data another
-// pass writes).
+// script) and its options ask for it: the variable permits a mutation and never mutates a device whose
+// DeviceOptions::mutation is None. Each has a witness in tests/symcheck_test.cpp.
+// The hang rule, kept by the device. A device made with a mutation, of any class on any executor, refuses a pass with a
+// use at kStageIndirect of anything but a Stream slot, which the CPU wrote: a negative control counts wrong pixels, and
+// work whose extent the GPU's own writes decide turns a dropped edge into unbounded work or a fault, which no count
+// shows, which costs a GPU for minutes and on an Apple GPU cannot be freed. The edges into and out of such a slot have
+// their negative control on the CPU instead (tests/symcheck_test.cpp, SymCheckIndirect). On an Apple GPU (Metal, and
+// the Vulkan-on-Metal pre-flight) it also refuses a pipeline from a module without the `mutation-safe` mark and a
+// Native pass its recording call does not declare mutation-safe (List::native, NativeSafety): there a negative control
+// is safe only if no loop bound, index, address or table index of a reachable kernel depends on data another pass
+// writes.
 enum class Mutation : uint8_t {
     None,
     InList,                  // the dependencies between passes of one list
@@ -122,6 +150,12 @@ struct DeviceOptions {
     // from the environment when the process starts (MTL_DEBUG_LAYER, MTL_SHADER_VALIDATION); asked for here, a device
     // opens only with both on.
     bool validation = false;
+    // The reclaim step (Budget, "Release"): the one place that frees device memory or destroys a driver object while
+    // the device has frames. With reclaimThread, it runs on a thread of the device's own: once no frame has been in
+    // flight (nor any submission outstanding) for reclaimIdleMs, and at once when an admission or an allocation waits
+    // for memory it could free. Without, only when the owner calls Device::reclaim().
+    bool reclaimThread = true;
+    uint32_t reclaimIdleMs = 250;
     // Submission timing: each Completed submission's GPU interval (Completion::gpuStartNs, gpuEndNs). Off, the interval
     // is zero and costs nothing: on Vulkan a submission then carries no timestamp write, query or command buffer of its
     // own (timing it orders its queue), and Metal reads no interval. Tests and tools that read the interval turn it on;
@@ -172,6 +206,12 @@ struct SubmissionFailed : std::runtime_error {
     SubmissionFailed(Serial s, Outcome o, const std::string& what) : std::runtime_error(what), serial(s), outcome(o) {}
 };
 
+// Thrown by Device::wait for a serial too old for the device to tell how it ended (Device::wait says which).
+struct SerialForgotten : std::runtime_error {
+    Serial serial;
+    SerialForgotten(Serial s, const std::string& what) : std::runtime_error(what), serial(s) {}
+};
+
 // ---------------------------------------------------------------------------------------------------------------------
 // Memory: four classes (B5, B6)
 // ---------------------------------------------------------------------------------------------------------------------
@@ -211,14 +251,19 @@ public:
     virtual uint64_t used() const = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
-    // `fn` is called once, when memory has come back to this budget or to any budget under the same root (a sibling's
-    // release may free the device memory a refusal waited for): on the thread whose call made the room (the
-    // completer's, or an owner's whose list end, drop, resize or release gave it back), before that call returns, and
-    // never under the layer's lock. Since it runs only on the crediting thread, it never runs under a mutex some other
-    // thread's caller holds. It is short and does not block; it may call back into the layer. The caller retries, and
-    // waits again if there is still no room. A waiter, like every hook the layer calls (onSegment, onDone, onComplete,
-    // a growth's callback), does not throw: a throw terminates.
-    virtual void whenRoom(std::function<void()> fn) = 0;
+    // How many times room has come back under this budget's root: memory returned to it or to any budget under the
+    // same root (a sibling's release may free the device memory a refusal waited for), or a surface its consumer
+    // released. It only grows.
+    virtual uint64_t roomEpoch() const = 0;
+    // Waiting after a refusal. `since` is the epoch the refusal was decided at: Admission::roomEpoch, or roomEpoch()
+    // read before the attempt (a resident range's, a product's). `fn` is called once: before this call returns, on the
+    // calling thread, when room has come back since then (so a release between the refusal and this call is never
+    // missed); else on the thread whose call next makes room (the completer's, or an owner's whose list end, drop,
+    // resize or release gave it back), before that call returns. Never under the layer's lock, so never under a mutex
+    // some other thread's caller holds. It is short and does not block; it may call back into the layer. The caller
+    // retries, and waits again if there is still no room. A closing device calls no waiter. A waiter, like every hook
+    // the layer calls (onSegment, onDone, onComplete, a growth's callback), does not throw: a throw terminates.
+    virtual void whenRoom(uint64_t since, std::function<void()> fn) = 0;
 };
 
 enum class RangeState : uint8_t {
@@ -269,6 +314,14 @@ enum class ProductState : uint8_t {
     Failed,     // its producing segment failed, was rejected or invalidated; a later recording may produce it again
     Refused,    // its budget refused its memory
 };
+// A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
+// submitted after the producer failed it is accepted and Invalidated, and gets no bytes. A reader recorded while the
+// product is Failed names no producer, so its segment is refused at submit, by the product's name and as having failed
+// when the reader bound it (not as a producer not yet submitted); one such reader first submitted after a new producer
+// has begun is refused instead as bound before the product was produced again. A recording refused at submit is
+// finished: nothing more of it is submitted (RecordingState::Refused). In each case the owner records the reader again
+// once the new producer is recorded, and submits it behind that producer. A Refused product stays Refused: a recording
+// that binds it, reader or producer, is refused when recorded, with the product's refusal; its owner makes another.
 
 // A shared-derived product: components produced by one recording, readable together once the segment holding the
 // product's last write has settled (its completion, after that segment's onSegment hook returned).
@@ -282,6 +335,9 @@ class Product {
 public:
     virtual ~Product() = default;
     virtual ProductState state() const = 0;
+    // Refused: why (the budget that refused it, by name; the device; or a component of no bytes, by its label: a
+    // device allocates at least 256 bytes, which a budget charging nothing could not count).
+    virtual std::string refusal() const = 0;
     virtual const std::string& label() const = 0;
     virtual size_t components() const = 0;
     virtual const ComponentDesc& component(size_t) const = 0;
@@ -289,7 +345,8 @@ public:
     // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry). New memory at
     // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here, and
     // stays charged to the product's budget until then. So while a recording holds the old memory the new needs room
-    // of its own, else the difference; false, changing nothing, when the budget has no such room or the device refuses.
+    // of its own, else the difference; false, changing nothing, when the budget has no such room, the device refuses,
+    // or `bytes` is zero.
     virtual bool resize(size_t component, uint64_t bytes) = 0;
 };
 
@@ -335,6 +392,33 @@ public:
 // set) before admit returns, so that what can fail for memory fails there. A frame's memory returns to the frame pool
 // when the frame is released and its last recording is done.
 //
+// Release (the frame pool, the staging pool and the reclaim step; tests/core_test.cpp FramePool.*, the battery's
+// Budget.* and SteadyFrame.*). A frame holds its memory in chunks: one per kind its reservation names, and one per
+// growth that needs a new arena, never more than its reservation. A chunk is made at the part's size, rounded above
+// 1 MiB to one of eight sizes per doubling (at most 12.5% over: frames whose estimates differ slightly take the same
+// chunks), and the budget charges the chunk, so a frame's reserved() may exceed what it asked for and the frame may
+// use the rest. The pool keeps a finished frame's chunks for the next frame of the same kind and size, and never holds
+// more than its root budget's limit, counting a chunk whether a frame holds it or it sits idle. A frame's textures stay
+// placed between frames: a slot's image is kept where it sits in its chunk and bound again by a later slot of the same
+// place and description, its contents dead at that first use (a clear, a discard or a write, NX4 rule 3). Staged
+// copies take their memory from a staging pool at Device::stage and return it when the copy completes.
+// A frame's whole charge returns to its budget at the frame's finish (released, and its last recording done), with no
+// reclaim step; the pool's idle chunks are bounded against the root's limit and are not counted in Budget::used(), so
+// used() before a frame and after its finish are equal.
+//
+// A steady frame frees nothing and creates nothing: while a frame is in flight, no thread that records, commits,
+// submits or delivers frees device memory or destroys a driver object, and a frame of a shape and sizes the device has
+// served makes none. Everything let go on such a thread goes to a retire list. Only the reclaim step frees: on the
+// device's reclaim thread, once no frame has been in flight for DeviceOptions::reclaimIdleMs (an idle point, judged by
+// time, never by a count of submissions), it frees what is retired and trims the pools to a floor of 16 MiB of idle
+// memory each (the most recently used stays), so a burst's surplus is not released into the frames that follow it.
+// At the bound an admission takes an idle chunk of its kind that is larger, else it waits for room as for any budget.
+// A refusal (by the pool's bound or by the device: a frame's chunk, a resident range or its staging, a product, a
+// surface) frees nothing on the refused thread: it marks pressure, the reclaim step frees idle chunks and staging,
+// each such free counted, and the room it makes wakes every waiter. A device with no reclaim thread makes progress by
+// Device::reclaim, which its owner calls when an admission says "wait" and none of its frames is in flight.
+// This is what bounds depth in flight on a slow GPU: a frame that does not fit waits.
+//
 // Inside a frame, a recording's slots take the frame's memory, each its own: the layer never puts two slots of a graph
 // in the same memory (a transient texture counts nothing on apple_tile). When the recording is done its kept slots
 // stay with the frame, and the rest return to it. A graph that needs more than the frame holds is a growth.
@@ -357,6 +441,11 @@ struct Reservation {
 
 enum class Grow : uint8_t { Granted, Waiting, Refused };
 
+// The key of a growth for the frame as a whole (Frame::grow), naming no slot or stream region: its refusal refuses no
+// stream slot. Not 0, which is a slot's default key. Reserved: a graph with a frame-local slot of this key is refused
+// by record, by name.
+constexpr uint32_t kWholeFrame = ~uint32_t(0);
+
 class Frame {
 public:
     virtual ~Frame() = default;
@@ -372,7 +461,7 @@ public:
     // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting (then `done(granted,
     // why)` is called on the completion thread when served or refused), or Refused at once (larger than the budget
     // could ever hold). A refusal leaves the frame with what it had, and makes every live recording of the frame whose
-    // Stream slot of `key` is not yet bound Refused at once.
+    // Stream slot of `key` is not yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;
@@ -385,6 +474,7 @@ struct Admission {
     std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;
+    uint64_t roomEpoch = 0;  // the budget's roomEpoch() when it was decided: what a wait passes to whenRoom
 };
 
 // The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
@@ -399,8 +489,17 @@ uint64_t textureBytes(const TextureDesc&);
 // A draw or dispatch takes one pushed block of at most kPushBytes on every class (Vulkan's guaranteed
 // maxPushConstantsSize), whose first field is by convention the pass's root pointer. A kPassNoAddress pass has all 128
 // bytes for its parameter values and its textures' handles; the layer reserves none. Draws pull vertices through
-// pointers: there are no vertex buffers, bind groups or layouts.
+// pointers: there are no vertex buffers, bind groups or layouts. At record time the layer checks that a block is at
+// most kPushBytes and, where the module records it (ShaderEntry::pushBytes), exactly the size of the block the
+// pipeline's entry reads: its padded size, a multiple of its alignment, DescriptorHandle fields included, the same
+// number on both targets. A caller pushes the padded block, the trailing padding included. The shader tool emits each
+// block's size, alignment and top-level field offsets (palladion/shaders/<library>.h, push::<module>::<block>), and
+// refuses a module whose two targets lay a block out differently, so one C++ struct mirrors it on both backends.
 constexpr uint32_t kPushBytes = 128;
+// A ShaderEntry's pushBytes when the module does not record it (built by a shader tool older than the record, or made
+// by hand, such as trace::module): the push is then NOT checked against the shader's block. It does not mean "none":
+// an entry that reads no block records 0, and only a 0-byte push passes it.
+constexpr uint32_t kPushBytesUnknown = ~0u;
 
 // A shader module as its builder made it: code for both targets, its entry points' declared interfaces, and two marks
 // the builder set. A pipeline is made from a module and one of its entry points (the design's 4.11: one source type,
@@ -415,19 +514,38 @@ struct ShaderEntry {
     // entry function every pushed block of its module, at the block's place in declaration order). The backend binds
     // the pushed block's bytes at each, so the block the entry reads is bound whichever it is. Zero: pushIndex alone.
     uint32_t pushMask = 0;
+    // The bytes a caller pushes to it: the padded size of the one block its code reads (the tool reads which from the
+    // entry's SPIR-V interface, which lists every global the entry uses, and refuses an entry that reads two; Metal's
+    // function takes every block of the module, pushMask, and the backend binds the same bytes at each, so the block
+    // read is the same one); 0 when it reads none; kPushBytesUnknown when the module does not record it.
+    uint32_t pushBytes = kPushBytesUnknown;
 };
 struct ShaderModule {
     std::string id;  // the builder's name for it (a test names a module with no code by its own id)
     std::vector<uint8_t> spirv;  // Vulkan
-    std::string msl;             // Metal: Metal Shading Language
+    // Metal: Metal Shading Language. The Metal backend compiles every module's text with math mode safe and
+    // invariance preserved, whatever noContract says. That Apple's offline compiler, given the same options, produces
+    // what the device's compiler does is not promised.
+    std::string msl;
     std::vector<ShaderEntry> entries;
-    // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): NoContraction on
-    // every floating-point result in SPIR-V, `#pragma METAL fp contract(off)` in the Metal text.
+    // The shader tool built it with contraction pinned off (pld_gpu_shader_library ... NO_CONTRACT): in SPIR-V,
+    // NoContraction on every result of the core floating-point arithmetic (negate, add, subtract, multiply, divide,
+    // remainder, modulo, the vector and matrix products, dot); extended instructions (GLSL.std.450: an explicit fma,
+    // mix, length) are kept and left undecorated, so how a device rounds one is its driver's. In the Metal text,
+    // `#pragma METAL fp contract(off)` as the first line. Without the mark a driver may or may not contract: nothing is
+    // promised either way.
     bool noContract = false;
     // The module carries `//! mutation-safe`: its author's declaration that no loop bound, index, address or table
     // index in it depends on memory the GPU wrote (the hang rule; Mutation, above).
     bool mutationSafe = false;
 };
+
+// An entry's pushBytes; kPushBytesUnknown when the module does not describe the entry.
+inline uint32_t pushBytesOf(const ShaderModule& m, std::string_view entry) {
+    for (const ShaderEntry& e : m.entries)
+        if (e.name == entry) return e.pushBytes;
+    return kPushBytesUnknown;
+}
 
 // A compute entry's threads per group, from the module's reflection; 0 when the module does not describe the entry.
 inline uint32_t groupThreadsOf(const ShaderModule& m, std::string_view entry) {
@@ -461,9 +579,42 @@ struct RenderPipelineDesc {
 };
 // Made from any thread, with no layout: every pipeline of a device shares the one binding interface. Cached on disk by
 // content hash where DeviceOptions::pipelineCache names a directory (on Metal not under shader validation).
+// Device::computePipeline and ::renderPipeline may be called from any thread while frames are in flight: the driver's
+// create call is made under no layer lock, and the device's lock is taken only to raise a refusal. The layer holds no
+// lock of its own across the driver's create call, so pipelines may be created from several threads at once, beside
+// recording and submission (Pipelines.ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation catches a lock
+// that creeps in). How far the driver itself builds in parallel is the driver's, and is reported per executor.
+// The layer keeps no pipeline alive. Its owner keeps one until every recording that drew or dispatched with it is done
+// (its onDone has run, or would have) and none of its lists is still being recorded (List, Recording); a recording
+// done with lists ended and never submitted holds no use of it (they never run). The sanitize and thread-sanitize
+// presets make a breach a named fatal of the layer (PALLADION_GPU_PIPELINE_GUARD): a pipeline destroyed while a
+// recording that used it is not done, or while a list that used it is still being recorded, ends the process by name;
+// release carries none of it.
+// The pipeline guard: on in builds with an address or thread sanitizer (the sanitize and thread-sanitize presets).
+#if !defined(PALLADION_GPU_PIPELINE_GUARD)
+#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+#define PALLADION_GPU_PIPELINE_GUARD 1
+#elif defined(__has_feature)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#define PALLADION_GPU_PIPELINE_GUARD 1
+#endif
+#endif
+#endif
+#if !defined(PALLADION_GPU_PIPELINE_GUARD)
+#define PALLADION_GPU_PIPELINE_GUARD 0
+#endif
+class Pipeline;
+namespace detail {
+void setPushBytes(Pipeline&, uint32_t);  // the device that made it
+}
+
 class Pipeline {
 public:
+#if PALLADION_GPU_PIPELINE_GUARD
+    virtual ~Pipeline();  // ends the process by name when a use is outstanding
+#else
     virtual ~Pipeline() = default;
+#endif
     virtual const std::string& label() const = 0;
     virtual const ShaderModule& module() const = 0;
     bool noContract() const { return module().noContract; }
@@ -471,6 +622,15 @@ public:
     // A compute pipeline's threads per group (groupThreadsOf its entry); 0 for a render pipeline, or an entry the
     // module does not describe.
     virtual uint32_t groupThreads() const = 0;
+    // The bytes a dispatch or draw with it pushes (pushBytesOf its entry; a render pipeline's is the non-zero one of
+    // its two entries', or 0 when neither reads a block, and one whose entries read blocks of two different non-zero
+    // sizes is refused when made); kPushBytesUnknown, unchecked, when its module does not record it. Set by the device
+    // that made it.
+    uint32_t pushBytes() const { return pushBytes_; }
+
+private:
+    friend void detail::setPushBytes(Pipeline&, uint32_t);
+    uint32_t pushBytes_ = kPushBytesUnknown;
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -569,7 +729,8 @@ struct BumpPool {
     BumpForm form = BumpForm::Unguarded;
     BumpDemand demand = BumpDemand::Exact;  // the kernel's, a static property of it: for whoever sizes the retry
 };
-// A pool's header as read back (bump.slang's BumpCounter, word for word), judged by its form.
+// A pool's header as read back (bump.slang's BumpCounter, word for word), judged by its form. Fixed: four 32-bit words
+// in this order (used, capacity, restLo, restHi), 16 bytes.
 struct BumpCounterWords {
     uint32_t used = 0;      // the use counter
     uint32_t capacity = 0;  // as written
@@ -602,7 +763,8 @@ public:
     virtual void dispatch(Pipeline*, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y = 1, uint32_t z = 1) = 0;
     // Three uint32 group counts at `offset` in the slot `use` names (a Read at kStageIndirect).
     virtual void dispatchIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
-    // Render passes.
+    // Render passes. A draw's one pushed block is given to its vertex entry and to its fragment entry, on every
+    // backend; either may read it, or neither.
     virtual void draw(Pipeline*, const void* push, uint32_t pushBytes, uint32_t vertices, uint32_t instances = 1) = 0;
     // Four uint32 (vertex count, instance count, first vertex, first instance) at `offset` in the slot `use` names.
     virtual void drawIndirect(Pipeline*, const void* push, uint32_t pushBytes, uint32_t use, uint64_t offset) = 0;
@@ -649,7 +811,9 @@ inline constexpr uint64_t kTimestampNotYet = ~uint64_t(0);
 // is the same either way.
 enum class NativeSafety : uint8_t { Undeclared, MutationSafe };
 
-// One command list of a recording, recorded by one thread. Passes are opened in graph order; opening a pass out of
+// One command list of a recording, recorded by one thread. The lists of a recording are recorded in any order, on any
+// threads, at once (tests: Differential.DerivedEqualsOracleOnManyThreads records a segment's lists on threads of their
+// own); within a list, passes are opened in graph order (Recording.PassesOpenInGraphOrderAndAsDeclared). Opening a pass out of
 // order, or with record-time arguments that contradict its declaration, is refused (null, a counted error, and the
 // recording Refused). Level, layer and area are arguments of recording and no part of the graph, whose use names the
 // whole slot, so they change no dependency. Every pointer it hands out is valid until the pass's end().
@@ -702,7 +866,9 @@ public:
     // The hooks of one submission run in the order of its segments, and a segment's outcome is settled only after the
     // hook of every earlier segment has returned. What the owner reads to size a retry after a pool overflowed is the
     // bump helper's counters (BumpCounterWords, judged by the pool's form, with its kernel's BumpDemand; above).
-    virtual void reject(std::string why) = 0;
+    // `why` need live only through the call: the first rejection of a segment copies it into the recording's refusal
+    // text, so a rejection still builds that string; a later rejection of the same segment is ignored and builds none.
+    virtual void reject(std::string_view why) = 0;
 };
 
 // A recording's lifetime as its lists see it: nothing a recording holds is released while one of its lists is still
@@ -735,14 +901,20 @@ public:
     // settled when it returns, not before: a graph that carries a Readback slot this segment last wrote, and writes it,
     // is not submitted from inside the hook (nor by a thread the hook hands it to before returning) but after the hook
     // has returned: from a later event (the next segment's hook, onDone of the last one), or once settled() says so.
+    // Under SyncMode::Oracle, where submit waits for its submission, a submit made from a hook or a completion waiter is
+    // refused by name: it would wait for the thread that has to complete it. A replaced hook's target is destroyed
+    // with no layer lock held.
     virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
     // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
     // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
-    // errors counted against the recording that no submission delivered.
+    // errors counted against the recording that no submission delivered: its outcome is the recording's worst, but its
+    // count and text leave out a device's verdict on a submitted segment, which is on that segment's event and on the
+    // submission's completion (onComplete, wait).
     virtual void onDone(std::function<void(const Completion&)> fn) = 0;
     // The bytes of a Readback slot, only when every submission that wrote it has completed and none failed or was
     // invalidated. Readable inside the onSegment hook of the segment that holds its last write, which is where an owner
-    // reads it to give its verdict. Empty otherwise.
+    // reads it to give its verdict. Empty otherwise. It takes the device's lock for the state check and copies nothing:
+    // the span is the slot's own memory, valid while the recording is.
     virtual std::span<const std::byte> readback(uint32_t slot) const = 0;
     // A Timestamp pass's value, in nanoseconds, once the segment that wrote it has Completed. None on a device whose
     // facts say so, before then, and for a timestamp the device refused because its bracket did not hold (on Metal the
@@ -790,7 +962,7 @@ public:
     // Admission (above). Never blocks.
     virtual Admission admit(Budget&, const Reservation&) = 0;
     // needOf for this device: a texture as the backend places it (its size and alignment there, which needOf, knowing
-    // no device, counts as the texture's bytes).
+    // no device, counts as the texture's bytes), never less than its bytes: need(g) >= needOf(g, class) part by part.
     virtual Reservation need(const PassGraph&) = 0;
 
     // Validates the graph (NX4), checks the bindings, binds its slots in the frame's memory and returns a Recording;
@@ -810,20 +982,29 @@ public:
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
-    // finished (at once, on the calling thread, for one already finished).
+    // finished (at once, on the calling thread, for one already finished, with what wait would answer; for one wait
+    // would throw SerialForgotten for, a Failed completion whose `what` says it was forgotten).
     virtual void onComplete(Serial, std::function<void(const Completion&)> fn) = 0;
     // A serial whose completion means every submission made before the call, from any thread, has finished. It costs no
     // GPU work. What a readback and a close need.
     virtual Serial mark() = 0;
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
-    // produces frames calls it. wait(mark()) always returns, a lost device's included: every submission outstanding
-    // on a lost device is delivered as Failed.
+    // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
+    // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
+    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
+    // on a lost device is delivered as Failed. The device holds what it answers with in fixed memory, so a long-lived
+    // device holds the same however many submissions it delivers:
+    //  - a serial among the last 4096 delivered: its whole Completion;
+    //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
+    //    their outcome, error count and first error;
+    //  - an older one at or below the newest failure dropped from those 4096: SerialForgotten (how it ended is no
+    //    longer known).
     virtual Completion wait(Serial) = 0;
     // The last serial known finished (every one up to it has).
     virtual Serial finished() const = 0;
 
     // Resident memory: a byte range (mapped where the device maps it) or a table entry. Always a range; Refused when
-    // the budget refused it.
+    // the budget or the device refused it, or it has no bytes (a texture of no texels among them).
     virtual std::shared_ptr<ResidentRange> allocate(Budget&, uint64_t bytes, std::string label) = 0;
     virtual std::shared_ptr<ResidentRange> allocateTexture(Budget&, const TextureDesc&, std::string label) = 0;
     // Mapped staging memory for a range's copy (counted against the resident budget until the copy completes).
@@ -841,6 +1022,14 @@ public:
     // device on an Apple GPU is given a module without the mutation-safe mark.
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&) = 0;
     virtual std::shared_ptr<Pipeline> renderPipeline(const RenderPipelineDesc&) = 0;
+
+    // The reclaim step, on the calling thread (Budget, "Release"): what is retired is freed, and idle memory beyond the
+    // pools' floors is freed when no frame is in flight; when an admission or an allocation waits for memory, the idle
+    // chunks and staging memory too, each such free counted as relieving pressure. For an owner whose device has no
+    // reclaim thread (DeviceOptions::reclaimThread false): it calls this when an admission says "wait" and none of its
+    // frames is in flight. Called on a thread that is recording, committing, submitting or delivering (inside a hook),
+    // it is refused: false, and an error counted.
+    virtual bool reclaim() = 0;
 
     // Every error counted against any submission or recording since the device opened.
     virtual uint64_t errorCount() const = 0;

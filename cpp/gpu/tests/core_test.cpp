@@ -4,22 +4,31 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "../src/watchdog.h"
 #include "builder.h"
 
 #include <gtest/gtest.h>
 
 #include <array>
 #include <atomic>
+#include <cstdio>
 #include <chrono>
 #include <mutex>
 #include <random>
+#include <regex>
 #include <cstdlib>
 #include <functional>
 #include <cstring>
+#include <deque>
 #include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#if defined(__linux__)
+#include <sched.h>
+#include <unistd.h>
+#endif
 
 namespace palladion::gpu {
 namespace {
@@ -44,6 +53,7 @@ struct Fixture {
         if (!o.budgets.resident) o.budgets.resident = 64 * KiB;
         if (!o.budgets.derived) o.budgets.derived = 64 * KiB;
         if (!o.budgets.surface) o.budgets.surface = 64 * KiB;
+        o.reclaimThread = false;  // the reclaim step runs only where a test calls Device::reclaim
         t = TraceDevice::create(c, o);
     }
     Device& d() { return t->device(); }
@@ -144,6 +154,49 @@ TEST(Device, ReportsItsClassAndFacts) {
     EXPECT_FALSE(classOf(f));
 }
 
+// A backend arms only the hooks it names and refuses every other: the trace device has the verdict and the loss, and
+// neither the lost completion signal (nothing signals on it) nor the dropped feedback (Metal's).
+TEST(Device, TheTraceDeviceArmsTheHooksItNamesAndRefusesTheOthers) {
+    using H = detail::BackendImpl::Hook;
+    for (DeviceClass c : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+        Fixture f(c);
+        detail::BackendImpl& b = detail::backendOf(f.d());
+        EXPECT_FALSE(b.armNext(H::LoseCompletionSignal));
+        EXPECT_FALSE(b.armNext(H::DropFeedback));
+        EXPECT_TRUE(b.armNext(H::FailSubmission));
+        EXPECT_TRUE(b.armNext(H::LoseDevice));
+    }
+}
+
+// Every driver call is counted in its class as well as in the total: the trace device's are memory (a frame's chunk
+// made at admission) and nothing else, and it begins no encoder.
+TEST(Device, ADriverCallIsCountedInItsClass) {
+    Fixture f;
+    detail::resetDriverCounts();
+    auto frame = f.admit();
+    const detail::DriverCounts c = detail::driverCounts();
+    uint64_t made = 0, memory = 0, encoders = 0;
+    for (size_t r = 0; r < detail::kRoles; ++r) {
+        made += c.made[r], encoders += c.encoders[r];
+        memory += c.madeOf[size_t(detail::DriverClass::Memory)][r];
+    }
+    EXPECT_GT(memory, 0u);
+    EXPECT_EQ(memory, made);
+    EXPECT_EQ(encoders, 0u);
+    frame->release();
+}
+
+// The float16 facts are Vulkan's feature and float-controls properties, reported only; a trace device of either class
+// reports none of them (device_class.h).
+TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {
+    for (DeviceClass c : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+        Fixture f(c);
+        EXPECT_FALSE(f.d().facts().shaderFloat16);
+        EXPECT_FALSE(f.d().facts().roundingModeRTEFloat16);
+        EXPECT_FALSE(f.d().facts().denormPreserveFloat16);
+    }
+}
+
 TEST(Device, APipelineCarriesItsModulesMarks) {
     Fixture f;
     auto marked = f.d().computePipeline({trace::module("k", true, true), "main", "k"});
@@ -166,7 +219,7 @@ TEST(Device, AMutatedDeviceIsMadeOnlyUnderTheBatterysVariable) {
     unsetenv("PALLADION_GPU_MUTATIONS");
 }
 
-TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArguments) {
+TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModule) {
     setenv("PALLADION_GPU_MUTATIONS", "1", 1);
     DeviceOptions o;
     o.mutation = Mutation::InList;
@@ -176,20 +229,44 @@ TEST(Device, AMutatedAppleDeviceRefusesAnUnmarkedModuleAndGpuWrittenIndirectArgu
     EXPECT_EQ(apple.d().errorCount(), 1u);
     EXPECT_TRUE(apple.d().computePipeline({trace::module("safe", false, true), "main", "safe"}));
     EXPECT_TRUE(vk.d().computePipeline({trace::module("plain"), "main", "plain"}));
-    // Indirect arguments a pass wrote: refused on the Apple device, taken on the Vulkan one; a Stream slot's on both.
+}
+
+// The hang rule on every executor (gpu.h, Mutation): under each mutation, a device of either class refuses indirect
+// arguments a pass wrote, at record and by the rule's name, and takes a Stream slot's; an unmutated device takes both.
+TEST(Device, AMutatedDeviceOfEitherClassRefusesGpuWrittenIndirectArguments) {
     Builder b;
     const uint32_t args = b.scratch(), out = b.scratch();
     b.compute({{args, W, kStageCompute}});
     b.compute({{args, R, kStageIndirect}, {out, W, kStageCompute}});
+    const PassGraph gpuWritten = b.build();
     Builder s;
     const uint32_t sargs = s.stream(256, 5), sout = s.scratch();
     s.compute({{sargs, R, kStageIndirect}, {sout, W, kStageCompute}});
-    auto fa = apple.admit(8 * KiB, 1 * KiB);
-    EXPECT_EQ(apple.d().record(fa, b.build())->state(), RecordingState::Refused);
-    ASSERT_FALSE(fa->stream(5, 256).empty());
-    EXPECT_EQ(apple.d().record(fa, s.build())->state(), RecordingState::Recording);
-    auto fv = vk.admit();
-    EXPECT_EQ(vk.d().record(fv, b.build())->state(), RecordingState::Recording);
+    const PassGraph cpuWritten = s.build();
+    for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
+        for (Mutation m : {Mutation::None, Mutation::InList, Mutation::EarlierList, Mutation::Product, Mutation::Carried,
+                           Mutation::Upload, Mutation::TransferWait, Mutation::CompletionAsVisibility}) {
+            SCOPED_TRACE(std::string(cls == DeviceClass::VulkanCore ? "vulkan" : "apple") + ", " + mutationName(m));
+            DeviceOptions o;
+            o.mutation = m;
+            setenv("PALLADION_GPU_MUTATIONS", "1", 1);
+            Fixture f(cls, o);
+            unsetenv("PALLADION_GPU_MUTATIONS");
+            auto fr = f.admit(8 * KiB, 1 * KiB);
+            auto r = f.d().record(fr, gpuWritten);
+            if (m == Mutation::None) {
+                EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+            } else {
+                EXPECT_EQ(r->state(), RecordingState::Refused);
+                EXPECT_NE(r->refusal().find("indirect arguments come only from a Stream slot"), std::string::npos)
+                    << r->refusal();
+            }
+            r->drop();
+            ASSERT_FALSE(fr->stream(5, 256).empty());
+            auto rs = f.d().record(fr, cpuWritten);
+            EXPECT_EQ(rs->state(), RecordingState::Recording) << rs->refusal();
+            rs->drop();
+        }
 }
 
 // A Native pass records commands no module mark covers, so on a mutated Apple device it is refused unless its
@@ -427,6 +504,83 @@ TEST(Recording, APushedBlockIsAtMost128Bytes) {
     EXPECT_EQ(r->state(), RecordingState::Recording);
     e->dispatch(pipe.get(), push, 129, 1);
     EXPECT_EQ(r->state(), RecordingState::Refused);
+}
+
+// The pushed block's size, where the module records it (ShaderEntry::pushBytes): exactly the padded size of the block
+// the entry reads, refused by name otherwise; 0 for an entry that reads none; unchecked where the module records none.
+std::shared_ptr<const ShaderModule> sized(std::vector<ShaderEntry> entries) {
+    auto m = std::make_shared<ShaderModule>(*trace::module("sized"));
+    m->entries = std::move(entries);
+    return m;
+}
+
+TEST(Recording, APushedBlockIsExactlyTheSizeTheEntryReadsWhereTheModuleRecordsIt) {
+    Fixture f;
+    auto frame = f.admit();
+    auto m = sized({{"reads", EntryStage::Compute, {64, 1, 1}, 0, 0, 80}, {"none", EntryStage::Compute, {64, 1, 1}, 0, 0, 0},
+                    {"older", EntryStage::Compute, {64, 1, 1}, 0, 0}});
+    auto reads = f.d().computePipeline({m, "reads", "reads"}), none = f.d().computePipeline({m, "none", "none"}),
+         older = f.d().computePipeline({m, "older", "older"}), hand = f.d().computePipeline({trace::module("k"), "main", "k"});
+    ASSERT_TRUE(reads && none && older && hand);
+    EXPECT_EQ(reads->pushBytes(), 80u);
+    EXPECT_EQ(none->pushBytes(), 0u);
+    EXPECT_EQ(older->pushBytes(), kPushBytesUnknown);
+    EXPECT_EQ(hand->pushBytes(), kPushBytesUnknown);
+    const auto run = [&](Pipeline* p, uint32_t bytes) {
+        Builder b;
+        const uint32_t s = b.scratch();
+        b.compute({{s, W, kStageCompute}});
+        auto r = f.d().record(frame, b.build());
+        PassEncoder* e = r->list(0)->compute(0);
+        uint8_t push[kPushBytes] = {};
+        e->dispatch(p, push, bytes, 1);
+        const std::string why = r->refusal();
+        if (r->state() == RecordingState::Recording) e->end(), r->list(0)->end();
+        return why;
+    };
+    EXPECT_EQ(run(reads.get(), 80), "");
+    // The padded size: a C++ mirror 8 bytes short of the block's tail padding is refused, by name.
+    EXPECT_NE(run(reads.get(), 72).find("a pushed block of 72 bytes to pipeline 'reads', whose entry reads one of 80"),
+              std::string::npos);
+    EXPECT_EQ(run(none.get(), 0), "");
+    EXPECT_NE(run(none.get(), 16).find("reads none (push 0 bytes)"), std::string::npos);
+    EXPECT_EQ(run(older.get(), 24), "");  // unknown: not checked
+    EXPECT_EQ(run(hand.get(), 24), "");
+}
+
+TEST(Pipelines, ARenderPipelinesSizeIsItsStagesNonZeroOneAndTwoDifferentSizesAreRefused) {
+    Fixture f;
+    auto m = sized({{"vsNone", EntryStage::Vertex, {1, 1, 1}, 0, 0, 0}, {"vs16", EntryStage::Vertex, {1, 1, 1}, 0, 0, 16},
+                    {"fs16", EntryStage::Fragment, {1, 1, 1}, 0, 0, 16}, {"fs32", EntryStage::Fragment, {1, 1, 1}, 1, 0, 32},
+                    {"fsNone", EntryStage::Fragment, {1, 1, 1}, 0, 0, 0}});
+    const auto make = [&](const char* vs, const char* fs) {
+        RenderPipelineDesc r;
+        r.module = m, r.vertex = vs, r.fragment = fs, r.label = std::string(vs) + "/" + fs;
+        r.colors.push_back({Format::RGBA8Unorm});
+        return f.d().renderPipeline(r);
+    };
+    auto a = make("vsNone", "fs32"), b = make("vs16", "fsNone"), c = make("vs16", "fs16"), d = make("vsNone", "fsNone"),
+         depthOnly = make("vs16", "");
+    ASSERT_TRUE(a && b && c && d && depthOnly);
+    EXPECT_EQ(a->pushBytes(), 32u);  // a stage that reads no block beside one that does
+    EXPECT_EQ(b->pushBytes(), 16u);
+    EXPECT_EQ(c->pushBytes(), 16u);
+    EXPECT_EQ(d->pushBytes(), 0u);
+    EXPECT_EQ(depthOnly->pushBytes(), 16u);
+    EXPECT_EQ(f.d().errorCount(), 0u);
+    EXPECT_FALSE(make("vs16", "fs32"));  // two different non-zero sizes: a draw pushes one block
+    EXPECT_EQ(f.d().errorCount(), 1u);
+    // The refusal, raised with nothing in scope, goes with the next submission.
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    const Serial next = f.submitAll(r);
+    Completion done;
+    f.d().onComplete(next, [&](const Completion& c) { done = c; });
+    f.t->completeAll();
+    EXPECT_NE(done.what.find("its vertex entry vs16 reads a pushed block of 16 bytes and its fragment entry fs32 one of 32"),
+              std::string::npos)
+        << done.what;
 }
 
 // A direct dispatch past the device's groups per dimension is refused by name (DeviceFacts::limits.maxDispatch; the
@@ -758,7 +912,8 @@ TEST(Submit, NeverBlocksCompletesInSerialOrderAndMarkFollowsEverythingBefore) {
 // Nothing a recording holds is released while one of its lists is being recorded (gpu.h, Recording): a render pass is
 // open on a later segment's texture slot, on this thread, when another thread delivers the failure of an earlier
 // segment. The recording stops (its later segments never run), the open pass records nothing more and its end()
-// touches nothing freed, and the texture and the slot's memory go back only once the list has ended.
+// touches nothing freed, and the texture and the slot's memory go back only once the list has ended. The texture stays
+// placed (gpu.h, "Release"): going back is joining the frame pool's kept images, where a later frame could bind it.
 TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
     Fixture f;
     auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
@@ -778,22 +933,180 @@ TEST(Record, AStoppedRecordingReleasesNothingWhileOneOfItsListsIsRecorded) {
     ASSERT_NE(s0, 0u);
     PassEncoder* e1 = r->list(1)->render(1, std::array{Attachment{.use = 1}});
     ASSERT_TRUE(e1);
+    const auto kept = [&] { return detail::coreOf(f.d()).reclaimStats().keptImages; };
     ASSERT_EQ(f.t->placedTextures(), 1u);
+    ASSERT_EQ(kept(), 0u);
     ASSERT_EQ(f.t->bytes(*r, s).size(), 256u);
     std::thread deliver([&] { f.t->complete(s0, true, "a fault"); });
     deliver.join();
     EXPECT_EQ(r->state(), RecordingState::Refused);
     EXPECT_NE(r->refusal().find("segment 0"), std::string::npos) << r->refusal();
     EXPECT_EQ(f.t->placedTextures(), 1u) << "the texture was unplaced under the open pass";
+    EXPECT_EQ(kept(), 0u) << "the texture went back to the kept images under the open pass";
     EXPECT_EQ(f.t->bytes(*r, s).size(), 256u) << "the slot's memory went back under the open pass";
     const uint8_t push[16] = {};
     e1->draw(pipe.get(), push, 16, 3);  // records nothing more, and refuses nothing more
     e1->end();
     EXPECT_FALSE(r->list(1)->end()) << "a list of a stopped recording does not end as if it would run";
-    EXPECT_EQ(f.t->placedTextures(), 0u) << "the list has ended: its recording's texture goes back";
+    EXPECT_EQ(kept(), 1u) << "the list has ended: its recording's texture goes back, kept placed";
+    EXPECT_EQ(f.t->placedTextures(), 1u) << "and stays placed";
     EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "and its slot's memory";
     EXPECT_EQ(f.submit(r, 1), 0u) << "its later segment never runs";
     EXPECT_EQ(f.d().errorCount(), 1u) << "the fault alone: the open pass's calls after it count nothing";
+}
+
+// No callback runs while its thread holds a lock of the layer's (the device's, a recording's pins or bump state, the
+// submitters'): recorders on other threads admit, record, pin, submit and let go, while this thread completes. Every
+// hook, waiter and growth callback, and the destructor of what each one owns, checks the count of layer locks held on
+// the thread it runs on (layerLocksHeld). PLD_CALLBACK_ROUNDS sets each recorder's rounds.
+TEST(Record, NoCallbackRunsWhileItsThreadHoldsALayerLock) {
+    const char* env = std::getenv("PLD_CALLBACK_ROUNDS");
+    const int rounds = env ? std::atoi(env) : 60;
+    constexpr int kRecorders = 3;
+    std::atomic<int> underLock{0}, ran{0}, destroyed{0};
+    const auto check = [&] {
+        if (detail::layerLocksHeld()) ++underLock;
+        ++ran;
+    };
+    struct Owned {  // what a callback owns: destroyed wherever its last copy goes
+        std::atomic<int>* underLock;
+        std::atomic<int>* destroyed;
+        ~Owned() {
+            if (detail::layerLocksHeld()) ++*underLock;
+            ++*destroyed;
+        }
+    };
+    const auto owned = [&] { return std::make_shared<Owned>(Owned{&underLock, &destroyed}); };
+    {
+        Fixture f;
+        Builder b;
+        const uint32_t s0 = b.scratch(1 * KiB), s1 = b.scratch(1 * KiB);
+        b.compute({{s0, W, kStageCompute}});
+        b.compute({{s1, W, kStageCompute}});
+        b.lists({1}).segments({1});
+        const PassGraph g = b.build();
+        std::atomic<int> working{kRecorders};
+        std::vector<std::thread> recorders;
+        for (int i = 0; i < kRecorders; ++i)
+            recorders.emplace_back([&, i] {
+                for (int round = 0; round < rounds; ++round) {
+                    Reservation res;
+                    res.scratch = 4 * KiB;
+                    Admission a = f.d().admit(f.d().frameBudget(), res);
+                    if (!a.frame) {  // the budget is full: wait for room, then go on
+                        std::atomic<bool> room{false};
+                        f.d().frameBudget().whenRoom(a.roomEpoch, [&room, &check, o = owned()] {
+                            check();
+                            room = true;
+                        });
+                        while (!room.load()) std::this_thread::yield();
+                        continue;
+                    }
+                    auto range = f.d().allocate(f.d().residentBudget(), 256, "r" + std::to_string(i));
+                    if (auto st = f.d().stage(range)) st->commit();
+                    if (round % 2) (void)a.frame->grow(1, 1 * KiB, [&check, o = owned()](bool, const std::string&) {
+                        check();
+                    });
+                    auto r = f.d().record(a.frame, g);
+                    r->onSegment([&check, o = owned()](SegmentEvent&) { check(); });
+                    r->onDone([&check, o = owned()](const Completion&) { check(); });
+                    (void)r->pin(range);
+                    if (!Fixture::recordAll(*r, g)) continue;
+                    const Serial last = f.submitAll(r);
+                    if (last) f.d().onComplete(last, [&check, o = owned()](const Completion&) { check(); });
+                    if (round % 3 == 0) r->drop();
+                    a.frame->release();
+                }
+                --working;
+            });
+        while (working.load()) f.t->complete() || (std::this_thread::yield(), true);
+        for (std::thread& t : recorders) t.join();
+        f.t->completeAll();
+        f.d().wait(f.d().mark());
+    }
+    EXPECT_GT(ran.load(), kRecorders * rounds) << "the callbacks did not run: the case is vacuous";
+    EXPECT_GT(destroyed.load(), 0);
+    EXPECT_EQ(underLock.load(), 0) << "a callback, or what one owned, ran on a thread holding a layer lock";
+}
+
+// The same rule with the lists on threads of their own and no device lock on their path (NX3): each list of a later
+// segment opens a pass on its own slot and texture, reads them while the pass is open, and ends, while another thread
+// delivers the failure of the first segment at a moment that varies from round to round. However the two interleave,
+// no slot's memory goes while a pass that binds it is open, and once the last list has finished everything goes back,
+// once: the slots' memory, and every texture to the kept images. ThreadSanitizer reads the count's handshake
+// (RecordingImpl::releaseHeld) here.
+TEST(Record, AStopRacingListsOnOtherThreadsReleasesOnlyAfterTheLastListFinishes) {
+    constexpr uint32_t kLists = 4, kRounds = 200;
+    uint32_t openedBeforeStop = 0, refusedAfterStop = 0;
+    for (uint32_t round = 0; round < kRounds; ++round) {
+        Fixture f;
+        auto pipe = f.d().computePipeline({trace::module("k"), "main", "k"});
+        Builder b;
+        b.compute({{b.scratch(256), W, kStageCompute}});
+        std::vector<uint32_t> slots;
+        for (uint32_t i = 0; i < kLists; ++i) {
+            const uint32_t s = b.scratch(256), t = b.texture();
+            b.compute({{s, W, kStageCompute}, {t, W, kStageCompute}});
+            slots.push_back(s);
+        }
+        static_assert(kLists == 4);
+        b.lists({1, 2, 3, 4}).segments({1});
+        const PassGraph g = b.build();
+        auto r = f.d().record(f.admit(16 * KiB, 0, 0, 32 * KiB), g);
+        ASSERT_EQ(r->refusal(), "");
+        PassEncoder* e0 = r->list(0)->compute(0);
+        ASSERT_TRUE(e0);
+        e0->end();
+        ASSERT_TRUE(r->list(0)->end());
+        const Serial s0 = f.submit(r, 0);
+        ASSERT_NE(s0, 0u);
+        const auto kept = [&] { return detail::coreOf(f.d()).reclaimStats().keptImages; };
+        ASSERT_EQ(kept(), 0u);
+        std::atomic<bool> go{false};
+        std::atomic<uint32_t> opened{0}, lost{0};
+        std::atomic<bool> stopped{false};
+        std::vector<std::thread> lists;
+        for (uint32_t i = 0; i < kLists; ++i)
+            lists.emplace_back([&, i] {
+                while (!go.load()) std::this_thread::yield();
+                List* l = r->list(i + 1);
+                if (PassEncoder* e = l->compute(i + 1)) {
+                    ++opened;
+                    const uint8_t push[16] = {};
+                    // The pass stays open across the stop, and a little past it.
+                    for (int after = 0; after < 4; after += stopped.load() ? 1 : 0) {
+                        if (f.t->bytes(*r, slots[i]).size() != 256) ++lost;  // its slot's memory, still held
+                        (void)e->address(0), (void)e->handle(1);
+                        e->dispatch(pipe.get(), push, 16, 1);
+                    }
+                    e->end();
+                }
+                l->end();
+            });
+        // One round in four delivers before any list starts (the stop first); the rest race it, later each round.
+        const bool stopFirst = round % 4 == 0;
+        if (stopFirst) f.t->complete(s0, true, "a fault"), stopped = true;
+        std::thread deliver([&] {
+            while (!go.load()) std::this_thread::yield();
+            if (stopFirst) return;
+            for (uint32_t spin = 0; spin < round * 20; ++spin) std::this_thread::yield();
+            f.t->complete(s0, true, "a fault");
+            stopped = true;
+        });
+        go = true;
+        for (auto& t : lists) t.join();
+        deliver.join();
+        EXPECT_EQ(lost.load(), 0u) << "round " << round << ": a slot's memory went under an open pass";
+        EXPECT_EQ(r->state(), RecordingState::Refused);
+        for (uint32_t s : slots) EXPECT_EQ(f.t->bytes(*r, s).size(), 0u) << "round " << round << ": slot " << s;
+        EXPECT_EQ(kept(), kLists) << "round " << round << ": every texture back, kept placed, once";
+        EXPECT_EQ(f.d().errorCount(), 1u) << "round " << round << ": the fault alone";
+        opened.load() ? ++openedBeforeStop : ++refusedAfterStop;
+    }
+    // Both orders were seen: lists that opened before the stop, and rounds where the stop came first.
+    std::printf("[core] %u of %u rounds had a list open when the recording stopped\n", openedBeforeStop, kRounds);
+    EXPECT_GT(openedBeforeStop, 0u);
+    EXPECT_GT(refusedAfterStop, 0u);
 }
 
 // The lifetime rule (gpu.h, Recording) as one property over seeded interleavings. Each list is recorded on a thread of
@@ -885,8 +1198,17 @@ TEST(Record, NothingANativeListNamesIsFreedWhileItIsRecordedOrInFlight) {
         frame.reset(), pp.reset(), qq.reset();
         ASSERT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
         ASSERT_EQ(f.t->badFrees(), 0u);
-        ASSERT_EQ(f.t->placedTextures(), 0u);
-        ASSERT_EQ(f.t->liveAllocations(), baseline) << "everything is freed once it is over";
+        // Everything is let go once it is over (gpu.h, "Release"): after the reclaim step nothing is retired, no frame
+        // holds a chunk, the only allocations left are the frame pool's idle chunks, and the only textures placed are
+        // its kept images.
+        f.d().reclaim();
+        const detail::ReclaimStats rs = detail::coreOf(f.d()).reclaimStats();
+        const detail::FramePoolStats fp = detail::coreOf(f.d()).framePool();
+        ASSERT_EQ(rs.retired, 0u);
+        ASSERT_EQ(rs.framesInFlight, 0u);
+        ASSERT_EQ(fp.bytes, fp.idleBytes) << "a frame holds a chunk";
+        ASSERT_EQ(f.t->placedTextures(), rs.keptImages) << "a placed texture that is no kept image";
+        ASSERT_EQ(f.t->liveAllocations(), baseline + fp.chunks) << "everything else is freed once it is over";
     }
 }
 
@@ -936,10 +1258,126 @@ TEST(Record, AResizedComponentsOldMemoryStaysChargedUntilItsLastHolderGoes) {
         held[i]->list(0)->end();  // its list ends: the generation it held goes, and its charge with it
         EXPECT_EQ(derived.used(), (held.size() - i) * 4 * KiB);
     }
+    // Credited at once; freed by the reclaim step (gpu.h, "Release": a list's thread frees nothing while a frame is in
+    // flight, so the generations wait on the retire list).
+    f.d().reclaim();
     EXPECT_EQ(f.t->liveAllocations(), live0);
     held.clear();
     p.reset();
     EXPECT_EQ(derived.used(), 0u);
+}
+
+// Memory of no bytes is refused by name (gpu.h, Device::product, allocate): a budget charges a part 256-byte aligned,
+// which is nothing for zero bytes, while a device allocates at least 256, so a zero-byte part would hold memory no
+// budget counts. A product with such a component, a resize to zero, a zero-byte range and a texture of no texels
+// are each refused, and nothing is allocated or charged.
+TEST(Budget, MemoryOfNoBytesIsRefusedByNameAndNothingIsHeldUncharged) {
+    Fixture f;
+    Budget& derived = f.d().derivedBudget();
+    const uint64_t live0 = f.t->liveAllocations();
+    auto p = f.d().product(derived, {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 0, {}, "empty"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    EXPECT_NE(p->refusal().find("'empty'"), std::string::npos) << p->refusal();
+    EXPECT_NE(p->refusal().find("no bytes"), std::string::npos) << p->refusal();
+    TextureDesc none;
+    none.width = 0, none.height = 16;
+    auto t = f.d().product(derived, {{SlotKind::Texture, 0, none, "flat"}}, "t");
+    EXPECT_EQ(t->state(), ProductState::Refused);
+    EXPECT_NE(t->refusal().find("'flat'"), std::string::npos) << t->refusal();
+    EXPECT_EQ(derived.used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), live0);
+
+    auto q = f.d().product(derived, {{SlotKind::Bytes, 256, {}, "q"}}, "q");
+    ASSERT_EQ(q->state(), ProductState::Empty);
+    EXPECT_FALSE(q->resize(0, 0)) << "a resize to zero bytes";
+    EXPECT_EQ(q->component(0).bytes, 256u) << "a refused resize changes nothing";
+    EXPECT_EQ(derived.used(), 256u);
+
+    auto r = f.d().allocate(f.d().residentBudget(), 0, "nothing");
+    EXPECT_EQ(r->state(), RangeState::Refused);
+    EXPECT_NE(r->refusal().find("no bytes"), std::string::npos) << r->refusal();
+    auto rt = f.d().allocateTexture(f.d().residentBudget(), none, "flat texture");
+    EXPECT_EQ(rt->state(), RangeState::Refused);
+    EXPECT_NE(rt->refusal().find("no bytes"), std::string::npos) << rt->refusal();
+    EXPECT_EQ(f.d().residentBudget().used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), live0 + 1) << "q's memory alone";
+}
+
+// A hook's target goes outside the device's lock (gpu.h, Recording::onSegment, onDone): a replaced hook, and a hook that
+// replaces itself while it runs, are destroyed with no layer lock held, so what their captures release may call back
+// into the layer.
+TEST(Record, AReplacedHooksTargetIsDestroyedOutsideTheDevicesLock) {
+    struct Probe {
+        std::atomic<int>* destroyed;
+        std::atomic<int>* underLock;
+        ~Probe() {
+            if (detail::layerLocksHeld()) ++*underLock;
+            ++*destroyed;
+        }
+    };
+    std::atomic<int> destroyed{0}, underLock{0};
+    auto probe = [&] { return std::make_shared<Probe>(&destroyed, &underLock); };
+    // A capture held by value, each copy's destruction seen: no copy of a hook is destroyed under a lock either.
+    struct Copied {
+        std::atomic<int>* underLock;
+        explicit Copied(std::atomic<int>* u) : underLock(u) {}
+        Copied(const Copied& o) : underLock(o.underLock) {}
+        ~Copied() {
+            if (detail::layerLocksHeld()) ++*underLock;
+        }
+    };
+    {
+        Fixture f;
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        auto r = f.record(f.admit(), g);
+        r->onSegment([p = probe()](SegmentEvent&) {});
+        r->onSegment([p = probe()](SegmentEvent&) {});  // the first goes here
+        r->onDone([p = probe()](const Completion&) {});
+        r->onDone([p = probe(), c = Copied(&underLock)](const Completion&) {});  // the first goes here
+        EXPECT_EQ(destroyed.load(), 2);
+        // A hook that replaces itself while it runs: its target's last copy goes when the pump is done with it.
+        bool ran = false;
+        r->onSegment([&, p = probe()](SegmentEvent&) {
+            ran = true;
+            r->onSegment([](SegmentEvent&) {});
+        });
+        EXPECT_EQ(destroyed.load(), 3) << "the second segment hook went when the third replaced it";
+        const Serial s = f.submitAll(r);
+        ASSERT_NE(s, 0u);
+        f.t->complete(s);
+        EXPECT_TRUE(ran);
+        EXPECT_EQ(destroyed.load(), 5) << "the self-replacing hook, and the done hook once called, have gone";
+        r.reset();
+    }
+    EXPECT_EQ(destroyed.load(), 5) << "every hook has gone";
+    EXPECT_EQ(underLock.load(), 0) << "a hook's target was destroyed under a layer lock";
+}
+
+// Under SyncMode::Oracle a submission is waited for in submit (Backend::drain). Made on the delivering thread (inside a
+// segment hook or a completion waiter), it would wait for the thread that has to complete it: it is refused by name, and
+// the recording with it.
+TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto first = f.record(frame, g), second = f.record(frame, g);
+    Serial inner = ~Serial(0);
+    first->onSegment([&](SegmentEvent&) { inner = f.submit(second, 0); });
+    const Serial s = f.submitAll(first);
+    ASSERT_NE(s, 0u);
+    EXPECT_EQ(f.d().wait(s).outcome, Outcome::Completed);
+    EXPECT_EQ(inner, 0u) << "the hook's submit was not refused";
+    EXPECT_EQ(second->state(), RecordingState::Refused);
+    EXPECT_NE(second->refusal().find("delivering thread"), std::string::npos) << second->refusal();
+    // From an owner's thread the same submit goes.
+    auto third = f.record(frame, g);
+    EXPECT_NE(f.submitAll(third), 0u);
 }
 
 // A budget's room waiter is called once memory comes back, by the time the layer call that gave it back returns, and
@@ -980,7 +1418,7 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
         ASSERT_EQ(qq->state(), ProductState::Failed);
         ASSERT_TRUE(qq->resize(0, 4 * KiB));
         ASSERT_EQ(derived.used(), 8 * KiB) << "the old generation, held by the recording in flight, and the new";
-        derived.whenRoom([&] {
+        derived.whenRoom(derived.roomEpoch(), [&] {
             EXPECT_FALSE(detail::deviceLockHeld(f.d())) << "a room waiter ran under the device's lock";
             ++calls;
         });
@@ -1011,7 +1449,7 @@ TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
             for (Waiter& w : waiters)
                 if (!w.waiting) {
                     w.waiting = true, w.usedWhenRegistered = w.budget->used();
-                    w.budget->whenRoom([&w, &f] {
+                    w.budget->whenRoom(w.budget->roomEpoch(), [&w, &f] {
                         EXPECT_FALSE(detail::deviceLockHeld(f.d())) << "a room waiter ran under the device's lock";
                         w.waiting = false, ++w.calls;
                     });
@@ -1102,7 +1540,7 @@ TEST(Budget, ARoomWaiterRunsOnlyOnTheThreadWhoseCallMadeRoom) {
         const std::thread::id me = std::this_thread::get_id();
         for (int i = 0; i < rounds; ++i) {
             auto p = f.d().product(derived, {{SlotKind::Bytes, 1 * KiB, {}, "p"}}, "p");
-            derived.whenRoom([&, i] {
+            derived.whenRoom(derived.roomEpoch(), [&, i] {
                 std::lock_guard<std::mutex> l(om);
                 ranOn[size_t(i)] = std::this_thread::get_id(), ++count[size_t(i)];
             });
@@ -1136,7 +1574,8 @@ void wakeAThrowingWaiterFromACompletion() {
     const Serial s0 = f.submit(r, 0);
     r->drop();
     qq->resize(0, 4 * KiB);  // the old generation, held by the segment in flight
-    f.d().derivedBudget().whenRoom([] { throw std::runtime_error("a waiter threw"); });
+    Budget& derived = f.d().derivedBudget();
+    derived.whenRoom(derived.roomEpoch(), [] { throw std::runtime_error("a waiter threw"); });
     f.t->complete(s0);
 }
 TEST(BudgetDeathTest, AThrowingWaiterTerminates) {
@@ -1168,9 +1607,9 @@ TEST(Device, AClosingDeviceDestroysWhatItsWaitersOwnAndCallsNone) {
         Budget& home = t->device().residentBudget();
         Budget& other = sameRoot ? home : t->device().derivedBudget();
         auto p = t->device().product(other, {{SlotKind::Bytes, 256, {}, "a"}}, "p");
-        home.whenRoom([p, &calls] { ++calls; });
+        home.whenRoom(home.roomEpoch(), [p, &calls] { ++calls; });
         p.reset();  // the waiter owns its last handle
-        other.whenRoom([&calls] { ++calls; });
+        other.whenRoom(other.roomEpoch(), [&calls] { ++calls; });
         t.reset();
         EXPECT_EQ(calls, 0);
     }
@@ -1203,6 +1642,277 @@ void closeWithARecordingAlive() {
     auto r = d.record(d.admit(d.frameBudget(), d.need(g)).frame, g);
     t.reset();
 }
+// The delivery watchdog (gpu.h, "Nothing blocks without bound"; the plan's residue 48): a submission made and not
+// delivered, with no delivery progress for the bound, ends the process by name, judged on the watchdog's thread. The
+// scripted stall: the pump held in the middle of a delivery (its park point) after the device has ended the
+// submission, on the thread that completed it, asleep; a submission the device never ends; and a hook that spins in
+// its delivery, alone or pinned with three more spinning threads to one CPU (Linux), where its threads wait to run
+// about three quarters of the interval. Each line names its case, what the process did over the stall (from its CPU
+// time and its threads' run-queue wait) and delivery's rate.
+enum class Stall { Parked, NeverEnded, Spinning, SpinningPinned };
+[[noreturn]] void spin() {
+    for (volatile uint64_t i = 0;; i = i + 1) {
+    }
+}
+void stallDelivery(Stall how) {
+    auto t = TraceDevice::create(DeviceClass::VulkanCore);
+    t->watchDelivery(std::chrono::milliseconds(1000));
+    Device& d = t->device();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+    auto r = d.record(frame, g);
+    if (how == Stall::Spinning) r->onSegment([](SegmentEvent&) { spin(); });
+#if defined(__linux__)
+    if (how == Stall::SpinningPinned)
+        r->onSegment([](SegmentEvent&) {
+            // This thread and three more on the first CPU this process may use.
+            cpu_set_t allowed, one;
+            CPU_ZERO(&allowed);
+            CPU_ZERO(&one);
+            if (sched_getaffinity(0, sizeof allowed, &allowed) != 0) std::abort();
+            int cpu = 0;
+            while (!CPU_ISSET(cpu, &allowed)) ++cpu;
+            CPU_SET(cpu, &one);
+            if (sched_setaffinity(0, sizeof one, &one) != 0) std::abort();
+            for (int i = 0; i < 3; ++i) std::thread(spin).detach();  // they inherit the affinity
+            spin();
+        });
+#endif
+    Fixture::recordAll(*r, g);
+    const SegmentRef ref{r, 0};
+    d.submit({&ref, 1});
+    if (how == Stall::Parked) detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
+    if (how != Stall::NeverEnded)
+        std::thread([&t] { t->complete(); }).detach();  // the device ends it; its delivery is held, parked or spinning
+    std::this_thread::sleep_for(std::chrono::seconds(30));  // the watchdog ends the process long before
+    std::fprintf(stderr, "the watchdog did not fire\n");
+}
+// What a sleeping stall reads as: blocked where the system reports its run-queue wait (Linux, macOS), little CPU
+// where it does not. Decided here, in the test's own process, and judged in the death test's re-executed child: a
+// fresh parent and its child must judge the same sleeping stall the same way (on palladion-cpu they did not while
+// availability asked for a non-zero delay, which a young process truly reads as zero).
+std::string asleep() { return detail::runWaitSource() ? "blocked" : "little CPU"; }
+TEST(DeviceDeathTest, AStalledDeliveryEndsTheProcessByNameWithinTheBound) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    const auto t0 = std::chrono::steady_clock::now();
+    EXPECT_DEATH(stallDelivery(Stall::Parked),
+                 "\\[gpu\\]\\[trace\\] watchdog: submission 1 is finished on the device and not delivered, with no "
+                 "delivery progress for 1\\.[0-9] s \\(delivered through 0, made through 1, the device ended through "
+                 "1; 0 delivered in the last minute, 0 since; bound 1 s; the process used [0-9.]+ s of CPU over the "
+                 "stall and (its threads waited [0-9.]+ s to run|no run-queue wait known): " +
+                     asleep() + "\\): aborting");
+    EXPECT_DEATH(stallDelivery(Stall::NeverEnded),
+                 "submission 1 is outstanding on the device, with no delivery progress for 1\\.[0-9] s \\(delivered "
+                 "through 0, made through 1, the device ended through 0;.*: " +
+                     asleep() + "\\)");
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(20)) << "not within the bound";
+}
+
+// The spinning forms spin a CPU for seconds: they run only where asked (PALLADION_GPU_SCHED_TESTS=1), on a host whose
+// load allows it, never on one driving a display.
+bool schedTestsAsked() {
+    const char* v = std::getenv("PALLADION_GPU_SCHED_TESTS");
+    return v && std::strcmp(v, "1") == 0;
+}
+TEST(DeviceDeathTest, AHookSpinningInItsDeliveryIsNamedWorkingAndEndsAtTheBound) {
+    if (!schedTestsAsked()) GTEST_SKIP() << "spins a CPU: PALLADION_GPU_SCHED_TESTS=1 asks for it";
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(stallDelivery(Stall::Spinning),
+                 "submission 1 is finished on the device and not delivered, with no delivery progress for 1\\.[0-9] s "
+                 ".*bound 1 s; the process used [0-9.]+ s of CPU over the stall and .*: working\\): aborting");
+}
+TEST(DeviceDeathTest, AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFourTimesTheBound) {
+    if (std::getenv("PALLADION_GPU_STARVED_CHILD")) stallDelivery(Stall::SpinningPinned);  // the child below
+    if (!schedTestsAsked()) GTEST_SKIP() << "spins a CPU: PALLADION_GPU_SCHED_TESTS=1 asks for it";
+#if !defined(__linux__)
+    GTEST_SKIP() << "no CPU affinity on this system: the starved arm is shown under a real load (the report)";
+#else
+    // How it runs: on the trace device, four spinning threads pinned to one CPU, judged on the kernel's own figures
+    // (not a loaded host, not made-up figures). It runs as a child of this test whose line is kept and printed.
+    char self[4096] = {};
+    const ssize_t len = readlink("/proc/self/exe", self, sizeof self - 1);  // this binary (popen's shell is another)
+    ASSERT_GT(len, 0);
+    const std::string command = "PALLADION_GPU_STARVED_CHILD=1 '" + std::string(self, size_t(len)) +
+                                "' --gtest_filter=DeviceDeathTest.AStallWhoseThreadsWaitToRunIsNamedStarvedAndGivenFour"
+                                "TimesTheBound 2>&1";
+    const auto t0 = std::chrono::steady_clock::now();
+    FILE* child = popen(command.c_str(), "r");
+    ASSERT_TRUE(child);
+    std::string out;
+    char buf[512];
+    while (std::fgets(buf, sizeof buf, child)) out += buf;
+    const int status = pclose(child);
+    const auto took = std::chrono::steady_clock::now() - t0;
+    const size_t at = out.find("[gpu][trace] watchdog:");
+    ASSERT_NE(at, std::string::npos) << out;
+    const std::string line = out.substr(at, out.find('\n', at) - at);
+    std::printf("[gpu] the starved arm (four spinning threads pinned to one CPU, the kernel's figures), %.1f s: %s\n",
+                std::chrono::duration<double>(took).count(), line.c_str());
+    EXPECT_NE(status, 0) << "the child was not ended";
+    EXPECT_TRUE(std::regex_search(line, std::regex("with no delivery progress for 4\\.[0-9] s .*bound 4 s, given to a "
+                                                   "starved process; the process used [0-9.]+ s of CPU over the stall "
+                                                   "and its threads waited [0-9.]+ s to run: starved\\): aborting")))
+        << line;
+    EXPECT_GE(took, std::chrono::seconds(4)) << "not given four times the bound";
+#endif
+}
+
+#if PALLADION_GPU_PIPELINE_GUARD
+// The pipeline guard (gpu.h, Pipeline; the sanitize and thread-sanitize presets): a pipeline destroyed while a
+// recording that used it is not done, or while a list that used it is still being recorded, ends the process by name.
+// (a) with a submission of it undelivered (the shape the outstanding-work case had before its fix); (b) while another
+// thread has a list that used it open.
+struct GuardedUse {
+    std::unique_ptr<TraceDevice> t = TraceDevice::create(DeviceClass::VulkanCore);
+    std::shared_ptr<Frame> frame;
+    std::shared_ptr<Recording> r;
+    std::shared_ptr<Pipeline> p;
+    explicit GuardedUse(const char* label) {
+        Device& d = t->device();
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        const PassGraph g = b.build();
+        frame = d.admit(d.frameBudget(), d.need(g)).frame;
+        r = d.record(frame, g);
+        p = d.computePipeline({trace::module("k"), "main", label});
+    }
+    void dispatch() {
+        PassEncoder* e = r->list(0)->compute(0);
+        e->dispatch(p.get(), nullptr, 0, 1);
+        e->end();
+    }
+};
+void destroyedInFlight() {
+    GuardedUse u("in flight");
+    u.dispatch();
+    u.r->list(0)->end();
+    const SegmentRef ref{u.r, 0};
+    u.t->device().submit({&ref, 1});
+    u.p.reset();  // the trace device has not completed it
+}
+void destroyedWhileRecorded() {
+    GuardedUse u("open list");
+    std::thread([&u] { u.dispatch(); }).join();  // that thread's list stays open: not ended
+    u.p.reset();
+}
+TEST(DeviceDeathTest, APipelineDestroyedWhileAUseIsOutstandingEndsTheProcessByName) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_DEATH(destroyedInFlight(), "pipeline 'in flight' destroyed with 1 list\\(s\\) that used it outstanding");
+    EXPECT_DEATH(destroyedWhileRecorded(), "pipeline 'open list' destroyed with 1 list\\(s\\) that used it outstanding");
+}
+// What the rule allows stays quiet: destroyed once the recording is done (delivered), and after a dropped recording
+// whose ended list was never submitted.
+TEST(Pipelines, DestroyedOnceItsRecordingsAreDoneIsQuiet) {
+    {
+        GuardedUse u("delivered");
+        u.dispatch();
+        u.r->list(0)->end();
+        const SegmentRef ref{u.r, 0};
+        const Serial s = u.t->device().submit({&ref, 1});
+        u.t->completeAll();
+        u.t->device().wait(s);
+        u.p.reset();
+    }
+    {
+        GuardedUse u("dropped");
+        u.dispatch();
+        u.r->list(0)->end();
+        u.r->drop();
+        u.p.reset();
+    }
+}
+// A caller that keeps the rule exactly never meets the guard: the count falls (releaseHeld) before onDone is called and
+// before the serial is delivered, so a pipeline destroyed inside onDone, or on another thread the moment wait returns,
+// is quiet. Many times, for the thread-sanitize preset.
+TEST(Pipelines, DestroyedInsideOnDoneOrTheMomentWaitReturnsIsQuiet) {
+    for (int i = 0; i < 200; ++i) {
+        {
+            GuardedUse u("inside onDone");
+            u.dispatch();
+            u.r->list(0)->end();
+            auto held = std::make_shared<std::shared_ptr<Pipeline>>(std::move(u.p));
+            u.r->onDone([held](const Completion&) { held->reset(); });
+            const SegmentRef ref{u.r, 0};
+            const Serial s = u.t->device().submit({&ref, 1});
+            u.t->completeAll();
+            u.t->device().wait(s);
+            EXPECT_FALSE(*held);
+        }
+        {
+            GuardedUse u("after wait");
+            u.dispatch();
+            u.r->list(0)->end();
+            const SegmentRef ref{u.r, 0};
+            const Serial s = u.t->device().submit({&ref, 1});
+            std::thread waiter([&u, s] {
+                u.t->device().wait(s);
+                u.p.reset();
+            });
+            u.t->completeAll();
+            waiter.join();
+        }
+    }
+}
+#endif
+
+// Pipelines are made under no layer lock (gpu.h, Pipeline): a creation held in the driver (the park point just before
+// the backend's create call) leaves the device's lock free, and neither a frame recorded and submitted beside it nor a
+// creation from another module, which reaches the backend's create call while the first is held, waits for it. On a
+// timeout the park is released and every thread joined before the case fails, so a lock that creeps in ends as this
+// case's failure, not a hung run.
+TEST(Pipelines, ACreationHeldInTheDriverBlocksNeitherRecordingNorAnotherCreation) {
+    Fixture f;
+    Device& d = f.d();
+    detail::coreOf(d).armPark(detail::Core::ParkPoint::PipelineCreate);
+    std::shared_ptr<Pipeline> first;
+    std::thread creator([&] { first = d.computePipeline({trace::module("first"), "main", "first"}); });
+    // Each job on a thread of its own, given 5 s: whether it finished in time.
+    std::vector<std::thread> beside;
+    auto inTime = [&](std::function<void()> job) {
+        auto done = std::make_shared<std::atomic<bool>>(false);
+        beside.emplace_back([job, done] { job(), *done = true; });
+        for (int i = 0; i < 500 && !*done; ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        return done->load();
+    };
+    const bool held = detail::coreOf(d).waitParked(detail::Core::ParkPoint::PipelineCreate, 5000);
+    bool frameInTime = false, otherInTime = false, lockFree = false;
+    uint64_t builtBeside = 0;
+    std::shared_ptr<Pipeline> second;
+    if (held) {
+        lockFree = !detail::deviceLockHeld(d);
+        // A frame: recorded, submitted and delivered while the creation is held.
+        Builder b;
+        const uint32_t sl = b.scratch();
+        b.fill(sl);
+        const PassGraph g = b.build();
+        auto frame = f.admit();
+        frameInTime = inTime([&d, &f, g, frame] {
+            auto r = d.record(frame, g);
+            if (!Fixture::recordAll(*r, g)) return;
+            const SegmentRef ref{r, 0};
+            const Serial sr = d.submit({&ref, 1});
+            f.t->completeAll();
+            d.wait(sr);
+        });
+        // A creation of another module beside it (the park holds only the first arrival): it reaches the backend.
+        const uint64_t before = detail::backendOf(d).cacheStats().missBuilds;
+        otherInTime = inTime([&d, &second] { second = d.computePipeline({trace::module("second"), "main", "second"}); });
+        builtBeside = detail::backendOf(d).cacheStats().missBuilds - before;
+    }
+    detail::coreOf(d).releasePark(detail::Core::ParkPoint::PipelineCreate);
+    for (std::thread& t : beside) t.join();
+    creator.join();
+    ASSERT_TRUE(held) << "the first creation never reached the driver";
+    EXPECT_TRUE(lockFree) << "a creation held in the driver holds the device's lock";
+    EXPECT_TRUE(frameInTime) << "a frame waited for a creation held in the driver";
+    EXPECT_TRUE(otherInTime) << "a second creation waited for one held in the driver";
+    EXPECT_EQ(builtBeside, 1u) << "the second creation did not reach the backend while the first was held";
+    EXPECT_TRUE(first);
+    EXPECT_TRUE(second);
+}
+
 TEST(DeviceDeathTest, AClosingDeviceWithWorkLeftEndsTheProcessByName) {
     GTEST_FLAG_SET(death_test_style, "threadsafe");
     EXPECT_DEATH(closeWithASubmissionUndelivered(), "closed with 1 submissions not yet delivered");
@@ -1287,7 +1997,7 @@ TEST(Device, AClosingDeviceCallsNoWaiter) {
         auto staged = f.d().stage(range);
         ASSERT_TRUE(staged && staged->commit());
         staged.reset(), range.reset();  // the queued upload holds the range now
-        f.d().residentBudget().whenRoom([&] {
+        f.d().residentBudget().whenRoom(f.d().residentBudget().roomEpoch(), [&] {
             called = true;
             Builder b;
             b.compute({{b.scratch(), W, kStageCompute}});
@@ -1323,6 +2033,238 @@ TEST(Device, AnotherDevicesBudgetFrameOrRecordingIsRefused) {
     EXPECT_NE(other.submit(theirs, 0), 0u);
 }
 
+
+// The remaining entry points that take another device's object refuse it by name, before reading any of its state
+// (under that device's lock): a surface in an admission's reservation, a range staged or pinned, and a frame given
+// with a graph that is invalid as well (the frame is let go, not held by the refused recording).
+TEST(Device, AnotherDevicesSurfaceRangeOrFrameIsRefusedAtEveryEntryPoint) {
+    Fixture f, other;
+    Reservation res;
+    res.scratch = 1 * KiB;
+    res.surfaces = other.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    Admission a = f.d().admit(f.d().frameBudget(), res);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << "a wait for another device's surface could never end";
+    EXPECT_NE(a.what.find("is another device's"), std::string::npos) << a.what;
+    EXPECT_EQ(res.surfaces[0]->state(), SurfaceState::Free) << "and it is not held";
+
+    auto theirs = other.d().allocate(other.d().residentBudget(), 256, "theirs");
+    ASSERT_EQ(theirs->state(), RangeState::Allocated);
+    const uint64_t used = f.d().residentBudget().used(), live = f.t->liveAllocations();
+    auto staged = f.d().stage(theirs);
+    EXPECT_FALSE(staged && staged->commit()) << "another device's range was staged";
+    EXPECT_EQ(f.d().residentBudget().used(), used);
+    EXPECT_EQ(f.t->liveAllocations(), live);
+    EXPECT_EQ(theirs->state(), RangeState::Allocated);
+
+    auto published = other.d().allocate(other.d().residentBudget(), 256, "published");
+    ASSERT_TRUE(published->publish());
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build(), {}, false);
+    const Pin pin = r->pin(published);
+    EXPECT_EQ(pin.address, 0u);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("'published' cannot be pinned: it is another device's"), std::string::npos)
+        << r->refusal();
+
+    Builder bad;
+    bad.compute({{bad.scratch(), R, kStageCompute}});  // read before any write: invalid
+    std::weak_ptr<Frame> frame;
+    {
+        auto theirFrame = other.admit();
+        frame = theirFrame;
+        auto r2 = f.d().record(theirFrame, bad.build());
+        EXPECT_EQ(r2->state(), RecordingState::Refused);
+        EXPECT_NE(r2->refusal().find("the frame is another device's"), std::string::npos) << r2->refusal();
+        theirFrame.reset();
+        EXPECT_TRUE(frame.expired()) << "the refused recording holds another device's frame";
+    }
+}
+
+// An owner's objects are made with no lock of the layer's held (the threading model: reserve under the device's lock,
+// create outside it, publish under it): a resident range and texture, a product and its resize, a surface. A refusal
+// by the device gives the reservation back.
+TEST(Device, AnOwnersObjectsAreMadeWithNoLayerLockHeld) {
+    Fixture f;
+    TextureDesc td;
+    td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+    auto range = f.d().allocate(f.d().residentBudget(), 256, "r");
+    auto tex = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    ASSERT_EQ(p->state(), ProductState::Empty);
+    ASSERT_TRUE(p->resize(0, 512));
+    auto sf = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    ASSERT_EQ(tex->state(), RangeState::Allocated);
+    ASSERT_TRUE(sf[0]);
+    for (detail::MemKind k : {detail::MemKind::Resident, detail::MemKind::Product, detail::MemKind::Surface})
+        EXPECT_EQ(f.t->allocationsUnderLock(k), 0u) << "memory of kind " << int(k) << " made under a layer lock";
+    const uint64_t resident = f.d().residentBudget().used(), derived = f.d().derivedBudget().used();
+    f.t->refuseAllocationsAfter(0);
+    EXPECT_EQ(f.d().allocate(f.d().residentBudget(), 256, "refused")->state(), RangeState::Refused);
+    EXPECT_EQ(f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "b"}}, "q")->state(), ProductState::Refused);
+    EXPECT_FALSE(p->resize(0, 1024));
+    EXPECT_EQ(f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0], nullptr);
+    EXPECT_EQ(f.d().residentBudget().used(), resident) << "a refused range kept its reservation";
+    EXPECT_EQ(f.d().derivedBudget().used(), derived) << "a refused product or resize kept its reservation";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+}
+
+// What an owner lets go of at an idle point is freed at once, but with no lock of the layer's held (the threading model:
+// a freeing driver call is made outside the device's lock): a product's memory, a range's, a surface's planes.
+TEST(Device, AnIdleOwnersFreesAreMadeWithNoLayerLockHeld) {
+    Fixture f;
+    const uint64_t before = f.t->liveAllocations();
+    {
+        auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+        auto r = f.d().allocate(f.d().residentBudget(), 256, "r");
+        TextureDesc td;
+        td.format = Format::R8Unorm, td.width = td.height = 16, td.usage = kTexSampled;
+        auto t = f.d().allocateTexture(f.d().residentBudget(), td, "t");
+        auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1);
+        ASSERT_TRUE(s[0]);
+    }
+    EXPECT_EQ(f.t->liveAllocations(), before) << "an idle owner's frees did not happen at once";
+    // A refused product or surface gives back what it had made: its first component's memory, its first plane's.
+    f.t->refuseAllocationsAfter(1);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}}, "p");
+    EXPECT_EQ(p->state(), ProductState::Refused);
+    f.t->refuseAllocationsAfter(1);
+    PlaneDesc plane;
+    plane.kind = SlotKind::Texture;
+    plane.texture.format = Format::R8Unorm, plane.texture.width = plane.texture.height = 16;
+    plane.texture.usage = kTexSampled;
+    EXPECT_FALSE(f.t->surface({plane, plane}, "s"));
+    f.t->refuseAllocationsAfter(~0ull);
+    EXPECT_EQ(f.t->liveAllocations(), before) << "a refusal's frees did not happen at once";
+    EXPECT_EQ(f.t->freesUnderLock(), 0u) << "a free made under a layer lock";
+}
+
+// With no growth waiting, neither an admission nor a frame's finish walks the device's frames: what one admit and one
+// finish visit does not depend on how many frames are held (a caller that keeps thousands of frames referenced paid a
+// walk of them all on every admission and every finish, under the device's lock, on the admitting and delivering
+// roles). The figures are printed for the report, untimed.
+TEST(Budget, NoGrowthWaitingAnAdmissionAndAFinishVisitNoFrameHowEverManyAreHeld) {
+    uint64_t admitVisits[3] = {}, finishVisits[3] = {};
+    const uint32_t held[3] = {8, 1000, 30000};
+    for (int k = 0; k < 3; ++k) {
+        DeviceOptions o;
+        o.budgets.frame = uint64_t(held[k] + 2) * KiB;
+        Fixture f(DeviceClass::VulkanCore, o);
+        std::vector<std::shared_ptr<Frame>> frames;
+        for (uint32_t i = 0; i < held[k]; ++i) {
+            frames.push_back(f.admit(KiB));
+            ASSERT_TRUE(frames.back());
+            if (i % 2) frames.back()->release();  // half finished and still referenced, half live
+        }
+        detail::resetInstruments();
+        auto one = f.admit(KiB);
+        ASSERT_TRUE(one);
+        admitVisits[k] = detail::instruments().walkVisits;
+        detail::resetInstruments();
+        one->release();
+        finishVisits[k] = detail::instruments().walkVisits;
+        std::printf("[core] %u frames held, no growth waiting: one admission visits %llu frames, one finish %llu\n",
+                    held[k], (unsigned long long)admitVisits[k], (unsigned long long)finishVisits[k]);
+    }
+    for (int k = 1; k < 3; ++k) {
+        EXPECT_EQ(admitVisits[k], admitVisits[0]) << held[k] << " frames held";
+        EXPECT_EQ(finishVisits[k], finishVisits[0]) << held[k] << " frames held";
+    }
+}
+
+// The rest of the same shape (the threading model, "How much work a hold does"): binding a stream region walks only
+// the frame's own recordings, not every live recording; a credit with no room waiter walks no budget, however many
+// the owner made; an admission finds an idle chunk by its shape, not by walking every idle chunk a burst left.
+TEST(Budget, AStreamBindingACreditAndAnAdmissionWalkNothingTheCallerHoldsElsewhere) {
+    uint64_t streamVisits[2] = {}, creditVisits[2] = {}, admitVisits[2] = {};
+    const uint32_t held[2] = {8, 1000};
+    for (int k = 0; k < 2; ++k) {
+        DeviceOptions o;
+        o.budgets.frame = 512ull << 20;
+        Fixture f(DeviceClass::VulkanCore, o);
+        // Recordings live on other frames.
+        Builder other;
+        other.compute({{other.scratch(256), W, kStageCompute}});
+        const PassGraph og = other.build();
+        std::vector<std::shared_ptr<Frame>> frames;
+        std::vector<std::shared_ptr<Recording>> recs;
+        for (uint32_t i = 0; i < held[k]; ++i) {
+            frames.push_back(f.admit(KiB));
+            recs.push_back(f.d().record(frames.back(), og));
+            ASSERT_EQ(recs.back()->state(), RecordingState::Recording);
+        }
+        // A stream slot whose region is handed out after the recording began: the binding walks this frame's own.
+        auto frame = f.admit(4 * KiB, 1 * KiB);
+        Builder g;
+        const uint32_t strips = g.stream(256, 7), out = g.scratch();
+        g.compute({{strips, R, kStageCompute}, {out, W, kStageCompute}});
+        auto r = f.d().record(frame, g.build());
+        ASSERT_EQ(r->state(), RecordingState::Recording);
+        detail::resetInstruments();
+        ASSERT_FALSE(frame->stream(7, 256).empty());
+        streamVisits[k] = detail::instruments().walkVisits;
+        // Child budgets the owner made, and a credit with no one waiting for room.
+        for (uint32_t i = 0; i < held[k]; ++i) f.d().frameBudget().child("child " + std::to_string(i), KiB);
+        auto one = f.admit(KiB);
+        detail::resetInstruments();
+        one->release();
+        creditVisits[k] = detail::instruments().walkVisits;
+        // Idle chunks of many sizes (frames of as many sizes, released), then an admission of a size none has.
+        for (uint32_t i = 0; i < held[k]; ++i) f.admit(KiB + 256 * (i + 1))->release();
+        detail::resetInstruments();
+        ASSERT_TRUE(f.admit(512 * KiB));
+        admitVisits[k] = detail::instruments().walkVisits;
+        std::printf("[core] %u held elsewhere: a stream binding visits %llu, a credit %llu, an admission %llu\n", held[k],
+                    (unsigned long long)streamVisits[k], (unsigned long long)creditVisits[k],
+                    (unsigned long long)admitVisits[k]);
+        r.reset();
+        recs.clear();
+    }
+    EXPECT_EQ(streamVisits[1], streamVisits[0]) << "a stream binding walked every live recording";
+    EXPECT_EQ(creditVisits[1], creditVisits[0]) << "a credit with no waiter walked every budget";
+    EXPECT_EQ(admitVisits[1], admitVisits[0]) << "an admission walked every idle chunk";
+}
+
+// A growth's callback is handed to its deferred call by move: no copy of what it captured is destroyed under a lock of
+// the layer's, whether the growth is refused by its frame's release, granted, or refused by the circle rule.
+TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
+    std::atomic<int> underLock{0};
+    struct Copied {
+        std::atomic<int>* underLock;
+        explicit Copied(std::atomic<int>* u) : underLock(u) {}
+        Copied(const Copied& o) : underLock(o.underLock) {}
+        ~Copied() {
+            if (detail::layerLocksHeld()) ++*underLock;
+        }
+    };
+    {
+        // a's growth is refused by its frame's release, which makes the room that grants b's.
+        Fixture f;
+        auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(2 * KiB);
+        int granted = 0, refused = 0;
+        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; }),
+                  Grow::Waiting);
+        EXPECT_EQ(b->grow(1, 6 * KiB, [c = Copied(&underLock), &granted](bool g, const std::string&) { granted += g; }),
+                  Grow::Waiting);
+        a->release();
+        EXPECT_EQ(refused, 1);
+        EXPECT_EQ(granted, 1);
+        b->release(), c->release();
+    }
+    {
+        // Refused by the circle rule: every frame holding memory on the budget waits to grow; the youngest is refused.
+        Fixture f;
+        auto a = f.admit(32 * KiB), b = f.admit(32 * KiB);
+        int refused = 0;
+        EXPECT_EQ(a->grow(1, 6 * KiB, [c = Copied(&underLock)](bool, const std::string&) {}), Grow::Waiting);
+        b->grow(1, 6 * KiB, [c = Copied(&underLock), &refused](bool g, const std::string&) { refused += !g; });
+        EXPECT_EQ(refused, 1) << "the circle rule refused nothing";
+        a->release(), b->release();
+    }
+    EXPECT_EQ(underLock.load(), 0) << "a copy of a growth callback's capture was destroyed under a layer lock";
+}
 
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
 TEST(Record, AProductOrSurfaceOfAnotherDeviceIsRefusedByName) {
@@ -1479,10 +2421,13 @@ TEST(Outcome, ARejectedSegmentInvalidatesTheLaterOnesOfItsRecordingAndReachesNot
     auto rr = f.record(f.admit(), reader.build(), Bindings{{{p, 0, nullptr, 0}, {}}});
     const Serial sr = f.submitAll(rr);
     ASSERT_TRUE(s0 && s1 && s2 && sr);
-    Completion readerDone;
+    Completion readerDone, second;
     rr->onDone([&](const Completion& c) { readerDone = c; });
+    f.d().onComplete(s1, [&](const Completion& c) { second = c; });
     f.t->completeAll();
     EXPECT_EQ(outcomes(seen), "0:completed 1:completed 2:invalidated ");
+    EXPECT_EQ(second.outcome, Outcome::Failed) << "a rejected segment's submission is as a failed one";
+    EXPECT_THROW(f.d().wait(s1), SubmissionFailed);
     EXPECT_EQ(productAtHook[0], ProductState::Producing) << "settled when the hook returns, not before";
     EXPECT_EQ(p->state(), ProductState::Complete) << "a rejection does not reach back";
     EXPECT_EQ(readerDone.outcome, Outcome::Completed);
@@ -1740,6 +2685,21 @@ TEST(Errors, AreCountedAgainstTheSubmissionTheyBelongTo) {
     EXPECT_EQ(f.d().errorCount(), 3u);
 }
 
+// A mark runs no work: an error that found nothing outstanding passes it by and fails the next submission of work.
+TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.t->raise("seen with nothing outstanding");
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+    auto r = f.record(f.admit(), g);
+    const Serial s = f.submitAll(r);
+    f.t->completeAll();
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+    EXPECT_EQ(f.d().errorCount(), 1u);
+}
+
 TEST(Errors, TheDevicesVerdictAndALostDevice) {
     Fixture f;
     Builder b;
@@ -1754,6 +2714,418 @@ TEST(Errors, TheDevicesVerdictAndALostDevice) {
     f.t->lose("VK_ERROR_DEVICE_LOST");
     EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
     EXPECT_EQ(f.d().errorCount(), 2u);
+}
+
+// A lost device fails what was outstanding, and the native lists those submissions held go once the core has failed
+// them, with no lock of the backend's held (a list's destructor takes it: under the lock this hangs or aborts). A wait
+// on a mark made after the loss returns.
+TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    std::vector<Serial> serials;
+    for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));  // only the submissions hold
+    ASSERT_GT(f.t->nativeListsAlive(), 0u) << "nothing native is held: the case is vacuous";
+    std::vector<Outcome> got;
+    for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
+    EXPECT_EQ(f.t->nativeListsAlive(), 0u) << "a lost submission's native lists outlived the loss";
+    EXPECT_TRUE(f.t->submitted().empty());
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+    for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
+}
+
+// A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
+// no core: the backend reports it on its own.
+TEST(Errors, AMessageRaisedAsTheDeviceClosesReachesNoCore) {
+    auto seen = std::make_shared<TraceDevice::AtClose>();
+    {
+        Fixture f;
+        f.t->raiseAtClose(seen);
+        Builder b;
+        b.compute({{b.scratch(), W, kStageCompute}});
+        f.submitAll(f.record(f.admit(), b.build()));
+        f.t->completeAll();
+    }
+    EXPECT_EQ(seen->reachedCore, 0u);
+    EXPECT_EQ(seen->routedAway, 1u);
+}
+
+// A submission that reaches the backend after it learned of the loss is failed, never run: the backend records the loss
+// under its own lock as it learns of it, and fails what arrives after. Its waiters are told, and wait(mark()) returns.
+TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.submitAll(f.record(f.admit(), g));
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    const Serial after = f.submitAll(f.record(f.admit(), g));
+    ASSERT_NE(after, 0u);
+    Outcome seen = Outcome::Completed;
+    std::string what;
+    f.d().onComplete(after, [&](const Completion& c) { seen = c.outcome, what = c.what; });
+    f.t->completeAll();
+    EXPECT_EQ(seen, Outcome::Failed) << "a submission made after the loss ran on a lost device";
+    EXPECT_NE(what.find("VK_ERROR_DEVICE_LOST"), std::string::npos) << what;
+    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
+}
+
+// A fault the device reports while the pump is inside a segment's hook (a validation message with nothing in scope,
+// counted against every outstanding submission, the one being delivered among them) fails that segment and its
+// submission: the outcome is decided again under the lock once the hook returns.
+TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.build());
+    Outcome inHook = Outcome::Failed;
+    r->onSegment([&](SegmentEvent& e) {
+        inHook = e.completion().outcome;
+        f.t->raise("a fault reported during the hook");
+    });
+    Outcome done = Outcome::Completed;
+    r->onDone([&](const Completion& c) { done = c.outcome; });
+    const Serial s = f.submit(r, 0);
+    ASSERT_NE(s, 0u);
+    Outcome seen = Outcome::Completed;
+    f.d().onComplete(s, [&](const Completion& c) { seen = c.outcome; });
+    ASSERT_TRUE(f.t->complete(s));
+    EXPECT_EQ(inHook, Outcome::Completed) << "the hook ran before the fault";
+    EXPECT_EQ(seen, Outcome::Failed);
+    EXPECT_EQ(done, Outcome::Failed) << "the recording's own completion";
+    EXPECT_THROW(f.d().wait(s), SubmissionFailed);
+}
+
+// The watchdog's line says how much CPU the process used over the stall (from the observation that last saw progress
+// to the one that found the stall), beside the wall seconds: near zero is a deadlock, near the wall time times the
+// working threads is work or starvation.
+TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate) {
+    using detail::DeliveryWatch;
+    detail::DeliveryProgress p;
+    DeliveryWatch w(nullptr);  // no run-queue wait known: a stall of little CPU names neither starved nor blocked
+    const auto t0 = DeliveryWatch::Clock::now();
+    const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    constexpr uint64_t s = 1'000'000'000;
+    char line[1024] = {};
+    const auto bound = std::chrono::seconds(1);
+    // A minute of delivery at a steady rate (one per wake), then the next serial made and never delivered.
+    uint64_t serial = 0;
+    for (int ms = 0; ms <= 60'000; ms += 250) {
+        p.made = p.delivered = ++serial, ++p.count;
+        EXPECT_FALSE(w.observe(p, serial, at(ms), line, sizeof line, "vulkan", bound, 10 * s));
+    }
+    p.made = serial + 1;  // outstanding from here, and the device has not ended it
+    EXPECT_FALSE(w.observe(p, serial, at(60'250), line, sizeof line, "vulkan", bound, 20 * s));
+    EXPECT_FALSE(w.observe(p, serial, at(60'750), line, sizeof line, "vulkan", bound, 20 * s));
+    EXPECT_TRUE(w.observe(p, serial, at(61'250), line, sizeof line, "vulkan", bound, 20 * s + s / 10));
+    const std::string l = line;
+    EXPECT_NE(l.find("[gpu][vulkan] watchdog: submission 242 is outstanding on the device, with no delivery progress "
+                     "for 1.0 s (delivered through 241, made through 242, the device ended through 241; 240 delivered "
+                     "in the last minute, 0 since; bound 1 s; the process used 0.1 s of CPU over the stall and no "
+                     "run-queue wait known: little CPU): aborting (crash-only)"),
+              std::string::npos)
+        << l;
+    // The device ended it: the delivery is what holds.
+    DeliveryWatch w2(nullptr);
+    p.made = 7, p.delivered = 6;
+    EXPECT_FALSE(w2.observe(p, 7, at(0), line, sizeof line, "metal", bound, 0));
+    EXPECT_FALSE(w2.observe(p, 7, at(500), line, sizeof line, "metal", bound, 0));
+    EXPECT_TRUE(w2.observe(p, 7, at(1000), line, sizeof line, "metal", bound, 0));
+    EXPECT_NE(std::string(line).find("submission 7 is finished on the device and not delivered"), std::string::npos)
+        << line;
+    EXPECT_GT(detail::processCpuNs(), 0u);
+}
+
+// The judgement on fixed figures (ns over the stall's wall time; CPU and wait are sums over the process's threads): the
+// starved arm's own shape, a spin and many threads working on each system, a sleep, and the boundaries the shares draw.
+TEST(Watchdog, AStallIsJudgedFromItsCpuTimeAndItsThreadsRunQueueWait) {
+    using detail::judgeStall;
+    using K = detail::StallKind;
+    constexpr uint64_t s = 1'000'000'000, ms = 1'000'000;
+    const uint64_t wall = 4 * s;
+    // Linux-shaped (schedstat's run delay is wait alone).
+    EXPECT_EQ(judgeStall(wall, 4 * s, 12 * s), K::Starved) << "four spinners on one CPU: each 1/4 running, 3/4 waiting";
+    EXPECT_EQ(judgeStall(wall, 3980 * ms, 20 * ms), K::Working) << "a spin: CPU about the wall time, little delay";
+    EXPECT_EQ(judgeStall(wall, 64 * s, 300 * ms), K::Working) << "sixteen spinners on sixteen free CPUs";
+    EXPECT_EQ(judgeStall(wall, 19200 * ms, 12800 * ms), K::Working) << "eight threads on a busy host, each 60% running";
+    EXPECT_EQ(judgeStall(wall, 16 * s, 16 * s), K::Starved) << "eight threads given half of what they wanted";
+    // macOS-shaped (runnable time less CPU time: the report's readings).
+    EXPECT_EQ(judgeStall(s, 943'700'000, 56'100'000), K::Working) << "a spin alone for 1 s";
+    EXPECT_EQ(judgeStall(2 * s, 226 * ms, 4054 * ms), K::Starved) << "two spinners at a load of 261";
+    EXPECT_EQ(judgeStall(s, 14'000, 500'000), K::Blocked) << "asleep for 1 s";
+    // The boundaries: a quarter of a thread's worth wanted; half of it waiting.
+    EXPECT_EQ(judgeStall(wall, s / 2, s / 2), K::Starved);
+    EXPECT_EQ(judgeStall(wall, s / 2, s / 2 - 1), K::Blocked);
+    EXPECT_EQ(judgeStall(wall, s, 0), K::Working);
+    EXPECT_EQ(judgeStall(wall, 2 * s, 2 * s - 1), K::Working);
+    EXPECT_EQ(judgeStall(wall, 10 * ms, s / 2), K::Blocked) << "waiting most of what it wanted, but wanting little";
+    // No run-queue wait known: little CPU names neither; much CPU is still working.
+    EXPECT_EQ(judgeStall(wall, 10 * ms, detail::kNoRunWait), K::LittleCpu);
+    EXPECT_EQ(judgeStall(wall, 4 * s, detail::kNoRunWait), K::Working);
+    EXPECT_EQ(judgeStall(0, 0, 0), K::LittleCpu) << "an interval of no length names nothing";
+    EXPECT_EQ(judgeStall(0, s, 3 * s), K::LittleCpu);
+    EXPECT_STREQ(detail::stallKindName(K::Working), "working");
+    EXPECT_STREQ(detail::stallKindName(K::Starved), "starved");
+    EXPECT_STREQ(detail::stallKindName(K::Blocked), "blocked");
+    EXPECT_STREQ(detail::stallKindName(K::LittleCpu), "little CPU");
+}
+
+// Linux's figure as a watchdog reads it: each task's increase since the last read, so a thread that exits does not take
+// back what it waited before (the plain sum would fall by 500 here).
+TEST(Watchdog, AThreadThatExitsDoesNotTakeItsEarlierWaitBack) {
+    detail::TaskWaits w;
+    EXPECT_EQ(w.add({{1, 100}, {2, 500}}), 600u);
+    EXPECT_EQ(w.add({{1, 150}}), 650u) << "2 exited";
+    EXPECT_EQ(w.add({{1, 150}, {3, 20}}), 670u) << "3 is new: counted in full";
+    EXPECT_EQ(w.add({{1, 140}, {3, 30}}), 680u) << "a figure that went down adds nothing";
+    EXPECT_EQ(w.add({}), detail::kNoRunWait) << "nothing read";
+    EXPECT_EQ(detail::TaskWaits().add({{9, 0}}), 0u) << "a zero figure is a figure: a task that never waited";
+    // Availability: a delay of zero beside slices run is counted ("0 0 1", "303255 0 1" in fresh processes on
+    // palladion-cpu); no slices, or no file read, is not.
+    EXPECT_TRUE(detail::runDelayCounted(1, 1));
+    EXPECT_FALSE(detail::runDelayCounted(3, 0));
+    EXPECT_FALSE(detail::runDelayCounted(0, 0));
+    // A real zero over a stall with little CPU names blocked, not little CPU.
+    EXPECT_EQ(detail::judgeStall(1'000'000'000, 0, 0), detail::StallKind::Blocked);
+}
+
+// Linux's witness that run delay is counted, read inside this test process: each task's schedstat (on-CPU ns, run
+// delay ns, timeslices run), the main task's and a thread's started just now. The kernel keeps the slice count and the
+// delay together (kernel/sched/stats.h, sched_info_arrive, v6.8), so a delay of zero beside slices is a real zero.
+// Where the kernel cannot count, the file is absent (v5.15 on: CONFIG_SCHED_INFO off) or reads "0 0 0" (v5.10:
+// neither CONFIG_SCHEDSTATS nor delay accounting on), and no source is relied on.
+#if defined(__linux__)
+TEST(Watchdog, LinuxShowsItCountsRunDelayByItsOwnTasksSlices) {
+    const auto read = [](const char* path) {
+        char text[128] = {};
+        FILE* f = std::fopen(path, "r");
+        if (!f) return std::string("(none)");
+        const bool got = std::fgets(text, sizeof text, f) != nullptr;
+        std::fclose(f);
+        std::string s = got ? text : "(empty)";
+        if (!s.empty() && s.back() == '\n') s.pop_back();
+        return s;
+    };
+    std::string fresh;
+    std::thread([&] { fresh = read("/proc/thread-self/schedstat"); }).join();
+    std::printf("[gpu] schedstat (on-CPU ns, run delay ns, slices) in this test: main task \"%s\", a fresh thread "
+                "\"%s\"\n",
+                read("/proc/thread-self/schedstat").c_str(), fresh.c_str());
+    EXPECT_TRUE(detail::runWaitSource()) << "this kernel was not shown to count run delay: the slice counts read zero";
+}
+#endif
+
+// macOS's run-queue wait from proc_pid_rusage: runnable time counts time on a core, so the wait is it less the CPU
+// time. The probe's readings (MacBook, a real load of 16-24): a thread spinning alone for 1 s read 999.8 ms runnable
+// and 943.7 ms of CPU; asleep for 1 s, 0.514 ms runnable and 0.014 ms of CPU. Taken as the wait, runnable time would
+// call the spin starved.
+TEST(Watchdog, MacOSsRunQueueWaitIsRunnableTimeLessCpuTime) {
+    using detail::judgeStall;
+    using K = detail::StallKind;
+    constexpr uint64_t ms = 1'000'000, us = 1'000;
+    const auto wait = [](uint64_t runnableNs, uint64_t cpuNs) {
+        // In mach units of 125/3 ns (Apple silicon), from one read: what the figure moves by over the interval.
+        const uint64_t a = detail::runWaitFromRusage(24, 24, 125, 3), b = detail::runWaitFromRusage(
+                                                                         24 + runnableNs * 3 / 125, 24 + cpuNs * 3 / 125, 125, 3);
+        return b - a;
+    };
+    const uint64_t spinWait = wait(999'800 * us, 943'700 * us);
+    EXPECT_NEAR(double(spinWait), double(56'100 * us), double(us));
+    EXPECT_EQ(judgeStall(1000 * ms, 943'700 * us, spinWait), K::Working);
+    EXPECT_EQ(judgeStall(1000 * ms, 943'700 * us, 999'800 * us), K::Starved) << "runnable time taken as the wait";
+    EXPECT_EQ(judgeStall(1000 * ms, 14 * us, wait(514 * us, 14 * us)), K::Blocked) << "asleep";
+    // At start-up the CPU time leads: the figure is offset, not negative, and moves by the wait from there.
+    const uint64_t early = detail::runWaitFromRusage(12, 53, 125, 3);  // 0.5 ms runnable, 2.2 ms of CPU
+    EXPECT_NE(early, detail::kNoRunWait);
+    EXPECT_LT(early, detail::kRunWaitOffset);
+    EXPECT_EQ(detail::runWaitFromRusage(0, 53, 125, 3), detail::kNoRunWait) << "no runnable time reported";
+}
+
+// The bound a stall is given, from the figures over it: starved, four times the bound and then the same line; blocked,
+// the bound; a run-queue wait that cannot be read, little CPU at the bound. The wait is read only while a stall runs.
+TEST(Watchdog, AStarvedStallIsGivenFourTimesTheBoundAndABlockedOneEndsAtIt) {
+    using detail::DeliveryWatch;
+    static std::atomic<uint64_t> wait{0}, reads{0};
+    const detail::RunWaitSource source = [] { return ++reads, wait.load(); };
+    const auto t0 = DeliveryWatch::Clock::now();
+    const auto at = [&](int ms) { return t0 + std::chrono::milliseconds(ms); };
+    constexpr uint64_t msNs = 1'000'000;
+    const auto bound = std::chrono::seconds(1);
+    char line[1024] = {};
+    // Each case: a second of steady delivery, then a stall in which the process uses `cpuPerS` of CPU and its threads
+    // wait `waitPerS` to run, each per second (ms); the time it ends at, or -1.
+    bool noSource = false;  // a host not shown to count
+    const auto stall = [&](uint64_t cpuPerS, uint64_t waitPerS, int failFromMs = 1'000'000) {
+        DeliveryWatch w(noSource ? detail::RunWaitSource{} : source);
+        detail::DeliveryProgress p;
+        uint64_t serial = 0;
+        for (int ms = 0; ms <= 1000; ms += 250) {
+            p.made = p.delivered = ++serial, ++p.count;
+            EXPECT_FALSE(w.observe(p, serial, at(ms), line, sizeof line, "trace", bound, 0));
+        }
+        EXPECT_EQ(reads.load(), 0u) << "read while delivery moved";
+        p.made = serial + 1;
+        for (int ms = 0; ms <= 10'000; ms += 250) {
+            wait = waitPerS == ~uint64_t(0) || ms >= failFromMs ? detail::kNoRunWait
+                                                                : 1'000 * msNs + waitPerS * msNs * uint64_t(ms) / 1000;
+            if (w.observe(p, serial, at(1250 + ms), line, sizeof line, "trace", bound, cpuPerS * msNs * uint64_t(ms) / 1000))
+                return ms;
+        }
+        return -1;
+    };
+    EXPECT_EQ(stall(100, 900), 4000) << "starved: given four times the bound";
+    EXPECT_NE(std::string(line).find("with no delivery progress for 4.0 s"), std::string::npos) << line;
+    EXPECT_NE(std::string(line).find("bound 4 s, given to a starved process; the process used 0.4 s of CPU over the "
+                                     "stall and its threads waited 3.4 s to run: starved): aborting"),
+              std::string::npos)
+        << line;
+    EXPECT_GT(reads.load(), 0u);
+    reads = 0;
+    EXPECT_EQ(stall(0, 5), 1000) << "blocked: the bound";
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.0 s of CPU over the stall and its threads waited "
+                                     "0.0 s to run: blocked): aborting"),
+              std::string::npos)
+        << line;
+    reads = 0;
+    EXPECT_EQ(stall(1000, 10), 1000) << "working: the bound";
+    EXPECT_NE(std::string(line).find(": working): aborting"), std::string::npos) << line;
+    reads = 0;
+    EXPECT_EQ(stall(0, ~uint64_t(0)), 1000) << "the wait cannot be read: little CPU, the bound";
+    EXPECT_NE(std::string(line).find("and no run-queue wait known: little CPU): aborting"), std::string::npos) << line;
+    // A host that cannot be shown to count (every slice count zero, or no task file: runDelayCounted false), so no
+    // source: the same starved figures give little CPU at the bound, which is not lengthened.
+    reads = 0;
+    EXPECT_FALSE(detail::runDelayCounted(4, 0));
+    noSource = true;
+    EXPECT_EQ(stall(100, 900), 1000) << "no source: little CPU, the bound";
+    noSource = false;
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.1 s of CPU over the stall and no run-queue wait "
+                                     "known: little CPU): aborting"),
+              std::string::npos)
+        << line;
+    EXPECT_EQ(reads.load(), 0u) << "no source is read";
+    // A stall that read starved at the bound, then a read that failed: the wait is unknown for the rest of the stall,
+    // so little CPU, and the longer bound ends there.
+    reads = 0;
+    EXPECT_EQ(stall(100, 900, 1500), 1500) << "a failed read: no longer bound";
+    EXPECT_NE(std::string(line).find("bound 1 s; the process used 0.1 s of CPU over the stall and no run-queue wait "
+                                     "known: little CPU): aborting"),
+              std::string::npos)
+        << line;
+}
+
+TEST(Watchdog, ThePeriodicLineCountsDeliveryAndAnIdleDeviceStaysSilent) {
+    using detail::DeliveryWatch;
+    detail::DeliveryProgress p;
+    DeliveryWatch w;
+    const auto t0 = DeliveryWatch::Clock::now();
+    const auto at = [&](int s) { return t0 + std::chrono::seconds(s); };
+    char line[512] = {};
+    EXPECT_FALSE(w.periodic(p, at(0), line, sizeof line, "vulkan"));
+    EXPECT_FALSE(w.periodic(p, at(61), line, sizeof line, "vulkan")) << "idle: nothing made, nothing delivered";
+    p.made = 12, p.delivered = 10, p.count = 10;
+    EXPECT_FALSE(w.periodic(p, at(90), line, sizeof line, "vulkan")) << "a minute has not passed since the last";
+    EXPECT_TRUE(w.periodic(p, at(122), line, sizeof line, "vulkan"));
+    EXPECT_STREQ(line, "[gpu][vulkan] delivery: 10 delivered in the last 61.0 s, through serial 10; 2 outstanding\n");
+    EXPECT_TRUE(w.periodic(p, at(183), line, sizeof line, "vulkan")) << "nothing delivered, and work outstanding";
+    EXPECT_STREQ(line, "[gpu][vulkan] delivery: 0 delivered in the last 61.0 s, through serial 10; 2 outstanding\n");
+    p.delivered = 12, p.count = 12;
+    EXPECT_TRUE(w.periodic(p, at(244), line, sizeof line, "vulkan")) << "delivered since the last line";
+    EXPECT_FALSE(w.periodic(p, at(305), line, sizeof line, "vulkan")) << "idle again: silent";
+}
+
+// The trace device's watchdog prints the periodic line only where PALLADION_GPU_DELIVERY_LINES=1 asks; prints it while
+// the delivering thread is held inside the pump with the device's lock (the line takes no lock the completer or a
+// submitter can hold); and prints nothing while the device is idle.
+TEST(Watchdog, ThePeriodicLineIsAskedForTakesNoLayerLockAndIsSilentWhenIdle) {
+    const auto run = [](bool asked, bool hold) {
+        if (asked) setenv("PALLADION_GPU_DELIVERY_LINES", "1", 1);
+        else unsetenv("PALLADION_GPU_DELIVERY_LINES");
+        ::testing::internal::CaptureStderr();
+        {
+            DeviceOptions o;
+            o.reclaimThread = false;
+            auto t = TraceDevice::create(DeviceClass::VulkanCore, o);
+            t->watchDelivery(std::chrono::seconds(20), std::chrono::milliseconds(200));
+            Device& d = t->device();
+            Builder b;
+            b.compute({{b.scratch(), W, kStageCompute}});
+            const PassGraph g = b.build();
+            for (int i = 0; i < 3; ++i) {
+                auto frame = d.admit(d.frameBudget(), d.need(g)).frame;
+                auto r = d.record(frame, g);
+                Fixture::recordAll(*r, g);
+                const SegmentRef ref{r, 0};
+                d.submit({&ref, 1});
+            }
+            std::thread completer;
+            if (hold) {
+                detail::coreOf(d).armPark(detail::Core::ParkPoint::Delivery);
+                completer = std::thread([&t] { t->completeAll(); });  // held in the pump, under the device's lock
+                EXPECT_TRUE(detail::coreOf(d).waitParked(detail::Core::ParkPoint::Delivery, 2000));
+                std::this_thread::sleep_for(std::chrono::milliseconds(700));
+                detail::coreOf(d).releasePark(detail::Core::ParkPoint::Delivery);
+                completer.join();
+            } else {
+                t->completeAll();
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(700));  // delivered: one line, then silence
+        }
+        unsetenv("PALLADION_GPU_DELIVERY_LINES");
+        return ::testing::internal::GetCapturedStderr();
+    };
+    const std::string notAsked = run(false, false);
+    EXPECT_EQ(notAsked.find("delivery:"), std::string::npos) << notAsked;
+    const std::string held = run(true, true);
+    EXPECT_NE(held.find("[gpu][trace] delivery: 0 delivered in the last 0."), std::string::npos) << held;
+    EXPECT_NE(held.find("through serial 0; 3 outstanding"), std::string::npos) << held;
+    EXPECT_NE(held.find("through serial 3; 0 outstanding"), std::string::npos) << held;
+    // After the line that counted the deliveries, an idle device prints nothing more.
+    const size_t last = held.rfind("delivery:");
+    EXPECT_NE(held.substr(last).find("3 delivered"), std::string::npos) << held;
+}
+
+// An observer's stamps (EndStamps): a stamp never written, overwritten by a serial N later, or being written reads as
+// none, never as a wrong time; a reader racing a writer over the same slots reads either the right time or none.
+TEST(Watchdog, AnObserversStampIsRightOrNoneNeverAWrongTime) {
+    detail::EndStamps<8> st;
+    EXPECT_EQ(st.get(5), 0u) << "never written";
+    st.put(5, 500);
+    EXPECT_EQ(st.get(5), 500u);
+    st.put(13, 1300);  // 8 later: the same slot
+    EXPECT_EQ(st.get(5), 0u) << "overwritten";
+    EXPECT_EQ(st.get(13), 1300u);
+    // A writer that stamps every serial with ten times itself, and readers that must never see another value. A fresh
+    // ring: the one above still holds 13's stamp of 1300, which a reader reaching 13 before the writer would read.
+    detail::EndStamps<8> race;
+    std::atomic<bool> stop{false};
+    std::atomic<uint64_t> wrong{0}, right{0}, at{0};
+    std::atomic<int> started{0};
+    // It starts once every reader has, and writes until the readers have read many stamps (bounded).
+    std::thread writer([&] {
+        while (started.load() < 3) std::this_thread::yield();
+        for (uint64_t s = 1; s < 200000 || (right.load() < 1000 && s < 100000000); ++s) race.put(s, s * 10), at.store(s);
+        stop = true;
+    });
+    // Each reader reads the serials just behind the writer (the slots it is overwriting), and some ahead of it.
+    std::vector<std::thread> readers;
+    for (int r = 0; r < 3; ++r)
+        readers.emplace_back([&, r] {
+            started++;
+            for (uint64_t k = uint64_t(r); !stop.load(); ++k) {
+                const uint64_t s = at.load() + 2 - k % 10;
+                if (s == 0) continue;
+                if (const uint64_t ns = race.get(s); ns) (ns == s * 10 ? right : wrong)++;
+            }
+        });
+    writer.join();
+    for (auto& t : readers) t.join();
+    EXPECT_EQ(wrong.load(), 0u);
+    EXPECT_GT(right.load(), 0u);
 }
 
 // ---- Admission, growth, release -------------------------------------------------------------------------------------
@@ -1775,8 +3147,53 @@ TEST(Budget, NeedOfIsEnoughForTheGraphWhateverItsSlotSizes) {
     EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
 }
 
-// The device refusing a frame's memory part-way: what was allocated is freed once. A wait while frame memory under the
-// budget may come back (whenRoom then calls); never when the budget holds none.
+// A graph's frame-local keys: unique, and none of them kWholeFrame, which a whole-frame growth reserves. Each refused by
+// record, by name.
+TEST(Budget, AFrameLocalSlotsKeyIsUniqueAndNeverTheWholeFrameKey) {
+    Fixture f;
+    auto frame = f.admit(16 * KiB);
+    Builder b;
+    const uint32_t s1 = b.scratch(256), s2 = b.scratch(256);
+    b.compute({{s1, W, kStageCompute}, {s2, W, kStageCompute}});
+    PassGraph same = b.build();
+    same.slots[s2].key = same.slots[s1].key;
+    auto r1 = f.d().record(frame, same);
+    EXPECT_EQ(r1->state(), RecordingState::Refused);
+    EXPECT_NE(r1->refusal().find("has a key another frame-local slot of the graph has"), std::string::npos)
+        << r1->refusal();
+    PassGraph whole = b.build();
+    whole.slots[s1].key = kWholeFrame;
+    auto r2 = f.d().record(frame, whole);
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("has the key kWholeFrame, reserved"), std::string::npos) << r2->refusal();
+    // A whole-frame growth's refusal refuses no live recording's stream slot.
+    EXPECT_EQ(frame->grow(kWholeFrame, uint64_t(1) << 40, nullptr), Grow::Refused);
+}
+
+// need counts a texture at no less than its bytes, whatever the backend's footprint says: need >= needOf part by part
+// (fail-first: with the footprint scripted below the texels' bytes, need's textures fell under needOf's).
+TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) {
+    Fixture f;
+    Builder b;
+    const uint32_t tx = b.texture(kTexStorage, Format::RGBA8Unorm, 64, 64);  // 16 KiB of texels
+    b.compute({{tx, W, kStageCompute}});
+    const PassGraph g = b.build();
+    const Reservation of = needOf(g, f.d().deviceClass());
+    EXPECT_EQ(f.d().need(g).textures, of.textures) << "the trace device's footprint is the texture's bytes";
+    f.t->scriptFootprint(4 * KiB);
+    const Reservation n = f.d().need(g);
+    EXPECT_GE(n.textures, of.textures);
+    EXPECT_EQ(n.scratch, of.scratch);
+    EXPECT_EQ(n.stream, of.stream);
+    EXPECT_EQ(n.readback, of.readback);
+    f.t->scriptFootprint(64 * KiB);
+    EXPECT_EQ(f.d().need(g).textures, 64 * KiB) << "a larger footprint is counted whole";
+    f.t->scriptFootprint(0);
+}
+
+// The device refusing a frame's memory part-way: what was made for it stays idle, so the admission waits, and the
+// reclaim step frees it under the pressure the refusal marked (counted), once. A wait while memory may come back
+// (whenRoom then calls); never when nothing can.
 TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhatCanComeBack) {
     Fixture f;
     Reservation r;
@@ -1786,12 +3203,21 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     {
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_TRUE(a.never) << "nothing under the budget can come back";
+        EXPECT_FALSE(a.never) << "the chunk made for it is idle, and the reclaim step can free it";
         EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     }
-    EXPECT_EQ(f.t->liveAllocations(), before);
-    EXPECT_EQ(f.t->badFrees(), 0u);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    EXPECT_EQ(f.t->liveAllocations(), before + 1) << "nothing is freed on the admitting thread";
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->liveAllocations(), before);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 1u);
+    EXPECT_EQ(f.t->badFrees(), 0u);
+    {
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        EXPECT_FALSE(a.frame);
+        EXPECT_TRUE(a.never) << "nothing under the budget, and nothing idle, can come back";
+    }
+    EXPECT_EQ(f.t->liveAllocations(), before);
     // With a frame held, a wait, woken when that frame's memory returns.
     f.t->refuseAllocationsAfter(~uint64_t(0));
     auto held = f.admit(4 * KiB);
@@ -1801,7 +3227,7 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     EXPECT_FALSE(a.never);
     EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     bool room = false;
-    f.d().frameBudget().whenRoom([&] { room = true; });
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { room = true; });
     f.t->refuseAllocationsAfter(~uint64_t(0));
     held->release();
     held.reset();
@@ -1826,13 +3252,95 @@ TEST(Budget, ADeviceRefusalOnAnEmptyChildWaitsForASiblingsMemory) {
     EXPECT_FALSE(x.never) << "the sibling's frame will finish and free device memory";
     EXPECT_NE(x.what.find("the device refused"), std::string::npos) << x.what;
     bool room = false;
-    a->whenRoom([&] { room = true; });
+    a->whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room) << "nothing has come back yet";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
+    held.frame->release();  // the frame finishes here, and its credit's callbacks run before release returns
+    held.frame.reset();
+    EXPECT_TRUE(room);
+    EXPECT_TRUE(f.d().admit(*a, r).frame);
+}
+
+// The window between a refusal and the caller's whenRoom: a release that passes in it is not lost.
+TEST(Budget, AReleaseBetweenARefusalAndWhenRoomIsNotLost) {
+    Fixture f;
+    Budget& b = f.d().frameBudget();
+    Admission held = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_TRUE(held.frame);
+    Admission x = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_FALSE(x.frame);
+    ASSERT_FALSE(x.never);
+    // The only frame there is finishes before the caller registers: no later release will come.
+    held.frame->release();
+    held.frame.reset();
+    bool room = false;
+    b.whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_TRUE(room) << "the waiter sleeps on a release it missed";
+    Admission again = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    EXPECT_TRUE(again.frame);
+    // A registration with nothing missed waits for the next release.
+    Admission y = f.d().admit(b, {40 * KiB, 0, 0, 0, {}});
+    ASSERT_FALSE(y.frame);
+    bool later = false;
+    b.whenRoom(y.roomEpoch, [&] { later = true; });
+    EXPECT_FALSE(later);
+    again.frame->release();
+    EXPECT_TRUE(later);
+}
+
+// A credit under one branch of the root wakes a waiter two levels down another branch (wakeAll's recursion): a device
+// refusal on a grandchild waits for a release under the root's other child.
+TEST(Budget, AReleaseUnderOneBranchWakesAWaiterOnAGrandchildOfTheOther) {
+    Fixture f;
+    Budget* jobs = f.d().frameBudget().child("jobs", 32 * KiB);
+    Budget* job = jobs->child("job", 16 * KiB);
+    Budget* other = f.d().frameBudget().child("other", 32 * KiB);
+    Reservation r;
+    r.scratch = 4 * KiB;
+    Admission held = f.d().admit(*other, r);
+    ASSERT_TRUE(held.frame) << held.what;
+    f.t->refuseAllocationsAfter(0);
+    Admission x = f.d().admit(*job, r);
+    ASSERT_FALSE(x.frame);
+    EXPECT_FALSE(x.never) << "the other branch's frame will free device memory";
+    bool room = false;
+    job->whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room);
     f.t->refuseAllocationsAfter(~uint64_t(0));
     held.frame->release();
     held.frame.reset();
-    f.d().finished();  // a device call: deferred callbacks run
-    EXPECT_TRUE(room);
-    EXPECT_TRUE(f.d().admit(*a, r).frame);
+    EXPECT_TRUE(room) << "the grandchild's waiter was not woken";
+    EXPECT_TRUE(f.d().admit(*job, r).frame);
+}
+
+// An admission that waits only for a surface its consumer holds is woken when the consumer releases it (no memory
+// returns then: the frame that held it was credited before).
+TEST(Budget, AnAdmissionWaitingForASurfaceIsWokenWhenItsConsumerReleasesIt) {
+    Fixture f;
+    auto s = f.t->surfaces(Format::R8Unorm, 16, 16, 1)[0];
+    auto frame = f.admit(1 * KiB, 0, 0, 0, {s});
+    Builder b;
+    const uint32_t slot = b.surface(Format::R8Unorm, 16, 16);
+    b.compute({{slot, W, kStageCompute}});
+    b.handOff({slot});
+    const PassGraph g = b.build();
+    auto r = f.record(frame, g, Bindings{{{nullptr, 0, s, 0}}});
+    ASSERT_NE(f.submitAll(r), 0u);
+    f.t->completeAll();
+    ASSERT_TRUE(s->give());
+    frame->release();  // its memory returns now, before the next admission waits
+    frame.reset();
+    ASSERT_EQ(s->state(), SurfaceState::ConsumerHeld);
+    const Reservation next{1 * KiB, 0, 0, 0, {s}};
+    Admission x = f.d().admit(f.d().frameBudget(), next);
+    ASSERT_FALSE(x.frame);
+    ASSERT_FALSE(x.never);
+    bool room = false;
+    f.d().frameBudget().whenRoom(x.roomEpoch, [&] { room = true; });
+    EXPECT_FALSE(room);
+    EXPECT_TRUE(s->released());
+    EXPECT_TRUE(room) << "the consumer's release woke nobody";
+    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), next).frame);
 }
 
 TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
@@ -1845,7 +3353,7 @@ TEST(Budget, AdmissionReservesWaitsAndRefusesWhatCouldNeverFit) {
     EXPECT_FALSE(a2.frame);
     EXPECT_FALSE(a2.never) << "wait";
     bool room = false;
-    b.whenRoom([&] { room = true; });
+    b.whenRoom(a2.roomEpoch, [&] { room = true; });
     auto a3 = f.d().admit(b, {1024 * KiB, 0, 0, 0, {}});
     EXPECT_TRUE(a3.never);
     a1.frame->release();
@@ -1875,10 +3383,11 @@ TEST(Budget, AFramesMemoryReturnsWhenItIsReleasedAndItsLastRecordingIsDone) {
     f.submitAll(r);
     frame->release();
     EXPECT_EQ(b.used(), 8 * KiB) << "the recording is not done";
-    const uint64_t live = f.t->liveAllocations();
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
     f.t->completeAll();
     EXPECT_EQ(b.used(), 0u);
-    EXPECT_LT(f.t->liveAllocations(), live);
+    EXPECT_EQ(f.t->framePool().idleChunks, f.t->framePool().chunks) << "its chunks went back to the frame pool";
+    EXPECT_GT(f.t->framePool().idleChunks, 0u);
 }
 
 TEST(Budget, AGraphThatNeedsMoreThanItsFrameHoldsIsRefusedUntilTheFrameGrows) {
@@ -1932,6 +3441,336 @@ TEST(Budget, AWaitingGrowthIsServedBeforeANewAdmission) {
     EXPECT_FALSE(f.d().admit(f.d().frameBudget(), {1 * KiB, 0, 0, 0, {}}).frame) << "the growth goes first";
     b->release();
     EXPECT_TRUE(granted);
+}
+
+// A frame whose growth waits is held by nothing of the device's: when its handles go it goes, the growth is refused,
+// and what it reserved comes back.
+TEST(Budget, AFrameWhoseGrowthWaitsGoesWithItsHandles) {
+    Fixture f;
+    auto b = f.admit(30 * KiB);
+    std::weak_ptr<Frame> gone;
+    struct Seen {
+        bool called = false, granted = true;
+        std::string why;
+    };
+    auto seen = std::make_shared<Seen>();  // the closure owns what it writes: it may be delivered late
+    {
+        auto a = f.admit(30 * KiB);
+        gone = a;
+        EXPECT_EQ(a->grow(1, 6 * KiB,
+                          [seen](bool ok, const std::string& w) {
+                              seen->called = true, seen->granted = ok, seen->why = w;
+                          }),
+                  Grow::Waiting);
+    }
+    EXPECT_TRUE(gone.expired()) << "the waiting growth holds its frame";
+    EXPECT_TRUE(f.d().admit(f.d().frameBudget(), {30 * KiB, 0, 0, 0, {}}).frame) << "its reservation did not come back";
+    // Its refusal is delivered by a call that runs callbacks (a destructor's wait for one).
+    b->release();
+    EXPECT_TRUE(seen->called);
+    EXPECT_FALSE(seen->granted);
+    EXPECT_NE(seen->why.find("released"), std::string::npos) << seen->why;
+}
+
+// ---- The frame pool (gpu.h, "Release") -------------------------------------------------------------------------------
+
+constexpr uint64_t MiB = 1024 * KiB;
+
+// One frame of `scratch` and `readback` bytes: admitted, a graph writing both recorded and submitted. Its frame is
+// released at once; its memory returns when the test completes its submission.
+Serial frameOf(Fixture& f, uint64_t scratch, uint64_t readback = 0) {
+    Reservation r;
+    r.scratch = scratch, r.readback = readback;
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (!a.frame) return 0;
+    Builder b;
+    const uint32_t s = b.scratch(scratch);
+    if (readback) b.compute({{s, W, kStageCompute}, {b.readback(readback), W, kStageCompute}});
+    else b.compute({{s, W, kStageCompute}});
+    auto rec = f.record(a.frame, b.build());
+    const Serial serial = f.submitAll(rec);
+    a.frame->release();
+    return serial;
+}
+
+TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
+    using detail::framepool::chunkSize;
+    EXPECT_EQ(chunkSize(1), 256u);
+    EXPECT_EQ(chunkSize(1 * MiB), 1 * MiB);
+    EXPECT_EQ(chunkSize(1 * MiB + 1), 1 * MiB + 128 * KiB);
+    EXPECT_EQ(chunkSize(3 * MiB), 3 * MiB);
+    EXPECT_EQ(chunkSize(3 * MiB + 1), 3 * MiB + 256 * KiB);
+    for (uint64_t b = 1 * MiB + 1; b < 64 * MiB; b = b * 9 / 7 + 4097) {
+        EXPECT_GE(chunkSize(b), b);
+        EXPECT_LE(chunkSize(b), b + b / 8 + detail::kAlign) << b;
+    }
+    DeviceOptions o;
+    o.budgets.frame = 16 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto a = f.admit(1 * MiB + 1);
+    ASSERT_TRUE(a);
+    EXPECT_EQ(a->reserved(), 1 * MiB + 128 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 1 * MiB + 128 * KiB);
+    a->release();
+    // A frame whose estimate differs a little takes the same chunk.
+    auto b = f.admit(1 * MiB + 100 * KiB);
+    ASSERT_TRUE(b);
+    EXPECT_EQ(f.t->framePool().made, 1u);
+    EXPECT_EQ(f.t->framePool().reused, 1u);
+}
+
+TEST(FramePool, ASteadyLoopMakesAndFreesNothingAfterWarmUp) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::AppleTile, o);
+    std::deque<Serial> inFlight;
+    uint64_t made = 0, freed = 0;
+    for (uint32_t i = 0; i < 400; ++i) {
+        // Three in flight, and a fourth admitted; the scratch estimate varies inside one size class.
+        inFlight.push_back(frameOf(f, 4 * MiB + (1 + i % 7) * 4 * KiB, 64 * KiB));
+        if (inFlight.size() > 3) {
+            ASSERT_TRUE(f.t->complete(inFlight.front()));
+            inFlight.pop_front();
+        }
+        if (i == 20) made = f.t->framePool().made, freed = f.t->framePool().freed;
+    }
+    EXPECT_EQ(f.t->framePool().made, made) << "the loop made chunks after its warm-up";
+    EXPECT_EQ(f.t->framePool().freed, freed) << "the loop freed chunks after its warm-up";
+    EXPECT_LE(made, 8u) << "four frames' worth, of two kinds";
+    f.t->completeAll();
+}
+
+TEST(FramePool, NeverHoldsMoreThanItsBudgetWhateverTheFramesSizes) {
+    DeviceOptions o;
+    o.budgets.frame = 12 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    uint32_t x = 12345;
+    auto next = [&] { return x = x * 1664525u + 1013904223u; };
+    std::deque<Serial> inFlight;
+    uint64_t admitted = 0;
+    for (uint32_t i = 0; i < 600; ++i) {
+        // Sizes over three doublings, so most frames find no idle chunk of their size.
+        const uint64_t scratch = 1 * MiB + (next() >> 8) % (7 * MiB);
+        Reservation r;
+        r.scratch = scratch;
+        Admission a = f.d().admit(f.d().frameBudget(), r);
+        if (!a.frame && inFlight.empty()) {
+            // At the bound with only idle chunks of other sizes: the owner of a device with no reclaim thread calls the
+            // reclaim step, which frees them (pressure), and the frame is admitted.
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_TRUE(f.d().reclaim());
+            a = f.d().admit(f.d().frameBudget(), r);
+            ASSERT_TRUE(a.frame) << "nothing in flight, nothing idle, and a frame that fits the budget waits: " << a.what;
+        }
+        if (!a.frame) {
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_TRUE(f.t->complete(inFlight.front()));
+            inFlight.pop_front();
+        } else {
+            ++admitted;
+            Builder b;
+            b.compute({{b.scratch(scratch), W, kStageCompute}});
+            auto rec = f.record(a.frame, b.build());
+            inFlight.push_back(f.submitAll(rec));
+            a.frame->release();
+        }
+        const auto p = f.t->framePool();
+        ASSERT_LE(p.bytes, p.limit) << "step " << i;
+        ASSERT_EQ(f.t->liveBytes(), p.bytes) << "the pool's account of what it holds, step " << i;
+        if (inFlight.size() > 4 || (next() & 3) == 0) {
+            if (!inFlight.empty()) {
+                ASSERT_TRUE(f.t->complete(inFlight.front()));
+                inFlight.pop_front();
+            }
+        }
+    }
+    EXPECT_GT(admitted, 300u);
+    EXPECT_GT(f.t->framePool().freed, 0u) << "the bound never had to free a chunk: the case says nothing";
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, f.t->framePool().freed) << "every free relieved pressure";
+    f.t->completeAll();
+}
+
+// Idle chunks are freed only by the reclaim step: never by a count of submissions, and at an idle point (no frame in
+// flight) down to the 16 MiB floor, the most recently used staying.
+TEST(FramePool, AnIdleChunkIsFreedOnlyAtAnIdlePointDownToTheFloor) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    // Eight frames of 4 MiB at once, then none: 32 MiB idle.
+    for (int i = 0; i < 8; ++i) frameOf(f, 4 * MiB);
+    f.t->completeAll();
+    EXPECT_EQ(f.t->framePool().idleBytes, 32 * MiB);
+    // However many submissions complete after, nothing is freed (the burst's surplus is not released into the frames
+    // that follow it).
+    for (uint32_t k = 0; k < 200; ++k) {
+        frameOf(f, 1 * KiB);
+        f.t->completeAll();
+    }
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    // With a frame in flight, the reclaim step trims nothing.
+    auto held = f.admit(4 * KiB);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    held->release();
+    held.reset();
+    // At an idle point: down to the floor, the most recently used kept.
+    ASSERT_TRUE(f.d().reclaim());
+    // Newest first while the floor holds them: the held frame's 4 KiB chunk, the small frames' 1 KiB one and three of
+    // the 4 MiB ones; the other five go.
+    const auto p = f.t->framePool();
+    EXPECT_EQ(p.freed, 5u);
+    EXPECT_EQ(p.idleBytes, 12 * MiB + 5 * KiB);
+    EXPECT_EQ(f.t->liveBytes(), p.bytes);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().pressureFrees, 0u);
+}
+
+// The device refusing a frame's chunk: nothing is freed on the admitting thread; the admission waits, the reclaim
+// step frees the idle chunks under the pressure it marked (counted), and the retried admission is served.
+TEST(FramePool, ADeviceRefusalIsAWaitAndTheReclaimStepFreesTheIdleChunks) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    frameOf(f, 6 * MiB);
+    f.t->completeAll();
+    EXPECT_EQ(f.t->framePool().idleBytes, 6 * MiB);
+    // Memory shared with others: room for 8 MiB of the device's in all.
+    f.t->capMemory(8 * MiB);
+    Reservation r;
+    r.scratch = 1 * MiB, r.readback = 4 * MiB;
+    Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_FALSE(a.never);
+    EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+    EXPECT_EQ(f.t->framePool().freed, 0u);
+    bool room = false;
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { room = true; });
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(room) << "the reclaim step's frees wake the waiter";
+    EXPECT_GE(detail::coreOf(f.d()).reclaimStats().pressureFrees, 1u);
+    a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(a.frame) << a.what;
+    a.frame->release();
+    // A frame the device cannot hold whatever is freed: it waits, and its chunks stay the pool's.
+    r.readback = 8 * MiB;
+    a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
+    EXPECT_EQ(f.t->liveBytes(), f.t->framePool().bytes);
+}
+
+// Every allocation the device refuses (a resident range, a product's memory), as a frame's chunk: refused, with
+// pressure marked; the reclaim step frees the idle chunks, and the retry is served (ruling 5: this replaces the
+// free-on-refusal on the allocating thread).
+TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceAreServedAfterTheReclaimStep) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    frameOf(f, 6 * MiB);
+    frameOf(f, 3 * MiB);
+    f.t->completeAll();
+    ASSERT_EQ(f.t->framePool().idleBytes, 9 * MiB);
+    // The device holds nothing more than these.
+    f.t->capMemory(f.t->liveBytes());
+    const uint64_t epoch = f.d().residentBudget().roomEpoch();
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * MiB, "range");
+    EXPECT_EQ(range->state(), RangeState::Refused);
+    EXPECT_EQ(f.t->framePool().idleChunks, 2u) << "nothing freed on the allocating thread";
+    bool room = false;
+    f.d().residentBudget().whenRoom(epoch, [&] { room = true; });
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(room);
+    EXPECT_EQ(f.t->framePool().idleChunks, 0u);
+    range = f.d().allocate(f.d().residentBudget(), 4 * MiB, "range");
+    EXPECT_NE(range->state(), RangeState::Refused);
+    auto staged = f.d().stage(range);
+    ASSERT_TRUE(staged);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 1 * MiB, {}, "component"}}, "product");
+    EXPECT_EQ(p->state(), ProductState::Empty);
+    // Nothing idle is left: a refusal now is the device's.
+    auto big = f.d().allocate(f.d().residentBudget(), 32 * MiB, "too big");
+    EXPECT_EQ(big->state(), RangeState::Refused);
+}
+
+// Frame-local textures stay placed between frames: a slot's image is kept where it sits in its chunk and bound again by
+// a later slot of the same place and description, told that its contents are dead (BackendImpl::reuseTexture), and two
+// shapes that alternate in one chunk cost images, not memory. A kept image is undefined at its next use: under the
+// poison mode its memory holds the pattern at binding, not what the other shape's image (sharing the range) or its own
+// last frame left there.
+TEST(FramePool, KeptImagesShareAChunkAndAreUndefinedAtTheirNextUse) {
+    DeviceOptions o;
+    o.poison = true, o.poisonPattern = 0xA5A5A5A5u;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto shape = [](Format fm, uint32_t w, uint32_t h) {
+        Builder b;
+        const uint32_t t = b.texture(kTexStorage | kTexSampled, fm, w, h);
+        b.compute({{t, W, kStageCompute}});
+        return b.build();
+    };
+    const PassGraph A = shape(Format::R32Uint, 32, 32), B = shape(Format::RGBA8Unorm, 16, 48);
+    // One frame of `g` (the same reservation each time, so the same chunk): the first words of its texture at binding,
+    // then the pass's write (the trace device's GPU is the test) of `word` over all of it.
+    auto frame = [&](const PassGraph& g, uint32_t word) {
+        auto fr = f.admit(0, 0, 0, 8 * KiB);
+        auto r = f.record(fr, g);
+        std::span<std::byte> bytes = f.t->bytes(*r, 0);
+        uint32_t first = 0;
+        if (bytes.size() >= 4) std::memcpy(&first, bytes.data(), 4);
+        for (size_t i = 0; i + 4 <= bytes.size(); i += 4) std::memcpy(bytes.data() + i, &word, 4);
+        EXPECT_NE(f.submitAll(r), 0u);
+        f.t->completeAll();
+        fr->release();
+        return first;
+    };
+    EXPECT_EQ(frame(A, 0x11111111u), o.poisonPattern);
+    EXPECT_EQ(frame(B, 0x22222222u), o.poisonPattern) << "B's image shares A's range: it starts from the pattern";
+    const auto warm = f.t->textures();
+    EXPECT_EQ(warm.made, 2u);
+    EXPECT_EQ(f.t->framePool().chunks, 1u) << "both shapes' images sit in one chunk";
+    for (uint32_t i = 0; i < 8; ++i) {
+        EXPECT_EQ(frame(i % 2 ? B : A, 0x30000000u + i), o.poisonPattern)
+            << "frame " << i << ": a kept image holds what the last frame left in its range";
+    }
+    const auto after = f.t->textures();
+    EXPECT_EQ(after.made, warm.made) << "alternating shapes made images once warm";
+    EXPECT_EQ(after.reused - warm.reused, 8u) << "each kept image bound again was told its contents are dead";
+    EXPECT_EQ(after.live, 2u);
+    EXPECT_EQ(f.t->framePool().chunks, 1u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().keptImages, 2u);
+    // The chunk's images go with it, at the reclaim step, before its memory.
+    f.t->capMemory(0);
+    {
+        Reservation big;
+        big.scratch = 32 * KiB;
+        EXPECT_FALSE(f.d().admit(f.d().frameBudget(), big).frame);  // refused: pressure
+    }
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->textures().live, 0u);
+    EXPECT_EQ(f.t->framePool().chunks, 0u);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().keptImages, 0u);
+}
+
+TEST(FramePool, AnArenaOfAnotherKindIsChargedToTheBudget) {
+    Fixture f;  // a frame budget of 64 KiB
+    auto frame = f.admit(8 * KiB);
+    Builder b;
+    b.compute({{b.scratch(1 * KiB), W, kStageCompute}, {b.readback(2 * KiB), W, kStageCompute}});
+    auto r = f.record(frame, b.build());
+    EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    EXPECT_EQ(frame->reserved(), 10 * KiB);
+    EXPECT_EQ(f.d().frameBudget().used(), 10 * KiB);
+    auto other = f.admit(54 * KiB);
+    Builder c;
+    c.compute({{c.scratch(1 * KiB), W, kStageCompute}, {c.texture(kTexStorage), W, kStageCompute}});
+    auto r2 = f.d().record(frame, c.build());
+    EXPECT_EQ(r2->state(), RecordingState::Refused);
+    EXPECT_NE(r2->refusal().find("grow it"), std::string::npos) << r2->refusal();
+    f.submitAll(r);
+    f.t->completeAll();
+    frame->release();
+    other->release();
+    EXPECT_EQ(f.d().frameBudget().used(), 0u);
+    EXPECT_EQ(f.t->framePool().bytes, 10 * KiB + 54 * KiB);
 }
 
 // ---- Refusal of memory: the dependent pass cannot be opened ---------------------------------------------------------
@@ -2066,6 +3905,33 @@ TEST(Uploads, ACopyThatFailsAfterItsRangeIsRetiredStillInvalidatesItsReader) {
         f.t->completeAll();
         EXPECT_EQ(c.outcome, Outcome::Invalidated) << retire;
     }
+}
+
+// A range a segment read while it was Uploading is held by that segment only until the segment settles: retired by its
+// owner afterwards, it goes back to its budget at once, though the recording's handle is still held.
+TEST(Uploads, ARetiredRangeASettledSegmentReadWhileUploadingIsNotHeldByTheRecording) {
+    Fixture f;
+    Budget& resident = f.d().residentBudget();
+    auto range = f.d().allocate(resident, 512, "lut");
+    auto staged = f.d().stage(range);
+    ASSERT_FALSE(staged->bytes().empty());
+    ASSERT_TRUE(staged->commit());
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), g.build());
+    ASSERT_TRUE(r->pin(range).ok());
+    const Serial s = f.submitAll(r);
+    ASSERT_NE(s, 0u);
+    f.t->completeAll();
+    ASSERT_EQ(f.d().wait(s).outcome, Outcome::Completed);
+    ASSERT_EQ(r->state(), RecordingState::Done);
+    EXPECT_EQ(resident.used(), 512u);
+    staged.reset();
+    range->retire();
+    range.reset();
+    EXPECT_EQ(resident.used(), 0u) << "the settled segment still held the retired range";
+    r.reset();
+    EXPECT_EQ(resident.used(), 0u);
 }
 
 TEST(Uploads, StagingMemoryRefusedLeavesTheRangeAllocatedAndAFailedCopyFailsItsReaders) {
@@ -2354,7 +4220,12 @@ TEST(Release, NothingOutlivesTheHandlesToIt) {
         auto r3 = f.record(f.admit(), m.build(), Bindings{{{q, 0, nullptr, 0}}});
     }
     f.t->completeAll();
-    EXPECT_EQ(f.t->liveAllocations(), before);
+    // What was let go while a frame was in flight waits on the retire list for the reclaim step (an idle point now).
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u);
+    ASSERT_TRUE(f.d().reclaim());
+    // Every allocation is gone but the frame pool's idle chunks, which no frame holds.
+    EXPECT_EQ(f.t->framePool().chunks, f.t->framePool().idleChunks);
+    EXPECT_EQ(f.t->liveAllocations(), before + f.t->framePool().idleChunks);
     EXPECT_EQ(f.d().frameBudget().used(), 0u);
     EXPECT_EQ(f.d().derivedBudget().used(), 0u);
 }
@@ -2406,6 +4277,103 @@ TEST(Release, ARecordingThatSubmittedNothingReleasesAtOnce) {
     EXPECT_EQ(r->state(), RecordingState::Dropped);
     EXPECT_EQ(frame->used(), 0u);
     EXPECT_EQ(f.submit(r, 0), 0u) << "what it had not submitted never has a serial";
+}
+
+// Delivered completions (gpu.h, Device::wait): the last kCompletionWindow serials keep their whole Completion, older
+// ones are answered from a watermark with their failures retained, and what the device holds stays bounded however
+// many submissions it delivers.
+namespace completions = detail::completions;
+
+// One submission of a small frame; completed at once, cleanly or with the device's verdict `what`.
+Serial oneSubmission(Fixture& f, bool failed = false, const std::string& what = {}) {
+    const Serial s = frameOf(f, 4 * KiB);
+    EXPECT_TRUE(f.t->complete(s, failed, what));
+    return s;
+}
+
+TEST(Completions, ASteadyLoopFarPastTheWindowHoldsAFixedWindowAndItsFailures) {
+    Fixture f;
+    const uint64_t n = 3 * completions::kWindow + 500;
+    detail::CompletionStats first;
+    for (uint64_t i = 0; i < n; ++i) {
+        // A verdict only on the failures: a clean end with a message is an error counted against it (M2).
+        const bool fail = i % 1000 == 999;
+        oneSubmission(f, fail, fail ? "verdict" : "");
+        const detail::CompletionStats st = detail::coreOf(f.d()).completions();
+        if (i == 10) first = st;
+        ASSERT_LE(st.held, completions::kWindow) << "at submission " << i;
+        ASSERT_LE(st.failuresHeld, completions::kFailures) << "at submission " << i;
+    }
+    const detail::CompletionStats last = detail::coreOf(f.d()).completions();
+    EXPECT_EQ(last.held, completions::kWindow);
+    EXPECT_EQ(last.capacity, first.capacity) << "the window grew";
+    EXPECT_EQ(last.failuresHeld, n / 1000) << "every failure is retained while the failures fit";
+    EXPECT_EQ(last.forgotten, 0u);
+}
+
+TEST(Completions, AnOldSerialIsAnsweredFromTheWatermarkAndItsFailureIsRetained) {
+    Fixture f;
+    const Serial ok = oneSubmission(f);
+    const Serial bad = oneSubmission(f, true, "the device's verdict");
+    for (uint64_t i = 0; i < completions::kWindow + 10; ++i) oneSubmission(f);
+    const Serial recent = oneSubmission(f, true, "recent");
+    ASSERT_LT(ok + completions::kWindow, f.d().finished()) << "the old serials are past the window";
+    // Within the window: the whole completion.
+    try {
+        f.d().wait(recent);
+        ADD_FAILURE() << "a failed recent serial waited cleanly";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.outcome, Outcome::Failed);
+        EXPECT_NE(std::string(e.what()).find("recent"), std::string::npos) << e.what();
+    }
+    // Past it: Completed, unless a retained failure, which keeps its outcome, count and first error.
+    const Completion c = f.d().wait(ok);
+    EXPECT_EQ(c.serial, ok);
+    EXPECT_EQ(c.outcome, Outcome::Completed);
+    try {
+        f.d().wait(bad);
+        ADD_FAILURE() << "an old failed serial waited cleanly";
+    } catch (const SubmissionFailed& e) {
+        EXPECT_EQ(e.serial, bad);
+        EXPECT_EQ(e.outcome, Outcome::Failed);
+        EXPECT_NE(std::string(e.what()).find("the device's verdict"), std::string::npos) << e.what();
+    }
+    Completion seen;
+    f.d().onComplete(bad, [&](const Completion& x) { seen = x; });
+    EXPECT_EQ(seen.serial, bad);
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_EQ(seen.errors, 1u);
+    // A mark's serial is answered the same way.
+    const Serial mk = f.d().mark();
+    EXPECT_EQ(f.d().wait(mk).outcome, Outcome::Completed);
+}
+
+TEST(Completions, ASerialAtOrBelowAForgottenFailureThrowsSerialForgotten) {
+    Fixture f;
+    const Serial early = oneSubmission(f);
+    std::vector<Serial> failed;
+    for (uint64_t i = 0; i < completions::kFailures + 2; ++i) failed.push_back(oneSubmission(f, true, "verdict"));
+    const Serial after = oneSubmission(f);
+    for (uint64_t i = 0; i < completions::kWindow; ++i) oneSubmission(f);
+    const detail::CompletionStats st = detail::coreOf(f.d()).completions();
+    EXPECT_EQ(st.forgotten, failed[1]) << "the two oldest failures were dropped";
+    EXPECT_EQ(st.failuresHeld, completions::kFailures);
+    for (Serial s : {early, failed[0], failed[1]}) {
+        try {
+            f.d().wait(s);
+            ADD_FAILURE() << "serial " << s << " was answered";
+        } catch (const SerialForgotten& e) {
+            EXPECT_EQ(e.serial, s);
+        } catch (const SubmissionFailed&) {
+            ADD_FAILURE() << "serial " << s << " was answered as failed";
+        }
+    }
+    EXPECT_THROW(f.d().wait(failed[2]), SubmissionFailed) << "the oldest retained failure";
+    EXPECT_EQ(f.d().wait(after).outcome, Outcome::Completed);
+    Completion seen;
+    f.d().onComplete(early, [&](const Completion& x) { seen = x; });
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("forgotten"), std::string::npos) << seen.what;
 }
 
 }  // namespace

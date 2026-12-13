@@ -54,17 +54,13 @@ struct SlotState {
     }
 };
 
-// The encoder a pass is recorded in on Metal: a render pass, and a native pass, is an encoder of its own; dispatches,
-// copies and fills share one compute encoder; a timestamp ends the encoder (it splits the command buffer); a hand-off
-// records nothing.
-Encoder encoderOf(const PassGraph& g, uint32_t p, bool& shareable) {
-    shareable = false;
-    switch (g.passes[p].kind) {
-        case PassKind::Render: return Encoder::Render;
-        case PassKind::Native: return nativeIsRender(g, p) ? Encoder::Render : Encoder::Compute;
-        case PassKind::Compute:
-        case PassKind::Copy:
-        case PassKind::Fill: shareable = true; return Encoder::Compute;
+// The encoder a pass is recorded in on Metal, from the public decision (pass_graph.h, encoderUseOf).
+Encoder encoderOf(EncoderUse u, bool& shareable) {
+    shareable = u == EncoderUse::SharesCompute;
+    switch (u) {
+        case EncoderUse::OwnRender: return Encoder::Render;
+        case EncoderUse::OwnCompute:
+        case EncoderUse::SharesCompute: return Encoder::Compute;
         default: return Encoder::None;
     }
 }
@@ -112,9 +108,10 @@ std::shared_ptr<const Derivation> derive(const PassGraph& g, Api api) {
             const PassDecl& pd = g.passes[p];
             if (api == Api::Metal) {
                 bool shareable = false;
-                const Encoder e = encoderOf(g, p, shareable);
+                const EncoderUse use = encoderUseOf(g, p, DeviceClass::AppleTile);
+                const Encoder e = encoderOf(use, shareable);
                 if (e == Encoder::None) {
-                    if (pd.kind == PassKind::Timestamp) open = false;
+                    if (use == EncoderUse::EndsEncoder) open = false;
                 } else if (!(open && shareable && openShareable)) {
                     ps.beginsEncoder = true;
                     ps.encoder = e;

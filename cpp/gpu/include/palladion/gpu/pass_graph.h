@@ -13,6 +13,8 @@
 // ("Synchronisation").
 #pragma once
 
+#include "palladion/gpu/device_class.h"
+
 #include <compare>
 #include <cstddef>
 #include <cstdint>
@@ -221,6 +223,20 @@ std::string validate(const PassGraph&);
 std::string validate(const PassGraph&, const GraphLabels&);
 
 // Whether a Native pass is a render encoder (any use at a vertex, fragment, target or tile stage) or a compute one.
+// Call it: its definition may change, and a copy of it is not kept in step.
 bool nativeIsRender(const PassGraph&, uint32_t pass);
+
+// How a pass is recorded into encoders on a device class. The derivation decides its encoder boundaries with this
+// function, so ask it rather than copy it: a copy is not kept in step. Within a list (a command buffer: every list
+// starts with no encoder open), on AppleTile:
+//  - SharesCompute (Compute, Copy, Fill): joins the compute encoder open before it when that one was opened by a
+//    SharesCompute pass, and opens one otherwise;
+//  - OwnCompute (a Native pass with no rasterised use) and OwnRender (a Render pass, or a Native pass with one,
+//    nativeIsRender): an encoder of its own, which no later pass joins;
+//  - EndsEncoder (Timestamp): ends the open encoder (it splits the command buffer); the next pass opens one;
+//  - Nothing (HandOff): records nothing, and leaves an open encoder open.
+// On VulkanCore every pass is NoEncoders: a list is one command buffer with no encoders, and a pass costs no boundary.
+enum class EncoderUse : uint8_t { NoEncoders, SharesCompute, OwnCompute, OwnRender, EndsEncoder, Nothing };
+EncoderUse encoderUseOf(const PassGraph&, uint32_t pass, DeviceClass);
 
 }  // namespace palladion::gpu
