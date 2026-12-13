@@ -6,7 +6,6 @@
 #include <cstdio>
 #include <limits>
 #include <map>
-#include <optional>
 #include <memory>
 #include <string>
 #include <tuple>
@@ -221,23 +220,6 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
   std::map<std::tuple<std::size_t, std::uint32_t, std::int64_t>, bool> taken_now;  // (run, read, interval)
   std::vector<std::pair<std::uint32_t, std::uint32_t>> reached;
 
-  // A box read over a curve whose partial trim is under a warp at that instant (scene.h
-  // EvaluatedPath::Refusal): the curve, refused as its draw would be. Set by `take`.
-  std::optional<std::uint32_t> under_warp;
-  auto box_under_warp = [&](const EvaluatedScene& sc, std::uint32_t r) -> std::optional<std::uint32_t> {
-    const auto& x = e.read_entries[r];
-    if (x.channel != S::ReadChannel::AnchorBox && x.channel != S::ReadChannel::PointsBox) return std::nullopt;
-    std::vector<std::uint32_t> stack{x.node};
-    while (!stack.empty()) {
-      const std::uint32_t m = stack.back();
-      stack.pop_back();
-      const auto& path = sc.nodes[m].geometry.path;
-      if (path && !path->complete && path->refusal == EvaluatedPath::Refusal::TrimUnderWarp) return m;
-      stack.insert(stack.end(), e.children[m].begin(), e.children[m].end());
-    }
-    return std::nullopt;
-  };
-
   // Read r's value in state `st` at frame f: the steps it waits for run there first.
   auto take = [&](StateScene& st, std::int64_t f, bool left_limit, std::uint32_t r, const Run& reader) {
     const Leave leave = left_limit ? Leave{f, true, false, false} : Leave{f, false, false, true};
@@ -264,7 +246,6 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
       }
     const std::uint32_t one[1] = {r};
     e.take_reads(one, *st.scene, activation);
-    if (!under_warp) under_warp = box_under_warp(*st.scene, r);
     return st.scene->reads[r];
   };
 
@@ -338,17 +319,6 @@ std::optional<std::vector<Bake>> run_step_bakes(const SceneEvaluator& evaluator,
             reads[r] = take(*prev, k - 1, false, r, run);
           }
           if (defect(run, k)) return std::nullopt;
-          if (under_warp && !run.refused) {
-            run.refused = refused = true;
-            ir::Diagnostic& diag = at_clip(
-                d, ir::code("PLOT_TRIM_UNDER_WARP"), comp, p,
-                subject(comp, p.node, p.property) + ": the StepClip at " + written_at(comp, p.track, p.clip) +
-                    " reads the box of " + node_name(comp, *under_warp) + " at frame " + std::to_string(k) +
-                    ", a curve whose partial trim is under a warp: the trim is measured on the curve's parameter, "
-                    "which a warp does not keep");
-            diag.time_start = e.grid.frame_start(k);
-          }
-          under_warp.reset();
         }
         // Progress, the previous sample, elapsed seconds and the frame period (package.fbs StepClip).
         const std::int64_t local = e.grid.frame_start(k) - run.clip->start;
