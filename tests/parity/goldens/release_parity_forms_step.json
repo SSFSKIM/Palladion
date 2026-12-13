@@ -7980,6 +7980,1062 @@
     "x",
     "y"
    ],
+   "calls": "||||||||||||||||||||R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;20:c:0.0.0;20:c=:0.0",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=1 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;20:c:0.0.0;20:c=:0.0",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=1 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=1), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;7:c:0.0.0",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZnJPwivM2Qd0f+/MjMzMzMz0z/2du0S0oD/v5iZmZmZmdk/dMXh7Nrg/r8AAAAAAADgP8A3VkQotf2/NDMzMzMz4z/afgOaQb/7v2ZmZmZmZuY/RG7jVCEC+b+amZmZmZnpPz2mMe+ZA/a/zMzMzMzM7D9/nesNxYDzvwAAAAAAAPA/WIn09xfT8b+amZmZmZnxP1loPA6r3fC/MzMzMzMz8z9/6B7u513wv83MzMzMzPQ/H+CfrZke8L/NzMzMzMz0PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NDMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZnJPwivM2Qd0f+/MjMzMzMz0z/2du0S0oD/v5iZmZmZmdk/dMXh7Nrg/r8AAAAAAADgP8A3VkQotf2/NDMzMzMz4z/afgOaQb/7v2ZmZmZmZuY/RG7jVCEC+b+amZmZmZnpPz2mMe+ZA/a/zMzMzMzM7D9/nesNxYDzvwAAAAAAAPA/WIn09xfT8b+amZmZmZnxP1loPA6r3fC/MzMzMzMz8z9/6B7u513wv83MzMzMzPQ/H+CfrZke8L/NzMzMzMz0PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NDMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZnJPwivM2Qd0f+/MjMzMzMz0z/2du0S0oD/v5iZmZmZmdk/dMXh7Nrg/r8AAAAAAADgP8A3VkQotf2/NDMzMzMz4z/afgOaQb/7v2ZmZmZmZuY/RG7jVCEC+b+amZmZmZnpPz2mMe+ZA/a/zMzMzMzM7D9/nesNxYDzvwAAAAAAAPA/WIn09xfT8b+amZmZmZnxP1loPA6r3fC/MzMzMzMz8z9/6B7u513wv83MzMzMzPQ/H+CfrZke8L/NzMzMzMz0PwAAAAAAAPC/Z2ZmZmZm9j8AAAAAAADwvwEAAAAAAPg/AAAAAAAA8L+bmZmZmZn5PwAAAAAAAPC/NDMzMzMz+z8AAAAAAADwv87MzMzMzPw/AAAAAAAA8L9oZmZmZmb+PwAAAAAAAPC/AQAAAAAAAEAAAAAAAADwv87MzMzMzABAAAAAAAAA8L+bmZmZmZkBQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "|||||||R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "-------uuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=1 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(1), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;7:c:0.0.0",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCbmZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwJqZmZmZmek/j+KKAS34/7/NzMzMzMzsPwivM2Qd0f+/AAAAAAAA8D/2du0S0oD/v5qZmZmZmfE/dMXh7Nrg/r80MzMzMzPzP8A3VkQotf2/zszMzMzM9D/afgOaQb/7v2dmZmZmZvY/RG7jVCEC+b8BAAAAAAD4Pz2mMe+ZA/a/mpmZmZmZ+T9/nesNxYDzvzQzMzMzM/s/WIn09xfT8b/OzMzMzMz8P1loPA6r3fC/Z2ZmZmZm/j9/6B7u513wvwAAAAAAAABAH+CfrZke8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCbmZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwJqZmZmZmek/j+KKAS34/7/NzMzMzMzsPwivM2Qd0f+/AAAAAAAA8D/2du0S0oD/v5qZmZmZmfE/dMXh7Nrg/r80MzMzMzPzP8A3VkQotf2/zszMzMzM9D/afgOaQb/7v2dmZmZmZvY/RG7jVCEC+b8BAAAAAAD4Pz2mMe+ZA/a/mpmZmZmZ+T9/nesNxYDzvzQzMzMzM/s/WIn09xfT8b/OzMzMzMz8P1loPA6r3fC/Z2ZmZmZm/j9/6B7u513wvwAAAAAAAABAH+CfrZke8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCbmZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwJqZmZmZmek/j+KKAS34/7/NzMzMzMzsPwivM2Qd0f+/AAAAAAAA8D/2du0S0oD/v5qZmZmZmfE/dMXh7Nrg/r80MzMzMzPzP8A3VkQotf2/zszMzMzM9D/afgOaQb/7v2dmZmZmZvY/RG7jVCEC+b8BAAAAAAD4Pz2mMe+ZA/a/mpmZmZmZ+T9/nesNxYDzvzQzMzMzM/s/WIn09xfT8b/OzMzMzMz8P1loPA6r3fC/Z2ZmZmZm/j9/6B7u513wvwAAAAAAAABAH+CfrZke8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;7:c:0.0.0;20:c=:0.1",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2R0L2|L2|L2|L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;7:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555544444444444444444444444",
+   "marks": "cccccccuuuuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=1 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=1), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/j+KKAS34/7+YmZmZmZm5PwivM2Qd0f+/mJmZmZmZuT/2du0S0oD/v5iZmZmZmbk/dMXh7Nrg/r+gmZmZmZm5P8A3VkQotf2/oJmZmZmZuT/afgOaQb/7v5CZmZmZmbk/RG7jVCEC+b+gmZmZmZm5Pz2mMe+ZA/a/kJmZmZmZuT9/nesNxYDzv6CZmZmZmbk/WIn09xfT8b+gmZmZmZm5P1loPA6r3fC/kJmZmZmZuT9/6B7u513wv6CZmZmZmbk/H+CfrZke8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
    "calls": "|||||||||||||||||||||||||R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
    "flag_events": "0:s:0.0;0:s=:0.0.1;25:c:0.0.1;25:c=:0.0",
    "flags": "55555555555555555555555554444444444",
@@ -15931,6 +16987,1062 @@
    ],
    "rows": {
     "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAAz9EW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANp+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;20:c:0.0.0;20:c=:0.0",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over H with y's move inside d=2 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;20:c:0.0.0;20:c=:0.0",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;20:c:0.0.0;20:c=:0.0;20:c=:0.1",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||||||||||||R0R0R0R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0;0:s=:0.0.0;0:s=:0.1;0:s=:0.2;20:c:0.0.0;20:c=:0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555555555555554444444444",
+   "marks": "--------------------uuuuuuuuuu",
+   "name": "9w retimed AnimationGroup over L with y's move inside d=2 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "AnimationGroup(Indicate(x, run_time=2), y.animate(run_time=3).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAcimuOizu/78AAAAAAAAAAAivM2Qd0f+/AAAAAAAAAACAF+ERGKL/vwAAAAAAAAAA0NEW2eRW/78AAAAAAAAAAHTF4eza4P6/AAAAAAAAAACndgsI6Cz+vwAAAAAAAAAAxJu95m4m/b8AAAAAAAAAANx+A5pBv/u/AAAAAAAAAADCWc4QZvz5vwAAAAAAAAAAAAAAAAAA+L8AAAAAAAAAAD2mMe+ZA/a/AAAAAAAAAAAkgfxlvkD0vwAAAAAAAAAAPGRCGZHZ8r8AAAAAAAAAAFiJ9PcX0/G/AAAAAAAAAACMOh4TJR/xvwAAAAAAAAAALy7pJhup8L8AAAAAAAAAAH/oHu7nXfC/AAAAAAAAAAD6UMyb4i7wvwAAAAAAAAAAjdZRxdMR8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;10:c:0.0.0",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCcmZmZmZnJPwivM2Qd0f+/NjMzMzMz0z/Q0RbZ5Fb/v5qZmZmZmdk/p3YLCOgs/r8BAAAAAADgP9p+A5pBv/u/MzMzMzMz4z8AAAAAAAD4v2dmZmZmZuY/JIH8Zb5A9L+bmZmZmZnpP1iJ9PcX0/G/zczMzMzM7D8vLukmG6nwvwAAAAAAAPA/+lDMm+Iu8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCcmZmZmZnJPwivM2Qd0f+/NjMzMzMz0z/Q0RbZ5Fb/v5qZmZmZmdk/p3YLCOgs/r8BAAAAAADgP9p+A5pBv/u/MzMzMzMz4z8AAAAAAAD4v2dmZmZmZuY/JIH8Zb5A9L+bmZmZmZnpP1iJ9PcX0/G/zczMzMzM7D8vLukmG6nwvwAAAAAAAPA/+lDMm+Iu8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCcmZmZmZnJPwivM2Qd0f+/NjMzMzMz0z/Q0RbZ5Fb/v5qZmZmZmdk/p3YLCOgs/r8BAAAAAADgP9p+A5pBv/u/MzMzMzMz4z8AAAAAAAD4v2dmZmZmZuY/JIH8Zb5A9L+bmZmZmZnpP1iJ9PcX0/G/zczMzMzM7D8vLukmG6nwvwAAAAAAAPA/+lDMm+Iu8L8AAAAAAADwPwAAAAAAAPC/mpmZmZmZ8T8AAAAAAADwvzQzMzMzM/M/AAAAAAAA8L/OzMzMzMz0PwAAAAAAAPC/aGZmZmZm9j8AAAAAAADwvwIAAAAAAPg/AAAAAAAA8L+cmZmZmZn5PwAAAAAAAPC/NjMzMzMz+z8AAAAAAADwv9DMzMzMzPw/AAAAAAAA8L9qZmZmZmb+PwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "||||||||||R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "----------uuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over H with y's move inside d=2 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(AnimationGroup(Wait(2), group=x), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;10:c:0.0.0",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwJqZmZmZmfE/AAAAAAAAAMA0MzMzMzPzPwivM2Qd0f+/zszMzMzM9D/Q0RbZ5Fb/v2dmZmZmZvY/p3YLCOgs/r8BAAAAAAD4P9p+A5pBv/u/mpmZmZmZ+T8AAAAAAAD4vzQzMzMzM/s/JIH8Zb5A9L/OzMzMzMz8P1iJ9PcX0/G/Z2ZmZmZm/j8vLukmG6nwvwAAAAAAAABA+lDMm+Iu8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwJqZmZmZmfE/AAAAAAAAAMA0MzMzMzPzPwivM2Qd0f+/zszMzMzM9D/Q0RbZ5Fb/v2dmZmZmZvY/p3YLCOgs/r8BAAAAAAD4P9p+A5pBv/u/mpmZmZmZ+T8AAAAAAAD4vzQzMzMzM/s/JIH8Zb5A9L/OzMzMzMz8P1iJ9PcX0/G/Z2ZmZmZm/j8vLukmG6nwvwAAAAAAAABA+lDMm+Iu8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwJmZmZmZmbk/AAAAAAAAAMCamZmZmZnJPwAAAAAAAADANDMzMzMz0z8AAAAAAAAAwJqZmZmZmdk/AAAAAAAAAMAAAAAAAADgPwAAAAAAAADANDMzMzMz4z8AAAAAAAAAwGdmZmZmZuY/AAAAAAAAAMCamZmZmZnpPwAAAAAAAADAzczMzMzM7D8AAAAAAAAAwJqZmZmZmfE/AAAAAAAAAMA0MzMzMzPzPwivM2Qd0f+/zszMzMzM9D/Q0RbZ5Fb/v2dmZmZmZvY/p3YLCOgs/r8BAAAAAAD4P9p+A5pBv/u/mpmZmZmZ+T8AAAAAAAD4vzQzMzMzM/s/JIH8Zb5A9L/OzMzMzMz8P1iJ9PcX0/G/Z2ZmZmZm/j8vLukmG6nwvwAAAAAAAABA+lDMm+Iu8L8AAAAAAAAAQAAAAAAAAPC/zczMzMzMAEAAAAAAAADwv5qZmZmZmQFAAAAAAAAA8L9nZmZmZmYCQAAAAAAAAPC/NDMzMzMzA0AAAAAAAADwvwEAAAAAAARAAAAAAAAA8L/OzMzMzMwEQAAAAAAAAPC/m5mZmZmZBUAAAAAAAADwv2hmZmZmZgZAAAAAAAAA8L81MzMzMzMHQAAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;10:c:0.0.0;20:c=:0.1",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=1 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=1 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(1), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=2 + L bare d=1 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=1)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
+    "shape": [
+     30,
+     2
+    ]
+   },
+   "write": "step"
+  },
+  {
+   "add": [
+    "x",
+    "y"
+   ],
+   "calls": "p0p0p0|l3l3l3|l3l3l3|l4l4l4|l2l2l2|l2l2l2|l5l5l5|l2l2l2|l2l2l2|l2l2l2|l2l2l2R0L2|L5|L5|L1|L5|L1|L5|L5|L1|L5|R0R0A0W0P0|L3|L3|L4|L2|L2|L5|L2|L2|L2",
+   "flag_events": "0:s:0.0.0;0:s=:0.1;0:s=:0.2;10:c:0.0.0;20:c=:0.1;20:c=:0.2",
+   "flags": "555555555544444444444444444444",
+   "marks": "ccccccccccuuuuuuuuuuuuuuuuuuuu",
+   "name": "9w retimed Succession over L with y's move inside d=2 + H bare d=2 + L bare d=2 | step",
+   "objects": [
+    "x",
+    "y"
+   ],
+   "plays": [
+    [
+     "Succession(Indicate(x, run_time=2), y.animate(run_time=2).shift(RIGHT), run_time=2)",
+     "AnimationGroup(Wait(2), group=x)",
+     "Indicate(x, run_time=2)"
+    ]
+   ],
+   "rows": {
+    "f64le": "AAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwAAAAAAAAAAAAAAAAAAAAMAAAAAAAAAAAAAAAAAAAADAAAAAAAAAAAAAAAAAAAAAwJiZmZmZmbk/AAAAAAAAAMCgmZmZmZm5PwivM2Qd0f+/oJmZmZmZuT/Q0RbZ5Fb/v5CZmZmZmbk/p3YLCOgs/r+gmZmZmZm5P9p+A5pBv/u/kJmZmZmZuT8AAAAAAAD4v6CZmZmZmbk/JIH8Zb5A9L+gmZmZmZm5P1iJ9PcX0/G/kJmZmZmZuT8vLukmG6nwv6CZmZmZmbk/+lDMm+Iu8L8AAAAAAAAAAAAAAAAAAPC/mpmZmZmZuT8AAAAAAADwv5qZmZmZmck/AAAAAAAA8L80MzMzMzPTPwAAAAAAAPC/mpmZmZmZ2T8AAAAAAADwvwAAAAAAAOA/AAAAAAAA8L80MzMzMzPjPwAAAAAAAPC/Z2ZmZmZm5j8AAAAAAADwv5qZmZmZmek/AAAAAAAA8L/NzMzMzMzsPwAAAAAAAPC/",
     "shape": [
      30,
      2

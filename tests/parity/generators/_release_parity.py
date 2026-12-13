@@ -1,11 +1,12 @@
 """The release-parity grid (C3 V10, for head 1's hold check and V3's `release_parity`, 2026-12-13): scenes composed
 of a frozen holder of x, a live play on x and a move of another object, in every pairing and triple, each member bare,
 as a `Succession`'s first or last member and inside a group, at two durations, with V5's further forms, each scene
-played through the pinned release's own loop. Its five goldens are written by `release_parity_floor_step.py`,
-`release_parity_floor_argument.py`, `release_parity_forms_step.py`, `release_parity_forms_argument.py` and
+played through the pinned release's own loop. Its six goldens are written by `release_parity_floor_step.py`,
+`release_parity_floor_argument.py`, `release_parity_forms_step.py`, `release_parity_forms_argument.py`,
 `release_parity_back_to_back.py` (the floor and the forms split by the updater's write, so each file stays under the
-README's 1 MB), and `release_parity_exemption.py` (a top-level live animation of each live class with writes it does not
-make itself, the cases that reach head 1's one exemption); this module holds the grid and the runner. Runs under the pinned release's venv, never in a test:
+README's 1 MB) and `release_parity_exemption.py` (a top-level live animation of each live class with writes it does
+not make itself, the cases that reach head 1's one exemption); this module holds the grid and the runner. Runs under
+the pinned release's venv, never in a test:
 
     ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/release_parity_floor_step.py
 
@@ -17,13 +18,15 @@ several members a `Parallel`. The release side plays each list with `Scene.play`
 `self.wait(1, frozen_frame=False)`.
 
 The objects: x = Dot() at the origin, y = Dot((-2, -1, 0)), z = Dot((1, 1, 0)) (with x in `VGroup(x, z)`), w =
-Dot((0, -2, 0)); `add` lists those on the scene before the first play (x is left off where a member introduces it).
+Dot((0, -2, 0)); `add` lists those on the scene before the first play (x is left off for the form-4 introducer,
+`AnimationGroup(FadeIn(x), Wait(d))`; the exemption cases' top-level `FadeIn(x)` plays on an x already added).
 The updater, attached to x before the first play (`write`):
 - `step`: `lambda m, dt: m.shift(RIGHT * dt)`, a stateful write of x's position; the value is x's centre x;
 - `argument`: `x.other = w`, `lambda m, dt: m.other.shift(RIGHT * dt)`, a write through the argument to another
   object; the value is w's centre x;
-- `stroke`: `lambda m, dt: m.set_stroke(width=m.get_stroke_width() + dt)`, a stateful write of a property `.animate`
-  does not write (with `x.animate` only); the value is x's stroke width.
+- `stroke`: `lambda m, dt: m.set_stroke(width=m.get_stroke_width() + dt)`, a stateful write of a property none of
+  Indicate, FadeIn, FadeOut and `.animate.shift` writes (with form 2's `.animate` and in the exemption cases); the
+  value is x's stroke width.
 
 Per drawn frame k (10 fps; the scene time is k / 10), as holder_ends.py records it (the V5 head-1 runs' ledger), and
 with what V5's comparator and V3's read need (C3, 2026-12-13):
@@ -107,6 +110,16 @@ def form_variants():
             (f"9 retimed Succession over L d={d}", f"Succession({l_}, Wait(2), run_time=2)", WRITES, False),
             (f"9 retimed AnimationGroup over H d={d}", f"AnimationGroup({h}, Wait(3), run_time=2)", WRITES, False),
             (f"9 retimed AnimationGroup over L d={d}", f"AnimationGroup({l_}, Wait(3), run_time=2)", WRITES, False),
+            # the retiming's witness (the second high read): y's move inside the retimed wrapper, so a build that
+            # ignores the remap shows in y.x (crossed without M, which would animate y twice)
+            (f"9w retimed AnimationGroup over H with y's move inside d={d}",
+             f"AnimationGroup({h}, y.animate(run_time=3).shift(RIGHT), run_time=2)", WRITES, False),
+            (f"9w retimed AnimationGroup over L with y's move inside d={d}",
+             f"AnimationGroup({l_}, y.animate(run_time=3).shift(RIGHT), run_time=2)", WRITES, False),
+            (f"9w retimed Succession over H with y's move inside d={d}",
+             f"Succession({h}, y.animate(run_time=2).shift(RIGHT), run_time=2)", WRITES, False),
+            (f"9w retimed Succession over L with y's move inside d={d}",
+             f"Succession({l_}, y.animate(run_time=2).shift(RIGHT), run_time=2)", WRITES, False),
         ]
     out.append(("5 a hold too short to take a frame", "AnimationGroup(Wait(0.01), group=x)", WRITES, False))
     return out
@@ -125,9 +138,10 @@ def forms_cases(writes=("step", "argument", "stroke")):
     out = []
     for label, text, ws, intro in form_variants():
         f = (label, text)
+        kinds = ("H", "L") if label.startswith("9w") else tuple(CORE)
         plays = [[f]]
-        plays += [[f, b] for k in CORE for b in B[k]]
-        plays += [[f, *p] for ks in (("H", "L"), ("H", "M"), ("L", "M")) for p in itertools.product(B[ks[0]], B[ks[1]])]
+        plays += [[f, b] for k in kinds for b in B[k]]
+        plays += [[f, *p] for ks in itertools.combinations(kinds, 2) for p in itertools.product(B[ks[0]], B[ks[1]])]
         out += [case([p], wr, introduces=intro) for p in plays for wr in ws if wr in writes]
     return out
 
