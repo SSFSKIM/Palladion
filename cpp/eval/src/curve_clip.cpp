@@ -251,6 +251,20 @@ bool may_close(const curve::Affine& s, double fx, double fy, double lx, double l
   return curve::manim_points_equal_2d(moved_first[0], moved_first[1], moved_last[0], moved_last[1]);
 }
 
+/// Whether the stroker closes an open run from `a` to `b` at a draw that writes each point less `q0`
+/// narrowed to float32, through `map`: curve::stroker_closures on the two ends alone, which is all
+/// its test reads of an open run. False where an end less q0 does not hold in float32 (the draw
+/// would leave it out).
+bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, const curve::Affine& map,
+                const std::array<double, 2>& q0) {
+  const double ax = a[0] - q0[0], ay = a[1] - q0[1], bx = b[0] - q0[0], by = b[1] - q0[1];
+  if (!f32(ax, ay) || !f32(bx, by)) return false;
+  const curve::Verb verbs[2] = {curve::Verb::Move, curve::Verb::Line};
+  const curve::Point points[2] = {{float(ax), float(ay)}, {float(bx), float(by)}};
+  const std::vector<curve::SubpathClosure> r = curve::stroker_closures(curve::Path::from(verbs, points), map);
+  return r.size() == 1 && r[0].closes;
+}
+
 /// The stroker's closure of the subpath of `path` from point `sub` to point `end` (exclusive) as the
 /// uncut draw reaches it: narrowed as the snapshot narrows it (narrowed_path), then
 /// curve::stroker_closures through `to_scene`. Nothing where the narrowing does not keep it as one
@@ -280,6 +294,11 @@ std::optional<bool> uncut_closes(const EvaluatedPath& path, std::size_t sub, std
 struct SeamClosing {
   std::uint32_t added = 0, last_run = 0;
   bool welded = false;
+  /// The run the closed form ends with is one the closing made of three points or more: the
+  /// joined run (welded), or the open form's last run with the closing piece after it (one verb
+  /// added). The stroker tests its ends as a subpath's (issue #257), so the closed form is written
+  /// only where they do not pass (CutSeam::closed_run0).
+  bool run_tested() const { return welded || added == 1; }
 };
 SeamClosing seam_closing(const CutSeam& s) {
   SeamClosing c{0, s.open_last_run, false};
@@ -489,14 +508,33 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     r.from_first = runs && from_first;
     r.pen = pen;
     r.closing_tried = std::memcmp(&pts[2 * sub], &pts[2 * end - 2], 2 * sizeof(double)) != 0;
+    std::size_t closing_drops = 0;  // the closing piece's, counted where it is written
     if (r.closing_tried)
-      if (const auto c = decide(lx, ly, code_last, fx, fy, code_first, r.joined ? grown_box_drops : nullptr)) {
+      if (const auto c = decide(lx, ly, code_last, fx, fy, code_first, grown_box_drops ? &closing_drops : nullptr)) {
         r.has_closing = true;
         r.closing_move = !pen || c->cut0;
         r.closing_cut1 = c->cut1;
         r.closing0 = c->p0;
         r.closing1 = c->p1;
       }
+    // The run the closed form ends with, where the closing makes it (SeamClosing::run_tested): its
+    // start (the closing piece's, where that starts a run, else the open form's last run's) and its
+    // end (the first run's, where it is joined to it, else the closing piece's). Where the stroker
+    // closes it, it would draw a chord between two cuts on the box: the subpath is written open.
+    const SeamClosing sc = seam_closing(r);
+    if (sc.run_tested()) {
+      const auto at = [&](std::size_t k) { return std::array<double, 2>{out->points[2 * k], out->points[2 * k + 1]}; };
+      r.closed_run0 = sc.last_run == r.open_verbs ? r.closing0 : at(sub_out + r.open_last_run);
+      if (sc.welded) {
+        std::size_t k = sub_out + 1, open_end = sub_out + r.open_verbs;
+        while (k < open_end && out->verbs[k] != std::uint8_t(S::PathVerb::MoveTo)) ++k;
+        r.closed_run1 = at(k - 1);
+      } else {
+        r.closed_run1 = r.closing1;
+      }
+      if (r.joined && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0})) r.joined = false;
+    }
+    if (r.joined && grown_box_drops) *grown_box_drops += closing_drops;
     if (r.joined) {
       close_seam(out->verbs, out->points, sub_out, r);
       rebound = true;
@@ -570,12 +608,27 @@ EvaluatedPath recut_seams(const EvaluatedPath& cut, std::span<const CutSeam> sea
 }
 
 bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const std::array<double, 2>& q0) {
-  const double fx = s.first[0] - q0[0], fy = s.first[1] - q0[1], lx = s.last[0] - q0[0], ly = s.last[1] - q0[1];
-  if (!f32(fx, fy) || !f32(lx, ly)) return false;  // the re-based narrowing would leave the end out
-  const curve::Verb verbs[2] = {curve::Verb::Move, curve::Verb::Line};
-  const curve::Point points[2] = {{float(fx), float(fy)}, {float(lx), float(ly)}};
-  const std::vector<curve::SubpathClosure> r = curve::stroker_closures(curve::Path::from(verbs, points), scene_map);
-  return r.size() == 1 && r[0].closes;
+  return ends_close(s.first, s.last, scene_map, q0) &&
+         !(seam_closing(s).run_tested() && ends_close(s.closed_run0, s.closed_run1, scene_map, q0));
+}
+
+static_assert(sizeof(CutSeam) == 128, "same_seams compares every field of CutSeam: add a new one there");
+bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b) {
+  if (a.size() != b.size()) return false;
+  const auto bits = [](const std::array<double, 2>& x, const std::array<double, 2>& y) {
+    return std::memcmp(x.data(), y.data(), sizeof x) == 0;  // two doubles, no padding
+  };
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const CutSeam &x = a[k], &y = b[k];
+    if (x.begin != y.begin || x.end != y.end || !bits(x.first, y.first) || !bits(x.last, y.last) ||
+        x.joined != y.joined || x.open_verbs != y.open_verbs || x.open_last_run != y.open_last_run ||
+        x.open_runs != y.open_runs || x.from_first != y.from_first || x.pen != y.pen ||
+        x.closing_tried != y.closing_tried || x.has_closing != y.has_closing || x.closing_move != y.closing_move ||
+        x.closing_cut1 != y.closing_cut1 || !bits(x.closing0, y.closing0) || !bits(x.closing1, y.closing1) ||
+        !bits(x.closed_run0, y.closed_run0) || !bits(x.closed_run1, y.closed_run1))
+      return false;
+  }
+  return true;
 }
 
 namespace {

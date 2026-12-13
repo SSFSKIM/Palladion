@@ -45,7 +45,12 @@
 // segment's when the ends are the same doubles) and the run that starts there are two, the
 // first is written before the second and joined to it: one run, the seam a vertex inside
 // it, so the stroker draws its join there; the new run's ends are cuts on the box, off
-// screen as any cut end is. The clip takes the stroker's own decision on the values the
+// screen as any cut end is. The stroker tests a run's ends as a subpath's (issue #257), and
+// would close such a run with a chord between them: where the run the closed form ends with
+// is one the closing made of three points or more (the joined run, or the last run with the
+// closing piece after it) and its ends pass that test, the subpath is written open instead, as
+// it would be without the closure (AJoinedRunTheStrokerWouldCloseIsNotWritten). The clip takes
+// the stroker's own decision on the values the
 // uncut draw would give it: the subpath narrowed as the snapshot narrows it
 // (frame_snapshot.cpp narrowed_path), then curve::stroker_closures through `to_scene`
 // (clip_curve). It closes only where the narrowing keeps the subpath as one subpath from its
@@ -70,11 +75,14 @@
 // plain draw's narrowing holds them. (3) Past K5.d's switch the clip's cut, welded, is cut
 // again by the view cut of a re-based draw (view_cut, below), which welds only across an
 // explicit Close: a subpath closed by coincident ends that it cuts and the clip did not loses
-// its join (issue #2, issuecomment-7667151283; older than the weld). (4) The stroker tests a
-// cut run's ends as it tests a subpath's (issue #257): where the two cuts on the box that end a
-// run pass its test, it closes the run with a chord Manim never draws. A joined run is one more
-// such run; its ends pass only where a magnification times a distance from the scene's origin
-// reaches about 1e8 (a zoom of 1024 about (32768, 131072)).
+// its join (issue #2, issuecomment-7667151283; older than the weld). (4) A subpath whose
+// closed run's ends pass the stroker's test (above) is written open, so its closing edge and
+// its seam's join are not drawn, as before the weld. That happens where a magnification times a
+// distance from the scene's origin reaches about 1e8 (a zoom of 1024 about (32768, 131072)), and
+// where the run leaves the box and comes back within the test's tolerance of where it left (a
+// spike, a U whose arms are that close, a one-segment subpath with an end in the box, whose
+// open piece the stroker closes itself). A run of the open form whose two cuts pass the test is
+// still closed with a chord (issue #257), as before the weld.
 // TheWeldClosesWhereTheStrokerClosesTheUncutCurve and the cases beside it.
 //
 // The far and extreme ratios and the grown box concern a segment that needs cutting,
@@ -300,7 +308,16 @@ struct CutSeam {
   // whose end is a cut (`closing_cut1`, so the pen is not at `first` after it).
   bool closing_tried = false, has_closing = false, closing_move = false, closing_cut1 = false;
   std::array<double, 2> closing0{}, closing1{};
+  // The ends of the run the closed form ends with, where the closing makes one of three points or
+  // more (the joined run, or the last run with the closing piece after it): cuts on the box, which
+  // the stroker tests as a subpath's ends (issue #257). The closed form is written only where they
+  // do not pass. Zero where there is no such run.
+  std::array<double, 2> closed_run0{}, closed_run1{};
 };
+
+/// Whether two lists of seams are the same, field by field, doubles by their bits (CutSeam has
+/// padding, so it is never compared as bytes): for a memo's self-check of a kept cut's seams.
+bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b);
 
 /// `path` cut to the box. `local_bounds` are `path`'s bounds (held with it): when
 /// their corners lie in the box through `world`, `path` itself is returned. An
@@ -337,11 +354,12 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
 /// decides a seam otherwise than the plain draw's.
 EvaluatedPath recut_seams(const EvaluatedPath& cut, std::span<const CutSeam> seams, const std::vector<bool>& close);
 
-/// Whether the stroker closes seam `s` at a draw re-based about `q0` (K5.d): its ends less q0,
-/// narrowed to float32 as the snapshot narrows them, tested by curve::stroker_closures through
-/// `scene_map`, the re-based draw's (its scene map composed with T(q0), narrowed). False where an
-/// end less q0 does not hold in float32. The points between are taken as the plain draw's
-/// narrowing holds them (a seam's narrowing keeps it whole).
+/// Whether seam `s` is written closed at a draw re-based about `q0` (K5.d): the stroker closes its
+/// ends less q0, narrowed to float32 as the snapshot narrows them, tested by
+/// curve::stroker_closures through `scene_map`, the re-based draw's (its scene map composed with
+/// T(q0), narrowed), and does not close the run its closed form ends with (CutSeam::closed_run0),
+/// tested alike. False where an end less q0 does not hold in float32. The points between are taken
+/// as the plain draw's narrowing holds them (a seam's narrowing keeps it whole).
 bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const std::array<double, 2>& q0);
 
 /// The transform the snapshot writes for an overlay draw through `world` (Draw2D.transform,

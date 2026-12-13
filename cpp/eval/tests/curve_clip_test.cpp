@@ -118,10 +118,11 @@ TEST(CurveClip, TheBoundsItReturnsAreAPassOverWhatItReturns) {
   // A closed subpath the clip cuts and welds (the closure): its runs are reordered, the run back to
   // the seam written first, so the bounds are the pass over the welded runs. The first point, -0, is
   // written first and the last, +0, then (+0, then -0 for the closing edge) once welded: x's
-  // minimum is +0.
-  const auto seam = polyline({{V::MoveTo, {-0.0, 0}}, {V::LineTo, {20, 0}}, {V::LineTo, {0.0, 0}}});
+  // minimum is +0. It comes back 3 from where it left, so the welded run's ends do not close.
+  const auto seam =
+      polyline({{V::MoveTo, {-0.0, 0}}, {V::LineTo, {20, 0}}, {V::LineTo, {20, 6}}, {V::LineTo, {0.0, 0}}});
   const auto out = clip_curve(seam, bounds_of(*seam), kIdentity, half);
-  ASSERT_EQ(out->points, (std::vector<double>{10, 0, 0, 0, -0.0, 0, 10, 0}));
+  ASSERT_EQ(out->points, (std::vector<double>{10, 3, 0, 0, -0.0, 0, 10, 0}));
   EXPECT_FALSE(std::signbit(out->points[2]));
   EXPECT_TRUE(std::signbit(out->points[4]));
   const Bounds welded = check(seam, "welded about -0 and +0");
@@ -1005,20 +1006,18 @@ TEST(CurveClip, ADecisionIsAComparisonOfWorldCoordinates) {
   {  // World ends exactly 0 and 4000 through a local offset of 1e12: local doubles there are
      // coarser than the edge; the part in the box is drawn, not dropped. Float32's step at 1e12 is
      // 65536, so the snapshot narrows both ends to one point, and the stroker closes the chord
-     // drawn whole: the clip draws its closing edge too, the chord reversed, cut at the same edge
-     // and joined at the first end (the closure, curve_clip.h). One run: the closing piece's
-     // crossing, the first end, the authored piece's crossing.
+     // drawn whole. The clip writes the authored piece alone: its closed form would be one run
+     // from the closing piece's crossing through the first end to the authored piece's crossing,
+     // two cuts the stroker closes too (the closure, curve_clip.h); it closes this piece itself.
     Mat4 m = kIdentity;
     m[12] = -1e12;
     const auto p = polyline({{V::MoveTo, {1e12, 0}}, {V::LineTo, {1e12 + 4000, 0}}});
     ASSERT_EQ(float(1e12), float(1e12 + 4000));
     const auto out = clip_curve(p, bounds_of(*p), m, half);
-    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
+    ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
     expect_in_box(*out, m, half, "offset");
-    EXPECT_EQ(out->points[2], 1e12);  // the seam: the first end as given
-    EXPECT_EQ(out->points[3], 0);
-    EXPECT_GT(m[0] * out->points[0] + m[12], half[0] - 1e-3);  // the closing piece's crossing
-    EXPECT_GT(m[0] * out->points[4] + m[12], half[0] - 1e-3);  // the authored piece's
+    EXPECT_EQ(out->points[0], 1e12);
+    EXPECT_GT(m[0] * out->points[2] + m[12], half[0] - 1e-3);
   }
 }
 
@@ -1060,17 +1059,17 @@ TEST(CurveClip, LocalDoublesCoarserThanTheMarginCannotCoverTheFrame) {
   // and the box's edge at 1820: no clip that writes local points can cover the frame
   // (curve_clip.h's domain). What holds: the end in the box is written as it is, and the
   // cut, a local double, lies within the bound of the box in units. Float32 narrows both ends to
-  // 2^65, so the stroker closes the chord drawn whole, and the clip draws its closing edge, cut
-  // alike and joined at the first end (the closure, curve_clip.h): every point the centre.
+  // 2^65, so the stroker closes the chord drawn whole; the clip writes the authored piece alone,
+  // since its closed form's run would end at two cuts the stroker closes too (the closure,
+  // curve_clip.h), and the stroker closes the piece itself.
   const std::array<double, 2> half = curve_clip_half_extents({8.0 * 16 / 9, 8});
   Mat4 m = kIdentity;
   m[12] = -0x1p65;
   const auto p = polyline({{V::MoveTo, {0x1p65, 0}}, {V::LineTo, {0x1p65 + 8192, 0}}});
   const auto out = clip_curve(p, bounds_of(*p), m, half);
-  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo, V::LineTo}));
-  EXPECT_EQ(out->points[0], 0x1p65);  // the closing piece's crossing: the nearest local double to the edge
-  EXPECT_EQ(out->points[2], 0x1p65);  // the seam: the first end as given
-  EXPECT_EQ(out->points[4], 0x1p65);  // the authored piece's crossing: the centre itself
+  ASSERT_EQ(out->verbs, verbs({V::MoveTo, V::LineTo}));
+  EXPECT_EQ(out->points[0], 0x1p65);
+  EXPECT_EQ(out->points[2], 0x1p65);  // the nearest local double to the edge: the centre itself
   expect_in_box(*out, m, half, "2^65");
 }
 
@@ -1640,6 +1639,7 @@ struct Sweep {
       failed{"a property every chord holds (its first failure named)"},
       closure{"the closure: the drawn cut is not the closed form of its authored and closing pieces"};
   std::size_t closed = 0;  // chords the stroker closes whose drawn cut has its closing piece
+  std::size_t reopened = 0;  // chords the stroker closes written open: their closed run's ends close
   void run(const std::array<double, 2>& half, const std::string& size);
 };
 
@@ -1776,8 +1776,17 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
           EvaluatedPath want = *out;
           if (closes) {
             const auto reversed = polyline({{V::MoveTo, b}, {V::LineTo, a}});
-            want = closed_form(*out, *clip_curve(reversed, bounds_of(*reversed), m, kNoClosure, half), c0 == 0,
-                               c1 == 0);
+            const auto C = clip_curve(reversed, bounds_of(*reversed), m, kNoClosure, half);
+            want = closed_form(*out, *C, c0 == 0, c1 == 0);
+            // One run of three points (an end in the box): where the stroker closes its ends, two
+            // cuts, the clip writes the authored piece alone (curve_clip.h, the closure).
+            if (!out->verbs.empty() && !C->verbs.empty() && (c0 == 0 || c1 == 0)) {
+              const std::array<double, 2> e0 = c0 == 0 ? std::array<double, 2>{C->points[0], C->points[1]}
+                                                       : std::array<double, 2>{out->points[0], out->points[1]};
+              const std::array<double, 2> e1 = c0 == 0 ? std::array<double, 2>{out->points[2], out->points[3]}
+                                                       : std::array<double, 2>{C->points[2], C->points[3]};
+              if (stroker_closes_chord(m, e0, e1)) want = *out, ++reopened;
+            }
             closed += want.verbs.size() > out->verbs.size();
           }
           if (drawn->verbs != want.verbs || drawn->points.size() != want.points.size() ||
@@ -1964,11 +1973,11 @@ TEST(CurveClip, TheSweepHoldsEveryProperty) {
     char row[1600];
     std::snprintf(row, sizeof row,
                   "%s: %zu segments (%zu both far, %zu dropped by the grown box: %s%zu ordinary; %zu drawn with "
-                  "their closing piece), worst outside %.3g, "
+                  "their closing piece, %zu written open as their closed run would close), worst outside %.3g, "
                   "from the edge %.3g, off the chord %.3g units; largest image %.9g half extents (%.17g in the "
                   "ordinary range); term factor %.3g at %s; worst outside %.3g world at %s. ",
                   name, w.segments, w.both_far, w.grown_drops, w.drops_by_matrix.c_str(), w.ordinary, w.closed,
-                  w.worst_outside,
+                  w.reopened, w.worst_outside,
                   w.worst_displacement,
                   w.worst_off_chord, w.largest_image, w.largest_ordinary_image, w.worst_factor, w.worst_factor_at.c_str(),
                   w.worst_outside_world,
@@ -2528,7 +2537,7 @@ TEST(CurveClip, UnderAViewGroupTheWeldIsDecidedAtEachStep) {
   const auto parent = s.group(view);
   s.tween(view, P::Translation, iv, constant({0, 0, 0}), constant({200, 0, 0}));
   s.tween(parent, P::Translation, iv, constant({0, 0, 0}), constant({-200, 0, 0}));
-  const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1e-5, 3000, 1e-5, 0});
+  const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1000, 3000, 1e-5, 0});
   k5d_clip_detail::stroke(s, plot);
   auto b = build(s);
   ASSERT_TRUE(b);
@@ -2556,7 +2565,7 @@ TEST(CurveClip, TheWeldReadsTheSplitBetweenTheViewAndTheNode) {
     s.pkg->composition->view_group = view;
     const auto parent = s.group(view);
     s.base(view_moved ? view : parent, P::Translation, constant({1, 0, 0}));
-    const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 5e-6, 3000, 5e-6, 0});
+    const auto plot = s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1000, 3000, 5e-6, 0});
     k5d_clip_detail::stroke(s, plot);
     auto b = build(s);
     EXPECT_TRUE(b);
@@ -2627,15 +2636,17 @@ TEST(CurveClip, AClosedCurveWhoseEdgesMissTheBoxDrawsItsClosingEdge) {
   EXPECT_TRUE(stroke_draws(none).empty());
 }
 
-/// The review's rectangle: sides at local x = 2^19 and 2^19 + 0.025, from y = 0 to 3000 and back,
-/// under a node moved by -2^19 at x (its world x 0 and 0.025), stroked. Narrowed to float32 (a step
-/// of 1/16 there) its two ends are one point; in double they are 0.025 apart. The box cuts both
-/// sides at its top edge and drops the far chord. `parent`: the node's parent.
+/// The review's rectangle: sides at local x = 2^19 and 2^19 + 0.025, from y = 0 up to 3000 and back
+/// (the second from 1000 further out, so the box's top cuts the two 341 apart and the welded run's
+/// ends do not close), under a node moved by -2^19 at x (its world x 0 and 0.025), stroked.
+/// Narrowed to float32 (a step of 1/16 there) its two ends are one point; in double they are 0.025
+/// apart. The box cuts both sides at its top edge and drops the far chord. `parent`: the node's
+/// parent.
 std::uint32_t precision_rectangle(Package& s, std::uint32_t parent) {
   const auto node = s.group(parent);
   s.base(node, P::Translation, constant({-0x1p19, 0, 0}));
   const double x0 = 0x1p19, x1 = 0x1p19 + 0.025;
-  const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1, 3000, x1, 0});
+  const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1 + 1000, 3000, x1, 0});
   k5d_clip_detail::stroke(s, plot);
   return plot;
 }
@@ -2759,7 +2770,9 @@ TEST(CurveClip, APointBetweenTheEndsFloat32CannotHoldClosesNothing) {
 TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
   // The closure's gate (curve_clip.cpp may_close) decides nothing; it spares the stroker's own
   // decision only where that cannot close. Swept: a subpath from F in a box of half extents 10 out
-  // past its top and back to L near F, through worlds that scale by s and move F's image near the
+  // past its top and back to L near F (coming back 5 to the right of where it left, so the welded
+  // run's ends, cut by the box's top half a unit apart in x, do not close: the closure, curve_clip.h),
+  // through worlds that scale by s and move F's image near the
   // box's centre, with scene maps that are the world or the world lifted by T in y (where manim's
   // relative term carries the test), at local magnitudes from 0 to 1e9; L apart from F by a
   // fraction of the test's tolerance about its edge, by one double (below float32's step), and by
@@ -2768,7 +2781,7 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
   // the anchors sampled in the input's bounds (K5.d), the clip returns its seam; (3) with an end or
   // the far point float32 cannot hold, it returns none and writes the cut open.
   const std::array<double, 2> half{10, 10};
-  std::size_t cases = 0, closed = 0, rebased_only = 0, refused = 0, failures = 0;
+  std::size_t cases = 0, closed = 0, reopened = 0, rebased_only = 0, refused = 0, failures = 0;
   std::string first_failure;
   auto fail = [&](const std::string& what) {
     if (!failures++) first_failure = what;
@@ -2794,24 +2807,46 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
             const double fa = f[std::size_t(axis)];
             l[std::size_t(axis)] = frac == 0 ? std::nextafter(fa, inf) : fa + frac * tol;
             const std::array<double, 2> far{f[0], f[1] + 100 / s};  // 100 out in world y
+            const std::array<double, 2> back{f[0] + 5 / s, f[1] + 100 / s};  // and 5 right
             Mat4 lifted = m;
             lifted[13] += lift;
             const curve::Affine to_scene = narrowed_transform(lifted);
-            const auto p = open_polyline({f, far, l});
+            const auto p = open_polyline({f, far, back, l});
             std::vector<CutSeam> seams;
             const auto drawn = clip_curve(p, bounds_of(*p), m, to_scene, half, nullptr, nullptr, &seams);
             ++cases;
             char where[200];
             std::snprintf(where, sizeof where, "x0 %.17g s %g lift %g frac %.17g axis %d", x0, s, lift, frac, axis);
             // (1) the plain draw's stroker on the narrowed subpath, whole.
-            const curve::Verb vv[3] = {curve::Verb::Move, curve::Verb::Line, curve::Verb::Line};
-            const curve::Point pp[3] = {{float(f[0]), float(f[1])}, {float(far[0]), float(far[1])},
-                                        {float(l[0]), float(l[1])}};
+            const curve::Verb vv[4] = {curve::Verb::Move, curve::Verb::Line, curve::Verb::Line, curve::Verb::Line};
+            const curve::Point pp[4] = {{float(f[0]), float(f[1])}, {float(far[0]), float(far[1])},
+                                        {float(back[0]), float(back[1])}, {float(l[0]), float(l[1])}};
             const bool closes = curve::stroker_closures(curve::Path::from(vv, pp), to_scene)[0].closes;
             closed += closes;
-            if (closes && (seams.size() != 1 || !seams[0].joined))
-              fail(std::string(where) + ": closed, not written so");
+            if (closes && seams.size() != 1) fail(std::string(where) + ": closed, no seam");
             if (!closes && !seams.empty() && seams[0].joined) fail(std::string(where) + ": joined, not closed");
+            if (closes && seams.size() == 1) {
+              // Written closed unless the run its closed form ends with (from the f side, three
+              // points or more: the closed form's run from closed_run0 to closed_run1) closes too.
+              const CutSeam& r = seams[0];
+              const EvaluatedPath whole = recut_seams(*drawn, seams, {true});
+              bool found = false;
+              for (std::size_t k = 0, run = 0; k <= whole.verbs.size(); ++k)
+                if (k == whole.verbs.size() || (k && whole.verbs[k] == std::uint8_t(V::MoveTo))) {
+                  if (k - run >= 3 && std::memcmp(&whole.points[2 * run], r.closed_run0.data(), 16) == 0 &&
+                      std::memcmp(&whole.points[2 * k - 2], r.closed_run1.data(), 16) == 0)
+                    found = true;
+                  run = k;
+                }
+              const curve::Verb v2[2] = {curve::Verb::Move, curve::Verb::Line};
+              const curve::Point p2[2] = {{float(r.closed_run0[0]), float(r.closed_run0[1])},
+                                          {float(r.closed_run1[0]), float(r.closed_run1[1])}};
+              const bool run_closes = found && curve::stroker_closures(curve::Path::from(v2, p2), to_scene)[0].closes;
+              reopened += run_closes;
+              if (r.joined == run_closes)
+                fail(std::string(where) +
+                     (run_closes ? ": its closed run closes, written closed" : ": closed, not written so"));
+            }
             // (2) re-based about anchors in the input's bounds.
             const Bounds b = bounds_of(*p);
             CutSeam probe;
@@ -2845,12 +2880,74 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
     }
   RecordProperty("cases", int(cases));
   RecordProperty("closed_plain", int(closed));
+  RecordProperty("closed_plain_written_open", int(reopened));
   RecordProperty("closed_rebased_only", int(rebased_only));
   EXPECT_EQ(failures, 0u) << failures << " of " << cases << ", the first: " << first_failure;
   EXPECT_GT(closed, 100u);
   EXPECT_LT(closed, cases);
   EXPECT_GT(rebased_only, 0u) << "no case the re-based draw closes that the plain draw does not";
   EXPECT_EQ(refused, 12u);
+}
+
+/// Whether the segment from `a` to `b` meets the box of half extents `h` about 0 (Liang-Barsky).
+bool segment_meets_box(const std::array<double, 2>& a, const std::array<double, 2>& b, double h) {
+  double t0 = 0, t1 = 1;
+  for (std::size_t k = 0; k < 2; ++k) {
+    const double p = a[k], d = b[k] - a[k];
+    if (d == 0) {
+      if (p < -h || p > h) return false;
+      continue;
+    }
+    const double ta = (-h - p) / d, tb = (h - p) / d;
+    t0 = std::max(t0, std::min(ta, tb));
+    t1 = std::min(t1, std::max(ta, tb));
+  }
+  return t0 <= t1;
+}
+
+TEST(CurveClip, AJoinedRunTheStrokerWouldCloseIsNotWritten) {
+  // The final review's case: a frame 4 across at a world scale of 1024, its scene 32768 and 131072
+  // out, where the stroker's relative term passes ends a quarter unit apart in x and a whole one in
+  // y. The subpath (.375, 0) -> (-.25, -.625) -> (.625, -.625) -> (.625, .625) -> (.0625, .625):
+  // the stroker closes it uncut, its closing edge off the frame. Its closing piece (.125, .5) ->
+  // (.375, 0) joined to its first run (.375, 0) -> (-.125, -.5) would make a run whose ends pass the
+  // test too, which the stroker would close with a chord through the frame's centre. So the clip
+  // writes it open, and no subpath it writes is closed by the stroker with a chord that meets the
+  // frame; past the switch it stays open.
+  Mat4 m = kIdentity;  // the view's zoom about the scene's point
+  m[0] = m[5] = 1024;
+  Mat4 lifted = kIdentity;  // the scene map, in double
+  lifted[12] = 32768, lifted[13] = 131072;
+  const curve::Affine to_scene = narrowed_transform(lifted);
+  const std::vector<std::array<double, 2>> pts = {{.375, 0}, {-.25, -.625}, {.625, -.625}, {.625, .625}, {.0625, .625}};
+  const auto p = open_polyline(pts);
+  auto closures = [&](const EvaluatedPath& e) {
+    std::vector<curve::Verb> v(e.verbs.size());
+    std::vector<curve::Point> q(e.verbs.size());
+    for (std::size_t k = 0; k < v.size(); ++k) {
+      v[k] = curve::Verb(e.verbs[k]);
+      q[k] = {float(e.points[2 * k]), float(e.points[2 * k + 1])};
+    }
+    return curve::stroker_closures(curve::Path::from(v, q), to_scene);
+  };
+  const auto uncut = closures(*p);
+  ASSERT_EQ(uncut.size(), 1u);
+  ASSERT_TRUE(uncut[0].closes);  // the premise: the stroker closes it whole
+  ASSERT_FALSE(
+      segment_meets_box({1024 * pts.back()[0], 1024 * pts.back()[1]}, {1024 * pts[0][0], 1024 * pts[0][1]}, 2));
+  std::vector<CutSeam> seams;
+  const auto cut = clip_curve(p, bounds_of(*p), m, to_scene, curve_clip_half_extents({4, 4}), nullptr, nullptr, &seams);
+  ASSERT_NE(cut, p);
+  for (const curve::SubpathClosure& r : closures(*cut)) {
+    if (!r.closes) continue;
+    const std::array<double, 2> last{1024 * cut->points[2 * r.last], 1024 * cut->points[2 * r.last + 1]};
+    const std::array<double, 2> first{1024 * cut->points[2 * r.first], 1024 * cut->points[2 * r.first + 1]};
+    EXPECT_FALSE(segment_meets_box(last, first, 2)) << "a chord through the frame, from (" << last[0] << ", "
+                                                    << last[1] << ") to (" << first[0] << ", " << first[1] << ")";
+  }
+  ASSERT_EQ(seams.size(), 1u);
+  EXPECT_FALSE(seams[0].joined);
+  EXPECT_FALSE(rebased_seam_closes(seams[0], to_scene, {0, 0}));
 }
 
 TEST(CurveClip, TheGateAllowsForACoefficientFloat32HoldsOnlyBelowItsNormalRange) {
@@ -2885,6 +2982,8 @@ TEST(CurveClip, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
   // 2^19 + 1/32 - 4e-7 and 2^19 + 1/32 + 4e-7, which float32 (a step of 1/16 there) narrows to
   // 2^19 and 2^19 + 1/16: the plain draw's stroker tests ends 1/16 apart and leaves it open. Re-based
   // about q0 at the nearer side, its ends are written 8e-7 apart, which the test passes: one subpath.
+  // The second side comes back from 1000 further out, so the welded run's ends, cut by the box's top
+  // 341 apart, do not close (the closure, curve_clip.h).
   const double x0 = 0x1p19 + 0.03125 - 4e-7, x1 = 0x1p19 + 0.03125 + 4e-7;
   ASSERT_EQ(float(x0), float(0x1p19));
   ASSERT_EQ(float(x1), float(0x1p19 + 0.0625));
@@ -2898,7 +2997,7 @@ TEST(CurveClip, PastTheSwitchASeamThePlainFormLeftOpenIsJoined) {
     }
     const auto node = s.group(parent);
     s.base(node, P::Translation, constant({-0x1p19, 0, 0}));
-    const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1, 3000, x1, 0});
+    const auto plot = s.sampled(node, 0, 1, 2, {x0, 0, x0, 3000, x1 + 1000, 3000, x1, 0});
     k5d_clip_detail::stroke(s, plot);
     auto b = build(s);
     EXPECT_TRUE(b);
@@ -2980,45 +3079,60 @@ TEST(CurveClip, ASeamsClosingPieceCountsInTheAnchorAndTheCullWhateverItsDecision
 
 TEST(CurveClip, ACutsSeamsRecutToTheOtherFormAndBack) {
   // recut_seams writes each seam's other form from the record alone. Against the clip's own: the
-  // closed form is the cut under a scene map that closes everything (all to one point), the open one
-  // under kNoClosure; each recut to the other must be that one, verb for verb and bit for bit. Loops
-  // that leave a box of half extents 10 and come back, in every arrangement of their ends in and out
-  // of it, with several runs and one or none, their ends apart and the same doubles.
+  // closed form is the cut under a scene map that closes the loop's ends and not its closed run's
+  // (the identity, the ends within its tolerance and the run's ends cuts apart; or a lift of 1e7,
+  // a tolerance of 100, for ends far apart), the open one under kNoClosure; each recut to the other
+  // must be that one, verb for verb and bit for bit, and a second clip's seams the same, field by
+  // field. Loops that leave a box of half extents 10 and come back, in every arrangement of their
+  // ends in and out of it, with several runs and one or none, their ends apart and the same
+  // doubles. Under a map that closes everything (all to one point), a loop whose closing makes a
+  // run of three points or more is written open (the closure, curve_clip.h), as kNoClosure writes it.
   const std::array<double, 2> half{10, 10};
-  const curve::Affine all_one{0, 0, 0, 0, 0, 0};
-  const std::vector<std::vector<std::array<double, 2>>> loops = {
-      {{0, 0}, {0, 50}, {1, 50}, {1, 0}},                     // both ends in, two runs
-      {{0, 0}, {0, 50}, {1, 50}, {0, 0}},                     // the same doubles
-      {{0, 0}, {50, 0}, {50, 50}, {-50, 50}, {-50, 0}, {-3, 0}},  // the closing edge inside
-      {{-20, 0}, {0, 50}, {20, 0}, {0, 3}},                   // first out, last in
-      {{0, 3}, {-20, 0}, {0, 50}, {20, 0}},                   // first in, last out
-      {{-20, 0}, {0, 50}, {20, 1}},                           // both out, the closing edge across the box
-      {{-20, 0}, {0, 5}, {20, 0}, {0, -5}, {-20, 0.5}},       // both out, through the box twice
-      {{0, 0}, {0, 50}, {50, 50}, {50, 0}, {0, 0.25}},        // the closing edge one segment of a run
-      {{-20, -20}, {-30, -30}, {-20, -21}},                   // nothing in the box
+  const curve::Affine identity{1, 0, 0, 1, 0, 0}, lifted{1, 0, 0, 1, 1e7, 1e7}, all_one{0, 0, 0, 0, 0, 0};
+  struct Loop {
+    std::vector<std::array<double, 2>> pts;
+    curve::Affine map;
+    bool run_tested;  // its closed form ends with a run the closing made of three points or more
   };
-  std::size_t recut = 0;
+  const std::vector<Loop> loops = {
+      {{{0, 0}, {0, 50}, {5, 50}, {1e-7, 0}}, identity, true},                               // both ends in, two runs
+      {{{0, 0}, {0, 50}, {5, 50}, {0, 0}}, identity, true},                                  // the same doubles
+      {{{0, 0}, {50, 0}, {50, 50}, {-50, 50}, {-50, 0}, {-5e-7, 0}}, identity, true},        // the closing edge inside
+      {{{-10.0000002, 0}, {0, 50}, {20, 0}, {-9.9999998, 0}}, identity, true},               // first out, last in
+      {{{-9.9999998, 0}, {0, 50}, {20, 0}, {-10.0000002, 0}}, identity, true},               // first in, last out
+      {{{-20, 0}, {0, 5}, {20, 1}}, lifted, false},                      // both out, the closing edge across the box
+      {{{-20, 0}, {0, 5}, {20, 0}, {0, -5}, {-20, 0.5}}, lifted, false},  // both out, through the box twice
+      {{{0, 0}, {0, 50}, {50, 50}, {50, 0}, {0, 2.5e-7}}, identity, true},  // the closing edge one segment of a run
+      {{{-20, -20}, {-30, -30}, {-20, -21}}, lifted, false},              // nothing in the box
+  };
+  std::size_t recut = 0, reopened = 0;
   for (std::size_t k = 0; k < loops.size(); ++k) {
-    const auto p = open_polyline(loops[k]);
-    std::vector<CutSeam> closed_seams, open_seams;
-    const auto closed = clip_curve(p, bounds_of(*p), kIdentity, all_one, half, nullptr, nullptr, &closed_seams);
+    const auto p = open_polyline(loops[k].pts);
+    std::vector<CutSeam> closed_seams, open_seams, again;
+    const auto closed = clip_curve(p, bounds_of(*p), kIdentity, loops[k].map, half, nullptr, nullptr, &closed_seams);
     const auto open = clip_curve(p, bounds_of(*p), kIdentity, kNoClosure, half, nullptr, nullptr, &open_seams);
-    if (closed == p) continue;  // not cut: nothing to recut
+    clip_curve(p, bounds_of(*p), kIdentity, loops[k].map, half, nullptr, nullptr, &again);
+    ASSERT_NE(closed, p) << k;
+    EXPECT_TRUE(same_seams(closed_seams, again)) << k;
     ASSERT_EQ(closed_seams.size(), 1u) << k;
     ASSERT_EQ(open_seams.size(), 1u) << k;
     EXPECT_TRUE(closed_seams[0].joined) << k;
     EXPECT_FALSE(open_seams[0].joined) << k;
     const EvaluatedPath to_closed = recut_seams(*open, open_seams, {true});
     const EvaluatedPath to_open = recut_seams(*closed, closed_seams, {false});
-    EXPECT_EQ(to_closed.verbs, closed->verbs) << k;
-    EXPECT_EQ(to_closed.points, closed->points) << k;
-    EXPECT_EQ(to_open.verbs, open->verbs) << k;
-    EXPECT_EQ(to_open.points, open->points) << k;
-    const EvaluatedPath same = recut_seams(*closed, closed_seams, {true});  // nothing to change
-    EXPECT_EQ(same.points, closed->points) << k;
+    EXPECT_TRUE(same_path(to_closed, *closed)) << k;
+    EXPECT_TRUE(same_path(to_open, *open)) << k;
+    EXPECT_TRUE(same_path(recut_seams(*closed, closed_seams, {true}), *closed)) << k;  // nothing to change
     ++recut;
+    std::vector<CutSeam> one_seams;
+    const auto one = clip_curve(p, bounds_of(*p), kIdentity, all_one, half, nullptr, nullptr, &one_seams);
+    ASSERT_EQ(one_seams.size(), 1u) << k;
+    EXPECT_EQ(one_seams[0].joined, !loops[k].run_tested) << k;
+    if (loops[k].run_tested) EXPECT_TRUE(same_path(*one, *open)) << k;
+    reopened += !one_seams[0].joined;
   }
-  EXPECT_GE(recut, 7u);
+  EXPECT_EQ(recut, loops.size());
+  EXPECT_EQ(reopened, 6u);
 }
 
 TEST(CurveClip, AWholeFrameShiftOfTheViewMovesTheCutWithIt) {

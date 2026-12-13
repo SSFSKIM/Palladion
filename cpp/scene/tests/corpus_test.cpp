@@ -631,7 +631,9 @@ TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
   // split two ways: the view group at (1, 0) over an unmoved parent, then an unmoved view group over
   // the parent at (1, 0); the seam's ends, 5e-6 apart, fail the stroker's test at scene x 0 and pass
   // at scene x 1. Over frame 4 the view pans right by 200 while the parent moves left by as much: the
-  // world keeps its bits within the frame and the map moves, so the weld changes between steps.
+  // world keeps its bits within the frame and the map moves, so the weld changes between steps. The
+  // U's second arm slants, so the welded run's two ends lie far apart at the box's edge: a run the
+  // stroker would close is written open whatever the map (curve_clip.h, the closure).
   Package s;
   Spans span{s, {}};
   const auto view = s.group();
@@ -642,7 +644,7 @@ TEST(SceneCorpus, ACutLoopsWeldIsKeyedOnItsSceneMap) {
   s.tween(parent, P::Translation, span(2, 0), constant({0, 0, 0}), constant({1, 0, 0}));
   s.tween(view, P::Translation, span(4, 1), constant({0, 0, 0}), constant({200, 0, 0}));
   s.tween(parent, P::Translation, span(4, 1), constant({0, 0, 0}), constant({-200, 0, 0}));
-  styled(s, s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 5e-6, 3000, 5e-6, 0}), 0.04, 0);
+  styled(s, s.sampled(parent, 0, 1, 2, {0, 0, 0, 3000, 1000, 3000, 5e-6, 0}), 0.04, 0);
   span.finish(6);
   auto built = build(s);
   ASSERT_TRUE(built);
