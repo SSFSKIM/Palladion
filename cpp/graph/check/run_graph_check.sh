@@ -37,8 +37,9 @@
 #   text-to-library step alone (GraphCostText.*, a salt of its own), the archive arm (graph-cost-coldcache, beside the
 #   binary: Apple's cache in a folder of its own bundle identifier, removed by a checked delete before each of its
 #   processes and after them, the layer's cache empty then full on one salt, then the text-to-library step alone in the
-#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, twice one set's footprint, set
-#   for its five processes only: a control, salt C then C again, then salt A, B, A again); and last the kernels' cases.
+#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, one and a half times one
+#   set's footprint, set for its five processes only: a control, salt C then C again, then salt A, B, A again); and
+#   last the kernels' cases.
 #   Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be one
 #   across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
@@ -647,14 +648,15 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
   # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
   # checked delete), emptied once before its first process and kept between them, with MTL_SHADER_CACHE_SIZE, an
   # undocumented variable known from strings in the system's binaries and one third-party report, set for these five
-  # processes alone to twice what one salt's set left in the folder's com.apple.metal in this run (so one set fits and
-  # two do not). A control first: salt C, then C again with nothing between. Then salt A, salt B, A again. Readings:
-  # C again warm and A again cold, eviction shown; C again cold, the size keeps nothing (uninformative about eviction);
-  # everything again warm, uninformative (no eviction at that size, or the variable not honoured). Each again-process's
-  # time is also set against the text-to-library step's of this run, to say what it paid again.
-  probe_bytes=$(( archive_bytes * 2 ))
+  # processes alone to one and a half times what one salt's set left in the folder's com.apple.metal in this run (so one
+  # set fits and two do not). A control first: salt C, then C again with nothing between. Then salt A, salt B, A again.
+  # Readings: C again warm and A again cold, eviction shown; C again cold, the size keeps nothing (uninformative about
+  # eviction); everything again warm, uninformative (no eviction at that size, or the variable not honoured). Each
+  # again-process's time is also set against the text-to-library step's of this run, to say what it paid again.
+  probe_bytes=$(( archive_bytes * 3 / 2 ))
   ec="$(salt)"; drawn+="$ec "; ea="$(salt)"; drawn+="$ea "; eb="$(salt)"; drawn+="$eb "
-  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $probe_bytes (twice the $archive_bytes bytes the" \
+  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $probe_bytes (one and a half times the" \
+       "$archive_bytes bytes the" \
        "archive arm's first process left in its folder's com.apple.metal; the variable and its unit are undocumented," \
        "known from strings in the system's binaries and one third-party report), in <cache dir>/$apple_id only" |
     tee -a "$out/graph-cost.log"

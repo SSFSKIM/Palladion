@@ -529,17 +529,17 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"answered outside the run's TMPDIR"* && -d "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal" ]] \
     || fail "getconf through a link: $o"
   pass
-#     The eviction probe: five processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone to twice what
-#     the archive arm's first process left in com.apple.metal; a control (salt C, C again), then salts A, B, A again.
-#     C again warm and A again cold reads as eviction shown; C again cold as a size that keeps nothing; everything warm
-#     as uninformative. Each again-process is set against the text-to-library step's time.
+#     The eviction probe: five processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone to one and a half
+# times what     the archive arm's first process left in com.apple.metal; a control (salt C, C again), then salts A, B,
+# A again.     C again warm and A again cold reads as eviction shown; C again cold as a size that keeps nothing;
+# everything warm     as uninformative. Each again-process is set against the text-to-library step's time.
   o="$(cost)" || fail "the eviction probe: $o"
   o_probe="$o"
-  [ "$(grep -c 'mtlsize=16384$' <<<"$o")" = 5 ] || fail "the probe's size reached other launches, or not its own: $o"
+  [ "$(grep -c 'mtlsize=12288$' <<<"$o")" = 5 ] || fail "the probe's size reached other launches, or not its own: $o"
   [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 5))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
-  [[ "$o" == *"MTL_SHADER_CACHE_SIZE 16384 (twice the 8192 bytes the archive arm's first process left"* ]] \
+  [[ "$o" == *"MTL_SHADER_CACHE_SIZE 12288 (one and a half times the 8192 bytes the archive arm's first process left"* ]] \
     || fail "the probe's size line: $o"
-  p="$(awk '/^cost executor=/ && /mtlsize=16384$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+  p="$(awk '/^cost executor=/ && /mtlsize=12288$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
                                                       print f["salt"], f["use"] }' <<<"$o" | tr '\n' ,)"
   [[ "$p" =~ ^(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,$ &&
      "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" && "${BASH_REMATCH[3]}" = "${BASH_REMATCH[5]}" &&
