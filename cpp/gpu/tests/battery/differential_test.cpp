@@ -63,6 +63,9 @@ void differential(bool threads) {
         GTEST_SKIP() << "no device: " << why;
     }
     const GenOptions go = batteryOptions(*probe);
+    // As the device read it, as the battery's other cases print it (#343: the L4's failing run showed no such line).
+    std::printf("[gpu-battery] %s, %s: %s\n", testkit::executor().c_str(), threads ? "many threads" : "one thread",
+                testkit::validationTag(*probe).c_str());
     probe.reset();
     Dropped dropped;
     for (uint32_t seed : seeds()) {
@@ -135,6 +138,7 @@ TEST(Differential, Triage) {
     testkit::Drained drained(probe);
     ASSERT_TRUE(probe) << why;
     GenOptions go = batteryOptions(*probe);
+    std::printf("[triage] %s: %s\n", testkit::executor().c_str(), testkit::validationTag(*probe).c_str());
     if (cuts && std::string(cuts) == "1") go.oneList = false, std::printf("[triage] the generator's own list cuts\n");
     probe.reset();
     Dropped dropped;
