@@ -625,6 +625,41 @@ TEST(SceneCarry, ADashThatOverflowsIsRefusedWhereTheGroupsStrokeScaleShowsIt) {
   EXPECT_NE(messages(x).find("PLOT_UNRESOLVED"), std::string::npos) << messages(x);
 }
 
+/// A mover whose rank varies, placed inside a resident run ahead of a node past the switch: the
+/// walk goes into the mover's segment (its own resident run, tiny squares its stretch certifies) in
+/// the middle of the outer run, and the outer run's later node keeps its own exception: written
+/// re-based from its exact world on the frames past 2^10, as production writes it.
+TEST(SceneCarry, AMoverInsideARunLeavesTheRunsExceptionsAsTheyWere) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(0, 12), constant({1, 1, 1}), constant({1.3, 1.3, 1}));
+  const auto square = [&](std::uint32_t parent, double z, double scale, double x) {
+    const auto q = s.path(parent, unit_square());
+    styled(s, q, 0.02);
+    s.base(q, P::Scale, constant({scale, scale, 1}));
+    s.base(q, P::Translation, constant({x, 0.1, 0}));
+    s.base(q, P::ZIndex, constant({z}));
+    return q;
+  };
+  square(view, -2, 0.1, -1);
+  square(view, -1, 0.1, -0.5);
+  const auto mover = s.group(view);
+  s.tween(mover, P::ZIndex, span(0, 12), constant({-0.5}), constant({0.5}));  // between the second and the last
+  square(mover, 0, 0.05, 0.3);
+  square(mover, 0, 0.05, 0.4);
+  const auto big = square(view, 2, 900, 0.2);  // magnitude 900 to 1,170: past 2^10 from about frame 6
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("mover-inside-a-run", *built);
+  bool own = false;
+  for (const Frame& f : run(*built, 1, frames(12)))
+    own = own || (!f.places.empty() && has(f.places[0], Place::Own));
+  EXPECT_TRUE(own) << "the large square is never written re-based (node " << big << ")";
+}
+
 /// A group A between the view group and a static path B: A moves (frames 0 to 3), then the camera
 /// alone moves B past the switch (frames 4 to 8), then B's colour alone changes (frames 9 to 12). Read
 /// in order and in reverse on one worker with the self-check on, each frame against the oracle.

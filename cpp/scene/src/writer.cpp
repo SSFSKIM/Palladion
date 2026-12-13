@@ -1164,14 +1164,15 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     }
   };
   // D19: the places in a run whose nodes this step does not draw as their plain form says (ascending):
-  // each kept stretch tested on its bound first, then node by node where it does not certify.
-  std::vector<std::uint32_t> exceptions;
+  // each kept stretch tested on its bound first, then node by node where it does not certify. Each
+  // run's own: the walk goes into a mover's segment in the middle of a run, and that segment's runs
+  // take theirs while the outer run's are still to be read.
   auto exceptions_of = [&](std::uint32_t run, const RunRecords& r) {
-    exceptions.clear();
-    if (r.inexact.empty()) return;
+    std::vector<std::uint32_t> exceptions;
+    if (r.inexact.empty()) return exceptions;
     if (!step_header_ok_) {  // every draw in view of the step own, by range
       exceptions = r.inexact;
-      return;
+      return exceptions;
     }
     exceptions = r.per_step;
     const std::span<const double, 16> header = world(at(sc, e_.view_group), Reader::W8);
@@ -1190,6 +1191,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       }
     }
     if (!r.per_step.empty()) std::sort(exceptions.begin(), exceptions.end());
+    return exceptions;
   };
   // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
   auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
@@ -1209,7 +1211,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   };
 
   // Nodes [from, to) of run `run`, its exceptions at this step drawn from their exact worlds.
-  auto run_span = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
+  auto run_span = [&](std::uint32_t run, const RunRecords& r, const std::vector<std::uint32_t>& exceptions,
+                      std::uint32_t from, std::uint32_t to) {
     auto x = std::lower_bound(exceptions.begin(), exceptions.end(), from);
     for (; x != exceptions.end() && *x < to; ++x) {
       run_part(run, r, from, *x);
@@ -1292,17 +1295,17 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       ++counts.paint_visits;
       if (item.kind == W::Run) {
         const RunRecords& r = resident_run(item.index);
-        exceptions_of(item.index, r);
+        const std::vector<std::uint32_t> exceptions = exceptions_of(item.index, r);
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;
         std::uint32_t from = 0;
         while (c != inserts.end() && c->segment == seg && c->at <= pos[n - 1]) {
           const std::uint32_t to = std::uint32_t(std::lower_bound(pos + from, pos + n, c->at) - pos);
-          run_span(item.index, r, from, to);
+          run_span(item.index, r, exceptions, from, to);
           from = to;
           place(c->at);
         }
-        run_span(item.index, r, from, n);
+        run_span(item.index, r, exceptions, from, n);
       } else if (item.kind == W::Check && !node(sc, item.index).visible) {
         // Hidden: its subtree is skipped, and the movers placed inside it (each dropped already by
         // its hidden ancestor) with it.
