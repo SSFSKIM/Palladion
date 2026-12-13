@@ -14,7 +14,8 @@ pass() { n=$((n + 1)); }
 
 # The binary stand-in. Listing (no device): nine GraphCheck tests, or for a cost filter the cost tests it matches
 # (gtest's patterns as globs), by family: Sizes/GraphCost (twelve), GraphCostWarm (one; STUB_LIST=nowarm drops it),
-# GraphCostWarmCache (one) and Threads/GraphCostWarmThreads (three, one per thread count). A cost run: a line of what it
+# GraphCostWarmCache (one), Threads/GraphCostWarmThreads (three, one per thread count) and GraphCostMemory (three;
+# STUB_LIST=nomemory drops them). A cost run: a line of what it
 # was handed (its filter, the switches, the cache directories by name and the files the layer's held when it started)
 # and whether it holds the cost lock and is the process the battery's pid file names; then it plays the caches (a file
 # in the layer's directory when it names one; one in the driver's when its switch is on, or always under
@@ -32,6 +33,7 @@ for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; 
 [ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A)
 tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 tests+=(GraphCostMsl.W GraphCostOffline.L)
+[ "${STUB_LIST-}" = nomemory ] || tests+=(GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -105,7 +107,7 @@ while read -r t; do
   [ "$filt" = "${STUB_SKIP_FILTER-}" ] && r=" SKIPPED "
   [ "$t" = GraphCostColdCache.A ] && [ "${STUB_APPLE_SHARED-}" = 1 ] && r="  FAILED  "
   case "$t" in
-    Sizes/*) ;;
+    Sizes/*|GraphCostMemory.*) ;;
     GraphCostMsl.W)
       if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
@@ -397,6 +399,11 @@ if o="$(STUB_SKIP_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "a
   || fail "a launch's failure stopped the others, or failed them: $o"; pass
 if o="$(STUB_LIST=nowarm cost)"; then fail "a listing without GraphCostWarm passed: $o"; fi
 [[ "$o" == *"lists no GraphCostWarm test"* && "$o" != *"cost executor"* ]] || fail "a missing family: $o"; pass
+if o="$(STUB_LIST=nomemory cost)"; then fail "a listing without GraphCostMemory passed: $o"; fi
+[[ "$o" == *"lists no GraphCostMemory test"* && "$o" != *"cost executor"* ]] || fail "a missing memory family: $o"; pass
+if o="$(STUB_SKIP_FILTER='GraphCostMemory.*' cost)"; then fail "a memory launch whose tests skipped passed: $o"; fi
+[[ "$o" == *"launch 'the memory arms': the cost family GraphCostMemory completed 0 of its 3 tests"* \
+   && "$(grep -c 'completed 0 of its' <<<"$o")" = 1 ]] || fail "the memory launch skipped: $o"; pass
 if o="$(STUB_LIST_RC=1 cost)"; then fail "a failed cost listing passed: $o"; fi
 [[ "$o" == *"the binary's test listing failed"* && "$o" != *"cost executor"* ]] || fail "a failed cost listing: $o"; pass
 if o="$(STUB_RC=1 cost)"; then fail "the binary's failure passed: $o"; fi
@@ -447,7 +454,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="library from data, salted|"
-want_launches+='the kernels|'
+want_launches+='the kernels|the memory arms|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 [[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
 nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
@@ -458,6 +465,7 @@ want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphC
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = metal ] && want_ran+="GraphCostOffline.L "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
+want_ran+="GraphCostMemory.F GraphCostMemory.C GraphCostMemory.B "
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
 for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=second layer=graph-cost-layer-cache layerfiles=1 " \
@@ -493,7 +501,8 @@ pass
 salts="$(awk '/^cost executor=/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
                                      print f["launch"], f["salt"], f["use"] }' <<<"$o")"
 [ "$(wc -l <<<"$salts" | tr -d ' ')" = "$nl" ] || fail "a launch without its line: $salts"
-[ "$(tail -1 <<<"$salts")" = "unset unset unset" ] || fail "the kernels' launch was salted: $salts"
+[ "$(tail -2 <<<"$salts" | tr '\n' ,)" = "unset unset unset,unset unset unset," ] \
+  || fail "the kernels' or the memory arms' launch was salted: $salts"
 cold="$(sed -n '1p;2p;3p;4p' <<<"$salts")"
 while read -r _ sv use; do
   [[ "$sv" =~ ^f[0-9a-f]{7}$ && "$use" = new ]] || fail "a cold arm's salt '$sv' ($use): $salts"
@@ -532,7 +541,7 @@ pass
 
 # 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
 #     differing, or no digest at all, fails the run by name.
-[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 2 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
   || fail "the digest line: $o"
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \

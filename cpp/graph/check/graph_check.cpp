@@ -8,6 +8,7 @@
 // untimed by the gate's rules (no tools/measure), each line naming the validation the device reports.
 #include <gtest/gtest.h>
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -18,6 +19,7 @@
 
 #include "arms.h"
 #include "evidence.h"
+#include "memory_arms.h"
 #include "salt.h"
 #ifdef __APPLE__
 #include "library_from_data.h"
@@ -354,6 +356,59 @@ TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
     }
   }
   EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// graph-cost's memory arms met under validation (memory_arms.h; the standing rule: new GPU work passes validated on an
+// executor before it runs there unvalidated): every graph GraphCostMemory.* times, at its own size, once each, on a
+// validated device in the poison mode (every product filled with the pattern when it is bound, so a pass that read
+// rows no pass wrote, a strip's missing halo, cannot read a stale copy of the right bytes). Each line's forms write the
+// same bytes, edges included: cycled over two, over three and new products; banded with its halo and the whole frame;
+// and each of the first-touch arm's distinct outputs is the same-buffer form's output. A device per line, as the cost
+// arm opens them.
+TEST(GraphCheck, MemoryArmsWriteTheSameBytes) {
+  gpu::DeviceOptions o = testkit::options();
+  o.poison = true;
+  for (const memory::Line& l : memory::lines()) {
+    const memory::Plan& p0 = l.forms.front();
+    const std::string line = l.arm + " " + std::to_string(p0.w) + "x" + std::to_string(p0.h) +
+                             (l.arm == "first touch" ? "" : p0.width == memory::Width::H16 ? " binary16" : " binary32");
+    PLD_GPU_OPEN(d, o);
+    ASSERT_TRUE(validated(*d));
+    {
+      const memory::Kernels k = memory::kernels(*d);
+      ASSERT_EQ(k.error, "");
+      std::vector<memory::Ran> ran;
+      for (const memory::Plan& p : l.forms) {
+        ran.push_back(memory::run(*d, k, p));
+        ASSERT_EQ(ran.back().error, "") << line;
+        ASSERT_EQ(ran.back().outputs.size(), p.outputs.size()) << line << " " << p.form;
+      }
+      const std::vector<std::uint8_t>& want = ran.front().outputs.front();
+      ASSERT_FALSE(want.empty()) << line;
+      std::size_t compared = 0;
+      for (std::size_t i = 0; i < ran.size(); ++i)
+        for (std::size_t j = 0; j < ran[i].outputs.size(); ++j) {
+          const std::vector<std::uint8_t>& got = ran[i].outputs[j];
+          ASSERT_EQ(got.size(), want.size()) << line << " " << l.forms[i].form;
+          const auto at = std::mismatch(got.begin(), got.end(), want.begin()).first;
+          EXPECT_TRUE(at == got.end()) << line << ": " << l.forms[i].form << " output " << j << " differs from "
+                                       << p0.form << "'s at byte " << (at - got.begin()) << " (row "
+                                       << (at - got.begin()) / (want.size() / p0.h) << ")";
+          ++compared;
+        }
+      std::string forms;
+      for (std::size_t i = 0; i < l.forms.size(); ++i) {
+        forms += (i ? ", " : "") + l.forms[i].form;
+        if (l.forms[i].form == "banded")
+          forms += " (" + std::to_string(l.forms[i].strips) + " strips, halo " + std::to_string(l.forms[i].halo) + ")";
+      }
+      std::printf("graph-check memory arms under validation and the poison mode, %s: %s; %zu outputs compared, the "
+                  "same bytes as %s's (digest %016llx)\n",
+                  line.c_str(), forms.c_str(), compared, p0.form.c_str(), (unsigned long long)ran.front().digest);
+      std::fflush(stdout);
+    }
+    EXPECT_TRUE(testkit::noErrors(*d)) << line;
+  }
 }
 
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
