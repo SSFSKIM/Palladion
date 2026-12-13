@@ -27,13 +27,9 @@
 //  - Submitting: submit, flushUploads, mark, from one or several threads; never blocking (but SyncMode::Oracle's
 //    submit, which waits for its own submission).
 //  - Delivering: outcomes settled and onSegment, onDone, onComplete called, in serial order, one thread at a time (the
-//    completion thread; a caller's own thread only where its call completes work itself: mark, Oracle, and a submit
-//    whose segments all run nothing (Outcome) with nothing outstanding before it). Its callbacks run with no layer lock
-//    held, must not block, and may call into the device, but neither wait nor an Oracle submit (refused by name) nor
-//    reclaim (refused): each would wait for the thread that has to deliver. The empty submit's case is mark()'s, and
-//    needs no thread of its own: a caller already meets hooks on its own thread inside submit under Oracle, where every
-//    submit completes its own work and which its tests run, so a lock held across submit and taken in a hook deadlocks
-//    in those tests first.
+//    completion thread; a caller's own thread only where its call completes work itself: mark, Oracle). Its callbacks
+//    run with no layer lock held, must not block, and may call into the device, but neither wait nor an Oracle
+//    submit (refused by name) nor reclaim (refused): each would wait for the thread that has to deliver.
 //  - Reclaiming: the reclaim step, on the device's reclaim thread or the caller of Device::reclaim.
 //  - Owner: everything else (making and dropping handles, release, resize, registering hooks and waiters, wait,
 //    closing); wait blocks, and is for tests, tools and teardown.
@@ -1007,21 +1003,19 @@ public:
 
     // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
-    // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). A submit whose
-    // segments all run nothing (Outcome), with nothing outstanding before it, runs their onSegment and onDone hooks on
-    // the caller's thread before it returns (the Delivering role, above). Zero when a segment cannot be submitted. A
-    // null recording, or one of another device, gives zero, counts nothing and touches no recording (that recording
-    // stays usable on its own device). Of a recording that has stopped (Refused or Dropped), no error is counted and
-    // nothing changes: its stop said why, and a cancel may race a submit. Otherwise an error is counted against the
-    // offending recording and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one
-    // keeps its state. A Done one's refusal is synchronous only: counted in errorCount() and named by refusal(), it
-    // reaches no onDone, which has been delivered (a Submitted one's reaches its onDone). A segment cannot be submitted
-    // out of order, already submitted, with a list not ended, reading a product or carried slot whose last writing
-    // segment has not been submitted (and will be: Synchronisation, above), writing a carried slot before an earlier
-    // graph's reader of what it holds is submitted (Synchronisation, above), or writing a carried Readback slot before
-    // the onSegment hook of the segment holding its last earlier write has returned: the CPU reads that slot there,
-    // between graphs. That refusal names the slot, the refused segment and the earlier writer's segment;
-    // Recording::settled says when it would pass, and a submit from inside that hook is refused.
+    // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero when a segment
+    // cannot be submitted. A null recording, or one of another device, gives zero, counts nothing and touches no
+    // recording (that recording stays usable on its own device). Of a recording that has stopped (Refused or Dropped),
+    // no error is counted and nothing changes: its stop said why, and a cancel may race a submit. Otherwise an error is
+    // counted against the offending recording and its refusal() names the rule; one still Recording is Refused, and a
+    // Submitted or Done one keeps its state. A Done one's refusal is synchronous only: counted in errorCount() and
+    // named by refusal(), it reaches no onDone, which has been delivered (a Submitted one's reaches its onDone). A
+    // segment cannot be submitted out of order, already submitted, with a list not ended, reading a product or carried
+    // slot whose last writing segment has not been submitted (and will be: Synchronisation, above), writing a carried
+    // slot before an earlier graph's reader of what it holds is submitted (Synchronisation, above), or writing a
+    // carried Readback slot before the onSegment hook of the segment holding its last earlier write has returned: the
+    // CPU reads that slot there, between graphs. That refusal names the slot, the refused segment and the earlier
+    // writer's segment; Recording::settled says when it would pass, and a submit from inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
