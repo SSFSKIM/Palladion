@@ -202,12 +202,12 @@ class Writer {
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
   /// Whether node i's kept records, under Kept::moved, still hold at scene k (D18): no property
   /// step on it or an ancestor below the view group, and no Opacity or Visible step on the group
-  /// or above, since they were written; and not past K5.d's switch now (until item 4's carry).
+  /// or above, since they were written; and K5.d's decision still the plain form (keeps_plain).
   bool still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
   /// Which way node i's draws place their points (D18), by structure: in view under the view
-  /// group, own for a lattice in view, direct otherwise (a card's content included). `transform`
-  /// is the node's world, which K5.d's switch reads when it enters with item 4's carry.
-  Place placement_of(std::uint32_t i, const eval::Mat4& transform, const Scene* scene) const;
+  /// group, own for a lattice in view, direct otherwise (a card's content included); a draw past
+  /// K5.d's switch is written own by rebased_draws, not here.
+  Place placement_of(std::uint32_t i, const Scene* scene) const;
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;

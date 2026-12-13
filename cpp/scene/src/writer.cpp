@@ -450,7 +450,7 @@ void Writer::lattice(const EvaluatedNode& n, std::uint32_t i, std::vector<Draw2>
     Draw2 d;
     d.entity = prep(i).entity;
     d.geometry = *line.geometry;
-    d.place = placement_of(i, world, scene);
+    d.place = placement_of(i, scene);
     d.transform = affine2f(rebased(eval::affine2(world), q0));
     if (to_scene) d.scene_map = affine2f(rebased(*to_scene, q0));
     const auto& c = n[P::StrokeColor];
@@ -467,7 +467,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
                    std::vector<Draw2>& out, const Scene* scene, std::size_t k) {
   if (!eval::opacity_shows(n.opacity)) return;
   if (prep(i).lattice) return lattice(n, i, out, scene, k);
-  const Place place = placement_of(i, transform, scene);
+  const Place place = placement_of(i, scene);
   const float opacity = f32(clamp01(n.opacity));
   const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
   const double alpha = n[P::StrokeOpacity][0];
@@ -535,8 +535,7 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
 }
 
-Place Writer::placement_of(std::uint32_t i, const eval::Mat4& transform, const Scene* scene) const {
-  (void)transform;  // K5.d's switch reads it (item 4's carry): past it a draw in view is own
+Place Writer::placement_of(std::uint32_t i, const Scene* scene) const {
   if (!scene || !prep(i).in_view) return Place::Direct;
   return prep(i).lattice ? Place::Own : Place::InView;
 }
