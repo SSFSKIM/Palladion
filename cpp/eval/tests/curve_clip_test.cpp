@@ -1770,7 +1770,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
           // Written as it is (both ends kept, bit for bit), the chord is not cut, and the stroker
           // decides its closure itself.
           const double ab[4] = {a[0], a[1], b[0], b[1]};
-          const bool uncut = out == p || (out->verbs.size() == 2 && std::memcmp(out->points.data(), ab, sizeof ab) == 0);
+          const bool uncut =
+              out == p || (out->verbs.size() == 2 && std::memcmp(out->points.data(), ab, sizeof ab) == 0);
           const bool closes = !uncut && std::memcmp(&a, &b, sizeof a) != 0 && stroker_closes_chord(m, a, b);
           EvaluatedPath want = *out;
           if (closes) {
@@ -2711,8 +2712,8 @@ TEST(CurveClip, AnEndFloat32CannotHoldClosesNothing) {
   const double inf = std::numeric_limits<double>::infinity(), nan = std::numeric_limits<double>::quiet_NaN();
   for (const std::array<double, 2> end : {std::array<double, 2>{1e39, 1e39}, {inf, inf}, {nan, 0}, {1e39, 0}}) {
     for (const bool last : {true, false}) {  // the end that float32 cannot hold: the last, or the first
-      const std::vector<std::array<double, 2>> pts =
-          last ? std::vector<std::array<double, 2>>{{0, 0}, {500, 0}, end} : std::vector<std::array<double, 2>>{end, {500, 0}, {0, 0}};
+      using Pts = std::vector<std::array<double, 2>>;
+      const Pts pts = last ? Pts{{0, 0}, {500, 0}, end} : Pts{end, {500, 0}, {0, 0}};
       const auto p = open_polyline(pts);
       std::vector<CutSeam> seams;
       const auto drawn = clip_curve(p, bounds_of(*p), kIdentity, narrowed_transform(kIdentity), half, nullptr,
@@ -2788,7 +2789,8 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
             const double scene = std::abs(axis ? s * x0 + m[13] + lift : s * x0 + m[12]);
             const double tol = (1e-6 + 1e-5 * scene) / s;
             std::array<double, 2> l = f;
-            l[std::size_t(axis)] = frac == 0 ? std::nextafter(f[std::size_t(axis)], inf) : f[std::size_t(axis)] + frac * tol;
+            const double fa = f[std::size_t(axis)];
+            l[std::size_t(axis)] = frac == 0 ? std::nextafter(fa, inf) : fa + frac * tol;
             const std::array<double, 2> far{f[0], f[1] + 100 / s};  // 100 out in world y
             Mat4 lifted = m;
             lifted[13] += lift;
@@ -2805,7 +2807,8 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
                                         {float(l[0]), float(l[1])}};
             const bool closes = curve::stroker_closures(curve::Path::from(vv, pp), to_scene)[0].closes;
             closed += closes;
-            if (closes && (seams.size() != 1 || !seams[0].joined)) fail(std::string(where) + ": closed, not written so");
+            if (closes && (seams.size() != 1 || !seams[0].joined))
+              fail(std::string(where) + ": closed, not written so");
             if (!closes && !seams.empty() && seams[0].joined) fail(std::string(where) + ": joined, not closed");
             // (2) re-based about anchors in the input's bounds.
             const Bounds b = bounds_of(*p);
@@ -2813,11 +2816,10 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
             probe.first = f;
             probe.last = l;
             bool any = false;
-            for (const std::array<double, 2> q0 : {f, l, far, std::array<double, 2>{b.min[0], b.min[1]},
-                                                   std::array<double, 2>{b.max[0], b.max[1]},
-                                                   std::array<double, 2>{b.min[0], b.max[1]},
-                                                   std::array<double, 2>{b.max[0], b.min[1]},
-                                                   std::array<double, 2>{(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2}}) {
+            using Pt = std::array<double, 2>;
+            const Pt centre{(b.min[0] + b.max[0]) / 2, (b.min[1] + b.max[1]) / 2};
+            for (const Pt q0 : {f, l, far, Pt{b.min[0], b.min[1]}, Pt{b.max[0], b.max[1]}, Pt{b.min[0], b.max[1]},
+                                Pt{b.max[0], b.min[1]}, centre}) {
               const std::array<double, 6> r = rebased_affine(affine2(lifted), q0);
               const curve::Affine rm{float(r[0]), float(r[1]), float(r[2]), float(r[3]), float(r[4]), float(r[5])};
               any = any || rebased_seam_closes(probe, rm, q0);

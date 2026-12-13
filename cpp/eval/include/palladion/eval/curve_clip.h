@@ -66,10 +66,11 @@
 // mitred corner). (2) Past K5.d's switch the stroker tests re-based points: the clip writes
 // the plain form's decision and returns each subpath whose decision the re-based values could
 // change (a seam, CutSeam), which decide_rebase decides again on them and recuts where it
-// differs (scene_impl.h RebaseInput::seams). (3) Past K5.d's switch the clip's cut, welded, is cut again by the view cut of a re-based
-// draw (view_cut, below), which welds only across an explicit Close: a subpath closed by
-// coincident ends that it cuts and the clip did not loses its join (issue #2,
-// issuecomment-7667151283; older than the weld).
+// differs (scene_impl.h RebaseInput::seams). The points between a seam's ends are taken as the
+// plain draw's narrowing holds them. (3) Past K5.d's switch the clip's cut, welded, is cut
+// again by the view cut of a re-based draw (view_cut, below), which welds only across an
+// explicit Close: a subpath closed by coincident ends that it cuts and the clip did not loses
+// its join (issue #2, issuecomment-7667151283; older than the weld).
 // TheWeldClosesWhereTheStrokerClosesTheUncutCurve and the cases beside it.
 //
 // The far and extreme ratios and the grown box concern a segment that needs cutting,
