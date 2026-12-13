@@ -7,7 +7,8 @@
 //   Every per-step vector collapses on its own to one entry when its entries are
 //   bit-identical as stored; overlay steps compare whole step tables as their
 //   canonical encodings do (every field but the entity, scalars by their bits), a
-//   kernel's params per step slice.
+//   kernel's params per step slice. A node whose evaluation no later step runs again
+//   draws at each later step its step-0 draws, the same objects (Realizer::overlay).
 // - What is not per step (the background, exposure, lights, materials, which Tier-1
 //   draws and cards exist, a card's draws) is read at the shutter's opening, step 0.
 // - Tier 1 is view-relative: the world's axes with the origin at the camera's
@@ -726,7 +727,6 @@ class Realizer {
       shared.release();
       o->steps.resize(1);
     }
-    shared_ = std::move(shared);
     // A held frame's one scene stands for every shutter step: the curves its draws
     // read unresolved are so at each step's time, as the reference path names them.
     const std::size_t last = unresolved_.size();
@@ -735,6 +735,7 @@ class Realizer {
         const std::uint32_t node = unresolved_[u].first;
         unresolved_.emplace_back(node, times_[k]);
       }
+    shared_ = std::move(shared);  // last: nothing after it throws while `o` is still this frame's
     return o;
   }
 
