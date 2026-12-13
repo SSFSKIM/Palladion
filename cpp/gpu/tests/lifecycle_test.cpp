@@ -23,8 +23,12 @@
 // pool's idle chunks.
 //
 // PALLADION_LIFECYCLE_DEPTH: an absolute depth for every world ("6"), or one relative to each world's ("+1", "-2").
+// Unset, each world runs at its own depth, lowered by 1 under the address sanitizer and by 2 under the thread
+// sanitizer (each sequence runs on one thread, so the thread sanitizer sees little here that release does not; at the
+// world's depth the two took 75 s and 360 s on 8 threads, against 4 s in release).
 // PALLADION_LIFECYCLE_THREADS: replay threads (default: the hardware's, at most 8).
 // PALLADION_LIFECYCLE_WORLDS: a comma-separated subset of the worlds by name.
+// PALLADION_LIFECYCLE_ALL_FAILURES=1: every failing sequence printed, not only the shortest of each kind.
 #include "symcheck_harness.h"
 
 #include <atomic>
@@ -367,6 +371,7 @@ struct MProduct {
 };
 struct MKept {
     Tri valid = No;  // kept by the frame's previous recording
+    std::string why;  // Unknown: which case gpu.h leaves unstated
     SegRef writer;
     std::vector<SegRef> readers;  // of what it holds, one (the last reading segment) per recording
 };
@@ -713,7 +718,9 @@ private:
         }
         if (w_.frames == Frames::Shared) {
             MKept& k = mf_[m.frame].kept;
-            if (k.writer.rec == r && k.writer.seg >= m.next && k.valid == Yes) k.valid = Unknown;
+            if (k.writer.rec == r && k.writer.seg >= m.next && k.valid == Yes)
+                k.valid = Unknown, k.why = "the frame's previous recording that wrote the slot stopped before submitting "
+                                           "its last write";
         }
     }
 
@@ -777,9 +784,7 @@ private:
             // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure or a
             // rejection may have dropped it), at the same size".
             if (k.valid == No) reasons.push_back({"a carried key the previous recording did not leave kept", ""});
-            if (k.valid == Unknown)
-                why = "record of a graph that carries a slot whose kept state gpu.h leaves unstated (the frame's previous "
-                      "recording was refused at record, or stopped before submitting the slot's last write)";
+            if (k.valid == Unknown) why = "record of a graph that carries a slot after " + k.why;
         }
         if (t.producedProduct >= 0) {
             const MProduct& p = mp_[t.producedProduct];
@@ -812,7 +817,8 @@ private:
             if (d.errorCount() != errs + 1)
                 disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
             m.atRecord = true, m.stop = Stop::Refused;
-            if (w_.frames == Frames::Shared && mf_[fi].kept.valid == Yes) mf_[fi].kept.valid = Unknown;
+            if (w_.frames == Frames::Shared && mf_[fi].kept.valid == Yes)
+                mf_[fi].kept.valid = Unknown, mf_[fi].kept.why = "the frame's previous recording was refused at record";
             mr_.push_back(m);
             errors_ = d.errorCount();
             deliverDone();
@@ -1225,10 +1231,12 @@ private:
             m.stop = Stop::Dropped;
             stopped(r);
         } else if (!release && before == RecordingState::Submitted) {
-            unstated("drop of a recording every segment of which is submitted and not all complete");
+            unstated(std::string("drop of a recording every segment of which is submitted and not all complete [the core "
+                                 "leaves it ") + rsName(recs_[r]->state()) + "]");
             m.stateAdopted = true;
         } else if (!release && m.failed && m.stop == Stop::None) {
-            unstated("drop of a recording a segment of which failed");
+            unstated(std::string("drop of a recording a segment of which failed [the core leaves it ") +
+                     rsName(recs_[r]->state()) + "]");
             m.stateAdopted = true;
         }
         if (h_->d().errorCount() != errs) {
@@ -1459,6 +1467,8 @@ std::vector<Op> visit(const World& w, Shared& sh, const std::vector<Op>& prefix)
             const std::string what = run.failure();
             const std::string kind = generic(what.substr(0, what.find('\n')));
             std::lock_guard<std::mutex> l(sh.m);
+            if (const char* e = std::getenv("PALLADION_LIFECYCLE_ALL_FAILURES"); e && *e == '1')
+                std::printf("[lifecycle] failed: %s\n[lifecycle]   %s\n", s.c_str(), kind.c_str());
             if (sh.failures.size() < 8) sh.failures.push_back({s, what});
             auto it = sh.failureKinds.find(kind);
             if (it == sh.failureKinds.end()) sh.failureKinds[kind] = {1, s};
@@ -1481,9 +1491,25 @@ void dfs(const World& w, Shared& sh, std::vector<Op>& prefix, int depth) {
     }
 }
 
+#if defined(__SANITIZE_THREAD__)
+constexpr int kSanitizerLowers = 2;
+#elif defined(__SANITIZE_ADDRESS__)
+constexpr int kSanitizerLowers = 1;
+#elif defined(__has_feature)
+#if __has_feature(thread_sanitizer)
+constexpr int kSanitizerLowers = 2;
+#elif __has_feature(address_sanitizer)
+constexpr int kSanitizerLowers = 1;
+#else
+constexpr int kSanitizerLowers = 0;
+#endif
+#else
+constexpr int kSanitizerLowers = 0;
+#endif
+
 int envDepth(int base) {
     const char* e = std::getenv("PALLADION_LIFECYCLE_DEPTH");
-    if (!e || !*e) return base;
+    if (!e || !*e) return std::max(0, base - kSanitizerLowers);
     if (*e == '+' || *e == '-') return std::max(0, base + std::atoi(e));
     return std::max(0, std::atoi(e));
 }
