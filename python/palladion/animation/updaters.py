@@ -24,29 +24,27 @@ it. Where it is attached on the timeline (C3's ruling):
 `CLAUSES` holds; any other is refused (`Inadmissible`), facts only, naming the first clause
 it fails, and the admission is decided for every updater of the scene before any other
 refusal of an updater (`_admit`; a refusal the plan makes waits for clause 4's second read
-and clause 3's read of the bindings, in `emit`). Each clause fails closed: what its decider
-cannot see either cannot change a frame of a scene that builds, or a coarse detector refuses
-it, scenes that would have been right included (C3's second ruling).
+and clause 3's read of the bindings, in `emit`). What a decider cannot see either cannot
+change a frame of a scene that builds, or a coarse detector refuses it, or it needs code
+written to evade the watch, not an authoring idiom (root I1: residue, below).
 
 1. Every write goes through the first parameter to the carrier's own family
    (`_read_alone`): a write through a captured name, outside the family, or of a tracker
    that is not the carrier refuses; so does a method bound to a handle or an author's
-   object (its `self` is not told from the first parameter). Any change to a node the build
-   knows (`_known`) or a reached handle that no view recorded refuses: each is compared
-   whole, by value, before and after the call (`_Value`: every attribute, recursively,
-   `__slots__` and private state included), and a value the comparison cannot read (no
-   `__dict__`, no `__slots__`, no `__reduce_ex__`: a `memoryview`) refuses every updater of
-   the scene, since a write into it would not show.
+   object (its `self` is not told from the first parameter), and a change to a real handle
+   or node the author's code touched (`_RealReads.changed`: each touched object by value,
+   `_Value`, before its first touch and after the call; one holding a value that cannot be
+   read so refuses too).
 2. The carrier has a node, on a tree the compile writes (`_tops`).
 3. The updater carries no Python state: the capture refuses what it stops at (an iterator,
    a random draw, a schedule verb called in a step, a closure it cannot copy), state the
-   call changes (`_Capture.kept`: its copies, an object it passes through as it is compared
-   by value, a reached handle's own attributes), every mutable value it holds
-   (`_Capture.mutables`, `_mutable`: anything not proved immutable, an author's object and a
-   library's object among them), a call of C code not shown to give the same value for the
-   same arguments, or one handed to C code that may call it (`_c_unshown`, `_SHOWN_C`), and
-   a binding it read that the compile's later running of the author's code changed
-   (`_refuse_rebound`, at the emit).
+   call changes (`_Capture.kept`: its copies, and a library's constant it passes through as
+   it is, by value), every mutable value it holds (`_Capture.mutables`, `_mutable`: anything
+   not proved immutable, an author's object and a library's object among them), a draw or a
+   read of the clock (`_c_unshown`: a call into `random`, `numpy.random`, the system's
+   entropy, a generator made or read; `time`, `datetime`'s `now`; one handed to C code; what a
+   `partial` holds), and a binding it read that the compile's later running of the author's
+   code changed (`_refuse_rebound`, at the emit).
 4. Strict reads: a step reads only constants, its own family, and nodes outside the zone of
    what updaters write (`_zone`): every node an updater writes, every node whose bindings
    read one (closed over the bindings, and read again over the animations' clips at `emit`,
@@ -68,11 +66,11 @@ it, scenes that would have been right included (C3's second ruling).
 
 What each decider cannot see, settled:
 
-- Clause 1, a node's private state: (b) compared whole by value (`_Value`), a slots object
-  by its slots, and what cannot be read so refuses. A timeline item a handle names
-  (`_taken_by`) and an expression are read by identity: (a) an expression refuses
-  assignment, and an item is reached only through a real handle or palladion's modules,
-  which clause 4's watch refuses.
+- Clause 1, a node's private state: (b) a node or handle is reached outside the views only by
+  a touch the watch sees (an attribute read, set or deleted: `_RealReads`), and each touched
+  object is compared whole by value, a slots object by its slots, after the call. A timeline
+  item and an expression are read by identity: (a) an expression refuses assignment, and an
+  item is reached only through a touched handle or palladion's modules.
 - Clause 3, a name the script rebinds between plays: (a) the script cannot, the timeline is
   whole before the compile and no Python runs once the scene is built, and a rebinding before
   the compile is the value Manim's first play reads too; (b) for the compile's own running of
@@ -83,14 +81,14 @@ What each decider cannot see, settled:
 - Clause 3, a change inside a library object's containers: (b) a library's object held is
   refused as Python state (`_mutable`), and a library's constant passed through as it is is
   compared by value after the call.
-- Clause 3, a draw outside the known generators: (b) the trace watches every call the
-  author's code or a library's makes (`sys.monitoring`), and refuses one of C code outside
-  `_SHOWN_C` (`time`, `posix.urandom`, `_random`, `_io`'s reads, `numpy.random`, a third-party
-  extension), a first argument of one handed to C code, what a `partial` holds, and a keyword
-  or second argument handed to C code that calls what it is handed (`_KEYED_C`).
+- Clause 3, a draw outside the known generators, and the clock: (b) the trace watches every
+  call the author's code or a library's makes (`sys.monitoring`) and refuses a draw or a
+  read of the clock (`_c_unshown`). Any other C code is read as giving the same value for
+  the same arguments (a, root I1: a step that reads a changing file or socket is not an
+  authoring idiom).
 - Clause 3, an author's object's property run on the object itself: (a) an author's object
   the trace stands in for is refused as Python state (clause 3's `mutables`), whatever its
-  properties do; a property's call of C code not shown is refused by the watch above.
+  properties do; a property's draw or read of the clock is refused by the watch above.
 - Clause 4, reads the trace cannot classify: (b) `_RealReads`, the node behind a view, and
   `_classified`, above. Every other value a step reads is a constant of the scene's time (a)
   : clause 3 refuses held mutable state and a change the call or the compile makes, and no
@@ -98,21 +96,17 @@ What each decider cannot see, settled:
 - Clause 5, a class Manim builds as a group under another name: (b) inverted, only a known
   leaf is read as a leaf.
 
-Residue (#2), named with its reason; each can change a frame of a scene that builds, so each
-is C3's to rule on (the deciders do not fail closed there):
+Residue (#2), each needing code written to evade the watch, not an authoring idiom (root I1):
 
-- An entry of a library's module or class is compared by identity, not by value: a change
-  inside a container a library's module holds (`np.__all__.append`), made by a step, is not
-  seen. By value, palladion's own caches (`palladion.expr`'s `_INTERN` and `UFUNCS`, which
-  grow as any step makes expressions) would refuse every updater that names that module.
-- C code calling C code: a callable not shown, taken during the step (an attribute of a
-  shown module, `np.random.normal`; a local import) and handed inside data to shown C code
-  that calls it (`map(operator.call, [time.time])`), is not seen: Python's call events
-  report calls made from Python code only.
-- A node the author's code takes from palladion's private module state (not through a view
-  or a handle) and hands to palladion's own code, which reads its value unwatched (the watch
-  reads nodes touched by the author's code itself; palladion's code touches nodes for every
-  view).
+- A library module's container changed in place by a step (`np.__all__.append(...)`): a
+  library's module or class is compared by identity, since palladion's own caches
+  (`palladion.expr`'s `_INTERN`, `UFUNCS`) change as any step makes expressions.
+- The clock or a draw reached through C code calling C code (`map(operator.call,
+  [time.time])`, a callable taken during the step and handed inside data): Python's call
+  events report calls made from Python code only.
+- A node taken from palladion's private module state and handed to palladion's own code,
+  which reads or writes it unwatched (the watch sees nodes touched by the author's code
+  itself; palladion's code touches nodes for every view).
 
 Clause 3's stops end the trace before clause 1 is decided, so "the first clause" is the
 first one found. Clause 6 takes any suspender of the family as a gap (wider than the gaps).
@@ -400,10 +394,12 @@ def _declare_live(compiler, item, node, prop) -> None:
 def _live_rule(compiler, item, node, prop, updater) -> None:
     """The live rule (AD7): under live copies, an animation's own change of a property an
     updater writes through its argument does not show (Manim's copies follow the updater),
-    so the compile writes no clip of the animation's there. V3's, not built: the compile
-    writes the animation's clip, which would overlap the step clip."""
+    so the compile writes no clip of the animation's there. V3's `Compiler.live` does
+    that for a declared item (`_declare_live`, asked in the plan phase), so the item is
+    no writer here; this is reached only by a compile that wrote the item's clip despite
+    the declaration, which would overlap the step clip."""
     raise WAITING["live"](f"{_play(item)} writes {_node_name(node)}'s {prop}, which {updater} sets each "
-                          "frame: dropping the animation's own change there waits for V3's live rule (AD7)")
+                          "frame, and the compile wrote the play's own clip of it though the play was declared live (AD7)")
 
 
 def _node_name(node) -> str:
@@ -505,6 +501,9 @@ def _refuse_in_step(handle, method: str) -> None:
     a bound `self`, a captured handle, a member or attribute reached from any of these), or
     on any handle while a trace runs (one the call reaches by a path the trace does not
     rebind). Its facts are the bake's `BAKE_EDITS_UPDATERS`, with no remedy."""
+    from . import bake
+
+    bake.refuse_schedule_edit(handle, method)  # a baked call's: BAKE_EDITS_UPDATERS
     try:
         d = object.__getattribute__(handle, "__dict__")
     except AttributeError:
@@ -1016,32 +1015,15 @@ def _safe(callee) -> bool:
     return False
 
 
-# C code the trace may call from the author's code or a library's: modules whose functions,
-# given the same arguments, give the same value whenever they are called within one process
-# (their state, where they have any, is the arguments' or the process's: `id`, `hash`). A C
-# callable from any other module (`time`, `posix`'s `urandom`, `_random`, `_datetime`'s `now`,
-# `_io`'s reads, `numpy.random`, a third-party extension's) is not shown to, so a call of one,
-# or one handed to C code that may call it, is refused (`_c_unshown`).
-_SHOWN_C = frozenset({
-    "builtins", "math", "cmath", "operator", "_operator", "_struct", "struct", "_functools", "functools",
-    "itertools", "_collections", "collections", "_abc", "abc", "re", "_sre", "_weakref", "weakref", "_bisect",
-    "bisect", "_heapq", "heapq", "_json", "json", "_string", "string", "unicodedata", "_decimal", "decimal",
-    "copyreg", "_codecs", "codecs", "array", "types", "sys", "_thread", "_warnings", "warnings", "fractions",
-    "_contextvars", "contextvars", "enum", "typing", "_typing", "dataclasses", "copy", "numbers", "_pickle"})
-_UNSHOWN_BUILTINS = frozenset({"input", "breakpoint"})
-# C methods of other modules that give back nothing a step reads, or a value fixed by their
-# arguments: a write's count, a queue's put, a path's string
-_SHOWN_METHODS = frozenset({
-    ("_io", "write"), ("_io", "writelines"), ("_io", "flush"), ("_io", "writable"), ("_io", "readable"),
-    ("_io", "seekable"), ("_io", "isatty"), ("_queue", "put"), ("_queue", "put_nowait"), ("posix", "fspath"),
-    ("nt", "fspath")})
-# C functions that call what they are handed beyond their first argument (a `key=`, an
-# `accumulate`'s function or a `groupby`'s key), which the call event
-# does not show: refused where a call hands them a keyword (`_KEYED_C`) or a second argument
-# (`_HANDED_C`; `min` and `max` call nothing they are handed positionally) (`_c_unshown`).
-_KEYED_C = frozenset({"sorted", "min", "max", "sort", "nsmallest", "nlargest", "merge", "groupby", "insort",
-                      "insort_left", "insort_right", "bisect", "bisect_left", "bisect_right", "accumulate"})
-_HANDED_C = frozenset({"accumulate", "groupby"})
+# What no frame can show, read by a step: a draw from a generator (`random`, `numpy.random`,
+# the system's entropy and what is made from it) and a read of the clock (`time`, `datetime`'s
+# `now`). The trace refuses a call of one from the author's code or a library's, one handed
+# to C code that may call it, and one a `partial` holds (`_c_unshown`). Every other C call is
+# read as giving the same value for the same arguments (root I1: an author writing a step
+# does not read a changing file or socket in it).
+_DRAW_MODULES = frozenset({"random", "_random", "secrets", "uuid", "_uuid"})
+_ENTROPY = frozenset({"urandom", "getrandom"})  # `os`'s, from `posix` or `nt`
+_CLOCK_READS = frozenset({"now", "utcnow", "today"})  # `datetime`'s classes'
 
 
 def _python_callable(v) -> bool:
@@ -1073,14 +1055,14 @@ def _c_module(v) -> str:
 
 
 def _unshown(v) -> str | None:
-    """`v` named as a refusal names it, where it is a C callable whose value this build cannot
-    show is the same whenever it is called (`_SHOWN_C`), or a generator's draw; else None."""
+    """`v` named as a refusal names it, where calling it draws from a generator or the system's
+    entropy, makes or reads a generator, or reads the clock; else None."""
     if not callable(v) or isinstance(v, functools.partial):
         return None
-    if isinstance(v, type):
+    if isinstance(v, type):  # a generator made: `random.Random(...)`, `numpy.random.PCG64(...)`
         mod = v.__module__ or ""
-        top = mod.partition(".")[0]
-        return f"{mod}.{v.__name__}" if top in ("random", "_random") or mod.startswith("numpy.random") else None
+        return f"{mod}.{v.__name__}" if mod.partition(".")[0] in _DRAW_MODULES or mod.startswith("numpy.random") \
+            else None
     if _python_callable(v):
         return None
     got = _drawn(v, None)
@@ -1089,62 +1071,30 @@ def _unshown(v) -> str | None:
     mod = _c_module(v)
     top = mod.partition(".")[0]
     name = getattr(v, "__name__", type(v).__name__)
-    if top == "numpy" and not mod.startswith("numpy.random"):
-        return None
-    if top in _SHOWN_C and not (top == "builtins" and name in _UNSHOWN_BUILTINS):
-        return None
-    if (top, name) in _SHOWN_METHODS:
-        return None
-    return f"{mod}.{name}"
+    if (top in _DRAW_MODULES or mod.startswith("numpy.random") or top == "time" and name != "sleep"
+            or top in ("posix", "nt", "os") and name in _ENTROPY
+            or top in ("datetime", "_datetime") and name in _CLOCK_READS):
+        return f"{mod}.{name}"
+    return None
 
 
-_CALL_SHAPES: dict = {}  # id(code) -> (code, {offset: (positional count, keywords or a star call)})
-
-
-def _call_shape(code, offset: int) -> tuple:
-    """`(positional arguments, keywords or *args)` of the call instruction at `offset`."""
-    got = _CALL_SHAPES.get(id(code))
-    if got is None or got[0] is not code:
-        shapes, kw = {}, 0
-        for ins in dis.get_instructions(code):
-            if ins.opname == "KW_NAMES":
-                kw = len(code.co_consts[ins.arg]) if isinstance(code.co_consts[ins.arg], tuple) else 1
-            elif ins.opname in ("CALL", "CALL_KW"):
-                n = ins.arg or 0
-                k = kw if ins.opname == "CALL" else 1
-                shapes[ins.offset] = (n - (kw if ins.opname == "CALL" else 0), bool(k))
-                kw = 0
-            elif ins.opname == "CALL_FUNCTION_EX":
-                shapes[ins.offset] = (0, True)
-                kw = 0
-        got = _CALL_SHAPES[id(code)] = (code, shapes)
-    return got[1].get(offset, (1, False))
-
-
-def _c_unshown(code, offset: int, callee, first) -> str | None:
-    """Why a call from the author's code or a library's, at `offset` of `code`, may reach C
-    code whose value is not shown the same each frame: the callee (`_unshown`), its first
-    argument where the callee is C code that may call it, what a `partial` holds, or more than
-    its first argument handed to a C function that calls what it is handed (`_KEYED_C`,
-    `_HANDED_C`); else None."""
+def _c_unshown(callee, first) -> str | None:
+    """Why a call from the author's code or a library's reaches a draw or the clock: the callee
+    (`_unshown`), what a `partial` it calls holds, or its first argument where the callee is C
+    code (or a class) that may call it; else None."""
     what = _unshown(callee)
     if what is not None:
         return f"it calls {what}"
-    if _python_callable(callee) and not isinstance(callee, type):
-        return None
     if isinstance(callee, functools.partial):
         for x in (callee.func, *callee.args, *callee.keywords.values()):
             what = _unshown(x)
             if what is not None:
                 return f"it calls a partial that holds {what}"
+    if _python_callable(callee) and not isinstance(callee, type):
+        return None
     what = _unshown(first)
     if what is not None:
         return f"it hands {what} to {getattr(callee, '__name__', type(callee).__name__)}"
-    name = getattr(callee, "__name__", None)
-    if name in _KEYED_C:
-        positional, keywords = _call_shape(code, offset)
-        if keywords or (name in _HANDED_C and positional > 1):
-            return f"it hands {name} more than its first argument (C code may call it where the trace does not see)"
     return None
 
 
@@ -1196,15 +1146,15 @@ def _refusing_draws(fn):
             return None
         if got is None:
             if not _internal(code.co_filename):
-                why = _c_unshown(code, offset, callee, first)
+                why = _c_unshown(callee, first)
                 if why is not None:
                     frame = sys._getframe(1)
                     while frame is not None and not _author_file(frame.f_code.co_filename):
                         frame = frame.f_back
                     site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else _site_of(fn)
                     raise _inadmissible(3, _updater_name(fn),
-                                        f"{why} at {_where(site)}: C code this build cannot show gives the same "
-                                        "value each frame; the trace stops here, before the call")
+                                        f"{why} at {_where(site)}: a draw or a read of the clock, which no frame "
+                                        "can show; the trace stops here, before the call")
                 return None
             if not (code.co_filename.startswith(_QUIET) and _safe(callee)):
                 return None
@@ -2267,14 +2217,12 @@ def _admit(compiler, handles) -> _Admission | None:
     dt = compiler.core.frame / T.FLICKS_PER_SECOND
     tops = _tops(compiler, handles)
     known = _known(compiler, handles)
-    val = _Value({id(x) for x in (*known, *handles)})
-    before = {id(n): _printed(n, val) for n in known}
-    before.update((id(h), _held_by_handle(h, val)) for h in handles)
-    for u in ups:
-        try:
-            _read_alone(u, dt, tops, known, handles, before, val.uncovered)
-        except Exception as e:  # noqa: BLE001  raised in update order, below
-            u.failed = e
+    with _RealReads.watching():
+        for u in ups:
+            try:
+                _read_alone(u, dt, tops)
+            except Exception as e:  # noqa: BLE001  raised in update order, below
+                u.failed = e
     written = {id(w.node): w.node for u in ups if u.trace is not None for w in u.trace.writes.values()}
     follows, near = _zone(known, written, clips=False)
     pins = None
@@ -2338,26 +2286,23 @@ def _known(compiler, handles) -> list:
 
 
 class _Value:
-    """What an updater may change outside the views, read by value: a node or a handle whole
-    (every attribute, recursively, through containers, arrays, objects' `__dict__` and
-    `__slots__`, functions' closures, defaults and attributes, and what a C object's
-    `__reduce_ex__` gives), so that a change anywhere inside it shows. `compared` are the ids
-    of the nodes and handles read on their own, met elsewhere by identity. `uncovered` lists
-    each value that cannot be read so (`(where, what)`): a write into it would not show, so the
-    admission refuses (clause 1). An expression (`Expr`, whose `__slots__` refuse assignment), a
-    class, a module, a code object and a C function are read by identity: none holds state a
-    node's or a handle's frames read through it. So is a timeline item (a handle's
-    `_taken_by`): the compile's, which its planning changes as it goes, reached by an updater
-    only through a real handle or palladion's own modules (clause 4's watch of real handles
-    and nodes, `_RealReads`). A generator is read by its frame (where it stands, its locals)."""
+    """A value read by value, to show a change anywhere inside it: every attribute,
+    recursively, through containers, arrays, objects' `__dict__` and `__slots__`, functions'
+    closures, defaults and attributes, and what a C object's `__reduce_ex__` gives. Read so: a
+    real handle or node the author's code touched (`_RealReads`), a binding the trace read
+    (`_refuse_rebound`), a library's constant passed through (`_by_value`). Below the top, a
+    node or a handle is read by identity (the node world, read on its own). `uncovered` lists
+    each value that cannot be read so (`(where, what)`): a change inside it would not show. An
+    expression (`Expr`, whose `__slots__` refuse assignment), a class, a module, a code object,
+    a C function and a timeline item (the compile's, which its planning changes as it goes) are
+    read by identity. A generator is read by its frame (where it stands, its locals)."""
 
     _IMMUTABLE = (str, bytes, int, bool, complex, range, slice, type, types.ModuleType, types.CodeType,
                   types.BuiltinFunctionType, types.MethodDescriptorType, types.WrapperDescriptorType,
                   types.MethodWrapperType, types.GetSetDescriptorType, types.MemberDescriptorType, np.dtype,
                   np.ufunc)
 
-    def __init__(self, compared: set | None):
-        self.compared = compared  # None: every node and handle by identity (the node world, clauses 1 and 4)
+    def __init__(self):
         self.uncovered: list = []
 
     def of(self, top, where: str):
@@ -2375,7 +2320,7 @@ class _Value:
             return "f", v.hex()
         if isinstance(v, (Expr, Animation)):
             return "e", id(v)
-        if not top and isinstance(v, (Node, Mobject)) and (self.compared is None or id(v) in self.compared):
+        if not top and isinstance(v, (Node, Mobject)):
             return "c", id(v)
         if id(v) in self.seen:
             return "r", self.seen[id(v)]
@@ -2444,39 +2389,21 @@ def _by_value(d: dict, label: str, library: bool = False) -> dict:
     whose containers are its caches (`palladion.expr`'s `_INTERN` and `UFUNCS` grow as
     expressions are made), by identity: a rebinding shows, a change inside the entry does not
     (the module docstring's residue)."""
-    val = _Value(None)
+    val = _Value()
     return {k: ("i", id(x)) if library or isinstance(k, str) and k[:2] == k[-2:] == "__"
             else val.of(x, f"{label}.{k}") for k, x in list(d.items())}
 
 
-def _printed(n, val: _Value) -> tuple:
-    """Node `n` whole, by value (`_Value`)."""
-    return val.of(n, _node_name(n))
-
-
-def _held_by_handle(h, val: _Value) -> tuple:
-    """Handle `h` whole, by value (`_Value`), but the updaters' record (`_LOG`), which the
-    attach surface writes."""
-    out = []
-    for k, v in sorted(vars(h).items()):
-        if k != _LOG:
-            out.append((k, val.of(v, f"{h!r}.{k}") if not isinstance(v, (str, int, float, bool)) else v))
-    return tuple(out)
-
-
-def _read_alone(u: _Updater, dt: float, tops: set, known: list, handles: list, before: dict,
-                uncovered: list) -> None:
+def _read_alone(u: _Updater, dt: float, tops: set) -> None:
     """Reads updater `u` alone on its carrier, traced split (its first parameter apart from
     every name it captures, as on Manim's copies), and refuses it by the first of clauses 1
     to 3 it fails. Clause 1: a method bound to a handle or an author's object (a write
     through its self is not told from one through the first parameter), a write through a
     captured name, a write outside the carrier's family or of a tracker that is not the
-    carrier, and a change to any node the build knows (`_known`) that no view recorded
-    (`_printed` before and after: a module's attribute, a weak reference, a library's
-    object). Clause 2 is read from the carrier before the trace and named where clause 1
+    carrier, and a change to a real handle or node the author's code touched (`_RealReads`:
+    one no view records). Clause 2 is read from the carrier before the trace and named where clause 1
     holds. Clause 3: what the trace stops at (an iterator, a random draw, a schedule verb, a
-    closure the trace cannot copy), state the call changes (`_Capture.kept`, and a reached
-    handle's own attributes changed on the object itself), and Python state it holds
+    closure the trace cannot copy), state the call changes (`_Capture.kept`), and Python state it holds
     (`_Capture.mutables`). Whether it takes dt is read first, as Manim reads
     it: where that raises, the trace cannot run (clause 5)."""
     from palladion.core import Tracker
@@ -2487,32 +2414,18 @@ def _read_alone(u: _Updater, dt: float, tops: set, known: list, handles: list, b
     c2 = (f"{h!r} has no node, so the steps, which are a node's, have no node to stand on" if node is None else
           None if _top(node) in tops else f"{h!r} is on no tree the compile writes")
 
+    reads = _RealReads()
+
     def changed():
-        got = None
-        val = _Value({id(x) for x in (*known, *handles)})
-        now = {id(n): _printed(n, val) for n in known}
-        now.update((id(x), _held_by_handle(x, val)) for x in handles)
-        if val.uncovered:
-            where, what = val.uncovered[0]
-            return _inadmissible(1, who, f"{where} holds a {what}, which the comparison of what an updater changes "
-                                         "cannot read by value, so a write into it would not show")
-        for n in known:
-            if now[id(n)] != before[id(n)]:
-                got = _inadmissible(1, who, f"it changes {_node_name(n)} on the object itself, through a name the "
-                                            "trace does not rebind (a module's attribute, a weak reference, a "
-                                            "library's object), so no view records the change")
-                break
-        for x in handles if got is None else ():
-            if now[id(x)] != before[id(x)]:
-                was, got_ = dict(before[id(x)]), dict(now[id(x)])
-                name = next(k for k in sorted(set(was) | set(got_)) if was.get(k) != got_.get(k))
-                held = _node_name(x.node) if getattr(x, "node", None) is not None else type(x).__name__
-                got = _inadmissible(3, who, f"it changes {held}.{name} on the object itself, Python state no "
-                                            "view records")
-                break
-        if got is not None:  # the next updater is read against what this one left
-            before.update(now)
-        return got
+        got = reads.changed()
+        if got is None:
+            return None
+        what, unread = got
+        if unread is not None:
+            return _inadmissible(1, who, f"it touches {what} on the object itself, which holds {unread[1]} at "
+                                         f"{unread[0]}, a value no comparison reads, so a change would not show")
+        return _inadmissible(1, who, f"it changes {what} on the object itself, through a name the trace does not "
+                                     "rebind, so no view records the change")
 
     own = getattr(fn, "__self__", None) if isinstance(fn, types.MethodType) else None
     if own is not None and (isinstance(own, Mobject) or _author_object(own) or type(own) is types.SimpleNamespace):
@@ -2525,9 +2438,8 @@ def _read_alone(u: _Updater, dt: float, tops: set, known: list, handles: list, b
             raise _inadmissible(2, who, c2) from None
         raise _inadmissible(5, who, f"whether it takes dt cannot be read: inspect.signature raises {e!r}, as "
                                     "Manim's own call does") from None
-    reads = _RealReads()
     try:
-        with reads.watching():
+        with reads.current():
             run = _run([fn], h, dt, True)
     except Exception as e:
         got = changed()
@@ -2572,11 +2484,7 @@ def _read_alone(u: _Updater, dt: float, tops: set, known: list, handles: list, b
         label, what, site = capture.mutables[0]
         raise _inadmissible(3, who, f"it holds {label}, {what}{f', at {_where(site)}' if site else ''}, Python "
                                     "state that a step or the script can change between frames")
-    if uncovered:
-        where, what = uncovered[0]
-        raise _inadmissible(1, who, f"{where} holds a {what}, which the comparison of what an updater changes "
-                                    "cannot read by value, so a write into it would not show")
-    u.sources = [(label, get, _Value(None).of(get(), label)) for label, get in capture.sources]
+    u.sources = [(label, get, _Value().of(get(), label)) for label, get in capture.sources]
 
 
 # palladion's own files that make and read the trace's views: their touches of a real handle
@@ -2584,74 +2492,154 @@ def _read_alone(u: _Updater, dt: float, tops: set, known: list, handles: list, b
 _VIEW_FILES = tuple(f"{_PKG}{p}" for p in ("mobject/animate.py", "animation/updaters.py"))
 
 
+_WATCH: list = [None]  # the current trace's `_RealReads`, while its call runs
+
+
 class _RealReads:
-    """Clause 4's watch over one trace: every touch of a real handle (an attribute read of a
-    handle that is not one of the trace's views) that the author's code or a library's makes,
-    itself or through palladion's code it called (the nearest frame that is the views' own,
-    `_VIEW_FILES`, or not palladion's decides), and every touch of a node by the author's code
-    or a library's itself, is a read
-    the trace cannot classify: a handle the capture did not rebind (reached through a
-    library's module, a frozenset, a named tuple), or a node's own value, read as its value at
-    the compile, not the frame's. The first such touch is kept (`got`: what, which attribute,
-    the author's line nearest it). Watches the tracing thread only, by `__getattribute__` on
-    `Mobject` and `Node` for the trace's span."""
+    """The watch over one trace of the real handles and nodes, the objects behind the views:
+    every touch of a real handle (an attribute read, set or deleted on a handle that is not one
+    of the trace's views) that the author's code or a library's makes, itself or through
+    palladion's code it called (the nearest frame that is the views' own, `_VIEW_FILES`, or not
+    palladion's decides), and every touch of a node by the author's code or a library's itself.
+    Such an object is one the capture did not rebind (a handle in a frozenset, a named tuple, a
+    library's module) or the engine's node: a read there is its value at the compile, not the
+    frame's (clause 4), and a write there is one no view records (clause 1). `got` keeps the
+    first touch (what, which attribute, the author's line nearest it); `touched` each object
+    touched, by value as it stood before its first touch (a handle with the nodes of its
+    family), which `changed` compares after the call. The hooks (`watching`: `__getattribute__`,
+    `__setattr__` and `__delattr__` on `Mobject` and `Node`) are put on once for the whole
+    admission, each trace's watch made current (`_WATCH`) for its call, on its thread."""
 
     def __init__(self):
         self.got = None
         self.thread = threading.get_ident()
+        self.touched: dict = {}  # id -> (object, its name, its value before the first touch)
+        self.busy = False
 
+    @staticmethod
     @contextlib.contextmanager
-    def watching(self):
+    def watching():
         from palladion.core.nodes import Node
         from palladion.mobject.handle import Mobject
 
         plain = object.__getattribute__
-        me = self
+        kinds: dict = {}  # code -> 0 palladion's, 1 the views' own, 2 the author's or a library's
 
-        def on_handle(obj, name):
-            if (me.got is None and name != "__class__" and threading.get_ident() == me.thread
-                    and "_real" not in plain(obj, "__dict__")):
-                f = sys._getframe(1)
-                if not (name == "__dict__" and _internal(f.f_code.co_filename)):
-                    g = f  # the nearest frame that decides: the views' own, or the author's or a library's
-                    while g is not None and _internal(g.f_code.co_filename) and not \
-                            g.f_code.co_filename.startswith(_VIEW_FILES):
-                        g = g.f_back
-                    if g is not None and not g.f_code.co_filename.startswith(_VIEW_FILES):
+        def kind(code) -> int:
+            got = kinds.get(code)
+            if got is None:
+                file = code.co_filename
+                got = kinds[code] = 1 if file.startswith(_VIEW_FILES) else 0 if _internal(file) else 2
+            return got
+
+        def handle_touched(me, obj, name, f) -> bool:
+            if me.busy or name == "__class__" or threading.get_ident() != me.thread or "_real" in plain(obj,
+                                                                                                         "__dict__"):
+                return False
+            k = kind(f.f_code)
+            if name == "__dict__" and k != 2:
+                return False
+            while k == 0:  # the nearest frame that decides: the views' own, or the author's or a library's
+                f = f.f_back
+                if f is None:
+                    return False
+                k = kind(f.f_code)
+            return k == 2
+
+        def node_touched(me, obj, name, f) -> bool:
+            return (not me.busy and name != "__class__" and threading.get_ident() == me.thread
+                    and kind(f.f_code) == 2)
+
+        def watch(touched):
+            def on_get(obj, name):
+                me = _WATCH[0]
+                if me is not None:
+                    f = sys._getframe(1)
+                    if touched(me, obj, name, f):
                         me._keep(obj, name, f)
-            return plain(obj, name)
+                return plain(obj, name)
 
-        def on_node(obj, name):
-            if me.got is None and name != "__class__" and threading.get_ident() == me.thread:
-                f = sys._getframe(1)
-                if not _internal(f.f_code.co_filename):
-                    me._keep(obj, name, f)
-            return plain(obj, name)
+            def on_set(obj, name, value):
+                me = _WATCH[0]
+                if me is not None:
+                    f = sys._getframe(1)
+                    if touched(me, obj, name, f):
+                        me._keep(obj, name, f)
+                object.__setattr__(obj, name, value)
 
-        saved = [(c, c.__dict__.get("__getattribute__")) for c in (Mobject, Node)]
-        Mobject.__getattribute__, Node.__getattribute__ = on_handle, on_node
+            def on_del(obj, name):
+                me = _WATCH[0]
+                if me is not None:
+                    f = sys._getframe(1)
+                    if touched(me, obj, name, f):
+                        me._keep(obj, name, f)
+                object.__delattr__(obj, name)
+            return on_get, on_set, on_del
+
+        hooks = {Mobject: watch(handle_touched), Node: watch(node_touched)}
+        names = ("__getattribute__", "__setattr__", "__delattr__")
+        saved = [(c, n, c.__dict__.get(n)) for c in hooks for n in names]
+        for c, fns in hooks.items():
+            for n, fn in zip(names, fns, strict=True):
+                setattr(c, n, fn)
+        try:
+            yield
+        finally:
+            for c, n, was in saved:
+                if was is None:
+                    delattr(c, n)
+                else:
+                    setattr(c, n, was)
+
+    @contextlib.contextmanager
+    def current(self):
+        """This watch, current for the call it wraps."""
+        outer, _WATCH[0] = _WATCH[0], self
         try:
             yield self
         finally:
-            for c, was in saved:
-                if was is None:
-                    delattr(c, "__getattribute__")
-                else:
-                    c.__getattribute__ = was
+            _WATCH[0] = outer
+
+
+    def _value(self, obj) -> tuple:
+        """`obj` by value (`_Value`), a handle with the nodes of its family."""
+        from palladion.core.nodes import Node
+
+        val = _Value()
+        node = None if isinstance(obj, Node) else obj.__dict__.get("node")
+        nodes = _subtree(node) if node is not None else []
+        return val.of(obj, "it"), tuple(val.of(n, _node_name(n)) for n in nodes), tuple(val.uncovered)
 
     def _keep(self, obj, name, f):
         from palladion.core.nodes import Node
 
-        self.got = ()  # what follows touches `obj` again, unwatched
-        what = type(obj).__name__
+        self.busy = True  # what follows touches `obj` again, unwatched
         try:
-            what = _node_name(obj) if isinstance(obj, Node) else type(obj).__name__ + (
-                f"[{obj.__dict__['node'].key!r}]" if getattr(obj.__dict__.get("node"), "key", None) else "")
-        except Exception:  # noqa: BLE001  named by its type alone
-            pass
-        while f is not None and not _author_file(f.f_code.co_filename):
-            f = f.f_back
-        self.got = (what, name, (f.f_code.co_filename, f.f_lineno) if f is not None else None)
+            what = type(obj).__name__
+            try:
+                what = _node_name(obj) if isinstance(obj, Node) else type(obj).__name__ + (
+                    f"[{obj.__dict__['node'].key!r}]" if getattr(obj.__dict__.get("node"), "key", None) else "")
+            except Exception:  # noqa: BLE001  named by its type alone
+                pass
+            if id(obj) not in self.touched:
+                self.touched[id(obj)] = (obj, what, self._value(obj))
+            if self.got is None:
+                while f is not None and not _author_file(f.f_code.co_filename):
+                    f = f.f_back
+                self.got = (what, name, (f.f_code.co_filename, f.f_lineno) if f is not None else None)
+        finally:
+            self.busy = False
+
+    def changed(self) -> tuple | None:
+        """The first object touched that holds a value the comparison cannot read (so a change
+        would not show) or whose value the call changed: its name and the value unread
+        (`(where, type)`, None where it changed); else None."""
+        for obj, what, was in self.touched.values():
+            if was[2]:
+                return what, was[2][0]
+            if self._value(obj) != was:
+                return what, None
+        return None
 
 
 def _zone(known: list, written: dict, *, clips: bool) -> tuple:
@@ -2741,7 +2729,7 @@ def _refuse_rebound(admission) -> None:
         return
     for u in admission.updaters:
         for label, get, was in u.sources:
-            if _Value(None).of(get(), label) != was:
+            if _Value().of(get(), label) != was:
                 raise _inadmissible(3, u.who(), f"{label} changed between the trace and the emit (the compile ran the "
                                                 "author's code between them), so the steps baked from it would not "
                                                 "be what it holds")
@@ -2958,11 +2946,20 @@ def plan(compiler, handles) -> None:
     scene's reached handles, in Manim's update order. A refusal here waits for `emit`, so that
     clause 4's second read, over the animations' clips, comes before it; the declarations
     made before it are taken back."""
+    from . import bake
+
     _PLANS.pop(compiler, None)
+    if bake.plan(compiler, handles):  # a `Do` beside an updater: the bake takes every updater, untraced
+        return
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
     if not items and not any(h.__dict__.get(_LOG) for h in handles):
         return
-    admission = _admit(compiler, handles)
+    try:
+        admission = _admit(compiler, handles)
+    except Exception as e:
+        if bake.takes(compiler, handles, e):  # an updater that does not trace: the bake takes every updater
+            return
+        raise
     declared = {k: set(compiler.__dict__[k]) for k in ("_stepped", "_live") if k in compiler.__dict__}
     try:
         out = _plan(compiler, handles, items, admission)
@@ -3015,6 +3012,10 @@ def emit(compiler, handles) -> None:
     order."""
     from palladion.core import Updater
 
+    from . import bake
+
+    if bake.emit(compiler, handles):  # a bake scene: its loop, or its samples played back
+        return
     planned = _PLANS.pop(compiler, None)
     if planned is None:
         return

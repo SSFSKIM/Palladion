@@ -13,6 +13,7 @@ from __future__ import annotations
 import functools
 import re
 import sys
+import threading
 import types
 import weakref
 
@@ -310,11 +311,25 @@ def test_clause_3_state_no_predicate_names(suspending, form):
     assert next(gen) == 1.0
 
 
-def test_clause_3_an_attribute_set_on_the_carrier_itself(suspending):
+def test_clause_1_an_attribute_set_on_the_carrier_itself_through_a_weak_reference(suspending):
+    """A store on the real handle (`setattr`, which reads no attribute first) is a touch the
+    watch sees (`_RealReads.__setattr__`), and the change no view records: clause 1."""
     d = dot("d")
     ref = weakref.ref(d)
     d.add_updater(lambda m: (setattr(ref(), "seen", True), m.set_x(1.0)))
-    refused(scene(d, timeline=Sequential(Wait(1))), 3, r"it changes Dot\['d'\]\.seen on the object itself")
+    refused(scene(d, timeline=Sequential(Wait(1))), 1, r"it changes Dot\['d'\] on the object itself")
+
+
+def test_clause_1_a_touched_object_holding_a_value_no_comparison_reads(suspending):
+    """A real handle the step touches is compared by value after the call; one holding a value
+    that cannot be read so (a lock: no attributes, and it refuses `__reduce_ex__`) refuses,
+    since a change inside it would not show."""
+    d = dot("d")
+    d.guard = threading.Lock()
+    ref = weakref.ref(d)
+    d.add_updater(lambda m: (ref().guard, m.set_x(1.0)))
+    refused(scene(d, timeline=Sequential(Wait(1))), 1,
+            r"it touches Dot\['d'\] on the object itself, which holds lock at it\.guard, a value no comparison reads")
 
 
 def test_clause_4_a_read_of_a_box_that_holds_what_an_updater_writes(suspending):
@@ -395,44 +410,6 @@ def test_takes_dt_reads_the_signature_as_manim_does():
 
 
 # -- the leaks' detectors (C3's second ruling): one case each, refused --------------------------
-# A path the capture does not rebind, for the cases that need one: `sys` (a library's module,
-# which clause 3 lets through) reaching this module, and through it the handles kept here.
-
-_HERE: dict = {}
-
-
-def _here():
-    return sys.modules[__name__]._HERE
-
-
-def test_c1_a_change_to_a_nodes_private_state_shows(suspending):
-    """The whole node is compared, by value: a private attribute the updater adds to another
-    node, through a path the trace does not rebind, is a change no view records (clause 1)."""
-    d, b = dot("d"), dot("b")
-    _HERE["b"] = b
-    d.add_updater(lambda m: (_here()["b"].node.__dict__.__setitem__("_mark", 1), m.set_x(1.0)))
-    refused(scene(d, b, timeline=Sequential(Wait(1))), 1, r"it changes Dot\['b'\] on the object itself")
-
-
-def test_c1_a_value_the_comparison_cannot_read_refuses(suspending):
-    """A node holding a value with no `__dict__`, no `__slots__` and no `__reduce_ex__` (a
-    `memoryview`) could be written into unseen: every updater of the scene is refused."""
-    d, b = dot("d"), dot("b")
-    b.node.__dict__["_buffer"] = memoryview(bytearray(2))
-    d.add_updater(lambda m: m.set_x(1.0))
-    refused(scene(d, b, timeline=Sequential(Wait(1))), 1, r"Dot\['b'\]\._buffer holds a memoryview, which the "
-                                                          r"comparison of what an updater changes cannot read")
-
-
-def test_c1_a_change_inside_a_handles_attribute_shows(suspending):
-    """A handle is compared whole, by value: a change inside the dict on its attribute, made on
-    the handle itself, is Python state no view records (clause 3)."""
-    d = dot("d")
-    _HERE["d"] = d
-    d.add_updater(lambda m: (_here()["d"].tip_style.__setitem__("seen", True), m.set_x(1.0)))
-    refused(scene(d, timeline=Sequential(Wait(1))), 3, r"it changes Dot\['d'\]\.tip_style on the object itself")
-
-
 def test_c3_a_binding_the_compile_changes_after_the_trace_refuses(suspending):
     """A closure's cell the updater reads, rebound by the author's code the compile runs after
     the trace (a rate function, which the leaves' emit calls on the progress's expression):
@@ -469,24 +446,31 @@ def test_c3_a_change_inside_a_librarys_constant_shows(suspending, monkeypatch):
     refused(scene(d, timeline=Sequential(Wait(1))), 3, r"it changes box\.items from call to call")
 
 
-@pytest.mark.parametrize("form", ["a clock", "the system's entropy, handed to C code", "a key C code calls"])
-def test_c3_c_code_not_shown_the_same_each_frame_refuses(suspending, form):
-    """A call of C code outside the modules shown to give the same value for the same
-    arguments (`updaters._SHOWN_C`), one handed to C code that may call it, and a keyword
-    handed to C code that calls it: clause 3, at the line, before the call."""
+@pytest.mark.parametrize("form", ["the clock", "the date", "the system's entropy, handed to C code"])
+def test_c3_a_draw_or_a_read_of_the_clock_refuses(suspending, form):
+    """A read of the clock, of the date, and the system's entropy handed to C code that calls
+    it: what no frame can show, clause 3, at the line, before the call."""
+    import datetime
     import os
     import time
 
-    fn = {"a clock": lambda m: m.set_x(time.time() % 1.0),
-          "the system's entropy, handed to C code": lambda m: m.set_x(len(list(map(os.urandom, [1])))),
-          "a key C code calls": lambda m: m.set_x(sorted([2.0, 1.0], key=abs)[0])}[form]
+    fn = {"the clock": lambda m: m.set_x(time.time() % 1.0),
+          "the date": lambda m: m.set_x(datetime.datetime.now().microsecond * 1e-6),
+          "the system's entropy, handed to C code": lambda m: m.set_x(len(list(map(os.urandom, [1]))))}[form]
     d = dot("d")
     d.add_updater(fn)
-    what = {"a clock": r"it calls time\.time",
-            "the system's entropy, handed to C code": r"it hands posix\.urandom to map",
-            "a key C code calls": r"it hands sorted more than its first argument"}[form]
-    refused(scene(d, timeline=Sequential(Wait(1))), 3, rf"{what}.* at test_updater_admission\.py:\d+: C code this "
-                                                       r"build cannot show gives the same value each frame")
+    what = {"the clock": r"it calls time\.time", "the date": r"it calls datetime\.now",
+            "the system's entropy, handed to C code": r"it hands posix\.urandom to map"}[form]
+    refused(scene(d, timeline=Sequential(Wait(1))), 3,
+            rf"{what} at test_updater_admission\.py:\d+: a draw or a read of the clock, which no frame can show")
+
+
+def test_c3_other_c_code_reads_as_given(suspending):
+    """C code that is neither a draw nor the clock is read as giving the same value for the
+    same arguments (root I1): a key handed to `sorted` builds."""
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(sorted([2.0, -1.0], key=abs)[0]))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
 
 
 @pytest.mark.parametrize("form", ["a frozenset's member", "the node's own value", "the handle's own Python value"])

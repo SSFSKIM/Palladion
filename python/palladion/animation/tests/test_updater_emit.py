@@ -825,9 +825,9 @@ def test_an_updater_without_dt_that_draws_is_refused_by_clause_3(emitting):
     _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it draws a random value at ")
 
 
-def test_making_a_generator_in_a_step_is_refused_as_c_code_not_shown(emitting):
-    """Making, spawning or moving a generator draws nothing, but it calls `numpy.random`, C code
-    the trace cannot show gives the same value each frame: refused (clause 3), coarsely."""
+def test_making_a_generator_in_a_step_is_refused(emitting):
+    """Making a generator in a step draws nothing yet, but a generator made or read in a step
+    is one of the forms no frame can show (clause 3): refused at the call into `numpy.random`."""
     def step(m, dt):
         rng = np.random.default_rng(3)
         rng.spawn(1)
@@ -836,7 +836,7 @@ def test_making_a_generator_in_a_step_is_refused_as_c_code_not_shown(emitting):
     d = dot("d")
     d.add_updater(step)
     _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it calls numpy\.random\.\w+ at test_updater_emit\.py:\d+: "
-                                                         r"C code this build cannot show")
+                                                         r"a draw or a read of the clock")
 
 
 def test_with_no_monitoring_tool_id_free_the_build_fails_by_name(emitting):
@@ -887,9 +887,9 @@ def test_a_draw_inside_a_library_function_is_refused_at_the_authors_call(emittin
              rf"it draws a random value at test_updater_emit\.py:{line} \(random\.choice\)")
 
 
-def test_reading_a_generators_state_in_a_step_is_refused_as_c_code_not_shown(emitting):
-    """Reading a generator's state draws nothing, but it is C code of `_random`, which the trace
-    cannot show gives the same value each frame: refused (clause 3), coarsely."""
+def test_reading_a_generators_state_in_a_step_is_refused(emitting):
+    """Reading a generator's state draws nothing, but a generator read in a step is one of the
+    forms no frame can show (clause 3): refused at the call into the generator."""
     def step(m, dt):
         random.getstate()
         m.shift(C.RIGHT * dt)
@@ -3402,9 +3402,7 @@ def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
     while a step is being traced is a call in that thread's script, and is recorded. (Run
     through the trace itself: the admission refuses the events the step holds, clause 3.)"""
     d, other = dot("d"), dot("o")
-    started, got = queue.SimpleQueue(), queue.SimpleQueue()
-    finished = threading.Lock()  # the step waits on a lock (`_thread`'s, C code the trace shows), not a queue's get
-    finished.acquire()
+    started, finished, got = queue.SimpleQueue(), queue.SimpleQueue(), queue.SimpleQueue()
 
     def worker():
         started.get(timeout=30)
@@ -3413,12 +3411,12 @@ def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
             got.put(None)
         except Exception as e:  # noqa: BLE001 (the assertion names it)
             got.put(e)
-        finished.release()
+        finished.put(None)
 
     def step(m, dt):
         m.shift(C.RIGHT * dt)
         started.put(None)
-        finished.acquire(timeout=30)
+        finished.get(timeout=30)
 
     t = threading.Thread(target=worker)
     t.start()
