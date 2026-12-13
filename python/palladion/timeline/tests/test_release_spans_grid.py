@@ -90,20 +90,39 @@ def frames(runs) -> set:
     return {f for s, e, *_ in runs for f in range(s, e)}
 
 
+FROZEN = "takes effect only under Manim's frame clock; this scene uses the default clock"
+
+
+def refusal(case) -> str | None:
+    """The compile's own refusal of the case, established before any read is asked (read a17c742f, finding 8): the
+    scene is compiled with no probe installed, and the one refusal the grid's scenes meet, the default clock's
+    refusal of `Wait(frozen_frame=...)` (a `ValueError` naming it), on a case whose text writes `frozen_frame`, is a
+    refusal; any other exception fails the case. None where the compile succeeds."""
+    s, _, _ = build(case)
+    try:
+        s.to_wire()
+    except ValueError as e:
+        if str(e).startswith("Wait(frozen_frame=") and FROZEN in str(e) and \
+                any("frozen_frame" in t for p in case["plays"] for t in p):
+            return f"ValueError: {str(e)[:120]}"
+        raise
+    return None
+
+
 def judge(monkeypatch, R, case) -> tuple[tuple, tuple]:
     """((spans verdict, detail), (calls verdict, detail)) for one case. A verdict is "equal", "unknown",
     "frame-count" (the page's item 5, counted apart), "refused" (the SDK refuses the scene: nothing is asked) or
     "differs"."""
-    try:
-        s, x, paths = build(case)
-
-        def ask(c):
-            return c.release_spans(x.node), c.release_calls(x)
-
-        got, calls = asked(monkeypatch, s, ask)
-    except Exception as e:  # noqa: BLE001 - the SDK refuses the scene: no read is asked
-        why = ("refused", f"{type(e).__name__}: {str(e)[:160]}")
+    refused = refusal(case)
+    if refused is not None:
+        why = ("refused", refused)
         return why, why
+    s, x, paths = build(case)
+
+    def ask(c):
+        return c.release_spans(x.node), c.release_calls(x)
+
+    got, calls = asked(monkeypatch, s, ask)  # any exception here is the read's, and fails the case
     spans, original, copies, zero, n = release_side(R, case)
     if isinstance(got, RUN.Unknown):
         why = ("frame-count" if "the release draws" in got.reason else "unknown", got.reason)
@@ -160,3 +179,21 @@ def test_the_grid_on_the_solved_route(monkeypatch, needs_solver) -> None:
 def test_the_grid_on_the_windows_route(monkeypatch, windows_route) -> None:
     differs = tally(monkeypatch, _grid(), "windows route")
     assert not differs, f"{len(differs)} answers differ from the release"
+
+
+def test_a_failure_of_the_read_fails_the_case(monkeypatch) -> None:
+    """Read a17c742f, finding 8: a valid scene whose read raises is not counted as the SDK's refusal."""
+    case = {"name": "Wait alone", "plays": [["Wait(1)"]], "add": ["x"], "fps": 10}
+
+    def broken(compiler):
+        raise RuntimeError("the read failed")
+
+    monkeypatch.setattr(RUN, "run", broken)
+    with pytest.raises(RuntimeError, match="the read failed"):
+        judge(monkeypatch, None, case)
+
+
+def test_a_refusal_is_the_compiles_own() -> None:
+    case = {"name": "frozen", "plays": [["Wait(1, frozen_frame=True)"]], "add": ["x"], "fps": 10}
+    assert refusal(case).startswith("ValueError: Wait(frozen_frame=True)")
+    assert refusal({**case, "plays": [["Wait(1)"]]}) is None
