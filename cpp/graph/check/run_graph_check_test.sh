@@ -491,7 +491,7 @@ if [ "$gpu" = metal ]; then
   [ -e "$tmp/cache/com.apple.metal/othersprogram.data" ] || fail "the shared com.apple.metal was touched"
   mkdir -p "$af"; : > "$af/mine"
   if o="$(cost)"; then fail "a folder holding something else was removed: $o"; fi
-  [[ "$o" == *"holds what is not one of Apple's entries (com.apple.metal com.apple.metalfe com.apple.gpuarchiver, each a real directory): 'mine' (not an entry of Apple's cache); nothing removed"* && -e "$af/mine" ]] \
+  [[ "$o" == *"holds what is not one of Apple's entries (com.apple.metal com.apple.metalfe com.apple.gpuarchiver, each a real directory): mine (not an entry of Apple's cache); nothing removed"* && -e "$af/mine" ]] \
     || fail "a foreign entry: $o"
   rm -rf "$af"; mkdir -p "$tmp/elsewhere/com.apple.metal"; ln -s "$tmp/elsewhere" "$af"
   if o="$(cost)"; then fail "a link was followed: $o"; fi
@@ -589,14 +589,22 @@ if [ "$gpu" = metal ]; then
 #     (4) the remove-first of a run finds a folder an earlier run left, and goes through the same checked function.
   mkdir -p "$af/com.apple.metal" "$af/com.apple.metal.bak" "$af/com.apple.metalx" "$tmp/elsewhere2/keep"
   : > "$af/mine"; : > "$af/com.apple.gpuarchiver"; ln -s "$tmp/elsewhere2" "$af/com.apple.metalfe"
+  : > "$af/"$'a\nb'; : > "$af/"$'\xc3\xa9'; : > "$af/"$'\xc3\xbc'
   if o="$(cost)"; then fail "a folder holding entries outside the list was removed: $o"; fi
   r="$(grep "holds what is not one of Apple's entries" <<<"$o" | head -1)"
-  for e in "'com.apple.metal.bak' (not an entry of Apple's cache)" "'com.apple.metalx' (not an entry of Apple's cache)" \
-           "'mine' (not an entry of Apple's cache)" "'com.apple.gpuarchiver' (not a directory)" \
-           "'com.apple.metalfe' (a symbolic link)"; do
+  for e in "com.apple.metal.bak (not an entry of Apple's cache)" "com.apple.metalx (not an entry of Apple's cache)" \
+           "mine (not an entry of Apple's cache)" "com.apple.gpuarchiver (not a directory)" \
+           "com.apple.metalfe (a symbolic link)" "\$'a\\nb' (not an entry of Apple's cache)"; do
     [[ "$r" == *"$e"* ]] || fail "the refusal does not name $e: $o"
   done
-  [[ "$r" != *"'com.apple.metal' ("* && "$r" == *"; nothing removed" ]] || fail "the refusal: $r"
+  [[ "$r" != *" com.apple.metal ("* && "$r" == *"; nothing removed" ]] || fail "the refusal: $r"
+  #   Two names that differ only outside ASCII, of one byte length, print differently.
+  #   (Each refusal is one line: the arm's remove-first and its removal after the arm say the same.)
+  [ "$(grep "holds what is not one of Apple's entries" <<<"$o" | sort -u | wc -l | tr -d ' ')" = 1 ] \
+    || fail "the refusal is not one line: $o"
+  n1="$(printf '%q' $'\xc3\xa9')"; n2="$(printf '%q' $'\xc3\xbc')"
+  [[ "$n1" != "$n2" && "$r" == *"$n1 (not an entry"* && "$r" == *"$n2 (not an entry"* ]] \
+    || fail "two non-ASCII names print alike or not at all: $r"
   [[ -d "$af/com.apple.metal" && -d "$af/com.apple.metal.bak" && -e "$af/mine" && -L "$af/com.apple.metalfe" &&
      -e "$tmp/elsewhere2/keep" ]] || fail "a refused folder was touched"
   [[ "$o" != *"launch: warming, Apple's cache empty"* ]] || fail "the arm launched behind a refused remove-first: $o"

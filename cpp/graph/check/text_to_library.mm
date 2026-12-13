@@ -6,7 +6,8 @@
 
 namespace palladion::graph::check {
 
-TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules) {
+TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules,
+                              const std::function<void()>& while_open) {
   TextToLibrary out;
   @autoreleasepool {
     id<MTLDevice> device = MTLCreateSystemDefaultDevice();
@@ -23,6 +24,7 @@ TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::Shade
     MTLCompileOptions* co = [MTLCompileOptions new];
     co.mathMode = MTLMathModeSafe;  // as the layer's MtlBackend::library
     co.preserveInvariance = YES;
+    NSMutableArray<id<MTLLibrary>>* made = [NSMutableArray array];  // kept alive until while_open has run
     const auto t0 = std::chrono::steady_clock::now();
     for (const auto& m : modules) {
       if (m->msl.empty()) {
@@ -39,9 +41,12 @@ TextToLibrary text_to_library(const std::vector<std::shared_ptr<const gpu::Shade
         out.error = "module '" + m->id + "' does not compile: " + (err ? err.localizedDescription.UTF8String : "unknown");
         break;
       }
+      [made addObject:lib];
       ++out.libraries;
     }
     out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    if (while_open) while_open();
+    (void)made;
   }
   return out;
 }

@@ -775,20 +775,29 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
   std::string e;
   const auto mods = salted_modules(std::uint32_t(std::strtoul(v, nullptr, 16)), &e);
   ASSERT_EQ(mods.size(), 12u) << e;
-  const TextToLibrary r = text_to_library(mods);
-  EXPECT_EQ(r.error, "");
-  EXPECT_EQ(r.libraries, mods.size());
 #ifdef PLD_GRAPH_COST_COLD
+  // Scanned while the compiler and the libraries are alive. No file of Apple's cache open elsewhere is required; one
+  // open under the arm's com.apple.metal is what shows the step used the arm's folder, and without it the line says
+  // the folder's use is unproven rather than claiming it.
   std::string isolated;
-  EXPECT_TRUE(apple_cache_isolated(isolated, false)) << "Apple's cache is not the arm's alone: " << isolated;
+  bool shown = false, alone = false;
+  const TextToLibrary r = text_to_library(mods, [&] {
+    alone = apple_cache_isolated(isolated, false);
+    shown = apple_cache_isolated(isolated);
+  });
+  EXPECT_TRUE(alone) << "Apple's cache is not the arm's alone: " << isolated;
   const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
   const std::string where = "in the archive arm's folder, every entry of it (" + std::string(parts ? parts : "") +
-                            ") removed by the script before this process, so the front end's module is built here; " +
-                            isolated;
+                            ") removed by the script before this process; " + isolated +
+                            (shown ? "" : "; that this step used the arm's folder is UNPROVEN (no file open under its "
+                                          "com.apple.metal)");
 #else
+  const TextToLibrary r = text_to_library(mods);
   const std::string where = "in Apple's shared cache folder, where earlier processes on this machine left the front "
                             "end's precompiled module";
 #endif
+  EXPECT_EQ(r.error, "");
+  EXPECT_EQ(r.libraries, mods.size());
   std::printf("graph-cost metal text to library alone: %zu modules' Metal text compiled to %zu libraries in %.1f ms "
               "(%.2f ms each); %s; through an MTL4Compiler and a device of its own, the layer's options mirrored "
               "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "

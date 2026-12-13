@@ -70,7 +70,7 @@ std::vector<std::string> apple_parts(const char* env, std::string* error);
 struct AppleOpen {
   std::vector<std::size_t> inside;  // per part
   std::vector<std::string> inside_files;  // relative to dir ("<cache dir>/..."), sorted
-  std::size_t outside = 0;
+  std::size_t outside = 0;  // distinct files
   std::string first_outside;
 };
 AppleOpen apple_open(const std::string& dir, const std::string& id, const std::vector<std::string>& parts,

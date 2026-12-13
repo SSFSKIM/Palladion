@@ -397,7 +397,7 @@ remove_apple_folder() {
   fi
   while IFS= read -r -d '' p; do
     name="${p#"$f"/}"
-    n="'$(printf '%s' "$name" | LC_ALL=C tr -c '[:print:]' '?')'"
+    n="$(printf '%q' "$name" | tr '\n' ' ')"  # shell-quoted: two names never print alike, a newline is $'\n'
     if ! is_apple_part "$name"; then refused+="${refused:+, }$n (not an entry of Apple's cache)"
     elif [ -L "$p" ]; then refused+="${refused:+, }$n (a symbolic link)"
     elif [ ! -d "$p" ]; then refused+="${refused:+, }$n (not a directory)"
@@ -416,8 +416,12 @@ remove_apple_folder() {
   # Only the listed entries recursively, from inside the folder once its physical path is shown to be the checked one
   # (so a link swapped in since the checks is not followed: rm does not follow links below its argument); then the
   # folder itself by rmdir from its parent, which leaves it, and fails the arm, if anything else appeared there.
+  # Each entry is checked again there, a link before anything that follows one, all of them before any is removed.
   if ! ( cd -P -- "$f" && [ "$(pwd -P)" = "$f" ] &&
-         for n in ${kept[@]+"${kept[@]}"}; do [ ! -e "$n" ] || rm -rf -- "$n" || exit 1; done ) 2>"$private/apple-err"; then
+         for n in ${kept[@]+"${kept[@]}"}; do
+           if [ -L "$n" ] || [ ! -d "$n" ]; then echo "$n is no longer a real directory" >&2; exit 1; fi
+         done &&
+         for n in ${kept[@]+"${kept[@]}"}; do rm -rf -- "$n" || exit 1; done ) 2>"$private/apple-err"; then
     echo "run_graph_check.sh: <cache dir>/$apple_id's entries could not be removed from the checked folder;" \
          "nothing more removed" >&2
     said "cd or rm"
@@ -471,6 +475,11 @@ apple_folder_line() {
   if [ "${2-}" = record ]; then
     if [ -L "$f" ] || { [ -e "$f" ] && [ ! -d "$f" ]; }; then
       echo "graph-cost $executor after $1: <cache dir>/$apple_id is not a real directory" | tee -a "$out/graph-cost.log"
+      return 0
+    fi
+    if [ ! -e "$f" ]; then
+      echo "graph-cost $executor after $1: <cache dir>/$apple_id is absent: Apple's cache wrote nothing there" |
+        tee -a "$out/graph-cost.log"
       return 0
     fi
     for n in "${apple_parts[@]}"; do

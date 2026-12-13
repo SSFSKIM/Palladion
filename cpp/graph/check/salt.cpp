@@ -225,7 +225,7 @@ AppleOpen apple_open(const std::string& dir, const std::string& id, const std::v
                      const std::vector<std::string>& files) {
   AppleOpen out;
   out.inside.assign(parts.size(), 0);
-  std::set<std::string> named;
+  std::set<std::string> named, outside;
   for (const std::string& f : files) {
     if (dir.empty() || f.size() <= dir.size() || f.compare(0, dir.size(), dir) != 0 || f[dir.size()] != '/') continue;
     std::vector<std::string> comp;  // the path's components below dir
@@ -244,7 +244,7 @@ AppleOpen apple_open(const std::string& dir, const std::string& id, const std::v
         if (named.insert(cache_relative(dir, f)).second) ++out.inside[i];  // a file, not a descriptor
         in = true;
       }
-    if (!in && !out.outside++) out.first_outside = cache_relative(dir, f);
+    if (!in && outside.insert(f).second && !out.outside++) out.first_outside = cache_relative(dir, f);
   }
   out.inside_files.assign(named.begin(), named.end());
   return out;

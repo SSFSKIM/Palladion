@@ -826,6 +826,7 @@ TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
                                                       "<cache dir>/" + id + "/com.apple.metalfe/X/modules.idx"}));
   const AppleOpen b = apple_open(dir, id, parts,
                                  {"/c/com.apple.gpuarchiver/g/PersistentState", "/c/com.example.app/com.apple.metal/q",
+                                  "/c/com.apple.gpuarchiver/g/PersistentState",
                                   "/c/" + id + "/com.apple.gpuarchiver/s/descriptor"});
   EXPECT_EQ(b.inside, (std::vector<std::size_t>{0, 0, 1}));
   EXPECT_EQ(b.outside, 2u);
