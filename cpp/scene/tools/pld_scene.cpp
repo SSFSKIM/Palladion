@@ -44,7 +44,8 @@
 //       prints "complete": false and exits 1. Both commands print D19's state at open (whether a
 //       camera frame leaves the nodes under the view group resident, and if not why); cost adds which
 //       test decided K5.d's switch per frame, and --no-stretch tests every kept record on its own
-//       bound (WorkerOptions::stretch_bound off).
+//       bound (WorkerOptions::stretch_bound off). cost also times a second worker's first frame,
+//       taken after the first worker's run.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -767,6 +768,21 @@ int cost(const Args& a) {
     one("slowest", slowest);
     std::printf("}}\n");
   }
+  // A second worker's first frame, after the first worker made the resident records (D19: what a
+  // worker holds and makes at its start once the shared records exist).
+  double second_first_ms = 0;
+  std::size_t second_state = 0;
+  {
+    scene::Worker w2(opened, describing_options);
+    ir::Diagnostics x;
+    const auto t0 = Clock::now();
+    const auto desc = w2.describe(first, steps, x);
+    second_first_ms = ms(t0);
+    if (desc) sink += desc->digest.bytes[0];
+    second_state = w2.state_bytes();
+  }
+  std::printf("{\"n1_second_worker_first_frame\": {\"ms\": %.4f, \"state_bytes\": %zu, \"first_worker_first_ms\": %.4f}}\n",
+              second_first_ms, second_state, first_ms);
   // D19 (property 1 reads these after the first frame: steps run under the group, owned nodes under
   // it, records made), and which test decided K5.d's switch for the nodes not exact.
   std::printf("{%s, \"stretch_bound\": %s, %s}\n", d19_json(opened->counts()).c_str(),

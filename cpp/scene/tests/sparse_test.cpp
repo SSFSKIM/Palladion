@@ -33,7 +33,7 @@ constexpr std::int64_t kFrames = 24;
 /// (the cost of many movers at once). `RootRank`: the sparse fixture with a square at the roots
 /// whose ZIndex tweens from -1 to 1 over the run, so that once, at the run's middle, it crosses every
 /// equation (the worst case of form A: every leaf after its old place remade on that frame).
-enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank, VPan, VZoom };
+enum class Motion { Glyph, Pan, Zoom, Rank, RankWindow, Ranks, RootRank, VPan, VZoom, VZoomCross, VZoomDeep };
 constexpr std::int64_t kWindow0 = 8, kWindowLength = 4;
 
 /// `count` copies of the tiling's equation in glyph form, `motion` moving over every frame; the
@@ -87,9 +87,15 @@ std::unique_ptr<Built> sparse(int count, const Typeset& ts, std::uint32_t& movin
     // steps never run). `VZoom`: the SDK's zoom (`stroke_scale_of` in python/palladion/timeline/
     // view.py), the group's stroke scale read live from |Scale.x|, so every node under the group
     // runs its paint step on every frame as well as its transform step.
+    // `VZoomCross` and `VZoomDeep` are the SDK's zoom at K5.d's switch (D19's regimes): from 1 to 300,
+    // so the draws farther than about 3.4 units from the origin cross 2^10 during the run (most of
+    // them culled once past it); and from 2,000 to 4,000, every draw but those within about half a
+    // unit of the origin past it throughout.
     s.pkg->composition->view_group = all;
-    s.tween(all, P::Scale, run, constant({1, 1, 1}), constant({1.5, 1.5, 1}));
-    if (motion == Motion::VZoom)
+    const double from = motion == Motion::VZoomDeep ? 2000 : 1;
+    const double to = motion == Motion::VZoomCross ? 300 : motion == Motion::VZoomDeep ? 4000 : 1.5;
+    s.tween(all, P::Scale, run, constant({from, from, 1}), constant({to, to, 1}));
+    if (motion != Motion::Zoom)
       s.base(all, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, all, C::Property, 0, P::Scale)).id}));
   }
   ir::Diagnostics d;
@@ -434,7 +440,8 @@ TEST(SceneSparse, DISABLED_WriteSparsePackages) {
   const std::pair<Motion, const char*> motions[] = {
       {Motion::Glyph, "sparse"}, {Motion::Pan, "pan"},   {Motion::Zoom, "zoom"},
       {Motion::Rank, "rank"},    {Motion::RankWindow, "rank_window"}, {Motion::Ranks, "ranks"},
-      {Motion::RootRank, "root_rank"}, {Motion::VPan, "vpan"}, {Motion::VZoom, "vzoom"}};
+      {Motion::RootRank, "root_rank"}, {Motion::VPan, "vpan"}, {Motion::VZoom, "vzoom"},
+      {Motion::VZoomCross, "vzoom_cross"}, {Motion::VZoomDeep, "vzoom_deep"}};
   for (const auto& [motion, name] : motions) {
     for (int count : {715, 7143}) {
       std::uint32_t moving = 0;
