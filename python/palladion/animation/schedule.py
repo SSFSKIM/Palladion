@@ -674,8 +674,9 @@ class Schedule:
         never from the windows route. Asked once the run's points are on the core (the plan
         phase on)."""
         if self.frame_clock == "manim":
-            raise NotImplementedError("Schedule.frames under Manim's frame clock reads the frame clock's own "
-                                      "arithmetic (`compiler.frames`), which its producer gives")
+            from . import calls
+
+            return calls.run_frames(self, run)
         c = self.compiler
         c.require_solve()
         return self._frame_of(run.start), self._frame_of(run.end)
