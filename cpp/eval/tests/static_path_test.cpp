@@ -1589,8 +1589,6 @@ TEST(StaticPath, ALaterStepOwnsOnlyTheNodesItRunsAgain) {
   FrameSteps steps;
   impl.evaluate_steps(times, steps);
   ASSERT_EQ(steps.size(), times.size());
-  // Reserved before any later scene took the first's nodes as its base: none moved.
-  EXPECT_GE(steps.scenes.capacity(), times.size());
   EXPECT_EQ(steps.rerun, impl.varying_steps(times.front(), times.back()));
   std::set<std::uint32_t> ran;
   for (std::uint32_t r : steps.rerun) ran.insert(impl.order[r].node);

@@ -216,12 +216,12 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
   out.scenes.clear();
   out.place.clear();
   out.rerun.clear();
-  // Every later scene points into the first's nodes (place): none moves once they are taken.
-  out.scenes.reserve(times.size());
   out.scenes.push_back(evaluate(times[0]));
   if (times.size() == 1) return;
   out.rerun = varying_steps(times.front(), times.back());
   if (out.rerun.empty()) return;  // held: every step's scene is the first's
+  // Every later scene points into the first's nodes (place): sized once, before any takes them.
+  out.scenes.resize(times.size());
   // R in a frame is the first step's: no later scene inherits it.
   EvaluatedScene& first = out.scenes[0];
   first.in_frame.clear();
@@ -234,7 +234,7 @@ void SceneEvaluator::Impl::evaluate_steps(std::span<const std::int64_t> times, F
       owned.push_back(i);
     }
   for (std::size_t k = 1; k < times.size(); ++k) {
-    EvaluatedScene& scene = out.scenes.emplace_back();
+    EvaluatedScene& scene = out.scenes[k];
     scene.time = times[k];
     // Each step that runs again takes its reads anew, as at the first step.
     scene.reads = first.reads;
