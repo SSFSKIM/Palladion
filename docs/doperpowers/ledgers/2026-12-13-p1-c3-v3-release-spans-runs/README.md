@@ -55,7 +55,8 @@ Each scene of the read is in the record under `read-*`, run as the reader built 
 - `read-4`, `ReplacementTransform`, `TransformMatchingShapes`, `FadeTransform(x, y)`: the release calls y's copies
   during the play.
 - `read-5`, `ChangeSpeed(FadeIn(x), ...)` in a group: the release suspends x over the group and calls no copies.
-- `read-6`, a zero-length group with a rate of its own: no copies called.
+- `read-6`, a zero-length group with a rate of its own (with `rate_func=lambda t: t`; Manim's `linear` clamps, and
+  then the members run): no copies called.
 - The `lagged-animate` shape: the release calls x's copies on 1–11 (the `.animate` target made at construction, live,
   beside the frozen starting copy).
 - `animate-target-hand-suspended`, C3's counter-scene to the `.animate` fence: x suspended by hand, then
