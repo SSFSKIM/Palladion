@@ -17,7 +17,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
-from palladion import Dot, FadeIn, ValueTracker
+from palladion import AddUpdater, Dot, FadeIn, ValueTracker
 from palladion.animation import bake, running
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
@@ -364,3 +364,73 @@ def test_a_value_that_is_not_finite_is_refused_and_a_clamped_one_builds(pld_ir, 
     s = scene(d, timeline=Sequential(Wait(0.5)))
     baked(s)
     golden.Evaluated(pld_ir, s, tmp_path)
+
+
+# -- the first sample (acceptance 18) ---------------------------------------------------------
+
+def fader():
+    """A step the tracer refuses (state kept in Python) that sets the fill opacity outright,
+    reading nothing: 0.5, 0.6, ... one call at a time."""
+    st = SimpleNamespace(k=0)
+
+    def fade(m):
+        m.set_fill(opacity=0.5 + 0.1 * st.k)
+        st.k += 1
+
+    return fade
+
+
+def _dir(tmp_path, name):
+    (tmp_path / name).mkdir()
+    return tmp_path / name
+
+
+def opacity(ev, frame):
+    return ev.prop("d", "fill_opacity", frame)[0]
+
+
+def test_the_first_frame_draws_the_first_sample_not_the_base(pld_ir, tmp_path):
+    """The base (opacity 1) differs from the first call's write (0.5): the window's first
+    frame draws 0.5, at the scene's start and where an `AddUpdater` opens the window later,
+    and also after a play that ends at the frame the window opens."""
+    d = dot("d")
+    d.add_updater(fader())
+    s = scene(d, timeline=Sequential(Wait(0.4)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, _dir(tmp_path, "start"))
+    assert [opacity(ev, k) for k in range(5)] == [0.5, 0.6, 0.5 + 0.1 * 2, 0.5 + 0.1 * 3, 0.5 + 0.1 * 4]
+
+    d = dot("d")
+    s = scene(d, timeline=Sequential(Wait(0.3), AddUpdater(d, fader()), Wait(0.3)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, _dir(tmp_path, "later"))
+    assert [opacity(ev, k) for k in range(7)] == [1.0, 1.0, 1.0, 0.5, 0.6, 0.5 + 0.1 * 2, 0.5 + 0.1 * 3]
+
+    d = dot("d")
+    s = scene(d, timeline=Sequential(d.animate(run_time=0.3).set_fill(opacity=0.2), AddUpdater(d, fader()),
+                                     Wait(0.2)))
+    baked(s)
+    ev = golden.Evaluated(pld_ir, s, _dir(tmp_path, "after a play"))
+    assert [opacity(ev, k) for k in range(3, 6)] == [0.5, 0.6, 0.5 + 0.1 * 2]
+
+
+@pytest.mark.parametrize("body", [0.9, 0.5])
+def test_a_body_write_at_the_first_instant_is_one_write_or_refused(pld_ir, tmp_path, body):
+    """A zero-length play that sets the opacity where the window opens: the same bytes as the
+    first sample are one write; other bytes are refused by name, before the build's
+    `AMBIGUOUS_PREDECESSOR` (Manim draws the step's value, which this build cannot yet order
+    after the body's)."""
+    d = dot("d")
+    s = scene(d, timeline=Sequential(Wait(0.3), d.animate(run_time=0).set_fill(opacity=body),
+                                     AddUpdater(d, fader()), Wait(0.3)))
+    baked(s)
+    if body == 0.5:
+        ev = golden.Evaluated(pld_ir, s, tmp_path)
+        assert [opacity(ev, k) for k in range(2, 5)] == [1.0, 0.5, 0.6]
+        return
+    with pytest.raises(DiagnosticError, match="BAKE_FIRST_SAMPLE_CONFLICT") as err:
+        s.to_wire()
+    msg = str(err.value)
+    assert "sets fill_opacity of Dot['d'] to 0.9 at frame 3, and the updater fade's first step leaves it at 0.5, " \
+           "which Manim draws there." in msg
+    assert msg.count(" Fix: ") == 1

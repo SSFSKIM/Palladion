@@ -133,11 +133,11 @@ def forced(scene):
         scenes.discard(scene)
 
 
-_WITHHELD = threading.local()  # .depth: inside `withheld`
+_WITHHELD = threading.local()  # .depth: inside `_withheld`, for tests only
 
 
 @contextlib.contextmanager
-def withheld():
+def _withheld():
     """For tests of the admission: no scene bakes, so an updater the admission refuses is
     refused as it was before the bake (its verdict, which in a bake scene decides what the
     bake takes); a `Do` beside an updater then runs nothing."""
@@ -148,7 +148,7 @@ def withheld():
         _WITHHELD.depth -= 1
 
 
-def _withheld() -> bool:
+def _is_withheld() -> bool:
     return getattr(_WITHHELD, "depth", 0) > 0
 
 
@@ -290,7 +290,7 @@ def plan(compiler, handles, cause=None) -> bool:
         raise UpdaterRefused(f"{d._text()} at {_where(d.site)} changes nothing any updater of this scene reads at "
                              "build, since the scene has none. Write the change as the scene's state before the "
                              "timeline.")
-    if _withheld():
+    if _is_withheld():
         return False
     forced_ = compiler.s in getattr(_FORCED, "scenes", ())
     if cause is None and not dos and not forced_:
@@ -795,21 +795,39 @@ class _Loop:
                     raise UpdaterRefused(f"{_updater_name(steps[0][0])} writes {key[1]} of {_node_text(node)}, a node "
                                          "on no tree the compile writes, so nothing draws it.")
                 if key not in self.working.values:
-                    self._first_write(node, key, k, steps[0][0])
+                    self._first_write(node, key, k, steps[0][0], self.frames[index[id(run)]])
                 self.working.values[key] = value
                 self.writers.setdefault(key, set()).add(index[id(run)])
                 self.sites[key] = _site(steps[-1][0])
 
-    def _first_write(self, node, key, k: int, fn) -> None:
-        """The value a property held before a bake first wrote it, at every earlier frame: its
-        base, where no clip other than the bake writes it by then (else two writers)."""
+    def _first_write(self, node, key, k: int, fn, window) -> None:
+        """A bake's first write of a property, at frame `k` of its run's `window`: no clip other
+        than the bake writes the property within the window (a zero-length one at its first
+        frame is the first sample's instant, `_refuse_first_conflict`), and where the first
+        write comes after the window opens, the value before it is known (its base, where no
+        other clip writes it by then)."""
+        f0, f1 = window
+        for c in node.clips(key[1]):
+            try:
+                a, b = self.compiler.solved_frame(c.interval, "start"), self.compiler.solved_frame(c.interval, "end")
+            except Exception:  # noqa: BLE001  not on the solve: not in the window
+                continue
+            if a == b == f0 == k or b < k or a > f1 or (b == k and a < b):
+                continue  # the instant, before the window, after it, or ending where the step starts
+            raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} at frames {k} to {f1}, "
+                                 f"and the item at {_where(c.site)} writes it at frames {a} to {b}: two writers of one "
+                                 "property in one frame. Animate a different property, or move the item outside "
+                                 "the updater's window.")
+        if k == f0:
+            return
         before = self.working.read(node, key[1])
         if before is None:
-            raise UpdaterRefused(f"{_updater_name(fn)} writes {key[1]} of {_node_text(node)} from frame {k}, which a "
-                                 "clip other than the bake writes at or before that frame: two writers of one "
-                                 "property.")
+            raise UpdaterRefused(f"{_updater_name(fn)} first writes {key[1]} of {_node_text(node)} at frame {k}, after "
+                                 f"its window opens at frame {f0}, and a clip other than the bake writes the property "
+                                 "before then, so the value it holds in between is not known when the scene is "
+                                 "built. Write the property from the updater's first call.")
         hist = self.history.setdefault(key, {})
-        for j in range(k):
+        for j in range(f0, k):
             hist.setdefault(j, before)
 
     def _check_finite(self, fn, node, prop, value, k) -> None:
@@ -894,8 +912,8 @@ def _play(compiler, p: _Plan) -> None:
         fn = a.entries[0][1]
         site = t.site
         iv = _span(compiler, sched.clock, a.start, b.end, fn)
-        _refuse_first_conflict(compiler, node, t, f0, a)
-        _instant(compiler, node, t.prop, t.values[0], iv, site)
+        if not _refuse_first_conflict(compiler, node, t, f0, a):  # an equal write there is the instant
+            _instant(compiler, node, t.prop, t.values[0], iv, site)
         n = f1 - f0
         if n == 0:
             continue
@@ -931,10 +949,12 @@ def _playback(values: tuple):
     return step
 
 
-def _refuse_first_conflict(compiler, node, t: Track, f0: int, run) -> None:
+def _refuse_first_conflict(compiler, node, t: Track, f0: int, run) -> bool:
     """A body item that writes the property at the clip's first instant a value other than
-    the first sample (by bytes): refused, facts only (`BAKE_FIRST_SAMPLE_CONFLICT`)."""
+    the first sample (by bytes): refused, facts only (`BAKE_FIRST_SAMPLE_CONFLICT`). True
+    where one writes the same bytes there: that write is the first sample's instant."""
     first = t.values[0]
+    equal = False
     for c in node.clips(t.prop):
         if c.kind != "tween":
             continue
@@ -952,6 +972,7 @@ def _refuse_first_conflict(compiler, node, t: Track, f0: int, run) -> None:
         except (TypeError, ValueError):
             same = False
         if same:
+            equal = True
             continue
         fn = run.entries[0][1]
         site = c.site
@@ -959,6 +980,7 @@ def _refuse_first_conflict(compiler, node, t: Track, f0: int, run) -> None:
                           f"the item at {_where(site)} sets {t.prop} of {_node_text(node)} to {_shown(comps)} at frame "
                           f"{f0}, and {_updater_name(fn)}'s first step leaves it at {_shown(first)}, which Manim draws "
                           "there.", site if site and site[1] else None)
+    return equal
 
 
 def _shown(comps) -> str:

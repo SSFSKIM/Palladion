@@ -34,5 +34,5 @@ def _admission_alone(request):
         return
     from palladion.animation import bake
 
-    with bake.withheld():
+    with bake._withheld():
         yield
