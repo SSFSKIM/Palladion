@@ -1,0 +1,647 @@
+// The external step stage (step_bake.h, "the external step"; the stage page, section 4) against a
+// scripted fake builder, on packages built through K1's stages whose StepClips are taken as
+// external by a plan given by hand (until main's schema version step gives StepClip its fields):
+// the cuts and their two callouts, the call at j = 0, start values, the four states, read identity
+// and queries, the refusals by name, the replies, and a replay.
+#include <gtest/gtest.h>
+
+#include <bit>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "../src/scene_impl.h"
+#include "palladion/eval/step_bake.h"
+#include "scene_build.h"
+
+namespace palladion::eval::test {
+namespace {
+
+using P = S::PropertyId;
+using Kind = StepRequest::Kind;
+
+/// A scene of trackers whose Value tracks carry StepClips, placed by their first frame.
+struct Ext {
+  Package s;
+  std::vector<std::uint32_t> roots;
+  bool finished = false;
+  std::uint32_t span(std::int64_t from, std::int64_t length) {
+    const std::uint32_t iv = s.frames(length);
+    roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
+    return iv;
+  }
+  std::uint32_t instant(std::int64_t from) {
+    const std::uint32_t iv = s.frames(0);
+    roots.push_back(from == 0 ? iv : s.seq({s.frames(from), iv}));
+    return iv;
+  }
+  void finish(std::int64_t total = 0) {
+    roots.push_back(s.frames(total));
+    s.t().root = s.par(roots);
+    finished = true;
+  }
+  std::uint32_t tracker(double v = 0, std::string name = "Tracker") {
+    S::NodeKindUnion k;
+    k.Set(S::TrackerT{});
+    const auto n = s.add(std::move(k), 0, std::move(name));
+    s.base(n, P::Value, constant({v, 0}));
+    return n;
+  }
+  std::uint32_t read_index(std::uint32_t node, bool captured = false) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = node;
+    r->channel = S::ReadChannel::Property;
+    r->property = P::Value;
+    r->component = 0;
+    r->captured = captured;
+    s.pkg->composition->reads.push_back(std::move(r));
+    return std::uint32_t(s.pkg->composition->reads.size() - 1);
+  }
+  E read(std::uint32_t index) { return s.b.read(index); }
+  /// A tracker's base value set to the expression `v` (its first component; the second 0).
+  void follow(std::uint32_t node, E v) {
+    auto& props = s.pkg->composition->nodes[node]->properties;
+    std::erase_if(props, [](const auto& p) { return p->id == P::Value; });
+    s.base(node, P::Value, expr({v.id, s.b.constant(0).id}));
+  }
+  /// A piece: a StepClip on `node`'s Value over [from, from + length), its step never evaluated.
+  std::uint32_t piece(std::uint32_t node, std::int64_t from, std::int64_t length) {
+    return s.step(node, P::Value, span(from, length), {s.b.param(1).id, s.b.param(2).id}, 7);
+  }
+  std::uint32_t track(std::uint32_t node) {
+    auto& tracks = s.pkg->composition->tracks;
+    for (std::uint32_t t = 0; t < tracks.size(); ++t)
+      if (tracks[t]->node == node && tracks[t]->property == P::Value) return t;
+    ADD_FAILURE() << "no track";
+    return 0;
+  }
+};
+
+std::unique_ptr<Built> before_steps(Ext& f) {
+  ir::Diagnostics d;
+  const std::vector<std::uint8_t> wire = f.s.wire();
+  auto pb = ir::PackageBuild::from_wire(wire, d);
+  EXPECT_TRUE(pb && ir::validate_stage(*pb, d) && ir::solve_stage(*pb, d) && ir::resolve_stage(*pb, d)) << messages(d);
+  if (!pb) return nullptr;
+  auto so_far = pb->closed_so_far(d);
+  EXPECT_TRUE(so_far) << messages(d);
+  if (!so_far) return nullptr;
+  auto out = std::make_unique<Built>();
+  out->file = std::move(so_far->file);
+  out->container = ir::parse_container(out->file, ir::Verify::Full, d);
+  EXPECT_TRUE(out->container) << messages(d);
+  return out->container ? std::move(out) : nullptr;
+}
+
+std::optional<SceneEvaluator> stage_evaluator(const Built& b) {
+  ir::Diagnostics d;
+  EvaluatorOptions o;
+  o.defer_missing_bakes = true;
+  o.step_stage = true;
+  auto e = SceneEvaluator::create(*b.container, d, {}, o);
+  EXPECT_TRUE(e) << messages(d);
+  return e;
+}
+
+/// The external plan: every StepClip of the package, marked unless named in `unmarked`, the
+/// heartbeat node's pieces flagged, `reads` and `entry` per (track, clip).
+struct Marks {
+  explicit Marks(std::uint32_t hb) : heartbeat(hb) {}
+  std::uint32_t heartbeat = 0;
+  std::vector<std::pair<std::uint32_t, std::uint32_t>> unmarked, entry;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::vector<std::pair<std::uint32_t, ReadState>>> reads;
+};
+std::vector<ExternalClipPlan> external_plan(const Built& b, const Marks& m) {
+  std::vector<ExternalClipPlan> out;
+  for (const StepClipPlan& p : plan_steps(*b.container->package())) {
+    ExternalClipPlan x;
+    x.clip = p;
+    const std::pair key{p.track, p.clip};
+    x.marked = std::find(m.unmarked.begin(), m.unmarked.end(), key) == m.unmarked.end();
+    x.entry_calls = std::find(m.entry.begin(), m.entry.end(), key) != m.entry.end();
+    x.heartbeat = p.node == m.heartbeat;
+    if (auto it = m.reads.find(key); it != m.reads.end()) x.reads = it->second;
+    out.push_back(std::move(x));
+  }
+  return out;
+}
+
+/// The fake builder: records each request and answers (j, 0) for the heartbeat and
+/// `value(request, due)` for every other key, unless `answer` overrides the whole reply.
+struct Fake final : StepCallout {
+  std::vector<StepRequest> requests;
+  std::vector<StepReply> replies;
+  std::function<std::optional<StepReply>(const StepRequest&, StepQuery&)> answer;
+  std::function<double(const StepRequest&, const StepRequest::Due&)> value = [](const StepRequest& r,
+                                                                                 const StepRequest::Due& d) {
+    return 1000.0 * d.track + 10.0 * double(r.frame) + (r.kind == Kind::Ending ? 1 : 0);
+  };
+  StepReply call(const StepRequest& r, StepQuery& q) override {
+    requests.push_back(r);
+    std::optional<StepReply> a = answer ? answer(r, q) : std::nullopt;
+    StepReply reply;
+    if (a)
+      reply = std::move(*a);
+    else
+      for (const StepRequest::Due& d : r.due) reply.values.push_back({d.heartbeat ? double(d.j) : value(r, d), 0});
+    replies.push_back(reply);
+    return reply;
+  }
+};
+
+/// A bake's samples.
+std::vector<double> samples(const ExternalOutcome& o, std::uint32_t track, std::uint32_t clip) {
+  for (const Bake& b : o.bakes)
+    if (b.track == track && b.clip == clip) {
+      const auto* data = flatbuffers::GetRoot<S::BakedTrackData>(b.data.data());
+      return {data->values()->begin(), data->values()->end()};
+    }
+  ADD_FAILURE() << "no bake for " << track << ", " << clip;
+  return {};
+}
+
+bool same_bits(double a, double b) { return std::bit_cast<std::uint64_t>(a) == std::bit_cast<std::uint64_t>(b); }
+
+/// The cut scene: a heartbeat [0, 5) and [5, 11), X split at the cut ([0, 5) and [5, 8)), Y
+/// marked from frame 2 ([2, 4)): frames 9 to 11 have only the heartbeat due.
+struct CutScene {
+  Ext f;
+  std::uint32_t hb = 0, x = 0, y = 0, rx = 0;
+  CutScene() {
+    hb = f.tracker(0, "Heartbeat");
+    x = f.tracker(3, "X");
+    y = f.tracker(0, "Y");
+    rx = f.read_index(x);
+    f.piece(hb, 0, 5);
+    f.piece(hb, 5, 6);
+    f.piece(x, 0, 5);
+    f.piece(x, 5, 3);
+    f.piece(y, 2, 2);
+  }
+};
+
+struct Stage {
+  std::unique_ptr<Built> b;
+  std::optional<SceneEvaluator> e;
+  std::vector<ExternalClipPlan> plan;
+  ir::Diagnostics d;
+  ExternalOutcome o;
+  void go(Ext& f, Marks m, StepCallout& c, std::function<void(std::vector<ExternalClipPlan>&)> edit = {}) {
+    if (!f.finished) f.finish();
+    b = before_steps(f);
+    ASSERT_TRUE(b);
+    e = stage_evaluator(*b);
+    ASSERT_TRUE(e);
+    plan = external_plan(*b, m);
+    if (edit) edit(plan);
+    o = run_external_steps(*e, plan, c, d);
+  }
+  bool refused_with(const std::string& code, const std::vector<std::string>& facts) const {
+    if (o.kind != ExternalOutcome::Kind::Refused || !o.bakes.empty()) return false;
+    for (const ir::Diagnostic& x : d.items())
+      if (code == x.code->code) {
+        bool all = true;
+        for (const std::string& s : facts) all &= x.message.find(s) != std::string::npos;
+        if (all) return true;
+      }
+    return false;
+  }
+};
+
+// ------------------------------------------------------------------ 1. the cuts
+
+TEST(ExternalStep, ACutGetsTwoCalloutsTheEndingFirstAndEveryFrameOne) {
+  CutScene s;
+  Fake fake;
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  std::vector<std::pair<std::int64_t, Kind>> got;
+  for (const StepRequest& q : fake.requests) got.push_back({q.frame, q.kind});
+  std::vector<std::pair<std::int64_t, Kind>> want{{0, Kind::Starting}};
+  for (std::int64_t k = 1; k <= 4; ++k) want.push_back({k, Kind::Ordinary});
+  want.push_back({5, Kind::Ending});
+  want.push_back({5, Kind::Starting});
+  for (std::int64_t k = 6; k <= 11; ++k) want.push_back({k, Kind::Ordinary});
+  EXPECT_EQ(got, want);
+  // The due sets: (track, j) per callout.
+  const std::uint32_t th = s.f.track(s.hb), tx = s.f.track(s.x), ty = s.f.track(s.y);
+  auto due = [&](std::size_t i) {
+    std::vector<std::pair<std::uint32_t, std::int64_t>> v;
+    for (const auto& d : fake.requests[i].due) v.push_back({d.track, d.j});
+    return v;
+  };
+  using V = std::vector<std::pair<std::uint32_t, std::int64_t>>;
+  EXPECT_EQ(due(0), (V{{th, 0}, {tx, 0}}));
+  EXPECT_EQ(due(2), (V{{th, 2}, {tx, 2}, {ty, 0}}));  // Y marked at an ordinary frame: j = 0
+  EXPECT_EQ(due(5), (V{{th, 5}, {tx, 5}}));            // the ending callout: sample N
+  EXPECT_EQ(due(6), (V{{th, 0}, {tx, 0}}));            // the starting callout: sample 0
+  EXPECT_EQ(due(9), (V{{th, 3}, {tx, 3}}));            // frame 8: X's last
+  EXPECT_EQ(due(10), (V{{th, 4}}));                    // frame 9: the heartbeat alone
+  EXPECT_EQ(due(12), (V{{th, 6}}));                    // frame 11, the last
+  // Every piece is baked, its samples the replies.
+  EXPECT_EQ(r.o.bakes.size(), 5u);
+  const std::vector<double> x1 = samples(r.o, tx, 0);
+  ASSERT_EQ(x1.size(), 12u);
+  EXPECT_EQ(x1[0], 1000.0 * tx);                 // frame 0's reply
+  EXPECT_EQ(x1[10], 1000.0 * tx + 50 + 1);       // frame 5, the ending callout
+  EXPECT_EQ(samples(r.o, tx, 1)[0], 1000.0 * tx + 50);  // frame 5, the starting callout
+}
+
+// ------------------------------------------------------------------ 2. unsplit across a cut
+
+TEST(ExternalStep, AnExternalClipAcrossACutUnsplitIsAnEngineDefect) {
+  Ext f;
+  const auto hb = f.tracker(0, "Heartbeat"), x = f.tracker(0, "X");
+  f.piece(hb, 0, 5);
+  f.piece(hb, 5, 5);
+  f.piece(x, 3, 4);
+  Fake fake;
+  Stage r;
+  r.go(f, Marks(hb), fake);
+  EXPECT_TRUE(r.refused_with("BUILD_INTERNAL", {"X.value", "spans the cut at frame 5 unsplit"})) << messages(r.d);
+  EXPECT_TRUE(fake.requests.empty());
+}
+
+// ------------------------------------------------------------------ 3. the call at j = 0
+
+TEST(ExternalStep, AMarkedPieceIsCalledAtJZeroAndAnUnmarkedOneStartsFromItsStart) {
+  Ext f;
+  const auto hb = f.tracker(0, "Heartbeat"), z = f.tracker(7, "Z"), m = f.tracker(0, "M");
+  f.piece(hb, 0, 10);
+  f.piece(z, 2, 4);
+  f.piece(m, 3, 2);
+  Fake fake;
+  Stage r;
+  const std::uint32_t tz = f.track(z), tm = f.track(m);
+  Marks mk(hb);
+  mk.unmarked = {{tz, 0}};
+  r.go(f, mk, fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  auto find = [&](std::int64_t k, std::uint32_t t) -> const StepRequest::Due* {
+    for (const StepRequest& q : fake.requests)
+      if (q.frame == k)
+        for (const auto& d : q.due)
+          if (d.track == t) return &d;
+    return nullptr;
+  };
+  EXPECT_FALSE(find(2, tz));  // unmarked: not called at its first frame
+  const auto* z1 = find(3, tz);
+  ASSERT_TRUE(z1);
+  EXPECT_EQ(z1->j, 1);
+  EXPECT_TRUE(z1->has_start);
+  EXPECT_EQ(z1->start, (std::vector<double>{7, 0}));
+  const auto* m0 = find(3, tm);
+  ASSERT_TRUE(m0);
+  EXPECT_EQ(m0->j, 0);
+  EXPECT_TRUE(m0->has_start);
+  EXPECT_EQ(m0->start, (std::vector<double>{0, 0}));
+  EXPECT_FALSE(find(4, tm)->has_start);
+  const std::vector<double> zs = samples(r.o, tz, 0), ms = samples(r.o, tm, 0);
+  EXPECT_EQ(zs[0], 7);  // sample 0 is the start
+  EXPECT_EQ(zs[2], 1000.0 * tz + 30);
+  EXPECT_EQ(ms[0], 1000.0 * tm + 30);  // sample 0 is the reply at j = 0
+  // The evaluator reads the marked piece's sample 0 back from the samples.
+  EXPECT_EQ(r.e->evaluate(r.e->grid().frame_start(3)).nodes[m][P::Value][0], 1000.0 * tm + 30);
+}
+
+// ------------------------------------------------------------------ 4. start values
+
+TEST(ExternalStep, AStartValueIsTheEndingReplyOrTheAnimationsEnd) {
+  CutScene s;
+  const auto w = s.f.tracker(0, "W");
+  s.f.s.tween(w, P::Value, s.f.span(0, 5), constant({0, 0}), constant({4, 0}));
+  s.f.piece(w, 5, 5);
+  Fake fake;
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  const StepRequest& start = fake.requests[6];
+  ASSERT_EQ(start.kind, Kind::Starting);
+  const std::uint32_t tx = s.f.track(s.x), tw = s.f.track(w);
+  for (const auto& d : start.due) {
+    if (d.track == tx) EXPECT_EQ(d.start, (std::vector<double>{1000.0 * tx + 51, 0}));  // (b): after the ending reply
+    if (d.track == tw) EXPECT_EQ(d.start, (std::vector<double>{4, 0}));
+  }
+}
+
+// ------------------------------------------------------------------ 5. the four states
+
+TEST(ExternalStep, EachStateServesItsOwnValue) {
+  CutScene s;
+  const auto g = s.f.tracker(0, "G"), q = s.f.tracker(0, "Q");
+  s.f.s.tween(g, P::Value, s.f.span(0, 5), constant({0, 0}), constant({5, 0}));
+  const std::uint32_t at = s.f.instant(5);
+  s.f.s.tween(g, P::Value, at, constant({100, 0}), constant({100, 0}));
+  s.f.s.tween(g, P::Value, s.f.span(5, 5), constant({200, 0}), constant({300, 0}));
+  const auto rg = s.f.read_index(g);
+  s.f.piece(q, 5, 3);
+  Fake fake;
+  Stage r;
+  const std::uint32_t tq = s.f.track(q);
+  Marks mk(s.hb);
+  mk.reads[{tq, 0}] = {{rg, ReadState::Left}, {rg, ReadState::Capture}, {rg, ReadState::Shown}, {rg, ReadState::ShownBefore}};
+  r.go(s.f, mk, fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  const StepRequest& start = fake.requests[6];
+  ASSERT_EQ(start.frame, 5);
+  ASSERT_EQ(start.reads.size(), 4u);
+  std::map<ReadState, double> v;
+  for (const auto& x : start.reads) v[x.state] = x.value;
+  EXPECT_EQ(v[ReadState::Left], 5);
+  EXPECT_EQ(v[ReadState::Capture], 100);
+  EXPECT_EQ(v[ReadState::Shown], 200);
+  EXPECT_EQ(v[ReadState::ShownBefore], 4);
+}
+
+// ------------------------------------------------------------------ 6. identity and queries
+
+struct QueryScene {
+  CutScene s;
+  std::uint32_t g = 0, q = 0, rg = 0, tq = 0;
+  QueryScene() {
+    g = s.f.tracker(0, "G");
+    q = s.f.tracker(0, "Q");
+    s.f.s.tween(g, P::Value, s.f.span(0, 10), constant({0, 0}), constant({10, 0}));
+    rg = s.f.read_index(g);
+    s.f.piece(q, 5, 3);
+  }
+  ReadKey key() const { return {g, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu}; }
+};
+
+TEST(ExternalStep, AQueryEqualsTheDeclaredReadOfItsTripleAndIsRecorded) {
+  QueryScene w;
+  w.tq = w.s.f.track(w.q);
+  std::vector<double> asked;
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+    if (r.frame == 6) asked.push_back(*q.query(w.key(), ReadState::ShownBefore));
+    return std::nullopt;
+  };
+  Stage r;
+  Marks mk(w.s.hb);
+  mk.reads[{w.tq, 0}] = {{w.rg, ReadState::ShownBefore}};
+  r.go(w.s.f, mk, fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  ASSERT_EQ(asked.size(), 1u);
+  const StepRequest& at6 = fake.requests[7];
+  ASSERT_EQ(at6.frame, 6);
+  ASSERT_EQ(at6.reads.size(), 1u);
+  EXPECT_TRUE(same_bits(asked[0], at6.reads[0].value));
+  EXPECT_EQ(asked[0], 5);
+  ASSERT_EQ(r.o.queries.size(), 1u);
+  EXPECT_EQ(r.o.queries[0].frame, 6);
+  EXPECT_EQ(r.o.queries[0].state, ReadState::ShownBefore);
+  EXPECT_EQ(r.o.queries[0].read, w.key());
+}
+
+TEST(ExternalStep, ARepeatedTripleAnUnknownTagAndAnUnknownReadAreRefused) {
+  for (int how : {0, 1, 2}) {
+    SCOPED_TRACE(how);
+    QueryScene w;
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+      if (r.frame != 3) return std::nullopt;
+      if (how == 0) {
+        q.query(w.key(), ReadState::Shown);
+        q.query(w.key(), ReadState::Shown);
+      } else if (how == 1) {
+        q.query(w.key(), ReadState(9));
+      } else {
+        ReadKey other = w.key();
+        other.node = w.q;
+        q.query(other, ReadState::Shown);
+      }
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(w.s.f, Marks(w.s.hb), fake);
+    const char* fact = how == 0 ? "queried twice in one call" : how == 1 ? "state tag 9" : "is no read of the package";
+    EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 3", fact})) << messages(r.d);
+  }
+}
+
+// ------------------------------------------------------------------ 7. refusals by name
+
+TEST(ExternalStep, Refusal1AReadThatReachesAValueThisCalloutWrites) {
+  // Directly, and through an expression that follows the written key.
+  for (int how : {0, 1}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto h = s.f.tracker(0, "H"), b = s.f.tracker(0, "B");
+    s.f.follow(h, s.f.read(s.rx) * s.f.s.b.constant(2));
+    const auto rh = s.f.read_index(h);
+    s.f.piece(b, 1, 3);
+    Fake fake;
+    Stage r;
+    const std::uint32_t tb = s.f.track(b);
+    Marks m(s.hb);
+    m.reads[{tb, 0}] = {{how == 0 ? s.rx : rh, ReadState::Shown}};
+    r.go(s.f, m, fake);
+    EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED",
+                               {"refusal 1", how == 0 ? "X (node " : "H (node ", "(read ", "frame 1", "X.value"}))
+        << messages(r.d);
+  }
+}
+
+TEST(ExternalStep, Refusal1InTheEndingCalloutCoversThePieceTheStartingCalloutWrites) {
+  CutScene s;
+  Fake fake;
+  Stage r;
+  const std::uint32_t th = s.f.track(s.hb);
+  Marks m(s.hb);
+  m.reads[{th, 0}] = {{s.rx, ReadState::Shown}};
+  // The heartbeat's first piece is due from frame 0 and X is due with it at every frame, so the
+  // read is refused at frame 0 already: it reaches X's own piece.
+  r.go(s.f, m, fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 1", "frame 0", "X (node ", "X.value"})) << messages(r.d);
+  // A key due only in the starting callout at the cut, read in the ending callout in shown.
+  CutScene t;
+  const auto late = t.f.tracker(0, "Late");
+  const auto rl = t.f.read_index(late);
+  t.f.piece(late, 5, 3);
+  Fake fake2;
+  Stage r2;
+  const std::uint32_t th2 = t.f.track(t.hb);
+  Marks m2(t.hb);
+  m2.reads[{th2, 0}] = {{rl, ReadState::Shown}};
+  r2.go(t.f, m2, fake2);
+  EXPECT_TRUE(r2.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 1", "frame 5", "Late (node ", "ending callout"}))
+      << messages(r2.d);
+}
+
+TEST(ExternalStep, Refusal3AnAnimationsEndReadsAValueTheEndingCalloutChanged) {
+  for (bool changed : {true, false}) {
+    SCOPED_TRACE(changed);
+    CutScene s;
+    const auto t = s.f.tracker(0, "T");
+    s.f.s.tween(t, P::Value, s.f.span(0, 5), constant({0, 0}), expr({s.f.read(s.rx).id, s.f.s.b.constant(0).id}));
+    Fake fake;
+    const std::uint32_t tx = s.f.track(s.x);
+    fake.value = [&](const StepRequest& r, const StepRequest::Due& d) {
+      if (d.track == tx && r.frame >= 4 && r.frame <= 5 && r.kind != Kind::Starting)
+        return changed && r.kind == Kind::Ending ? 9.0 : 8.0;
+      return 1.0;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    if (changed)
+      EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 3", "frame 5", "X.value", "scene.py"}))
+          << messages(r.d);
+    else
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  }
+}
+
+TEST(ExternalStep, Refusal4ALeftSideValueWithNoEndingPiece) {
+  CutScene s;
+  const auto n = s.f.tracker(0, "N"), m = s.f.tracker(0, "M");
+  const auto rn = s.f.read_index(n);
+  s.f.follow(m, s.f.read(rn));
+  s.f.s.tween(m, P::Value, s.f.span(5, 3), from_current(), constant({1, 0}));
+  s.f.piece(n, 5, 3);
+  Fake fake;
+  Stage r;
+  const std::uint32_t tn = s.f.track(n);
+  Marks mk(s.hb);
+  mk.entry = {{tn, 0}};
+  r.go(s.f, mk, fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 4", "frame 5", "N.value", "scene.py"})) << messages(r.d);
+}
+
+TEST(ExternalStep, Refusal5AnAdditiveLayerUnderAnExternalClip) {
+  CutScene s;
+  s.f.s.tween(s.x, P::Value, s.f.span(1, 2), constant({0, 0}), constant({1, 0}), S::ClipMode::Additive);
+  Fake fake;
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 5", "frame 1", "X.value", "scene.py"})) << messages(r.d);
+  EXPECT_TRUE(fake.requests.empty());
+}
+
+TEST(ExternalStep, Refusal6AKeyWrittenAtOneInstantIsAnEngineDefect) {
+  CutScene s;
+  Fake fake;
+  Stage r;
+  const std::uint32_t ty = s.f.track(s.y);
+  r.go(s.f, Marks(s.hb), fake, [&](std::vector<ExternalClipPlan>& plan) {
+    for (auto& x : plan)
+      if (x.clip.track == ty) x.clip.f1 = x.clip.f0;
+  });
+  EXPECT_TRUE(r.refused_with("BUILD_INTERNAL", {"Y.value", "frame 2 only"})) << messages(r.d);
+}
+
+// ------------------------------------------------------------------ 8. replies
+
+TEST(ExternalStep, AReplyThatDoesNotFitTheCalloutIsRefused) {
+  for (int how : {0, 1, 2, 3}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery&) -> std::optional<StepReply> {
+      if (r.frame != 2) return std::nullopt;
+      StepReply x;
+      for (const auto& d : r.due) x.values.push_back({d.heartbeat ? double(d.j) : 1.0, 0});
+      if (how == 0) x.values.pop_back();                 // a key missing
+      if (how == 1) x.values.push_back({1, 0});          // a key not due
+      if (how == 2) x.values.back() = {1};               // a wrong count
+      if (how == 3) x.values.front() = {double(r.due.front().j) + 1, 0};  // the heartbeat not (j, 0)
+      return x;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    const char* fact = how == 0 ? "2 values for 3 due keys" : how == 1 ? "4 values for 3 due keys"
+                       : how == 2                         ? "has 1 components, not 2"
+                                                          : "the heartbeat's value is not (2, 0)";
+    EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 2", fact})) << messages(r.d);
+  }
+}
+
+TEST(ExternalStep, ANonFiniteValueIsRefusedAtItsFrame) {
+  CutScene s;
+  Fake fake;
+  const std::uint32_t tx = s.f.track(s.x);
+  fake.value = [&](const StepRequest& r, const StepRequest::Due& d) {
+    return d.track == tx && r.frame == 3 ? std::numeric_limits<double>::infinity() : 1.0;
+  };
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  EXPECT_TRUE(r.refused_with("STEP_NOT_FINITE", {"X.value", "at frame 3 (step 3 of 5)"})) << messages(r.d);
+}
+
+TEST(ExternalStep, ANamedRefusalPassesThroughAndRebuildPublishesNothing) {
+  for (int how : {0, 1, 2}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery&) -> std::optional<StepReply> {
+      if (r.frame != 4) return std::nullopt;
+      StepReply x;
+      x.kind = how == 2 ? StepReply::Kind::Rebuild : StepReply::Kind::Refusal;
+      x.code = how == 0 ? "BAKE_INPUT_UNAVAILABLE" : "NO_SUCH_CODE";
+      x.text = "the builder's own words";
+      x.moves = {1, 2, 3};
+      return x;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    if (how == 0) EXPECT_TRUE(r.refused_with("BAKE_INPUT_UNAVAILABLE", {"the builder's own words"})) << messages(r.d);
+    if (how == 1)
+      EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"unregistered code NO_SUCH_CODE", "frame 4"})) << messages(r.d);
+    if (how == 2) {
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Rebuild);
+      EXPECT_EQ(r.o.moves, (std::vector<std::uint8_t>{1, 2, 3}));
+      EXPECT_TRUE(r.o.bakes.empty());
+      EXPECT_TRUE(r.d.items().empty()) << messages(r.d);
+    }
+  }
+}
+
+// ------------------------------------------------------------------ 10. replay
+
+/// Answers from a recorded run, checking each request equals the recorded one.
+struct Replay final : StepCallout {
+  const std::vector<StepRequest>* requests = nullptr;
+  const std::vector<StepReply>* replies = nullptr;
+  std::size_t at = 0;
+  bool same = true;
+  StepReply call(const StepRequest& r, StepQuery&) override {
+    const StepRequest& w = (*requests)[at];
+    same &= r.frame == w.frame && r.kind == w.kind && r.due.size() == w.due.size() && r.reads.size() == w.reads.size();
+    for (std::size_t i = 0; same && i < r.due.size(); ++i) {
+      same &= r.due[i].track == w.due[i].track && r.due[i].clip == w.due[i].clip && r.due[i].j == w.due[i].j &&
+              r.due[i].start.size() == w.due[i].start.size();
+      for (std::size_t c = 0; same && c < r.due[i].start.size(); ++c) same &= same_bits(r.due[i].start[c], w.due[i].start[c]);
+    }
+    for (std::size_t i = 0; same && i < r.reads.size(); ++i) same &= same_bits(r.reads[i].value, w.reads[i].value);
+    return (*replies)[at++];
+  }
+};
+
+TEST(ExternalStep, AReplayOfTheRecordedRepliesGivesTheSameBytes) {
+  QueryScene w;
+  w.tq = w.s.f.track(w.q);
+  Marks m(w.s.hb);
+  m.reads[{w.tq, 0}] = {{w.rg, ReadState::Left}, {w.rg, ReadState::ShownBefore}};
+  Fake fake;
+  Stage r;
+  r.go(w.s.f, m, fake);
+  ASSERT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  Replay replay;
+  replay.requests = &fake.requests;
+  replay.replies = &fake.replies;
+  Stage again;
+  again.go(w.s.f, m, replay);
+  ASSERT_EQ(again.o.kind, ExternalOutcome::Kind::Baked) << messages(again.d);
+  EXPECT_TRUE(replay.same);
+  EXPECT_EQ(replay.at, fake.requests.size());
+  ASSERT_EQ(again.o.bakes.size(), r.o.bakes.size());
+  for (std::size_t i = 0; i < r.o.bakes.size(); ++i) EXPECT_EQ(again.o.bakes[i].data, r.o.bakes[i].data);
+}
+
+}  // namespace
+}  // namespace palladion::eval::test

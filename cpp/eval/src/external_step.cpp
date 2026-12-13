@@ -1,0 +1,627 @@
+// The external step stage (step_bake.h, "the external step"; the stage page, section 4): every
+// external StepClip's samples, one per frame, answered by the builder at callouts the stage
+// makes, with the reads it declares or queries served in one of four states or refused by name.
+#include <algorithm>
+#include <cmath>
+#include <functional>
+#include <limits>
+#include <map>
+#include <set>
+#include <string>
+#include <tuple>
+
+#include "palladion/eval/properties.h"
+#include "palladion/eval/step_bake.h"
+#include "palladion/eval/time.h"
+#include "scene_impl.h"
+#include "step_stage_impl.h"
+
+namespace palladion::eval {
+
+namespace {
+
+using namespace step_stage;  // the shared helpers (step_stage_impl.h)
+using Leave = ClipGraph::Leave;
+
+const char* state_name(ReadState s) {
+  switch (s) {
+    case ReadState::Left: return "left";
+    case ReadState::Capture: return "capture";
+    case ReadState::Shown: return "shown";
+    case ReadState::ShownBefore: return "shown_before";
+  }
+  return "?";
+}
+
+const char* kind_name(StepRequest::Kind k) {
+  switch (k) {
+    case StepRequest::Kind::Ordinary: return "ordinary";
+    case StepRequest::Kind::Ending: return "ending";
+    case StepRequest::Kind::Starting: return "starting";
+  }
+  return "?";
+}
+
+bool known(ReadState s) { return std::uint8_t(s) <= std::uint8_t(ReadState::ShownBefore); }
+
+/// An external piece as the loop runs it.
+struct Piece {
+  const ExternalClipPlan* plan = nullptr;
+  const TrackEval* track = nullptr;
+  const ClipEval* clip = nullptr;
+  std::uint32_t dims = 0;
+  bool refused = false;  // STEP_NOT_FINITE reported
+};
+
+}  // namespace
+
+std::vector<ExternalClipPlan> plan_external(const S::ScenePackage&) {
+  // The seam (step_bake.h): after main's schema version step this reads each StepClip's
+  // `external`, `marked`, `entry_calls` and `reads`, as plan_steps reads `order`.
+  return {};
+}
+
+ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<const ExternalClipPlan> plan,
+                                   StepCallout& callout, ir::Diagnostics& d, StepBakeStats* stats) {
+  using Kind = StepRequest::Kind;
+  ExternalOutcome out;
+  const SceneEvaluator::Impl& e = impl_of(evaluator);
+  const S::Composition& comp = *e.pkg->composition();
+  if (plan.empty()) {
+    out.kind = ExternalOutcome::Kind::Baked;
+    return out;
+  }
+  if (!e.step_stage || !e.clip_graph) {
+    d.add(ir::code("BUILD_INTERNAL"), "external step: the evaluator was not created for the step stage");
+    return out;
+  }
+  const ClipGraph& graph = *e.clip_graph;
+  const std::int64_t F = e.grid.frame_start(1);
+  std::uint64_t steps_run = 0;
+  auto internal = [&](const StepClipPlan& p, std::string why) {
+    at_clip(d, ir::code("BUILD_INTERNAL"), comp, p,
+            subject(comp, p.node, p.property) + ": the external StepClip at " + written_at(comp, p.track, p.clip) +
+                " " + why + ": a defect of the engine or of the compile, not of the scene.");
+  };
+
+  // -- the pieces, the heartbeat and the cuts
+  std::vector<Piece> pieces;
+  std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> piece_of;  // (track, clip) -> piece
+  for (const ExternalClipPlan& x : plan) {
+    const StepClipPlan& p = x.clip;
+    if (p.track >= e.tracks.size() || p.clip >= e.tracks[p.track].clips.size() ||
+        e.tracks[p.track].clips[p.clip].kind != S::ClipContent::StepClip ||
+        e.tracks[p.track].clips[p.clip].store < 0) {
+      d.add(ir::code("BUILD_INTERNAL"), "external step: track " + std::to_string(p.track) + ", clip " +
+                                            std::to_string(p.clip) + " is not a StepClip without its bake");
+      return out;
+    }
+    if (p.f1 <= p.f0) {  // refusal 6: a key written at a single instant has no valid clip
+      internal(p, "is written at frame " + std::to_string(p.f0) + " only (an updater attached and removed within one "
+                                                                  "boundary)");
+      return out;
+    }
+    Piece pc;
+    pc.plan = &x;
+    pc.track = &e.tracks[p.track];
+    pc.clip = &pc.track->clips[p.clip];
+    pc.dims = pc.track->components;
+    piece_of[{p.track, p.clip}] = pieces.size();
+    pieces.push_back(pc);
+  }
+  std::vector<const Piece*> beats;
+  for (const Piece& pc : pieces)
+    if (pc.plan->heartbeat) beats.push_back(&pc);
+  std::sort(beats.begin(), beats.end(), [](const Piece* a, const Piece* b) { return a->plan->clip.f0 < b->plan->clip.f0; });
+  if (beats.empty()) {
+    internal(pieces[0].plan->clip, "has no heartbeat beside it");
+    return out;
+  }
+  if (beats[0]->plan->clip.f0 != 0) {
+    internal(beats[0]->plan->clip, "is the heartbeat's first piece but starts at frame " +
+                                       std::to_string(beats[0]->plan->clip.f0) + ", not 0");
+    return out;
+  }
+  std::set<std::int64_t> cuts;
+  for (std::size_t i = 0; i < beats.size(); ++i) {
+    if (!beats[i]->plan->marked || (i > 0 && beats[i]->plan->clip.f0 != beats[i - 1]->plan->clip.f1)) {
+      internal(beats[i]->plan->clip, "is a heartbeat piece that is unmarked or does not start where the one before ends");
+      return out;
+    }
+    if (i > 0) cuts.insert(beats[i]->plan->clip.f0);
+  }
+  const std::int64_t last = beats.back()->plan->clip.f1;
+  for (const Piece& pc : pieces) {
+    const StepClipPlan& p = pc.plan->clip;
+    if (p.f0 < 0 || p.f1 > last) {
+      internal(p, "lies outside the heartbeat's frames [0, " + std::to_string(last) + "]");
+      return out;
+    }
+    // Refusal 2: an E clip attached across a cut has one sample for two versions.
+    if (auto it = cuts.upper_bound(p.f0); it != cuts.end() && *it < p.f1) {
+      internal(p, "spans the cut at frame " + std::to_string(*it) + " unsplit");
+      return out;
+    }
+    // Refusal 5: Python reads the composed value, but the start value and the reply are absolute.
+    const ClipGraph::Track& gt = graph.tracks()[p.track];
+    for (std::uint32_t k : gt.index.additive) {
+      const ClipGraph::Clip& c = gt.clips[k];
+      if (c.start < p.f1 && (c.end > p.f0 || (c.end == c.start && c.start >= p.f0))) {
+        at_clip(d, ir::code("STEP_EXTERNAL_REFUSED"), comp, p,
+                "refusal 5 (an additive layer under an external clip): " + subject(comp, p.node, p.property) +
+                    ": the external StepClip at " + written_at(comp, p.track, p.clip) + " [" + std::to_string(p.f0) +
+                    ", " + std::to_string(p.f1) + ") lies over the additive clip at " + written_at(comp, p.track, k) +
+                    ", from frame " + std::to_string(std::max(c.start, p.f0)) +
+                    "; the builder's value is absolute and would apply the layer twice.");
+        return out;
+      }
+    }
+  }
+
+  // -- the bounds the walk caches key on (as the traced loop)
+  std::vector<std::int64_t> bounds;
+  for (const ClipGraph::Track& tr : graph.tracks())
+    for (const ClipGraph::Clip& c : tr.clips) bounds.insert(bounds.end(), {c.start, c.end});
+  std::sort(bounds.begin(), bounds.end());
+  bounds.erase(std::unique(bounds.begin(), bounds.end()), bounds.end());
+  auto interval_of = [&](std::int64_t f) -> std::int64_t {
+    const auto it = std::lower_bound(bounds.begin(), bounds.end(), f);
+    return it != bounds.end() && *it == f ? -1 : std::int64_t(it - bounds.begin());
+  };
+
+  auto defect = [&](const StepClipPlan& at, std::int64_t k) {
+    if (!e.step_defect.set) return false;
+    const auto& x = e.step_defect;
+    const TrackEval& tr = e.tracks[x.track];
+    ir::Diagnostic& diag = at_clip(
+        d, ir::code("BUILD_INTERNAL"), comp, at,
+        subject(comp, at.node, at.property) + ": the external step read " + node_name(comp, tr.node) + "." +
+            property_name(tr.property) + " (sample " + std::to_string(x.sample) + " of the StepClip at " +
+            written_at(comp, x.track, x.clip) + ") at frame " + std::to_string(k) +
+            " before the builder had written it: a defect of the engine, not of the scene.");
+    diag.time_start = e.grid.frame_start(k);
+    return true;
+  };
+
+  // -- the four states (the stage page, section 4, part 4)
+  StateScene scenes[4];
+  StateScene* cur = &scenes[0];      // shown at k
+  StateScene* prev = &scenes[1];     // shown at k - 1
+  StateScene* left = &scenes[2];     // the left limit at k
+  StateScene* capture = &scenes[3];  // k with its zero-length writes, positive-length starts left out
+  std::map<std::tuple<std::uint32_t, std::int64_t, std::uint8_t>, std::shared_ptr<const ClipGraph::Walk>> walks;
+  std::map<std::tuple<std::uint32_t, std::uint8_t, std::int64_t>, std::vector<std::pair<std::uint32_t, std::uint32_t>>>
+      reached_in;  // (read, state, interval) -> the step clips its reach holds there
+
+  auto leave_of = [](ReadState st, std::int64_t k) {
+    switch (st) {
+      case ReadState::Left: return Leave{k, true, false, false};
+      case ReadState::Capture: return Leave{k, false, false, false};
+      case ReadState::ShownBefore: return Leave{k - 1, false, false, true};
+      default: return Leave{k, false, false, true};
+    }
+  };
+  // Read r's value in state `st` at frame k: the steps it waits for run there first.
+  auto take = [&](ReadState st, std::int64_t k, std::uint32_t r, const Memo& reader) {
+    StateScene* sc = st == ReadState::Left      ? left
+                     : st == ReadState::Capture ? capture
+                     : st == ReadState::Shown   ? cur
+                                                : prev;
+    const std::int64_t f = st == ReadState::ShownBefore ? k - 1 : k;
+    if (sc->frame != f) sc->reset(e, f);
+    const std::int64_t t = e.grid.frame_start(f);
+    const Activation activation = st == ReadState::Left      ? Activation{t, nullptr, true}
+                                  : st == ReadState::Capture ? Activation{t, nullptr, false}
+                                                             : Activation{};
+    const Leave leave = leave_of(st, k);
+    std::shared_ptr<const ClipGraph::Walk> w;
+    if (const std::int64_t iv = interval_of(f); iv >= 0) {
+      auto& slot = walks[{r, iv, std::uint8_t(st)}];
+      if (!slot) slot = graph.walk_of({r}, leave, reader);
+      w = slot;
+    } else {
+      w = graph.walk_of({r}, leave, reader);
+    }
+    if (w)
+      for (std::uint32_t pos : *w->steps) {
+        const std::int32_t s = e.order_of[pos];
+        if (s < 0 || sc->done[std::size_t(s)]) continue;
+        sc->done[std::size_t(s)] = 1;
+        sc->ran.push_back(std::uint32_t(s));
+        e.run_step(*sc->scene, std::size_t(s), t, activation);
+        ++steps_run;
+      }
+    const std::uint32_t one[1] = {r};
+    e.take_reads(one, *sc->scene, activation);
+    return sc->scene->reads[r];
+  };
+
+  auto read_name = [&](std::uint32_t r) {
+    const auto& re = e.read_entries[r];
+    std::string s = node_name(comp, re.node);
+    if (re.channel == S::ReadChannel::Property)
+      s += "." + property_name(re.property) + "[" + std::to_string(re.component) + "]";
+    else
+      s += std::string(" ") + S::EnumNameReadChannel(re.channel) + "[" + std::to_string(re.component) + "]";
+    return s + " (read " + std::to_string(r) + ")";
+  };
+
+  // A callout's due set and what serving a read in it refuses.
+  struct Call {
+    Kind kind = Kind::Ordinary;
+    std::int64_t k = 0;
+    std::vector<std::size_t> due;                             // pieces, by (track, clip)
+    std::set<std::pair<std::uint32_t, std::uint32_t>> writes;  // their (track, clip)
+    // What has no value at k when the call opens: its due pieces, and in the ending callout at a
+    // cut, the pieces the starting callout writes there (their sample 0, unwritten until then).
+    std::set<std::pair<std::uint32_t, std::uint32_t>> unpublished;
+    Memo reader;
+  };
+  // Serve read r in state st within call c: refusal 1, then the value; nothing when refused.
+  auto serve = [&](const Call& c, std::uint32_t r, ReadState st) -> std::optional<double> {
+    const std::int64_t k = c.k;
+    const StepClipPlan& at = pieces[c.due.empty() ? 0 : c.due[0]].plan->clip;
+    if (st == ReadState::ShownBefore && k == 0) {
+      ir::Diagnostic& diag = at_clip(d, ir::code("STEP_EXTERNAL_REFUSED"), comp, at,
+                                     "refusal 1 (no state holds the read): " + read_name(r) +
+                                         " in state shown_before at frame 0, which has no frame before it.");
+      diag.time_start = 0;
+      return std::nullopt;
+    }
+    if (st != ReadState::ShownBefore) {  // k - 1 is published whole before any callout at k
+      const std::int64_t iv = interval_of(k);
+      std::vector<std::pair<std::uint32_t, std::uint32_t>> fresh;
+      const std::vector<std::pair<std::uint32_t, std::uint32_t>>* reached = &fresh;
+      auto it = iv >= 0 ? reached_in.find({r, std::uint8_t(st), iv}) : reached_in.end();
+      if (it != reached_in.end()) {
+        reached = &it->second;
+      } else {
+        graph.steps_reached({r}, leave_of(st, k), c.reader, fresh, st == ReadState::Shown);
+        if (iv >= 0) reached = &(reached_in[{r, std::uint8_t(st), iv}] = std::move(fresh));
+      }
+      for (const auto& x : *reached)
+        if (c.unpublished.count(x)) {
+          const Piece& w = pieces[piece_of.at(x)];
+          ir::Diagnostic& diag = at_clip(
+              d, ir::code("STEP_EXTERNAL_REFUSED"), comp, at,
+              "refusal 1 (a read that reaches a value this callout writes): " + read_name(r) + " in state " +
+                  state_name(st) + " at frame " + std::to_string(k) + " (the " + kind_name(c.kind) +
+                  " callout) reaches " + subject(comp, w.plan->clip.node, w.plan->clip.property) + ", whose value at " +
+                  "that frame the builder writes " + (c.writes.count(x) ? "in that same callout" : "in the next one") +
+                  " (the external StepClip at " + written_at(comp, x.first, x.second) + ").");
+          diag.time_start = e.grid.frame_start(k);
+          return std::nullopt;
+        }
+    }
+    const double v = take(st, k, r, c.reader);
+    if (defect(at, k)) return std::nullopt;
+    return v;
+  };
+
+  struct Query final : StepQuery {
+    std::function<std::optional<double>(const ReadKey&, ReadState)> f;
+    std::optional<double> query(const ReadKey& read, ReadState state) override { return f(read, state); }
+  };
+
+  // Refusal 4's walk: whether computing `m` (at instant k) selects track `t`.
+  auto selects = [&](const Memo& m0, std::uint32_t t, std::int64_t k) {
+    std::vector<Memo> todo{m0};
+    std::set<std::tuple<std::uint32_t, std::uint32_t, int>> seen;
+    while (!todo.empty()) {
+      const Memo m = todo.back();
+      todo.pop_back();
+      if (!seen.insert({m.track, m.clip, int(m.kind)}).second) continue;
+      const ClipGraph::Clip& c = graph.clip(m.track, m.clip);
+      if ((m.kind == Memo::Kind::End ? c.end : c.start) != k) continue;
+      const ClipGraph::Plan p = graph.plan(m);
+      if (p.walk)
+        for (std::uint32_t pos : *p.walk->steps) {
+          const EvalStep& step = graph.steps().order[pos];
+          if (step.kind == EvalStep::Kind::Property && graph.track_of(step.node, step.property) == std::int32_t(t))
+            return true;
+        }
+      for (const auto* needs : {&p.needs, p.walk ? &p.walk->needs : nullptr})
+        if (needs) todo.insert(todo.end(), needs->begin(), needs->end());
+    }
+    return false;
+  };
+
+  // -- the loop
+  std::vector<std::size_t> order(pieces.size());
+  for (std::size_t i = 0; i < order.size(); ++i) order[i] = i;
+  std::sort(order.begin(), order.end(), [&](std::size_t a, std::size_t b) {
+    return std::pair(pieces[a].plan->clip.track, pieces[a].plan->clip.clip) <
+           std::pair(pieces[b].plan->clip.track, pieces[b].plan->clip.clip);
+  });
+  const ir::DiagnosticCode& invalid = ir::code("STEP_REPLY_INVALID");
+  for (std::int64_t k = 0; k <= last; ++k) {
+    if (cur->frame == k - 1) std::swap(cur, prev);
+    std::vector<Kind> kinds;
+    if (cuts.count(k))
+      kinds = {Kind::Ending, Kind::Starting};
+    else if (k == 0)
+      kinds = {Kind::Starting};
+    else
+      kinds = {Kind::Ordinary};
+    // The heartbeat piece covering k (its last at the last frame): the walks' nominal reader.
+    const Piece* beat = beats.back();
+    for (const Piece* b : beats)
+      if (b->plan->clip.f0 <= k && k < b->plan->clip.f1) beat = b;
+    for (const Kind kind : kinds) {
+      Call call;
+      call.kind = kind;
+      call.k = k;
+      call.reader = Memo{Memo::Kind::End, beat->plan->clip.track, beat->plan->clip.clip};
+      for (std::size_t i : order) {
+        const StepClipPlan& p = pieces[i].plan->clip;
+        const bool marked = pieces[i].plan->marked;
+        const bool due = kind == Kind::Ending     ? p.f1 == k
+                         : kind == Kind::Starting ? marked && p.f0 == k
+                                                  : (p.f0 < k && k <= p.f1) || (marked && p.f0 == k);
+        if (kind == Kind::Ending && marked && p.f0 == k) call.unpublished.insert({p.track, p.clip});
+        if (!due) continue;
+        call.due.push_back(i);
+        call.writes.insert({p.track, p.clip});
+        call.unpublished.insert({p.track, p.clip});
+      }
+      // Refusal 4: a left-side value with no ending piece, read by a capture, a start or a
+      // zero-length write at k.
+      for (std::size_t i : call.due) {
+        const ExternalClipPlan& x = *pieces[i].plan;
+        if (!x.entry_calls || x.clip.f0 != k) continue;
+        const std::uint32_t t = x.clip.track;
+        bool ending = false;
+        for (const Piece& pc : pieces) ending |= pc.plan->clip.track == t && pc.plan->clip.f1 == k;
+        if (ending) continue;
+        for (std::uint32_t gt = 0; gt < graph.tracks().size(); ++gt) {
+          const ClipGraph::Track& tr = graph.tracks()[gt];
+          for (std::uint32_t gc = 0; gc < tr.clips.size(); ++gc) {
+            if (piece_of.count({gt, gc})) continue;
+            const ClipGraph::Clip& c = tr.clips[gc];
+            if (c.start != k) continue;
+            std::vector<Memo> ms;
+            if (c.end == c.start) ms.push_back({Memo::Kind::End, gt, gc});
+            if (c.from_current) ms.push_back({Memo::Kind::Start, gt, gc});
+            if (c.captures()) ms.push_back({Memo::Kind::Capture, gt, gc});
+            for (const Memo& m : ms)
+              if (selects(m, t, k)) {
+                ir::Diagnostic& diag = at_clip(
+                    d, ir::code("STEP_EXTERNAL_REFUSED"), comp, x.clip,
+                    "refusal 4 (a value set by left-side calls on a key with no ending piece): the clip at " +
+                        written_at(comp, gt, gc) + " reads " + subject(comp, x.clip.node, x.clip.property) +
+                        " at frame " + std::to_string(k) +
+                        ", where the package holds the value before the builder's calls at that boundary and the "
+                        "release the value after them (the external StepClip at " +
+                        written_at(comp, x.clip.track, x.clip.clip) + ").");
+                diag.time_start = e.grid.frame_start(k);
+                return out;
+              }
+          }
+        }
+      }
+      // The request: the due keys with their start values (never through a state scene), then
+      // the declared reads.
+      StepRequest req;
+      req.frame = k;
+      req.kind = kind;
+      std::set<std::pair<std::uint32_t, ReadState>> declared;
+      for (std::size_t i : call.due) {
+        const Piece& pc = pieces[i];
+        const StepClipPlan& p = pc.plan->clip;
+        StepRequest::Due due;
+        due.track = p.track;
+        due.clip = p.clip;
+        due.j = k - p.f0;
+        due.n = p.f1 - p.f0;
+        due.marked = pc.plan->marked;
+        due.entry_calls = pc.plan->entry_calls;
+        due.heartbeat = pc.plan->heartbeat;
+        due.has_start = (due.marked && due.j == 0) || (!due.marked && due.j == 1);
+        if (due.has_start) {
+          const Vec4& v = e.start_of(*pc.track, *pc.clip);
+          if (defect(p, k)) return out;
+          due.start.assign(v.begin(), v.begin() + pc.dims);
+        }
+        req.due.push_back(std::move(due));
+        for (const auto& [r, st] : pc.plan->reads) declared.insert({r, st});
+      }
+      for (const auto& [r, st] : declared) {
+        const StepClipPlan& at = pieces[call.due.empty() ? 0 : call.due[0]].plan->clip;
+        if (r >= e.read_entries.size() || e.read_entries[r].captured) {
+          internal(at, "declares read " + std::to_string(r) + ", which is no live read of the package");
+          return out;
+        }
+        if (!known(st)) {
+          at_clip(d, invalid, comp, at,
+                  "frame " + std::to_string(k) + ": read " + std::to_string(r) + " is declared in state tag " +
+                      std::to_string(int(st)) + ", which the stage does not know.");
+          return out;
+        }
+        const std::optional<double> v = serve(call, r, st);
+        if (!v) return out;
+        req.reads.push_back({r, st, *v});
+      }
+      // The call, with its queries served from the states as they stand now.
+      bool query_refused = false;
+      std::set<std::pair<std::uint32_t, std::uint8_t>> asked;
+      Query q;
+      q.f = [&](const ReadKey& key, ReadState st) -> std::optional<double> {
+        const StepClipPlan& at = pieces[call.due.empty() ? 0 : call.due[0]].plan->clip;
+        if (!known(st)) {
+          at_clip(d, invalid, comp, at,
+                  "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): a query names state tag " +
+                      std::to_string(int(st)) + ", which the stage does not know.");
+          query_refused = true;
+          return std::nullopt;
+        }
+        std::int64_t r = -1;
+        for (std::uint32_t i = 0; i < e.read_entries.size() && r < 0; ++i) {
+          const auto& re = e.read_entries[i];
+          if (!re.captured && re.node == key.node && re.channel == key.channel && re.property == key.property &&
+              re.component == key.component && re.frame == key.frame)
+            r = i;
+        }
+        if (r < 0) {
+          at_clip(d, invalid, comp, at,
+                  "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): a query names " +
+                      node_name(comp, key.node) + " " + S::EnumNameReadChannel(key.channel) + " " +
+                      property_name(key.property) + "[" + std::to_string(key.component) +
+                      "], which is no read of the package (a read first met in a session is not built yet).");
+          query_refused = true;
+          return std::nullopt;
+        }
+        if (!asked.insert({std::uint32_t(r), std::uint8_t(st)}).second) {
+          at_clip(d, invalid, comp, at,
+                  "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): " +
+                      read_name(std::uint32_t(r)) + " in state " + state_name(st) + " is queried twice in one call.");
+          query_refused = true;
+          return std::nullopt;
+        }
+        const std::optional<double> v = serve(call, std::uint32_t(r), st);
+        if (!v) {
+          query_refused = true;
+          return std::nullopt;
+        }
+        out.queries.push_back({k, kind, key, st, *v});
+        return v;
+      };
+      StepReply reply = callout.call(req, q);
+      if (query_refused) return out;
+      const StepClipPlan& at = pieces[call.due.empty() ? 0 : call.due[0]].plan->clip;
+      if (reply.kind == StepReply::Kind::Rebuild) {
+        out.kind = ExternalOutcome::Kind::Rebuild;
+        out.moves = std::move(reply.moves);
+        return out;
+      }
+      if (reply.kind == StepReply::Kind::Refusal) {
+        if (const ir::DiagnosticCode* code = ir::find_diagnostic_code(reply.code)) {
+          ir::Diagnostic& diag = at_clip(d, *code, comp, at, reply.text);
+          diag.time_start = e.grid.frame_start(k);
+        } else {
+          at_clip(d, invalid, comp, at,
+                  "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): the builder refused with " +
+                      "the unregistered code " + reply.code + ": " + reply.text);
+        }
+        return out;
+      }
+      // Writes: one value per due key, by position, each of its property's components.
+      std::string bad;
+      if (reply.values.size() != call.due.size())
+        bad = std::to_string(reply.values.size()) + " values for " + std::to_string(call.due.size()) + " due keys";
+      for (std::size_t q2 = 0; bad.empty() && q2 < call.due.size(); ++q2) {
+        const Piece& pc = pieces[call.due[q2]];
+        if (reply.values[q2].size() != pc.dims)
+          bad = subject(comp, pc.plan->clip.node, pc.plan->clip.property) + " has " +
+                std::to_string(reply.values[q2].size()) + " components, not " + std::to_string(pc.dims);
+        else if (pc.plan->heartbeat &&
+                 (reply.values[q2][0] != double(req.due[q2].j) || (pc.dims > 1 && reply.values[q2][1] != 0)))
+          bad = "the heartbeat's value is not (" + std::to_string(req.due[q2].j) + ", 0)";
+      }
+      if (!bad.empty()) {
+        at_clip(d, invalid, comp, at,
+                "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): " + bad + ".");
+        return out;
+      }
+      // Refusal 2 of the traced form: a value that is not finite, or a change a mix overflows on.
+      bool refused = false;
+      for (std::size_t q2 = 0; q2 < call.due.size(); ++q2) {
+        Piece& pc = pieces[call.due[q2]];
+        const StepClipPlan& p = pc.plan->clip;
+        const auto& values = e.step_samples[std::size_t(pc.clip->store)].values;
+        const PropertyInfo* info = property_info(p.property);
+        const bool mixed = !(info && info->discrete) && p.property != S::PropertyId::Rotation;
+        const std::int64_t j = req.due[q2].j;
+        for (std::uint32_t c = 0; c < pc.dims; ++c) {
+          const double v = reply.values[q2][c];
+          const double before = j == 0 ? v : !values.empty() ? values[values.size() - pc.dims + c] : req.due[q2].start[c];
+          if (std::isfinite(v) && (!mixed || std::isfinite(v - before))) continue;
+          refused = pc.refused = true;
+          ir::Diagnostic& diag = at_clip(
+              d, ir::code("STEP_NOT_FINITE"), comp, p,
+              subject(comp, p.node, p.property) + ": the external StepClip at " + written_at(comp, p.track, p.clip) +
+                  " [" + std::to_string(p.f0) + ", " + std::to_string(p.f1) + ") is not finite at frame " +
+                  std::to_string(k) + " (step " + std::to_string(j) + " of " + std::to_string(p.f1 - p.f0) +
+                  "): component " + std::to_string(c) + " is " + number(v) + "; the value before it was " +
+                  number(before) + (std::isfinite(v) ? ", and the change between them overflows." : "."));
+          diag.time_start = e.grid.frame_start(k);
+          break;
+        }
+      }
+      if (refused) return out;
+      // The samples, written together once the whole reply is checked.
+      for (std::size_t q2 = 0; q2 < call.due.size(); ++q2) {
+        const Piece& pc = pieces[call.due[q2]];
+        auto& values = e.step_samples[std::size_t(pc.clip->store)].values;
+        const std::int64_t j = req.due[q2].j;
+        if (j == 1 && !pc.plan->marked) values.insert(values.end(), req.due[q2].start.begin(), req.due[q2].start.end());
+        if (values.size() != std::size_t(j) * pc.dims) {
+          internal(pc.plan->clip, "had " + std::to_string(values.size() / pc.dims) + " samples before step " +
+                                      std::to_string(j));
+          return out;
+        }
+        values.insert(values.end(), reply.values[q2].begin(), reply.values[q2].end());
+      }
+      // A belt (part 3 (c)): what this frame's states computed before the reply is computed again.
+      for (StateScene* sc : {cur, left, capture})
+        if (sc->frame == k) sc->reset(e, k);
+      // F3's belt, after the ending reply: a clip ending at the cut whose end reaches an ending
+      // piece whose last step changed it. Passing it proves nothing (BAKE_ANIMATION_INPUT is the
+      // compile's).
+      if (kind == Kind::Ending)
+        for (std::uint32_t gt = 0; gt < graph.tracks().size(); ++gt) {
+          const ClipGraph::Track& tr = graph.tracks()[gt];
+          for (std::uint32_t gc = 0; gc < tr.clips.size(); ++gc) {
+            const ClipGraph::Clip& c = tr.clips[gc];
+            if (c.end != k || c.end == c.start || piece_of.count({gt, gc})) continue;
+            std::vector<std::pair<std::uint32_t, std::uint32_t>> reached;
+            graph.steps_reached_from({Memo::Kind::End, gt, gc}, k, reached);
+            for (const auto& x : reached) {
+              auto it = piece_of.find(x);
+              if (it == piece_of.end()) continue;
+              const Piece& w = pieces[it->second];
+              if (w.plan->clip.f1 != k) continue;
+              const auto& v = e.step_samples[std::size_t(w.clip->store)].values;
+              const std::size_t n = std::size_t(w.plan->clip.f1 - w.plan->clip.f0);
+              bool changed = false;
+              for (std::uint32_t c2 = 0; c2 < w.dims; ++c2)
+                changed |= v[n * w.dims + c2] != v[(n - 1) * w.dims + c2];
+              if (!changed) continue;
+              ir::Diagnostic& diag = at_clip(
+                  d, ir::code("STEP_EXTERNAL_REFUSED"), comp, w.plan->clip,
+                  "refusal 3 (an animation's end that reads a value the builder's left-side calls changed): the clip "
+                  "at " +
+                      written_at(comp, gt, gc) + " ends at frame " + std::to_string(k) + " reading " +
+                      subject(comp, w.plan->clip.node, w.plan->clip.property) +
+                      ", which the builder changed at that boundary (the external StepClip at " +
+                      written_at(comp, x.first, x.second) + ").");
+              diag.time_start = e.grid.frame_start(k);
+              return out;
+            }
+          }
+        }
+    }
+  }
+  if (stats) stats->steps_run += steps_run;
+
+  for (const Piece& pc : pieces) {
+    const StepClipPlan& p = pc.plan->clip;
+    const auto& values = e.step_samples[std::size_t(pc.clip->store)].values;
+    if (values.size() != std::size_t(p.f1 - p.f0 + 1) * pc.dims) {
+      internal(p, "was written " + std::to_string(values.size() / pc.dims) + " samples, not " +
+                      std::to_string(p.f1 - p.f0 + 1));
+      return out;
+    }
+    flatbuffers::FlatBufferBuilder fbb;
+    fbb.ForceDefaults(true);
+    const std::vector<double> none;
+    fbb.Finish(S::CreateBakedTrackDataDirect(fbb, F, pc.dims, &values, &none));
+    out.bakes.push_back(
+        {p.track, p.clip, std::vector<std::uint8_t>(fbb.GetBufferPointer(), fbb.GetBufferPointer() + fbb.GetSize())});
+  }
+  std::sort(out.bakes.begin(), out.bakes.end(),
+            [](const Bake& a, const Bake& b) { return std::pair(a.track, a.clip) < std::pair(b.track, b.clip); });
+  out.kind = ExternalOutcome::Kind::Baked;
+  return out;
+}
+
+}  // namespace palladion::eval
