@@ -265,11 +265,12 @@ bool same_step(const S::OverlayStepT& a, const S::OverlayStepT& b) {
 }
 
 /// A draw that read a path that is not complete: the node, the step's time and why
-/// (path_refusal names the diagnostic).
+/// (path_refusal names the diagnostic). Made only with all three: no reason is assumed.
 struct Refused {
-  std::uint32_t node = 0;
-  std::int64_t time = 0;
-  EvaluatedPath::Refusal why = EvaluatedPath::Refusal::Unresolved;
+  Refused(std::uint32_t n, std::int64_t t, EvaluatedPath::Refusal w) : node(n), time(t), why(w) {}
+  std::uint32_t node;
+  std::int64_t time;
+  EvaluatedPath::Refusal why;
   friend bool operator==(const Refused&, const Refused&) = default;
 };
 
