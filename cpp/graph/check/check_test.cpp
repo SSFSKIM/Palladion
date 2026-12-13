@@ -8,6 +8,8 @@
 #include <cmath>
 #include <cstdio>
 #include <cstring>
+#include <set>
+#include <map>
 #include <string>
 
 #include "arms.h"
@@ -99,6 +101,18 @@ TEST_P(Trace, Unorm8ProbeRuns) {
   EXPECT_EQ(td_->device().frameBudget().used(), before);
 }
 TEST_P(Trace, TheWholeJobRuns) { EXPECT_FALSE(job_captures(ex_).empty()); }
+
+// The pointwise kinds alone: nine runs among the acceptance runs (so the oracle and poison passes cross-check them),
+// each planned, run and captured, g.lerp.u8 and g.over.h16 among them. Their words against the model are a GPU's.
+TEST_P(Trace, ThePointwiseKindsAloneRunAmongTheAcceptanceRuns) {
+  std::set<std::string> names;
+  for (const check::Run& r : acceptance_runs()) names.insert(r.name);
+  for (const char* k : {"g.mad.h16", "g.mad.u8", "g.mad.f32", "g.over.h16", "g.over.u8", "g.over.f32", "g.lerp.h16",
+                        "g.lerp.u8", "g.lerp.f32"})
+    EXPECT_TRUE(names.count(std::string("coverage.") + k)) << k;
+  const std::map<std::string, bool> model = pointwise_against_model(ex_, "trace");
+  EXPECT_EQ(model.size(), 9u);
+}
 
 // A frame let go: after a run no frame memory stays charged, so no handle outlived it (the first part's third
 // condition).

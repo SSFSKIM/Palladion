@@ -4,7 +4,9 @@
 
 [[job]]
 # graph-check (M3 part 1): fused equals unfused with its control, insertion, identity groups, roots, the entity rule,
-# every tuning field's sweep, and the whole job once under the oracle and twice under the poison mode; beside them,
+# every tuning field's sweep, each of the nine pointwise kinds alone equal to the CPU's model word for word (a missing
+# run failing by name; its runs are among those the oracle and poison passes cross-check), and the whole job once under
+# the oracle and twice under the poison mode; beside them,
 # recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
 # and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's
