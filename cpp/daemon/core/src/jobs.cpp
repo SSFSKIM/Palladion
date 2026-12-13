@@ -10,11 +10,16 @@ std::vector<JobRegistrar>& registrars() {
 
 }  // namespace
 
-void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run) {
+void JobRegistry::add(std::string name, Replay replay, PayloadVerifier verify, JobFunction run, Calls calls) {
   if (name.empty()) throw std::logic_error("a job needs a name");
   if (!verify || !run) throw std::logic_error("job " + name + " needs a verifier and a function");
   if (jobs_.contains(name)) throw std::logic_error("job " + name + " is registered twice");
-  jobs_.emplace(std::move(name), Job{replay, std::move(verify), std::move(run)});
+  // A builder that has taken a turn never submits its build again (Y8): a job that calls its
+  // client is never replayed.
+  if (calls == Calls::Yes && replay == Replay::Yes) {
+    throw std::logic_error("job " + name + " calls its client, so it cannot be Replay::Yes");
+  }
+  jobs_.emplace(std::move(name), Job{replay, std::move(verify), std::move(run), calls});
 }
 
 const JobRegistry::Job* JobRegistry::find(std::string_view name) const {
