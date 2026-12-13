@@ -96,6 +96,11 @@ TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   EXPECT_NE(c.out.find("\"complete\": false"), std::string::npos) << c.out;
   EXPECT_EQ(c.out.find("\"n1_refused\": 0,"), std::string::npos) << c.out;
   EXPECT_EQ(c.out.find("\"production_refused\": {\"snapshot\": 0,"), std::string::npos) << c.out;
+  // Over frames N1 refuses every one of, no first frame to time a second worker on.
+  const std::vector<std::string> late{PLD_SCENE_TOOL, "cost", file.path(), "--frames", "21:24"};
+  const Ran l = run_program(late);
+  EXPECT_TRUE(l.started && l.exit_code == 1) << line_of(late) << ": exit " << l.exit_code << "\n" << l.out;
+  EXPECT_NE(l.out.find("\"n1_second_worker_first_frame\": null"), std::string::npos) << l.out;
   const std::vector<std::string> form{PLD_SCENE_TOOL, "record-form", file.path()};
   const Ran f = run_program(form);
   EXPECT_TRUE(f.started && f.exit_code == 1) << line_of(form) << ": exit " << f.exit_code << "\n" << f.out;
@@ -208,9 +213,9 @@ TEST(SceneTool, CostAndOpenPrintWhetherACameraFrameLeavesTheGroupResident) {
     EXPECT_EQ(decimal_after(c.out, sw, "exact_tests"), 0.0) << c.out;
     EXPECT_EQ(decimal_after(c.out, sw, "exact_written"), 0.0) << c.out;
     EXPECT_EQ(number_after(c.out, "\"n1_frame_split_ms\"", "records_made"), 0) << c.out;
-    // A second worker's first frame, after the first worker made the shared records.
-    EXPECT_NE(c.out.find("\"n1_second_worker_first_frame\": {\"ms\": "), std::string::npos) << c.out;
-    EXPECT_NE(c.out.find("\"refused\": false, \"state_bytes\": "), std::string::npos) << c.out;
+    // A second worker's first frame, after the first worker made the shared records: the same
+    // frame as the describing worker's first.
+    EXPECT_NE(c.out.find("\"n1_second_worker_first_frame\": {\"frame\": 0, \"ms\": "), std::string::npos) << c.out;
   }
   const std::vector<std::string> open{PLD_SCENE_TOOL, "open", file.path()};
   const Ran o = run_program(open);

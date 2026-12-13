@@ -416,6 +416,7 @@ int cost(const Args& a) {
   std::uint64_t described = 0, n1_refused = 0, steps_run = 0, records_made = 0, maps_kept = 0;
   double n1_ms = 0;     // over the frames N1 describes
   double first_ms = 0;  // the worker's first frame described: its scene copies and every varying record
+  std::int64_t first_described = -1;  // that frame's index
   std::uint64_t overlay_ns = 0, hash_ns = 0, overlay_steps = 0, draws = 0;  // after the first frame
   std::uint64_t groups_hashed = 0, groups_all = 0;
   std::uint64_t advance_ns = 0, by_class[3] = {};  // after the first frame: the steps, as a whole and by class
@@ -493,6 +494,7 @@ int cost(const Args& a) {
     maps_kept += after.scene_maps_kept - before.scene_maps_kept;
     if (described++ == 0) {
       first_ms = dt;
+      first_described = f;
       return;
     }
     switch_after.stretches_certified += after.stretches_certified - before.stretches_certified;
@@ -773,23 +775,27 @@ int cost(const Args& a) {
     std::printf("}}\n");
   }
   // A second worker's first frame, after the first worker made the resident records (D19: what a
-  // worker holds and makes at its start once the shared records exist).
-  double second_first_ms = 0;
-  std::size_t second_state = 0;
-  bool second_refused = false;
-  {
+  // worker holds and makes at its start once the shared records exist): the frame the describing
+  // worker first described, so the two first frames are the same frame. No timing where there is
+  // no such frame, or where the second worker refuses it.
+  if (described == 0) {
+    std::printf("{\"n1_second_worker_first_frame\": null}\n");
+  } else {
     scene::Worker w2(opened, describing_options);
     ir::Diagnostics x;
     const auto t0 = Clock::now();
-    const auto desc = w2.describe(first, steps, x);
-    second_first_ms = ms(t0);
-    if (desc) sink += desc->digest.bytes[0];
-    second_refused = !desc;
-    second_state = w2.state_bytes();
+    const auto desc = w2.describe(first_described, steps, x);
+    const double dt = ms(t0);
+    if (desc) {
+      sink += desc->digest.bytes[0];
+      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"ms\": %.4f, \"state_bytes\": %zu, "
+                  "\"first_worker_first_ms\": %.4f}}\n",
+                  static_cast<long long>(first_described), dt, w2.state_bytes(), first_ms);
+    } else {
+      std::printf("{\"n1_second_worker_first_frame\": {\"frame\": %lld, \"refused\": true}}\n",
+                  static_cast<long long>(first_described));
+    }
   }
-  std::printf("{\"n1_second_worker_first_frame\": {\"ms\": %.4f, \"refused\": %s, \"state_bytes\": %zu, "
-              "\"first_worker_first_ms\": %.4f}}\n",
-              second_first_ms, second_refused ? "true" : "false", second_state, first_ms);
   // D19 (property 1 reads these after the first frame: steps run under the group, owned nodes under
   // it, records made), and which test decided K5.d's switch for the nodes not exact.
   std::printf("{%s, \"stretch_bound\": %s, %s}\n", d19_json(opened->counts()).c_str(),
