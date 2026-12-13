@@ -14,8 +14,11 @@ namespace palladion::gpu::battery {
 
 namespace {
 
-// Seeds: PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS (gpu-fuzz), else the fixed 24.
+// Seeds: PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS (gpu-fuzz), else the fixed seeds.
 std::vector<uint32_t> seeds() {
+    const char* f = std::getenv("PALLADION_DIFFERENTIAL_FIRST_SEED");
+    const char* n = std::getenv("PALLADION_DIFFERENTIAL_SEEDS");
+    if ((!f || !*f) && (!n || !*n)) return fixedSeeds();
     const uint32_t first = envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 1), count = envOr("PALLADION_DIFFERENTIAL_SEEDS", 24);
     std::vector<uint32_t> s;
     for (uint32_t i = 0; i < count; ++i) s.push_back(first + i);

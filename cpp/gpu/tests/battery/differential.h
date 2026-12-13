@@ -58,6 +58,11 @@ struct PackOptions {
 // inFlight submissions outstanding; per graph, its captures.
 std::vector<Captures> runPacks(Device&, const std::vector<GenGraph>&, const PackOptions&);
 
+// The battery's fixed seeds (gpu-battery's Differential cases): 1..24, and the seeds added so that they hold every
+// structural shape a wider window holds (graphs_test.cpp, BatteryShapes): 37 (a copy read by a render pass in a later
+// segment, after its list's first pass) and 670 (#343's signature). A seed is added here, never a shape removed there.
+std::vector<uint32_t> fixedSeeds();
+
 bool vertexStores(Device&);
 uint32_t envOr(const char* name, uint32_t fallback);
 
