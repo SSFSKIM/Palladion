@@ -2,7 +2,9 @@
 
 Pinned Manim CE 0.20.1 at 10 fps, `release_spans_runs.py` → `python/palladion/timeline/tests/release_spans_runs.json`
 (the record the tests read, kept beside them so no test reads this directory). Per shape and tracked object: the
-flag (`updating_suspended`) at the update pass of every drawn frame, read when the frame is rendered; every top-level
+flag (`updating_suspended`) at the update pass of every drawn frame, read when the frame is rendered; the frames on
+which its updater is called by that update pass (`Scene.update_mobjects` from `update_to_time`, with dt or at dt 0)
+and on copies (resume rounds, the after-loop update and wait entries are not recorded); every top-level
 `suspend_updating` / `resume_updating` an animation makes, with its frame and which tracked flags it changed; and the
 spans `[start, end)` with the tags of the animation that opened and closed each. The SDK side of each shape is
 `SHAPES` in `test_release_spans.py`, by the same name. A holder is `AnimationGroup(Wait(t), group=obj)`.
@@ -41,3 +43,32 @@ What the runs show beyond R1–R6:
 - **A pin's form decides it.** V5's `pinned-dropped` in V5's own release form (a lagged group) holds x to the play's
   end; in the read's form of a pin (a `Wait`-led branch, as 9a and 9b) the Indicate resumes x at 1.5 s. No Manim
   script writes a pin, so the page's item 4 makes the second the definition; both runs are kept.
+
+## Read a17c742f's scenes (2026-12-13)
+
+Each scene of the read is in the record under `read-*`, run as the reader built it. What the release does there and
+what the read now answers (the admission of C3's ruling on that read):
+
+- `read-2a`, `FadeOut(x, suspend_mobject_updating=False)` beside `Wait(2)`: the release calls x on 0–19, never
+  suspended; the read is `Unknown` (the flags are not the admitted FadeOut's).
+- `read-2b`, `Parallel(Sequential(FadeOut(x), Wait(1)), Wait(3))`: x is held 0–10 and called 10–29; the read gives the
+  span and the copies (0–10), and the calls on x are `Unknown`, because the scene-list model takes x off at the
+  FadeOut's end, inside the release's play.
+- `read-3`, `Rotate(y, 1)` between waits: y is `Unknown` (Rotate is not admitted); x is answered, and frame 10, the
+  rotation's play's first frame, is a dt-0 frame for x as in the release.
+- `read-4`, `ReplacementTransform`, `TransformMatchingShapes`, `FadeTransform(x, y)`: the release calls y's copies
+  during the play; both x and y are `Unknown`.
+- `read-5`, `ChangeSpeed(FadeIn(x), ...)` in a group: the release suspends x over the group and calls no copies; x is
+  `Unknown` (a wrapper is not admitted).
+- `read-6`, a zero-length group with a rate of its own: no copies called; x is `Unknown`.
+- The `lagged-animate` shape: the release calls x's copies on 1–11 (the `.animate` target made at construction, live,
+  beside the frozen starting copy); the read's copies of x and y are `Unknown`, its flags and the calls on the
+  objects answered.
+
+## V10's grid under the admission (`grid.out`)
+
+`test_release_spans_grid.py` over `tests/parity/release_parity.py` and its goldens at 7d655236c (2,864 scenes), on
+palladion-cpu with trunk's `pld-ir`. The adapter's rule: each case is compiled first with no probe, and only the
+default clock's refusal of `Wait(frozen_frame=...)`, on a case that writes it, counts as a refusal; every other case
+is compiled again with the read asked, and any exception there fails it. `grid.out` holds the counts per column and
+route, and every `Unknown` and refusal by reason.
