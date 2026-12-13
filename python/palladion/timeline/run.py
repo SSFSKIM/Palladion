@@ -36,8 +36,9 @@ whether or not its animations are answered.
 Not modelled here, and not part of the flag: the zero-step calls of a resume (each level calls its subtree again,
 `AD18` §3.1 step 3) and the after-loop and wait-entry rounds (a play's first update is: its frame is in `firsts`),
 how many copies an animation calls (a `Transform` calls three; the run records the frames), and the updaters' own
-calls. An `.animate` that begins on a suspended object makes its object's copy calls `Unknown`: the release also calls
-the target it made at construction, live."""
+calls. An `.animate`'s copies are answered only where it is a play's own member beginning on a live object (the
+shapes V10's grid pins): the release also calls the target it copied at construction, with the flags its object had
+then, which the run does not model."""
 
 from __future__ import annotations
 
@@ -71,8 +72,8 @@ ADMISSION = {
                                           "fadein-group"),
     "palladion.animation.fading.FadeOut": ("leaf", "V10's exemption golden"),
     "palladion.mobject.animate.AnimationBuilder": ("leaf", "V10's grid (M in every wrap, form 2 on x, 9w), the "
-                                                   "exemption golden's .animate; its copies only where its object is "
-                                                   "live at its begin (read a17c742f, finding 1)"),
+                                                   "exemption golden's .animate; its copies only as a play's own "
+                                                   "member beginning on a live object (read a17c742f, finding 1)"),
     # groups
     "palladion.timeline.composition.AnimationGroup": ("group", "the suspension runs (every holder), V10's grid (in a "
                                                       "group, H, forms 4, 7, 9, 9w); release-spans nested-*"),
@@ -355,13 +356,22 @@ class _A:
     def begin(self) -> None:
         if self.copy:  # create_starting_mobject: a copy of the object as it is, its flags with it
             self.copy_live = frozenset(n for n in self.family if not self.r.flag.get(n, False))
-            if self.copy_live != self.family and _name(self.sdk) == "palladion.mobject.animate.AnimationBuilder":
-                # `.animate` made its target at construction, live, and the release calls it beside the frozen
-                # starting copy: not modelled (read a17c742f, finding 1)
-                for n in self.family:
-                    self.r.copies_unknown.setdefault(n, Unknown(
-                        f"{type(self.sdk).__name__} at {_line(self.sdk)} begins while its object is suspended: the "
-                        "release calls the target it made at construction, which the run does not model"))
+            if _name(self.sdk) == "palladion.mobject.animate.AnimationBuilder":
+                # `.animate` copied its target at construction, with the flags its object had then, and the release
+                # calls that target beside the starting copy: the run answers its copies only in the shapes V10's grid
+                # pins, a play's own member beginning on a live object (read a17c742f, finding 1; C3's counter-scene
+                # `animate-target-hand-suspended`); elsewhere they are Unknown
+                why = None
+                if not getattr(self, "top", False):
+                    why = "is not a play's own member, the only place recorded runs pin an .animate's copies"
+                elif self.copy_live != self.family:
+                    why = "begins while its object is suspended"
+                if why is not None:
+                    for n in self.family:
+                        self.r.copies_unknown.setdefault(n, Unknown(
+                            f"{type(self.sdk).__name__} at {_line(self.sdk)} {why}: the release also calls the target "
+                            "it copied at construction, with the flags its object had then, which the run does not "
+                            "model"))
             self.r.emit("copy_made", self.sdk, self.copy_live)
         self.r.emit("begin", self.sdk)
         if self.suspend:
@@ -639,6 +649,8 @@ class _Runner:
     def play(self, p, s: int, e: int) -> None:
         solved = not _writable(p)
         tops = [self.delayed(c, p, solved) for c in p.items] if isinstance(p, Parallel) else [self.build(p, solved)]
+        for a in tops:  # a play's own members (an .animate's copies are answered there alone)
+            a.top = True
         if not tops:
             raise _Unknowable(f"{type(p).__name__} at {_line(p)}: a play of nothing, which the release refuses")
         R = max(a.run_time for a in tops)

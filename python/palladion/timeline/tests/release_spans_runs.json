@@ -4261,6 +4261,162 @@
    ]
   ]
  },
+ "animate-target-hand-suspended": {
+  "frames": 30,
+  "flags": {
+   "x": "ssssssssssssssssssss.........."
+  },
+  "spans": {
+   "x": [
+    [
+     0,
+     20,
+     null,
+     "ax"
+    ]
+   ]
+  },
+  "calls": {
+   "x": {
+    "pass": [
+     21,
+     22,
+     23,
+     24,
+     25,
+     26,
+     27,
+     28,
+     29
+    ],
+    "zero": [
+     20
+    ],
+    "copies": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   }
+  },
+  "events": [
+   [
+    0,
+    "suspend",
+    "rot",
+    []
+   ],
+   [
+    10,
+    "resume",
+    "rot",
+    [
+     "x"
+    ]
+   ],
+   [
+    10,
+    "suspend",
+    "ax",
+    [
+     "x"
+    ]
+   ],
+   [
+    20,
+    "resume",
+    "ax",
+    [
+     "x"
+    ]
+   ]
+  ]
+ },
+ "animate-after-holder": {
+  "frames": 30,
+  "flags": {
+   "x": "ssssssssssssssssssss.........."
+  },
+  "spans": {
+   "x": [
+    [
+     0,
+     20,
+     "h",
+     "ax"
+    ]
+   ]
+  },
+  "calls": {
+   "x": {
+    "pass": [
+     21,
+     22,
+     23,
+     24,
+     25,
+     26,
+     27,
+     28,
+     29
+    ],
+    "zero": [
+     20
+    ],
+    "copies": [
+     11,
+     12,
+     13,
+     14,
+     15,
+     16,
+     17,
+     18,
+     19
+    ]
+   }
+  },
+  "events": [
+   [
+    0,
+    "suspend",
+    "h",
+    [
+     "x"
+    ]
+   ],
+   [
+    10,
+    "resume",
+    "h",
+    [
+     "x"
+    ]
+   ],
+   [
+    10,
+    "suspend",
+    "ax",
+    [
+     "x"
+    ]
+   ],
+   [
+    20,
+    "resume",
+    "ax",
+    [
+     "x"
+    ]
+   ]
+  ]
+ },
  "trunk-hole": {
   "frames": 11,
   "flags": {

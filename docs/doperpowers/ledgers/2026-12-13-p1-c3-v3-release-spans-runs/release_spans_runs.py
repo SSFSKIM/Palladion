@@ -252,6 +252,15 @@ class S(Scene):
                   "g")), W()))
         R("read-6-zero-duration-group", x1(), lambda x: (
             P(AnimationGroup(FadeIn(x), Wait(1), run_time=0, rate_func=lambda t: t), Wait(1)), W()))
+        # -- C3's counter-scene to the .animate fence (2026-12-13): the target copied while x is suspended by hand
+        def hand_suspended(x):
+            self.add(x)
+            x.suspend_updating()
+            P(Succession(tag(Rotate(x), "rot"), tag(x.animate.shift(RIGHT), "ax")))
+            W()
+        R("animate-target-hand-suspended", x1(), hand_suspended)
+        R("animate-after-holder", x1(), adding(lambda x: (P(Succession(H(x, 1), tag(x.animate.shift(RIGHT), "ax"))),
+                                                          W())))
         # -- the one-frame hole on trunk --------------------------------------------------------------
         R("trunk-hole", x1(), adding(lambda x: (P(H(x, .01)), W(1))))
 

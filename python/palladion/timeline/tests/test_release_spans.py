@@ -194,6 +194,9 @@ SHAPES = {
     "read-5-changespeed-fadein": lambda: _changespeed(True),
     "read-5-changespeed-fadein-unsuspended": lambda: _changespeed(False),
     "read-6-zero-duration-group": lambda: _zero_group(),
+    # the .animate fence: the SDK's nearest form of C3's counter-scene (an .animate after a holder, in a Succession)
+    "animate-after-holder": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, 1), s.tag(x.animate.shift(P.RIGHT),
+                                                                                         "ax")), W())),
     # the one-frame hole on trunk (V3's probe at 61cf8346a)
     "trunk-hole": lambda: _sh(x1(), lambda s, x: S(s.H(x, .01), W(1).until(1.1))),
 }
@@ -260,13 +263,14 @@ UNKNOWN = {
 # places an edge inside the release's play (the page's item 5's presence stop; read a17c742f, finding 2), or an
 # `.animate` begins on a suspended object, whose construction-time target the run does not model (finding 1).
 STOPS, INSIDE = "the scene-list model stops", "inside its release play"
-FROZEN_TARGET = "begins while its object is suspended"
+NOT_TOP = "is not a play's own member, the only place recorded runs pin an .animate's copies"
 CALLS_UNKNOWN: dict = {
     "r8b": {("x", "original"): STOPS},
     "v5-brief": {("x", "original"): STOPS, ("y", "original"): STOPS},
     "v5-overlap-brief": {("x", "original"): STOPS},
     "read-2b-fadeout-in-branch": {("x", "original"): INSIDE},
-    "lagged-animate": {("x", "copies"): FROZEN_TARGET, ("y", "copies"): FROZEN_TARGET},
+    "lagged-animate": {("x", "copies"): NOT_TOP, ("y", "copies"): NOT_TOP},
+    "animate-after-holder": {("x", "copies"): NOT_TOP},
 }
 # A play the solve gives fewer frames than the release draws moves every later frame: the read answers in solved
 # frames, so the release's later spans are its frames less the plays' differences.
@@ -290,6 +294,7 @@ FACTS = {
     "group construction: group=, else the non-introducing members' mobjects": [
         "nested-implicit", "nested-explicit", "nested-outer-group", "fadein-group", "nested-succession-group"],
     "eager begins": ["succession-early-begin", "lagged-animate"],
+    "an .animate's copies only as a play's own member": ["animate-after-holder"],
     "a Succession's hand-off at frame times": ["succession-wait-.9", "succession-rt-1.9", "succession-lagged",
                                                 "squish-early-finish"],
     "a begin before its own finish, where its window holds no frame": ["zero-member-beside",
@@ -638,3 +643,14 @@ def test_admission_entries_are_exact_classes_that_exist() -> None:
         assert role in ("leaf", "group", "structure") and backing
         if role == "leaf" and name != "Wait":
             assert path in RUN.LEAF_FLAGS, path
+
+
+def test_c3s_counter_scene_to_the_animate_fence_cannot_be_written_and_its_nearest_form_is_unknown() -> None:
+    """C3's counter-scene (`animate-target-hand-suspended` in the record): x suspended by hand, then
+    `Succession(Rotate(x), x.animate.shift(RIGHT))`, so the `.animate`'s target is copied frozen and the starting copy
+    live. The SDK has no hand suspension, so the scene cannot be written here; the fence does not rest on that: an
+    `.animate` that is not a play's own member has its copies Unknown (`animate-after-holder`, held to its run in
+    `test_release_calls_are_the_release_runs`)."""
+    rec = RECORD["animate-target-hand-suspended"]
+    assert rec["flags"]["x"] == "s" * 20 + "." * 10 and rec["spans"]["x"][0][2] is None  # the hand opens it
+    assert not hasattr(P.Dot(), "suspend_updating")
