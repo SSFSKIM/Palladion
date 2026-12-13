@@ -656,7 +656,7 @@ The packages, the measurement worktree and its builds on both machines are remov
 - No edit pair holds a mesh, so the mesh matching in `AnEditNamesNewGeometryOnlyForTheDrawsItChanged` is collected but never exercised. This predates round 3 (its finding 6).
 - The scene cache's diagnostics copy can throw. The opening caller copies its opener's diagnostics into its own after the scene is already in the cache and the key's opening has ended. If that copy throws (allocation), the caller and the key's waiters get the exception though the scene is cached, and the next call is a hit. The window is an allocation failure while copying a few strings, and the cache's state stays consistent.
 
-## M3b (local branch `c12/n1-m3b` from `ecf34e4fc`, M3 as landed merged at `c8bbe6d96`; head `8776eb142`)
+## M3b (local branch `c12/n1-m3b` from `ecf34e4fc`, M3 as landed merged at `c8bbe6d96`, the twenty-fifth landing at `0e2a05b90`; the fix wave's head `5907657ff`)
 
 ### Item 1: D6's paint walk under a varying rank (form A, ruled by C12's writer 2026-12-12)
 
@@ -859,9 +859,65 @@ Tests, each seen failing on the old rule:
 - The panned crossing's culled frames carry no header and split nothing. The old rule gave `split_view` 1 in each mode.
 - `validate_test` names "a header over a step with no draw in view". Its converse, "a draw in view in a step with no header", was already named (the coordinator's test (b)).
 
+### The review's fix wave (range `ac61697a3..4bca40a71` reviewed at high; fixes `4f0a2c6b9..5907657ff`)
+
+Each fix is its own commit, its test written first and seen failing on the code before it.
+
+| finding | commit | test | seen failing first |
+|---|---|---|---|
+| 8: leaf-table's worst order (adv3) | `4f0a2c6b9` | the tool's own check: three block counts, histogram printed (`g4_blocks`) | yes (one count before) |
+| 2: the hasher's buckets cleared at each call | `458ecea0b` | `AnEncoderThatThrowsLeavesNothingStagedForTheNextCall` | yes (slot 120 on) |
+| 6: the comparison's repacks force defaults | `7b4020acf` | `TheComparisonKeepsASignedZeroOutsideTheComposedFields` | yes |
+| 4: composed steps collapse without entities | `81aca4893` | `StepsThatDifferOnlyByEntitiesAreStoredOnce` | yes (2 steps against 1) |
+| 5: step count and stored-once judged before composing | `9e852d329` | `TheStepCountAndStoredOnceAreJudgedBeforeComposing` | yes (both refusals absent) |
+| 9: a card's draws are direct | `48ec628c5` | `ACardsDrawsAreDirect` | yes |
+| 10: a mover placed while its rank moves, hidden or not | `509473962` | `AMoverWhoseRankMovesWhileHiddenIsPlacedOnlyWhileItMoves` | yes (placed at frame 17, none while hidden) |
+| 1: an unresolved curve in view refused where production draws it | `36a7ae18e` | `AStrokeOnlyUnresolvedPlotInViewIsRefusedWhereProductionDrawsIt` | yes (frames 5–8 refused by N1 only); its still-camera variant fails with the per-step re-read removed |
+| 3: presence past float64's range written own | `9727cecb9` | `AStrokeWhosePresenceTheFactoredWidthGetsWrongIsWrittenOwn` | yes, both directions; the stepped variant fails with the re-read removed |
+| 7: D11's cut memo across frames | `79e73e309` | `AColourChangeUnderAStillCameraCutsAClippedPlotOnce` | yes (12 cuts over 12 frames, against 1); with the world left out of the key, the self-check refuses the panned crossing's hit |
+| 8b: header presence from what the walk visits | `1ce8a09b7` | `AStepsHeaderPresenceIsReadFromWhatTheWalkVisits` | yes (1,200 against 12,000 reads whole; 9,696 against 96,096 with one node varying) |
+| nit: K5.d's form read once a frame | `5907657ff` | the K5.d fixtures, unchanged | no (no behaviour a test can reach inside one frame) |
+
+Notes on the fixes that change a contract or a reader's picture:
+- **3, `own` at exceptional values (ruled as recommended).** A stroke in view whose presence by the width below the group, composed with the header's scale (what every consumer shows), differs from production's gate on the root-down width (`stroke_shows(stroke_width(n), alpha)`) is written own: production's width, its transform narrowed once, and its scene map from the placement. The fill beside it stays in view. The test reads values only, a function of the frame: the node's inherited stroke scale (its paint step's result), the group's inherited stroke scale, the node's width and stroke opacity, and the width below the group. A record kept as moved reads it again (`still_holds`), with the width below the group kept from when it was written, which holds because any scale below the group is a property step and rewrites the record. **A later milestone that leaves out paint steps under the group must guard this test by exponent range instead**, since the node's inherited stroke scale would no longer be made. Counted as `WorkerCounts::own_by_presence` and printed in verify's summary ("own by presence N"). The figure over the corpus is to come from the `--all-modes` tail at the wave's head. The fixture is the only nonzero case known. **A consumer's handling of an own draw does not change:** it reads the record's `place`, its own `transform` and its `scene_map`, as for a lattice's or a re-based draw.
+- **7, the cut memo.** It keys on the path's value (a constant path's identity, or the geometry memo's key of the step that made it, the narrowing memo's identity) and exactly `eval::drawn_path`'s read set, now binding on C3's weld: the world, the local bounds and the box's half extents, by their bits. It holds the cut and its fused bounds, is bounded by the worker's memo bounds, emptied with the other memos, and counted (`WorkerCounts::cut`, `curves_cut`). Under the self-check every hit is made again and compared by its bits.
+- **1.** A node in view whose curve is unresolved is written again at every step (`Kept::Node::by_width`): the scale's paint steps move it without writing it, and whether production refuses it reads the composed width.
+- **8b.** Presence is made with the records (a resident node's, a run's per-node prefix count so a split run answers by part, the resident overlay's, a varying node's block when written) and aggregated by the walk. The self-check compares it with the list's.
+
+### Per-frame work under a camera that remains (for C-B's split)
+
+After the header-presence cache and the cut memo, a frame where only the view group moves (pan or zoom, nothing else varying) still does this work. The terms follow the worker-state finding: what is walked, per what, and why.
+
+1. **The evaluator's transform step for every node under the group, per shutter step** (`SceneEvaluator::run_step`, `Kind::Transform`: `local_of`, then the world as the parent's world times the local). This is the dominant term: O(nodes under the group). It runs because every world under the group follows the group's. Its results are read by the world readers listed under "What reads a node's world", which include `keeps_plain` (item 4). C-B's `steps_by_class[0]` and its time.
+2. **The evaluator's paint step for every node under the group, per shutter step, only on a zoom** (`Kind::Paint`: visibility, opacity, inherited stroke scale). The SDK's camera writes the group's StrokeScale as |Scale|, so a zoom changes it and a pan does not. Its results are read by the writer's presence tests (fix 3's `presence_differs`, fix 1's unresolved gate) and by visibility. C-B's `steps_by_class[1]`.
+3. **The worker's marking, per step run** (`Worker::run`): each transform or paint step of a draw in view sets its slot's `moved` flag. O(steps run).
+4. **`still_holds` on each record kept as moved, per shutter step** (`Writer::still_holds`):
+   - the ancestors' `local_at` check up to the group, O(depth);
+   - `keeps_plain`: K5.d's cheap test, the world's affine over the node's own bounds;
+   - `presence_differs`: O(1), on the node's and the group's inherited stroke scales.
+5. **The walk, per varying node, per shutter step** (`Writer::overlay_step`'s `emit`): one paint visit, one presence read and a list push per draw of the node's kept block. Every node under the group is a varying node under a camera, so this is O(nodes under the group) and O(their draws).
+6. **The list's hash, per shutter step:** with no record written the pieces are the previous instant's, so no leaf or group is hashed again. The list root is made over the group hashes: O(draws / 2,048).
+7. **A clipped plot under the group, per shutter step it is written** (never moved, since a clipped curve is not `moves_only`):
+   - its sampling, on a zoom (the curve's tolerance reads its world scale);
+   - its cut: a camera move changes the world, so the cut memo misses by key;
+   - K5.d's decision on the cut's bounds (`decide_rebase`).
+8. **Per step, O(1):** the header (`header_of`, the group's world), and the scene maps, kept (`scene_maps_kept`).
+
+Terms 1, 3, 4 and 5 are what the not-built proposal (leave out steps whose results nothing reads) would remove. It would need K5.d's cheap test made from the header and the placement, and fix 3's test guarded by exponent range.
+
+### Headroom named, not built (C3, through the coordinator)
+
+On a worker's first frame each shutter-step index hashes every leaf of its own list once (`Kept::has_list` is false at first), so at 8 steps there are 8 passes over the list where 1 would do, and 7 of the 8 could be shared across step indexes. Its size comes from C-B: the first frame beside a steady frame, at 1 and 8 steps, at both sizes (C-B's output gives the first frame apart).
+
+### Residue
+
+- **K5.d's form switched between snapshots** (test-only: the tests alone change the form). A record kept from a frame under one form into a frame under another keeps its earlier decision. Within a frame the form is now read once (`5907657ff`). Across frames this is left as it is, because no package or preset can switch the form.
+- **K5.d's decision past the switch is not memoized.** A still camera with a colour-only change past the switch cuts again in every frame (`view_cut` in `decide_rebase`). Under a camera move the decision's world changes in every frame anyway, and a still recolour past the switch is rare. The cut memo (fix 7) covers the plain form's cut, which is the common case.
+- **The `Contracts`' wording of `own`** gains fix 3's case. The dispatcher carries this to the coordinator.
+
 ### Checks
 
-**MacBook** (4 jobs inside `tools/env`, untimed, self-check on): `ctest --preset release -R "pld_scene|graph"` 15 of 15 at `ed7f4b1bb` (339 s). The build prints only trunk's warnings (`cpp/graph/tests/preset_test.cpp`'s missing-field initializers, the linker's duplicate-library note).
+**MacBook** (4 jobs inside `tools/env`, untimed, self-check on): `ctest --preset release -R "pld_scene|graph"` 15 of 15 at `ed7f4b1bb` (339 s). At the fix wave's head `5907657ff`: 15 of 15 with the self-check off (64 s), and 15 of 15 again under `PALLADION_SELF_CHECK=1` (154 s). The build prints only trunk's warnings (`cpp/graph/tests/preset_test.cpp`'s missing-field initializers, the linker's duplicate-library note).
 
 **palladion-cpu** at `8776eb142` (64 vCPUs, untimed, nice 10, 16 jobs, own `PALLADION_RUNTIME_DIR`, the load and disk gate inside the command before every step; the run's scripts are not committed):
 - Release `ctest -R "pld_eval|pld_scene|graph"`: 27 of 27 (115 s). Sanitize: 27 of 27 (908 s; corpus 498 s, sparse 905 s).
