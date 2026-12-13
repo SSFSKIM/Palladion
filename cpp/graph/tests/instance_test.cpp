@@ -1082,6 +1082,7 @@ class CountingDevice final : public gpu::Device {
   }
   std::unique_ptr<gpu::Staged> stage(const std::shared_ptr<gpu::ResidentRange>& r) override { return d_->stage(r); }
   gpu::Serial flushUploads() override { return d_->flushUploads(); }
+  bool reclaim() override { return d_->reclaim(); }  // N2's M3 Device (measurement branch: the seam is on M3)
   std::shared_ptr<gpu::Product> product(gpu::Budget& b, std::vector<gpu::ComponentDesc> c, std::string l) override {
     ++created;
     return d_->product(b, std::move(c), std::move(l));
