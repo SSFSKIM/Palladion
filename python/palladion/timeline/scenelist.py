@@ -2252,15 +2252,18 @@ def _sdk_matching_keys(item):
         return None, key_map
     from palladion.morph.matching import _Unkeyed, shape_key
 
-    keys = {id(p): k for shapes in (source, target) for k, parts in shapes.items() for p in parts}
+    keys = {id(p): (p, k) for shapes in (source, target) for k, parts in shapes.items() for p in parts}
 
     def key(part):  # read from the hand-over's maps: each member keyed once per compile (`morph.matching`);
-        # a member the run's earlier edits brought in, which the maps do not hold, is keyed as Manim keys it
-        got = keys.get(id(part), keys)
-        if got is keys:
-            k = shape_key(part)
-            got = keys[id(part)] = _Unkeyed(part) if k is None else k
-        return got
+        # a member the run's earlier edits brought in, which the maps do not hold, is keyed as Manim keys it.
+        # Each entry holds its part: an id is reused once its object is gone
+        got = keys.get(id(part))
+        if got is not None and got[0] is part:
+            return got[1]
+        k = shape_key(part)
+        k = _Unkeyed(part) if k is None else k
+        keys[id(part)] = (part, k)
+        return k
 
     return key, mapped
 

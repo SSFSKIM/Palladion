@@ -329,8 +329,9 @@ class TransformMatchingShapes(ManimAnimation):
         if held is None or held[0] is not token or token is None:
             held = self.__dict__["_shape_maps"] = (token, {})
         made = held[1]
-        if id(mobject) in made:
-            return dict(made[id(mobject)])  # a copy: `_set_up` pops a `key_map` pair's members from its maps
+        got = made.get(id(mobject))
+        if got is not None and got[0] is mobject:  # an id is reused once its object is gone: held with it
+            return dict(got[1])  # a copy: `_set_up` pops a `key_map` pair's members from its maps
         out: dict = {}
         for part in mobject.family_members_with_points():  # Manim's get_mobject_parts
             k = shape_key(part)  # Manim's get_mobject_key
@@ -342,7 +343,7 @@ class TransformMatchingShapes(ManimAnimation):
                     "daemon's measure and TypesetToolProvider report one), which the glyph keeps. Morph the two "
                     "objects with ReplacementTransform")
             out.setdefault(_Unkeyed(part) if k is None else k, []).append(part)
-        made[id(mobject)] = out
+        made[id(mobject)] = (mobject, out)
         return dict(out)
 
     def _refuse_split_rules(self, source: dict, target: dict) -> None:
