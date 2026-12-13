@@ -963,6 +963,41 @@ void seededAfterFirst(Harness& h) {
     h.completeAll();
 }
 
+// The head's exact form: a list whose passes need only what earlier lists wrote, from two sources, records exactly one
+// barrier, its first command, with these masks (written out here, not computed by the code under test): a regression
+// that kept the head and also lowered each pass's outside dependency again, or lost an access bit, fails here even
+// where the placement judge passes.
+TEST(ListHeads, AListThatNeedsOnlyOutsideWritesRecordsOneBarrierFirst) {
+    Harness h(kVulkan, 1, true);
+    Builder b;
+    const uint32_t a = b.scratch(), bb = b.scratch(), d = b.scratch(), e = b.scratch();
+    b.compute({{a, W, kStageCompute}});   // list 0
+    b.fill(bb);
+    b.compute({{a, R, kStageCompute}, {d, W, kStageCompute}});  // list 1: no hazard between its two passes
+    b.copy(bb, e);
+    auto f = h.admit();
+    auto r = h.record(f, b.lists({2}).build());
+    h.submit({{r, 0}});
+    const auto subs = submissions(h);
+    ASSERT_EQ(subs.size(), 1u);
+    ASSERT_EQ(subs[0]->segments.size(), 1u);
+    ASSERT_EQ(subs[0]->segments[0].lists.size(), 2u);
+    const std::vector<detail::Command>& list1 = subs[0]->segments[0].lists[1];
+    uint32_t barriers = 0;
+    for (const detail::Command& c : list1) barriers += c.kind == detail::Command::Barrier;
+    EXPECT_EQ(barriers, 1u) << "list 1 records its outside dependencies once";
+    ASSERT_FALSE(list1.empty());
+    ASSERT_EQ(list1[0].kind, detail::Command::Barrier);
+    const detail::Dep want{kStageCompute | kStageCopy, detail::kAccShaderWrite | detail::kAccCopyWrite,
+                           kStageCompute | kStageCopy, detail::kAccShaderRead | detail::kAccCopyRead};
+    const detail::Dep& got = list1[0].barrier.dep;
+    EXPECT_EQ(got.srcStages, want.srcStages);
+    EXPECT_EQ(got.srcAccess, want.srcAccess);
+    EXPECT_EQ(got.dstStages, want.dstStages);
+    EXPECT_EQ(got.dstAccess, want.dstAccess);
+    h.completeAll();
+}
+
 // The rule over hand-made cases and the checker's random scenarios (frames, carried slots, products, uploads, the
 // transfer queue), on the Vulkan lowering. Each hand-made case orders at least one outside use itself.
 TEST(ListHeads, NoListOrdersAnOutsideUseAfterItsFirstCommand) {

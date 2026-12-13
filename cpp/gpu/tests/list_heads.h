@@ -42,7 +42,19 @@ struct Report {
     uint64_t largestHead = 0;        // per list, the barriers' count of stage and access bits at its first command
 };
 
-inline uint32_t judgeAccess(uint32_t stages, bool read, bool write) { return detail::accessOf(stages, read, write); }
+// The access types of a use, the judge's own mapping from the layer's stage bits (gpu.h's contract: a shader stage
+// reads and writes storage, a target stage its attachment, the copy stage transfers, the indirect stage reads
+// arguments), not derive.cpp's accessOf: a bit missing there would otherwise vanish from what is judged too.
+inline uint32_t judgeAccess(uint32_t stages, bool read, bool write) {
+    uint32_t a = 0;
+    if (stages & (kStageCompute | kStageVertex | kStageFragment | kStageTile))
+        a |= (read ? detail::kAccShaderRead : 0u) | (write ? detail::kAccShaderWrite : 0u);
+    if (stages & kStageColorTarget) a |= (read ? detail::kAccColorRead : 0u) | (write ? detail::kAccColorWrite : 0u);
+    if (stages & kStageDepthTarget) a |= (read ? detail::kAccDepthRead : 0u) | (write ? detail::kAccDepthWrite : 0u);
+    if (stages & kStageCopy) a |= (read ? detail::kAccCopyRead : 0u) | (write ? detail::kAccCopyWrite : 0u);
+    if (stages & kStageIndirect) a |= read ? detail::kAccIndirectRead : 0u;
+    return a;
+}
 
 // Judges the submissions in the order made.
 inline Report judge(const std::vector<std::shared_ptr<const detail::SubmissionRec>>& subs) {
