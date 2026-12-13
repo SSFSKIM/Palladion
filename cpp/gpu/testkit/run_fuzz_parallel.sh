@@ -74,12 +74,17 @@ for ((i = 0; i < procs; i++)); do
   names+=("$name")
 done
 
-# The bound: past it, every range still running is stopped by its own pid.
+# The bound: past it, every range still running is stopped by its own pid. The watchdog's sleep holds none of the job's
+# output (a process still holding it keeps the gate's node open after the ranges end), and it is stopped by its pid
+# when the watchdog is: the sleep is not the watchdog's own pid, so stopping the watchdog alone would orphan it.
 (
-  sleep "$bound"
+  trap 'kill "$sp" 2>/dev/null; exit 0' TERM
+  sleep "$bound" </dev/null >/dev/null 2>&1 &
+  sp=$!
+  wait "$sp" || exit 0
   echo "run_fuzz_parallel.sh: the bound of ${bound}s passed; stopping the ranges still running" >&2
   for p in "${pids[@]}"; do kill "$p" 2>/dev/null || true; done
-) &
+) </dev/null >/dev/null &
 watch=$!
 
 rc=0
