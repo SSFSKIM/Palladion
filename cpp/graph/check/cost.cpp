@@ -54,6 +54,7 @@
 #include "pushes.h"
 #include "salt.h"
 #ifdef __APPLE__
+#include "library_from_data.h"
 #include "text_to_library.h"
 #endif
 
@@ -691,13 +692,6 @@ TEST(GraphCostWarm, PipelinesOfAClassAgainstWhatTheJobUses) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// A module's id without its namespaces or its salt: kinds for palladion::graph::cost_salt::kinds~salt0123abcd.
-std::string short_module(const std::string& id) {
-  const std::size_t from = id.rfind("::");
-  std::string s = from == std::string::npos ? id : id.substr(from + 2);
-  return s.substr(0, s.find('~'));
-}
-
 // Pipelines::warm with the layer's persistent cache on, in a directory the script made empty before the first of three
 // processes; PALLADION_GRAPH_COST_LAUNCH says which this is (the script's order, not this case's guess), and the three
 // share one salt. Found and missing are the device's own count of pipelines in and absent from the cache it opened with.
@@ -735,7 +729,7 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
     if (testkit::executor() == "metal") EXPECT_TRUE(agree) << "found " << c.hits << ", missing " << c.misses;
     std::string repeats;
     for (const RepeatedPipeline& r : again)
-      repeats += (repeats.empty() ? "" : "; ") + r.again + " and " + r.first + " both " + short_module(r.module) +
+      repeats += (repeats.empty() ? "" : "; ") + r.again + " and " + r.first + " both " + module_stem(r.module) +
                  "::" + r.entry;
     const std::string found =
         std::to_string(c.hits) +
@@ -852,6 +846,57 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
               "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "
               "id), sharing nothing with the layer's memo, no pipeline made; %s\n",
               mods.size(), r.libraries, r.ms, mods.empty() ? 0.0 : r.ms / mods.size(), w.code.c_str(), where.c_str());
+  std::fflush(stdout);
+}
+#endif
+
+// graph-cost's writer for the offline compile (run_graph_check.sh, both modes): the twelve salted modules' Metal text,
+// salted by PALLADION_GRAPH_COST_SALT, each to <PALLADION_GRAPH_COST_MSL_DIR>/<stem>.metal, from which the script
+// compiles the libraries the offline arm and graph-check's validated meeting load. No device is opened. Outside the
+// script (no directory named) it has nothing to do and skips.
+TEST(GraphCostMsl, WriteSaltedModules) {
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_MSL_DIR");
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  if (!dir || !*dir) GTEST_SKIP() << "run_graph_check.sh names the directory the Metal text is written to";
+  ASSERT_TRUE(v && *v) << "the writer writes the modules for the salt the script hands it";
+  const std::uint32_t salt = std::uint32_t(std::strtoul(v, nullptr, 16));
+  std::string e;
+  const auto mods = salted_modules(salt, &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  ASSERT_TRUE(write_msl(dir, mods, &e)) << e;
+  std::printf("graph-cost metal text written: %zu salted modules' Metal text, salt 0x%08x, one file each\n", mods.size(),
+              salt);
+}
+
+#ifdef __APPLE__
+// The offline route's runtime part (library_from_data.h), Metal only: the twelve salted modules' metallibs, compiled by
+// run_graph_check.sh ahead of this process from what the writer above wrote for the same salt, loaded with
+// newLibraryWithData: on a device of the case's own, in a process of its own, timed alone. Beside the text-to-library
+// step it says what loading compiled libraries costs in place of compiling text; the compile itself is the script's
+// line (paid at build).
+TEST(GraphCostOffline, MetalLibraryFromData) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  ASSERT_EQ(testkit::executor(), "metal") << "the load from data is Metal's (the script launches it there)";
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  ASSERT_TRUE(dir && *dir && v && *v) << "the load from data runs on the libraries and the salt the script hands it";
+  ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
+  std::string e;
+  const auto mods = salted_modules(std::uint32_t(std::strtoul(v, nullptr, 16)), &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  const auto bytes = read_metallibs(dir, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  std::size_t total = 0;
+  for (const auto& b : bytes) total += b.size();
+  const DataToLibrary r = data_to_library(mods, bytes);
+  EXPECT_EQ(r.error, "");
+  EXPECT_EQ(r.libraries, mods.size());
+  std::printf("graph-cost metal library from data: %zu modules' metallibs (%zu KB, compiled by the job before this "
+              "process) loaded into %zu libraries in %.1f ms (%.2f ms each), every entry present; newLibraryWithData: "
+              "on a device of its own, sharing nothing with the layer's memo, no pipeline made; %s\n",
+              mods.size(), (total + 1023) / 1024, r.libraries, r.ms, mods.empty() ? 0.0 : r.ms / mods.size(),
+              w.code.c_str());
   std::fflush(stdout);
 }
 #endif

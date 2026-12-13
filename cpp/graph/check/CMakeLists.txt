@@ -19,10 +19,11 @@ add_executable(graph-check graph_check.cpp cost.cpp)
 target_compile_options(graph-check PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
 target_link_libraries(graph-check PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(graph-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
-# The text-to-library step alone (text_to_library.h): Metal's, in both binaries that run cost.cpp on macOS.
+# The text-to-library step alone (text_to_library.h) and the load from data (library_from_data.h): Metal's, in both
+# binaries that run cost.cpp on macOS.
 if(APPLE)
-  set_source_files_properties(text_to_library.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
-  target_sources(graph-check PRIVATE text_to_library.mm)
+  set_source_files_properties(text_to_library.mm library_from_data.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+  target_sources(graph-check PRIVATE text_to_library.mm library_from_data.mm)
   target_link_libraries(graph-check PRIVATE "-framework Metal" "-framework Foundation")
 endif()
 
@@ -44,7 +45,7 @@ if(APPLE)
 </dict>
 </plist>
 ]=])
-  add_executable(graph-cost-coldcache cost.cpp text_to_library.mm)
+  add_executable(graph-cost-coldcache cost.cpp text_to_library.mm library_from_data.mm)
   target_compile_definitions(graph-cost-coldcache PRIVATE PLD_GRAPH_COST_COLD=1)
   target_compile_options(graph-cost-coldcache PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
   target_link_libraries(graph-cost-coldcache PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard
