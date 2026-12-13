@@ -921,6 +921,7 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
     const double ms = pool.ms;
     EXPECT_EQ(pool.refused, 0u) << "pipelines the device refused";
     EXPECT_EQ(pool.distinct, decls.size() - pool.refused) << "the pool was handed one pipeline object twice";
+    const testkit::CacheStats fc = testkit::pipelineCacheStats(*d);  // the pool's alone, before the warm again
     const auto t1 = std::chrono::steady_clock::now();
     std::string e;
     std::shared_ptr<const Pipelines> again = Pipelines::warm(*w.registry, *d, nullptr, &e);
@@ -930,14 +931,15 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
     char after[160];
     std::snprintf(after, sizeof after, "the same snapshot warmed again in this process took %.1f ms, and of that set ",
                   again_ms);
-    // How many module compiles the pool made is not counted here (N2's timers will): on Metal the layer's memo
-    // checks under its lock and compiles outside it, so the count lies between the modules and the pipelines.
+    // The front ends the pool made, by the layer's counters read once every thread had joined (fc, before the warm
+    // again): on Metal the library compiles of module text, once per module per device whatever the threads; on
+    // Vulkan the shader-module creations, one a pipeline.
     const std::size_t modules = distinct_modules(decls);
-    const std::string compiles =
-        testkit::executor() == "metal"
-            ? "module compiles: unknown, between " + std::to_string(modules) + " and " +
-                  std::to_string(decls.size()) + ": the layer's memo checks under its lock and compiles outside it"
-            : std::string("module compiles: unknown");
+    char fe[200];
+    std::snprintf(fe, sizeof fe, "front ends %llu in %.1f ms (%s; the layer's counters)",
+                  (unsigned long long)fc.frontEnds, fc.frontEndNs / 1e6,
+                  testkit::executor() == "metal" ? "library compiles of module text" : "shader-module creations");
+    const std::string compiles = fe;
     warming_line(arm.c_str(), *d, w, modules, pool.distinct, ms, salted_count(decls, w), "off",
                  compiles + "; the pool's own pipelines are not dispatched: " + std::string(after) +
                      dispatched(*d, again, w));
