@@ -92,9 +92,11 @@ animation that plays on it, and the animation's copies may run them):
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
   compile places no hold over them (so the updater would step through them; the solve
   route places them); an updater that writes what an animation writes while nothing holds its own
-  updaters (which of the two a frame shows is not decided here); a stateful write under frozen
-  copies that Manim holds past where this build resumes it (a group shorter than its play,
-  which Manim finishes only at the play's end; `_refuse_short_hold`).
+  updaters (which of the two a frame shows is not decided here); a stateful write split around
+  a hold that Manim ends later than this build does (frozen copies, or under live copies a
+  captured write of what the play animates or an argument write its clone takes, in a play
+  member shorter than its play, which Manim finishes only at the play's end;
+  `_refuse_short_hold`).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 - A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
@@ -121,10 +123,19 @@ animation that plays on it, and the animation's copies may run them):
   attachment's frame. It is seen where the value in force differs from the function's
   first write (an absolute follower attached away from its target). Head 2 removes it
   under `frame_clock="manim"`.
-- A stateless follower under frozen copies shorter than their play (`AnimationGroup(Indicate(x))`
-  beside a longer member) follows again from the group's end, where Manim holds it to the
-  play's end, and equals the release from there (`shorter_holder.out` and
-  `shorter_holder_build.out`, case (d), in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
+- A stateless write split around a play member shorter than its play, under frozen copies
+  (`AnimationGroup(Indicate(x))` beside a longer member) or under live copies as a captured
+  follower of what the play animates (`x.next_to(y, UP)` written through a closure under
+  `Indicate(x)`), follows again from the member's end, where Manim holds it to the play's end,
+  and equals the release from there (in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`:
+  `shorter_holder.out` and `shorter_holder_build.out`, case (d); `holder_ends.out` and
+  `holder_ends_build.out`, case (live-follower)).
+- After a `Succession` hands a frozen holder off, this build first steps the updater on the
+  frame after the hand-off, where Manim steps it on the hand-off frame itself: the object is
+  one frame behind, and level again at the next play boundary, where Manim's zero step loses
+  the frame back. It does not recover where no play boundary follows before the scene ends
+  (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
+  same directory).
 
 **Named differences past a model stop**, in a stateful or foreign write only:
 
@@ -3136,7 +3147,7 @@ def _refuse_unplaced_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd
 
 
 def _release_finish(compiler, clock: _Clock, g):
-    """Where the release finishes frozen holder `g`, which resumes its object's updaters
+    """Where the release finishes holder `g` (frozen copies or a live play), resuming its object's updaters
     (V3's suspension runs, R3 to R5, `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`):
     a `Succession`'s member at its own end, the last included (R5); a member of an
     `AnimationGroup` when its group finishes (R4), so a group that is itself a `Succession`'s
@@ -3198,24 +3209,26 @@ def _later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
 
 
 def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
-    """A stateful write (`_Planned.stateful`) under a frozen holder (`_kind`) whose
-    suspension the release ends later than this build does: the build resumes the write
-    where the span `_gaps` took for the holder ends (the holder's own end, or its cluster's;
-    where no span took it, nothing holds the write past the holder's end), while the release
-    resumes it where it finishes the holder (`_release_finish`), and the offset carried from
-    there on never recovers (`shorter_holder.out` and `shorter_holder_build.out` in
-    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, case (c)). Refused unless the
+    """A stateful write (`_Planned.stateful`) split around a holder whose suspension the
+    release ends later than this build does: frozen copies (`_kind`), and under live copies a
+    captured write of what the play animates (frozen there, `_Planned.splits`) or a write
+    through the argument outside it (Manim's clone takes it, `_Planned.dropped`). The build
+    resumes the write where the span `_gaps` took for the holder ends (the holder's own end,
+    or its cluster's; where no span took it, nothing holds the write past the holder's end),
+    while the release resumes it where it finishes the holder (`_release_finish`; live copies
+    are updated, and their object written from them, to that finish too), and the offset
+    carried from there on never recovers (`shorter_holder.out` and `shorter_holder_build.out`
+    in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, case (c); `holder_ends.out`
+    and `holder_ends_build.out` there, cases (live) and (dropped)). Refused unless the
     release's finish is proved no later than the build's end (`_no_later`), so a shape whose
     finish or times this build cannot tell is refused too (a holder anchored inside its play,
     on the windows route). The remedy, the holder in a play of its own, ends its play with
     it, and matches the release per frame but for the named zero step at a wait's entry (the
-    same runs, case (c-ii)). A stateless follower is right again from the play's end and
-    builds (this module's named differences)."""
+    same runs, cases (c-ii), (live-ii) and (dropped-ii)). A stateless write is right again
+    from the play's end and builds (this module's named differences)."""
     if not pw.stateful:
         return
-    for g, giv in pw.splits:
-        if _kind(g, pw.h.node) != "frozen":
-            continue
+    for g, giv in [*pw.splits, *pw.dropped]:  # frozen copies and the live plays' holds and drops
         ends = [b for _, b, items in gaps if any(x is g for x in items)]
         built = ends[-1] if ends else _Pt(g, "end", giv)
         finish = _release_finish(compiler, clock, g)

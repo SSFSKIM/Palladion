@@ -2744,6 +2744,86 @@ def test_a_frozen_holder_whose_end_this_build_cannot_order_against_its_plays_is_
         _short_scene(timeline_of).to_wire()
 
 
+def _live(write):
+    """x carries `_advance`, a stateful write of `write` ("captured": x itself through a
+    closure; "argument": `m.other`, the Dot w), under `Indicate(x, run_time=1)` beside y's
+    two-second move: cases (live) and (dropped) of `holder_ends.py`."""
+    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    hs = [x, y]
+    if write == "argument":
+        w = dot("w", (0.0, -2.0, 0.0))
+        x.other = w
+        hs.append(w)
+
+        def _advance(m, dt):
+            m.other.shift(C.RIGHT * dt)
+    else:
+        def _advance(m, dt):
+            x.shift(C.RIGHT * dt)
+    x.add_updater(_advance)
+    return x, y, hs
+
+
+@pytest.mark.parametrize("write", ["captured", "argument"])
+def test_a_stateful_write_split_around_a_live_play_shorter_than_its_play_is_refused_and_the_remedy_builds(
+        suspending, pld_ir, tmp_path, write):
+    """Under live copies the split ends at the play member's own end too: a captured write of
+    what `Indicate` animates (the interpolation overwrites it) and a write through the
+    argument to another object (Manim's clone takes it). Manim updates the copies, and writes
+    x from them, to the play's end, 2 s, where this build would resume the step at 1 s, and
+    the offset never recovers (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/
+    holder_ends.out` and `holder_ends_build.out`, cases (live) and (dropped)). Refused, with
+    the one remedy; the remedy as worded (cases (live-ii), (dropped-ii)) builds and matches the
+    release per frame through the play's end, from which Manim's zero step at the wait's entry,
+    a named difference, keeps it a frame behind."""
+    x_, y, hs = _live(write)
+    written = "<Dot key='w'>" if write == "argument" else "<Dot key='x'>"
+    with pytest.raises(UpdaterRefused, match=_short_text("Indicate", written=written)):
+        scene(*hs, timeline=Sequential(Parallel(Indicate(x_, run_time=1), y.animate(run_time=2).shift(C.RIGHT)),
+                                       Wait(1))).to_wire()
+    x_, y, hs = _live(write)
+    ev = golden.Evaluated(pld_ir, scene(*hs, timeline=Sequential(Indicate(x_, run_time=1),
+                                                                 y.animate(run_time=2).shift(C.RIGHT), Wait(1))),
+                          tmp_path)
+    key = "w" if write == "argument" else "x"
+    release = [0.0] * 11 + [round(0.1 * k, 4) for k in range(1, 20)]  # (live-ii), (dropped-ii), t 0.0 .. 2.9
+    assert [round(x(ev, key, k), 4) for k in range(30)] == release
+    assert x(ev, key, 30) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
+
+
+def test_a_captured_follower_split_around_a_live_play_shorter_than_its_play_builds(suspending, steps):
+    """Case (live-follower): a captured follower of what `Indicate` animates carries nothing
+    past the play member, follows again from its end, where Manim holds it to the play's end,
+    and equals the release from there (the named difference of case (d), on the live path):
+    it builds, split around `Indicate`: one clip, from its end."""
+    x_, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    x_.add_updater(lambda m: x_.next_to(y, C.UP))
+    scene(x_, y, timeline=Sequential(Parallel(Indicate(x_, run_time=1), y.animate(run_time=2).shift(C.RIGHT)),
+                                     Wait(1))).to_wire()
+    assert len(on(steps, x_.node)) == 1
+
+
+@pytest.mark.parametrize("after", [True, False], ids=["a wait after", "the scene ends"])
+def test_a_succession_hand_off_builds_a_frame_behind_the_release(suspending, pld_ir, tmp_path, after):
+    """A named difference: after a `Succession` hands a frozen holder off at 1 s, the step
+    first moves the object at frame 11, where Manim moves it at frame 10, the hand-off frame;
+    with a wait after the play, Manim's zero step at its entry levels the two at frame 20, and
+    where the scene ends with the play nothing does
+    (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out` and
+    `holder_ends_build.out`, cases (handoff) and (handoff-end)). It builds."""
+    def timeline_of(x_, y):
+        play = Parallel(Succession(AnimationGroup(Indicate(x_, run_time=1)), Wait(1)),
+                        y.animate(run_time=2).shift(C.RIGHT))
+        return Sequential(play, Wait(1)) if after else Sequential(play)
+
+    ev = golden.Evaluated(pld_ir, _short_scene(timeline_of), tmp_path)
+    built = [round(x(ev, "x", k), 4) for k in range(20)]
+    assert built == [0.0] * 11 + [round(0.1 * k, 4) for k in range(1, 10)]  # the release: 0.1 from frame 10
+    if after:
+        assert x(ev, "x", 20) == pytest.approx(1.0, abs=1e-12)  # the release's 1.0 too: level again
+        assert x(ev, "x", 29) == pytest.approx(1.9, abs=1e-12)
+
+
 def _manim_clock(text: str) -> str:
     return _site(f"{text} Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and "
                  "first-frame call this build does not write for updaters. Build the scene without "
