@@ -137,6 +137,23 @@ FeedbackClass classifyFeedback(FeedbackDomain d, long code) {
     return {true, false, "an error of another domain"};
 }
 
+// The suffix of a failure's text: when the error's feedback arrived after its commit, and that commit's GPU start and
+// end relative to the commit ("never started": no start reported), so a Timeout shows whether the system ended it
+// after seconds or at once, and whether it ever ran. A test hook's error has no feedback, and says so.
+template <class Commits> std::string errorTiming(const Commits& c) {
+    if (c.injected) return "; injected, so no feedback timing";
+    if (c.errorAt <= 0 || c.committedAt <= 0) return "";
+    char b[160];
+    if (c.errorStart <= 0)
+        std::snprintf(b, sizeof b, "; its feedback %.3f s after the commit; that commit never started",
+                      c.errorAt - c.committedAt);
+    else
+        std::snprintf(b, sizeof b,
+                      "; its feedback %.3f s after the commit; that commit ran on the GPU from +%.3f s to +%.3f s",
+                      c.errorAt - c.committedAt, c.errorStart - c.committedAt, c.errorEnd - c.committedAt);
+    return b;
+}
+
 // Host time in seconds, the clock of MTL4CommitFeedback's GPUStartTime and GPUEndTime.
 double hostSeconds() {
     static const double secondsPerTick = [] {
@@ -426,6 +443,9 @@ private:
             std::string error;             // the first error's description
             FeedbackDomain domain = FeedbackDomain::None;  // and its domain and code (classifyFeedback)
             long code = 0;
+            // Host seconds: the commit, and the first error's arrival with its commit's GPU start and end (0: none).
+            double committedAt = 0, errorAt = 0, errorStart = 0, errorEnd = 0;
+            bool injected = false;  // the error is a test hook's: no feedback carried it
             double start = 0, end = 0;  // host seconds
             std::vector<std::pair<double, double>> times;  // per commit, its GPU start and end (0: not reported)
         };
@@ -1667,6 +1687,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             poolFatal("metal commit", "committed at two places of one commit", *at);
     }
     bool lose, drop;
+    const double committedAt = hostSeconds();
     {
         std::lock_guard<std::mutex> l(m);
         f.inject = std::exchange(armLoseDevice, false) ? Inject::Loss
@@ -1675,7 +1696,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
         t.sub.serial = rec->serial;
-        t.sub.committedAt = hostSeconds();
+        t.sub.committedAt = committedAt;
         t.sub.doneAtCommit = doneSerial.load();
         tracked[rec->serial] = std::move(t);
     }
@@ -1685,8 +1706,9 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.left = uint32_t(commits.size());
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
+        c.committedAt = committedAt;
         if (f.inject == Inject::Loss)
-            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked,
+            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked, c.injected = true,
             c.error = "injected by the test hook (testkit::Hook::LoseDevice)";
     }
     const Serial serial = rec->serial;
@@ -1707,6 +1729,8 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
                                       : bufferErr ? FeedbackDomain::CommandBuffer
                                                   : FeedbackDomain::Other;
                   it->second.code = long(e.code);
+                  it->second.errorAt = hostSeconds();  // as it arrives, not as the completion thread reads it
+                  it->second.errorStart = r.GPUStartTime, it->second.errorEnd = r.GPUEndTime;
               }
               if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
               if (timing) {  // the submission's interval (DeviceOptions::submissionTiming); per-commit times always
@@ -1844,19 +1868,20 @@ void MtlBackend::complete() {
         }
         // The feedback's error, classified; an armed verdict replaces it at the classification's input.
         if (f->inject == Inject::Verdict)
-            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal,
+            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal, c.injected = true,
             c.error = "injected by the test hook (testkit::Hook::FailSubmission)";
         if (!classifyFeedback(c.domain, c.code).lost && classifyFeedback(elsewhere.domain, elsewhere.code).lost)
             c = elsewhere;
         const FeedbackClass verdict = classifyFeedback(c.domain, c.code);
         if (verdict.lost) {
-            lose(std::string("the Metal device was lost (") + verdict.name + ": " + c.error + ")");
+            lose(std::string("the Metal device was lost (") + verdict.name + ": " + c.error + ")" + errorTiming(c));
             continue;
         }
         std::string what;
         bool failed = false;
         if (verdict.failed || !c.error.empty())
-            failed = true, what = std::string("metal command buffer: ") + verdict.name + ": " + c.error;
+            failed = true,
+            what = std::string("metal command buffer: ") + verdict.name + ": " + c.error + errorTiming(c);
         if (late) {
             failed = true;
             what = "submission " + std::to_string(serial) + ": its commit feedback did not arrive within " +
