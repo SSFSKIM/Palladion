@@ -645,8 +645,9 @@ private:
 // and one of its components; for each encoder-surface slot a surface and its plane. Frame-local slots take the frame's
 // memory (Device::record's frame). Checked at record, because the shape cannot show them:
 //  - bindings are injective: no two slots of a graph are bound to the same product component or the same plane;
-//  - a carried slot's key is one the frame's previous recording left kept (a failure or a rejection may have dropped
-//    it), at the same size;
+//  - a carried slot's key is one the frame's previous recording left kept (a failure, a rejection or a stop may have
+//    dropped it: a kept slot whose last write lies in a segment that will never be submitted is no longer kept), at the
+//    same size; a recording refused at record is not the frame's previous recording;
 //  - a read-only product slot's size or description equals its component's; a produced slot's product is one nothing
 //    has produced or one whose producer failed;
 //  - every plane of a surface is named by the same HandOff pass.

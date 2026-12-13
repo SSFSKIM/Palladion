@@ -718,9 +718,9 @@ private:
         }
         if (w_.frames == Frames::Shared) {
             MKept& k = mf_[m.frame].kept;
-            if (k.writer.rec == r && k.writer.seg >= m.next && k.valid == Yes)
-                k.valid = Unknown, k.why = "the frame's previous recording that wrote the slot stopped before submitting "
-                                           "its last write";
+            // gpu.h, Bindings: "a kept slot whose last write lies in a segment that will never be submitted is no
+            // longer kept".
+            if (k.writer.rec == r && k.writer.seg >= m.next) k.valid = No;
         }
     }
 
@@ -781,8 +781,8 @@ private:
         std::string why;
         if (t.carries) {
             const MKept& k = mf_[fi].kept;
-            // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure or a
-            // rejection may have dropped it), at the same size".
+            // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure, a
+            // rejection or a stop may have dropped it ...)".
             if (k.valid == No) reasons.push_back({"a carried key the previous recording did not leave kept", ""});
             if (k.valid == Unknown) why = "record of a graph that carries a slot after " + k.why;
         }
@@ -817,8 +817,8 @@ private:
             if (d.errorCount() != errs + 1)
                 disagree("a refusal at record counted " + std::to_string(d.errorCount() - errs) + " errors, not one");
             m.atRecord = true, m.stop = Stop::Refused;
-            if (w_.frames == Frames::Shared && mf_[fi].kept.valid == Yes)
-                mf_[fi].kept.valid = Unknown, mf_[fi].kept.why = "the frame's previous recording was refused at record";
+            // gpu.h, Bindings: "a recording refused at record is not the frame's previous recording": the frame's
+            // kept slots are as they were.
             mr_.push_back(m);
             errors_ = d.errorCount();
             deliverDone();
