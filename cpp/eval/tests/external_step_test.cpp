@@ -62,6 +62,17 @@ struct Ext {
     s.pkg->composition->reads.push_back(std::move(r));
     return std::uint32_t(s.pkg->composition->reads.size() - 1);
   }
+  /// A declared read of `k`.
+  std::uint32_t declare(const ReadKey& k) {
+    auto r = std::make_unique<S::ReadT>();
+    r->node = k.node;
+    r->channel = k.channel;
+    r->property = k.property;
+    r->component = k.component;
+    r->frame = k.frame;
+    s.pkg->composition->reads.push_back(std::move(r));
+    return std::uint32_t(s.pkg->composition->reads.size() - 1);
+  }
   E read(std::uint32_t index) { return s.b.read(index); }
   /// A tracker's base value set to the expression `v` (its first component; the second 0).
   void follow(std::uint32_t node, E v) {
@@ -420,8 +431,8 @@ TEST(ExternalStep, AQueryEqualsTheDeclaredReadOfItsTripleAndIsRecorded) {
   EXPECT_EQ(r.o.queries[0].read, w.key());
 }
 
-TEST(ExternalStep, ARepeatedTripleAnUnknownTagAndAnUnknownReadAreRefused) {
-  for (int how : {0, 1, 2}) {
+TEST(ExternalStep, ARepeatedTripleAnUnknownTagAndAMalformedReadAreRefused) {
+  for (int how : {0, 1, 2, 3, 4}) {
     SCOPED_TRACE(how);
     QueryScene w;
     Fake fake;
@@ -433,17 +444,97 @@ TEST(ExternalStep, ARepeatedTripleAnUnknownTagAndAnUnknownReadAreRefused) {
       } else if (how == 1) {
         q.query(w.key(), ReadState(9));
       } else {
+        // An undeclared read is served (AnUndeclaredReadIsServedAsTheSameReadDeclared), but one
+        // no package could declare is refused by name: a component past its channel's, a node
+        // that does not exist, the heartbeat.
         ReadKey other = w.key();
         other.node = w.q;
+        if (how == 2) other.component = 99;
+        if (how == 3) other.node = 4000;
+        if (how == 4) other.node = w.s.hb;
         q.query(other, ReadState::Shown);
       }
       return std::nullopt;
     };
     Stage r;
     r.go(w.s.f, Marks(w.s.hb), fake);
-    const char* fact = how == 0 ? "queried twice in one call" : how == 1 ? "state tag 9" : "is no read of the package";
-    EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 3", fact})) << messages(r.d);
+    const char* facts[] = {"queried twice in one call", "state tag 9", "component 99 of", "node 4000 does not exist",
+                           "reads the heartbeat"};
+    EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 3", facts[how]})) << messages(r.d);
   }
+}
+
+TEST(ExternalStep, AnUndeclaredReadIsServedAsTheSameReadDeclared) {
+  // The scene of EachStateServesItsOwnValue, and a node M moving: G's value in each state and
+  // M's world translation, queried at the cut, with the reads declared and without them.
+  struct Got {
+    std::vector<double> values;
+    std::size_t declared = 0;
+  };
+  auto run = [](bool declare) {
+    CutScene s;
+    const auto g = s.f.tracker(0, "G"), q = s.f.tracker(0, "Q"), m = s.f.tracker(0, "M");
+    s.f.s.tween(g, P::Value, s.f.span(0, 5), constant({0, 0}), constant({5, 0}));
+    const std::uint32_t at = s.f.instant(5);
+    s.f.s.tween(g, P::Value, at, constant({100, 0}), constant({100, 0}));
+    s.f.s.tween(g, P::Value, s.f.span(5, 5), constant({200, 0}), constant({300, 0}));
+    s.f.s.tween(m, P::Translation, s.f.span(0, 10), constant({0, 0, 0}), constant({10, 0, 0}));
+    const ReadKey value{g, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu};
+    const ReadKey world{m, S::ReadChannel::World, P::Translation, 12, 0xFFFFFFFFu};
+    if (declare) {
+      s.f.declare(value);
+      s.f.declare(world);
+    }
+    s.f.piece(q, 5, 3);
+    Got got;
+    got.declared = s.f.s.pkg->composition->reads.size();
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& qy) -> std::optional<StepReply> {
+      if (r.frame != 5 || r.kind != Kind::Starting) return std::nullopt;
+      for (ReadState st : {ReadState::Left, ReadState::Capture, ReadState::Shown, ReadState::ShownBefore})
+        got.values.push_back(qy.query(value, st).value_or(-1));
+      got.values.push_back(qy.query(world, ReadState::Shown).value_or(-1));
+      got.values.push_back(qy.query(world, ReadState::ShownBefore).value_or(-1));
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+    return got;
+  };
+  const Got declared = run(true), undeclared = run(false);
+  EXPECT_EQ(declared.declared, undeclared.declared + 2);
+  ASSERT_EQ(declared.values.size(), 6u);
+  ASSERT_EQ(undeclared.values.size(), 6u);
+  EXPECT_EQ(declared.values, (std::vector<double>{5, 100, 200, 4, 5, 4}));
+  for (std::size_t i = 0; i < 6; ++i) EXPECT_TRUE(same_bits(declared.values[i], undeclared.values[i])) << i;
+}
+
+TEST(ExternalStep, AnUndeclaredReadIsHeldToRefusal1) {
+  // Y's value at frame 3, which that callout writes, asked for without a declared read.
+  CutScene s;
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+    if (r.frame == 3) q.query({s.y, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu}, ReadState::Shown);
+    return std::nullopt;
+  };
+  Stage r;
+  r.go(s.f, Marks(s.hb), fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 1", "Y (node ", "(a query's read)", "frame 3"}))
+      << messages(r.d);
+}
+
+TEST(ExternalStep, ADeclaredReadInAStateTheStageDoesNotKnowIsRefused) {
+  CutScene s;
+  const auto g = s.f.tracker(0, "G");
+  const auto rg = s.f.read_index(g);
+  Marks mk(s.hb);
+  mk.reads[{s.f.track(s.x), 0}] = {{rg, ReadState(9)}};
+  Fake fake;
+  Stage r;
+  r.go(s.f, mk, fake);
+  EXPECT_TRUE(r.refused_with("STEP_REPLY_INVALID", {"frame 0", "is declared in state tag 9"})) << messages(r.d);
+  EXPECT_TRUE(fake.requests.empty());
 }
 
 // ------------------------------------------------------------------ 7. refusals by name
@@ -467,6 +558,20 @@ TEST(ExternalStep, Refusal1AReadThatReachesAValueThisCalloutWrites) {
                                {"refusal 1", how == 0 ? "X (node " : "H (node ", "(read ", "frame 1", "X.value"}))
         << messages(r.d);
   }
+}
+
+TEST(ExternalStep, Refusal1AShownBeforeReadAtFrameZero) {
+  CutScene s;
+  const auto g = s.f.tracker(0, "G");
+  const auto rg = s.f.read_index(g);
+  Marks mk(s.hb);
+  mk.reads[{s.f.track(s.x), 0}] = {{rg, ReadState::ShownBefore}};
+  Fake fake;
+  Stage r;
+  r.go(s.f, mk, fake);
+  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED",
+                             {"refusal 1 (no state holds the read)", "G (node ", "shown_before at frame 0"}))
+      << messages(r.d);
 }
 
 TEST(ExternalStep, Refusal1InTheEndingCalloutCoversThePieceTheStartingCalloutWrites) {
@@ -519,19 +624,30 @@ TEST(ExternalStep, Refusal3AnAnimationsEndReadsAValueTheEndingCalloutChanged) {
 }
 
 TEST(ExternalStep, Refusal4ALeftSideValueWithNoEndingPiece) {
-  CutScene s;
-  const auto n = s.f.tracker(0, "N"), m = s.f.tracker(0, "M");
-  const auto rn = s.f.read_index(n);
-  s.f.follow(m, s.f.read(rn));
-  s.f.s.tween(m, P::Value, s.f.span(5, 3), from_current(), constant({1, 0}));
-  s.f.piece(n, 5, 3);
-  Fake fake;
-  Stage r;
-  const std::uint32_t tn = s.f.track(n);
-  Marks mk(s.hb);
-  mk.entry = {{tn, 0}};
-  r.go(s.f, mk, fake);
-  EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 4", "frame 5", "N.value", "scene.py"})) << messages(r.d);
+  // M's animation starts at 5 from N's value there. Refused when N's piece at 5 takes left-side
+  // calls and nothing on N's track ends at 5; served with an ending piece there (how 1), or
+  // when the piece takes no left-side calls (how 2).
+  for (int how : {0, 1, 2}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    const auto n = s.f.tracker(0, "N"), m = s.f.tracker(0, "M");
+    const auto rn = s.f.read_index(n);
+    s.f.follow(m, s.f.read(rn));
+    s.f.s.tween(m, P::Value, s.f.span(5, 3), from_current(), constant({1, 0}));
+    if (how == 1) s.f.piece(n, 0, 5);
+    s.f.piece(n, 5, 3);
+    Fake fake;
+    Stage r;
+    const std::uint32_t tn = s.f.track(n);
+    Marks mk(s.hb);
+    if (how != 2) mk.entry = {{tn, how == 1 ? 1u : 0u}};
+    r.go(s.f, mk, fake);
+    if (how == 0)
+      EXPECT_TRUE(r.refused_with("STEP_EXTERNAL_REFUSED", {"refusal 4", "frame 5", "N.value", "scene.py"}))
+          << messages(r.d);
+    else
+      EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+  }
 }
 
 TEST(ExternalStep, Refusal5AnAdditiveLayerUnderAnExternalClip) {
@@ -583,15 +699,23 @@ TEST(ExternalStep, AReplyThatDoesNotFitTheCalloutIsRefused) {
 }
 
 TEST(ExternalStep, ANonFiniteValueIsRefusedAtItsFrame) {
-  CutScene s;
-  Fake fake;
-  const std::uint32_t tx = s.f.track(s.x);
-  fake.value = [&](const StepRequest& r, const StepRequest::Due& d) {
-    return d.track == tx && r.frame == 3 ? std::numeric_limits<double>::infinity() : 1.0;
-  };
-  Stage r;
-  r.go(s.f, Marks(s.hb), fake);
-  EXPECT_TRUE(r.refused_with("STEP_NOT_FINITE", {"X.value", "at frame 3 (step 3 of 5)"})) << messages(r.d);
+  // An infinite value; and two finite ones whose change overflows, which a mix cannot take.
+  for (int how : {0, 1}) {
+    SCOPED_TRACE(how);
+    CutScene s;
+    Fake fake;
+    const std::uint32_t tx = s.f.track(s.x);
+    fake.value = [&](const StepRequest& r, const StepRequest::Due& d) {
+      if (d.track != tx) return 1.0;
+      if (how == 0) return r.frame == 3 ? std::numeric_limits<double>::infinity() : 1.0;
+      return r.frame == 2 ? 1e308 : r.frame == 3 ? -1e308 : 1.0;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    EXPECT_TRUE(r.refused_with("STEP_NOT_FINITE", {"X.value", "at frame 3 (step 3 of 5)",
+                                                   how == 0 ? "component 0 is" : "the change between them overflows"}))
+        << messages(r.d);
+  }
 }
 
 TEST(ExternalStep, ANamedRefusalPassesThroughAndRebuildPublishesNothing) {
@@ -725,6 +849,33 @@ TEST(ExternalStepSchema, ARealPackagesPiecesFeedTheStage) {
   EXPECT_EQ(at5.reads[1].value, 4);  // G shown at 4
 }
 
+TEST(ExternalStepSchema, AQueryIsServedInAPackageThatDeclaresNoRead) {
+  // Every read goes as a query: the evaluator holds the read graph for a package with none.
+  Ext f;
+  const auto hb = f.heartbeat();
+  const auto g = f.tracker(0, "G"), q = f.tracker(0, "Q");
+  f.s.tween(g, P::Value, f.span(0, 6), constant({0, 0}), constant({6, 0}));
+  f.source_piece(hb, 0, 6, S::StepSource::Marked);
+  f.source_piece(q, 2, 2, S::StepSource::External);
+  ASSERT_TRUE(f.s.pkg->composition->reads.empty());
+  EXPECT_EQ(validated(f), "");
+  auto b = before_steps(f);
+  ASSERT_TRUE(b);
+  auto e = stage_evaluator(*b);
+  ASSERT_TRUE(e);
+  std::vector<double> got;
+  Fake fake;
+  fake.answer = [&](const StepRequest& r, StepQuery& qy) -> std::optional<StepReply> {
+    if (r.frame == 3)
+      got.push_back(qy.query({g, S::ReadChannel::Property, P::Value, 0, 0xFFFFFFFFu}, ReadState::Shown).value_or(-1));
+    return std::nullopt;
+  };
+  ir::Diagnostics d;
+  const ExternalOutcome o = run_external_steps(*e, plan_external(*b->container->package()), fake, d);
+  ASSERT_EQ(o.kind, ExternalOutcome::Kind::Baked) << messages(d);
+  EXPECT_EQ(got, std::vector<double>{3});
+}
+
 TEST(ExternalStepSchema, TheBuildWithNoBuilderRefusesAnExternalPiece) {
   RealScene w;
   w.f.finish();
@@ -769,7 +920,10 @@ TEST(ExternalStepSchema, ValidationRefusesEachMalformedExternalForm) {
        [&](RealScene& w) { w.f.piece(w.f.tracker(0, "Y"), 1, 2); },
        "an external StepClip beside a traced one"},
       {"a read past the reads",
-       [&](RealScene& w) { clip0(w, w.x, 1).reads = {S::ExternalRead(99, S::ReadState::Left)}; },
+       [&](RealScene& w) {  // the first index past them
+         const auto past = std::uint32_t(w.f.s.pkg->composition->reads.size());
+         clip0(w, w.x, 1).reads = {S::ExternalRead(past, S::ReadState::Left)};
+       },
        "past its"},
       {"a captured read",
        [&](RealScene& w) {

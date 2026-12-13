@@ -11,6 +11,7 @@
 #include <tuple>
 
 #include "palladion/eval/properties.h"
+#include "palladion/eval/reads.h"
 #include "palladion/eval/step_bake.h"
 #include "palladion/eval/time.h"
 #include "scene_impl.h"
@@ -217,6 +218,27 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
   std::map<std::tuple<std::uint32_t, std::int64_t, std::uint8_t>, std::shared_ptr<const ClipGraph::Walk>> walks;
   std::map<std::tuple<std::uint32_t, std::uint8_t, std::int64_t>, std::vector<std::pair<std::uint32_t, std::uint32_t>>>
       reached_in;  // (read, state, interval) -> the step clips its reach holds there
+  // A read the package does not declare, first met in a query: checked as a declared read is
+  // (read_entry_invalid), its steps from the read graph's own rule (read_dependencies), and
+  // kept for the stage under an index past the declared reads, which the caches above key by.
+  using Entry = SceneEvaluator::Impl::ReadEntry;
+  struct AdHoc {
+    Entry entry;
+    std::vector<std::uint32_t> positions;  // in graph.steps().order, sorted
+  };
+  const std::uint32_t declared_reads = std::uint32_t(e.read_entries.size());
+  std::vector<AdHoc> adhoc;
+  std::map<std::tuple<std::uint32_t, S::ReadChannel, S::PropertyId, std::uint32_t, std::uint32_t>, std::uint32_t>
+      adhoc_of;
+  auto entry_of = [&](std::uint32_t r) -> const Entry& {
+    return r < declared_reads ? e.read_entries[r] : adhoc[r - declared_reads].entry;
+  };
+  auto reads_of = [&](std::uint32_t r) {
+    return r < declared_reads ? std::vector<std::uint32_t>{r} : std::vector<std::uint32_t>{};
+  };
+  auto positions_of = [&](std::uint32_t r) {
+    return r < declared_reads ? std::vector<std::uint32_t>{} : adhoc[r - declared_reads].positions;
+  };
 
   auto leave_of = [](ReadState st, std::int64_t k) {
     switch (st) {
@@ -242,10 +264,10 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     std::shared_ptr<const ClipGraph::Walk> w;
     if (const std::int64_t iv = interval_of(f); iv >= 0) {
       auto& slot = walks[{r, iv, std::uint8_t(st)}];
-      if (!slot) slot = graph.walk_of({r}, leave, reader);
+      if (!slot) slot = graph.walk_of(reads_of(r), leave, reader, positions_of(r));
       w = slot;
     } else {
-      w = graph.walk_of({r}, leave, reader);
+      w = graph.walk_of(reads_of(r), leave, reader, positions_of(r));
     }
     if (w)
       for (std::uint32_t pos : *w->steps) {
@@ -256,19 +278,20 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
         e.run_step(*sc->scene, std::size_t(s), t, activation);
         ++steps_run;
       }
+    if (r >= declared_reads) return e.read_value(entry_of(r), *sc->scene, activation);
     const std::uint32_t one[1] = {r};
     e.take_reads(one, *sc->scene, activation);
     return sc->scene->reads[r];
   };
 
   auto read_name = [&](std::uint32_t r) {
-    const auto& re = e.read_entries[r];
+    const Entry& re = entry_of(r);
     std::string s = node_name(comp, re.node);
     if (re.channel == S::ReadChannel::Property)
       s += "." + property_name(re.property) + "[" + std::to_string(re.component) + "]";
     else
       s += std::string(" ") + S::EnumNameReadChannel(re.channel) + "[" + std::to_string(re.component) + "]";
-    return s + " (read " + std::to_string(r) + ")";
+    return s + (r < declared_reads ? " (read " + std::to_string(r) + ")" : std::string(" (a query's read)"));
   };
 
   // A callout's due set and what serving a read in it refuses.
@@ -301,7 +324,10 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
       if (it != reached_in.end()) {
         reached = &it->second;
       } else {
-        graph.steps_reached({r}, leave_of(st, k), c.reader, fresh, st == ReadState::Shown);
+        // A query's box read in a frame waits for its nodes' transforms as well, which the
+        // read graph leaves out for a declared one's (ReadGraph::unplaced): refusal 1's
+        // over-approximation (it may refuse a read that could be served) holds that.
+        graph.steps_reached(reads_of(r), leave_of(st, k), c.reader, fresh, st == ReadState::Shown, positions_of(r));
         if (iv >= 0) reached = &(reached_in[{r, std::uint8_t(st), iv}] = std::move(fresh));
       }
       for (const auto& x : *reached)
@@ -487,13 +513,34 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
             r = i;
         }
         if (r < 0) {
-          at_clip(d, invalid, comp, at,
-                  "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): a query names " +
-                      node_name(comp, key.node) + " " + S::EnumNameReadChannel(key.channel) + " " +
-                      property_name(key.property) + "[" + std::to_string(key.component) +
-                      "], which is no read of the package (a read first met in a session is not built yet).");
-          query_refused = true;
-          return std::nullopt;
+          const auto tag = std::tuple(key.node, key.channel, key.property, key.component, key.frame);
+          if (auto it = adhoc_of.find(tag); it != adhoc_of.end()) {
+            r = it->second;
+          } else {
+            std::optional<std::string> why =
+                read_entry_invalid(comp, key.node, key.channel, key.property, key.component, key.frame);
+            if (!why && key.node == beats[0]->plan->clip.node) why = "it reads the heartbeat";
+            if (why) {
+              const std::string named = key.node < comp.nodes()->size() ? node_name(comp, key.node)
+                                                                        : "node " + std::to_string(key.node);
+              at_clip(d, invalid, comp, at,
+                      "frame " + std::to_string(k) + " (the " + kind_name(kind) + " callout): a query of " + named +
+                          " channel " + std::to_string(int(key.channel)) + " property " +
+                          std::to_string(int(key.property)) + "[" + std::to_string(key.component) +
+                          "] is no read a package could declare: " + *why + ".");
+              query_refused = true;
+              return std::nullopt;
+            }
+            AdHoc a{{key.node, key.channel, key.property, key.component, false, key.frame}, {}};
+            for (std::size_t dep : read_dependencies(comp, key.node, key.channel, key.property, key.frame,
+                                                     e.children, graph.steps().unplaced))
+              a.positions.push_back(graph.steps().position[dep]);
+            std::sort(a.positions.begin(), a.positions.end());
+            a.positions.erase(std::unique(a.positions.begin(), a.positions.end()), a.positions.end());
+            r = declared_reads + std::uint32_t(adhoc.size());
+            adhoc.push_back(std::move(a));
+            adhoc_of.emplace(tag, std::uint32_t(r));
+          }
         }
         if (!asked.insert({std::uint32_t(r), std::uint8_t(st)}).second) {
           at_clip(d, invalid, comp, at,

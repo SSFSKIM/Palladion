@@ -541,6 +541,12 @@ struct SceneEvaluator::Impl {
   /// `activation` evaluates (a layout pose in a read in a frame follows it).
   void take_reads(const EvalStep& step, const StepScene& scene, const Activation& activation) const;
   void take_reads(std::span<const std::uint32_t> reads, const StepScene& scene, const Activation& activation) const;
+  /// The box of a box read `e` (all six components), as take_reads takes it.
+  std::array<double, 6> read_box(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
+  /// One read's value, from the steps it waits for having run in `scene`: a read the package
+  /// does not declare (the external step stage, step_bake.h) is taken through this, as
+  /// take_reads takes a declared one.
+  double read_value(const ReadEntry& e, const StepScene& scene, const Activation& activation) const;
   /// The base value of node `node`'s `property` at `t`: what holds where no clip of its track
   /// is in force or held, and what a clip that starts from the current value with no
   /// predecessor starts from. A Morph's fill and stroke (C3 AD15): its bake's at the progress
