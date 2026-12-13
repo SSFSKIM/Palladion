@@ -141,7 +141,7 @@ def _num(v):
 
 
 def run(rp, case, pld_ir):
-    """('match', the largest gap within TOL) | ('admission', "clause N", or "a hold no read places") | ('refused',
+    """('match', the largest gap within TOL) | ('admission', "clause N") | ('refused',
     reason) | ('differs', text) | ('error', text)."""
     from palladion.animation.updaters import Inadmissible, UpdaterRefused
     from palladion.mobject import STROKE_WIDTH_UNIT
@@ -151,7 +151,7 @@ def run(rp, case, pld_ir):
         off = {k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objs.items()}
         wire = s.to_wire()
     except Inadmissible as e:
-        return "admission", (f"clause {e.clause}" if e.clause is not None else "a hold no read places")
+        return "admission", f"clause {e.clause}"
     except UpdaterRefused as e:
         return "refused", f"UpdaterRefused at {_where(e)}"
     except (NotImplementedError, ValueError) as e:  # the compiler's named refusals (a ValueError at its check)
