@@ -669,6 +669,7 @@ private:
         Verdict verdict = Verdict::Accept;
         int offender = -1;
         std::vector<std::string> names;  // texts the refusal may name, one of them (empty: unchecked)
+        std::string notNamed;            // a text the refusal must not hold
         std::string unstated;  // the case, when Unstated
         std::string ifRefused;  // a finding against the core when it refuses what gpu.h accepts (adopted)
         int ifRefusedRec = -1;  // the recording whose segment it concerns
@@ -1001,10 +1002,16 @@ private:
                 const auto [bst, x, gen] = m.bound[p];
                 const std::string label = "prod" + std::to_string(p);
                 if (bst == PS::Complete) continue;
-                if (bst == PS::Empty || bst == PS::Unknown) {
+                // gpu.h, ProductState: "A reader recorded while the product is Empty names no producer: its segment is
+                // refused at submit, by the product's name" (and the text names no producer).
+                if (bst == PS::Empty) {
+                    refuse(ref.rec, label);
+                    pr.notNamed = "before its producer";
+                    continue;
+                }
+                if (bst == PS::Unknown) {
                     pr.verdict = Verdict::Unstated;
-                    pr.unstated = bst == PS::Empty ? "submit of a reader bound while its product was Empty"
-                                                   : "submit of a reader bound while its product's state was unstated";
+                    pr.unstated = "submit of a reader bound while its product's state was unstated";
                     return pr;
                 }
                 // gpu.h, ProductState: "A reader recorded while the product is Failed names no producer, so its segment
@@ -1098,6 +1105,8 @@ private:
                 std::string all;
                 for (const std::string& n : pr.names) named |= why.find(n) != std::string::npos, all += "'" + n + "' ";
                 if (!named) return disagree("submit refused, but by none of the names " + all + ": " + why);
+                if (!pr.notNamed.empty() && why.find(pr.notNamed) != std::string::npos)
+                    return disagree("submit refused with a text that holds '" + pr.notNamed + "': " + why);
             }
             // gpu.h, Device::submit: "Zero when a segment cannot be submitted. Of a recording that has stopped (Refused
             // or Dropped), no error is counted and nothing changes ... Otherwise an error is counted against the

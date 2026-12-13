@@ -3834,7 +3834,13 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 const SlotBind& sb = r->slots[s];
                 if (sd.own == Ownership::SharedDerived && !sd.produced) {
                     ProductImpl& p = *sb.product;
-                    if (p.generation != sb.productGeneration)
+                    // Bound while Empty: no producer named (a Complete product stays Complete, so no producer and not
+                    // Complete is a binding made while nothing had produced it).
+                    if (!sb.producedBy && !sb.productFailed && p.state_ != ProductState::Complete)
+                        why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +
+                              "', which nothing had produced when this recording bound it: record the reader again "
+                              "behind the product's producer";
+                    else if (p.generation != sb.productGeneration)
                         why = "product '" + p.label_ + "' was produced again after this recording bound it";
                     else if (sb.productFailed)
                         why = "segment " + std::to_string(ref.segment) + " reads product '" + p.label_ +

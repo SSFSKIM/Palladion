@@ -323,10 +323,12 @@ enum class ProductState : uint8_t {
 // submitted after the producer failed it is accepted and Invalidated, and gets no bytes. A reader recorded while the
 // product is Failed names no producer, so its segment is refused at submit, by the product's name and as having failed
 // when the reader bound it (not as a producer not yet submitted); one such reader first submitted after a new producer
-// has begun is refused instead as bound before the product was produced again. A recording refused at submit is
-// finished: nothing more of it is submitted (RecordingState::Refused). In each case the owner records the reader again
-// once the new producer is recorded, and submits it behind that producer. A Refused product stays Refused: a recording
-// that binds it, reader or producer, is refused when recorded, with the product's refusal; its owner makes another.
+// has begun is refused instead as bound before the product was produced again. A reader recorded while the product is
+// Empty names no producer either: its segment is refused at submit by the product's name, as having been bound before
+// anything produced it. A recording refused at submit is finished: nothing more of it is submitted
+// (RecordingState::Refused). In each case the owner records the reader again once the new producer is recorded, and
+// submits it behind that producer. A Refused product stays Refused: a recording that binds it, reader or producer, is
+// refused when recorded, with the product's refusal; its owner makes another.
 
 // A shared-derived product: components produced by one recording, readable together once the segment holding the
 // product's last write has settled (its completion, after that segment's onSegment hook returned).
