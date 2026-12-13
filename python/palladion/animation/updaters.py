@@ -137,6 +137,12 @@ animation that plays on it, and the animation's copies may run them):
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
   same directory). A stateful write under it is refused, as under any suspender; a
   stateless one follows again from the frame after it.
+- A write the updater makes to another object through a closure (`w.shift(RIGHT * dt)` in
+  an updater on x) while a live play runs on x (`Indicate(x)`, `x.animate`, `FadeIn(x)`)
+  steps once a frame here. Manim calls the updater on each of the play's copies of x every
+  frame, and each call writes w: under `Indicate` and `.animate` three copies, so w moves
+  three steps a frame, under `FadeIn` two (`captured_other.out` in the same directory). Head 2
+  writes the copies' calls under `frame_clock="manim"`.
 
 **Named differences past a model stop**, in a stateful or foreign write only:
 

@@ -2735,6 +2735,31 @@ def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
     assert len(on(steps, x_.node)) == 1
 
 
+@pytest.mark.parametrize("play, copies", [("Indicate", 3), ("animate", 3), ("FadeIn", 2)])
+def test_a_captured_write_of_another_object_under_live_copies_steps_once_a_frame_where_manim_steps_per_copy(
+        suspending, pld_ir, tmp_path, play, copies):
+    """A named difference: a write the updater makes to another object through a closure, w
+    written by an updater on x, steps on through a live play on x, once a frame here. Manim
+    calls the updater on each of the play's copies of x every frame (`copies` of them,
+    `captured_other.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`: three
+    under `Indicate` and `.animate`, two under `FadeIn`), so the release's w moves `copies`
+    steps a frame through the play. Both are pinned here, the build's and the release's, so
+    the difference is stated, not hidden."""
+    x_, w = dot("x"), dot("w", (0.0, -2.0, 0.0))
+
+    def _other(m, dt):
+        w.shift(C.RIGHT * dt)
+
+    x_.add_updater(_other)
+    p = {"Indicate": lambda: Indicate(x_, run_time=0.5), "animate": lambda: x_.animate(run_time=0.5).shift(C.UP),
+         "FadeIn": lambda: FadeIn(x_, run_time=0.5)}[play]()
+    ev = golden.Evaluated(pld_ir, scene(x_, w, timeline=Sequential(p, Wait(0.3))), tmp_path)
+    build = [round(x(ev, "w", k), 4) for k in range(5)]  # the play's frames, t 0.0 .. 0.4
+    release = [round(copies * DT * k, 4) for k in range(5)]  # captured_other.out, the same frames
+    assert build == [round(DT * k, 4) for k in range(5)]
+    assert build != release
+
+
 def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspending, steps):
     """Case (d): a follower carries nothing past the group, follows again from its end, where
     Manim holds it to the play's end, and equals the release from there (a named difference):
