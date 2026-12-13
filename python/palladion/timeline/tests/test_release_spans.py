@@ -1,0 +1,395 @@
+"""`Compiler.release_spans` against the pinned release (C3 V3, the release-spans head;
+`docs/doperpowers/plans/2026-12-13-p1-c3-v3-release-spans.md`).
+
+Each shape is written twice, once for the pinned Manim CE 0.20.1 (`release_spans_runs.py` in
+`docs/doperpowers/ledgers/2026-12-13-p1-c3-v3-release-spans-runs/`, whose output is
+`release_spans_runs.json` beside this file) and once here in the SDK, and the read must give
+the release's spans of each tracked object: the frames on which its flag holds the object at
+the update pass, `[start, end)`, with the animation whose suspend opened each and the one whose
+resume closed it, by the tag the release side gives it. The read is asked where `V5`'s emitter
+asks it, from `Mobject._emit_updaters`."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+import palladion as P
+from palladion import timeline as TL
+from palladion.mobject.handle import Mobject
+from palladion.timeline import run as RUN
+from palladion.timeline import solve
+from palladion.timeline.animation import played
+
+RECORD = json.loads((Path(__file__).resolve().parent / "release_spans_runs.json").read_text())
+
+
+def H(m, t, **kw):
+    return P.AnimationGroup(P.Wait(t), group=m, **kw)
+
+
+class Shape:
+    """A shape in the SDK: its tracked handles by the release side's names, its tagged items, its scene."""
+
+    def __init__(self, tracked: dict, add=None):
+        self.tracked, self.tags = tracked, {}
+        self.scene = TL.Scene(fps=10)
+        self.scene.add(*(tracked.values() if add is None else add))
+
+    def tag(self, item, name: str):
+        self.tags[name] = item
+        return item
+
+    def H(self, m, t, name="h", **kw):
+        return self.tag(H(m, t, **kw), name)
+
+
+def asked(monkeypatch, scene, ask):
+    """`ask(compiler)` from `Mobject._emit_updaters`, as the emitter asks; the compile runs to its end (the end
+    check included). Returns what `ask` returned."""
+    got = {}
+    real = Mobject._emit_updaters
+
+    def emit(compiler, reached):
+        got["v"] = ask(compiler)
+        return real(compiler, reached)
+
+    monkeypatch.setattr(Mobject, "_emit_updaters", staticmethod(emit))
+    scene.to_wire()
+    monkeypatch.setattr(Mobject, "_emit_updaters", real)
+    return got["v"]
+
+
+def spans_of(monkeypatch, sh: Shape) -> dict:
+    by_id = {id(played(v)): k for k, v in sh.tags.items()}
+
+    def name(item):
+        return by_id.get(id(item), type(item).__name__)
+
+    def ask(c):
+        out = {}
+        for k, h in sh.tracked.items():
+            v = c.release_spans(h.node)
+            out[k] = v if isinstance(v, RUN.Unknown) else [[s, e, name(o), name(cl)] for s, e, o, cl in v]
+        return out
+
+    return asked(monkeypatch, sh.scene, ask)
+
+
+# -- the shapes, the SDK side (the release side: release_spans_runs.py, same names) -------------------------------
+def x1():
+    return {"x": P.Dot()}
+
+
+def xy():
+    return {"x": P.Dot(), "y": P.Dot([-2, -1, 0])}
+
+
+def fam():
+    c1, c2 = P.Square(), P.Circle()
+    return {"c1": c1, "c2": c2}, [P.VGroup(c1, c2)]
+
+
+def pc1():
+    c1 = P.Square()
+    return c1, P.VGroup(c1)
+
+
+def _r1(which):
+    tracked, (p,) = fam()
+    sh = Shape(tracked, [p])
+    sh.scene.timeline = TL.Sequential(sh.H(p if which == "P" else tracked["c1"], 1), P.Wait(.3))
+    return sh
+
+
+def _fam5(outer, inner, succession):
+    c1, p = pc1()
+    sh = Shape({"c1": c1}, [p])
+    obj = {"P": p, "c1": c1}
+    b = sh.H(obj[inner], 1, "b")
+    sh.scene.timeline = TL.Sequential(TL.Parallel(sh.H(obj[outer], 2, "a"), P.Succession(b) if succession else b),
+                                      P.Wait(.3))
+    return sh
+
+
+def _sh(tracked, body):
+    sh = Shape(tracked)
+    sh.scene.timeline = body(sh, *tracked.values())
+    return sh
+
+
+S, Pa, W = TL.Sequential, TL.Parallel, P.Wait
+SHAPES = {
+    # the suspension runs (R1-R6)
+    "r1a": lambda: _r1("P"),
+    "r1b": lambda: _r1("c1"),
+    "r2s": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, .5, "a"), W(.3), s.H(x, .5, "b")), W(.3))),
+    "r2l": lambda: _sh(x1(), lambda s, x: S(s.tag(P.AnimationGroup(s.H(x, .5, "a"), W(.3), s.H(x, .5, "b"),
+                                                                     lag_ratio=1), "g"), W(.3))),
+    "r3": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "long"), S(W(.5), s.H(x, 1))), W(.3))),
+    "r3b": lambda: _sh(x1(), lambda s, x: S(Pa(S(W(.5), s.H(x, 1)), W(2)), W(.3))),
+    "r4": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "long"), s.tag(P.LaggedStart(W(.5), s.H(x, 1), lag_ratio=1),
+                                                                          "g")), W(.3))),
+    "r4b": lambda: _sh(x1(), lambda s, x: S(Pa(s.tag(P.LaggedStart(W(.5), s.H(x, 1), lag_ratio=1), "g"), W(2)),
+                                            W(.3))),
+    "r5": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "a"), s.H(x, 1, "b")), W(.3))),
+    "r5b": lambda: _fam5("P", "c1", False),
+    "r6a": lambda: _fam5("P", "c1", True),
+    "r6b": lambda: _fam5("c1", "P", True),
+    "r7": lambda: _sh(x1(), lambda s, x: S(Pa(S(Pa(s.H(x, .5), W(1)), W(.5))), W(.3))),
+    "r8a": lambda: _sh(x1(), lambda s, x: S(Pa(S(s.H(x, 1, "a"), W(1)), S(W(1), s.H(x, 1, "b"))), W(.3))),
+    "r8b": lambda: _sh(x1(), lambda s, x: S(Pa(S(W(1), s.H(x, 1, "b")), S(s.H(x, 1, "a"), W(1))), W(.3))),
+    "r9a": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 1, "a").at(1), s.H(x, 1, "b").at(3)), W(.5))),
+    "r9b": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "a").at(1), s.H(x, 1, "b").at(2)), W(.5))),
+    # the architectural read's runs
+    "live-first": lambda: _sh(x1(), lambda s, x: S(Pa(s.tag(P.Indicate(x, run_time=1), "ind"), s.H(x, 2)), W())),
+    "live-second": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2), s.tag(P.Indicate(x, run_time=1), "ind")), W())),
+    "fadein-group": lambda: _fadein(),
+    "lagged-animate": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.LaggedStart(
+        s.tag(x.animate.shift(P.RIGHT), "ax"), s.tag(y.animate.shift(P.UP), "ay"), lag_ratio=.5), "g"), W())),
+    "nested-implicit": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.AnimationGroup(
+        s.tag(P.AnimationGroup(s.tag(P.Indicate(x), "ix"), W(.5)), "inner"), s.tag(P.Indicate(y, run_time=2), "iy")),
+        "outer"), W())),
+    "nested-explicit": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.AnimationGroup(
+        s.H(x, 1, "inner"), s.tag(P.Indicate(y, run_time=2), "iy")), "outer"), W())),
+    "nested-outer-group": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.AnimationGroup(
+        s.tag(P.AnimationGroup(s.tag(P.Indicate(x), "ix")), "inner"), W(2), group=y), "outer"), W())),
+    "succession-lagged": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, 1, "a"), s.H(x, 1, "b"), lag_ratio=.5),
+                                                          W())),
+    "succession-early-begin": lambda: _sh(x1(), lambda s, x: S(s.tag(P.LaggedStart(
+        W(1), P.Succession(s.H(x, 1, "a"), W(.5)), lag_ratio=1), "g"), W())),
+    "succession-wait-.9": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, 1), W(.9)), W())),
+    "succession-rt-1.9": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, 1), W(1), run_time=1.9), W())),
+    "squish-early-finish": lambda: _sh(x1(), lambda s, x: S(P.Succession(
+        s.H(x, 1, "a"), s.H(x, 1, "b"), rate_func=P.squish_rate_func(P.linear, 0, .5)), W())),
+    "zero-member-beside": lambda: _sh(xy(), lambda s, x, y: S(Pa(s.H(y, 0, "z"), s.H(x, 1)), W())),
+    "zero-member-succession": lambda: _sh(xy(), lambda s, x, y: S(Pa(P.Succession(s.H(y, 0, "z"), W(1)), s.H(x, 1)),
+                                                                  W())),
+    "subframe-alone": lambda: _sh(x1(), lambda s, x: S(s.H(x, .05), W())),
+    "subframe-beside-wait": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, .05), W(1)), W())),
+    # V5's head-1 shapes (holder_ends.py in its runs ledger)
+    "v5-brief": lambda: _sh(xy(), lambda s, x, y: S(Pa(s.H(x, .01), _mv(s, y)), W())),
+    "v5-brief-ii": lambda: _sh(xy(), lambda s, x, y: S(s.H(x, .01), _mv(s, y), W())),
+    "v5-brief-1f": lambda: _sh(xy(), lambda s, x, y: S(s.H(x, .01, run_time=.1), _mv(s, y), W())),
+    "v5-handoff": lambda: _sh(xy(), lambda s, x, y: S(Pa(P.Succession(
+        s.tag(P.AnimationGroup(s.tag(P.Indicate(x, run_time=1), "ind")), "g"), W(1)), _mv(s, y)), W())),
+    "v5-live": lambda: _sh(xy(), lambda s, x, y: S(Pa(s.tag(P.Indicate(x, run_time=1), "ind"), _mv(s, y)), W())),
+    "v5-overlap-brief": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, .01, "brief"), s.H(x, 2, "long")), W())),
+    "v5-beside-succession": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "long"), P.Succession(
+        s.tag(P.Indicate(x, run_time=1), "ind"), W(1))), W())),
+    "v5-pinned-dropped": lambda: _sh(x1(), lambda s, x: S(Pa(s.H(x, 2, "long"),
+                                                             s.tag(P.Indicate(x, run_time=1), "ind").at(.5)), W())),
+    # the one-frame hole on trunk (V3's probe at 61cf8346a)
+    "trunk-hole": lambda: _sh(x1(), lambda s, x: S(s.H(x, .01), W(1).until(1.1))),
+}
+
+
+def _mv(s, y):
+    return s.tag(y.animate(run_time=2).shift(P.RIGHT), "move")
+
+
+def _fadein():
+    x = P.Dot()
+    sh = Shape({"x": x}, add=[])
+    sh.scene.timeline = TL.Sequential(sh.tag(P.AnimationGroup(sh.tag(P.FadeIn(x), "fade"), W(2)), "g"), W())
+    return sh
+
+
+# Where the read answers Unknown on the solved route, and why (the page's item 5); every other shape equals its run.
+FRAME_COUNT = "the release draws 1 frames for a play of {} s and the solve gives it 0"
+UNKNOWN = {"subframe-alone": {"x": FRAME_COUNT.format(0.05)}, "v5-brief-ii": {"x": FRAME_COUNT.format(0.01)}}
+# A play the solve gives fewer frames than the release draws moves every later frame: the read answers in solved
+# frames, so the release's later spans are its frames less the plays' differences.
+SHIFT = {"v5-brief-ii": -1}
+
+
+def expected(name: str) -> dict:
+    return {k: v for k, v in RECORD[name]["spans"].items() if k not in ("P",)}  # a VGroup has no node to ask
+
+
+# What each shape pins: R1-R6 are the suspension runs ledger's facts (`2026-12-12-p1-c3-v3-suspension-runs/`), the
+# rest the release-spans page's acceptance (the release's facts, the architectural read's runs, V5's head-1 shapes).
+FACTS = {
+    "R1 families": ["r1a", "r1b", "r6a", "r6b"],
+    "R2 a span is [begin frame, resume frame)": ["r2s", "subframe-alone", "trunk-hole"],
+    "R3 every member of a play finishes at the play's end": ["r5", "r5b", "subframe-beside-wait"],
+    "R4 a group begins every member at its begin and finishes them at its finish": ["r2l", "r4", "r4b", "r7"],
+    "R5 a Succession begins each member at the hand-off and finishes it at its end": ["r3", "r3b"],
+    "R6 one frame, two branches, in the listed order": ["r8a", "r8b"],
+    "pins are Wait-led branches (the page's item 4)": ["r9a", "r9b", "v5-pinned-dropped"],
+    "group construction: group=, else the non-introducing members' mobjects": [
+        "nested-implicit", "nested-explicit", "nested-outer-group", "fadein-group"],
+    "eager begins": ["succession-early-begin", "lagged-animate"],
+    "a Succession's hand-off at frame times": ["succession-wait-.9", "succession-rt-1.9", "succession-lagged",
+                                                "squish-early-finish"],
+    "a begin before its own finish, where its window holds no frame": ["zero-member-beside",
+                                                                       "zero-member-succession"],
+    "live copies beside a holder, both orders": ["live-first", "live-second", "v5-live"],
+    "V5's head-1 shapes": ["v5-brief", "v5-brief-ii", "v5-brief-1f", "v5-handoff", "v5-overlap-brief",
+                           "v5-beside-succession"],
+}
+CASES = [pytest.param(name, id=f"{fact}: {name}") for fact, names in FACTS.items() for name in names]
+
+
+def test_every_shape_pins_a_fact() -> None:
+    named = [n for names in FACTS.values() for n in names]
+    assert sorted(named) == sorted(SHAPES), set(SHAPES) ^ set(named)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_release_spans_are_the_release_runs(monkeypatch, needs_solver, name) -> None:
+    got = spans_of(monkeypatch, SHAPES[name]())
+    want = expected(name)
+    for k, why in UNKNOWN.get(name, {}).items():
+        assert isinstance(got[k], RUN.Unknown) and why in got[k].reason, got[k]
+        del got[k], want[k]
+    d = SHIFT.get(name, 0)
+    assert got == {k: [[s + d, e + d, o, c] for s, e, o, c in v] for k, v in want.items()}
+
+
+def test_every_shape_has_its_release_run() -> None:
+    assert set(SHAPES) <= set(RECORD), set(SHAPES) - set(RECORD)
+
+
+@pytest.mark.parametrize("name", CASES)
+def test_on_the_windows_route_each_answer_is_the_release_run_or_unknown_why(monkeypatch, windows_route, name) -> None:
+    """With no solver the times are the frames the tree proves (`Compiler.solved_frame`'s windows route): an answer
+    is the release's, or `Unknown` naming the point the tree does not prove."""
+    got = spans_of(monkeypatch, SHAPES[name]())
+    want = expected(name)
+    d = SHIFT.get(name, 0)
+    for k, v in got.items():
+        if isinstance(v, RUN.Unknown):
+            assert "on the windows route the tree proves no single frame" in v.reason or \
+                UNKNOWN.get(name, {}).get(k, "-") in v.reason, v
+        else:
+            assert v == [[s + d, e + d, o, c] for s, e, o, c in want[k]]
+
+
+# -- the effective calls (the page's item 3) ----------------------------------------------------------------------
+def test_an_introducer_in_a_group_has_its_copies_called_to_its_own_end_and_its_object_held_to_the_groups(
+        monkeypatch, needs_solver) -> None:
+    """V5's silent wrong frame from the grid ("4 an introducer member with no group= d=2 | step"):
+    `AnimationGroup(FadeIn(x), Wait(2))` suspends x from its begin to the group's finish at frame 20, while the
+    group calls FadeIn's copies only on frames 1 to 11 (its masks: none begun before the first interpolate, FadeIn
+    finished from 1.1 s), so a step write moves x through 1.1 and holds it there to frame 20. The release's row:
+    copies called on 1-11, x on 20-29, dt 0 on 20 (the play's first frame)."""
+    x = P.Dot()
+    s = TL.Scene(fps=10)
+    fade = P.FadeIn(x)
+    s.timeline = TL.Sequential(P.AnimationGroup(fade, P.Wait(2)), P.Wait(1))
+    spans, calls = asked(monkeypatch, s, lambda c: (c.release_spans(x.node), c.release_calls(x)))
+    assert spans == [(0, 20, fade, fade)]
+    assert calls.copies == [(1, 12)]
+    assert calls.original == [(20, 30)]
+    assert {0, 20} <= calls.firsts
+
+
+def test_a_remover_takes_its_object_off_the_list_at_its_plays_end(monkeypatch, needs_solver) -> None:
+    """`FadeOut(x)` (the grid's exemption golden): its copies are called on every frame of its play, the first
+    included; x is held to its end, and after the clean-up it is off the scene's list, so never called again."""
+    x = P.Dot()
+    s = TL.Scene(fps=10)
+    s.add(x)
+    s.timeline = TL.Sequential(P.FadeOut(x, run_time=1.5), P.Wait(1))
+    spans, calls = asked(monkeypatch, s, lambda c: (c.release_spans(x.node), c.release_calls(x)))
+    assert [(a, b) for a, b, *_ in spans] == [(0, 15)]
+    assert calls.copies == [(0, 15)]
+    assert calls.original == []
+
+
+# -- the solve read (the page's item 6) ----------------------------------------------------------------------------
+def _counting(monkeypatch) -> list:
+    calls: list = []
+    real = solve.solved_frames
+    monkeypatch.setattr(solve, "solved_frames", lambda w: calls.append(w) or real(w))
+    return calls
+
+
+def _plain():
+    x = P.Dot()
+    s = TL.Scene(fps=10)
+    s.add(x)
+    s.timeline = TL.Sequential(H(x, 1), P.Wait(1))
+    return s, x
+
+
+def test_a_compile_that_asks_nothing_reads_no_solve(monkeypatch, needs_solver) -> None:
+    calls = _counting(monkeypatch)
+    s, _ = _plain()
+    s.to_wire()
+    assert calls == []
+
+
+def test_the_first_ask_reads_the_solve_through_step_3s_entry_and_the_end_check_holds_it(monkeypatch,
+                                                                                       needs_solver) -> None:
+    """Where step 3 read no solve (nothing to order), the run reads it once through the same entry (B9), and the end
+    check solves the table again and compares (B3): two reads, however often the read is asked."""
+    calls = _counting(monkeypatch)
+    s, x = _plain()
+    got = asked(monkeypatch, s, lambda c: [c.release_spans(x.node), c.release_spans(x.node), c.release_calls(x)])
+    assert [(a, b) for a, b, *_ in got[0]] == [(0, 10)] and got[0] == got[1]
+    assert len(calls) == 2
+
+
+def test_where_step_3_read_the_solve_the_ask_reads_no_other(monkeypatch, needs_solver) -> None:
+    def scene():
+        x = P.Dot()
+        s = TL.Scene(fps=10)
+        s.add(x)
+        s.timeline = TL.Sequential(TL.Parallel(H(x, 1).at(1), H(x, 1).at(3)), P.Wait(.5))
+        return s, x
+
+    calls = _counting(monkeypatch)
+    scene()[0].to_wire()
+    plain = len(calls)
+    del calls[:]
+    s, x = scene()
+    asked(monkeypatch, s, lambda c: c.release_spans(x.node))
+    assert plain >= 1 and len(calls) == plain
+
+
+def test_under_manims_frame_clock_the_read_is_unknown_and_reads_no_solve(monkeypatch, needs_solver) -> None:
+    calls = _counting(monkeypatch)
+    x = P.Dot()
+    s = TL.Scene(fps=10, frame_clock="manim")
+    s.add(x)
+    s.timeline = TL.Sequential(H(x, 1), P.Wait(1))
+    got = asked(monkeypatch, s, lambda c: (c.release_spans(x.node), c.release_calls(x)))
+    assert isinstance(got[0], RUN.Unknown) and "frame clock" in got[0].reason
+    assert isinstance(got[1].original, RUN.Unknown)
+    assert calls == []
+
+
+def test_the_run_is_made_once_per_compile(monkeypatch, needs_solver) -> None:
+    made: list = []
+    real = RUN.run
+    monkeypatch.setattr(RUN, "run", lambda c: made.append(c) or real(c))
+    s, x = _plain()
+    asked(monkeypatch, s, lambda c: [c.release_spans(x.node) for _ in range(3)] + [c.release_calls(x)])
+    assert len(made) == 1
+
+
+# -- release_parity: the compile's spans against the release's, from the same run ----------------------------------
+@pytest.mark.parametrize("name, verdict, end, closer", [
+    ("r5", "proved", 20, "a"),  # both holders end with the play
+    ("r3b", "proved", 15, "h"),  # a Succession's last member finishes at its end
+    ("r3", "differs", 15, "h"),  # held to 20 by the compile's rule, resumed at 15 by the hand-off's finish
+    ("v5-beside-succession", "differs", 10, "ind"),  # V5's breaking shape: the Succession's member resumes x at 10
+    ("succession-wait-.9", "differs", 11, "h"),  # the hand-off on the frame clock, not at the member's end
+])
+def test_release_parity_names_the_releases_closer_and_end(monkeypatch, needs_solver, name, verdict, end,
+                                                          closer) -> None:
+    sh = SHAPES[name]()
+    x = sh.tracked["x"]
+    (got,) = asked(monkeypatch, sh.scene, lambda c: c.release_parity(x.node))
+    assert (got.verdict, got.release_end, got.closer) == (verdict, end, played(sh.tags[closer]))
+
+
+def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solver) -> None:
+    sh = SHAPES["subframe-alone"]()
+    x = sh.tracked["x"]
+    (got,) = asked(monkeypatch, sh.scene, lambda c: c.release_parity(x.node))
+    assert got.verdict == "unknown" and "the release draws 1 frames" in got.why
