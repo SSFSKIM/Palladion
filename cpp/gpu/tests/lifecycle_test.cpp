@@ -169,15 +169,17 @@ Config lifecycleConfig(sc::Api api) {
 const std::vector<ComponentDesc> kOne{{SlotKind::Bytes, 256, {}, "a"}};
 const std::vector<ComponentDesc> kTwo{{SlotKind::Bytes, 256, {}, "a"}, {SlotKind::Bytes, 256, {}, "b"}};
 
-// A carried slot of Readback memory (the CPU reads it in a hook, between graphs): a graph that writes the kept slot and
-// reads it in a later segment, one that carries it and reads it, one that carries it and overwrites it; one frame.
-World carriedWorld(sc::Api api) {
+// A carried slot: a graph that writes the kept slot and reads it in a later segment, one that carries it and reads it,
+// one that carries it and overwrites it; one frame. Its memory a parameter: Readback (the CPU reads it in a hook,
+// between graphs, so an overwrite waits for that hook) or Scratch (an overwrite goes behind the readers in flight).
+World carriedWorld(sc::Api api, Memory mem = Memory::Readback) {
     World w;
-    w.name = "carried";
+    w.name = mem == Memory::Readback ? "carried" : "carried-scratch";
     w.cfg = lifecycleConfig(api);
+    const auto kept = [mem](Builder& b) { return b.frame(mem, 256, 7); };
     {
         Builder b;
-        const uint32_t k = b.readback(256, 7), rb = b.readback(256);
+        const uint32_t k = kept(b), rb = b.readback(256);
         b.slot(k).kept = true;
         b.fill(k);
         b.copy(k, rb);
@@ -186,7 +188,7 @@ World carriedWorld(sc::Api api) {
     }
     {
         Builder b;  // its output a Readback slot, and a timestamp: what an observer reads of a segment
-        const uint32_t c = b.readback(256, 7), out = b.readback(256, 1);
+        const uint32_t c = kept(b), out = b.readback(256, 1);
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.compute({{c, R, kStageCompute}, {out, W, kStageCompute}});
         b.timestamp();
@@ -194,7 +196,7 @@ World carriedWorld(sc::Api api) {
     }
     {
         Builder b;
-        const uint32_t c = b.readback(256, 7);
+        const uint32_t c = kept(b);
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("carry-overwrite", b, {}));
@@ -207,8 +209,9 @@ World carriedWorld(sc::Api api) {
                    "a submission of empty segments alone (on the device with no lists)",
                    "a submission of empty and non-empty segments",
                    "precedence: a counted refusal in a submission where a segment would have been empty",
-                   "a segment its owner rejected",
-                   "an overwrite of a carried Readback slot whose last write will never be submitted"};
+                   "a segment its owner rejected"};
+    if (mem == Memory::Readback)
+        w.mustReach.push_back("an overwrite of a carried Readback slot whose last write will never be submitted");
     return w;
 }
 
@@ -1894,6 +1897,8 @@ void explore(const World& w) {
 
 TEST(Lifecycle, ACarriedSlotOnVulkan) { explore(carriedWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, ACarriedSlotOnMetal) { explore(carriedWorld(sc::Api::Metal)); }
+TEST(Lifecycle, ACarriedScratchSlotOnVulkan) { explore(carriedWorld(sc::Api::Vulkan, Memory::Scratch)); }
+TEST(Lifecycle, ACarriedScratchSlotOnMetal) { explore(carriedWorld(sc::Api::Metal, Memory::Scratch)); }
 TEST(Lifecycle, RetriesOfAProductOnVulkan) { explore(retryWorld(sc::Api::Vulkan)); }
 TEST(Lifecycle, RetriesOfAProductOnMetal) { explore(retryWorld(sc::Api::Metal)); }
 TEST(Lifecycle, TheComponentsOfAProductOnVulkan) { explore(componentsWorld(sc::Api::Vulkan)); }
