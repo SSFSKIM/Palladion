@@ -89,7 +89,7 @@ def _built() -> dict:
 
 def test_the_default_wire_is_the_tree_only_wire_in_every_case(built) -> None:
     wires = [w for w in built.values() if w is not None]
-    assert len(wires) >= 400
+    assert len(wires) >= 355  # 400 until the silent remover's refusal took 59 (418 -> 359 at f6321ba41)
     assert [n for n, w in built.items() if w is not None and w[0] != w[1]] == []
 
 
@@ -101,7 +101,7 @@ def test_a_case_with_a_stop_is_drawn_by_the_tree_throughout(built) -> None:
 
 def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(built) -> None:
     decided = [n for n, w in built.items() if w is not None and w[3].stop is None]
-    assert len(decided) >= 350
+    assert len(decided) >= 325  # 350 until the silent remover's refusal (329 at f6321ba41)
     cases = LD.cases()
     wrong = {n: got for n in decided if (got := LD.reading(cases[n], arm=A.MODEL)) is not None}
     assert wrong == {}
