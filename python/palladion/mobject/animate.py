@@ -608,7 +608,7 @@ class _Views:
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
         self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
-        self.reading_points = None  # a live read of constant geometry in progress (`constant_points.reading`)
+        self.reading_points = None  # a live read of constant geometry in progress (`constant_points.serve`)
         self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
 
     def view(self, handle):
@@ -1606,8 +1606,7 @@ class _ConstantRead:
             raise AttributeError(name)
 
         def read(*args, **kwargs):
-            with CP.reading(view, name):
-                return own(view, *args, **kwargs)
+            return CP.serve(view, name, lambda: own(view, *args, **kwargs))
 
         read.__code__ = read.__code__.replace(co_name=name)  # the method the author called, as refusals name it
         return read
@@ -1621,8 +1620,7 @@ def _points_read(self):
     prop = getattr(type(self._real), "points", None)
     if not isinstance(prop, property) or prop.fget is None:
         raise AttributeError("points")  # the class's own: Manim's idiom (`__getattr__`)
-    with CP.reading(self, "points"):
-        return prop.fget(self)
+    return CP.serve(self, "points", lambda: prop.fget(self))
 
 
 def _points_write(self, value) -> None:
@@ -1637,10 +1635,12 @@ def _point_from_proportion(self, alpha):
     from .vmobject import VMobject
 
     own = getattr(type(self._real), "point_from_proportion")
-    with CP.reading(self, "point_from_proportion"):
+    def read():
         if own is VMobject.point_from_proportion and CP.servable(self):
             return CP.point_from_proportion(self, alpha)
         return own(self, alpha)
+
+    return CP.serve(self, "point_from_proportion", read)
 
 
 _point_from_proportion.__code__ = _point_from_proportion.__code__.replace(co_name="point_from_proportion")

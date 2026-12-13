@@ -5,7 +5,8 @@ A read of a path's points through `mob.live` or an updater's step (`get_start`,
 the path's own points, which are numbers in its node's coordinates, under the node's
 world transform at each instant (the `World` read). This holds only while nothing in
 the scene changes those own points. The read is made while the author's line runs, so
-it records what it took (`_READS`). The compile then proves, once every clip is written
+it keeps what it took, by node, once it returns (`_READS`). The compile then proves,
+for every node it draws, once every clip is written
 (`check`), that the geometry stays constant. The proof fails closed: anything it cannot
 classify counts as a change, and the read is refused at its own line.
 
@@ -33,7 +34,6 @@ stretch gives Manim's proportion too.
 
 from __future__ import annotations
 
-import contextlib
 import weakref
 
 import numpy as np
@@ -49,42 +49,60 @@ KEEPS_GEOMETRY = frozenset((
     "opacity", "visible", "z_index", "paint_rank", "stroke_scale",
     "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
 
-# real handle -> [Read]: what each served read took, proved at the compile (`check`)
+# node -> [Read]: what each served read took of the node, proved at the compile (`check`).
+# Keyed by the node the World reads name, so a scene that reaches it through any handle
+# proves it; a record holds no strong reference to a handle.
 _READS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 class Read:
     """One handle's points as one read took them."""
 
-    __slots__ = ("node", "points", "method", "site", "root", "family")
+    __slots__ = ("handle", "points", "method", "site", "root", "family")
 
-    def __init__(self, node, points, method, site, root, family):
-        self.node, self.points, self.method, self.site = node, points, method, site
-        self.root, self.family = root, family
+    def __init__(self, handle, points, method, site, root, family):
+        self.handle, self.points, self.method, self.site = weakref.ref(handle), points, method, site
+        self.root, self.family = weakref.ref(root), family
 
 
 class _Reading:
     """A read in progress on a family of views: the method the author called, its line,
-    and the handle it was called on."""
+    the handle it was called on, and what it served so far (kept only if it returns)."""
 
     def __init__(self, method: str, root):
         self.method, self.site, self.root = method, X.call_site(), root
         self.family = _family_ids(root)
+        self.staged: list = []  # (node, Read)
 
 
-@contextlib.contextmanager
-def reading(view, method: str):
-    """Marks the views of `view`'s family as serving a read of points for the
-    duration of `method`, called on `view` (the outermost call names the read)."""
+def serve(view, method: str, call):
+    """`call()`, the read `method` on `view`, with its family's views serving their points
+    (the outermost read names it). What it served is kept for the proof only if it
+    returns; where it raises after serving a member (a family with one that is not
+    served), it is run again unserved, so it raises the refusal it raised before."""
     vs = view._vs
-    outer = getattr(vs, "reading_points", None)
-    if outer is None:
-        vs.reading_points = _Reading(method, view._real)
+    if vs.reading_points is not None:
+        return call()
+    ctx = vs.reading_points = _Reading(method, view._real)  # its line: the author's, outside the SDK
     try:
-        yield
+        out = call()
+    except Exception:
+        vs.reading_points = None
+        if ctx.staged:
+            call()
+        raise
     finally:
-        if outer is None:
-            vs.reading_points = None
+        vs.reading_points = None
+    for node, r in ctx.staged:
+        reads = _READS.setdefault(node, [])
+        if not any(_same(r, q) for q in reads):
+            reads.append(r)
+    return out
+
+
+def _same(r: Read, q: Read) -> bool:
+    return (r.handle() is q.handle() and r.root() is q.root() and r.site == q.site
+            and np.array_equal(r.points, q.points))  # each set of points read is proved
 
 
 def servable(view) -> bool:
@@ -110,16 +128,13 @@ def servable(view) -> bool:
 
 def local(view, anchors: bool = False) -> np.ndarray:
     """The path's own points (numbers, in its node's coordinates; its anchors, or every
-    control point), noted for the proof."""
+    control point), staged for the proof."""
     from .membership import member_read
 
     real = view._real
     member_read(real)
     ctx = view._vs.reading_points
-    reads = _READS.setdefault(real, [])
-    if not any(r.node is real.node and r.site == ctx.site and r.root is ctx.root
-               and np.array_equal(r.points, real._pts) for r in reads):  # each set of points read is proved
-        reads.append(Read(real.node, real._pts.copy(), ctx.method, ctx.site, ctx.root, ctx.family))
+    ctx.staged.append((real.node, Read(real, real._pts.copy(), ctx.method, ctx.site, ctx.root, ctx.family)))
     return real._local_points(anchors)
 
 
@@ -185,31 +200,41 @@ def _family_ids(handle) -> tuple:
 
 # -- the proof, at the compile -------------------------------------------------------------
 def check(compiler) -> None:
-    """Refuses, at its own line, every served read of points the scene's handles made
+    """Refuses, at its own line, every served read of points of a node this scene draws
     whose geometry the scene may change (the module's docstring). Asked once every clip
-    is written."""
+    is written (on a still scene, once its base warps are)."""
     from .membership import reachable
 
     handles = compiler.__dict__.get("_reached")
     if handles is None:
         handles = reachable(list(compiler.s._handles) + compiler.s._timeline_handles())
+    nodes, stack = {}, [h.node for h in handles if getattr(h, "node", None) is not None]
+    while stack:  # every node the scene's handles reach, through any handle, and what each draws
+        n = stack.pop()
+        if id(n) not in nodes:
+            nodes[id(n)] = n
+            stack.extend(n.children)
     morphs = None
-    for h in handles:
-        for r in _READS.get(h, ()):
+    for node in nodes.values():
+        for r in _READS.get(node, ()):
             if morphs is None:
                 morphs = _morphs(compiler)
-            _prove(compiler, h, r, morphs)
+            _prove(compiler, node, r, morphs)
 
 
-def _prove(compiler, h, r: Read, morphs: list) -> None:
-    node = r.node
-    head = (f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h!r} as constant geometry (its own "
-            "points under its node's transform at each instant)")
-    if h.__dict__.get("node") is not node or not np.array_equal(h._pts, r.points) or h._pts.dtype == object:
+def _prove(compiler, node, r: Read, morphs: list) -> None:
+    h, root = r.handle(), r.root()
+    head = (f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
+            "as constant geometry (its own points under its node's transform at each instant)")
+    if h is None:
+        raise NotImplementedError(f"{head}, and that handle is gone while the scene draws its node through another: "
+                                  "its points cannot be compared with what the read took. Keep the handle the read "
+                                  "was made on, and add that one to the scene")
+    if h.__dict__.get("node") is not node or h._pts.dtype == object or not np.array_equal(h._pts, r.points):
         raise NotImplementedError(f"{head}, and they changed after that line, before the scene was built: the read "
                                   f"holds the points as they were. Write the edit of {h!r} before the read")
-    if _family_ids(r.root) != r.family:
-        raise NotImplementedError(f"{head}, and the members of {r.root!r} changed after that line, before the scene "
+    if root is not None and _family_ids(root) != r.family:
+        raise NotImplementedError(f"{head}, and the members of {root!r} changed after that line, before the scene "
                                   f"was built: the read took the members as they were. Change the members before "
                                   "the read")
     cause = _change(compiler, node, morphs)
@@ -269,5 +294,5 @@ def _morphs(compiler) -> list:
     return out
 
 
-__all__ = ["KEEPS_GEOMETRY", "check", "local", "mapped_rows", "point_from_proportion", "reading", "servable",
+__all__ = ["KEEPS_GEOMETRY", "check", "local", "mapped_rows", "point_from_proportion", "serve", "servable",
            "world"]

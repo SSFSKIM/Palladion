@@ -121,8 +121,49 @@ def _refused(read_of, timeline_of, match: str, *, after=None):
     (lambda l, o: [P.ApplyWave(l)], "ApplyWave .*writes its geometry"),
 ], ids=["morph from it", "morph to it", "Create", "Write", "warp", "wave"])
 def test_a_change_of_the_geometry_is_refused_at_the_read(anim, what) -> None:
-    text = _refused(lambda l: l.live.get_start(), anim, CHANGES + what)
-    assert REMEDY in text and "test_constant_points_scene.py" in text
+    text = _refused(_start, anim, CHANGES + what)
+    assert REMEDY in text
+    assert text.startswith(f"get_start at {__file__}:{_start.__code__.co_firstlineno + 1} ")  # the read's own line
+
+
+def _start(line):
+    return line.live.get_start()
+
+
+def test_a_still_scene_proves_its_reads() -> None:
+    line = _line()
+    dot = P.Dot().move_to(line.live.get_end())
+    line.put_start_and_end_on(P.LEFT, P.UP)
+    scene = Scene(fps=10)
+    scene.add(line, dot)
+    with pytest.raises(NotImplementedError, match="they changed after that line"):
+        scene.to_wire()
+
+
+def test_a_node_drawn_through_another_handle_is_proved() -> None:
+    """The proof follows the node the read took: a second handle on the same node that a
+    reveal trims refuses the read made through the first."""
+    from palladion.mobject import Mobject
+
+    line = _line()
+    dot = P.Dot().move_to(line.live.get_end())
+    wrapped = Mobject(line.node)
+    scene = Scene(fps=10)
+    scene.add(dot, wrapped)
+    scene.timeline = Sequential(_Trim(wrapped))
+    with pytest.raises(NotImplementedError, match=CHANGES + ".*its trim_end"):
+        scene.to_wire()
+
+
+def test_a_family_with_a_member_not_served_keeps_its_old_refusal_and_keeps_nothing() -> None:
+    line = _line()
+    path = P.VMobject(expression_points=True).set_points_as_corners([[0, 0, 0], [1, 0, 0]])
+    with pytest.raises(NotImplementedError, match="reads its points as the engine has them") as raised:
+        P.VGroup(line, path).live.get_center_of_mass()
+    assert repr(line) in str(raised.value)
+    from palladion.mobject import constant_points
+
+    assert line.node not in constant_points._READS  # the read never returned: nothing to prove
 
 
 def test_a_member_of_the_read_family_that_changes_is_refused() -> None:
@@ -141,6 +182,11 @@ class _Unclassified(Animation):
 
     def changes(self):
         return [Change(self.mobjects[0].node, "dash_offset", lambda p, cur: (p,))]
+
+
+class _Trim(Animation):
+    def changes(self):
+        return [Change(self.mobjects[0].node, "trim_end", lambda p, cur: (p,))]
 
 
 def test_a_write_the_proof_cannot_classify_is_refused() -> None:
