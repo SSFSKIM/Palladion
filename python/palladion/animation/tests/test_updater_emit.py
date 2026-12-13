@@ -1377,6 +1377,22 @@ def test_an_updater_across_a_return_is_refused_and_the_remedy_builds(suspending,
         scene(d, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5), FadeIn(d), Wait(0.5))).to_wire()
 
 
+def test_a_return_inside_a_nested_sequential_names_the_root_child_and_the_remedy_builds(suspending, placed):
+    """The returning play stands inside a `Sequential` that is itself a child of the root one:
+    the remedy names that child, where an `AddUpdater` may stand, and builds as worded."""
+    d, f = dot("d"), mover()
+    d.add_updater(f)
+    inner = Sequential(_on(d), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match=r"Put AddUpdater\(<Dot key='d'>, move\) after Sequential at "
+                                             rf"test_updater_emit\.py:{inner.site[1]}, the child of the scene's root "
+                                             r"Sequential that brings <Dot key='d'> back on for the last time"):
+        scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), inner, Wait(0.5))).to_wire()
+    d = dot("d")
+    scene(d, timeline=Sequential(Wait(0.5), _off(d), Wait(0.5), Sequential(_on(d), Wait(0.5)), AddUpdater(d, f),
+                                 Wait(0.5))).to_wire()
+    assert placed == [(Fraction(7, 2), 4)]
+
+
 def test_the_return_remedy_names_the_last_return_and_builds(suspending, placed):
     d, f = dot("d"), mover()
     d.add_updater(f)

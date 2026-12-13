@@ -88,47 +88,9 @@ def suspended(compiler, item) -> list:
                                "Compiler.suspended (AD7)")
 
 
-# The scene-list model's read: V3's types (`palladion.timeline.listpresence`, c3/v3-suspenders),
-# taken from there where they exist, and stood in for here, in this one place, until they do.
-try:
-    from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span
-except ImportError:  # V3's head not here yet
-    class ModelStops(Exception):
-        """Where the scene-list model stops (`OnLists.stop`): `fact` the stop as a clause, no
-        remedy and no final period, for a refusal to quote."""
-
-        def __init__(self, fact: str, reason: str):
-            super().__init__(reason)
-            self.fact = fact
-
-    class Edge(NamedTuple):
-        """An instant the model names: `at` ("begin", "setup" for a `Succession` member's
-        set-up mid-play, "end") of the timeline item `item`, inside the root child `child`; the
-        root item's "begin" is the scene's start, for what is listed before the timeline."""
-
-        child: object
-        item: object
-        at: str
-
-    class _Stopped:
-        def __repr__(self) -> str:
-            return "STOPPED"
-
-    STOPPED = _Stopped()  # a span's end the model never reached: it stopped while the span was open
-
-    class Span(NamedTuple):
-        """One stretch over which Manim's lists hold the handle: `on` to `off`, each an `Edge`;
-        `off` None to the scene's end, `STOPPED` where the model stopped while it was open."""
-
-        on: Edge
-        off: object
-
-    class OnLists(NamedTuple):
-        """V3's `Compiler.on_lists(handle)`: every `Span` up to the model's stop, in time order,
-        and `stop`, the `ModelStops` where it stopped (None where it played the whole timeline)."""
-
-        spans: tuple
-        stop: object
+# The scene-list model's read: V3's types (`palladion.timeline.listpresence`). `Edge.child` is
+# the root child as B2 flattens the root (`Compiler.root_child`).
+from palladion.timeline.listpresence import STOPPED, Edge, ModelStops, OnLists, Span  # noqa: E402,F401
 
 
 def on_lists(compiler, handle) -> OnLists:
@@ -876,7 +838,7 @@ class _Lists:
         spans = [(_edge_pt(self.c, x.on), _edge_pt(self.c, x.off) if _is_edge(x.off) else END, x) for x in got.spans]
         met = [(on, off, x) for on, off, x in spans if not (clock.le(b, on) or clock.le(off, a))]
         if len(met) >= 2:
-            _refuse_return(h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
+            _refuse_return(clock, h, fn, site, by_item, met[0][2], met[1][2], met[-1][2])
         if met:
             on, off, _ = met[0]
             start = on if clock.le(a, on) else a
@@ -926,16 +888,24 @@ def _refuse_stopped(h, fn, site, stop) -> None:
         f"place of {h!r}.add_updater({code}) at {_where(site)}.")
 
 
-def _refuse_return(h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
+def _refuse_return(clock: _Clock, h, fn, site, by_item, first: Span, second: Span, last: Span) -> None:
+    from palladion.timeline.animation import played
+
     from .updaters import ITEMS, UpdaterRefused, _code_name, _play, _updater_name, _where
 
+    # The remedy's place: the child of the root `Sequential` that holds the returning edge's
+    # child (`Edge.child` is the flattened root child, which can stand inside a nested
+    # `Sequential`, where no updater item may stand: `_placed`).
+    back, root = played(last.on.child), played(clock.root)
+    while (p := clock.parent.get(id(back))) is not None and played(p) is not root:
+        back = played(p)
     upd, code = _updater_name(fn), _code_name(fn)
     written = f"{ITEMS['add']}({h!r}, {code})" if by_item else f"{h!r}.add_updater({code})"
     raise UpdaterRefused(
         f"{upd}, attached to {h!r} at {_where(site)}, covers {h!r} leaving the scene at {_edge_text(first.off)} and "
         f"coming back at {_edge_text(second.on)}: Manim calls {upd} while {h!r} is on, not while it is off, and again "
         "from the return with the state it had when it left. This build does not carry an updater across a return. "
-        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(last.on.child)} at {_where(last.on.child.site)}, the "
+        f"Put {ITEMS['add']}({h!r}, {code}) after {_play(back)} at {_where(back.site)}, the "
         f"child of the scene's root Sequential that brings {h!r} back on for the last time, in place of {written} "
         f"at {_where(site)}.")
 
