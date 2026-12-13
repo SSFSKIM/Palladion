@@ -495,6 +495,9 @@ def _refuse_in_step(handle, method: str) -> None:
     a bound `self`, a captured handle, a member or attribute reached from any of these), or
     on any handle while a trace runs (one the call reaches by a path the trace does not
     rebind). Its facts are the bake's `BAKE_EDITS_UPDATERS`, with no remedy."""
+    from . import bake
+
+    bake.refuse_schedule_edit(handle, method)  # a baked call's: BAKE_EDITS_UPDATERS
     try:
         d = object.__getattribute__(handle, "__dict__")
     except AttributeError:
@@ -2822,11 +2825,20 @@ def plan(compiler, handles) -> None:
     scene's reached handles, in Manim's update order. A refusal here waits for `emit`, so that
     clause 4's second read, over the animations' clips, comes before it; the declarations
     made before it are taken back."""
+    from . import bake
+
     _PLANS.pop(compiler, None)
+    if bake.plan(compiler, handles):  # a `Do` beside an updater: the bake takes every updater, untraced
+        return
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
     if not items and not any(h.__dict__.get(_LOG) for h in handles):
         return
-    admission = _admit(compiler, handles)
+    try:
+        admission = _admit(compiler, handles)
+    except Exception as e:
+        if bake.takes(compiler, handles, e):  # an updater that does not trace: the bake takes every updater
+            return
+        raise
     declared = {k: set(compiler.__dict__[k]) for k in ("_stepped", "_live") if k in compiler.__dict__}
     try:
         out = _plan(compiler, handles, items, admission)
@@ -2865,6 +2877,10 @@ def emit(compiler, handles) -> None:
     order."""
     from palladion.core import Updater
 
+    from . import bake
+
+    if bake.emit(compiler, handles):  # a bake scene: its loop, or its samples played back
+        return
     planned = _PLANS.pop(compiler, None)
     if planned is None:
         return
