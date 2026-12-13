@@ -1,12 +1,12 @@
 """The release-parity grid (C3 V10, for head 1's hold check and V3's `release_parity`, 2026-12-13): scenes composed
 of a frozen holder of x, a live play on x and a move of another object, in every pairing and triple, each member bare,
 as a `Succession`'s first or last member and inside a group, at two durations, with V5's further forms, each scene
-played through the pinned release's own loop. Its three goldens are written by `release_parity_floor.py`,
-`release_parity_forms.py` and `release_parity_back_to_back.py` (the floor and the forms split by the updater's write,
-`_step` and `_argument`, so each file stays under the README's 1 MB); this module holds the grid and the runner. Runs under
-the pinned release's venv, never in a test:
+played through the pinned release's own loop. Its five goldens are written by `release_parity_floor_step.py`,
+`release_parity_floor_argument.py`, `release_parity_forms_step.py`, `release_parity_forms_argument.py` and
+`release_parity_back_to_back.py` (the floor and the forms split by the updater's write, so each file stays under the
+README's 1 MB); this module holds the grid and the runner. Runs under the pinned release's venv, never in a test:
 
-    ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/release_parity_floor.py
+    ~/.local/share/palladion-spikes/s2/venv/bin/python -I tests/parity/generators/release_parity_floor_step.py
 
 A case is source text, one text for both sides: each play is a list of expressions over the objects `x`, `y`, `z`,
 `w` and the names of Manim's vocabulary (`AnimationGroup`, `Succession`, `LaggedStart`, `LaggedStartMap`, `Wait`,
@@ -103,8 +103,8 @@ def form_variants():
              f"AnimationGroup(Succession(AnimationGroup({l_}), Wait(0.5)))", WRITES, False),
             (f"9 retimed Succession over H d={d}", f"Succession({h}, Wait(2), run_time=2)", WRITES, False),
             (f"9 retimed Succession over L d={d}", f"Succession({l_}, Wait(2), run_time=2)", WRITES, False),
-            (f"9 retimed AnimationGroup over H d={d}", f"AnimationGroup({h}, Wait(2), run_time=2)", WRITES, False),
-            (f"9 retimed AnimationGroup over L d={d}", f"AnimationGroup({l_}, Wait(2), run_time=2)", WRITES, False),
+            (f"9 retimed AnimationGroup over H d={d}", f"AnimationGroup({h}, Wait(3), run_time=2)", WRITES, False),
+            (f"9 retimed AnimationGroup over L d={d}", f"AnimationGroup({l_}, Wait(3), run_time=2)", WRITES, False),
         ]
     out.append(("5 a hold too short to take a frame", "AnimationGroup(Wait(0.01), group=x)", WRITES, False))
     return out

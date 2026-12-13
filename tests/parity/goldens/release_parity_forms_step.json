@@ -6867,7 +6867,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)"
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)"
     ]
    ],
    "rows": {
@@ -6895,7 +6895,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)"
     ]
    ],
@@ -6924,7 +6924,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)"
     ]
    ],
@@ -6953,7 +6953,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)"
     ]
    ],
@@ -6982,7 +6982,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)"
     ]
    ],
@@ -7011,7 +7011,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
    ],
@@ -7040,7 +7040,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
    ],
@@ -7069,7 +7069,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -7099,7 +7099,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -7129,7 +7129,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -7159,7 +7159,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -7189,7 +7189,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7219,7 +7219,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7249,7 +7249,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7279,7 +7279,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7309,7 +7309,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7339,7 +7339,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7369,7 +7369,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7399,7 +7399,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(1), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7429,7 +7429,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)"
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)"
     ]
    ],
    "rows": {
@@ -7457,7 +7457,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)"
     ]
    ],
@@ -7486,7 +7486,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)"
     ]
    ],
@@ -7515,7 +7515,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)"
     ]
    ],
@@ -7544,7 +7544,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)"
     ]
    ],
@@ -7573,7 +7573,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
    ],
@@ -7602,7 +7602,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
    ],
@@ -7631,7 +7631,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -7661,7 +7661,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -7691,7 +7691,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -7721,7 +7721,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -7751,7 +7751,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7781,7 +7781,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7811,7 +7811,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7841,7 +7841,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7871,7 +7871,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7901,7 +7901,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -7931,7 +7931,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -7961,7 +7961,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=1), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=1), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -14830,7 +14830,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)"
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)"
     ]
    ],
    "rows": {
@@ -14858,7 +14858,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)"
     ]
    ],
@@ -14887,7 +14887,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)"
     ]
    ],
@@ -14916,7 +14916,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)"
     ]
    ],
@@ -14945,7 +14945,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)"
     ]
    ],
@@ -14974,7 +14974,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
    ],
@@ -15003,7 +15003,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
    ],
@@ -15032,7 +15032,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -15062,7 +15062,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -15092,7 +15092,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -15122,7 +15122,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -15152,7 +15152,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15182,7 +15182,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15212,7 +15212,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15242,7 +15242,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15272,7 +15272,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15302,7 +15302,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15332,7 +15332,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15362,7 +15362,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(2), run_time=2)",
+     "AnimationGroup(AnimationGroup(Wait(2), group=x), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15392,7 +15392,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)"
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)"
     ]
    ],
    "rows": {
@@ -15420,7 +15420,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)"
     ]
    ],
@@ -15449,7 +15449,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)"
     ]
    ],
@@ -15478,7 +15478,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)"
     ]
    ],
@@ -15507,7 +15507,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)"
     ]
    ],
@@ -15536,7 +15536,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
    ],
@@ -15565,7 +15565,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
    ],
@@ -15594,7 +15594,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -15624,7 +15624,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -15654,7 +15654,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=1)"
     ]
@@ -15684,7 +15684,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "Indicate(x, run_time=2)"
     ]
@@ -15714,7 +15714,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15744,7 +15744,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(1), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15774,7 +15774,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15804,7 +15804,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "AnimationGroup(Wait(2), group=x)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15834,7 +15834,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15864,7 +15864,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=1)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]
@@ -15894,7 +15894,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=1).shift(RIGHT)"
     ]
@@ -15924,7 +15924,7 @@
    ],
    "plays": [
     [
-     "AnimationGroup(Indicate(x, run_time=2), Wait(2), run_time=2)",
+     "AnimationGroup(Indicate(x, run_time=2), Wait(3), run_time=2)",
      "Indicate(x, run_time=2)",
      "y.animate(run_time=2).shift(RIGHT)"
     ]

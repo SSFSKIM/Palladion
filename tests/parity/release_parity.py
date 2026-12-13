@@ -76,7 +76,7 @@ def rows(case: dict) -> list:
     r = _f64(case["rows"])
     frames = case["calls"].split("|")
     out = []
-    for k, ((v, yx), m, fc, fl) in enumerate(zip(r, case["marks"], frames, case["flags"])):
+    for k, ((v, yx), m, fc, fl) in enumerate(zip(r, case["marks"], frames, case["flags"], strict=True)):
         calls = tuple(Call(fc[i].upper(), case["dt_table"][DIGITS.index(fc[i + 1])], fc[i].islower())
                       for i in range(0, len(fc), 2))
         bits = int(fl, 16)
