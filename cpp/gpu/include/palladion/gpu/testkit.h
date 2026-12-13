@@ -164,9 +164,11 @@ struct CacheStats {
 };
 CacheStats pipelineCacheStats(Device&);  // pipelines found in, and missing from, the cache the device opened with
 // The frame pool of the frame budget (gpu.h, "Release"): the chunks it holds, lent to frames and idle; the chunks it
-// asked the device for, gave back, and lent again; its bound (the frame budget's limit).
+// asked the device for, gave back, and lent again; its bound (the frame budget's limit); of those made and given back,
+// the chunks of texture memory (heaps on Metal; the rest are buffers).
 struct FramePool {
     uint64_t chunks = 0, bytes = 0, idleChunks = 0, idleBytes = 0, made = 0, freed = 0, reused = 0, limit = 0;
+    uint64_t textureMade = 0, textureFreed = 0;
 };
 FramePool framePool(Device&);
 // Driver calls by the calling thread's role (the plan's NX3 Budget, "A steady frame frees nothing and creates

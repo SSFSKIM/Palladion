@@ -409,7 +409,7 @@ Residency residency(Device& d) {
 
 FramePool framePool(Device& d) {
     const detail::FramePoolStats s = detail::coreOf(d).framePool();
-    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit};
+    return {s.chunks, s.bytes, s.idleChunks, s.idleBytes, s.made, s.freed, s.reused, s.limit, s.textureMade, s.textureFreed};
 }
 
 std::span<std::byte> slotBytes(Device& d, Recording& r, uint32_t slot) { return detail::coreOf(d).slotBytes(r, slot); }

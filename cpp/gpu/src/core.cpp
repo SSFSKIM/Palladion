@@ -524,6 +524,7 @@ struct FramePool {
     Idle idle;
     uint64_t held = 0, chunks = 0;
     uint64_t made = 0, freed = 0, reused = 0;
+    uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory
 };
 
 class BudgetImpl final : public Budget {
@@ -2863,7 +2864,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
         }
         parkAt(ParkPoint::Growth);
         if (!alloc(kind, size, out)) return false;  // refused: pressure is marked
-        p.held += size, ++p.chunks, ++p.made;
+        p.held += size, ++p.chunks, ++p.made, p.textureMade += kind == MemKind::Textures;
         return true;
     }
     // At the bound: an idle chunk of the kind that holds it serves in place, the smallest.
@@ -2885,7 +2886,7 @@ bool DeviceImpl::makeChunk(const Growth& g) {
         return false;
     }
     a.kind = g.kind;
-    ++p.chunks, ++p.made;
+    ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
     p.idle.push(a, true);
     return true;
 }
@@ -3023,7 +3024,7 @@ void DeviceImpl::reclaimStep(bool idle) {
                     }
                     retireImagesOf(a.id, todo);
                     todo.push_back({a});
-                    p.held -= a.bytes, --p.chunks, ++p.freed;
+                    p.held -= a.bytes, --p.chunks, ++p.freed, p.textureFreed += a.kind == MemKind::Textures;
                 }
             }
         // Idle staging and kept ranges: the same rule.
@@ -3113,6 +3114,7 @@ FramePoolStats DeviceImpl::framePool() const {
     const FramePool& p = frame_->pool;
     FramePoolStats st;
     st.chunks = p.chunks, st.bytes = p.held, st.made = p.made, st.freed = p.freed, st.reused = p.reused;
+    st.textureMade = p.textureMade, st.textureFreed = p.textureFreed;
     st.limit = frame_->limit();
     st.idleChunks = p.idle.size(), st.idleBytes = p.idle.bytes();
     return st;

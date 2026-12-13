@@ -55,6 +55,7 @@ struct FramePoolStats {
     uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
     uint64_t reused = 0;                     // chunks a frame took from the idle ones
     uint64_t limit = 0;                      // the root budget's limit
+    uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory (heaps on Metal)
 };
 
 // Delivered completions (gpu.h, Device::wait): the whole Completion of the last kWindow serials, in a ring made once,
