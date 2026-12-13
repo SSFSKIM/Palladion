@@ -286,9 +286,10 @@ World listWorld(sc::Api api) {
     return w;
 }
 
-// Three recordings mixed: one frame, a product and a kept slot; a producer that writes the kept slot and reads it in a
-// later segment, a reader of both that carries the slot, and a retry of the producer that overwrites the slot; two
-// recordings' segments in one submission.
+// Three recordings mixed: one frame, a product and a kept slot; a graph that writes the kept slot and reads it in a
+// later segment, a reader of the product that carries the slot, and a producer of the product that carries the slot
+// and overwrites it (so a producer can depend on another recording's write); two recordings' segments in one
+// submission.
 World mixedWorld(sc::Api api) {
     World w;
     w.name = "mixed";
@@ -296,13 +297,12 @@ World mixedWorld(sc::Api api) {
     w.products = {kOne};
     {
         Builder b;
-        const uint32_t p = b.product(true), k = b.scratch(256, 7), s = b.scratch(256, 1);
+        const uint32_t k = b.scratch(256, 7), s = b.scratch(256, 1);
         b.slot(k).kept = true;
-        b.fill(p);
         b.fill(k);
         b.compute({{k, R, kStageCompute}, {s, W, kStageCompute}});
-        b.lists({2}).segments({1});
-        w.graphs.push_back(makeGraph("produce+write|read", b, {{0, 0}}));
+        b.lists({1}).segments({1});
+        w.graphs.push_back(makeGraph("write|read", b, {}));
     }
     {
         Builder b;
@@ -317,7 +317,7 @@ World mixedWorld(sc::Api api) {
         b.slot(c).carried = true, b.slot(c).kept = true;
         b.fill(p);
         b.compute({{c, W, kStageCompute}});
-        w.graphs.push_back(makeGraph("reproduce+overwrite", b, {{0, 0}}));
+        w.graphs.push_back(makeGraph("produce+overwrite", b, {{0, 0}}));
     }
     w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail};
     w.depth = 6;
