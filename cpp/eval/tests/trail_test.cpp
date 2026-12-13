@@ -1152,6 +1152,40 @@ TEST(PathOpsLift, AConstantEvaluatedSourceIsPreparedAndCutsToTheSameBytes) {
       }
 }
 
+TEST(PathOpsLift, AnotherSourceObjectIsCutOnItsOwnPoints) {
+  // A path that replaces the prepared source before the cut (a warp's, say): another object, its
+  // points moved, its verbs the same. The prepared ops cut it on its own spline, not the prepared
+  // one: the bytes of the unprepared form.
+  for (const auto mode : {S::TrimMode::Proportion, S::TrimMode::ArcLength})
+    for (int dash = 0; dash <= 4; ++dash) {
+      const std::string what = "mode " + std::to_string(int(mode)) + " dash " + std::to_string(dash);
+      Package s;
+      const std::uint32_t node = s.sampled(0, 0, 1, 2, plot_samples(801));
+      reveal(s, node, mode, dash);
+      auto built = build(s);
+      ASSERT_TRUE(built) << what;
+      auto e = evaluator(*built);
+      ASSERT_TRUE(e) << what;
+      const NodePrep& prep = impl_of(*e).nodes[node];
+      ASSERT_EQ(prep.ops.sources.size(), 1u) << what;
+      auto moved = std::make_shared<EvaluatedPath>(*prep.geometry.path);
+      for (std::size_t j = 0; j < moved->points.size(); ++j)
+        moved->points[j] = j % 2 ? 0.5 + 1.5 * moved->points[j] : moved->points[j] * 0.75 - 0.25;
+      PathOpsPrep fresh = prep.ops;
+      fresh.sources.clear();
+      fresh.cache.reset();
+      PathOpsPrep prepared = prep.ops;
+      prepared.cache.reset();
+      for (const auto& [a, b] : {std::pair{0.0, 0.4}, std::pair{0.3, 0.8}}) {
+        const EvaluatedNode cut = trimmed(a, b, 0.1);
+        const auto got = apply_path_ops(prepared, moved, cut), want = apply_path_ops(fresh, moved, cut);
+        expect_same_path(*got, *want, what + " [" + std::to_string(a) + ", " + std::to_string(b) + "]");
+        // Not the prepared source's cut: the test would see a lookup that ignored identity.
+        EXPECT_NE(got->points, apply_path_ops(fresh, prep.geometry.path, cut)->points) << what;
+      }
+    }
+}
+
 TEST(PathOpsLift, ASourceWhosePointsVaryPerInstantIsNotPrepared) {
   Package s;
   const std::uint32_t node = constant_expr_path(s, 50, true);
