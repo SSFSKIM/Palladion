@@ -9,7 +9,7 @@ import pytest
 
 from palladion import Dot, Square, ValueTracker, VGroup
 from palladion.animation import updaters
-from palladion.animation.updaters import UpdaterRefused, trace
+from palladion.animation.updaters import trace
 from palladion.theme import constants as C
 from palladion.timeline import Scene
 
@@ -43,7 +43,8 @@ def test_the_same_object_through_a_closure_is_a_captured_name():
 
 def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object():
     """Unsplit, a write through the captured name and one through the argument land on one
-    view (`m is d`), so their composition is Manim's and no path is told."""
+    view (`m is d`), so their composition is Manim's and no path is told; split, the write is
+    told as made both ways (`path` "both", which the admission refuses, clause 1)."""
     d = Dot()
     _scene(d)
     seen = []
@@ -55,10 +56,9 @@ def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object
         m.shift(C.UP * dt)
 
     t = trace(upd, d, dt=DT)
-    w = t.writes[_key(d, "translation")]
-    assert w.path is None and not t.both and list(seen) == [True]
+    assert t.writes[_key(d, "translation")].path is None and list(seen) == [True]
     t = trace(upd, d, dt=DT, split=True)
-    assert list(seen) == [True, False] and t.both
+    assert list(seen) == [True, False] and t.writes[_key(d, "translation")].path == "both"
 
 
 def test_members_and_a_verbs_returned_self_are_the_argument():
@@ -74,7 +74,7 @@ def test_a_property_written_both_ways_in_one_call_is_found():
     d = Dot()
     _scene(d)
     t = trace(lambda m, dt: (m.shift(C.RIGHT * dt), d.shift(C.UP * dt)), d, dt=DT, split=True)
-    assert [(n is d.node, p) for n, p, *_ in t.both] == [(True, "translation")]
+    assert t.writes[_key(d, "translation")].path == "both"
 
 
 def test_another_objects_captured_write_and_its_kind():
@@ -132,7 +132,9 @@ def test_a_bound_method_and_a_staticmethod_bind_their_first_parameter():
 
 def test_a_bound_self_and_the_first_parameter_are_one_object_on_the_arguments_path():
     """Manim's copy rebinds a method bound to the object to the copy: under a play that
-    copies it, `self` is the first parameter, and so is a parent's `self` reaching it."""
+    copies it, `self` is the first parameter, and so is a parent's `self` reaching it. (The
+    admission refuses a method bound to a handle, clause 1: the trace does not tell its two
+    routes apart.)"""
     class Ball(Dot):
         def tick(self, m, dt):
             self.shift(C.RIGHT * dt)
@@ -145,7 +147,7 @@ def test_a_bound_self_and_the_first_parameter_are_one_object_on_the_arguments_pa
     b = Ball()
     _scene(b)
     t = trace(b.tick, b, dt=DT, split=True)
-    assert not t.both and t.writes[_key(b, "translation")].path == "argument"
+    assert t.writes[_key(b, "translation")].path == "argument"
     d = Dot()
     g = Pair(d)
     _scene(g)
@@ -165,18 +167,23 @@ def test_the_step_is_the_edit_from_the_previous_frame():
     assert [float(x) for x in out] == [1.0 + 4 * DT, 2.0, 0.0]
 
 
-def test_python_state_between_frames_is_refused_naming_a_tracker():
+def test_python_state_between_frames_is_refused_by_the_admission():
+    """Clause 3: a number kept in a dict, or in a closure's cell, changed from call to call."""
+    from palladion.timeline import Sequential, Wait
+
     d = Dot()
-    _scene(d)
     st = {"x": 0.0}
 
     def upd(m, dt):
         st["x"] += 4 * dt
         m.move_to(C.RIGHT * st["x"])
 
-    with pytest.raises(UpdaterRefused, match=r"Keep st on a ValueTracker"):
-        trace(upd, d, dt=DT)
-    assert st == {"x": 0.0}
+    d.add_updater(upd)
+    s = _scene(d)
+    s.timeline = Sequential(Wait(0.5))
+    with pytest.raises(updaters.Inadmissible, match=r"clause 3 .* it changes st from call to call") as got:
+        s.to_wire()
+    assert got.value.clause == 3 and st == {"x": 0.0}
 
     count = 0
 
@@ -184,14 +191,22 @@ def test_python_state_between_frames_is_refused_naming_a_tracker():
         nonlocal count
         count += 1
 
-    with pytest.raises(UpdaterRefused, match="Keep count on a ValueTracker"):
-        trace(tick, d, dt=DT)
+    e = Dot()
+    e.add_updater(tick)
+    s = _scene(e)
+    s.timeline = Sequential(Wait(0.5))
+    with pytest.raises(updaters.Inadmissible, match=r"clause 3 .* it changes count from call to call"):
+        s.to_wire()
 
 
-def test_the_remedy_for_python_state_traces():
+def test_a_captured_trackers_write_traces_and_the_admission_refuses_it():
+    """The trace records a write to a tracker the updater captures; the admission refuses it
+    (clause 1: a tracker that is not the carrier)."""
+    from palladion.timeline import Sequential, Wait
+
     d = Dot()
     x = ValueTracker(0.0)
-    _scene(d, x)
+    s = _scene(d, x)
 
     def upd(m, dt):
         x.increment_value(4 * dt)
@@ -199,6 +214,10 @@ def test_the_remedy_for_python_state_traces():
 
     t = trace(upd, d, dt=DT)
     assert set(t.writes) == {_key(x, "value"), _key(d, "translation")}
+    d.add_updater(upd)
+    s.timeline = Sequential(Wait(0.5))
+    with pytest.raises(updaters.Inadmissible, match=r"clause 1 .* through a captured name"):
+        s.to_wire()
 
 
 def test_reads_of_python_state_are_constants():
@@ -210,8 +229,13 @@ def test_reads_of_python_state_are_constants():
 
 
 def test_a_handle_the_trace_does_not_rebind_is_refused():
+    """A node changed through a library's object, which the trace passes through as it is:
+    no view records it, and the admission, which compares every node the build knows before
+    and after each updater's call, refuses it (clause 1)."""
+    from palladion.timeline import Sequential, Wait
+
     d, e = Dot(), Dot()
-    _scene(d, e)
+    s = _scene(d, e)
 
     class Box:  # a library's object: its attribute is not rebound
         pass
@@ -219,14 +243,15 @@ def test_a_handle_the_trace_does_not_rebind_is_refused():
     Box.__module__ = "numpy"
     box = Box()
     box.target = e
-    updaters._author  # noqa: B018  (the rule the trace follows: only the author's functions are copied)
 
     def far(m):
-        type(box).__dict__  # noqa: B018
         box.target.node.translation = (1.0, 0.0, 0.0)
 
-    with pytest.raises(UpdaterRefused, match="through a name the emitter does not follow"):
-        trace(far, d, dt=DT)
+    d.add_updater(far)
+    s.timeline = Sequential(Wait(0.5))
+    with pytest.raises(updaters.Inadmissible, match=r"clause 1 .* it changes Dot on the object itself") as got:
+        s.to_wire()
+    assert got.value.clause == 1
 
 
 @pytest.mark.parametrize("fn, growing", [

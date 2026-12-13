@@ -1,6 +1,6 @@
 """A fixed sample of the release-parity grid, one case per wrapper and form, so a break shows on a plain unit run:
-each refuses as pinned (`release_grid`). No case of the grid builds: every one writes stateful state under a
-suspender of its carrier, which the floor refuses with no exemption. The whole grid, with its
+each refuses as pinned (`release_grid`). No case of the grid builds: every one's updater takes dt under a suspender
+of its carrier (clause 5 of the admission), or writes another object through its argument (clause 1). The whole grid, with its
 pinned counts, is `tests/parity/test_release_parity_grid.py` in the c3-sdk job. The grid lands ahead of head 1;
 until then this skips, saying so (or reads a copy from `PALLADION_RELEASE_PARITY`)."""
 
@@ -18,28 +18,28 @@ needs_grid = pytest.mark.skipif(RP is None, reason="the release-parity grid (tes
                                                    "PALLADION_RELEASE_PARITY")
 
 REFUSED = {
-    "H bare d=1 | step": "floor",
-    "H Succession first d=1 | step": "floor",
-    "H Succession last d=2 | argument": "floor",
-    "H in a group d=2 | step": "floor",
-    "L bare d=1 + M bare d=2 | step": "floor",
-    "L Succession last d=1 + M bare d=1 | argument": "floor",
-    "H bare d=1 ; L bare d=1 | step": "floor",
-    "1 LaggedStart, H staggered d=1 | step": "floor",
-    "1 LaggedStartMap of Indicate over VGroup(x, z) d=2 | argument": "floor",
-    "3 a holder over x's group d=1 | step": "floor",
-    "5 a hold too short to take a frame | step": "floor",
+    "H bare d=1 | step": "clause 5",
+    "H Succession first d=1 | step": "clause 5",
+    "H Succession last d=2 | argument": "clause 1",
+    "H in a group d=2 | step": "clause 5",
+    "L bare d=1 + M bare d=2 | step": "clause 5",
+    "L Succession last d=1 + M bare d=1 | argument": "clause 1",
+    "H bare d=1 ; L bare d=1 | step": "clause 5",
+    "1 LaggedStart, H staggered d=1 | step": "clause 5",
+    "1 LaggedStartMap of Indicate over VGroup(x, z) d=2 | argument": "clause 1",
+    "3 a holder over x's group d=1 | step": "clause 5",
+    "5 a hold too short to take a frame | step": "clause 5",
     "6 H, its Wait frozen_frame=True d=1 | step": "ValueError at _check_frame_clock",
-    "7 L in a group in a Succession in a group d=2 | argument": "floor",
-    "9 retimed Succession over H d=1 | step": "floor",
-    "9w retimed AnimationGroup over H with y's move inside d=1 | step": "floor",
-    "4 an introducer member with no group= d=1 | step": "floor",
-    "Indicate top-level 1.5 s + M bare d=1 | argument": "floor",
-    "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": "floor",
-    "FadeOut top-level 1.5 s | stroke": "floor",
-    "2 .animate on x d=1 | stroke": "floor",
-    "FadeIn top-level 1.5 s | step": "floor",
-    "Indicate top-level 1.5 s | stroke": "floor",
+    "7 L in a group in a Succession in a group d=2 | argument": "clause 1",
+    "9 retimed Succession over H d=1 | step": "clause 5",
+    "9w retimed AnimationGroup over H with y's move inside d=1 | step": "clause 5",
+    "4 an introducer member with no group= d=1 | step": "clause 5",
+    "Indicate top-level 1.5 s + M bare d=1 | argument": "clause 1",
+    "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": "clause 5",
+    "FadeOut top-level 1.5 s | stroke": "clause 5",
+    "2 .animate on x d=1 | stroke": "clause 5",
+    "FadeIn top-level 1.5 s | step": "clause 5",
+    "Indicate top-level 1.5 s | stroke": "clause 5",
 }
 
 
@@ -55,7 +55,7 @@ def _case(name):
 @pytest.mark.parametrize("name", list(REFUSED))
 def test_a_sampled_case_refuses_as_pinned(name):
     kind, why = G.run(RP, _case(name), pld_ir="")
-    assert (kind if kind == "floor" else why) == REFUSED[name], (kind, why)
+    assert kind in ("admission", "refused") and why == REFUSED[name], (kind, why)
 
 
 def test_the_alignment_holds_y_at_every_frame_it_compares():
