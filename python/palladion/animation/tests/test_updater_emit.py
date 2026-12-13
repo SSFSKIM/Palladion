@@ -2797,6 +2797,36 @@ def test_a_holder_beside_a_pinned_sibling_that_ends_its_play_later_is_refused(su
         _pinned_play(holder, route, request, monkeypatch).to_wire()
 
 
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_a_holder_behind_a_pin_is_refused_without_a_solver_and_builds_with_one(suspending, route, request, monkeypatch):
+    """The known narrowing (the second read's second finding, shipped): a frozen holder as
+    long as its play, in a play after a pinned wait. Its end and the play's are one instant,
+    but behind the pin the tree fixes neither time, so with no solver (the windows route,
+    which no build takes) the check decides only where no pin sits in the play or before it
+    among its ancestors' children, and refuses this, saying it cannot order the two ends and
+    claiming no later finish; the remedy as worded builds there. With the solve its frames
+    order them, and it builds."""
+    from palladion.timeline import solve
+
+    if route == "solve":
+        request.getfixturevalue("pld_ir")
+    else:
+        monkeypatch.setattr(solve, "tool", lambda: None)
+
+    def timeline_of(x_, y, own=False):
+        g = AnimationGroup(Wait(1), group=x_)
+        play = [g, Parallel(Wait(1))] if own else [Parallel(g, Wait(1))]
+        return Sequential(Wait(1).at(0), *play, Wait(1))
+
+    if route == "solve":
+        _short_scene(timeline_of).to_wire()
+        return
+    with pytest.raises(UpdaterRefused, match=_short_text(
+            unordered=", an instant this build cannot order against the end of AnimationGroup")):
+        _short_scene(timeline_of).to_wire()
+    _short_scene(lambda x_, y: timeline_of(x_, y, own=True)).to_wire()
+
+
 def _live(write):
     """x carries `_advance`, a stateful write of `write` ("captured": x itself through a
     closure; "argument": `m.other`, the Dot w), under `Indicate(x, run_time=1)` beside y's
