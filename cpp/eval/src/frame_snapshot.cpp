@@ -363,6 +363,19 @@ class Realizer {
     const std::shared_ptr<const EvaluatedPath> drawn =
         n.geometry.kind == NodeGeometry::Kind::Path ? drawn_once(n, i) : nullptr;  // a plot cut to the view
     const EvaluatedPath* path = drawn.get();
+    std::shared_ptr<const EvaluatedPath> trail;  // a trail shown partly, materialised (trail.h)
+    if (n.geometry.kind == NodeGeometry::Kind::Trail) {
+      const auto range = held_range(*prep(i).trail, n.geometry);
+      if (!range) return std::nullopt;
+      if (range->whole()) {  // by its resource's hash, as a wholly shown resource
+        S::PathGeometryT g;
+        g.path = std::make_unique<S::Hash256>(hash256(range->resource));
+        u.Set(std::move(g));
+        return u;
+      }
+      trail = materialise_trail(*range);
+      path = trail.get();
+    }
     if (n.geometry.kind == NodeGeometry::Kind::PathResource) {
       if (inline_.empty() || !std::binary_search(inline_.begin(), inline_.end(), i)) {
         S::PathGeometryT g;
@@ -456,6 +469,16 @@ class Realizer {
         in.data = prep(i).path_data_at(n);
       if (!in.path && !in.data) return false;
       in.bounds = n.local_bounds;
+    } else if (n.geometry.kind == NodeGeometry::Kind::Trail) {  // C3 V7: whole, its resource; else materialised
+      const auto range = held_range(*prep(i).trail, n.geometry);
+      if (!range) return false;
+      if (range->whole()) {
+        in.data = range->data;
+      } else {
+        cut = materialise_trail(*range);
+        in.path = cut.get();
+      }
+      in.bounds = n.local_bounds;  // the whole polyline's: the switch's and the cull's superset
     } else {
       return false;
     }
@@ -512,7 +535,8 @@ class Realizer {
       case NodeGeometry::Kind::Path:
         if (prep(i).clipped_curve) return false;
         break;
-      case NodeGeometry::Kind::PathResource: break;
+      case NodeGeometry::Kind::PathResource:
+      case NodeGeometry::Kind::Trail: break;
       default: return true;
     }
     return overlay_keeps_plain({t[0], t[1], t[4], t[5], t[12], t[13]}, n.local_bounds);  // affine2's
@@ -929,7 +953,7 @@ S::InlinePathT narrowed_path(const EvaluatedPath& p) {
     bool finite = true;
     std::array<S::Vec2f, 3> pts;
     for (std::size_t j = 0; j < count; ++j) {
-      pts[j] = S::Vec2f(f32(p.points[2 * (at + j)]), f32(p.points[2 * (at + j) + 1]));
+      pts[j] = narrowed_point(p.points[2 * (at + j)], p.points[2 * (at + j) + 1]);
       finite = finite && std::isfinite(pts[j].x()) && std::isfinite(pts[j].y());
     }
     at += count;

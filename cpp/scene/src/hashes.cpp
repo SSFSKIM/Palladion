@@ -47,10 +47,8 @@ Hash draw3_leaf(const Draw3& d, Bytes* preimage) {
 }
 
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage) {
-  Encoder e(kCardContentDomain, preimage);
-  e.count(draws);
-  for (const Draw2& d : draws) e.hash(d.leaf);
-  return e.done();
+  return list2_hash(kCardContentDomain, draws.size(), [&](std::size_t i) -> const Hash& { return draws[i].leaf; },
+                    preimage);
 }
 
 Hash card_leaf(const Card& c, Bytes* preimage) {
@@ -70,21 +68,27 @@ Hash view_hash(const View& v, Bytes* preimage) {
 }
 
 Hash scene3_hash(const Scene3& s, Bytes* preimage) {
+  const Hash draws =
+      list2_hash(kDraw3ListDomain, s.draws.size(), [&](std::size_t i) -> const Hash& { return s.draws[i].leaf; });
+  const Hash cards =
+      list2_hash(kCardListDomain, s.cards.size(), [&](std::size_t i) -> const Hash& { return s.cards[i].leaf; });
   Encoder e(kScene3Domain, preimage);
   e.count(s.lights);
   for (const Light& l : s.lights) e.f32s(l.direction).f32s(l.color).f32(l.illuminance);
   e.f32s(s.environment);
-  e.count(s.draws);
-  for (const Draw3& d : s.draws) e.hash(d.leaf);
-  e.count(s.cards);
-  for (const Card& c : s.cards) e.hash(c.leaf);
+  e.hash(draws).hash(cards);
   return e.done();
 }
 
 Hash overlay_step_hash(std::span<const Draw2* const> draws, Bytes* preimage) {
-  Encoder e(kOverlayStepDomain, preimage);
-  e.count(draws);
-  for (const Draw2* d : draws) e.hash(d->leaf);
+  return list2_hash(kOverlayStepDomain, draws.size(), [&](std::size_t i) -> const Hash& { return draws[i]->leaf; },
+                    preimage);
+}
+
+Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Hash> groups, Bytes* preimage) {
+  Encoder e(domain, preimage);
+  e.u64(leaves).count(groups);
+  for (const Hash& g : groups) e.hash(g);
   return e.done();
 }
 

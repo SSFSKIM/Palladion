@@ -217,6 +217,11 @@ KEPT = {
 EXAMPLES = {
     ("methods", "timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
     ("scenes", "Scene: timeline"): "scene.timeline = Sequential(FadeIn(a), Wait(1), Parallel(FadeIn(b), FadeIn(c)))",
+    ("scenes", "Scene: timeline", "wait_until"): (
+        "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), a `wait_until` that ran F frames is "
+        "`Wait((F - 0.5) / fps, frozen_frame=False)`"),
+    ("scenes", "Scene: timeline", "pause"): (
+        "under Manim's frame clock (`Scene(frame_clock=\"manim\")`), `pause(d)` is `Wait(d, frozen_frame=True)`"),
     ("hooks", "scene-construct"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("scenes", "Scene: body"): "scene = Scene(); scene.add(...); scene.timeline = Sequential(...); run(scene)",
     ("animations", "base and timing", "Animation"): (

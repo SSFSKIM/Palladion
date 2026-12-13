@@ -447,8 +447,9 @@ std::uint32_t bake_stop(const S::Composition& comp, std::uint32_t root, std::siz
     case S::PathSource::ExprPath:
     case S::PathSource::Morph: return g;
     case S::PathSource::LatticeLines:  // drawn from the view group's world (its levels and window), as a curve's sampling is; unreachable while scene.cpp refuses a lattice endpoint (C3 V7)
+    case S::PathSource::StepTrail:  // unreachable while check_morphs refuses a trail endpoint (MORPH_ENDPOINT; C3 V7)
     default:
-      static_assert(S::PathSource::MAX == S::PathSource::LatticeLines, "bake_stop: a new PathSource member");
+      static_assert(S::PathSource::MAX == S::PathSource::StepTrail, "bake_stop: a new PathSource member");
       return kWorldFrame;
   }
 }
@@ -826,6 +827,15 @@ bool check_morphs(const S::ScenePackage& pkg, ir::Diagnostics& d) {
       auto what = [&] { return std::string(kRootNames[k]) + " " + name_of(*comp, ends[k]) + " is "; };
       if (morph_of(e)) {  // a morph held at its end (C3 AD15), where the package is solved
         ok = held_endpoint(pkg, i, k, d) && ok;
+      } else if (const S::Path2D* path = e.kind_as_Path2D(); path && path->source_type() == S::PathSource::StepTrail) {
+        // C3 V7 (the design's ruling): not a morph endpoint yet; an author can write Transform(trail,
+        // x), so it takes the author's code, not PACKAGE_INVALID.
+        ok = report(d, ir::code("MORPH_ENDPOINT"), *comp, i,
+                    name_of(*comp, i) + ": its morph's " + what() +
+                        "a StepTrail (a traced path), whose points are a range of its history at each "
+                        "instant, not a shape a morph can take; morph a shape that copies the trail's points, or "
+                        "fade the trail out and another shape in") &&
+             ok;
       } else if (kind != S::NodeKind::Path2D && kind != S::NodeKind::Text && kind != S::NodeKind::Equation &&
                kind != S::NodeKind::Glyph)
         ok = bad(what() + "a " + std::string(S::EnumNameNodeKind(kind)) + ", which has no control points to morph") &&

@@ -4,18 +4,26 @@
 // BLAKE3-256. H(domain, parts...) hashes the domain string behind its length as 8
 // little-endian bytes, then the parts in order: u8; u32 and u64 little-endian; f32 as its four
 // bytes, nothing normalised; an enum or a bool as u8; a hash as its 32 bytes; opt(x) a presence
-// byte and then x; vec(x) a u64 count and then the elements. L(domain, leaves) is
-// H(domain, vec(leaf)).
+// byte and then x; vec(x) a u64 count and then the elements. Every list of leaves that grows
+// with the scene is hashed in two levels by position (from M3, the composite's 4.4):
+// L2(domain, leaves) is H(domain, u64 leaf count, vec(group hash)), the leaves cut into groups
+// of kLeafGroup by their position in the list (the last group may be short, an empty list has no
+// group), a group's hash H("palladion.scene.leaf-group.v1", vec(leaf)). It is a function of the
+// list alone. The flat form of M1 and M2, L(domain, leaves) = H(domain, vec(leaf)), keeps its v1
+// strings, which are never reused.
 //
 // Each function takes an optional `preimage`: when given, it receives every byte hashed (the
 // domain's length and text first), for the golden tests.
 #pragma once
+#include <algorithm>
+#include <cstddef>
 #include <cstdint>
 #include <span>
 #include <string_view>
 #include <vector>
 
 #include "palladion/scene/description.h"
+#include "palladion/scene/encoder.h"
 
 namespace palladion::scene {
 
@@ -24,12 +32,49 @@ using Bytes = std::vector<std::uint8_t>;
 inline constexpr std::string_view kPath32Domain = "palladion.scene.path32.v1";
 inline constexpr std::string_view kDraw2Domain = "palladion.scene.draw2.v1";
 inline constexpr std::string_view kDraw3Domain = "palladion.scene.draw3.v1";
-inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v1";
+inline constexpr std::string_view kCardContentDomain = "palladion.scene.card-content.v2";
 inline constexpr std::string_view kCardDomain = "palladion.scene.card.v1";
 inline constexpr std::string_view kViewDomain = "palladion.scene.view.v1";
-inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v1";
-inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v1";
+inline constexpr std::string_view kScene3Domain = "palladion.scene.scene3.v2";
+inline constexpr std::string_view kDraw3ListDomain = "palladion.scene.draw3-list.v1";
+inline constexpr std::string_view kCardListDomain = "palladion.scene.card-list.v1";
+inline constexpr std::string_view kOverlayStepDomain = "palladion.scene.overlay-step.v2";
 inline constexpr std::string_view kSectionsDomain = "palladion.scene.sections.v1";
+inline constexpr std::string_view kLeafGroupDomain = "palladion.scene.leaf-group.v1";
+
+/// L2's group: this many leaves by position in the list (16 KiB of leaf hashes, one whole piece
+/// for the encoder). The contract's one value; the `group` arguments below exist to measure
+/// others and are never given in a description.
+inline constexpr std::size_t kLeafGroup = 512;
+static_assert(kLeafGroup * sizeof(Hash) == Encoder::kPiece);
+
+/// The number of groups of a list of `leaves`.
+constexpr std::size_t leaf_groups(std::size_t leaves, std::size_t group = kLeafGroup) {
+  return (leaves + group - 1) / group;
+}
+
+/// H("palladion.scene.leaf-group.v1", vec(leaf)) over the group's leaves: leaf(i) for i in
+/// [first, first + count).
+template <class LeafAt>
+Hash leaf_group_hash(std::size_t first, std::size_t count, LeafAt&& leaf, Bytes* preimage = nullptr) {
+  Encoder e(kLeafGroupDomain, preimage);
+  e.u64(count);
+  for (std::size_t i = first; i < first + count; ++i) e.hash(leaf(i));
+  return e.done();
+}
+
+/// H(domain, u64 leaf count, vec(group hash)): L2's root over its groups' hashes.
+Hash list_root(std::string_view domain, std::uint64_t leaves, std::span<const Hash> groups, Bytes* preimage = nullptr);
+
+/// L2(domain, leaves) from scratch: leaf(i) for i < count. `group` is kLeafGroup but to measure.
+template <class LeafAt>
+Hash list2_hash(std::string_view domain, std::size_t count, LeafAt&& leaf, Bytes* preimage = nullptr,
+                std::size_t group = kLeafGroup) {
+  std::vector<Hash> groups(leaf_groups(count, group));
+  for (std::size_t g = 0; g < groups.size(); ++g)
+    groups[g] = leaf_group_hash(g * group, std::min(group, count - g * group), leaf);
+  return list_root(domain, count, groups, preimage);
+}
 
 /// H("palladion.scene.path32.v1", vec(u8 verb), vec(f32 x, f32 y)).
 Hash path32_hash(std::span<const std::uint8_t> verbs, std::span<const Vec2> points, Bytes* preimage = nullptr);
@@ -46,7 +91,7 @@ Hash draw2_leaf(const Draw2& d, Bytes* preimage = nullptr);
 ///   hash alone; the kernel's fields follow only a kernel's hash.
 Hash draw3_leaf(const Draw3& d, Bytes* preimage = nullptr);
 
-/// L("palladion.scene.card-content.v1", its Draw2 leaves in paint order), from the leaves as
+/// L2("palladion.scene.card-content.v2", its Draw2 leaves in paint order), from the leaves as
 /// stored.
 Hash card_content_hash(std::span<const Draw2> draws, Bytes* preimage = nullptr);
 
@@ -59,12 +104,14 @@ Hash card_leaf(const Card& c, Bytes* preimage = nullptr);
 ///   f32 far)).
 Hash view_hash(const View& v, Bytes* preimage = nullptr);
 
-/// H("palladion.scene.scene3.v1", vec(f32x3 direction, f32x3 color, f32 illuminance),
-///   f32x3 environment, vec(Draw3 leaf), vec(Card leaf)), from the leaves as stored.
+/// H("palladion.scene.scene3.v2", vec(f32x3 direction, f32x3 color, f32 illuminance),
+///   f32x3 environment, L2("palladion.scene.draw3-list.v1", Draw3 leaves),
+///   L2("palladion.scene.card-list.v1", Card leaves)), from the leaves as stored.
 Hash scene3_hash(const Scene3& s, Bytes* preimage = nullptr);
 
-/// L("palladion.scene.overlay-step.v1", its Draw2 leaves in resolved paint order), from the
-/// leaves as stored.
+/// L2("palladion.scene.overlay-step.v2", its Draw2 leaves in resolved paint order), from the
+/// leaves as stored, from scratch (a worker's writer rehashes only the groups that changed, and
+/// its self-check compares that with this).
 Hash overlay_step_hash(std::span<const Draw2* const> draws, Bytes* preimage = nullptr);
 
 /// H("palladion.scene.sections.v1", view, 3D, vec(overlay step)).

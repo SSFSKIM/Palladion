@@ -18,16 +18,17 @@ EOF
 chmod +x "$tmp/fake"
 : > "$tmp/icd.json"
 fail=0
-# expect <rc> <output pattern> <env...>: runs the script with the environment given.
+# expect <rc> <output pattern> <env...>: runs the script with the environment given. With ABSENT=<pattern> before the
+# call, the output must also not match that pattern.
 expect() {
-  local want="$1" pattern="$2"
+  local want="$1" pattern="$2" absent="${ABSENT:-}"
   shift 2
   local out rc
   out="$(env -u PALLADION_KOSMICKRISP_ICD -u PALLADION_LAVAPIPE_ICD -u PALLADION_LAVAPIPE_LIBRARY_PATH \
     -u PALLADION_BATTERY_EXECUTORS -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS TMPDIR="$tmp" "$@" \
     bash "$here/run_battery.sh" "$tmp/fake" "$tmp/out" 2>&1)"
   rc=$?
-  if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out"; then
+  if [ "$rc" != "$want" ] || ! grep -qE "$pattern" <<<"$out" || { [ -n "$absent" ] && grep -qE "$absent" <<<"$out"; }; then
     echo "FAIL: $* -> rc $rc (want $want), output:" >&2
     sed 's/^/  /' <<<"$out" >&2
     fail=1
@@ -62,6 +63,18 @@ expect 0 '^ran lavapipe$' PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIP
 expect 2 'PALLADION_LAVAPIPE_ICD is not set' PALLADION_BATTERY_EXECUTORS=lavapipe
 # The GpuHang cases are Metal's: a selection without metal runs none of them, and says so.
 expect 2 'GpuHang' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
+# Every Linux install's view exports PALLADION_LAVAPIPE_ICD, whether or not that machine built the driver (the extra
+# cpu-vulkan, deps.d/n2.lock). With no selection, a variable naming no file skips lavapipe with one line naming the
+# path, and the exit is the host's other executors'; a selection naming lavapipe still fails by name.
+if [ "$(uname -s)" = Darwin ]; then others=(PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"); hw='^ran metal$'; else others=(); hw='^ran vulkan$'; fi
+ABSENT='^ran lavapipe$' expect 0 "skipping lavapipe: PALLADION_LAVAPIPE_ICD names no file \($tmp/unbuilt/lvp_icd.json\)" \
+  ${others[@]+"${others[@]}"} PALLADION_LAVAPIPE_ICD="$tmp/unbuilt/lvp_icd.json"
+ABSENT='^ran lavapipe$' expect 0 "$hw" ${others[@]+"${others[@]}"} PALLADION_LAVAPIPE_ICD="$tmp/unbuilt/lvp_icd.json"
+expect 2 "PALLADION_LAVAPIPE_ICD names no file \($tmp/unbuilt/lvp_icd.json\): lavapipe cannot run" \
+  PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/unbuilt/lvp_icd.json"
+ABSENT='lavapipe' expect 0 "$hw" ${others[@]+"${others[@]}"}
+# With no selection and a driver that is there, lavapipe runs beside the host's other executors.
+expect 0 '^ran lavapipe$' ${others[@]+"${others[@]}"} PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
 expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
 # An executor whose validated pass failed gets no unvalidated cost run: it says so, and the job fails.
 gpu=vulkan

@@ -53,7 +53,10 @@
 //                                       which only `snapshot` says. A LatticeLines path's
 //                                       geometry also holds "lattice": true: its points are
 //                                       its read path (level 0's lines), and its frames draw
-//                                       its lines for the view.
+//                                       its lines for the view. A StepTrail's is "Trail", its
+//                                       polyline's "resource", the range's "first" and "last"
+//                                       segment (last 0: nothing drawn) and, at a shutter step
+//                                       inside a clip, its "head" point.
 //
 // Diagnostics go to stderr as JSON lines; the exit status is 1 when any is an error.
 #include <algorithm>
@@ -420,6 +423,11 @@ int evaluate(int argc, char** argv) {
         case Kind::PathResource: line += "\"PathResource\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Mesh: line += "\"Mesh\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
         case Kind::Kernel: line += "\"Kernel\",\"resource\":\"" + n.geometry.resource.hex() + "\""; break;
+        case Kind::Trail:  // a range of its polyline (trail.h): segments first..last, last 0 for none
+          line += "\"Trail\",\"resource\":\"" + n.geometry.resource.hex() + "\",\"first\":" +
+                  std::to_string(n.geometry.first) + ",\"last\":" + std::to_string(n.geometry.last);
+          if (n.geometry.head) line += ",\"head\":" + hex_floats(n.geometry.head_point, 2);
+          break;
         case Kind::Path: {
           line += "\"Path\",\"verbs\":[";
           const ev::EvaluatedPath empty;

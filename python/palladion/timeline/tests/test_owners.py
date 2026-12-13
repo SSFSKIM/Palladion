@@ -703,7 +703,7 @@ def test_a_part_added_on_its_own_dissolves_manims_equation():
         s.to_wire()
 
 
-def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement():
+def test_an_unordered_use_is_ordered_then_remedied_with_the_members_after_that_replacement(windows_route):
     """The solve places the replacement and the indication of `g` (each after an elastic
     hold): the model refuses the pair, naming both and the property that orders them.
     Satisfied by hand, the indication reads Manim's `g` between the two replacements, and
@@ -751,7 +751,7 @@ def three_branches(how: str, fix=None):
         keyed(p=p, q=q, r=r, t=t) | dict(j=j, h=h)
 
 
-def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_order():
+def test_branches_the_solve_places_are_refused_where_a_replacement_reads_their_order(windows_route):
     """Placed by the solve, the order of the three changes where the replacement writes
     (Manim's replace takes `t` out of `j` when `j` is on the scene): refused, naming two
     of them and the Sequential that orders them. Timed by their waits, the same Parallel
@@ -795,7 +795,7 @@ def shared(placed: bool, ordered: bool = False):
     return sc, (first, second)
 
 
-def test_edits_the_solve_orders_are_refused_carrying_the_chain_that_joins_them_and_the_remedy_builds():
+def test_edits_the_solve_orders_are_refused_carrying_the_chain_that_joins_them_and_the_remedy_builds(windows_route):
     """The refusal carries, per edit, the chain of shared members that joins it to the
     replacement's part, as data; the message names the two edits alone."""
     from palladion.timeline.scenelist import OrderRefused
@@ -950,7 +950,7 @@ def _pinned(ordered: bool, unpin: bool = False):
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
 
 
-def test_c13_the_order_refusal_of_pinned_branches_states_the_property_and_no_pin(pld_ir):
+def test_c13_the_order_refusal_of_pinned_branches_states_the_property_and_no_pin(pld_ir, windows_route):
     """Both branches pinned at 2 s: the property is that one fade ends before the other
     begins, and nothing of the pins is named (pins that keep it from holding are the
     timeline's to refuse: kept, the build refuses). Satisfied by hand, the fade out first
@@ -967,7 +967,7 @@ def test_c13_the_order_refusal_of_pinned_branches_states_the_property_and_no_pin
     _package(pld_ir, _pinned(True, unpin=True)[0])
 
 
-def test_a2_a_pair_the_replay_raises_in_is_judged():
+def test_a2_a_pair_the_replay_raises_in_is_judged(windows_route):
     """The model's order (the indication's removal of `g` cleaned up first) makes the
     replacement's search fail; the build may order the replacement first, which writes
     into `g`, and Manim's two orders differ (`review`'s `a2_*`). The pair reaches the
@@ -1000,7 +1000,7 @@ def test_a6_adds_at_one_instant_inside_a_timed_parallel_build():
 R3 = MANIM["review3"]
 
 
-def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where():
+def test_p1_1_a_replay_that_stops_refuses_the_scene_naming_where(windows_route):
     """The model does not port the play that breaks `TransformMatchingShapes`' groups apart
     (no shape keys), so it stops there. What comes after (an unordered pair whose order
     decides where `ReplacementTransform(p, t)` writes, then a fade of `E`) is not judged
@@ -1037,7 +1037,7 @@ def test_p1_1_a_stop_a_neighbour_causes_names_the_taker_and_changed_by_hand_buil
     _package(pld_ir, make(True)[0])
 
 
-def test_a_raise_in_some_orders_is_judged_by_the_part_rule():
+def test_a_raise_in_some_orders_is_judged_by_the_part_rule(windows_route):
     """Manim raises where the fade of `p` is cleaned up before its replacement's, and not
     the other way round (`raise_some_*`): which comes first is the solve's, so the pair is
     refused (A.2), not passed with what follows unjudged."""
@@ -1275,7 +1275,7 @@ def test_a_stop_a_neighbour_causes_orders_the_construct_first(pld_ir, tmp_path):
     _package(pld_ir, ns["s"])
 
 
-def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir):
+def test_a_neighbours_possible_stop_states_the_property_and_no_anchor(pld_ir, windows_route):
     """own0446 with the FadeTransform anchored to the TransformMatchingShapes' start (a
     possible stop: the order applied plays it after, the solve beside): the property is
     that the FadeTransform begins after the TransformMatchingShapes ends, and no anchor is
@@ -1437,7 +1437,7 @@ def test_an_owner_reached_through_a_group_the_call_names_is_named_by_class_and_l
     assert {k: ev.visible(k, last) for k in names} == {k: R4["alias"]["on"][v] for k, v in names.items()}
 
 
-def test_an_unordered_use_states_that_it_ends_before_the_replacement_and_names_no_anchor(pld_ir):
+def test_an_unordered_use_states_that_it_ends_before_the_replacement_and_names_no_anchor(pld_ir, windows_route):
     """The use is anchored to the replacement's start (`.at(rt.start)`), in another branch
     of the Parallel: the property is that it ends before the replacement begins, and the
     message says nothing of the anchor or of a Sequential (an anchor that keeps the use from
@@ -1525,7 +1525,7 @@ def test_a_foreground_stop_names_the_entry_by_class_and_line_not_by_a_helpers_na
     make(True)[0].to_wire()
 
 
-def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir):
+def test_a_neighbours_stop_names_no_anchor_into_an_animation_group_member(pld_ir, windows_route):
     """The wait beside the two branches is anchored to `fade`, a member of the Succession:
     the stop names the Succession, the play the tree leaves unordered against the
     transform, closes on the structure ordering the two, and names no anchor (with the
@@ -1732,11 +1732,14 @@ KINDS = ["ordered", "restructure", "unordered", "in_play", "unfollowed", "foregr
 
 
 @pytest.mark.parametrize("kind", KINDS)
-def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
+def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind, request):
     """Each refusal of this head states facts alone: no closing sentence, no "To build",
     no claim about the picture or a later refusal; the facts are asserted on its shape. A
     scene changed by hand no longer raises a refusal of that type and kind about the same
-    subject (it may raise another, or build)."""
+    subject (it may raise another, or build). The unordered and order kinds are the windows
+    route's (`windows_route`): the solve orders their pairs (`test_solved_twins`)."""
+    if kind in ("unordered", "order"):
+        request.getfixturevalue("windows_route")
     if kind == "ordered":
         s, h, items = plain()
         e = refused(s)
@@ -1807,7 +1810,7 @@ def test_every_refusal_states_facts_alone_and_a_hand_change_ends_it(kind):
     assert _signature(_raised(fixed)) != _signature(e)
 
 
-def test_the_reads_cases_state_only_what_the_detection_records():
+def test_the_reads_cases_state_only_what_the_detection_records(windows_route):
     """The deletion read's three false facts, each now what the detection records or
     gone: an order fixed by lengths but unproven by the model is "cannot establish the
     order", in the order refusal and an unordered use alike; a node whose list Manim
@@ -1965,7 +1968,7 @@ def test_an_animation_groups_arguments_name_no_handle():
     _no_source(str(err), "ind", "grp", "tgt", "Indicate(grp)", "LaggedStart(ind)")
 
 
-def test_events_not_proven_after_a_raise_are_judged():
+def test_events_not_proven_after_a_raise_are_judged(windows_route):
     """Manim raises at the replacement of `p` by the group that holds it in every order;
     the shared pair in the other branch is not proven after it, so it is judged as if no
     raise had happened, and refused (Manim's two orders differ: `shared`)."""
@@ -2130,7 +2133,7 @@ def _crossed(ordered: bool, unpin: bool = False):
     return scene(m, E, timeline=Sequential(both, ReplacementTransform(s, t))), (out, back)
 
 
-def test_p2_9_an_anchor_that_crosses_the_branches_is_not_named_by_the_order_refusal(pld_ir):
+def test_p2_9_an_anchor_that_crosses_the_branches_is_not_named_by_the_order_refusal(pld_ir, windows_route):
     """The first branch is anchored to the second's start: the refusal states the property
     for the two fades and names no anchor; satisfied by hand (in order, the anchor taken
     off), it builds a package."""
@@ -2170,7 +2173,7 @@ def test_a1_a_removal_reaches_the_foreground():
     s.to_wire()
 
 
-def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off():
+def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off(windows_route):
     """The shared case timed by its waits, with an item outside the Parallel ending at its
     first branch's end: the anchor reaches into the tree, so its windows are off and the
     pair is refused (Manim's two orders differ: `shared`)."""
@@ -2185,7 +2188,7 @@ def test_a3_an_anchor_from_outside_into_a_parallel_turns_its_windows_off():
         s.to_wire()
 
 
-def test_a4_a_succession_in_a_parallel_turns_its_windows_off():
+def test_a4_a_succession_in_a_parallel_turns_its_windows_off(windows_route):
     """The group's rate function moves its member's set-up from 3 s (its linear clock) to
     about 1.4 s, before the other branch's fade at 2 s: the model keeps Manim's clock
     (`ported.json`'s `a4_shape`, one play of Manim's), but where the solve places the two
@@ -2246,7 +2249,7 @@ def test_only_the_allowed_kinds_with_their_defaults_are_timed():
     assert not SL._allowed(AnimationGroup(Succession(*two(), rate_func=R.rush_from)))
 
 
-def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_is_refused(tmp_path, monkeypatch):
+def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_is_refused(tmp_path, monkeypatch, windows_route):
     """own0455 with its Parallels untimed: Manim raises in every order the tree allows, but
     the writes before the raise differ between orders, so the part rule refuses the pair:
     a raise counts as certain only where no refusable unordered pair exists among the
@@ -2263,7 +2266,7 @@ def test_a_raise_in_every_order_with_writes_before_it_that_depend_on_the_order_i
         s.to_wire()
 
 
-def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_property_builds(pld_ir):
+def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_property_builds(pld_ir, windows_route):
     """Both leaves pinned at 2 s: nothing proves which begins or ends first, so the pair is
     refused with the property that one ends before the other begins; satisfied by hand
     (in order, both pins taken off), it builds a package."""
@@ -2285,7 +2288,7 @@ def test_a5_a_parallels_pinned_leaves_are_unordered_and_the_property_builds(pld_
     _package(pld_ir, make(True, unpin=True)[0])
 
 
-def test_an_order_refusal_of_a_use_pinned_to_the_replacements_start_states_the_property(pld_ir):
+def test_an_order_refusal_of_a_use_pinned_to_the_replacements_start_states_the_property(pld_ir, windows_route):
     """`FadeOut(g).at(rt.start)` beside `ReplacementTransform(p, t)`: the two edit the
     lists in an order the solve decides. The property names the pair by class and line and
     says nothing of the anchor or of a Sequential; satisfied by hand (the replacement

@@ -15,6 +15,18 @@ groups = ["premerge"]
 timeout = 10
 
 [[job]]
+# C3's frame-clock plan, part 1 (page v7): every block of the admitted-shapes sweep
+# (docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/admitted_shapes.out, the pinned release) built
+# under frame_clock="manim" and compared on every frame, or refused by name; the unit suite runs a fixed
+# sample of it (`_ADMITTED_SAMPLE`). About 30 s on four cores.
+name = "c3-frame-clock-shapes"
+hosts = ["mac", "linux"]
+needs = ["build"]
+run = "PALLADION_ADMITTED_SHAPES=all PALLADION_REQUIRE_PLD_IR=1 python3 -m pytest -q python/palladion/timeline/tests/test_frame_clock.py -k admitted_shapes"
+groups = ["premerge"]
+timeout = 10
+
+[[job]]
 # V1 M2: a read as a kernel leaf against a time leaf through the snapshot producer, timed
 # under the machine's measurement lock (perf/workloads/read_leaf/). A measurement, not in premerge.
 name = "v1-read-leaf"
