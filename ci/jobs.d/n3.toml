@@ -11,7 +11,9 @@
 # and on Metal graph-cost's text-to-library step alone on the same salt, which must make all twelve libraries with no
 # error; the salted case prints each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
 # kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
-# beside them,
+# graph-cost's threaded warming met under validation (the salted class made by the cost arm's own pool on 4 and on 8
+# threads, each on a fixed salt of its own: none refused, all distinct, no backend error, then the snapshot warmed and
+# dispatched to the shipped class's digest), so it runs unvalidated nowhere it has not passed validated; beside them,
 # recorded and failing nothing, the targets' own 8-bit and binary16 conversions against the unfused chain. On every
 # executor of the host, each under its backend's validation and failing on a non-zero backend error count: Metal 4
 # and KosmicKrisp on the mini, Vulkan on the L4. Through cpp/graph/check/run_graph_check.sh, which runs N2's

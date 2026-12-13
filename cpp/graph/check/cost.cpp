@@ -833,32 +833,10 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
   {
     const std::uint32_t threads = GetParam();
     const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
-    std::vector<std::shared_ptr<gpu::Pipeline>> made(decls.size());
-    std::atomic<std::size_t> next{0};
-    const auto t0 = std::chrono::steady_clock::now();
-    {
-      std::vector<std::thread> pool;
-      for (std::uint32_t t = 0; t < threads; ++t)
-        pool.emplace_back([&] {
-          for (std::size_t i = next++; i < decls.size(); i = next++)
-            made[i] = std::visit(
-                [&](const auto& x) -> std::shared_ptr<gpu::Pipeline> {
-                  if constexpr (std::is_same_v<std::decay_t<decltype(x)>, gpu::ComputePipelineDesc>)
-                    return d->computePipeline(x);
-                  else
-                    return d->renderPipeline(x);
-                },
-                decls[i]);
-        });
-      for (std::thread& t : pool) t.join();
-    }
-    const double ms = ms_since(t0);
-    // Read after the join: a count read while creations run is no consistent snapshot.
-    std::size_t refused = 0;
-    std::set<const gpu::Pipeline*> distinct;
-    for (const auto& p : made) p ? void(distinct.insert(p.get())) : void(++refused);
-    EXPECT_EQ(refused, 0u) << "pipelines the device refused";
-    EXPECT_EQ(distinct.size(), decls.size() - refused) << "the pool was handed one pipeline object twice";
+    const Pool pool = create_on_pool(*d, decls, threads);  // salt.h: the pool graph-check meets under validation
+    const double ms = pool.ms;
+    EXPECT_EQ(pool.refused, 0u) << "pipelines the device refused";
+    EXPECT_EQ(pool.distinct, decls.size() - pool.refused) << "the pool was handed one pipeline object twice";
     const auto t1 = std::chrono::steady_clock::now();
     std::string e;
     std::shared_ptr<const Pipelines> again = Pipelines::warm(*w.registry, *d, nullptr, &e);
@@ -876,7 +854,7 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
             ? "module compiles: unknown, between " + std::to_string(modules) + " and " +
                   std::to_string(decls.size()) + ": the layer's memo checks under its lock and compiles outside it"
             : std::string("module compiles: unknown");
-    warming_line(arm.c_str(), *d, w, modules, distinct.size(), ms, salted_count(decls, w), "off",
+    warming_line(arm.c_str(), *d, w, modules, pool.distinct, ms, salted_count(decls, w), "off",
                  compiles + "; the pool's own pipelines are not dispatched: " + std::string(after) +
                      dispatched(*d, again, w));
   }

@@ -1,6 +1,10 @@
 #include "salt.h"
 
 #include <chrono>
+#include <variant>
+#include <type_traits>
+#include <thread>
+#include <atomic>
 #include <climits>
 #include <cstdlib>
 #include <fcntl.h>
@@ -247,6 +251,35 @@ AppleOpen apple_open(const std::string& dir, const std::string& id, const std::v
     if (!in && outside.insert(f).second && !out.outside++) out.first_outside = cache_relative(dir, f);
   }
   out.inside_files.assign(named.begin(), named.end());
+  return out;
+}
+
+Pool create_on_pool(gpu::Device& d, const std::vector<PipelineDecl>& decls, std::uint32_t threads) {
+  Pool out;
+  out.made.resize(decls.size());
+  std::atomic<std::size_t> next{0};
+  const auto t0 = std::chrono::steady_clock::now();
+  {
+    std::vector<std::thread> pool;
+    for (std::uint32_t t = 0; t < threads; ++t)
+      pool.emplace_back([&] {
+        for (std::size_t i = next++; i < decls.size(); i = next++)
+          out.made[i] = std::visit(
+              [&](const auto& x) -> std::shared_ptr<gpu::Pipeline> {
+                if constexpr (std::is_same_v<std::decay_t<decltype(x)>, gpu::ComputePipelineDesc>)
+                  return d.computePipeline(x);
+                else
+                  return d.renderPipeline(x);
+              },
+              decls[i]);
+      });
+    for (std::thread& t : pool) t.join();
+  }
+  out.ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  // Read after the join: a count read while creations run is no consistent snapshot.
+  std::set<const gpu::Pipeline*> distinct;
+  for (const auto& p : out.made) p ? void(distinct.insert(p.get())) : void(++out.refused);
+  out.distinct = distinct.size();
   return out;
 }
 

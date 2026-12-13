@@ -258,6 +258,61 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
   EXPECT_TRUE(testkit::noErrors(*d));
 }
 
+// graph-cost's threaded arm met under validation (C12's writer's rule: the threaded warming runs unvalidated on no
+// executor where it has not passed validated): the salted class created by the cost arm's own pool (salt.h's
+// create_on_pool) on 4 and on 8 threads, each size on a fixed salt of its own that SaltedCopyUnderValidation does not
+// use, so each pool compiles code this process has not made. Every thread completes, no pipeline is refused, the 36
+// are distinct, the device is validated and counts no backend error; then, as the cost arm does, the same snapshot is
+// warmed in process and dispatched through the job's and the coverage runs, to the shipped class's digest. A
+// correctness meeting: its times mean nothing (validation instruments every pipeline; Apple's cache keeps a part of
+// its own for validated processes, and a fixed salt is warm there from the second run on).
+TEST(GraphCheck, SaltedClassOnAPoolUnderValidation) {
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    const Exec plain = exec(*d);
+    ASSERT_TRUE(plain.device);
+    const Dispatched shipped = dispatch_every(plain);
+    ASSERT_EQ(shipped.error, "");
+    for (const auto& [threads, salt] : {std::pair<std::uint32_t, std::uint32_t>{4, 0xF0C0FFE4u}, {8, 0xF0C0FFE8u}}) {
+      std::string e;
+      const std::shared_ptr<const RegistrySnapshot> snapshot = salted_world(salt, &e);
+      ASSERT_TRUE(snapshot) << e;
+      const std::vector<PipelineDecl> decls = warm_declarations(*snapshot, *d);
+      std::size_t salted = 0;
+      for (const PipelineDecl& p : decls)
+        std::visit([&](const auto& x) { salted += x.module->id.find("~salt") != std::string::npos ? 1 : 0; }, p);
+      EXPECT_EQ(salted, decls.size()) << "pipelines of the salted class on unsalted code";
+      const Pool pool = create_on_pool(*d, decls, threads);
+      EXPECT_EQ(pool.refused, 0u) << threads << " threads: pipelines the device refused";
+      EXPECT_EQ(pool.distinct, decls.size()) << threads << " threads: the pool was handed one pipeline object twice";
+      EXPECT_TRUE(testkit::noErrors(*d)) << threads << " threads: backend errors after the pool";
+      Exec sx;
+      sx.device = d.get();
+      sx.kernels = true;
+      sx.registry = snapshot;
+      sx.pipelines = Pipelines::warm(*snapshot, *d, nullptr, &e);
+      ASSERT_TRUE(sx.pipelines) << e;
+      const Dispatched v = dispatch_every(sx);
+      EXPECT_EQ(v.error, "");
+      EXPECT_TRUE(v.undispatched.empty()) << v.undispatched.size() << " pipelines no run dispatched";
+      EXPECT_EQ(v.digest, shipped.digest) << threads << " threads: the salted class wrote other bytes than the shipped";
+      const std::size_t modules = distinct_modules(decls);
+      std::printf("graph-check salted class on a pool of %u threads under validation, salt 0x%08x: %zu of %zu "
+                  "pipelines made, %zu refused, %zu distinct; module compiles: unknown%s; the same snapshot warmed "
+                  "again in process and dispatched, digest %016llx, the shipped class's %016llx (a correctness "
+                  "meeting: its time, %.1f ms, means nothing)\n",
+                  threads, salt, decls.size() - pool.refused, decls.size(), pool.refused, pool.distinct,
+                  testkit::executor() == "metal"
+                      ? (", between " + std::to_string(modules) + " and " + std::to_string(decls.size()) +
+                         ": the layer's memo checks under its lock and compiles outside it").c_str()
+                      : "",
+                  (unsigned long long)v.digest, (unsigned long long)shipped.digest, pool.ms);
+    }
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+
 // The whole job once under the layer's oracle mode against derived synchronisation: equal bytes.
 TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   if (!testkit::open()) {

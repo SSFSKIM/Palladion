@@ -76,6 +76,16 @@ struct AppleOpen {
 AppleOpen apple_open(const std::string& dir, const std::string& id, const std::vector<std::string>& parts,
                      const std::vector<std::string>& files);
 
+/// The declarations' pipelines created by a pool of `threads` threads, each taking the next declaration in turn,
+/// through the device's public calls (graph-cost's threaded arm, and graph-check's validated meeting of it). The
+/// counts are read after every thread has joined. `made` is in the declarations' order, null where refused.
+struct Pool {
+  std::vector<std::shared_ptr<gpu::Pipeline>> made;
+  std::size_t refused = 0, distinct = 0;
+  double ms = 0;  // the pool's wall time, from the first thread's start to the last join
+};
+Pool create_on_pool(gpu::Device& d, const std::vector<PipelineDecl>& decls, std::uint32_t threads);
+
 /// What a warmed set's pipelines did when the job's runs and the coverage runs (arms.h) ran through them.
 struct Dispatched {
   std::size_t held = 0;      // pipelines the set holds

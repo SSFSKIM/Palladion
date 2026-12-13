@@ -922,6 +922,30 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
   std::printf("kinds no acceptance run dispatches:%s\n", list.c_str());
 }
 
+// The cost arm's pool (salt.h's create_on_pool), which graph-check meets under validation: on 4 and 8 threads every
+// pipeline of the salted class is made, none refused, all distinct; then the snapshot warms and dispatches cleanly.
+TEST_P(Trace, TheSaltedClassOnAPool) {
+  for (const auto& [threads, salt] : {std::pair<std::uint32_t, std::uint32_t>{4, 0xF0C0FFE4u}, {8, 0xF0C0FFE8u}}) {
+    std::string e;
+    const auto snapshot = salted_world(salt, &e);
+    ASSERT_TRUE(snapshot) << e;
+    const std::vector<PipelineDecl> decls = warm_declarations(*snapshot, td_->device());
+    const Pool pool = create_on_pool(td_->device(), decls, threads);
+    EXPECT_EQ(pool.refused, 0u) << threads;
+    EXPECT_EQ(pool.distinct, decls.size()) << threads;
+    EXPECT_EQ(pool.made.size(), decls.size()) << threads;
+    Exec sx;
+    sx.device = &td_->device();
+    sx.settle = ex_.settle;
+    sx.registry = snapshot;
+    sx.pipelines = Pipelines::warm(*snapshot, td_->device(), nullptr, &e);
+    ASSERT_TRUE(sx.pipelines) << e;
+    const Dispatched v = dispatch_every(sx);
+    EXPECT_EQ(v.error, "") << threads;
+    EXPECT_TRUE(v.undispatched.empty()) << threads;
+  }
+}
+
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),
                          [](const auto& i) { return std::string(i.param == gpu::DeviceClass::AppleTile ? "apple_tile" : "vulkan_core"); });
 
