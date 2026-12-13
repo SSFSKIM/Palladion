@@ -1097,23 +1097,28 @@ private:
                 for (const std::string& n : pr.names) named |= why.find(n) != std::string::npos, all += "'" + n + "' ";
                 if (!named) return disagree("submit refused, but by none of the names " + all + ": " + why);
             }
-            // gpu.h, Device::submit: "Zero, with the offending recording Refused and an error counted against it".
-            if (wasLive) {
-                if (why.empty()) return disagree("submit refused, and the offending recording names no refusal");
-                if (d.errorCount() != errs + 1)
-                    return disagree("a refused submit counted " + std::to_string(d.errorCount() - errs) +
-                                    " errors, not one");
+            // gpu.h, Device::submit: "Zero when a segment cannot be submitted. Of a recording that has stopped (Refused
+            // or Dropped), no error is counted and nothing changes ... Otherwise an error is counted against the
+            // offending recording and its refusal() names the rule; one still Recording is Refused, and a Submitted or
+            // Done one keeps its state".
+            const RecordingState after = recs_[off]->state();
+            RecordingState was = before[0];
+            for (size_t i = 0; i < refs.size(); ++i)
+                if (refs[i].rec == off) was = before[i];
+            const bool stoppedBefore = m.stop != Stop::None;
+            const uint64_t counted = d.errorCount() - errs;
+            if (stoppedBefore) {
+                if (counted != 0 || after != was)
+                    return disagree(std::string("a submit of a stopped recording (") + rsName(was) + ") counted " +
+                                    std::to_string(counted) + " errors and left it " + rsName(after));
             } else {
-                const RecordingState after = recs_[off]->state();
-                RecordingState was = before[0];
-                for (size_t i = 0; i < refs.size(); ++i)
-                    if (refs[i].rec == off) was = before[i];
-                if (d.errorCount() != errs + 1 || after != RecordingState::Refused)
-                    finding(std::string("a submit of a recording no longer recording (") + rsName(was) +
-                            ") is refused (0) with " + std::to_string(d.errorCount() - errs) + " errors counted and " +
-                            "the recording left " + rsName(after) +
-                            "; gpu.h, Device::submit: \"with the offending recording Refused and an error counted\"");
-                m.stateAdopted = m.stateAdopted || (after != RecordingState::Refused);
+                if (why.empty()) return disagree("submit refused, and the offending recording names no refusal");
+                if (counted != 1)
+                    return disagree("a refused submit counted " + std::to_string(counted) + " errors, not one");
+                const RecordingState want = wasLive ? RecordingState::Refused : was;
+                if (after != want)
+                    return disagree(std::string("a refused submit left the offending recording ") + rsName(after) +
+                                    ", the model " + rsName(want));
             }
             errors_ = d.errorCount();
             if (wasLive) {
@@ -1433,7 +1438,6 @@ private:
 // Disagreements between the core and gpu.h reported to the design's writer and not yet ruled on: printed, not failed.
 // Each goes when its ruling lands (gpu.h's sentence changes, or the core does).
 const char* const kAwaitingRuling[] = {
-    "a submit of a recording no longer recording",
     "a frame retains readers of a kept slot that can no longer be submitted",
     "a reader bound while its producer was Producing, submitted after the producer failed",
     "a reader bound while its producer was Producing, submitted after the producer failed and a new producer began",

@@ -3805,7 +3805,10 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             auto [it, fresh] = nextOf.emplace(r.get(), r->submittedCount);
             std::string why;
             const PassGraph& g = *r->graph;
-            if (!r->live()) why = "the recording is no longer recording";
+            const RecordingState st = r->state_.load(std::memory_order_acquire);
+            if (st == RecordingState::Submitted || st == RecordingState::Done)
+                why = "segment " + std::to_string(ref.segment) + " is already submitted (every segment is)";
+            else if (!r->live()) why = "the recording is no longer recording";
             else if (ref.segment >= g.segments.size())
                 why = "segment " + std::to_string(ref.segment) + " is past the recording's " +
                       std::to_string(g.segments.size());
@@ -3867,7 +3870,14 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                           " (its last earlier write) has returned";
             }
             if (!why.empty()) {
-                r->refuse("submit: " + why, d);
+                // gpu.h, Device::submit: a stopped recording counts nothing and keeps its state (its stop said why); a
+                // Submitted or Done one counts the error and names it, keeping its state; one still Recording is Refused.
+                if (st == RecordingState::Submitted || st == RecordingState::Done) {
+                    r->countError("submit: " + why);
+                    if (r->refusal_.empty()) r->refusal_ = "submit: " + why;
+                } else {
+                    r->refuse("submit: " + why, d);
+                }
                 refused = true;
                 break;
             }

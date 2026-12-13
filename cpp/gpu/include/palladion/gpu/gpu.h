@@ -980,13 +980,15 @@ public:
 
     // Takes segments of one or several recordings in a stated order and makes one queue submission of them, with the
     // staged copies queued before it at its head. A recording's segments are submitted in order. Serialised by the
-    // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero, with the
-    // offending recording Refused and an error counted against it, when a segment cannot be submitted (out of order,
-    // already submitted, of a recording no longer recording, reading a product or carried slot whose last writing
+    // device, from any thread, never blocking (except under SyncMode::Oracle, whose submit waits). Zero when a segment
+    // cannot be submitted. Of a recording that has stopped (Refused or Dropped), no error is counted and nothing changes:
+    // its stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending recording
+    // and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A
+    // segment cannot be submitted out of order, already submitted, reading a product or carried slot whose last writing
     // segment has not been submitted, or writing a carried Readback slot before the onSegment hook of the segment
     // holding its last earlier write has returned: the CPU reads that slot there, between graphs. That refusal names
     // the slot, the refused segment and the earlier writer's segment; Recording::settled says when it would pass, and
-    // a submit from inside that hook is refused).
+    // a submit from inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
