@@ -4,7 +4,7 @@
 // Each world is a few graph templates, a few handles and an alphabet of the public life-cycle operations: record (a
 // graph whole, or its lists left to the alphabet), begin a list, end a list, open a pass against its declaration,
 // submit (the next segment, one out of order, two recordings' in one submission), complete the oldest submission
-// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), drop, release the caller's last handle, release the frame, release or resize a product, and the
+// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), lose the device, drop, release the caller's last handle, release the frame, release or resize a product, and the
 // reclaim step. Every sequence of the alphabet up to the world's depth is replayed from a new trace device, so the
 // enumeration is sound by construction (no state digest prunes it). Each operation's outcome (accepted, or refused
 // and by what name) and the counts it changes are predicted by the model below, written from gpu.h's sentences; the
@@ -63,10 +63,11 @@ enum class K : uint8_t {
     Resize,          // a: product: component 0 to the same size (new memory)
     ReleaseProduct,  // a: product: the owner's handle
     Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
+    Lose,            // the device is lost (TraceDevice::lose), once
 };
 const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "complete",
                        "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
-                       "reject"};
+                       "reject", "lose"};
 
 struct Op {
     K k;
@@ -334,12 +335,13 @@ World mixedWorld(sc::Api api) {
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("produce+overwrite", b, {{0, 0}}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject};
+    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject, K::Lose};
     w.depth = 6;
     w.mustReach = {"a segment accepted as already Invalidated",
                    "a submission of empty segments alone, delivered on its own in serial order",
                    "a reader of a producer emptied at an earlier submit, submitted alone: empty",
-                   "a segment its owner rejected"};
+                   "a segment its owner rejected", "a device lost with submissions outstanding"};
+    // "a submission of empty segments alone outstanding when the device was lost" is reached from depth 7.
     return w;
 }
 
@@ -407,6 +409,7 @@ struct MRec {
     std::vector<uint8_t> empty;       // per segment: accepted as already Invalidated (runs nothing)
     std::vector<uint8_t> wouldFire;   // per segment: the comparison run's reads
     std::vector<uint8_t> rejected;    // per segment: its owner rejected it in its onSegment hook
+    std::vector<uint8_t> lost;        // per segment: outstanding on the device when it was lost (its record went)
     int onDone = 0;
     bool stateAdopted = false;
     std::vector<uint8_t> begun, ended;
@@ -543,6 +546,7 @@ public:
             if (has(K::Fail)) c.push_back({K::Fail});
             if (has(K::Reject)) c.push_back({K::Reject});
         }
+        if (has(K::Lose) && !lost_) c.push_back({K::Lose});
         if (has(K::ReleaseFrame))
             for (size_t f = 0; f < mf_.size(); ++f)
                 if (!mf_[f].released) c.push_back({K::ReleaseFrame, int(f)});
@@ -565,6 +569,7 @@ public:
             case K::Complete:
             case K::Fail:
             case K::Reject:
+            case K::Lose:
             case K::Reclaim: return s;
             case K::ReleaseFrame: return s + "(" + std::to_string(o.a) + ")";
             case K::Resize:
@@ -597,6 +602,7 @@ public:
             case K::Complete: complete(false); break;
             case K::Fail: complete(true); break;
             case K::Reject: complete(false, true); break;
+            case K::Lose: lose(); break;
             case K::Drop: drop(o.a, false); break;
             case K::Release: drop(o.a, true); break;
             case K::ReleaseFrame: {  // the handle is kept: a record on a released frame is generated
@@ -846,6 +852,7 @@ private:
         m.empty.assign(t.segs, 0);
         m.wouldFire.assign(t.segs, 0);
         m.rejected.assign(t.segs, 0);
+        m.lost.assign(t.segs, 0);
         m.begun.assign(t.g.lists.size(), 0);
         m.ended.assign(t.g.lists.size(), 0);
         m.bound.assign(mp_.size(), {PS::Empty, -1, 0});
@@ -1282,6 +1289,8 @@ private:
     }
 
     void complete(bool fail, bool reject = false) {
+        // trace.h, TraceDevice::lose: what is submitted after the loss fails (one error each, as a device's verdict).
+        if (lost_) fail = true;
         const MSub sub = mpending_.front();
         mpending_.pop_front();
         rejectArmed_ = reject;
@@ -1291,6 +1300,27 @@ private:
         if (fail) ++errors_;
         deliver(sub, fail, reject);
         deliverEmpty();
+        deliverDone();
+    }
+    // gpu.h, Completion::errors: the device's verdict on "every outstanding one (Vulkan: a lost device ...)", counted
+    // as one error; Device::wait: "every submission outstanding on a lost device is delivered as Failed", one of empty
+    // segments alone among them (Outcome: Failed over Invalidated).
+    void lose() {
+        lost_ = true;
+        std::vector<MSub> gone(mpending_.begin(), mpending_.end());
+        mpending_.clear();
+        rejectArmed_ = false;
+        h_->noteSubmissions();  // the checker's program ends at the first submission the loss took
+        h_->trace().lose("VK_ERROR_DEVICE_LOST");
+        ++errors_;
+        for (const MSub& sub : gone) {
+            if (!sub.allEmpty)
+                for (const SegRef& ref : sub.refs)
+                    if (!mr_[ref.rec].empty[ref.seg]) mr_[ref.rec].lost[ref.seg] = 1;
+            if (sub.allEmpty) reached("a submission of empty segments alone outstanding when the device was lost");
+            deliver(sub, true);
+        }
+        if (!gone.empty()) reached("a device lost with submissions outstanding");
         deliverDone();
     }
     // A submission of empty segments alone is delivered on its own, in serial order, once every earlier one is.
@@ -1434,7 +1464,7 @@ private:
             const GraphT& t = w_.graphs[m.graph];
             for (size_t l = 0; l < t.g.lists.size(); ++l) {
                 const int s = int(t.listSeg[l]);
-                if (s < m.next && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
+                if (s < m.next && !m.lost[s] && (!m.empty[s] || (undelivered && m.out[s] == NotYet))) ++n;
             }
         }
         return n;
@@ -1602,6 +1632,7 @@ private:
     bool closing_ = false;
     bool dying_ = false, waiting_[2] = {false, false};
     bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
+    bool lost_ = false;         // K::Lose: the device was lost
     uint64_t allowed_ = ~uint64_t(0);
     std::string fail_;
 };

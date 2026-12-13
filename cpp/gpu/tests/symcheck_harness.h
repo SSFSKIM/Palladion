@@ -389,6 +389,8 @@ inline sc::Program Harness::program() {
             ++nextObserve;
         }
         auto rec = t_->submission(order_[i]);
+        // Its record went with a lost device (TraceDevice::lose): it never ran, nor did anything submitted after it.
+        if (!rec) break;
         sc::Event e;
         e.kind = sc::Event::Submit;
         e.submission.queue = int(rec->queue);
@@ -419,6 +421,10 @@ inline sc::Program Harness::program() {
         p.events.push_back(std::move(e));
     }
     while (nextObserve < observed_.size()) {
+        if (!eventOf.count(observed_[nextObserve].second)) {  // a submission after a loss: it never ran
+            ++nextObserve;
+            continue;
+        }
         sc::Event e;
         e.kind = sc::Event::Observe;
         e.observe.through = eventOf.at(observed_[nextObserve].second);
