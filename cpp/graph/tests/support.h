@@ -50,24 +50,47 @@ struct World {
     }
     return std::move(*p);
   }
+  /// The registry as frames read it now (frozen again only when what it holds changed), and its warmed pipelines on the
+  /// trace device, made from the previous set.
+  std::shared_ptr<const RegistrySnapshot> snapshot() const {
+    if (!frozen_ || frozen_->content_hash() != r.content_hash()) {
+      frozen_ = r.freeze();
+      history_.push_back(frozen_);  // a graph built against an earlier one keeps it
+      std::string e;
+      warmed_ = Pipelines::warm(*frozen_, td->device(), warmed_.get(), &e);
+      if (!warmed_) ADD_FAILURE() << "the pipelines were not warmed: " << e;
+    }
+    return frozen_;
+  }
+  std::shared_ptr<const Pipelines> pipelines() const {
+    snapshot();
+    return warmed_;
+  }
   InstanceContext context(const Graph& g, const Canonical& c, const Plan& p, const ResolvedPreset& pr, Resolver& res,
                           Chooser* ch = nullptr, CapacityTable* t = nullptr) const {
     InstanceContext x;
     x.graph = &g;
     x.canonical = &c;
     x.plan = &p;
-    x.registry = &r;
+    x.registry = snapshot();
+    x.pipelines = pipelines();
+    x.device = &td->device();
     x.preset = &pr;
     x.resolver = &res;
     x.chooser = ch;
     x.capacities = t;
     return x;
   }
+
+ private:
+  mutable std::shared_ptr<const RegistrySnapshot> frozen_;
+  mutable std::shared_ptr<const Pipelines> warmed_;
+  mutable std::vector<std::shared_ptr<const RegistrySnapshot>> history_;
 };
 
 /// A chain over the test kinds: t.fill, then each (kind, params) reading the one before, then t.encode on the last,
 /// which is the picture; with the cache root on it when asked.
-inline Graph chain(const Registry& r, const std::vector<std::pair<std::string, Params>>& mids, bool cache = false) {
+inline Graph chain(const RegistrySnapshot& r, const std::vector<std::pair<std::string, Params>>& mids, bool cache = false) {
   GraphBuilder b(r);
   NodeRef last = b.add("t.fill", den1());
   for (const auto& [k, p] : mids) last = b.add(k, p, {{Input::of(last)}});
@@ -80,7 +103,7 @@ inline Graph chain(const Registry& r, const std::vector<std::pair<std::string, P
 /// The three-segment graph: fill -> tint (A) -> pool (B, judged); stack [A, B] (S, an accumulator); pool (C, judged,
 /// the picture) -> encode. Its frame unit's segments: [fill, tint, stack step 0, B's pool to its report], [B's consume,
 /// stack step 1, C's pool to its report], [C's consume, the encode].
-inline Graph three_segments(const Registry& r) {
+inline Graph three_segments(const RegistrySnapshot& r) {
   GraphBuilder b(r);
   const NodeRef f = b.add("t.fill", den1());
   const NodeRef a = b.add("t.tint", tint(0.3f), {{Input::of(f)}});

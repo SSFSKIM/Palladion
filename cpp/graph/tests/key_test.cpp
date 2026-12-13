@@ -27,14 +27,14 @@ namespace S = palladion::schema;
 namespace closedform = palladion::reference::closedform;
 using Bytes = std::vector<std::uint8_t>;
 
-const Registry& registry() {
-  static const Registry r = [] {
+const RegistrySnapshot& registry() {
+  static const std::shared_ptr<const RegistrySnapshot> r = [] {
     Registry x;
     register_today_kinds(x);
     register_test_kinds(x);
-    return x;
+    return x.freeze();
   }();
-  return r;
+  return *r;
 }
 
 std::string all(const BuildResult& r) {
