@@ -4537,6 +4537,7 @@ HazardRun runHazardProof(const DeviceOptions& options,
     }
     d->wait(d->mark());
     out.errors = d->errorCount();
+    if (const auto ids = backendOf(*d).validationErrorIds(); !ids.empty()) out.firstId = ids.front();
     return out;
 }
 

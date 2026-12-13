@@ -54,8 +54,8 @@ uint64_t errorsOf(Device& d, const PassGraph& g, const RecordFn& record) {
 TEST(Validation, AFillThenACopyWithoutTheirDependencyIsReported) {
     if (testkit::options().backend != Backend::Vulkan) GTEST_SKIP() << "Khronos validation is Vulkan's";
     const testkit::HazardProof p = testkit::hazardProof(testkit::options());
-    std::printf("[gpu-battery] %s: hazard proof %s (%llu error(s)): %s\n", testkit::executor().c_str(),
-                testkit::hazardProofStateName(p.state), (unsigned long long)p.errors, p.what.c_str());
+    std::printf("[gpu-battery] %s: hazard proof %s (%llu error(s); first id '%s'): %s\n", testkit::executor().c_str(),
+                testkit::hazardProofStateName(p.state), (unsigned long long)p.errors, p.id.c_str(), p.what.c_str());
     EXPECT_EQ(p.state, testkit::HazardProof::Proven) << p.what;
 }
 

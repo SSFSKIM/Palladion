@@ -105,14 +105,16 @@ std::string validationTag(const Device&);
 // Whether validation opened with `options` in this process reports a hazard: it opens one device of its own with
 // `options` and the in-list mutation (permitted for this call alone; no PALLADION_GPU_MUTATIONS needed), records and
 // submits a fill of 4 KiB then a copy of it with their dependency dropped, and closes the device. Vulkan: Proven only
-// when an error counted there is a synchronisation hazard by its message id (SYNC-HAZARD-...), quoted in `what`;
-// NotProven otherwise, `what` saying why (the device did not open, no API validation, no error counted, or an error of
-// another kind, quoted). Metal: NoHazardTracking (Metal 4's debug layer tracks no hazards), `what` the device's
-// validation; that is not a proof. Its limit: it vouches for a device opened with these options in this process; the
-// caller's own device is vouched for by its validationState(), which the caller prints beside this.
+// when the first error counted there is a synchronisation hazard by its message id (`id`, SYNC-HAZARD-...), its text
+// as the driver gave it in `what`; NotProven otherwise, `what` saying why (the device did not open, no API validation,
+// no error counted, or an error of another kind, its id and text quoted). Metal: NoHazardTracking (Metal 4's debug
+// layer tracks no hazards), `what` the device's validation; that is not a proof. Its limit: it vouches for a device
+// opened with these options in this process; the caller's own device is vouched for by its validationState(), which
+// the caller prints beside this.
 struct HazardProof {
     enum State { Proven, NoHazardTracking, NotProven } state = NotProven;
     uint64_t errors = 0;  // counted on the proof's device
+    std::string id;       // the first validation error's message id (Vulkan), empty if none
     std::string what;
 };
 HazardProof hazardProof(const DeviceOptions& options);

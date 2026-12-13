@@ -449,6 +449,17 @@ public:
     // submission; one raised as it closes, after the core has gone (what vkDestroyDevice finds), has nothing to count
     // it and goes to stderr.
     void message(const char* text);
+    // A validation error's message id, kept beside its text (validationErrorIds), before the text is raised.
+    void keepErrorId(const char* id) {
+        std::lock_guard<std::mutex> l(idsM);
+        if (errorIds.size() < 16) errorIds.emplace_back(id);
+    }
+    std::vector<std::string> validationErrorIds() const override {
+        std::lock_guard<std::mutex> l(idsM);
+        return errorIds;
+    }
+    mutable std::mutex idsM;
+    std::vector<std::string> errorIds;  // under idsM
     void raiseNow(const char* text) {
         if (core) return core->raise(text);
         std::lock_guard<std::mutex> l(m);
@@ -596,10 +607,10 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
                                          const VkDebugUtilsMessengerCallbackDataEXT* data, void* user) {
     if (!(sev & VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT) || !data || !data->pMessage) return VK_FALSE;
     std::string text = "vulkan validation: ";
-    // The message id leads (e.g. [SYNC-HAZARD-READ-AFTER-WRITE]), so a reader can tell a hazard from other errors.
-    if (data->pMessageIdName) text += std::string("[") + data->pMessageIdName + "] ";
     text += data->pMessage;
-    static_cast<VkBackend*>(user)->message(text.c_str());
+    auto* b = static_cast<VkBackend*>(user);
+    b->keepErrorId(data->pMessageIdName ? data->pMessageIdName : "");
+    b->message(text.c_str());
     return VK_FALSE;
 }
 

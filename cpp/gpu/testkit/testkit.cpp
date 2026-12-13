@@ -235,6 +235,7 @@ HazardProof hazardProof(const DeviceOptions& options) {
     });
     HazardProof p;
     p.errors = r.errors;
+    p.id = r.firstId;
     const ValidationState& v = r.validation;
     const std::string tag = !v.on() ? std::string("validation off")
                                     : std::string("validation ON (") + (v.api ? "api" : "") + (v.api && v.shader ? ", " : "") +
@@ -249,8 +250,8 @@ HazardProof hazardProof(const DeviceOptions& options) {
     } else if (r.errors == 0) {
         p.what = "validation counted no error on a fill and a copy with no dependency between them (" + tag +
                  "; synchronisation validation off?)";
-    } else if (r.first.find("SYNC-HAZARD") == std::string::npos) {
-        p.what = "the error counted is not a synchronisation hazard: " + r.first;
+    } else if (r.firstId.rfind("SYNC-HAZARD", 0) != 0) {
+        p.what = "the error counted is not a synchronisation hazard (message id '" + r.firstId + "'): " + r.first;
     } else {
         p.state = HazardProof::Proven;
         p.what = r.first;

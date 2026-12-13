@@ -236,6 +236,7 @@ TEST(HazardProof, OnTheTraceDeviceItIsNotProvenOrHasNoHazardTrackingAndTheGuardS
     const testkit::HazardProof v = testkit::hazardProof(testkit::options());
     EXPECT_EQ(v.state, testkit::HazardProof::NotProven);
     EXPECT_NE(v.what.find("no API validation"), std::string::npos) << v.what;
+    EXPECT_TRUE(v.id.empty()) << v.id;
     setenv("PALLADION_GPU_EXECUTOR", "trace-apple", 1);
     const testkit::HazardProof a = testkit::hazardProof(testkit::options());
     EXPECT_EQ(a.state, testkit::HazardProof::NoHazardTracking) << a.what;

@@ -387,6 +387,9 @@ public:
     virtual uint64_t submissionTimingWork() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
+    // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
+    // pMessageIdName; empty elsewhere): the error's text stays as the driver gave it, its id a field beside it.
+    virtual std::vector<std::string> validationErrorIds() const { return {}; }
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
     // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
     // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread).
@@ -488,6 +491,7 @@ struct HazardRun {
     ValidationState validation;         // as the device reported it
     uint64_t errors = 0;         // counted on the device by the run
     std::string first;           // the first error's text (the submission's failure), if any
+    std::string firstId;         // the first validation error's message id, where the backend gives one
 };
 HazardRun runHazardProof(const DeviceOptions& options,
                          const std::function<std::unique_ptr<Device>(const DeviceOptions&, std::string*)>& open);
