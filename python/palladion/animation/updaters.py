@@ -716,7 +716,7 @@ class _UpdaterItem(ManimAnimation):
 
     def _text(self) -> str:
         """The item as the author writes it."""
-        args = [repr(self.mobject)] + ([_code_name(self.update_function)] if self.update_function else [])
+        args = [repr(self.mobject)] + ([_code_name(self.update_function)] if self.update_function is not None else [])
         return f"{type(self).__name__}({', '.join(args)})"
 
 
@@ -2118,7 +2118,7 @@ class _Clock:
             return none
         if isinstance(p, Sequential):
             before = [self.length(y) for y in kids[:i]]
-            if any(n is None for n in before):
+            if any(n is None or y._at is not None for n, y in zip(before, kids)):  # a pin's hold: not fixed
                 return none
             start = at + sum(before, Fraction(0))
         elif isinstance(p, Parallel):
@@ -2194,7 +2194,10 @@ class _Clock:
         """`x`'s length in seconds where the tree fixes it, as the compile lays it: a leaf's
         fixed beat (`fixed_flicks`), a `Succession`'s whole frames, and a lagged group with
         branches to the end of the last (its beat on its clock's whole frames, a member on
-        an interval of its own, a Succession at its lag)."""
+        an interval of its own, a Succession at its lag). None for a `Sequential` or
+        `Parallel` with a pinned child (`.at`): the implicit hold before the pin, which the
+        solve sizes (the compile's module docstring), can lengthen it, so no order is taken
+        as proved from it (the hold checks then ask the solved frames, or cannot tell)."""
         from palladion.core import timing as T
         from palladion.timeline.animation import Animation, Parallel, Sequential, played
         from palladion.timeline.composition import AnimationGroup, Succession
@@ -2203,7 +2206,10 @@ class _Clock:
         if x._until is not None:
             return None
         if isinstance(x, (Sequential, Parallel)):
-            parts = [self.length(y) for y in self._children(x)]
+            kids = self._children(x)
+            if any(y._at is not None for y in kids):  # its implicit hold, which the solve sizes, ends it
+                return None
+            parts = [self.length(y) for y in kids]
             if any(n is None for n in parts):
                 return None
             if isinstance(x, Sequential):
@@ -2322,23 +2328,32 @@ _PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
 _MANIM_CLOCK = ("Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call "
-                "this build does not write for updaters. Build the scene without frame_clock='manim'.")
+                "this build does not write for updaters. Build the scene without frame_clock='manim'")
 
 
-def _refuse_frame_clock(items, handles) -> None:
+def _refuse_frame_clock(compiler, items, handles) -> None:
     """Under `Scene(frame_clock="manim")`, every updater, attached by a call on a handle or
     by an updater item (`AddUpdater`, `RemoveUpdater`, `ClearUpdaters`), is refused: Manim's
     frame loop steps an updater by zero at each play's first frame and calls it at each
     boundary, which no step clip here writes, so an updater attached by a call over two
     waits would draw a step ahead of the release from the second wait on
     (`updater_manim_clock.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
-    Names the first in Manim's update order: a call on a handle, else the first item."""
+    Names the first in Manim's update order: a call on a handle, else the first item. The
+    default clock refuses a `Wait(frozen_frame=...)` (`Compiler._check_frame_clock`), so
+    where the scene has one the remedy drops that too, naming each by site: applied as
+    worded, it builds."""
+    from palladion.timeline.animation import Wait
+
+    frozen = [it for it in compiler.items if isinstance(it, Wait) and it.frozen_frame is not None]
+    remedy = _MANIM_CLOCK + (
+        f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at "
+        f"{_and([_where(w.site) if w.site is not None else 'an unknown line' for w in frozen])}." if frozen else ".")
     for h in handles:
         for e in _events(h):
             if e.kind == "add":
-                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {_MANIM_CLOCK}")
+                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {remedy}")
     for it in items:
-        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {_MANIM_CLOCK}")
+        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {remedy}")
 
 
 def plan(compiler, handles) -> None:
@@ -2355,7 +2370,7 @@ def plan(compiler, handles) -> None:
     if not items and not any(h.__dict__.get(_LOG) for h in handles):
         return
     if compiler.frame_clock == "manim":
-        _refuse_frame_clock(items, handles)
+        _refuse_frame_clock(compiler, items, handles)
     clock = _Clock(compiler)
     for it in items:
         _placed(clock, it)
@@ -3208,6 +3223,19 @@ def _later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
     return fa is not None and fb is not None and fa > fb
 
 
+def _resumed(clock: _Clock, at: _Pt, gaps: list) -> _Pt:
+    """Where `_between` resumes the write held to `at`: past every gap (`_gaps`) proved to
+    start no later than the instant reached and to end after it, overlapping or adjacent, so
+    the end of the uninterrupted run of gaps that holds it. A gap the tree does not order
+    against that instant is not taken (the resume stays earlier: refused, never built)."""
+    for _ in range(len(gaps) + 1):
+        nxt = next((b for a, b, _ in gaps if clock.le(a, at) and not clock.le(b, at)), None)
+        if nxt is None:
+            break
+        at = nxt
+    return at
+
+
 def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> None:
     """A stateful write (`_Planned.stateful`) split around a holder whose suspension the
     release ends later than this build does: frozen copies (`_kind`), and under live copies a
@@ -3226,14 +3254,16 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
     it, and matches the release per frame but for the named zero step at a wait's entry (the
     same runs, cases (c-ii), (live-ii) and (dropped-ii)). A hold of no frame (`Compiler.brief`)
     alone in its play still takes a frame in Manim and none here, so its remedy plays it on its
-    own with a run time of at least one frame, which matches the same way (case (brief-1f)).
-    A stateless write is right again
-    from the play's end and builds (this module's named differences)."""
+    own with a run time of one frame, the duration the release run tested, which matches the
+    same way (case (brief-1f)). The build's resume is where `_between` resumes the write, past
+    every gap that holds it uninterrupted from the holder's (`_resumed`): a holder inside a
+    longer holder's gap is held to that gap's end. A stateless write is right again from the
+    play's end and builds (this module's named differences)."""
     if not pw.stateful:
         return
     for g, giv in [*pw.splits, *pw.dropped]:  # frozen copies and the live plays' holds and drops
         ends = [b for _, b, items in gaps if any(x is g for x in items)]
-        built = ends[-1] if ends else _Pt(g, "end", giv)
+        built = _resumed(clock, ends[-1] if ends else _Pt(g, "end", giv), gaps)
         finish = _release_finish(compiler, clock, g)
         if finish is not None and _no_later(compiler, clock, finish, built):
             continue
@@ -3244,7 +3274,7 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: s
             if not _later(compiler, clock, finish, built):
                 where += f", an instant this build cannot order against the end of {_play(g)}"
         if id(giv) in compiler.brief:  # a hold of no frame: alone in its play, Manim still draws it a frame
-            remedy = (f"Play {_play(g)} at {_where(g.site)} on its own, with a run time of at least one frame "
+            remedy = (f"Play {_play(g)} at {_where(g.site)} on its own, with a run time of one frame "
                       f"({Fraction(1) / Fraction(compiler.s.frame_rate)} s).")
         else:
             remedy = f"Put {_play(g)} at {_where(g.site)} in a play of its own, a child of the scene's root Sequential."

@@ -2695,7 +2695,7 @@ def test_a_hold_of_no_frame_beside_a_longer_member_is_refused_and_the_remedy_bui
     end, from which Manim's zero step at the wait's entry, a named difference, keeps it a frame
     behind."""
     with pytest.raises(UpdaterRefused, match=_short_text(remedy=(
-            "Play AnimationGroup at @ on its own, with a run time of at least one frame (1/10 s)."))):
+            "Play AnimationGroup at @ on its own, with a run time of one frame (1/10 s)."))):
         _short_scene(lambda x_, y: _short(x_, y, AnimationGroup(Wait(0.01), group=x_))).to_wire()
     ev = golden.Evaluated(pld_ir, _short_scene(lambda x_, y: Sequential(
         AnimationGroup(Wait(0.01), group=x_, run_time=0.1), y.animate(run_time=2).shift(C.RIGHT), Wait(1))), tmp_path)
@@ -2706,11 +2706,14 @@ def test_a_hold_of_no_frame_beside_a_longer_member_is_refused_and_the_remedy_bui
 
 @pytest.mark.parametrize("shape", ["as long as its play", "ending its play after a wait", "anchored to the play's end",
                                    "its own play"])
-def test_a_frozen_holder_that_ends_its_play_builds(suspending, pld_ir, shape):
+def test_a_frozen_holder_that_ends_its_play_builds(suspending, request, shape):
     """A frozen holder that ends with its play is finished where this build resumes the step:
     a group given the play's length (case (c-i), which matches the release frame for frame), a
-    group after a wait that ends the play, one anchored to end with it (the solve proves it),
-    and one in a play of its own. Each builds."""
+    group after a wait that ends the play, one anchored to end with it (the solve proves it,
+    so that one needs `pld-ir`), and one in a play of its own. Each builds; with no anchor in
+    the play, on a checkout with no solver too."""
+    if shape == "anchored to the play's end":
+        request.getfixturevalue("pld_ir")
     g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
     timeline_of = {
         "as long as its play": lambda x, y: _short(x, y, AnimationGroup(Indicate(x, run_time=1), run_time=2)),
@@ -2761,6 +2764,38 @@ def test_a_frozen_holder_whose_end_this_build_cannot_order_against_its_plays_is_
         _short_scene(timeline_of).to_wire()
 
 
+def _pinned_play(holder, route, request, monkeypatch):
+    """The scene of finding 1: x carries `_advance` (a stateful write of x, or through the
+    argument of w), `holder` ("frozen": `AnimationGroup(Wait(1), group=x)`; "live":
+    `Indicate(x, run_time=1)`) beside `Wait(1).at(1)`, whose implicit hold ends the play at
+    2 s, then a wait. `route` "solve" needs the solver; "windows" has none."""
+    from palladion.timeline import solve
+
+    if route == "solve":
+        request.getfixturevalue("pld_ir")
+    else:
+        monkeypatch.setattr(solve, "tool", lambda: None)
+    x_, y, hs = _live("argument" if holder == "dropped" else "captured")
+    g = AnimationGroup(Wait(1), group=x_) if holder == "frozen" else Indicate(x_, run_time=1)
+    return scene(*hs, timeline=Sequential(Parallel(g, Wait(1).at(1)), Wait(1)))
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+@pytest.mark.parametrize("holder", ["frozen", "live", "dropped"])
+def test_a_holder_beside_a_pinned_sibling_that_ends_its_play_later_is_refused(suspending, holder, route, request,
+                                                                             monkeypatch):
+    """A pinned sibling's implicit hold ends the play at 2 s, where Manim resumes the
+    updater (R3), while the holder ends at 1 s: the tree's length of the play, which leaves
+    the hold out, proves nothing. With the solve its frames tell the two ends apart; with
+    none (the windows route) this build cannot order them. Refused on both routes, frozen,
+    live-held and live-dropped alike, never resuming at 1 s."""
+    g = "AnimationGroup" if holder == "frozen" else "Indicate"
+    written = "<Dot key='w'>" if holder == "dropped" else "<Dot key='x'>"
+    unordered = "" if route == "solve" else f", an instant this build cannot order against the end of {g}"
+    with pytest.raises(UpdaterRefused, match=_short_text(g, unordered=unordered, written=written)):
+        _pinned_play(holder, route, request, monkeypatch).to_wire()
+
+
 def _live(write):
     """x carries `_advance`, a stateful write of `write` ("captured": x itself through a
     closure; "argument": `m.other`, the Dot w), under `Indicate(x, run_time=1)` beside y's
@@ -2806,6 +2841,36 @@ def test_a_stateful_write_split_around_a_live_play_shorter_than_its_play_is_refu
     release = [0.0] * 11 + [round(0.1 * k, 4) for k in range(1, 20)]  # (live-ii), (dropped-ii), t 0.0 .. 2.9
     assert [round(x(ev, key, k), 4) for k in range(30)] == release
     assert x(ev, key, 30) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
+
+
+@pytest.mark.parametrize("case", ["brief beside a long holder", "dropped beside a long holder"])
+def test_a_short_hold_inside_a_longer_gap_builds_resuming_where_the_release_does(suspending, monkeypatch, case):
+    """A holder whose own suspension ends early, inside the gap of a longer holder of x in the
+    same play: a hold of no frame (no span of its own) beside `AnimationGroup(Wait(2),
+    group=x)`, and a write through the argument dropped under `Indicate(x, run_time=1)` beside
+    the same frozen holder. The longer gap holds the write to 2 s, the play's end, where Manim
+    resumes the updater (R3): the build resumes there too. Each builds, its one clip from 2 s
+    (cases (overlap-brief) and (overlap-dropped) of
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out`: the release
+    holds w from 0.0 to 2.0 s; their frames against this build's await `holder_ends_build.out`
+    with a `pld-ir`)."""
+    spans = []
+    real = updaters._span
+
+    def span(compiler, clock, a, b, fn):
+        spans.append((clock.time(a), clock.time(b)))
+        return real(compiler, clock, a, b, fn)
+
+    monkeypatch.setattr(updaters, "_span", span)
+    if case.startswith("brief"):
+        x_ = dot("x")
+        x_.add_updater(_advance)
+        hs = [x_]
+    else:
+        x_, _, hs = _live("argument")
+    short = AnimationGroup(Wait(0.01), group=x_) if case.startswith("brief") else Indicate(x_, run_time=1)
+    scene(*hs, timeline=Sequential(Parallel(short, AnimationGroup(Wait(2), group=x_)), Wait(1))).to_wire()
+    assert spans == [(2, 3)]
 
 
 def test_a_captured_follower_split_around_a_live_play_shorter_than_its_play_builds(suspending, steps):
@@ -2872,6 +2937,31 @@ def test_an_updater_under_manims_frame_clock_is_refused_and_the_remedy_builds(em
     build().to_wire()
 
 
+@pytest.mark.parametrize("waits", [1, 2])
+def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worded(emitting, waits):
+    """Under Manim's frame clock with a `Wait(frozen_frame=False)`, the default clock refuses
+    the argument (`Compiler._check_frame_clock`), so the remedy drops both: the option and
+    each Wait's `frozen_frame=...`, by site. The scene as the remedy words it builds (its frames
+    are not claimed to be the release's: this build's limit is what the refusal states)."""
+
+    def build(frozen, **clock):
+        d, move = dot("d"), mover()
+        d.add_updater(move)
+        s = Scene(fps=FPS, **clock)
+        s.add(d)
+        kw = {"frozen_frame": False} if frozen else {}
+        s.timeline = Sequential(Wait(0.5), *[Wait(0.5, **kw) for _ in range(waits)])
+        return s
+
+    sites = "the Wait at @" if waits == 1 else "each Wait at @ and @"
+    text = _site("the updater move on <Dot key='d'> would run under Manim's frame clock (frame_clock='manim'), whose "
+                 "zero steps, boundary calls and first-frame call this build does not write for updaters. Build the "
+                 f"scene without frame_clock='manim', and drop frozen_frame=... from {sites}.")
+    with pytest.raises(UpdaterRefused, match=text):
+        build(True, frame_clock="manim").to_wire()
+    build(False).to_wire()
+
+
 @pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
 def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_builds(emitting, by):
     """A removal item is refused under Manim's frame clock all the same, with no attachment
@@ -2892,14 +2982,58 @@ def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_bu
     build().to_wire()
 
 
-def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):
+@pytest.mark.parametrize("truth", ["false", "raising"])
+def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emitting, truth):
+    """An updater item names its function by whether one is given, never by its truth: a
+    callable object that is false, or whose `__bool__` raises, is still named in the
+    refusal."""
+
+    class Step:
+        __name__ = "step"
+
+        def __call__(self, m):
+            pass
+
+        def __bool__(self):
+            if truth == "raising":
+                raise TypeError("no truth")
+            return False
+
+    d = dot("d")
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    s.timeline = Sequential(Wait(0.5), RemoveUpdater(d, Step()), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match=_manim_clock("RemoveUpdater(<Dot key='d'>, step) at @ changes "
+                                                          "<Dot key='d'>'s updaters under")):
+        s.to_wire()
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending, route, request, monkeypatch):
     """Holds of a fixed length that rounds to no frames are no suspension, which the
-    compile leaves out; under an anchored parent their times are not known here, and the
-    scene builds all the same."""
+    compile leaves out, so neither is refused as a hold this build places none over. Under
+    an anchored parent the tree fixes no time: with the solve, the solved frames prove each
+    hold's end no earlier than its play's, and the scene builds; with no solver (the windows
+    route), the short-hold check cannot order the two and refuses, saying so."""
+    from palladion.timeline import solve
+
+    if route == "solve":
+        request.getfixturevalue("pld_ir")
+    else:
+        monkeypatch.setattr(solve, "tool", lambda: None)
     e = dot("e")
     e.add_updater(mover())
-    scene(e, timeline=Sequential(Wait(1), Parallel(_holding(e, 0.01), _holding(e, 0.01)).at(1),
-                                 Wait(0.5))).to_wire()
+    s = scene(e, timeline=Sequential(Wait(1), Parallel(_holding(e, 0.01), _holding(e, 0.01)).at(1), Wait(0.5)))
+    if route == "solve":
+        s.to_wire()
+        return
+    with pytest.raises(UpdaterRefused, match=_site(
+            "the updater move, attached to <Dot key='e'> at @, steps <Dot key='e'>'s translation from state it "
+            "carries from frame to frame, and AnimationGroup at @ holds <Dot key='e'>'s updaters, which Manim "
+            "resumes only at the end of Parallel at @, an instant this build cannot order against the end of "
+            "AnimationGroup: this build does not yet place the updater's suspension where Manim ends it. Play "
+            "AnimationGroup at @ on its own, with a run time of one frame (1/10 s).")):
+        s.to_wire()
 
 
 def test_brief_holds_by_their_compiled_length_are_no_holds(suspending):
