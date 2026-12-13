@@ -75,7 +75,7 @@
   "refused": "ModelStopped"
  },
  "gen0048": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0052": {
   "refused": "NotImplementedError"
@@ -711,7 +711,7 @@
   "rejected": true
  },
  "gen0484": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0487": {
   "refused": "ModelStopped"
@@ -862,7 +862,7 @@
   "presence": 0
  },
  "gen0593": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0595": {
   "refused": "SilentRemover"
