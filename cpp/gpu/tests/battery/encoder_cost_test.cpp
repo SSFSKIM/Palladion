@@ -1,12 +1,15 @@
 // What an encoder boundary costs (the plan's M3 item "What a native pass's own encoder costs on Metal"; the encoder
-// table's rows 4, 6 and 7). Three arms, each a pair of graphs doing the same work, one with boundaries and one without:
+// table's rows 4, 6 and 7). Four arms, each a pair of graphs doing the same work, one with boundaries and one without:
 //  - same-target render: 8 full-target draws blending over one target, as 8 Render passes (each loads what the last
 //    stored, the first clears; each stores) against one HAND-WRITTEN Render pass of the 8 draws (clears, stores once),
 //    at 1920x1080 and 3840x2160, an RGBA16F colour target alone and with a Depth32Float target;
 //  - Native compute: 32 small dispatches, every second one in a Native pass of its own (the layer's own dispatch
 //    recorded into the Native pass's encoder, detail::dispatchInNativePass), against the same 32 as Compute passes,
 //    which share one encoder; each writes a slot of its own, so neither form has a barrier;
-//  - timestamps: 16 small dispatches with a Timestamp pass between each pair, against none.
+//  - timestamps: 16 small dispatches with a Timestamp pass between each pair, against none;
+//  - list boundaries: the same 32 small Compute passes cut into K lists of one segment (K = 8 and 32), against one
+//    list; each list is a command buffer of its own (Metal: with its allocator and argument table; Vulkan: from the
+//    list's set), all submitted together; each pass writes a slot of its own, so no list boundary needs a barrier.
 // It does NOT measure a merged derivation (the single render pass is written by hand: the figure is what the store and
 // load cost, not what a derivation that merged passes would record) nor a render pass suspended and resumed across
 // command buffers. Only the battery's marked kernels, on an unmutated device, nothing indirect.
@@ -129,8 +132,9 @@ Arm renderArm(Pipeline* blend, uint32_t w, uint32_t h, bool depth, bool passes) 
 constexpr uint32_t kComputeThreads = 4096;  // "small": 64 groups of csWrite
 
 // `count` dispatches of csWrite, each writing a slot of its own: with `native`, every second one in a Native pass; with
-// `timestamps`, a Timestamp pass after each but the last.
-Arm computeArm(Pipeline* write, uint32_t count, bool native, bool timestamps) {
+// `timestamps`, a Timestamp pass after each but the last; cut into `lists` lists of as many passes each (it divides
+// the passes), all in one segment.
+Arm computeArm(Pipeline* write, uint32_t count, bool native, bool timestamps, uint32_t lists = 1) {
     Builder b;
     std::vector<uint32_t> slots;
     for (uint32_t i = 0; i < count; ++i) slots.push_back(b.scratch(kComputeThreads * 4));
@@ -141,8 +145,10 @@ Arm computeArm(Pipeline* write, uint32_t count, bool native, bool timestamps) {
         kind.push_back(isNative ? 1 : 0);
         if (timestamps && i + 1 < count) b.timestamp(), kind.push_back(2);
     }
+    std::vector<uint32_t> starts;
+    for (uint32_t l = 1; l < lists; ++l) starts.push_back(uint32_t(kind.size()) / lists * l);
     Arm arm;
-    arm.graph = b.build();
+    arm.graph = b.lists(starts).build();
     arm.record = [write, kind](List& l, uint32_t p, Frame&) {
         if (kind[p] == 2) return l.timestamp(p);
         PassEncoder* e = kind[p] == 1 ? l.native(p, NativeSafety::MutationSafe) : l.compute(p);
@@ -186,12 +192,17 @@ TEST(EncoderCostShape, EachArmCompletesWithNoErrorUnderValidation) {
             const Arm a = computeArm(write.get(), 16, false, ts);
             EXPECT_TRUE(runTimed(*d, a.graph, a.record).ok) << (ts ? "timestamps" : "none");
         }
+    for (uint32_t lists : {32u, 8u}) {
+        const Arm a = computeArm(write.get(), 32, false, false, lists);
+        ASSERT_EQ(a.graph.lists.size(), lists);
+        EXPECT_TRUE(runTimed(*d, a.graph, a.record).ok) << lists << " lists";
+    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 // ---- The cost run ---------------------------------------------------------------------------------------------------
 
-TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutValidation) {
+TEST(EncoderCost, SameTargetRenderNativeComputeTimestampAndListBoundariesWithoutValidation) {
     const char* v = std::getenv("PALLADION_GPU_COST");
     if (!v || std::string(v) != "1") GTEST_SKIP() << "the cost run: PALLADION_GPU_COST=1 (run_battery.sh)";
     DeviceOptions o = testkit::options();
@@ -288,6 +299,30 @@ TEST(EncoderCost, SameTargetRenderNativeComputeAndTimestampBoundariesWithoutVali
                             "form"
                           : " (an in-command-buffer timestamp and its barrier: the form Metal's figure bounds)",
                     runs);
+    }
+
+    {
+        constexpr uint32_t count = 32;
+        const Arm one = computeArm(write.get(), count, false, false, 1);
+        const Figures fb = measure(*d, one.graph, one.record, warm, runs);
+        ASSERT_TRUE(fb.ok) << "one list";
+        for (uint32_t lists : {8u, 32u}) {
+            const Arm a = computeArm(write.get(), count, false, false, lists);
+            const Figures fa = measure(*d, a.graph, a.record, warm, runs);
+            ASSERT_TRUE(fa.ok) << lists << " lists";
+            const uint32_t boundaries = lists - 1;
+            std::printf("[gpu-battery] %s; encoder cost, list boundaries: (a) %u Compute passes of %u threads in %u "
+                        "lists of %u, one segment (%u command buffers, %s): GPU %.3f ms, wall %.3f ms, record %.3f ms; "
+                        "(b) the same %u in one list: GPU %.3f ms, wall %.3f ms, record %.3f ms; per boundary, "
+                        "(a - b) / %u: GPU %.4f ms, wall %.4f ms, record %.4f ms; no barrier in either (medians of "
+                        "%u)\n",
+                        tag.c_str(), count, kComputeThreads, lists, count / lists, lists,
+                        metal ? "each with its allocator and argument table, committed together"
+                              : "each from its list's set, submitted together",
+                        fa.gpuMs, fa.wallMs, fa.recordMs, count, fb.gpuMs, fb.wallMs, fb.recordMs, boundaries,
+                        (fa.gpuMs - fb.gpuMs) / boundaries, (fa.wallMs - fb.wallMs) / boundaries,
+                        (fa.recordMs - fb.recordMs) / boundaries, runs);
+        }
     }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
