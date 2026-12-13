@@ -1224,9 +1224,9 @@ def _off_grid():
     return s, group
 
 
-def _outcome(make):
+def _outcome(make, arm=None):
     try:
-        return ("built", make().to_wire())
+        return ("built", make()._to_wire(arm))
     except Exception as e:  # noqa: BLE001 - a refusal is an outcome
         return (type(e).__name__, str(e))
 
@@ -1257,8 +1257,12 @@ def test_a_play_the_solve_places_out_of_its_own_order_stops_presence_by_name_and
                                "frames: begin 0, ")
     solved = _outcome(lambda: _off_grid()[0])
     assert solved[0] == "built", solved
+    # the stop draws the scene by the tree's presence, so the solved outcome is the tree's
+    # (`listpresence.TREE`) windows-route outcome, byte for byte; on the windows route the model
+    # decides the scene (it sees no contradiction there) and draws it (C3 AD17 stage C)
+    assert solved == _outcome(lambda: _off_grid()[0], LP.TREE)
     monkeypatch.setattr(solve, "tool", lambda: None)
-    assert _outcome(lambda: _off_grid()[0]) == solved
+    assert _outcome(lambda: _off_grid()[0], LP.TREE) == solved
 
 
 def test_a_scene_the_solve_places_in_order_never_takes_the_trees_order(monkeypatch, needs_solver) -> None:

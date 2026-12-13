@@ -1,15 +1,15 @@
-"""The supported examples' packages are trunk's (C3 AD17, stage A): the scene-list model runs
-in every compile and changes no package byte on the default path.
-
-Each scene of examples/SUPPORTED is compiled as the examples job builds it (from the
-repository's root: a wire's sites name files from the working directory) and its wire is
-compared with the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
-same five), by digest (a package is `pld-ir build` of the wire and the blobs it names, so
-equal wires are equal packages), and with its own wire with
-the model never run (`listpresence.TREE_ONLY`). The digests were taken on linux; a platform
-without its own is compared with the tree-only wire alone. Measuring needs `pld-measure`
+"""The supported examples' packages (C3 AD17): each scene of examples/SUPPORTED is compiled as
+the examples job builds it (from the repository's root: a wire's sites name files from the
+working directory). Its wire on the tree's presence (`listpresence.TREE`, the default before
+stage C) is byte-equal to its wire with the model never run (`listpresence.TREE_ONLY`) and,
+by digest, to the one the base f5d13d3a0 wrote (trunk 3e7931fa, which it merged, writes the
+same five; a package is `pld-ir build` of the wire and the blobs it names, so equal wires are
+equal packages); its default wire (the scene-list model's arm since stage C) is compared with
+the digest stage C took. The digests were taken on linux; a platform without its own is
+compared with the tree-only wire alone. Measuring needs `pld-measure`
 (PALLADION_REQUIRE_TYPESET_TOOL) and a narrated example its speech in the local blob store
-(the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why."""
+(the gate's `ci/blobs/k9.json`); without them the example is skipped, naming why. (The
+docstring's length keeps `_wire`'s call on WIRE_LINE.)"""
 
 from __future__ import annotations
 
@@ -55,6 +55,21 @@ TRUNK = {
 }
 
 
+# sha256 of each scene's default wire since C3 AD17's stage C (the scene-list model's arm draws
+# all five: the solve orders foundation_seams' FadeIn against its SpringTo), taken on linux with
+# the same rule; every frame of all five evaluates equal to the tree's (`pld-ir keys`: view,
+# tier1 and overlay at every frame), so no picture of a supported example moved.
+MODEL = {
+    "linux": {
+        "foundation_seams": "6e1db4d5366fc440fd950998ffecec6e8d20dd9e74e7c3d480e15c80cc8d7e7f",
+        "expr_surface": None,  # follows the host's BLAS kernel (the note above TRUNK)
+        "vertex_form": "c0fd565ddc745a63a707df49bba4b899f50797c9da3ea17e3f4663acc6af58a9",
+        "circle_area": "80927385dd9917f335c5c4ecaf33cce15d5d19a7934a453c9bcd1597cbb03271",
+        "camera_pixels": "46c66a5851b46e6644b959a4a7d0674ea85d4eccc93d1ce15ce47723e396f896",
+    },
+}
+
+
 def _scene(script: Path):
     """The example's scene: its module's `scene`, else what its `build()` returns."""
     ns = runpy.run_path(str(script), run_name="supported_example")
@@ -81,7 +96,8 @@ def test_the_wire_is_taken_on_the_line_the_digests_were() -> None:
 
 
 def test_every_supported_example_is_listed() -> None:
-    assert set(NAMES) == set(TRUNK["linux"]), "a scene added to examples/SUPPORTED needs its trunk digest here"
+    assert set(NAMES) == set(TRUNK["linux"]) == set(MODEL["linux"]), \
+        "a scene added to examples/SUPPORTED needs its trunk digest here"
 
 
 @pytest.mark.parametrize("name", NAMES)
@@ -95,11 +111,14 @@ def test_a_supported_example_compiles_to_trunks_wire(name, measured, monkeypatch
         default = _wire(_scene(script), None)
     except UnboundSpeech as e:
         pytest.skip(f"{name}: its speech is not in the local blob store (ci/blobs/k9.json): {e}")
-    tree = _wire(_scene(script), LP.TREE_ONLY)
-    assert default == tree, f"{name}: the model's run changed the default wire"
+    tree, only = _wire(_scene(script), LP.TREE), _wire(_scene(script), LP.TREE_ONLY)
+    assert tree == only, f"{name}: the model's run changed the tree's wire"
     platform = "linux" if sys.platform.startswith("linux") else sys.platform
+    from .base_outcomes import versionless
+
     want = TRUNK.get(platform, {}).get(name)
     if want is not None:
-        from .base_outcomes import versionless
-
-        assert hashlib.sha256(versionless(default)).hexdigest() == want, f"{name}: not trunk's wire"
+        assert hashlib.sha256(versionless(tree)).hexdigest() == want, f"{name}: the tree's wire is not trunk's"
+    want = MODEL.get(platform, {}).get(name)
+    if want is not None:
+        assert hashlib.sha256(versionless(default)).hexdigest() == want, f"{name}: not the model's wire at stage C"

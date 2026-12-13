@@ -29,7 +29,12 @@ def test_a_row_drawn_as_manim_draws_it_matches_at_every_boundary() -> None:
 
 
 def test_a_source_another_group_still_holds_is_a_difference_in_presence() -> None:
-    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"])
+    """On the tree's presence: the model's arm, the default, draws `p` as Manim does
+    (`test_listpresence`)."""
+    from palladion.timeline.listpresence import TREE
+
+    scene = LD.scene_of(CASES["row9"])
+    (_, _, _, w0, g0), (_, kind, _, w, g) = LD.compare(CASES["row9"], scene, scene._to_wire(TREE))
     assert LD.kind_of(g0, w0) == "match"
     assert kind == "end" and LD.kind_of(g, w) == "presence" and "p" in w and "p" not in g
 

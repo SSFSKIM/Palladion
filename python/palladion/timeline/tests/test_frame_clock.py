@@ -3004,7 +3004,9 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
     shape and play of refused_default.py (a group in a group, either way and of either kind, a library
     composite in a group, a Succession with a remover before its last member, Blink, a short reader before a
     writer of what it reads) is refused under the option and builds on the default clock a wire equal, schema
-    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137)."""
+    version aside, to the base's (refused_default.out: the branch's merge base with main, 1a07ae137), drawn by
+    the tree's presence (`listpresence.TREE`: the base's default; since C3 AD17's stage C the default is the
+    scene-list model's arm, under which each builds too)."""
     import runpy
     import subprocess
     import sys
@@ -3017,12 +3019,20 @@ def test_the_shapes_refused_under_the_option_build_on_the_default_clock_as_on_th
             name, digest = line[len("base-1a07ae137 "):].rsplit(": ", 1)
             base[name] = digest
     # run as the .out was made: the script from the repository's root (a wire's sites name files from there)
-    out = subprocess.run([sys.executable, "-B", str(rel), "now"], cwd=root, capture_output=True, text=True, check=True)
+    tree = ("import runpy, sys\n"
+            "import palladion.timeline.compile as C, palladion.timeline.listpresence as LP\n"
+            "init = C.Compiler.__init__\n"
+            "C.Compiler.__init__ = lambda self, scene, arm=None, **kw: init(self, scene, LP.TREE if arm is None "
+            "else arm, **kw)\n"
+            f"sys.argv = [{str(rel)!r}, 'now']\n"
+            f"runpy.run_path({str(rel)!r}, run_name='__main__')\n")
+    out = subprocess.run([sys.executable, "-B", "-c", tree], cwd=root, capture_output=True, text=True, check=True)
     for line in out.stdout.splitlines():
         name, digest = line[len("now "):].rsplit(": ", 1)
         here[name] = digest
     assert here == base
     for name, s in runpy.run_path(str(RUNS / "refused_default.py"))["shapes"]():
+        s.to_wire()  # builds on the default clock, on the default arm
         s.frame_clock = "manim"
         with pytest.raises(NotImplementedError):
             s.to_wire()

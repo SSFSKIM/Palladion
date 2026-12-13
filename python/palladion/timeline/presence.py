@@ -495,7 +495,7 @@ class PresenceMixin:
                     c.visible = 0.0
         model = self.model_verdicts
         if arm not in (None, listpresence.TREE_ONLY, listpresence.TREE) and model is not None and model.stop is None:
-            self._model_presence(model, arm, events, own, targets, removed, after)
+            self._model_presence(model, arm, events, own, targets, removed, after, band_of)
         else:  # the tree's: a scene the model does not decide (a stop) is drawn by it throughout
             for nid in own:
                 self.write_presence(targets[nid], events[nid].events, nid in removed)
@@ -504,7 +504,8 @@ class PresenceMixin:
             self.placement_ranks(placements)
         self.core.root.add(*self.presence_trackers)
 
-    def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict) -> None:
+    def _model_presence(self, model, arm, events: dict, own: dict, targets: dict, removed: set, after: dict,
+                        band_of: dict | None = None) -> None:
         """The model's arm (C3 AD17, design M): every top node the model names is on screen
         where the model's lists draw it at each boundary (`listpresence.Step`), except from
         the set-up of the leaf that replaces it (its play's start, or a lagged group's frame
@@ -585,9 +586,9 @@ class PresenceMixin:
             if evs:
                 self.write_presence(target, evs, True)
         self.paint_order({}, after)  # the root's order, as the tree's: the ranks the arm writes decide
-        arm.write_order(self, self._model_order(model, events, named, after))
+        arm.write_order(self, self._model_order(model, events, named, after, band_of or {}))
 
-    def _model_order(self, model, events: dict, named: dict, after: dict) -> ModelOrder:
+    def _model_order(self, model, events: dict, named: dict, after: dict, band_of: dict | None = None) -> ModelOrder:
         """The paint order before the timeline and at each boundary (`_model_presence`):
         the model's, with each top node it does not name inserted from the boundary where
         a play brings it on, after the node whose slot it takes (directly after it and the
@@ -642,8 +643,17 @@ class PresenceMixin:
                 while at < len(seq) and anchor.get(id(seq[at])) is a:
                     at += 1
                 seq.insert(at, c)
+            for nid, (n, owner) in (band_of or {}).items():  # a part's target paints directly above its owner,
+                # where Manim's replace puts it among the owner's members (the tree's `_band`; a named difference)
+                if nid in named and any(x is n for x in seq) and any(x is owner for x in seq):
+                    seq.remove(n)
+                    at = next(i for i, x in enumerate(seq) if x is owner) + 1
+                    seq.insert(at, n)
             out.steps.append((s, seq))
         band = {id(n): n for n in named.values()}
+        for nid, (_, owner) in (band_of or {}).items():  # one in an owner's slot (a part's target): the owner's
+            if nid in band:
+                band[nid] = owner
         for c in active:
             band[id(c)] = anchor.get(id(c), c)  # one in an owner's slot orders by the owner's z_index
         out.band = band

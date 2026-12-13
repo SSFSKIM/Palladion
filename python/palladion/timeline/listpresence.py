@@ -288,6 +288,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
 
     arm = getattr(compiler, "arm", None) not in (None, TREE)  # the drawn sets: what the model's arm draws
     out.initial = _drawn(sl, root_node) if arm else []
+    if (alone := _part_alone(sl, root_node)) is not None:
+        _stop_part_alone(out, alone, "before the timeline")
+        return out
     solved = compiler.model_frames()  # the build's solved frames, where the compile read them (the solve page)
     plays = SL.from_timeline(root, compiler.core.frame, scene_adds=True, solved=solved)  # a lone Add of no length:
     # `self.add`
@@ -355,6 +358,9 @@ def _verdicts(compiler, watch=None) -> Verdicts:
         out.reached |= _reached(ev, compiler)
         if ev.kind == "begin" and ev.play is plays:
             out.reached.add((id(played(root)), "begin"))
+        if (alone := _part_alone(sl, root_node)) is not None:
+            _stop_part_alone(out, alone, f"after the {ev.kind} of {_play_name(ev)}")
+            return out
         step = _step(ev, sl, root_node, compiler, arm)
         if step is not None:
             out.steps.append(step)
@@ -374,6 +380,24 @@ def _verdicts(compiler, watch=None) -> Verdicts:
     for s in out.steps:
         _name(out, s.drawn)
     return out
+
+
+def _stop_part_alone(out, alone, when: str) -> None:
+    part, top = alone
+    what = f"{type(part).__name__} {getattr(part.node, 'key', None) or ''}".rstrip()
+    owner = top.key or top.type_name
+    out.stop = (f"the model stops: {when}, Manim's list holds {what} without its owner {owner}, so Manim draws "
+                f"the part alone, where presence draws {owner} whole")
+    out.fact = f"{what} on Manim's list without its owner {owner} ({when})"
+
+
+def _play_name(ev) -> str:
+    items = _sdk_items(ev.play.animations)
+    if not items:
+        return "a play"
+    it = items[0]
+    site = getattr(it, "site", None)
+    return f"{type(it).__name__}" + (f" at {site[0]}:{site[1]}" if site else "")
 
 
 def _lists(scene) -> SL.SceneList:
@@ -401,6 +425,35 @@ def _plays(node) -> list:
 def _name(out: Verdicts, nodes) -> None:
     for n in nodes:
         out.named.setdefault(id(n), n)
+
+
+def _part_alone(sl, root_node):
+    """A mobject the model's lists hold whose node is a part below an owner's node, where no
+    entry holds that owner's own handle: `(part, owner's top node)`, else None. Manim draws
+    such a part alone (a remover's subject never on screen, a member its owner's removal left
+    on the list); presence draws an owner's node whole, below it today's visibility (AD17
+    binding 1), so it would draw the owner's other members and not the part: a stop."""
+    fam: list = []
+    for m in [*sl.mobjects, *[f for f in sl.foreground_mobjects if f not in sl.mobjects]]:
+        fam.extend(sl.get_family(m))
+    whole, parts = set(), {}
+    for h in fam:
+        n = None if isinstance(h, SL.Made) else getattr(h, "node", None)
+        if n is None:
+            continue
+        top = n
+        while top.parent is not None and top.parent is not root_node:
+            top = top.parent
+        if top.parent is None and top.type_name == "Scene" and top is not root_node:
+            continue  # another scene's
+        if top is n:
+            whole.add(id(top))
+        else:
+            parts.setdefault(id(top), (h, top))
+    for tid, got in parts.items():
+        if tid not in whole:
+            return got
+    return None
 
 
 def _drawn(sl, root_node) -> list:
