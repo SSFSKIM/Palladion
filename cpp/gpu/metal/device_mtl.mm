@@ -310,10 +310,13 @@ public:
     void shutdown() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
-        if (h == Hook::FailSubmission) armFail = true;
-        else if (h == Hook::LoseCompletionSignal) armLose = true;
-        else armDrop = true;
-        return true;
+        switch (h) {
+            case Hook::FailSubmission: armFail = true; return true;
+            case Hook::LoseCompletionSignal: armLose = true; return true;
+            case Hook::DropFeedback: armDrop = true; return true;
+            case Hook::LoseDevice: return false;  // no injected loss on Metal: the case skips
+        }
+        return false;
     }
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override { return buffer ? bufferOf(buffer).gpuAddress : 0; }
