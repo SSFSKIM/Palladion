@@ -197,3 +197,42 @@ def test_a_refusal_is_the_compiles_own() -> None:
     case = {"name": "frozen", "plays": [["Wait(1, frozen_frame=True)"]], "add": ["x"], "fps": 10}
     assert refusal(case).startswith("ValueError: Wait(frozen_frame=True)")
     assert refusal({**case, "plays": [["Wait(1)"]]}) is None
+
+
+# For each class the admission names, a grid case that plays it and on which the read equals the release, spans and
+# calls both: an emptied or narrowed admission fails here, where a test that only counts differences would pass.
+# (case name, a token of the case's text naming the class, the calls verdict the case is held to)
+NAMED = {
+    "palladion.timeline.animation.Wait": ("H bare d=1 | step", "Wait(", "equal"),
+    "palladion.animation.indication.Indicate": ("Indicate top-level 1.5 s | stroke", "Indicate(", "equal"),
+    "palladion.animation.fading.FadeIn": ("FadeIn top-level 1.5 s | step", "FadeIn(", "equal"),
+    "palladion.animation.fading.FadeOut": ("FadeOut top-level 1.5 s | step", "FadeOut(", "equal"),
+    "palladion.mobject.animate.AnimationBuilder": (".animate top-level 1.5 s | stroke", ".animate(", "equal"),
+    "palladion.timeline.composition.AnimationGroup": ("H bare d=1 | step", "AnimationGroup(", "equal"),
+    "palladion.timeline.composition.Succession": ("H Succession first d=1 | step", "Succession(", "equal"),
+    "palladion.timeline.composition.LaggedStart": ("1 LaggedStart, H staggered d=1 | step", "LaggedStart(", "equal"),
+    # the scene-list model does not play LaggedStartMap, so no grid case answers the calls on x; its copies are
+    # held to the release (the calls verdict is reached only after they compare equal), and its flag; the release
+    # record has no LaggedStartMap run
+    "palladion.timeline.composition.LaggedStartMap": (
+        "1 LaggedStartMap of Indicate over VGroup(x, z) d=1 | step", "LaggedStartMap(",
+        "unknown: original: the scene-list model stops (LaggedStartMap"),
+    # the root Sequential of plays; a Sequential below a play is not on the grid (it writes Succession), and is held
+    # by the release record's r3, r3b, r7, r8a, r8b, r9a, r9b and read-2b
+    "palladion.timeline.animation.Sequential": ("H bare d=1 ; L bare d=1 | step", None, "equal"),
+    "palladion.timeline.animation.Parallel": ("H bare d=1 + L bare d=1 | step", None, "equal"),
+}
+
+
+def test_every_admitted_class_has_a_grid_case_the_read_answers_equal(monkeypatch, needs_solver) -> None:
+    R = _grid()
+    assert set(NAMED) == set(RUN.ADMISSION), set(NAMED) ^ set(RUN.ADMISSION)
+    by_name = {c["name"]: c for st in R.STEMS for c in R.cases(st)}
+    for path, (name, token, calls_verdict) in NAMED.items():
+        case = by_name[name]
+        if token is not None:
+            assert any(token in t for p in case["plays"] for t in p), (path, name)
+        (spans, sw), (calls, cw) = judge(monkeypatch, R, case)
+        assert spans == "equal", (path, name, sw)
+        got = calls if calls == "equal" else f"{calls}: {cw}"
+        assert got.startswith(calls_verdict), (path, name, got)
