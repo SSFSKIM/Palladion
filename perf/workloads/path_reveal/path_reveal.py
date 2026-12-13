@@ -103,9 +103,11 @@ def sizes(pld_ir: str, package: str) -> dict:
     """What the reveal cuts, read from the built package, frame by frame at each frame's start
     (one shutter step):
     - `frames`: the reveal's length;
-    - `trimmed_resources`, `trimmed_curves`: the nodes drawn from their path resource once the
-      reveal is over and cut from it at frame 1 (a glyph's outline, the orbit), and their curves;
-    - `dashed`: each dashed node's resource curves and dash count;
+    - `trimmed_resources`, `trimmed_curves`: the nodes whose constant path the trim cuts at frame 1,
+      and their curves: drawn from their path resource once the reveal is over (a glyph's outline,
+      the orbit), or a Path2D whose source is a SampledCurve (a plot given `samples=`) or an
+      ExprPath, its curves read from that source;
+    - `dashed`: each dashed node's source curves and dash count;
     - `changing`: over frames 1..frames-1, the nodes whose trim or dash offset differs from the
       frame before and that are cut (not drawn whole as their source): only these are cut
       again, as a node whose values repeat takes its last cut from its cache. Per frame, the
@@ -114,6 +116,7 @@ def sizes(pld_ir: str, package: str) -> dict:
       the first half of its own progress and only filled in the second, so the last outline
       is done halfway through the last glyph's progress)."""
     import json
+    import math
     import subprocess
 
     from palladion.ir import container, schema_fb as fb
@@ -135,23 +138,46 @@ def sizes(pld_ir: str, package: str) -> dict:
 
     source = {k: curves(by_hash[bytes.fromhex(n["geometry"]["resource"])]) for k, n in seq[frames].items()
               if kind(n) == "PathResource" and kind(seq[1].get(k, {})) != "PathResource"}
-    dashed, dashed_ids = [], set()
-    for node in json.loads(run("dump", package))["composition"]["nodes"]:
-        path = node["kind"]["value"] if node["kind"]["type"] == "Path2D" else {}
-        if path.get("dash") and path["source"]["type"] == "PathResource":
-            n = curves(resources[path["source"]["value"]["data"]["index"]][1])
-            dashed.append((n, path["dash"].get("count")))
-            source[str(node["id"])] = n
-            dashed_ids.add(str(node["id"]))
+    def sampled_curves(data: bytes) -> int:
+        # The evaluator's polyline (polyline.h): a segment from each finite sample that follows one.
+        f = fb.SampledFunction.GetRootAs(data, 0)
+        v, dims = f.ValuesAsNumpy(), f.Dims()
+        finite = [all(math.isfinite(float(x)) for x in v[k * dims:(k + 1) * dims]) for k in range(len(v) // dims)]
+        return sum(1 for a, b in zip(finite, finite[1:]) if a and b)
+
+    def expr_curves(data: bytes) -> int:
+        verbs = fb.PathVerbs.GetRootAs(data, 0).VerbsAsNumpy()
+        return int(sum(1 for v in verbs if int(v) in (fb.PathVerb.LineTo, fb.PathVerb.QuadTo, fb.PathVerb.CubicTo)))
 
     def ops(node: dict) -> tuple:
         p = node["properties"]
         return tuple(float.fromhex(p[name][0]) for name in ("trim_start", "trim_end", "dash_offset"))
 
+    def whole(node: dict) -> bool:
+        a, b, _ = ops(node)
+        return a <= 0 and b >= 1
+
+    dashed, dashed_ids = [], set()
+    for node in json.loads(run("dump", package))["composition"]["nodes"]:
+        path = node["kind"]["value"] if node["kind"]["type"] == "Path2D" else {}
+        kind_ = path.get("source", {}).get("type")
+        k = str(node["id"])
+        if kind_ == "PathResource" and path.get("dash"):
+            n = curves(resources[path["source"]["value"]["data"]["index"]][1])
+        elif kind_ == "SampledCurve" and (path.get("dash") or not whole(seq[1][k])):
+            n = sampled_curves(resources[path["source"]["value"]["data"]["index"]][1])
+        elif kind_ == "ExprPath" and (path.get("dash") or not whole(seq[1][k])):
+            n = expr_curves(resources[path["source"]["value"]["verbs"]["index"]][1])
+        else:
+            continue
+        source[k] = n
+        if path.get("dash"):
+            dashed.append((n, path["dash"].get("count")))
+            dashed_ids.add(k)
+
     per_frame = []
     for f in range(1, frames):
-        cut = [k for k in source if ops(seq[f][k]) != ops(seq[f - 1][k])
-               and (k in dashed_ids or not (ops(seq[f][k])[0] <= 0 and ops(seq[f][k])[1] >= 1))]
+        cut = [k for k in source if ops(seq[f][k]) != ops(seq[f - 1][k]) and (k in dashed_ids or not whole(seq[f][k]))]
         per_frame.append((len(cut), sum(source[k] for k in cut)))
     moving = [f for f, (n, _) in enumerate(per_frame, start=1) if n]
     trimmed = [v for k, v in source.items() if k not in dashed_ids]

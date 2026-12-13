@@ -3,9 +3,10 @@
 C3 `V7`'s lift 1 makes a constant path source's spline, and the arc lengths its trim or dash reads,
 once at prepare (`prepare_ops_source`, `cpp/eval/src/path_ops.cpp`, called from
 `cpp/eval/src/scene.cpp`). Before it, every instant whose trim or dash offset changed made them
-again. Lift 1 covers `PathResource` geometry: a Path2D's path resource, and each choice's outline of
-a glyph. This workload times reveals whose trim changes from frame to frame over a constant source,
-at sizes taken from real scenes.
+again. Lift 1 covers `PathResource` geometry (a Path2D's path resource, and each choice's outline of
+a glyph) and a constant evaluated path: a `SampledCurve` (a plot given `samples=`) and an `ExprPath`
+whose points do not vary. This workload times reveals whose trim changes from frame to frame over a
+constant source, at sizes taken from real scenes.
 
 ## What the hand figures show
 
@@ -21,8 +22,9 @@ under `nice -n 10` and the measurement lock, with `measure.py` as below.
 What they show:
 - At real sizes, lift 1 takes about 16% off a frame of a long curve's reveal at 8 shutter steps
   and about 6% at one, and 2 to 5% off a frame of a `Write` or of a dashed shape's reveal.
-- The plot arms do not change: lift 1 does not reach a plot. They stay here as the baseline for
-  the next head, the plot reveal.
+- The plot arms do not change in these figures: #337's lift 1 did not reach a plot. The head after
+  it reaches the sampled plot (`create_plot_sampled`); the traced plot is still not reached, and its
+  reveal is the next head, the plot reveal.
 - What lift 1 adds to prepare is within the spread of timing a whole process.
 - The 3,600-cubic figures in #337 are about 15 times the largest real size found here (240 cubics).
 
@@ -59,14 +61,15 @@ and grouping dropped).
 - **No moving dash offset.** No owner script moves a dash offset (`dash_offset` appears in none
   of them), so the dash arms are the real case: `Create` of a dashed shape, whose trim moves at
   every frame over the dashed constant source.
-- **The plot arms are outside lift 1.** Neither plot is a path resource. A traced plot's reveal
-  samples the curve again over its revealed range (`ParametricCurve`), with no cut. A sampled plot
-  is a `SampledCurve`: a constant path made at prepare whose trim cuts it, but that path is not a
-  `PathResource`, so lift 1 does not prepare its spline. They are here to show what a plot's reveal
-  costs beside the resource's.
+- **The traced plot is outside lift 1; the sampled plot is inside it.** A traced plot's reveal
+  samples the curve again over its revealed range (`ParametricCurve`), with no cut, so lift 1 has
+  nothing to prepare; the plot reveal is the next head. A sampled plot is a `SampledCurve`: a
+  constant path made at prepare whose trim cuts it, and lift 1 prepares its spline as it does a
+  path resource's.
 - **What is cut per frame.** The counts are read from the built package, frame by frame at
   each frame's start; `measure.py --check` prints them (`trimmed_*`, `dashed`, `changing`).
-  - `trimmed_resources` and `trimmed_curves` are every path resource the reveal trims.
+  - `trimmed_resources` and `trimmed_curves` are every path the reveal trims: a path resource's,
+    a `SampledCurve`'s or an `ExprPath`'s.
   - `changing` counts, per frame, the nodes whose trim or dash offset moved since the frame
     before and that are not drawn whole: only these are cut again at one shutter step. A glyph
     waiting under `Write`'s lag holds its trim, so it is not counted.
@@ -81,10 +84,11 @@ and grouping dropped).
 | `write_mathtex_p90` | 120 | 107 | 2.69 (4) | 50 (93) | 12 |
 | `write_text_p90` | 120 | 107 | 4.11 (5) | 78 (113) | 12 |
 | `create_orbit` | 252 | 251 | 1 | 240 | 0 |
+| `create_plot_sampled` | 60 | 59 | 1 | 800 | 0 |
 | `create_dashed_circle` | 60 | 59 | 1 | 8, 60 dashes | 0 |
 | `create_dashed_rounded_rectangle` | 60 | 59 | 1 | 8, 40 dashes | 0 |
 
-  The plot arms cut no path resource: their reveals are not counted here.
+  The traced plot's reveal cuts no path: it is not counted here.
 
 ## Units
 
