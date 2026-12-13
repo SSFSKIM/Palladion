@@ -151,7 +151,10 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
 
 // A device lost as a submission completes (the backend's completion thread learns of it; injected, since no executor
 // loses a device on demand): that submission and every one outstanding with it fail, and one made after the loss is
-// failed without being run, its readback refused. wait(mark()) returns. The device stays lost.
+// failed without being run, its readback refused. wait(mark()) returns. The device stays lost. On Metal the injected
+// loss is reported in that submission's feedback at its commit and delivered while its own work still runs: this case
+// is the one whose lost submission is still running when the loss arrives, so its command buffers are kept until the
+// shared event shows that work ended.
 TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComesAfter) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
@@ -195,7 +198,9 @@ TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComes
 
 // Metal: a loss reported on a submission that is not the oldest outstanding (a revoked queue reports it on what comes
 // after) is delivered while the oldest still runs, not after it ends nor at the watchdog's bound: the oldest and it
-// fail together. The oldest's length is measured first, alone, and the loss must arrive within half of it.
+// fail together. The oldest's length is measured first, alone (at least 0.6 s, so half of it is three times the event
+// wait's 100 ms poll; doubling keeps the longest near 1.2 s, well short of the multi-second command buffers that earn
+// a real timeout), and the loss must arrive within half of it.
 TEST(Errors, ALossReportedBehindABusySubmissionIsDeliveredWithoutWaitingForIt) {
     PLD_GPU_OPEN(d, testkit::options());
     if (!testkit::runsKernels(*d) || d->facts().backend != Backend::Metal)
@@ -207,15 +212,15 @@ TEST(Errors, ALossReportedBehindABusySubmissionIsDeliveredWithoutWaitingForIt) {
     using Clock = std::chrono::steady_clock;
     uint32_t iters = 2000;
     double alone = 0;  // seconds
-    for (; iters <= (1u << 22); iters *= 4) {  // long enough that half of it is far above a delivery's time
+    for (; iters <= (1u << 22); iters *= 2) {
         const auto t0 = Clock::now();
         const Busy b = submitBusy(*d, *write, 1u << 16, iters);
         ASSERT_NE(b.serial, 0u);
         ASSERT_EQ(outcomeOf(*d, b.serial), Outcome::Completed);
         alone = std::chrono::duration<double>(Clock::now() - t0).count();
-        if (alone >= 0.4) break;
+        if (alone >= 0.6) break;
     }
-    ASSERT_GE(alone, 0.4) << "no busy submission ran 0.4 s";
+    ASSERT_GE(alone, 0.6) << "no busy submission ran 0.6 s";
     const auto t0 = Clock::now();
     const Busy oldest = submitBusy(*d, *write, 1u << 16, iters);
     ASSERT_NE(oldest.serial, 0u);

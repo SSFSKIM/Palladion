@@ -184,6 +184,7 @@ enum class DriverClass : uint8_t {
     QueryPool, ResidencySet,
 };
 inline constexpr size_t kDriverClasses = 11;
+static_assert(size_t(DriverClass::ResidencySet) + 1 == kDriverClasses, "kDriverClasses counts every class");
 const char* driverClassName(DriverClass);
 struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
