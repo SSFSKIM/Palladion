@@ -1,7 +1,9 @@
 // What cmake/gpu_test_guard.cpp adds to every GPU test binary on Linux outside the sanitizer builds
 // (issue #342), in a binary that links the guard and needs no GPU: the crash report, checked in forked
 // children that fault (the report names the signal and the faulting thread, gives every frame as a
-// module file name and an offset, no path anywhere, and the child still dies of its own signal).
+// module file name and an offset, no path anywhere, and the child still dies of its own signal), and
+// the end without exit handlers, checked in this binary run again as a child: its exit code, its last
+// printed line and its XML results are complete, and an exit handler registered in a test never runs.
 #include <gtest/gtest.h>
 
 #if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
@@ -20,7 +22,10 @@
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <cstdio>
 #include <cstdlib>
+#include <fstream>
+#include <iterator>
 #include <regex>
 #include <sstream>
 #include <string>
@@ -131,6 +136,88 @@ TEST(CrashReport, AnAbortIsReportedAndStillAborts) {
   EXPECT_EQ(WTERMSIG(c.status), SIGABRT);
   EXPECT_NE(c.err.find("signal 6 (SIGABRT)"), std::string::npos) << c.err;
   expect_report_form(c.err);
+}
+
+// Run only as children of the ExitAfterTests tests (disabled otherwise).
+void register_exit_handler() {
+  std::atexit([] {
+    std::puts("exit handler ran after the tests");
+    std::fflush(stdout);
+  });
+}
+TEST(ExitChild, DISABLED_RegistersAnExitHandlerAndPasses) { register_exit_handler(); }
+TEST(ExitChild, DISABLED_RegistersAnExitHandlerAndFails) {
+  register_exit_handler();
+  ADD_FAILURE() << "deliberate";
+}
+
+struct SelfRun {
+  int status = 0;
+  std::string out, xml;
+};
+
+// This binary again, running one ExitChild test with XML output; stdout and stderr captured (a pipe:
+// fully buffered, so an unflushed line would be lost).
+SelfRun run_self(const std::string& test) {
+  const std::string xml = testing::TempDir() + "pld_guard_exit_" + std::to_string(::getpid()) + ".xml";
+  std::remove(xml.c_str());
+  const std::string filter = "--gtest_filter=ExitChild." + test, output = "--gtest_output=xml:" + xml;
+  int fds[2];
+  EXPECT_EQ(::pipe(fds), 0);
+  const pid_t pid = ::fork();
+  if (pid == 0) {
+    ::dup2(fds[1], 1);
+    ::dup2(fds[1], 2);
+    ::close(fds[0]);
+    ::close(fds[1]);
+    ::execl("/proc/self/exe", "pld_daemon_gpu_test_guard_test", filter.c_str(), "--gtest_also_run_disabled_tests",
+            output.c_str(), static_cast<char*>(nullptr));
+    std::_Exit(127);
+  }
+  ::close(fds[1]);
+  SelfRun r;
+  char buf[4096];
+  for (ssize_t n; (n = ::read(fds[0], buf, sizeof buf)) > 0;) r.out.append(buf, static_cast<std::size_t>(n));
+  ::close(fds[0]);
+  ::waitpid(pid, &r.status, 0);
+  std::ifstream in(xml);
+  r.xml.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+  std::remove(xml.c_str());
+  return r;
+}
+
+// The last line of the output that starts with "[" (GoogleTest's own lines), and whether the output ends
+// with a whole line.
+std::string last_bracket_line(const std::string& out) {
+  std::istringstream in(out);
+  std::string line, last;
+  while (std::getline(in, line))
+    if (!line.empty() && line[0] == '[') last = line;
+  return last;
+}
+
+TEST(ExitAfterTests, APassingRunEndsWithItsResultsCompleteAndNoExitHandlerRun) {
+  const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndPasses");
+  ASSERT_TRUE(WIFEXITED(r.status)) << r.out;
+  EXPECT_EQ(WEXITSTATUS(r.status), 0) << r.out;
+  EXPECT_EQ(r.out.find("exit handler ran"), std::string::npos) << r.out;
+  EXPECT_EQ(last_bracket_line(r.out), "[  PASSED  ] 1 test.") << r.out;
+  EXPECT_EQ(r.out.back(), '\n') << r.out;
+  EXPECT_NE(r.xml.find("name=\"DISABLED_RegistersAnExitHandlerAndPasses\""), std::string::npos) << r.xml;
+  ASSERT_GE(r.xml.size(), 14u) << r.xml;
+  EXPECT_EQ(r.xml.substr(r.xml.size() - 14), "</testsuites>\n") << r.xml;
+}
+
+TEST(ExitAfterTests, AFailingRunKeepsItsExitCodeAndItsResults) {
+  const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndFails");
+  ASSERT_TRUE(WIFEXITED(r.status)) << r.out;
+  EXPECT_EQ(WEXITSTATUS(r.status), 1) << r.out;
+  EXPECT_EQ(r.out.find("exit handler ran"), std::string::npos) << r.out;
+  EXPECT_EQ(last_bracket_line(r.out), "[  FAILED  ] ExitChild.DISABLED_RegistersAnExitHandlerAndFails") << r.out;
+  EXPECT_NE(r.out.find(" 1 FAILED TEST\n"), std::string::npos) << r.out;
+  EXPECT_NE(r.xml.find("deliberate"), std::string::npos) << r.xml;
+  ASSERT_GE(r.xml.size(), 14u) << r.xml;
+  EXPECT_EQ(r.xml.substr(r.xml.size() - 14), "</testsuites>\n") << r.xml;
 }
 
 TEST(CrashReport, NothingIsWrittenWhenNothingCrashes) {

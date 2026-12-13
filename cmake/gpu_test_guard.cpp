@@ -18,6 +18,18 @@
 // "[vkps] Update" thread running libnvidia-eglcore after the driver's exit teardown unloaded it) is not
 // unwound, since the unwinder reads the code at the pc; the report lists the stack words that point
 // into code instead. The sanitizers keep their own reports.
+//
+// Also on Linux outside the sanitizer builds, the binary ends without running exit handlers or library
+// finalizers once the test program is over (#342): on the L40S's NVIDIA 570 driver those include the
+// driver's own teardown, which dlcloses libnvidia-eglcore while the driver's "[vkps] Update" thread
+// still runs code in it, a SIGSEGV after every test passed in about 1 run in 5. When GoogleTest
+// reports the end of the test program, a handler is registered with on_exit; registered last, it
+// runs first when main returns, flushes every stdio stream and calls _exit with main's status. So the
+// exit code is the binary's own (GoogleTest's, or a main's that does more after RUN_ALL_TESTS), and
+// every result file and printed line is complete before the end. The process's end releases the GPU,
+// as palladiond (crash-only) relies on. The cost: on Linux, GPU test binaries outside the sanitizer
+// builds no longer exercise the exit-time teardown of our own statics or the driver's; the sanitize
+// preset still does (its leak check is an exit handler).
 #include <stdlib.h>  // getloadavg
 
 #include <chrono>
@@ -345,8 +357,16 @@ void on_crash(int s, siginfo_t* info, void* context) {
   ::syscall(SYS_tgkill, pid, tid, s);  // delivered as the handler returns (the signal is blocked until then)
 }
 
+void end_without_exit_handlers(int status, void*) {
+  std::fflush(nullptr);
+  ::_exit(status);
+}
+
 struct EndListener : testing::EmptyTestEventListener {
-  void OnTestProgramEnd(const testing::UnitTest&) override { program_ended = 1; }
+  void OnTestProgramEnd(const testing::UnitTest&) override {
+    program_ended = 1;
+    ::on_exit(end_without_exit_handlers, nullptr);  // after every exit handler registered so far: it runs first
+  }
 };
 
 struct Install {
