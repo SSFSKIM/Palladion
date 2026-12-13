@@ -2962,6 +2962,25 @@ def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worde
     build(False).to_wire()
 
 
+@pytest.mark.parametrize("frozen", [True, False, None])
+def test_the_manim_clock_remedy_says_the_updaters_step_over_a_wait_frozen_frame_true_held(emitting, frozen):
+    """Dropping an explicit `frozen_frame=True` changes the scene: Manim holds the updaters over
+    that wait, and the default clock steps them. So where a Wait carries `frozen_frame=True`
+    the remedy says so, and only there (not for `False`, nor with no argument)."""
+    d, move = dot("d"), mover()
+    d.add_updater(move)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d)
+    kw = {} if frozen is None else {"frozen_frame": frozen}
+    s.timeline = Sequential(Wait(0.5), Wait(0.5, **kw))
+    with pytest.raises(UpdaterRefused) as got:
+        s.to_wire()
+    clause = "on the default clock the updaters step over the Wait at"
+    assert (clause in str(got.value)) is (frozen is True), str(got.value)
+    if frozen is True:
+        assert str(got.value).endswith("which frozen_frame=True holds them over in Manim."), str(got.value)
+
+
 @pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
 def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_builds(emitting, by):
     """A removal item is refused under Manim's frame clock all the same, with no attachment

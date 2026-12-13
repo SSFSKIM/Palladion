@@ -1858,13 +1858,20 @@ def _refuse_frame_clock(compiler, items, handles) -> None:
     Names the first in Manim's update order: a call on a handle, else the first item. The
     default clock refuses a `Wait(frozen_frame=...)` (`Compiler._check_frame_clock`), so
     where the scene has one the remedy drops that too, naming each by site: applied as
-    worded, it builds."""
+    worded, it builds. Dropping an explicit `frozen_frame=True` changes what the scene does (Manim
+    holds the updaters over that wait, the default clock steps them), so the text says so."""
     from palladion.timeline.animation import Wait
 
+    def sites(ws) -> str:
+        return _and([_where(w.site) if w.site is not None else 'an unknown line' for w in ws])
+
     frozen = [it for it in compiler.items if isinstance(it, Wait) and it.frozen_frame is not None]
+    held = [w for w in frozen if w.frozen_frame is True]  # Manim holds the updaters over these
     remedy = _MANIM_CLOCK + (
-        f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at "
-        f"{_and([_where(w.site) if w.site is not None else 'an unknown line' for w in frozen])}." if frozen else ".")
+        f", and drop frozen_frame=... from {'the Wait' if len(frozen) == 1 else 'each Wait'} at {sites(frozen)}"
+        if frozen else "") + (
+        f"; on the default clock the updaters step over {'the Wait' if len(held) == 1 else 'each Wait'} at "
+        f"{sites(held)}, which frozen_frame=True holds them over in Manim" if held else "") + "."
     for h in handles:
         for e in _events(h):
             if e.kind == "add":
