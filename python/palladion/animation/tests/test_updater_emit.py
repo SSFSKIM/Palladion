@@ -2596,6 +2596,57 @@ def test_holds_the_scene_does_not_order_are_refused_listed_and_the_remedy_builds
     assert len(ev.frames) == FPS * (sum(lengths) + 0.5) + 1
 
 
+def _manim_clock(text: str) -> str:
+    return _site(f"{text} Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and "
+                 "first-frame call this build does not write for updaters. Build the scene without "
+                 "frame_clock='manim'.")
+
+
+@pytest.mark.parametrize("by", ["call", "AddUpdater"])
+def test_an_updater_under_manims_frame_clock_is_refused_and_the_remedy_builds(emitting, by):
+    """Under `Scene(frame_clock="manim")` every updater is refused, attached by a call on the
+    handle or by an updater item: Manim steps it by zero at a play's first frame and calls it
+    at each boundary, which no step clip writes (an updater attached by a call over two
+    waits draws a step ahead of the release from the second wait on,
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/updater_manim_clock.out`). The
+    remedy as worded, the same scene without `frame_clock='manim'`, builds."""
+
+    def build(**clock):
+        d, move = dot("d"), mover()
+        if by == "call":
+            d.add_updater(move)
+        s = Scene(fps=FPS, **clock)
+        s.add(d)
+        s.timeline = Sequential(Wait(0.5), *([AddUpdater(d, move)] if by == "AddUpdater" else []), Wait(0.5))
+        return s
+
+    text = ("the updater move on <Dot key='d'> would run under" if by == "call"
+            else "AddUpdater(<Dot key='d'>, move) at @ changes <Dot key='d'>'s updaters under")
+    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
+        build(frame_clock="manim").to_wire()
+    build().to_wire()
+
+
+@pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
+def test_a_removal_under_manims_frame_clock_is_refused_by_name_and_the_remedy_builds(emitting, by):
+    """A removal item is refused under Manim's frame clock all the same, with no attachment
+    before it, named as the author wrote it; the same scene without `frame_clock='manim'`
+    builds."""
+
+    def build(**clock):
+        d, move = dot("d"), mover()
+        s = Scene(fps=FPS, **clock)
+        s.add(d)
+        item = RemoveUpdater(d, move) if by == "RemoveUpdater" else ClearUpdaters(d)
+        s.timeline = Sequential(Wait(0.5), item, Wait(0.5))
+        return s
+
+    text = f"{by}(<Dot key='d'>{', move' if by == 'RemoveUpdater' else ''}) at @ changes <Dot key='d'>'s updaters under"
+    with pytest.raises(UpdaterRefused, match=_manim_clock(text)):
+        build(frame_clock="manim").to_wire()
+    build().to_wire()
+
+
 def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending):
     """Holds of a fixed length that rounds to no frames are no suspension, which the
     compile leaves out; under an anchored parent their times are not known here, and the

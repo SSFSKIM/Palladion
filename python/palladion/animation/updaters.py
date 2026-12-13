@@ -2304,6 +2304,26 @@ class _Plan:
 _PLANS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
 
 
+_MANIM_CLOCK = ("Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call "
+                "this build does not write for updaters. Build the scene without frame_clock='manim'.")
+
+
+def _refuse_frame_clock(items, handles) -> None:
+    """Under `Scene(frame_clock="manim")`, every updater, attached by a call on a handle or
+    by an updater item (`AddUpdater`, `RemoveUpdater`, `ClearUpdaters`), is refused: Manim's
+    frame loop steps an updater by zero at each play's first frame and calls it at each
+    boundary, which no step clip here writes, so an updater attached by a call over two
+    waits would draw a step ahead of the release from the second wait on
+    (`updater_manim_clock.out` in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`).
+    Names the first in Manim's update order: a call on a handle, else the first item."""
+    for h in handles:
+        for e in _events(h):
+            if e.kind == "add":
+                raise UpdaterRefused(f"{_updater_name(e.fn)} on {h!r} would run under {_MANIM_CLOCK}")
+    for it in items:
+        raise UpdaterRefused(f"{it._text()} at {_where(it.site)} changes {it.mobject!r}'s updaters under {_MANIM_CLOCK}")
+
+
 def plan(compiler, handles) -> None:
     """The plan phase, which the compile asks through `Mobject._plan_updaters(compiler,
     handles)` after its items' `_plan` and before it writes the animations' clips:
@@ -2317,6 +2337,8 @@ def plan(compiler, handles) -> None:
     items = [it for it in compiler.items if isinstance(it, _UpdaterItem)]
     if not items and not any(h.__dict__.get(_LOG) for h in handles):
         return
+    if compiler.frame_clock == "manim":
+        _refuse_frame_clock(items, handles)
     clock = _Clock(compiler)
     for it in items:
         _placed(clock, it)
