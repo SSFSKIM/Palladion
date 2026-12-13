@@ -87,11 +87,14 @@ ms=100
 if [ "$(basename "$0")" = graph-cost-coldcache ] && [ -z "$aid" ]; then
   af="$STUB_CACHE/org.palladion.graph-cost-cold/com.apple.metal"; mkdir -p "$af"
   sv="${PALLADION_GRAPH_COST_SALT-unsalted}"
-  [ -e "$af/$sv" ] && ms=1
+  [ -e "$af/$sv" ] && ms="${STUB_WARM_MS:-1}"
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = all ] && find "$af" -type f -delete && ms=100
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = 1 ] && find "$af" -type f ! -name "$sv" -delete
   head -c 8192 /dev/zero > "$af/$sv"
   [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_EVICT-}" = all ] && rm -f "$af/$sv"
+  if [ -n "${MTL_SHADER_CACHE_SIZE-}" ] && [ "${STUB_PROBE_LINK-}" = 1 ]; then
+    mkdir -p "$STUB_CACHE/probe-elsewhere"; rm -rf "${af%/*}/com.apple.metalfe"; ln -s "$STUB_CACHE/probe-elsewhere" "${af%/*}/com.apple.metalfe"
+  fi
 fi
 if [ "${__GL_SHADER_DISK_CACHE-}" = 1 ] || [ "${STUB_DRIVER-}" = ignores ]; then : > "${__GL_SHADER_DISK_CACHE_PATH:?}/glcache-$$"; fi
 while read -r t; do
@@ -541,7 +544,7 @@ if [ "$gpu" = metal ]; then
      "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" && "${BASH_REMATCH[3]}" = "${BASH_REMATCH[5]}" &&
      "${BASH_REMATCH[1]}" != "${BASH_REMATCH[3]}" && "${BASH_REMATCH[3]}" != "${BASH_REMATCH[4]}" &&
      "${BASH_REMATCH[1]}" != "${BASH_REMATCH[4]}" ]] || fail "the probe's salts: $p"
-  [[ "$o" == *"salt C 100 ms, C again 1 ms (warm: both found); salt A 100 ms, salt B 100 ms, A again 1 ms (warm: both found): everything again warm: uninformative"* ]] \
+  [[ "$o" == *"salt C 100 ms, C again 1 ms (against the text step 90 ms and the first process 100 ms: both found); salt A 100 ms, salt B 100 ms, A again 1 ms (against the text step 90 ms and the first process 100 ms: both found): everything again warm: uninformative"* ]] \
     || fail "the probe's verdict: $o"
   [[ "$o" != *"eviction shown"* ]] || fail "eviction claimed without it: $o"
   [ ! -e "$af" ] || fail "the probe left the arm's folder"
@@ -549,14 +552,28 @@ if [ "$gpu" = metal ]; then
      "$o" == *"eviction probe, after its processes: Apple's cache emptied, removed: com.apple.metal ("* ]] \
     || fail "the removals at the arm's and the probe's ends say what went: $o"
   o="$(STUB_EVICT=1 cost)" || fail "the eviction probe, evicting: $o"
-  [[ "$o" == *"C again 1 ms (warm: both found); salt A 100 ms, salt B 100 ms, A again 100 ms (nearer the first process's 100 ms than the text-to-library step's 90 ms: libraries and pipelines paid again): C again warm and A again cold: eviction shown at this size"* ]] \
+  [[ "$o" == *"C again 1 ms (against the text step 90 ms and the first process 100 ms: both found); salt A 100 ms, salt B 100 ms, A again 100 ms (against the text step 90 ms and the first process 100 ms: libraries and pipelines paid again): C again warm and A again cold: eviction shown at this size"* ]] \
     || fail "an eviction: $o"
   o="$(STUB_EVICT=all cost)" || fail "the eviction probe, a size that keeps nothing: $o"
   [[ "$o" == *"C again 100 ms ("*"): C again cold: the size keeps nothing, uninformative about eviction"* && "$o" != *"eviction shown"* ]] \
     || fail "a size that keeps nothing: $o"
-  o="$(STUB_EVICT=1 STUB_TEXT_MS=100 cost)" || fail "the eviction probe against the text step: $o"
-  [[ "$o" == *"A again 100 ms (nearer the text-to-library step's 100 ms than the first process's 100 ms: the libraries paid again, the pipelines found)"* ]] \
-    || fail "an again-process at the text step's time: $o"
+  #   Attribution: a tie between the references, or a first process not above the text step, is unresolved; a time at
+  #   the text step's, apart from the others, is the libraries alone.
+  o="$(STUB_EVICT=1 STUB_TEXT_MS=100 cost)" || fail "the eviction probe, text step equal to the first process: $o"
+  [[ "$o" == *"A again 100 ms (unresolved: no text-to-library time, or the first process not above it)"* ]] \
+    || fail "an again-process with no yardstick: $o"
+  o="$(STUB_WARM_MS=60 STUB_TEXT_MS=60 cost)" || fail "the eviction probe, a text-only hit: $o"
+  [[ "$o" == *"A again 60 ms (against the text step 60 ms and the first process 100 ms: the libraries paid again, the pipelines found)"* &&
+     "$o" == *"C again cold: the size keeps nothing"* && "$o" != *"eviction shown"* ]] || fail "an again-process at the text step's time: $o"
+  o="$(STUB_WARM_MS=35 STUB_TEXT_MS=90 cost)" || fail "the eviction probe, a time near no reference: $o"
+  [[ "$o" == *"A again 35 ms (against the text step 90 ms and the first process 100 ms: unresolved)"* ]] \
+    || fail "an again-process near no reference: $o"
+  #   The folder or one of Apple's entries turned into a link between processes stops the probe before the next one.
+  if o="$(STUB_PROBE_LINK=1 cost)"; then fail "a probe whose folder held a link went on: $o"; fi
+  [[ "$o" == *"after the eviction probe's salt C, not a real directory: <cache dir>/org.palladion.graph-cost-cold/com.apple.metalfe; the probe stops"* &&
+     "$o" == *"launch: eviction probe, salt C"* && "$o" != *"launch: eviction probe, salt C again"* ]] \
+    || fail "a link between probe processes: $o"
+  rm -rf "$af" "$tmp/cache/probe-elsewhere"
   pass
 #     The probe runs only behind the archive arm's isolation: a process of the arm holding an Apple cache file outside
 #     its folder fails the arm, and no process is then given the small cache size.

@@ -674,8 +674,20 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
         echo "run_graph_check.sh: the eviction probe's salt $which gave no single timing; no verdict" >&2; rc=1; break
       fi
       probe_ms+=("$t")
-      # Read back for the record: a size that keeps nothing leaves the folder empty, which is the probe's reading.
+      # Read back for the record: a size that keeps nothing leaves the folder empty, which is the probe's reading. But
+      # the folder or one of Apple's entries present and not a real directory stops the probe before another process
+      # is given the small size (it could reach outside the folder).
       apple_folder_line "the eviction probe's salt $which$([ "$use" = again ] && echo " again")" record
+      bad_path=""
+      for n in "" "${apple_parts[@]}"; do
+        q="$apple_cache/$apple_id${n:+/$n}"
+        if [ -L "$q" ] || { [ -e "$q" ] && [ ! -d "$q" ]; }; then bad_path+=" <cache dir>/$apple_id${n:+/$n}"; fi
+      done
+      if [ -n "$bad_path" ]; then
+        echo "run_graph_check.sh: after the eviction probe's salt $which, not a real directory:$bad_path; the probe stops" \
+             "and no further process is given the small size" | tee -a "$out/graph-cost.log" >&2
+        rc=1; break
+      fi
     done
     if remove_apple_folder; then
       echo "graph-cost $executor eviction probe, after its processes: Apple's cache emptied, removed: $apple_emptied" |
@@ -699,15 +711,24 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
         else if (c == "warm" && a == "warm") print "everything again warm: uninformative (no eviction at this size, or the variable not honoured), not \"no eviction\""
         else print "C again " c ", A again " a ": ambiguous; the folder sizes above say what the cap kept"
       }')"
-    # What an again-process paid, against this run's text-to-library step (the libraries alone) and its first process
-    # (libraries and pipelines): the nearer of the two, or warm.
+    # What an again-process paid, by the nearest of four references from this run: nothing (both found), the first
+    # process less the text-to-library step (the pipelines alone), the text-to-library step (the libraries alone), the
+    # first process (both). Named only when the nearest is less than half as far as the next nearest; otherwise, or with
+    # no text step or a first process not above it, unresolved. Separate from the warm/cold reading above.
     paid() {
       awk -v t="$1" -v first="$2" -v text="${text_ms:-}" 'BEGIN {
-        if (t <= 0.2 * first) { print "warm: both found"; exit }
-        if (text == "") { print "no yardstick (the text-to-library step gave no time)"; exit }
-        dt = t - text; if (dt < 0) dt = -dt; df = t - first; if (df < 0) df = -df
-        if (dt <= df) printf "nearer the text-to-library step'"'"'s %s ms than the first process'"'"'s %s ms: the libraries paid again, the pipelines found\n", text, first
-        else printf "nearer the first process'"'"'s %s ms than the text-to-library step'"'"'s %s ms: libraries and pipelines paid again\n", first, text
+        if (text == "" || first <= text) { printf "unresolved: no text-to-library time, or the first process not above it\n"; exit }
+        r[1] = 0; l[1] = "both found"
+        r[2] = first - text; l[2] = "the pipelines paid again, the libraries found"
+        r[3] = text; l[3] = "the libraries paid again, the pipelines found"
+        r[4] = first; l[4] = "libraries and pipelines paid again"
+        b = 0; d1 = -1; d2 = -1
+        for (i = 1; i <= 4; i++) {
+          d = t - r[i]; if (d < 0) d = -d
+          if (d1 < 0 || d < d1) { d2 = d1; d1 = d; b = i } else if (d2 < 0 || d < d2) d2 = d
+        }
+        printf "against the text step %s ms and the first process %s ms: ", text, first
+        if (d1 <= 0.5 * d2) print l[b]; else print "unresolved"
       }'
     }
     echo "graph-cost $executor eviction probe: salt C ${probe_ms[0]} ms, C again ${probe_ms[1]} ms ($(paid "${probe_ms[1]}" "${probe_ms[0]}"));" \
