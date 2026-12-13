@@ -780,8 +780,8 @@ From M3 to M3b at 1 step, 4,217 → 77,778 B is the hasher's ~57 KB plus one kep
   - a stroke width: 2γ_{n+1}·|s_g·w|, with the same float32 term.
   
   There is no safety factor. The registered row is restated in this form, so the code compares under the registered text as built.
-- **The deepest n met:** 2, over the corpus's view-group fixtures (1 on 2,118 in-view nodes, 2 on 1,384; a debug count over `pld_scene_corpus_test`, not committed). The palladion-cpu packages' depths are in the table below.
-- **The largest ratios met:** see the corpus table under Checks (largest ratio per package, with its frame and entity). On the MacBook's corpus run the largest was 0.0357 of the bound, at camera-2 (the inner group moving), frame 17, entity 5. Every other view fixture compares bit-equal.
+- **The deepest n met:** 2, over the corpus's view-group fixtures (1 on 2,118 in-view nodes, 2 on 1,384; a debug count over `pld_scene_corpus_test`, not committed). The view-group packages on palladion-cpu (`camera_pixels`, the glyph zoom) are one deep.
+- **The largest ratios met:** 0.0357 of the bound, at the corpus's camera-2 (the inner group moving, n = 2), frame 17, entity 5. Every other view fixture, and every frame of the three view-group packages on palladion-cpu (972 million composed values), compares bit-equal (Checks).
 - **The key against production.** The description's key is finer than production's in exactly one case: a camera that moves by less than a float32 step of every transform, with every frame of the class holding a draw in view. verify counts such a split as `split_view`, allows it, and keeps it out of `ok()`.
   - Every other split fails, and so does every merge.
   - Group and content moving oppositely is not finer, since production's scene maps move with the content. Its fixture asserts no split.
@@ -806,7 +806,7 @@ There is none. D18 allowed the key to be coarser than production's for a roundin
 
 #### G7's three clips
 
-- `expr_surface` and `vertex_form`, built from `examples/` at this head: see the dump lines under Checks.
+- `expr_surface` and `vertex_form` have no view group (`view_group` is the no-group sentinel in their `pld-ir dump`), and N1 compares them byte for byte with 0 composed values (Checks).
 - The third clip is private and cannot be checked here.
 
 #### What reads a node's world, local transform and bounds under the group (D18's report item)
@@ -861,4 +861,37 @@ Tests, each seen failing on the old rule:
 
 ### Checks
 
-(the palladion-cpu corpus run at `8776eb142`: pending)
+**MacBook** (4 jobs inside `tools/env`, untimed, self-check on): `ctest --preset release -R "pld_scene|graph"` 15 of 15 at `ed7f4b1bb` (339 s). The build prints only trunk's warnings (`cpp/graph/tests/preset_test.cpp`'s missing-field initializers, the linker's duplicate-library note).
+
+**palladion-cpu** at `8776eb142` (64 vCPUs, untimed, nice 10, 16 jobs, own `PALLADION_RUNTIME_DIR`, the load and disk gate inside the command before every step; the run's scripts are not committed):
+- Release `ctest -R "pld_eval|pld_scene|graph"`: 27 of 27 (115 s). Sanitize: 27 of 27 (908 s; corpus 498 s, sparse 905 s).
+- ThreadSanitizer, `SceneGenerators.*`: 22 of 22, no report (`halt_on_error=1`), under `taskset -c 0-15`. It used M3's local configure (Closing runs), into this checkout's own `build/tsan`.
+- `--all-modes` under the self-check, ten modes on each of 28 packages (W-math every frame with the self-check off as well), every run rc 0. Over every mode, a row's frames are the frames described:
+
+| package | frames | differing / refused one side / split / merged | `split_view` | composed values | largest ratio |
+|---|---|---|---|---|---|
+| `camera_pixels` (view group) | 1,800 | 0 | 0 | 259,200 | 0 (bit-equal) |
+| `zoom` 7,143 (view group) | 240 | 0 | 0 | 648,012,960 | 0 (bit-equal) |
+| `zoom` 715 (view group) | 240 | 0 | 0 | 64,864,800 | 0 (bit-equal) |
+| `expr_surface`, `vertex_form` | 5,400; 5,220 | 0 | 0 | 0 | — |
+| `foundation_seams`, `circle_area` | 16,960; 3,310 | 0 | 0 | 0 | — |
+| `pan`, `sparse`, `rank`, `rank_window`, `ranks`, `root_rank`, each at 715 and 7,143 | 240 each | 0 | 0 | 0 | — |
+| the four glyph tilings | 10 each | 0 | 0 | 0 | — |
+| `static_paths` 10⁴; `read_leaf` time and read | 6,000 each | 0 | 0 | 0 | — |
+| `W-math`: frames 0–239 self-checked; every frame, self-check off | 2,400; 28,200 | 0 | 0 | 0 | — |
+
+  - `split_view` is 0 on every package. Above 0 only on the corpus's sub-step camera fixture, as expected.
+  - Every composed value on the three view-group packages equals production's bit for bit. Their chains are one node deep, the group's world times one placement. The largest ratio met anywhere is the corpus's 0.0357 at camera-2 (n = 2).
+  - Durations: the 7,143 zoom 1,997 s, pan, sparse and the rank variants about 880 s each; `static_paths` 649 s; `W-math` self-check off 237 s.
+- **G7's clips.** `pld-ir dump` of `expr_surface.pldn` and `vertex_form.pldn`, built at this head by `python3 examples/<dir>/scene.py --build --size 640x360 --out <dir>` inside `tools/env`:
+  - each composition carries `view_group: 4294967295`, the no-group sentinel (`kWorldFrame`), so neither has a view group;
+  - their verify rows above compare byte for byte with 0 composed values;
+  - the third clip is private and was not checked.
+- **Worker state on the moving packages,** a finding for the measured runs and not a failure. On the 7,143 pan and zoom, a worker holds 205.8 MB at 1 step (the largest of 4 workers, 1.64 GB at 8 steps). Under both, every node under the group runs its transform step on every frame, so every node is a varying node the worker owns (about 2 KB a node).
+  - Under the zoom, the description writes no record on a camera frame (records made 100,002 on frame 0, then 0; kept 2,300,046), but the worker still holds every node's evaluation.
+  - That is the cost the proposal under "What reads a node's world" would remove. The plan's pan and zoom runs measure it.
+- **Slips in the run, none affecting a result:**
+  - My first launch's examples failed because the runtime directory was not mode 700, and then because my script replaced `tools/env`'s `PYTHONPATH`. They were rebuilt and verified under `tools/env`'s own path.
+  - The first launch gated only once and was stopped by its pid (no step ran past a gate).
+  - The sanitize build (18 GB) took the disk below 40 GB before TSan. That build was deleted from this checkout after its tests, and TSan ran in the second launch.
+  - The last two examples' 11-second build and verify ran without `nice` (the third script was run in the foreground by mistake).
