@@ -5,7 +5,7 @@
 //                    [--memo-cap n | --no-memo] [--empty-memos]] [--frames a:b]
 //       Every frame's description against the snapshot of a second evaluator, byte for byte, and
 //       the two key partitions, on one worker or one per thread. Exits 0 when every run has
-//       differing 0, refused_one_side 0, split 0, merged 0, past_switch 0.
+//       differing 0, refused_one_side 0, split 0, merged 0.
 //   pld-scene keys <package> [--steps n] [--frames a:b]
 //       Per frame: its sections_digest and ir::frame_key, or the refusal.
 //   pld-scene edit <base> <edited> [--steps n] [--frames a:b]
@@ -155,8 +155,7 @@ int verify(const Args& a) {
     std::printf("%s\n", scene::summary(*r).c_str());
     for (const std::string& x : r->examples) std::printf("  %s\n", x.c_str());
     std::fflush(stdout);
-    // A frame past K5.d's switch fails the gate's run: no package the gate builds crosses it.
-    ok = ok && r->ok() && r->refused_past_switch == 0;
+    ok = ok && r->ok();
   }
   std::fflush(stdout);
   return ok ? 0 : 1;

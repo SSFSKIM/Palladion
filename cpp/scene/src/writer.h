@@ -67,7 +67,7 @@ struct Kept {
     bool unresolved = false;
     bool inline_ = false;
     bool finite = true;
-    bool switched = false;    // a draw past K5.d's switch (Writer::past_switch)
+    bool rebased = false;     // its draws are K5.d's re-based form (own), written per step
     std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
@@ -138,17 +138,13 @@ class Writer {
          FrameContext& ctx);
 
   /// The frame's sections, or null with `unresolved()` set when a draw reads a curve that is not
-  /// resolved, or with `past_switch()` set when a draw is past K5.d's switch. `pin` is held by the
-  /// description (the opened scene), and so is the generation.
+  /// resolved. `pin` is held by the description (the opened scene), and so is the generation.
   std::shared_ptr<FrameDescription> run(std::shared_ptr<const void> pin);
   /// The curves a draw of run() read while they were incomplete: (node, Flicks), in the order the
   /// snapshot names them.
   const std::vector<std::pair<std::uint32_t, std::int64_t>>& unresolved() const { return unresolved_; }
   /// Whether every overlay draw's transform and scene map is finite (validate_snapshot's rule).
   bool overlay_finite() const { return finite_; }
-  /// The nodes with an overlay draw trunk's writer takes past K5.d's switch (past_switch), in the
-  /// order met: the frame is refused naming them until M3b carries the re-based form.
-  const std::vector<std::uint32_t>& past_switch() const { return switched_; }
 
  private:
   static constexpr std::size_t kResident = std::size_t(-1);  // a scene index: the resident scene
@@ -165,7 +161,8 @@ class Writer {
   std::vector<Mat4> per_step(std::uint32_t node) const;
   template <class Emit>
   void paint(const Scene& sc, std::span<const std::uint32_t> siblings, Emit&& emit) const;
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i);
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const EvaluatedNode& n, std::uint32_t i,
+                                                        eval::Bounds* bounds = nullptr);
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
   std::optional<GeometryRef> geometry(const EvaluatedNode& n, std::uint32_t i, std::size_t k);
@@ -226,18 +223,24 @@ class Writer {
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
-  std::vector<std::uint32_t> switched_;  // past_switch's nodes, as unresolved_ is kept
   bool finite_ = true;
-  /// K5.d's switch guard (D11): whether trunk's writer takes node i's draw at `transform` past the
-  /// switch (re-based, or plain past it), by trunk's own test, overlay_keeps_plain, on the bounds
-  /// it reads. M3b's carry of the re-based form removes it.
-  bool past_switch(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform);
+  /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
+  /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
+  bool keeps_plain(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform) const;
+  /// K5.d's re-based form (Realizer::rebased_draws, decide_rebase): true when node i's draws at
+  /// `transform` are past the switch and written own into `out` (or culled, or empty); false for
+  /// the plain form. `fill` and `stroke`: the alphas of the draws that show, as production gates
+  /// them (stroke_shows on the width with the group's factor).
+  bool rebased_draws(const EvaluatedNode& n, std::uint32_t i, const eval::Mat4& transform, std::vector<Draw2>& out,
+                     const Scene& sc, std::size_t k, std::optional<float> fill, std::optional<float> stroke,
+                     float width, float opacity);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from
     const eval::EvaluatedPath* source = nullptr;
     eval::Mat4 world{};
     eval::Bounds local_bounds;
     std::array<double, 2> half{};
     std::shared_ptr<const eval::EvaluatedPath> drawn;
+    eval::Bounds bounds;  // the cut's (clip_curve's), which K5.d's decision reads
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
 };

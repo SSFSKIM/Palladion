@@ -45,17 +45,11 @@ struct VerifyResult {
   std::uint64_t differing = 0;         // frames whose bytes or refusal messages differ
   std::uint64_t refused_one_side = 0;  // refused by one side only
   std::uint64_t refused_both = 0;
-  /// Frames N1 refused as past K5.d's switch (D11's guard until M3b carries the re-based form),
-  /// whatever production did with them (wrote them, culled the draw, or refused for its own
-  /// reason): their own bucket, never compared, never refused_one_side. Not in ok(); the corpus
-  /// and pld-scene verify's exit hold it at 0 on every package that does not cross the switch.
-  std::uint64_t refused_past_switch = 0;
-  /// Frames production (the oracle) was asked for: every frame but those past the switch, which
-  /// are never compared, so a dense frame past it costs production nothing.
+  /// Frames production (the oracle) was asked for.
   std::uint64_t oracle_frames = 0;
   std::uint64_t split = 0;   // production key classes whose frames have more than one digest
-  /// With a view group (D18): such classes, allowed (the description's key is finer where a camera
-  /// moves by less than a float32 step, or a group and its content move oppositely), not in ok().
+  /// Such classes whose frames differ by their overlay headers alone (D18: a camera that moves by
+  /// less than a float32 step of every transform), allowed and not in ok(); any other is `split`.
   std::uint64_t split_view = 0;
   bool view_group = false;   // a described frame had an overlay header
   /// The composed values compared with production under the bound, and the largest difference
@@ -81,7 +75,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
                                    std::int64_t last, ir::Diagnostics& diagnostics,
                                    std::span<const double> inputs = {});
 
-/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, past_switch 0, ...".
+/// One line: "<mode>: frames N, differing 0, refused_one_side 0, split 0, merged 0, ...".
 std::string summary(const VerifyResult& r);
 
 /// The first two counts of the plan's D8, on a contact sheet: `frames` frames spread evenly over

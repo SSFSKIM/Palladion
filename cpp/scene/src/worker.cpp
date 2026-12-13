@@ -443,7 +443,6 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out;
-  bool refused_past_switch = false;
   std::vector<std::int64_t> times;
   std::vector<const Scene*> scenes;
   const Scene& resident = *s.resident_view.view;
@@ -496,28 +495,13 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.check = ir::self_check();
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
-    if (!w.past_switch().empty()) {
-      // K5.d's switch guard (D11, until M3b): an in-view draw trunk's overlay_keeps_plain sends
-      // past the switch refuses the frame by name, first and alone, on that frame's own values; no
-      // evaluator is asked. Verify and the self-check put such a frame in its own bucket, whatever
-      // production does with it (writes it, culls the draw, or refuses for its own reason). M3b's
-      // carry removes this refusal.
-      std::string nodes;
-      for (std::uint32_t i : w.past_switch()) nodes += (nodes.empty() ? "" : ", ") + std::to_string(i);
-      own.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
-              "frame " + std::to_string(frame) + ": the overlay draw of node " + nodes +
-                  " is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b");
-      refused_past_switch = true;
-      ++s.counts.refused_past_switch;
-    }
-    if (!refused_past_switch)
-      for (const auto& [node, time] : w.unresolved())
-        own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
-                                                 ": its curve was not resolved within the sampling limits at t = " +
-                                                 std::to_string(time) + " Flicks");
-    if (d && !refused_past_switch) {
+    for (const auto& [node, time] : w.unresolved())
+      own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
+                                               ": its curve was not resolved within the sampling limits at t = " +
+                                               std::to_string(time) + " Flicks");
+    if (d) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
-      // check names it, with its message. A frame past the switch is refused by that alone.
+      // check names it, with its message.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
       for (const Draw3& x : d->scene3->draws)
@@ -536,7 +520,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     }
     if (d && !own.has_errors()) out = std::move(d);
   }
-  if (ir::self_check() && !refused_past_switch) {  // a frame past the switch is not compared
+  if (ir::self_check()) {
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
     const auto want = ev.snapshot(frame, shutter_steps, want_d);

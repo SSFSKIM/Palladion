@@ -76,16 +76,15 @@ TEST(SceneTool, CostAndRecordFormMeasureAnEmptyOverlayStep) {
   }
 }
 
-/// Frames N1 refuses (a square moving out to 2,000 frame units under a view group, refused by name
-/// once past K5.d's switch) are counted, not timed; the run says it is incomplete and exits 1.
+/// Frames N1 refuses (a square whose scale grows to 1e200, its transform not finite in float32 from
+/// some frame on, refused there as production refuses it) are counted, not timed; the run says it
+/// is incomplete and exits 1.
 TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   Package s;
   Spans span{s, {}};
-  const auto view = s.group();
-  s.pkg->composition->view_group = view;
-  const auto far = s.path(view, unit_square());
-  styled(s, far);
-  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+  const auto square = s.path(0, unit_square());
+  styled(s, square);
+  s.tween(square, P::Scale, span(0, 20), constant({1, 1, 1}), constant({1e200, 1e200, 1}));
   span.finish(24);
   auto built = build(s);
   ASSERT_TRUE(built);
@@ -96,7 +95,7 @@ TEST(SceneTool, CostAndRecordFormCountRefusedFramesApart) {
   EXPECT_TRUE(c.started && c.exit_code == 1) << line_of(cost) << ": exit " << c.exit_code << "\n" << c.out;
   EXPECT_NE(c.out.find("\"complete\": false"), std::string::npos) << c.out;
   EXPECT_EQ(c.out.find("\"n1_refused\": 0,"), std::string::npos) << c.out;
-  EXPECT_NE(c.out.find("\"production_refused\": {\"snapshot\": 0,"), std::string::npos) << c.out;
+  EXPECT_EQ(c.out.find("\"production_refused\": {\"snapshot\": 0,"), std::string::npos) << c.out;
   const std::vector<std::string> form{PLD_SCENE_TOOL, "record-form", file.path()};
   const Ran f = run_program(form);
   EXPECT_TRUE(f.started && f.exit_code == 1) << line_of(form) << ": exit " << f.exit_code << "\n" << f.out;

@@ -12,6 +12,7 @@
 #include "palladion/ir/keys.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/frame_program.h"
+#include "palladion/scene/hashes.h"
 #include "palladion/scene/scene_cache.h"
 #include "compare.h"
 #include "program.h"
@@ -106,6 +107,9 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
   // are made from them once every worker is done.
   const std::size_t count = frames.size();
   std::vector<ir::Hash> digests(count), keys(count);
+  // Per asked frame, the digest with every overlay header left out (its view, its 3D section and
+  // its steps' list hashes): two frames that differ only by their headers agree on it (D18).
+  std::vector<ir::Hash> contents(count);
   std::vector<char> described(count, 0);
   WorkerOptions worker_options;
   if (!mode.memos) worker_options.memo_entries = 0;
@@ -131,7 +135,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.frames;
       ir::Diagnostics got_d, want_d;
       std::shared_ptr<const FrameDescription> got;
-      const std::uint64_t switched_before = worker.counts().refused_past_switch;
       if (mode.shortcut && previous && opened->holds_between(previous_frame, f, mode.steps)) {
         got = previous;
         ++r.shortcut;
@@ -141,15 +144,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       }
       previous = got;
       previous_frame = f;
-      if (!got && worker.counts().refused_past_switch > switched_before) {
-        // K5.d's switch guard (D11, until M3b): a frame N1 refused by name as past the switch is in
-        // its own bucket, whatever production would do with it (write it, cull the draw, or refuse
-        // it for its own reason): never compared, so production is not asked for it (a dense frame
-        // past the switch costs it nothing), neither agreement nor refused_one_side. The corpus and
-        // the gate's packages hold it at 0; M3b's carry removes it.
-        ++r.refused_past_switch;
-        return;
-      }
       const auto want = oracle->snapshot(f, mode.steps, want_d);
       ++r.oracle_frames;
       const std::string at = "frame " + std::to_string(f) + " at " + std::to_string(mode.steps) + " steps";
@@ -189,6 +183,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
         }
       }
       digests[pos] = got->digest;
+      {
+        std::vector<ir::Hash> lists;
+        for (const auto& st : got->overlay) lists.push_back(st->list);
+        if (std::all_of(lists.begin(), lists.end(), [&](const ir::Hash& h) { return h == lists[0]; })) lists.resize(1);
+        contents[pos] = sections_digest(got->view->hash, got->scene3->hash, lists);
+      }
       keys[pos] = ir::frame_key(*flatbuffers::GetRoot<schema::FrameSnapshot>(want->data()));
       described[pos] = 1;
     };
@@ -229,7 +229,6 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.differing += l.r.differing;
     r.refused_one_side += l.r.refused_one_side;
     r.refused_both += l.r.refused_both;
-    r.refused_past_switch += l.r.refused_past_switch;
     r.oracle_frames += l.r.oracle_frames;
     r.shortcut += l.r.shortcut;
     r.composed_values += l.r.composed_values;
@@ -250,10 +249,12 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.max_state_bytes = std::max(r.max_state_bytes, l.state);
   }
   std::map<ir::Hash, std::set<ir::Hash>> by_digest, by_key;  // digest -> production keys, and back
+  std::map<ir::Hash, std::set<ir::Hash>> key_contents;           // production key -> contents
   for (std::size_t pos = 0; pos < count; ++pos) {
     if (!described[pos]) continue;
     by_digest[digests[pos]].insert(keys[pos]);
     by_key[keys[pos]].insert(digests[pos]);
+    key_contents[keys[pos]].insert(contents[pos]);
   }
   auto example = [&](std::string s) {
     if (r.examples.size() < 5) r.examples.push_back(std::move(s));
@@ -263,13 +264,14 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
       ++r.merged;
       example("digest " + hex(digest) + " holds frames of " + std::to_string(ks.size()) + " production keys");
     }
-  // With a view group the description's key is finer than production's where a camera moves by
-  // less than a float32 step of every transform, or a group and its content move oppositely
-  // (D18): a split is counted apart and allowed; a merge is not.
+  // The description's key is finer than production's in one case (D18): a camera that moves by less
+  // than a float32 step of every transform, so that the frames differ by their overlay headers
+  // alone. Such a split is counted apart and allowed; any other split fails, and so does a merge.
   for (const auto& [key, ds] : by_key)
     if (ds.size() > 1) {
-      ++(r.view_group ? r.split_view : r.split);
-      if (!r.view_group)
+      const bool headers_only = key_contents[key].size() == 1;
+      ++(headers_only ? r.split_view : r.split);
+      if (!headers_only)
         example("production key " + hex(key) + " is split over " + std::to_string(ds.size()) + " digests");
     }
   return r;
@@ -278,8 +280,8 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
 std::string summary(const VerifyResult& r) {
   return r.mode + ": frames " + std::to_string(r.frames) + ", differing " + std::to_string(r.differing) +
          ", refused_one_side " + std::to_string(r.refused_one_side) + ", split " + std::to_string(r.split) +
-         (r.view_group ? " (allowed with a view group " + std::to_string(r.split_view) + ")" : std::string()) +
-         ", merged " + std::to_string(r.merged) + ", past_switch " + std::to_string(r.refused_past_switch) +
+         (r.split_view ? " (and " + std::to_string(r.split_view) + " by overlay headers alone, allowed)" : std::string()) +
+         ", merged " + std::to_string(r.merged) +
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +

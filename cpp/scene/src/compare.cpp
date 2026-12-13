@@ -4,6 +4,7 @@
 #include <array>
 #include <cmath>
 #include <cstring>
+#include <limits>
 #include <optional>
 #include <vector>
 
@@ -32,6 +33,13 @@ bool within(float a, float b, double terms, double gamma, std::uint32_t entity, 
     out.largest_entity = entity;
   }
   return d <= bound;
+}
+
+/// gamma_k = k u / (1 - k u), u = 2^-53 (Higham's bound on k rounded operations); unbounded past
+/// k u >= 1 (no chain reaches it: k would be 2^53).
+double gamma(double k) {
+  const double ku = std::ldexp(k, -53);
+  return ku < 1 ? ku / (1 - ku) : std::numeric_limits<double>::infinity();
 }
 
 /// Each component of |h| |p|, the composed affine of the absolute values.
@@ -64,12 +72,13 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
   std::unique_ptr<S::FrameSnapshotT> a(flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->UnPack());
   std::unique_ptr<S::FrameSnapshotT> b(flatbuffers::GetRoot<S::FrameSnapshot>(want.data())->UnPack());
   const std::size_t na = a->overlay ? a->overlay->steps.size() : 0, nb = b->overlay ? b->overlay->steps.size() : 0;
-  if (na == 0 || nb == 0 || (na != 1 && na != steps) || (nb != 1 && nb != steps) || na != got.overlay.size()) {
+  const std::size_t ng = got.overlay.size();  // to_snapshot may store steps once that composing made equal
+  if (na == 0 || nb == 0 || ng == 0 || (na != 1 && na != steps) || (nb != 1 && nb != steps) || (ng != 1 && ng != steps)) {
     out.difference = "the overlay's steps differ in count from the snapshot's";
     return out;
   }
   for (std::uint32_t s = 0; s < steps && out.difference.empty(); ++s) {
-    const OverlayStep& g = *got.overlay[std::min<std::size_t>(s, na - 1)];
+    const OverlayStep& g = *got.overlay[std::min<std::size_t>(s, ng - 1)];
     S::OverlayStepT& x = *a->overlay->steps[std::min<std::size_t>(s, na - 1)];
     const S::OverlayStepT& y = *b->overlay->steps[std::min<std::size_t>(s, nb - 1)];
     // The description's draws as to_snapshot wrote them: those that show after composing.
@@ -99,13 +108,13 @@ Comparison compare_with_production(const FrameDescription& got, std::span<const 
         ++out.composed;
         const float pa = p.transform->m()->Get(flatbuffers::uoffset_t(k));
         const float qb = q.transform->m()->Get(flatbuffers::uoffset_t(k));
-        m[k] = within(pa, qb, t[k], std::ldexp(double(n), -50), d.entity, out) ? qb : pa;
+        m[k] = within(pa, qb, t[k], 2 * gamma(4 * double(n)), d.entity, out) ? qb : pa;
       }
       p.transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
       if (p.stroke && q.stroke) {
         ++out.composed;
         if (within(p.stroke->width, q.stroke->width, std::fabs(g.header->stroke_scale * d.width_in_view),
-                   std::ldexp(double(n + 1), -52), d.entity, out))
+                   2 * gamma(double(n) + 1), d.entity, out))
           p.stroke->width = q.stroke->width;
       }
     }

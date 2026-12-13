@@ -125,7 +125,6 @@ struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
   bool finite = true;
-  bool switched = false;  // a draw past K5.d's switch, refused until M3b (Writer::past_switch)
 };
 
 /// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
@@ -133,7 +132,6 @@ struct NodeRecords {
 struct ResidentOverlay {
   OverlayStep step;
   std::vector<std::uint32_t> unresolved;
-  std::vector<std::uint32_t> switched;  // the nodes with a draw past K5.d's switch
   bool finite = true;
 };
 
@@ -142,10 +140,9 @@ struct ResidentOverlay {
 struct RunRecords {
   std::vector<const Draw2*> draws;  // into the generation's NodeRecords
   std::vector<std::uint32_t> ends;  // per node of the run: the draws up to and including its own
-  /// The run's nodes (by their place in the run) whose curves are unresolved, and those with a
-  /// draw past K5.d's switch: a walk that splits the run at a mover names them part by part.
+  /// The run's nodes (by their place in the run) whose curves are unresolved: a walk that splits
+  /// the run at a mover names them part by part.
   std::vector<std::uint32_t> unresolved;
-  std::vector<std::uint32_t> switched;
   bool finite = true;
 };
 

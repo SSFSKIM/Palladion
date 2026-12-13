@@ -8,17 +8,19 @@
 // Production multiplies W_g by them one at a time; the description multiplies the n locals first
 // (Impl::relative, root-down from the identity, whose product is exact) and W_g by their product
 // once. Each side is n matrix products, each component of each an inner product of at most four
-// terms, so each is within gamma_4n = 4n u (u = 2^-53) of the exact product relative to the
-// product of the absolute values, and the two are within 8n u T = n 2^-50 T, T the component of
-// |W_g| |P| (|P| standing for |L_1| ... |L_n|; equal when the chain below the group has no
-// cancellation, smaller when it has, so the bound errs toward reporting a difference). Each side is
-// then narrowed to float32 once, within 2^-24 of its magnitude, so
-//   |a - b| <= 2^-23 max(|a|, |b|) + n 2^-50 T + 2^-149   (2^-149: float32's subnormal step).
+// terms, so each is within gamma_4n = 4n u / (1 - 4n u) (u = 2^-53, Higham's form, higher orders
+// included) of the exact product relative to the product of the absolute values, and the two are
+// within 2 gamma_4n T, T the component of |W_g| |P| (|P| standing for |L_1| ... |L_n|; equal when
+// the chain below the group has no cancellation, smaller when it has, so the bound errs toward
+// reporting a difference). Each side is then narrowed to float32 once, within 2^-24 of its
+// magnitude, so
+//   |a - b| <= 2^-23 max(|a|, |b|) + 2 gamma_4n T + 2^-149   (2^-149: float32's subnormal step).
 // A stroke's width is products alone: both sides take the group's stroke scale s_g bit for bit,
 // then n + 1 rounded products each (production: s_g times the n scales below it, times
 // StrokeWidth; the description: the n scales from 1, the first exact, times StrokeWidth, times
-// s_g), so 2 (n + 1) u relative: T = |s_g x the width below the group| with (n + 1) 2^-52 for
-// n 2^-50. No safety factor is taken.
+// s_g), so 2 gamma_(n+1) relative: T = |s_g x the width below the group| with 2 gamma_(n+1). No
+// safety factor is taken. n is any depth (gamma_k is finite for k u < 1); the deepest chain below
+// a view group in the corpus and the fixtures is the report's.
 #pragma once
 #include <cstdint>
 #include <span>

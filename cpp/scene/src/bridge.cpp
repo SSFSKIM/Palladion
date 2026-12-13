@@ -1,5 +1,6 @@
 #include "palladion/scene/bridge.h"
 
+#include <algorithm>
 #include <cstring>
 #include <string>
 
@@ -401,6 +402,21 @@ std::vector<std::uint8_t> to_snapshot(const FrameDescription& d) {
       }
     }
     s.overlay->steps.push_back(std::move(o));
+  }
+  // Steps that differ only by what composing removes (a header whose strokes all fail to show, or
+  // equal products from different headers) are one step in production's encoding: stored once.
+  const bool composed = std::any_of(d.overlay.begin(), d.overlay.end(), [](const auto& st) { return st && st->header; });
+  if (composed && s.overlay->steps.size() > 1) {
+    const auto packed = [](const S::OverlayStepT& st) {
+      flatbuffers::FlatBufferBuilder b;
+      b.ForceDefaults(true);
+      b.Finish(S::OverlayStep::Pack(b, &st));
+      return std::vector<std::uint8_t>(b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize());
+    };
+    const std::vector<std::uint8_t> first = packed(*s.overlay->steps[0]);
+    if (std::all_of(s.overlay->steps.begin() + 1, s.overlay->steps.end(),
+                    [&](const auto& st) { return packed(*st) == first; }))
+      s.overlay->steps.resize(1);
   }
   flatbuffers::FlatBufferBuilder fbb(4096);
   fbb.ForceDefaults(true);

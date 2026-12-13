@@ -5,8 +5,11 @@
 #include <cmath>
 #include <cstdio>
 #include <numbers>
+#include <set>
+#include <string_view>
 
 #include "corpus.h"
+#include "k5d_clip_fixtures.h"
 #include "palladion/scene/scene_cache.h"
 #include "program.h"     // Varies (the stepped spans)
 #include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
@@ -127,60 +130,86 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   expect_same("view-group", *built);
 }
 
-/// K5.d's switch guard (D11, until M3b carries the re-based form; M3b's carry replaces these tests
-/// with byte equality past the switch): under a view group, a square that moves out past kRebaseM0
-/// frame units (2,000 at the end) and a constant one that stays near. Frames below the switch are
-/// compared as ever; a frame past it is one trunk writes (its writer counts draws past the switch),
-/// and N1 refuses it by name, counted apart from refused_one_side.
-/// A fixture that crosses the switch: in every mode, frames past the switch, and every other
-/// bucket 0 (refused_both included: a frame past the scene's end is evaluated as the end holds it,
-/// so it is past the switch or compared like any other); production is asked for the compared
-/// frames only. Returns the results.
-std::vector<VerifyResult> past_switch_frames(const std::string& name, const Built& b) {
-  std::vector<VerifyResult> out = expect_same(name, b, {}, true);
-  for (const VerifyResult& r : out) {
-    EXPECT_GT(r.refused_past_switch, 0u) << name << ": " << summary(r);
-    EXPECT_EQ(r.refused_both, 0u) << name << ": " << summary(r);
-    EXPECT_EQ(r.oracle_frames, r.frames - r.refused_past_switch) << name << ": " << summary(r);
+/// K5.d's re-based form, carried (D11, D18's eighth property). Under a view group that zooms from
+/// 1 to 2,000 over frames 0 to 20, a square at its centre: in view below the switch, and past it
+/// re-based about its anchor, own, per step, as production writes it (its stroke, beyond the frame,
+/// culled). And a square that moves out to 2,000 frame units under a still group, culled past the
+/// switch. Every frame of every mode equals production.
+TEST(SceneCorpus, AFramePastKFiveDsSwitchIsWrittenReBased) {
+  for (bool zoom : {true, false}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto square = s.path(view, unit_square());
+    styled(s, square);
+    if (zoom)
+      s.tween(view, P::Scale, span(0, 20), constant({1, 1, 1}), constant({2000, 2000, 1}));
+    else
+      s.tween(square, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+    span.finish(24);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    expect_same(zoom ? "past-switch-zoom" : "past-switch", *built);
+    ir::Diagnostics d;
+    auto e = eval::SceneEvaluator::create(*built->container, d);
+    ASSERT_TRUE(e) << messages(d);
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    const auto places = [&](std::int64_t f) {
+      ir::Diagnostics x;
+      const auto desc = w.describe(f, 1, x);
+      EXPECT_TRUE(desc) << messages(x);
+      std::vector<Place> out;
+      if (desc)
+        for (const Draw2* r : desc->overlay[0]->draws) out.push_back(r->place);
+      return out;
+    };
+    EXPECT_EQ(places(0), std::vector<Place>(2, Place::InView));
+    EXPECT_EQ(eval::switched_draws(*e), 0u);
+    ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+    EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
+    EXPECT_EQ(places(22), zoom ? std::vector<Place>{Place::Own} : std::vector<Place>{}) << (zoom ? "zoom" : "out");
   }
-  EXPECT_FALSE(out.empty()) << name;
-  return out;
 }
 
-TEST(SceneCorpus, AFramePastKFiveDsSwitchIsRefusedByName) {
-  Package s;
-  Spans span{s, {}};
-  const auto view = s.group();
-  s.pkg->composition->view_group = view;
-  const auto near = s.path(view, unit_square());
-  styled(s, near);
-  const auto far = s.path(view, unit_square());
-  styled(s, far);
-  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
-  span.finish(24);
-  auto built = build(s);
-  ASSERT_TRUE(built);
-  past_switch_frames("past-switch", *built);
-  ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
-  const auto o = OpenedScene::open(built->file, d);
-  ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics below, beyond;
-  EXPECT_TRUE(w.describe(2, 1, below)) << messages(below);  // 200 frame units out: below the switch
-  EXPECT_EQ(eval::switched_draws(*e), 0u);
-  ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
-  EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
-  EXPECT_FALSE(w.describe(22, 1, beyond));
-  EXPECT_NE(messages(beyond).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
-      << messages(beyond);
-  EXPECT_EQ(w.counts().refused_past_switch, 1u);
+/// C3's three clipped plots at K5.d's switch (cpp/eval/tests/k5d_clip_fixtures.h, included from
+/// where it is): the y-edge tie, the panned crossing (plain, then cut and re-based about frame 11)
+/// and the turned world, each equal to production in every mode; their cuts' bounds come from the
+/// clip, kept with the cut (D11).
+TEST(SceneCorpus, CThreesClippedPlotsAtTheSwitchEqualProduction) {
+  using Make = eval::test::K5dClipFixture (*)(Package&);
+  for (const auto& [name, make] : {std::pair<const char*, Make>{"k5d-y-edge-tie", eval::test::k5d_y_edge_tie},
+                                   {"k5d-panned-crossing", eval::test::k5d_panned_crossing},
+                                   {"k5d-turned-world", eval::test::k5d_turned_world}}) {
+    Package s;
+    make(s);
+    auto built = build(s);
+    ASSERT_TRUE(built) << name;
+    expect_same(name, *built);
+    if (std::string_view(name) != "k5d-panned-crossing") continue;
+    // The crossing: in view while plain; past the switch the decision is re-based and the plot,
+    // panned off the view, culled: no draw, as production writes none.
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    std::set<Place> seen;
+    std::size_t empty = 0;
+    for (std::int64_t f = 0; f < 21; ++f)
+      if (const auto desc = w.describe(f, 1, d)) {
+        empty += desc->overlay[0]->draws.empty();
+        for (const Draw2* r : desc->overlay[0]->draws) seen.insert(r->place);
+      }
+    EXPECT_EQ(seen, std::set<Place>{Place::InView}) << messages(d);
+    EXPECT_GT(empty, 0u);
+  }
 }
 
-/// The same guard on a resident record: a constant square 3,000 frame units out under a still view
-/// group refuses every frame by name, from its record realized once.
-TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
+/// The same on a resident record: a constant square 3,000 frame units out under a still view
+/// group, re-based in its record realized once, every frame equal to production.
+TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchIsReBasedOnce) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -192,20 +221,13 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   s.t().root = s.frames(6);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-resident", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  // A contact sheet whose frames are all refused counts nothing realized against nothing
-  // referenced; it is still no sheet, and it says why.
+  expect_same("past-switch-resident", *built);
   ir::Diagnostics d;
   const auto sheet = contact_sheet(built->file, 12, 1, d);
   ASSERT_TRUE(sheet) << messages(d);
   EXPECT_EQ(sheet->requested, 12u);
-  EXPECT_EQ(sheet->described, 0u);
-  EXPECT_FALSE(sheet->ok());
-  ASSERT_EQ(sheet->refused.size(), sheet->frames.size());
-  EXPECT_NE(sheet->refused.front().second.find("past K5.d's switch"), std::string::npos)
-      << sheet->refused.front().second;
-  // And a sheet of no frames, or of no shutter step, is refused rather than passed empty.
+  EXPECT_TRUE(sheet->ok());
+  // A sheet of no frames, or of no shutter step, is refused rather than passed empty.
   for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
     ir::Diagnostics z;
     EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
@@ -213,12 +235,10 @@ TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
   }
 }
 
-/// The guard refuses first and alone: a frame with a draw past the switch (a square 3,000 frame
-/// units out under the view group) and a transform that is not finite (a square outside it at
-/// scale 1e200), which production refuses for its own reason, is refused by name as past the
-/// switch and goes to that bucket, neither compared nor one-sided, with no abort under the
-/// self-check.
-TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) {
+/// A frame with a draw past the switch (a square 3,000 frame units out under the view group) and a
+/// transform that is not finite (a square outside it at scale 1e200), which production refuses for
+/// its own reason: refused by both, with the same messages, in every mode.
+TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsRefusedAlike) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -231,29 +251,14 @@ TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) 
   s.t().root = s.frames(4);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-and-not-finite", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
-  const auto o = OpenedScene::open(built->file, d);
-  ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics got, want;
-  EXPECT_FALSE(w.describe(1, 1, got));
-  EXPECT_NE(messages(got).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
-      << messages(got);
-  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
-  EXPECT_EQ(w.counts().refused_past_switch, 1u);
-  EXPECT_FALSE(e->snapshot(1, 1, want));  // production refuses it for its own reason
-  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+  for (const VerifyResult& r : expect_same("past-switch-and-not-finite", *built))
+    EXPECT_EQ(r.refused_both, r.frames) << summary(r);
 }
 
-/// The guard decides before any validation: one draw both past the switch and not finite (a
-/// square and its parent under the view group, each at x scale 1e200, so its world's x scale is
-/// infinite), which production writes plain and refuses as not finite, is refused by name as past
-/// the switch, in every mode, with no SNAPSHOT_INVALID beside it.
-TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucket) {
+/// One draw both past the switch and not finite (a square and its parent under the view group, each
+/// at x scale 1e200, so its world's x scale is infinite): K5.d keeps it plain (a world entry that is
+/// not finite), production writes it plain and refuses it as not finite, and so does N1, alike.
+TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsRefusedAlike) {
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -265,21 +270,8 @@ TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucke
   s.t().root = s.frames(4);
   auto built = build(s);
   ASSERT_TRUE(built);
-  for (const VerifyResult& r : past_switch_frames("past-switch-not-finite-one-draw", *built))
-    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
-  ir::Diagnostics d;
-  auto e = eval::SceneEvaluator::create(*built->container, d);
-  ASSERT_TRUE(e) << messages(d);
-  const auto o = OpenedScene::open(built->file, d);
-  ASSERT_TRUE(o) << messages(d);
-  Worker w(o);
-  ir::Diagnostics got, want;
-  EXPECT_FALSE(w.describe(1, 1, got));
-  EXPECT_NE(messages(got).find("node " + std::to_string(square) + " is past K5.d's switch"), std::string::npos)
-      << messages(got);
-  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
-  EXPECT_FALSE(e->snapshot(1, 1, want));  // production writes it plain and refuses it as not finite
-  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+  for (const VerifyResult& r : expect_same("past-switch-not-finite-one-draw", *built))
+    EXPECT_EQ(r.refused_both, r.frames) << summary(r);
 }
 
 /// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip

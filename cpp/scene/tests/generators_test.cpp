@@ -636,7 +636,9 @@ TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
 /// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale
 /// reaches 0 at frame 8 and stays there (every stroke in view written, none composed), and below
 /// the group an infinite StrokeWidth and an infinite StrokeScale (an infinite width below the group,
-/// which composes to NaN under a stroke scale of 0, and to an infinity otherwise).
+/// which composes to NaN under a stroke scale of 0, and to an infinity otherwise), and a StrokeWidth
+/// that reads NaN on frames 4 to 7 (0/0 there): a NaN width below the group writes no stroke, as
+/// production's NaN width shows none.
 TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw) {
   Package s;
   Spans span{s, {}};
@@ -649,6 +651,21 @@ TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw)
     const auto n = s.path(k < 3 ? view : wide, unit_square());
     styled(s, n, k == 1 ? std::numeric_limits<double>::infinity() : 0.05);
     s.base(n, P::Translation, constant({k - 2.5, 0, 0}));
+  }
+  const auto nan_node = s.path(view, unit_square());
+  s.base(nan_node, P::FillColor, constant({0.2, 0.4, 0.8}));
+  s.base(nan_node, P::FillOpacity, constant({1}));
+  s.base(nan_node, P::StrokeColor, constant({0.9, 0.9, 0.9}));
+  s.base(nan_node, P::StrokeOpacity, constant({1}));
+  s.base(nan_node, P::Translation, constant({0, 2, 0}));
+  // NaN on frames 4 to 7: inf - inf there (exp(1000 + t) twice), 0.05 elsewhere.
+  {
+    const E t = time(s);
+    const E big = s.b.op(eval::ExprOp::Exp, s.b.constant(1000.0) + t);
+    const double period = double(s.frame) / double(eval::kFlicksPerSecond);  // time() is in seconds
+    const E inside = s.b.op(eval::ExprOp::And, s.b.op(eval::ExprOp::Lt, s.b.constant(period * 3.5), t),
+                            s.b.op(eval::ExprOp::Lt, t, s.b.constant(period * 7.5)));
+    s.base(nan_node, P::StrokeWidth, expr({s.b.op(eval::ExprOp::Select, inside, big - big, s.b.constant(0.05)).id}));
   }
   span.finish(12);
   auto b = build(s);
@@ -675,10 +692,11 @@ TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw)
       EXPECT_EQ(a->Get(j)->entity(), c->Get(j)->entity()) << "frame " << f << ", draw " << j;
       EXPECT_EQ(!a->Get(j)->stroke(), !c->Get(j)->stroke()) << "frame " << f << ", draw " << j;
     }
-    // Every stroke in view is in the description, whether it shows after composing or not.
+    // Every stroke in view is in the description, whether it shows after composing or not, but
+    // the one whose width below the group is NaN.
     std::size_t strokes = 0;
     for (const Draw2* r : desc->overlay[0]->draws) strokes += r->stroke.has_value();
-    EXPECT_EQ(strokes, 6u) << "frame " << f;
+    EXPECT_EQ(strokes, f >= 4 && f < 8 ? 6u : 7u) << "frame " << f;
   }
   EXPECT_GT(frames, 0u);
   expect_same("presence", *b);
