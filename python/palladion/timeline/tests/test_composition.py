@@ -862,6 +862,27 @@ def test_the_engine_paints_in_the_order_of_latest_placement(pld_ir, case) -> Non
     assert b.z_index == (-1 if case == "z_index" else 0)
 
 
+@pytest.mark.parametrize("fg", ["placed before", "placed again"])
+def test_a_foreground_mobject_stays_above_ranked_nodes_of_its_z_index(pld_ir, fg) -> None:
+    """A foreground mobject paints above the rest of its `z_index` (Manim's foreground list)
+    whatever presence ranks below it: its `paint_rank` is above every rank of the nodes that
+    are not foreground (AD17 stage B'), whether it is placed again itself or not."""
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    s = TL.Scene(fps=30)
+    s.add(g, b)
+    s.add_foreground_mobjects(r)
+    again = (Hide(r), Show(r)) if fg == "placed again" else ()
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), *again, TL.Wait(1))
+    model = Model(s.to_wire())
+    assert any(model.clips(i, P.PaintRank) for i in range(model.comp.NodesLength()))  # ranks are written
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    end = 135 if again else 75
+    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, end)} == {15: "gbr", end: "bgr"}
+
+
 def test_until_stretches_elastic_content_to_its_point(pld_ir) -> None:
     from palladion.animation import SpringTo
 
