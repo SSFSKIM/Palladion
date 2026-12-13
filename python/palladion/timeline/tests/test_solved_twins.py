@@ -423,13 +423,11 @@ def _rank_frames_of(wire) -> dict:
     from .wiremodel import Model
 
     m = Model(wire)
+    clips = {m.keys[i] or i: cs for i in range(m.comp.NodesLength()) if (cs := m.clips(i, fb.PropertyId.PaintRank))}
+    if not clips:
+        return {}
     spans = LD.solve(m, 30)
-    out = {}
-    for i in range(m.comp.NodesLength()):
-        cs = m.clips(i, fb.PropertyId.PaintRank)
-        if cs:
-            out[m.keys[i] or i] = [spans[c.interval][0] for c in cs]
-    return out
+    return {k: [spans[c.interval][0] for c in cs] for k, cs in clips.items()}
 
 
 @pytest.fixture
@@ -477,3 +475,18 @@ def test_a_grouped_placement_and_the_next_on_one_proved_frame_are_one_step(windo
                                P.FadeTransform(b, c), TL.Wait(1))
     got = _rank_frames_of(s.to_wire())
     assert all(len(v) == len(set(v)) for v in got.values()), got
+
+
+def test_an_unchanged_model_rank_asks_no_frame(counted_solver) -> None:
+    """The high read's case: on the model's arm one square with `Indicate(square).at(1)` keeps
+    its place at every boundary, so its rank has no change, asks the solver nothing and is
+    written as no clip (the model's values are reduced to changes before frames are asked)."""
+    import palladion as P
+    from palladion import timeline as TL
+
+    (a,) = _squares("a")
+    s = TL.Scene(fps=30)
+    s.add(a)
+    s.timeline = TL.Sequential(P.Indicate(a).at(1))
+    got = _rank_frames_of(A.wire(s, A.MODEL))
+    assert counted_solver == [] and got == {}

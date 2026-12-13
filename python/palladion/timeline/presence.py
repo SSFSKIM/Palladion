@@ -658,8 +658,14 @@ class PresenceMixin:
             for pos, n in enumerate(seq):
                 got[1][id(n)] = float(pos)
         for n in root.children:
-            steps = [(ev, places[id(n)]) for ev, places in by_instant.values() if id(n) in places]
-            self.write_ranks(n, base.get(id(n), -1.0), steps, skip_equal=True)
+            start = base.get(id(n), -1.0)
+            steps, last = [], start
+            for ev, places in by_instant.values():  # in time order: only the boundaries where it changes
+                v = places.get(id(n))
+                if v is not None and v != last:
+                    steps.append((ev, v))
+                    last = v
+            self.write_ranks(n, start, steps, skip_equal=True)  # changes that cancel on one frame drop there
 
     def _band(self, band_of: dict) -> None:
         """A node in an owner's slot (`slot_of`) paints in that owner's band: its
