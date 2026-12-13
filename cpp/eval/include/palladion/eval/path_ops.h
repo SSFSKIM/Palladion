@@ -118,7 +118,9 @@ double curve_param(double s, double t_min, double t_max);
 ///
 /// Where the sampling is incomplete (C3 V7 5.5) and there is no dash, the visible range is
 /// sampled anew (`context.sample`), and its own completeness decides the frame; at equal ends,
-/// the curve's point there, written twice (nothing where it is not finite).
+/// the curve's point there, written twice (nothing where it is not finite). So is a range of one
+/// parameter (t_min == t_max), whose sampling holds no point: every trim but the whole one is the
+/// curve's point there.
 ///
 /// The result depends only on the curve under the step's context, the trim and the sampling: the
 /// cache returns a result only for the same sampling object and the same bits of TrimStart,

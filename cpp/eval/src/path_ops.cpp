@@ -150,6 +150,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
+  out->refusal = source.refusal;
   if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
     out->verbs = source.verbs;
     out->points = source.points;
@@ -327,6 +328,7 @@ CurveCut cut_ends(const EvaluatedPath& path, const std::vector<double>& params, 
 std::shared_ptr<const EvaluatedPath> undashed_cut(const EvaluatedPath& path, const CurveCut& cut) {
   auto out = std::make_shared<EvaluatedPath>();
   out->complete = path.complete;
+  out->refusal = path.refusal;
   auto put = [&](S::PathVerb verb, const double* xy) {
     const double x = xy[0], y = xy[1];  // read first: `xy` may point into out->points
     out->verbs.push_back(std::uint8_t(verb));
@@ -408,9 +410,11 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
   const bool descending = sampling.t_max < sampling.t_min;
   if (empty) {
     result = std::make_shared<EvaluatedPath>();
-  } else if (!path.complete && !ops.dash) {  // the visible range sampled anew (5.5)
+  } else if ((!path.complete && !ops.dash) || (sampling.params->empty() && ta == tb)) {
+    // The visible range sampled anew (5.5); at equal ends, or on a range of one parameter whose
+    // sampling holds no point, the curve's single point there, written twice.
     auto out = std::make_shared<EvaluatedPath>();
-    if (ta == tb) {  // the curve's single point there
+    if (ta == tb) {
       const std::array<double, 2> q = context.at(ta);
       if (std::isfinite(q[0]) && std::isfinite(q[1])) {
         out->verbs = {std::uint8_t(S::PathVerb::MoveTo), std::uint8_t(S::PathVerb::LineTo)};
@@ -420,7 +424,7 @@ std::shared_ptr<const EvaluatedPath> apply_curve_ops(const PathOpsPrep& ops, con
       *out = context.sample(ta, tb);
     }
     result = std::move(out);
-  } else if (sampling.params->empty()) {  // no point to cut: the sampling as it is (empty, or every point not finite)
+  } else if (sampling.params->empty()) {  // no point to cut: the sampling as it is (every point not finite)
     result = sampling.path;
   } else {
     const CurveCut cut = cut_ends(path, *sampling.params, descending, ta, tb, context);
@@ -467,6 +471,7 @@ EvaluatedPath apply_warp(const EvaluatedPath& start, const Mat4& m, const WarpMa
   // A transform that cannot be inverted has no way back from the embedding: no geometry.
   if (det == 0 || !std::isfinite(det)) return out;
   out.complete = start.complete;
+  out.refusal = start.refusal;
   curve::PathD in{start.verbs, start.points};
   for (std::size_t k = 0; k + 1 < in.points.size(); k += 2) {
     const double x = in.points[k], y = in.points[k + 1];

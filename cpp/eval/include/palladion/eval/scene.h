@@ -125,10 +125,10 @@ struct EvaluatedPath {
   Refusal refusal = Refusal::Unresolved;  // read only where `complete` is false
 };
 
-/// The diagnostic a frame or a bake is refused with where it draws or reads a path that is not
-/// complete, for `why` at `time` (Flicks): its code, and its message after "frame F, node N: ".
-/// The one place each reason's words live; every producer that refuses such a path reports
-/// through it.
+/// The diagnostic a frame is refused with where it draws a path that is not complete, for `why`
+/// at `time` (Flicks): its code, and its message after "frame F, node N: ". Every snapshot
+/// producer reports such a frame through it; morph_bake, which refuses an endpoint of a morph,
+/// names the same two codes in words of its own (morph_bake.h).
 struct PathRefusal {
   const ir::DiagnosticCode& code;
   std::string text;
