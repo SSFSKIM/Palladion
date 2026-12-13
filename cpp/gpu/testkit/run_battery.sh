@@ -66,6 +66,9 @@ for e in lavapipe kosmickrisp; do
 done
 
 export PALLADION_REQUIRE_GPU=1 PALLADION_GPU_MUTATIONS=1 PALLADION_GPU_ARTIFACTS="$out"
+# Every executor this script runs runs kernels, and says so to the battery: Executor.SaysItRunsKernels fails a run whose
+# device states otherwise (the cases that compare bytes only where kernels run would pass there without comparing one).
+export PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1
 # The watchdog's periodic delivery line (gpu.h, "Nothing blocks without bound"): a minute's count, so a slow run reads
 # apart from a hung one in its log.
 export PALLADION_GPU_DELIVERY_LINES=1

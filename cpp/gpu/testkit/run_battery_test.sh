@@ -6,12 +6,14 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-# The stand-in prints "ran <executor>", with " cost" for a cost run, and a cost run's arguments; FAKE_FAIL_VALIDATED=1
+# The stand-in prints "ran <executor>", with " cost" for a cost run, and a cost run's arguments, and "told <executor>
+# runs kernels" when the script says it does; FAKE_FAIL_VALIDATED=1
 # fails its validated runs; FAKE_NO_KERNELS=1 reports, in the gtest report it is asked for, a case skipped as on a
 # device that runs no kernels.
 cat > "$tmp/fake" <<'EOF'
 #!/bin/sh
 echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
+[ "${PALLADION_GPU_EXECUTOR_RUNS_KERNELS:-}" = 1 ] && echo "told $PALLADION_GPU_EXECUTOR runs kernels"
 [ -n "${PALLADION_GPU_COST:-}" ] && echo "cost arguments $*"
 for a in "$@"; do
   case "$a" in --gtest_output=xml:*)
@@ -104,6 +106,8 @@ expect_not "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATE
 expect 1 "$gpu runs kernels, and 1 case\(s\) skipped as on a device that runs none" PALLADION_BATTERY_EXECUTORS=$gpu \
   FAKE_NO_KERNELS=1
 expect_not "skipped as on a device that runs none" PALLADION_BATTERY_EXECUTORS=$gpu
+# ... and says so to the battery (Executor.SaysItRunsKernels checks the device's statement against it).
+expect 0 "^told $gpu runs kernels$" PALLADION_BATTERY_EXECUTORS=$gpu
 # The job gpu-driver-cases (ci/jobs.d/n2.toml) sets what its cases need in its own line, since the gate carries no
 # environment: its line, run with a stand-in binary that prints what reached it, must hand it the variable and the filter.
 root="$(cd "$here/../../.." && pwd)"

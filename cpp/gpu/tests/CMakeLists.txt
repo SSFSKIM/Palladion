@@ -31,7 +31,7 @@ add_custom_command(OUTPUT "${_classic_h}"
   VERBATIM)
 # M3's cases: ownership across graphs, budget, refusal and faults.
 set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp battery/budget_test.cpp battery/recording_test.cpp battery/steady_test.cpp battery/rate_test.cpp
-  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp)
+  battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp battery/executor_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
   battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
@@ -97,3 +97,9 @@ foreach(_cls apple vulkan)
   set_tests_properties(pld_gpu_battery_flow_${_cls} PROPERTIES
     ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-${_cls}")
 endforeach()
+# Executor.SaysItRunsKernels red on a device that says it runs none, under the variable run_battery.sh sets: the trace
+# device is that stand-in. The case's failure text is what passes this test (its exit is the failure's).
+add_test(NAME pld_gpu_battery_executor_says_no_kernels COMMAND pld_gpu_battery_flow --gtest_filter=Executor.SaysItRunsKernels)
+set_tests_properties(pld_gpu_battery_executor_says_no_kernels PROPERTIES
+  ENVIRONMENT "PALLADION_GPU_EXECUTOR=trace-apple;PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1"
+  PASS_REGULAR_EXPRESSION "its device says it runs none.*\\[  FAILED  \\] Executor\\.SaysItRunsKernels")
