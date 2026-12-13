@@ -470,13 +470,18 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
 
 // The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
 // hits and misses and what making them cost (testkit::CacheStats); the second child finds them all, and the third as
-// many as the second (a hit survives the second's rewrite of the cache). On Metal only under API validation (shader validation
-// instruments pipelines, and an archive of instrumented ones does not load again: the script runs this case so).
+// many as the second (a hit survives the second's rewrite of the cache). A fourth, run after the first, makes the same
+// pipelines with the cache off (PALLADION_GPU_CACHE_DIR empty): beside the first, what the cache costs a process that
+// misses, in its creations and in its close (where the cache is written). On Metal only under API validation (shader
+// validation instruments pipelines, and an archive of instrumented ones does not load again: the script runs this
+// case so).
 TEST(Child, MakePipelines) {
     const char* v = std::getenv("PALLADION_GPU_CHILD");
     if (!v || std::string(v) != "cache") GTEST_SKIP() << "run by PipelineCache.ReloadsAcrossProcesses";
     DeviceOptions o = testkit::options();
-    o.pipelineCache = std::getenv("PALLADION_GPU_CACHE_DIR");
+    const char* dir = std::getenv("PALLADION_GPU_CACHE_DIR");
+    o.pipelineCache = dir ? dir : "";
+    std::chrono::steady_clock::time_point closing;
     {
         PLD_GPU_OPEN(d, o);
         const auto t0 = std::chrono::steady_clock::now();
@@ -494,7 +499,10 @@ TEST(Child, MakePipelines) {
                     s.archiveLookupNs / 1e6, s.driverNs / 1e6);
         EXPECT_EQ(s.hitBuilds + s.missBuilds, 5u) << "one pipeline-state creation per pipeline";
         EXPECT_TRUE(testkit::noErrors(*d));
+        closing = std::chrono::steady_clock::now();
     }  // the cache is written as the device closes
+    std::printf("pipeline-cache close %.2f ms\n",
+                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - closing).count());
 }
 
 TEST(PipelineCache, ReloadsAcrossProcesses) {
@@ -510,12 +518,14 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     const std::string dir = scratchDir() + "/pipeline-cache";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
-    uint64_t hits[3] = {}, misses[3] = {};
-    std::string lines[3];
-    for (int run = 0; run < 3; ++run) {
+    // Runs 0 to 2 with the cache, in order; run 3, the cache off, comes after run 0 (so it finds what run 0 left in
+    // the system's own caches, as runs 1 and 2 do).
+    uint64_t hits[4] = {}, misses[4] = {};
+    std::string lines[4];
+    for (int run : {0, 3, 1, 2}) {
         const std::string log = scratchDir() + "/pipeline-cache-" + std::to_string(run) + ".log";
         const int status = runChild("Child.MakePipelines", "cache", log, std::chrono::seconds(120),
-                                    {"PALLADION_GPU_CACHE_DIR=" + dir});
+                                    {"PALLADION_GPU_CACHE_DIR=" + (run == 3 ? std::string() : dir)});
         const std::string out = slurp(log);
         ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
         unsigned long long h = 0, m = 0;
@@ -524,10 +534,17 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         ASSERT_EQ(std::sscanf(out.c_str() + at, "pipeline-cache hits %llu misses %llu", &h, &m), 2) << out;
         hits[run] = h, misses[run] = m;
         lines[run] = out.substr(at, out.find('\n', at) - at);
+        if (const size_t c = out.find("pipeline-cache close"); c != std::string::npos)
+            lines[run] += "; " + out.substr(c + 15, out.find('\n', c) - c - 15);
     }
-    for (int run = 0; run < 3; ++run)
+    for (int run = 0; run < 3; ++run) {
         std::printf("[gpu-battery] %s: pipeline cache, process %d: %s\n", testkit::executor().c_str(), run + 1,
                     lines[run].c_str());
+        if (run == 0)
+            std::printf("[gpu-battery] %s: pipeline cache off, beside process 1 (run after it): %s\n",
+                        testkit::executor().c_str(), lines[3].c_str());
+    }
+    EXPECT_EQ(hits[3], 0u) << "a process with the cache off found pipelines in it";
     if (hits[0] + misses[0] + hits[1] + misses[1] == 0)
         GTEST_SKIP() << "the driver reports no pipeline creation feedback (VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT)";
     EXPECT_GT(misses[0], 0u);
