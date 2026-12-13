@@ -1,27 +1,25 @@
 // What cmake/gpu_test_guard.cpp adds to every GPU test binary on Linux outside the sanitizer builds
-// (issue #342), in a binary that links the guard and needs no GPU: the crash report, checked in forked
-// children that fault (the report names the signal and the faulting thread, gives every frame as a
-// module file name and an offset, no path anywhere, and the child still dies of its own signal), and
-// the end without exit handlers, checked in this binary run again as a child: its exit code, its last
-// printed line and its XML results are complete, and an exit handler registered in a test never runs.
+// (issue #342), in a binary that links the guard and needs no GPU. The crash report, in forked children
+// that fault: it names the signal and the faulting thread (a name that is not plain is withheld), gives
+// the stack's words that point into code as a module file name and an offset, never a path, comes
+// once and whole when two threads fault at once, and the child still dies of its own signal. The end
+// without exit handlers, in this binary run again as a child: its exit code, its last printed line and
+// its XML results are complete, and an exit handler registered in a test never runs. The guard says
+// whether it is active (pld_gpu_test_guard_active); where it is not, the tests skip.
 #include <gtest/gtest.h>
 
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
-#define PLD_GUARD_SANITIZED 1
-#elif defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
-#define PLD_GUARD_SANITIZED 1
-#endif
-#endif
+extern "C" bool pld_gpu_test_guard_active();
 
-#if defined(__linux__) && !defined(PLD_GUARD_SANITIZED)
+#if defined(__linux__)
 
+#include <pthread.h>
 #include <signal.h>
 #include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include <fstream>
@@ -32,6 +30,9 @@
 #include <thread>
 
 namespace {
+
+#define SKIP_UNLESS_ACTIVE() \
+  if (!pld_gpu_test_guard_active()) GTEST_SKIP() << "the guard's crash report and exit are not active in this build"
 
 struct Child {
   int status = 0;
@@ -66,36 +67,46 @@ Child run_child(F body) {
 
 volatile int after_call = 0;
 
-// Every report line, and that each frame line is "<file name>+0x<hex>" or "?".
-void expect_report_form(const std::string& err) {
-  std::istringstream in(err);
-  std::string line;
-  int frames = 0;
-  const std::regex frame(R"(pld crash report:   #\d+ (\?|[^/ ]+\+0x[0-9a-f]+))");
-  for (; std::getline(in, line);) {
-    if (line.rfind("pld crash report:", 0) != 0) continue;
-    EXPECT_EQ(line.find('/'), std::string::npos) << "a path in: " << line;
-    if (line.rfind("pld crash report:   #", 0) == 0) {
-      ++frames;
-      EXPECT_TRUE(std::regex_match(line, frame)) << line;
-    }
-  }
-  EXPECT_GT(frames, 2) << err;
-  EXPECT_NE(err.find("pld crash report: end"), std::string::npos) << err;
+int count(const std::string& s, const std::string& what) {
+  int n = 0;
+  for (std::size_t at = s.find(what); at != std::string::npos; at = s.find(what, at + what.size())) ++n;
+  return n;
 }
 
-TEST(CrashReport, AFaultOnTheMainThreadIsReportedAndStillKillsTheProcess) {
+// One whole report: one header, one end, stack-word lines of the form "sp+0x<hex> <file>+0x<hex>", and
+// no '/' in any captured byte.
+void expect_report_form(const std::string& err) {
+  EXPECT_EQ(err.find('/'), std::string::npos) << "a path in: " << err;
+  EXPECT_EQ(count(err, "pld crash report: signal "), 1) << err;
+  EXPECT_EQ(count(err, "pld crash report: end\n"), 1) << err;
+  std::istringstream in(err);
+  int words = 0;
+  const std::regex word(R"(pld crash report:   sp\+0x[0-9a-f]+ [^ ]+\+0x[0-9a-f]+)");
+  for (std::string line; std::getline(in, line);) {
+    if (line.rfind("pld crash report:   ", 0) != 0) continue;
+    ++words;
+    EXPECT_TRUE(std::regex_match(line, word)) << line;
+  }
+  EXPECT_GT(words, 0) << err;
+}
+
+// The frame form is a stack scan for a mapped pc too: the unwinder is not async-signal-safe.
+TEST(CrashReport, AFaultOnTheMainThreadIsReportedByAStackScanAndStillKillsTheProcess) {
+  SKIP_UNLESS_ACTIVE();
   const Child c = run_child([] { fault(); });
-  RecordProperty("report", c.err);  // the report itself, in --gtest_output=xml
   ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
   EXPECT_EQ(WTERMSIG(c.status), SIGSEGV);
   EXPECT_NE(c.err.find("signal 11 (SIGSEGV) code 1, address 0x0, pc pld_daemon_gpu_test_guard_test+0x"),
             std::string::npos) << c.err;
   EXPECT_NE(c.err.find(", the main thread; the test program had not ended"), std::string::npos) << c.err;
+  EXPECT_NE(c.err.find("pld crash report: stack words that point into code (return addresses among them):\n"),
+            std::string::npos) << c.err;
+  EXPECT_EQ(c.err.find("#0 "), std::string::npos) << "an unwound frame: " << c.err;
   expect_report_form(c.err);
 }
 
 TEST(CrashReport, AFaultOnAnotherThreadSaysWhichThread) {
+  SKIP_UNLESS_ACTIVE();
   const Child c = run_child([] {
     std::thread t([] { fault(); });
     t.join();
@@ -106,8 +117,9 @@ TEST(CrashReport, AFaultOnAnotherThreadSaysWhichThread) {
   expect_report_form(c.err);
 }
 
-// A thread whose code is unmapped under it (the shape of #342 on the L40S): no unwinding, a stack scan.
-TEST(CrashReport, APcInNoMappingIsReportedWithoutUnwinding) {
+// A thread whose code is unmapped under it (the shape of #342 on the L40S).
+TEST(CrashReport, APcInNoMappingIsReported) {
+  SKIP_UNLESS_ACTIVE();
   const Child c = run_child([] {
     void* page = ::mmap(nullptr, 4096, PROT_READ | PROT_WRITE | PROT_EXEC, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     ::munmap(page, 4096);
@@ -119,23 +131,82 @@ TEST(CrashReport, APcInNoMappingIsReportedWithoutUnwinding) {
   });
   ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
   EXPECT_EQ(WTERMSIG(c.status), SIGSEGV);
-  EXPECT_NE(c.err.find(", pc ?\n"), std::string::npos) << c.err;
-  EXPECT_NE(c.err.find(", not the main thread"), std::string::npos) << c.err;
-  EXPECT_NE(c.err.find("the pc is in no executable mapping"), std::string::npos) << c.err;
+  EXPECT_NE(c.err.find(", pc ? (in no executable mapping: code unloaded under this thread, or a jump through a bad "
+                       "pointer)\n"),
+            std::string::npos) << c.err;
   // the call into the page left its return address, in the test binary, on the stack
   EXPECT_NE(c.err.find(" pld_daemon_gpu_test_guard_test+0x"), std::string::npos) << c.err;
-  EXPECT_NE(c.err.find("pld crash report: end"), std::string::npos) << c.err;
-  std::istringstream in(c.err);
-  for (std::string line; std::getline(in, line);)
-    if (line.rfind("pld crash report:", 0) == 0) EXPECT_EQ(line.find('/'), std::string::npos) << line;
+  expect_report_form(c.err);
 }
 
 TEST(CrashReport, AnAbortIsReportedAndStillAborts) {
+  SKIP_UNLESS_ACTIVE();
   const Child c = run_child([] { std::abort(); });
   ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
   EXPECT_EQ(WTERMSIG(c.status), SIGABRT);
   EXPECT_NE(c.err.find("signal 6 (SIGABRT)"), std::string::npos) << c.err;
   expect_report_form(c.err);
+}
+
+// Driver threads can fault together (the L40S's two driver threads both run unloaded code). One report,
+// whole, from whichever thread claims it; the process dies of the signal.
+TEST(CrashReport, TwoThreadsFaultingAtOnceGiveOneWholeReport) {
+  SKIP_UNLESS_ACTIVE();
+  for (int round = 0; round < 20; ++round) {
+    const Child c = run_child([] {
+      static std::atomic<int> ready{0};
+      auto both = [] {
+        ready.fetch_add(1);
+        while (ready.load() < 2) {
+        }
+        fault();
+      };
+      std::thread a(both), b(both);
+      a.join();
+      b.join();
+    });
+    ASSERT_TRUE(WIFSIGNALED(c.status)) << "round " << round << ": " << c.status;
+    EXPECT_EQ(WTERMSIG(c.status), SIGSEGV) << "round " << round;
+    expect_report_form(c.err);
+    if (testing::Test::HasFailure()) break;
+  }
+}
+
+// A thread's name is free-form: one that is not plain (here path-like) is not printed.
+TEST(CrashReport, AThreadNameThatIsNotPlainIsWithheld) {
+  SKIP_UNLESS_ACTIVE();
+  const Child c = run_child([] {
+    std::thread t([] {
+      ::pthread_setname_np(::pthread_self(), "x/y.so");
+      fault();
+    });
+    t.join();
+  });
+  ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
+  EXPECT_NE(c.err.find(" (name withheld), not the main thread"), std::string::npos) << c.err;
+  EXPECT_EQ(c.err.find("x/y"), std::string::npos) << c.err;
+  expect_report_form(c.err);
+}
+
+TEST(CrashReport, APlainThreadNameIsPrinted) {
+  SKIP_UNLESS_ACTIVE();
+  const Child c = run_child([] {
+    std::thread t([] {
+      ::pthread_setname_np(::pthread_self(), "[vkps] Update");
+      fault();
+    });
+    t.join();
+  });
+  ASSERT_TRUE(WIFSIGNALED(c.status)) << c.status;
+  EXPECT_NE(c.err.find(" ([vkps] Update), not the main thread"), std::string::npos) << c.err;
+}
+
+TEST(CrashReport, NothingIsWrittenWhenNothingCrashes) {
+  SKIP_UNLESS_ACTIVE();
+  const Child c = run_child([] {});
+  ASSERT_TRUE(WIFEXITED(c.status));
+  EXPECT_EQ(WEXITSTATUS(c.status), 0);
+  EXPECT_EQ(c.err, "");
 }
 
 // Run only as children of the ExitAfterTests tests (disabled otherwise).
@@ -186,8 +257,7 @@ SelfRun run_self(const std::string& test) {
   return r;
 }
 
-// The last line of the output that starts with "[" (GoogleTest's own lines), and whether the output ends
-// with a whole line.
+// The last line of the output that starts with "[" (GoogleTest's own lines).
 std::string last_bracket_line(const std::string& out) {
   std::istringstream in(out);
   std::string line, last;
@@ -196,19 +266,25 @@ std::string last_bracket_line(const std::string& out) {
   return last;
 }
 
-TEST(ExitAfterTests, APassingRunEndsWithItsResultsCompleteAndNoExitHandlerRun) {
-  const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndPasses");
+void expect_passing_run(const SelfRun& r) {
   ASSERT_TRUE(WIFEXITED(r.status)) << r.out;
   EXPECT_EQ(WEXITSTATUS(r.status), 0) << r.out;
   EXPECT_EQ(r.out.find("exit handler ran"), std::string::npos) << r.out;
   EXPECT_EQ(last_bracket_line(r.out), "[  PASSED  ] 1 test.") << r.out;
+  ASSERT_FALSE(r.out.empty());
   EXPECT_EQ(r.out.back(), '\n') << r.out;
   EXPECT_NE(r.xml.find("name=\"DISABLED_RegistersAnExitHandlerAndPasses\""), std::string::npos) << r.xml;
   ASSERT_GE(r.xml.size(), 14u) << r.xml;
   EXPECT_EQ(r.xml.substr(r.xml.size() - 14), "</testsuites>\n") << r.xml;
 }
 
+TEST(ExitAfterTests, APassingRunEndsWithItsResultsCompleteAndNoExitHandlerRun) {
+  SKIP_UNLESS_ACTIVE();
+  expect_passing_run(run_self("DISABLED_RegistersAnExitHandlerAndPasses"));
+}
+
 TEST(ExitAfterTests, AFailingRunKeepsItsExitCodeAndItsResults) {
+  SKIP_UNLESS_ACTIVE();
   const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndFails");
   ASSERT_TRUE(WIFEXITED(r.status)) << r.out;
   EXPECT_EQ(WEXITSTATUS(r.status), 1) << r.out;
@@ -220,15 +296,11 @@ TEST(ExitAfterTests, AFailingRunKeepsItsExitCodeAndItsResults) {
   EXPECT_EQ(r.xml.substr(r.xml.size() - 14), "</testsuites>\n") << r.xml;
 }
 
-TEST(CrashReport, NothingIsWrittenWhenNothingCrashes) {
-  const Child c = run_child([] {});
-  ASSERT_TRUE(WIFEXITED(c.status));
-  EXPECT_EQ(WEXITSTATUS(c.status), 0);
-  EXPECT_EQ(c.err, "");
-}
-
 }  // namespace
 
 #else
-TEST(CrashReport, LinuxOutsideTheSanitizersOnly) { GTEST_SKIP() << "the crash report is installed only there"; }
+TEST(CrashReport, LinuxOnly) {
+  EXPECT_FALSE(pld_gpu_test_guard_active());
+  GTEST_SKIP() << "the crash report and the exit are installed on Linux only";
+}
 #endif

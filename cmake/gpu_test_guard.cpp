@@ -1,4 +1,4 @@
-// Linked into every GPU test binary (pld_test with LABELS gpu, and the RHI battery):
+// Linked into every GPU test binary (pld_test with LABELS gpu, and the binaries that link it by hand):
 // on a machine whose tools/env sets a load limit (~/.config/palladion/machine.env),
 // the binary refuses to start while the one-minute load is above
 // PALLADION_LOAD_CEILING, and stops itself if the load rises above
@@ -8,16 +8,20 @@
 //
 // On Linux, outside the sanitizer builds, it also installs a crash report (issue #342): on SIGSEGV,
 // SIGBUS, SIGABRT, SIGILL or SIGFPE the binary writes to stderr the signal, the faulting address and
-// pc, the faulting thread (id, name, main or not), whether the test program had ended, and the
-// thread's frames as a module file name and an offset (never a path: the lines are quoted on GitHub;
-// `addr2line -e <module> <offset>` resolves them), then dies of the same signal, so ctest records the
-// crash as before. Nothing changes when nothing crashes. Only async-signal-safe calls, except
-// backtrace(), whose unwinder is loaded at start. Modules come from /proc/self/maps read in the
-// handler, not dladdr(), which takes the loader's lock (held by a dlclose on another thread, it would
-// hang the handler). A pc in no executable mapping (on the L40S's NVIDIA 570 driver, the driver's
-// "[vkps] Update" thread running libnvidia-eglcore after the driver's exit teardown unloaded it) is not
-// unwound, since the unwinder reads the code at the pc; the report lists the stack words that point
-// into code instead. The sanitizers keep their own reports.
+// pc, the faulting thread (id, name when plain, main or not), whether the test program had ended, and
+// the words on the faulting thread's stack that point into a module's code, each as a module file name
+// and an offset (never a path: the lines are quoted on GitHub; `addr2line -e <module> <offset>`
+// resolves them), then dies of the same signal, so ctest records the crash as before. Nothing changes
+// when nothing crashes. The handler makes only async-signal-safe calls (open, read, write, close,
+// syscall, nanosleep, signal) and lock-free atomics, so it cannot hang on a lock or fault again in a
+// library: it does not unwind. An unwinder is not async-signal-safe (a signal inside it, the loader's
+// lock, or, as in #342, a return address into unloaded code would hang it or fault again), so what is
+// lost is the exact frame list: return addresses appear among the stack words with stale values beside
+// them, and the reader picks them out. Modules come from /proc/self/maps read in the handler, not
+// dladdr(), which takes the loader's lock. One thread reports (an atomic claim); another that faults
+// meanwhile waits for it, and re-raises its own signal after 2 s if the report has not ended the
+// process. A thread name is printed only if it is up to 15 letters, digits, spaces and []()_-:
+// (a free-form name could carry a path into a public log). The sanitizers keep their own reports.
 //
 // Also on Linux outside the sanitizer builds, the binary ends without running exit handlers or library
 // finalizers once the test program is over (#342): on the L40S's NVIDIA 570 driver those include the
@@ -37,25 +41,31 @@
 #include <cstdlib>
 #include <thread>
 
-#if defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
+// Under any sanitizer the additions stay out: GCC's macros, Clang's features, and the build's own
+// definition (cmake/Palladion.cmake sets it whenever the sanitizer flags are on), which also covers an
+// undefined-behaviour build where no compiler macro says so. pld_gpu_test_guard_active() reports the
+// outcome, so tests of the guard agree with it.
+#if defined(PLD_GPU_TEST_GUARD_SANITIZED) || defined(__SANITIZE_ADDRESS__) || defined(__SANITIZE_THREAD__)
 #define PLD_GUARD_SANITIZED 1
 #elif defined(__has_feature)
-#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer)
+#if __has_feature(address_sanitizer) || __has_feature(thread_sanitizer) || __has_feature(memory_sanitizer) || \
+    __has_feature(undefined_behavior_sanitizer)
 #define PLD_GUARD_SANITIZED 1
 #endif
 #endif
 
 #if defined(__linux__) && !defined(PLD_GUARD_SANITIZED)
 #define PLD_GUARD_CRASH_REPORT 1
-#include <execinfo.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <sys/syscall.h>
 #include <ucontext.h>
 #include <unistd.h>
 
+#include <atomic>
 #include <cstddef>
 #include <cstring>
+#include <ctime>
 
 #include <gtest/gtest.h>
 #endif
@@ -109,7 +119,9 @@ struct Guard {
 namespace {
 namespace crash_report {
 
-volatile sig_atomic_t program_ended = 0;
+std::atomic<bool> program_ended{false};
+static_assert(std::atomic<bool>::is_always_lock_free);
+std::atomic_flag claimed = ATOMIC_FLAG_INIT;  // the thread that reports
 
 void put(const char* s) {
   std::size_t n = std::strlen(s);
@@ -258,8 +270,15 @@ void put_thread_name(long tid) {
   ssize_t n = ::read(fd, name, sizeof name - 1);
   ::close(fd);
   if (n <= 0) return;
-  if (name[n - 1] == '\n') name[n - 1] = '\0';
-  put(" (");
+  if (name[n - 1] == '\n') name[--n] = '\0';
+  bool plain = n <= 15;
+  for (ssize_t i = 0; i < n && plain; ++i) {
+    const char c = name[i];
+    plain = (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == ' ' || c == '[' ||
+            c == ']' || c == '(' || c == ')' || c == '_' || c == '-' || c == ':';
+  }
+  put(plain ? " (" : " (name withheld)");
+  if (!plain) return;
   put(name);
   put(")");
 }
@@ -276,85 +295,75 @@ const char* signal_name(int s) {
 }
 
 constexpr int kSignals[] = {SIGSEGV, SIGBUS, SIGABRT, SIGILL, SIGFPE};
-volatile sig_atomic_t reporting = 0;
+
+void reraise(int s, pid_t pid, long tid) {
+  ::signal(s, SIG_DFL);
+  ::syscall(SYS_tgkill, pid, tid, s);  // delivered as the handler returns (the signal is blocked until then)
+}
 
 void on_crash(int s, siginfo_t* info, void* context) {
   const long tid = ::syscall(SYS_gettid);
   const pid_t pid = ::getpid();
-  if (reporting == 0) {  // a second fault while reporting: just the default action
-    reporting = 1;
-    ::alarm(5);
-    read_maps();
-    put("\npld crash report: signal ");
-    put_dec(s);
-    put(" (");
-    put(signal_name(s));
-    put(") code ");
-    put_dec(info->si_code);
-    put(", address ");
-    put_hex(reinterpret_cast<unsigned long>(info->si_addr));
-#if defined(__x86_64__)
-    const unsigned long pc = static_cast<unsigned long>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RIP]);
-#elif defined(__aarch64__)
-    const unsigned long pc = static_cast<ucontext_t*>(context)->uc_mcontext.pc;
-#else
-    const unsigned long pc = 0;
-#endif
-    put(", pc ");
-    put_place(pc);
-    put("\npld crash report: thread ");
-    put_dec(tid);
-    put_thread_name(tid);
-    put(tid == pid ? ", the main thread" : ", not the main thread");
-    put(program_ended != 0 ? "; the test program had ended (exit was under way)\n"
-                           : "; the test program had not ended\n");
-#if defined(__x86_64__)
-    const unsigned long sp = static_cast<unsigned long>(static_cast<ucontext_t*>(context)->uc_mcontext.gregs[REG_RSP]);
-#elif defined(__aarch64__)
-    const unsigned long sp = static_cast<ucontext_t*>(context)->uc_mcontext.sp;
-#else
-    const unsigned long sp = 0;
-#endif
-    const int at = mapping_of(pc);
-    if (at < 0 || !mappings[at].exec) {
-      // The unwinder reads the code at the pc (to recognize a signal frame) and would fault again. In its place,
-      // the words on this thread's stack that point into a module's code: return addresses among them.
-      put("pld crash report: the pc is in no executable mapping (code unloaded under this thread, or a jump through a "
-          "bad pointer); not unwound. Stack words that point into code:\n");
-      const int st = mapping_of(sp);
-      const unsigned long end = st < 0 ? sp : mappings[st].end;
-      int shown = 0;
-      for (unsigned long w = sp; w + sizeof(unsigned long) <= end && w < sp + 4096 * sizeof(unsigned long) && shown < 32;
-           w += sizeof(unsigned long)) {
-        const unsigned long v = *reinterpret_cast<const unsigned long*>(w);
-        const int m = mapping_of(v);
-        if (m < 0 || !mappings[m].exec || mappings[m].name < 0) continue;
-        put("pld crash report:   sp+");
-        put_hex(w - sp);
-        put(" ");
-        put_place(v);
-        put("\n");
-        ++shown;
-      }
-      put("pld crash report: end\n");
-      ::signal(s, SIG_DFL);
-      ::syscall(SYS_tgkill, pid, tid, s);
-      return;
-    }
-    void* frames[64];
-    const int n = ::backtrace(frames, 64);
-    for (int i = 0; i < n; ++i) {
-      put("pld crash report:   #");
-      put_dec(i);
-      put(" ");
-      put_place(reinterpret_cast<unsigned long>(frames[i]));
-      put("\n");
-    }
-    put("pld crash report: end\n");
+  if (claimed.test_and_set()) {
+    // Another thread reports (or this one faulted while reporting, in which case the kernel ends the process
+    // now: the signal is blocked here). Wait for its report to end the process; past 2 s, end it with this signal.
+    const timespec step{0, 10'000'000};
+    for (int i = 0; i < 200; ++i) ::nanosleep(&step, nullptr);
+    reraise(s, pid, tid);
+    return;
   }
+  read_maps();
+  put("\npld crash report: signal ");
+  put_dec(s);
+  put(" (");
+  put(signal_name(s));
+  put(") code ");
+  put_dec(info->si_code);
+  put(", address ");
+  put_hex(reinterpret_cast<unsigned long>(info->si_addr));
+#if defined(__x86_64__)
+  const auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+  const unsigned long pc = static_cast<unsigned long>(mc.gregs[REG_RIP]);
+  const unsigned long sp = static_cast<unsigned long>(mc.gregs[REG_RSP]);
+#elif defined(__aarch64__)
+  const auto& mc = static_cast<ucontext_t*>(context)->uc_mcontext;
+  const unsigned long pc = mc.pc, sp = mc.sp;
+#else
+  const unsigned long pc = 0, sp = 0;
   (void)context;
-  ::signal(s, SIG_DFL);
-  ::syscall(SYS_tgkill, pid, tid, s);  // delivered as the handler returns (the signal is blocked until then)
+#endif
+  put(", pc ");
+  const int at = mapping_of(pc);
+  if (at < 0 || !mappings[at].exec)
+    put("? (in no executable mapping: code unloaded under this thread, or a jump through a bad pointer)");
+  else
+    put_place(pc);
+  put("\npld crash report: thread ");
+  put_dec(tid);
+  put_thread_name(tid);
+  put(tid == pid ? ", the main thread" : ", not the main thread");
+  put(program_ended.load() ? "; the test program had ended (exit was under way)\n"
+                           : "; the test program had not ended\n");
+  // The words from sp to the end of its mapping (this thread's stack), at most 4096 of them, that point into
+  // a module's code: the return addresses are among them.
+  put("pld crash report: stack words that point into code (return addresses among them):\n");
+  const int st = mapping_of(sp);
+  const unsigned long end = st < 0 ? sp : mappings[st].end;
+  int shown = 0;
+  for (unsigned long w = sp; w + sizeof(unsigned long) <= end && w < sp + 4096 * sizeof(unsigned long) && shown < 48;
+       w += sizeof(unsigned long)) {
+    const unsigned long v = *reinterpret_cast<const unsigned long*>(w);
+    const int m = mapping_of(v);
+    if (m < 0 || !mappings[m].exec || mappings[m].name < 0) continue;
+    put("pld crash report:   sp+");
+    put_hex(w - sp);
+    put(" ");
+    put_place(v);
+    put("\n");
+    ++shown;
+  }
+  put("pld crash report: end\n");
+  reraise(s, pid, tid);
 }
 
 void end_without_exit_handlers(int status, void*) {
@@ -364,15 +373,13 @@ void end_without_exit_handlers(int status, void*) {
 
 struct EndListener : testing::EmptyTestEventListener {
   void OnTestProgramEnd(const testing::UnitTest&) override {
-    program_ended = 1;
+    program_ended.store(true);
     ::on_exit(end_without_exit_handlers, nullptr);  // after every exit handler registered so far: it runs first
   }
 };
 
 struct Install {
   Install() {
-    void* warm[2];
-    ::backtrace(warm, 2);  // loads the unwinder now, not in the handler
     static char stack[1 << 16];
     stack_t alt{};
     alt.ss_sp = stack;
@@ -390,3 +397,11 @@ struct Install {
 }  // namespace crash_report
 }  // namespace
 #endif
+
+extern "C" bool pld_gpu_test_guard_active() {
+#if defined(PLD_GUARD_CRASH_REPORT)
+  return true;
+#else
+  return false;
+#endif
+}
