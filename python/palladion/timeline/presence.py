@@ -584,9 +584,22 @@ class PresenceMixin:
                                       span=v))
                     cur = v
             if evs:
-                self.write_presence(target, evs, True)
+                self._hold_a_frame(self.write_presence(target, evs, True))
         self.paint_order({}, after)  # the root's order, as the tree's: the ranks the arm writes decide
         arm.write_order(self, self._model_order(model, events, named, after, band_of or {}))
+
+    def _hold_a_frame(self, kept: list) -> None:
+        """A play that puts a node on at its start and takes it off at its end (a remover
+        of what nothing showed, L1) draws it on the play's first frame in Manim, whose
+        frame loop draws every play's start: the end is held at or after the frame the
+        introduction holds. It binds only a play shorter than a frame, whose interval the
+        solve may otherwise end on its start frame, which would put the node on there with
+        nothing after it to take it off."""
+        for (on, held), (off, _) in zip(kept, kept[1:]):
+            if (on.value == 1.0 and off.value == 0.0 and on.item is off.item and on.which == "start"
+                    and off.which == "end" and on.interval is off.interval
+                    and id(on.interval) not in self.instant_ivs):
+                self.core.constrain(held.end, off.interval.end, lo=0, label="presence", site=off.item.site)
 
     def _model_order(self, model, events: dict, named: dict, after: dict, band_of: dict | None = None) -> ModelOrder:
         """The paint order before the timeline and at each boundary (`_model_presence`):
@@ -1025,10 +1038,11 @@ class PresenceMixin:
         node.visible = X.where(X.logical_and(pred.read("value", 0) > 0.5, t.read("value", 0) > 0.5), 1.0, 0.0)
         return t, "value", (1.0, 0.0), (0.0, 0.0)
 
-    def write_presence(self, target: tuple, evs: list, removed: bool) -> None:
+    def write_presence(self, target: tuple, evs: list, removed: bool) -> list:
         """The node's writes of presence (`presence_target`): merged where the tree puts
         them at one instant (what ends there before what begins), each a step, an
-        introduction a span of its frame where the node is also removed."""
+        introduction a span of its frame where the node is also removed. Returns each
+        write kept with its step, `(event, step)`, in the instants' order."""
         node, prop, on, off = target
         value = {1.0: on, 0.0: off}
 
@@ -1043,6 +1057,7 @@ class PresenceMixin:
         merged = {key: max(at, key=lambda e, at=at: (*self._presence_rank(e, at), e.value))
                   for key, at in buckets.items()}
         f = self.core.frame
+        kept = []
         for key, ev in merged.items():
             self.current = ev.item
             point = ev.interval.start if ev.which == "start" else ev.interval.end
@@ -1053,7 +1068,9 @@ class PresenceMixin:
             step = self.core.beat(length, label="presence", site=ev.item.site)
             self.core.constrain(point, step.start, lo=0, hi=0, label="presence", site=ev.item.site)
             node.tween(prop, start=v(ev.value), to=v(ev.value), during=step, site=ev.item.site)
+            kept.append((ev, step))
         self.current = None
+        return kept
 
     def _presence_rank(self, ev: _Event, at: list) -> tuple:
         """Where `ev` comes among the writes `at` that one instant merges (the last one
