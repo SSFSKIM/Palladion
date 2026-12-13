@@ -169,10 +169,13 @@ struct TraceDevice::Backend final : detail::BackendImpl {
 
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
-        if (h == Hook::FailSubmission) failNext = true;
-        else if (h == Hook::LoseDevice) loseNext = true;
-        else return false;
-        return true;
+        switch (h) {
+            case Hook::FailSubmission: failNext = true; return true;
+            case Hook::LoseDevice: loseNext = true; return true;
+            case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
+            case Hook::DropFeedback: return false;  // Metal's
+        }
+        return false;
     }
     // The device is lost (TraceDevice::lose, or an armed loss as a submission completes). Not under `m`.
     void loseNow(const std::string& what) {

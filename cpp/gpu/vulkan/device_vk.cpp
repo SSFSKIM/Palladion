@@ -412,11 +412,13 @@ public:
     void observeDeviceEnds() override;
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
-        if (h == Hook::FailSubmission) armFail = true;
-        else if (h == Hook::LoseCompletionSignal) armLose = true;
-        else if (h == Hook::LoseDevice) armLoseDevice = true;
-        else return false;
-        return true;
+        switch (h) {
+            case Hook::FailSubmission: armFail = true; return true;
+            case Hook::LoseCompletionSignal: armLose = true; return true;
+            case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
+        }
+        return false;
     }
     uint64_t fullBarriers() const override { return full.load(); }
     uint64_t bufferAddress(uint64_t buffer) override {

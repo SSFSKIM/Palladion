@@ -352,8 +352,10 @@ public:
         FailSubmission,        // the next submission is reported failed by the device (its verdict, counted)
         LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
         DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
-        LoseDevice,            // the device is lost as the next submission completes (Vulkan, trace): the loss path
+        LoseDevice,            // the device is lost as the next submission completes: the loss path
     };
+    // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
+    // is refused (and warned of, -Wswitch) until a backend names it.
     virtual bool armNext(Hook) { return false; }
     // The instrumented arm's: from now on, report the host time the device ended each submission (backendFinished's
     // hostEndNs) from an observer that is not the delivering thread, so the time is right while a hook runs. A backend

@@ -135,6 +135,10 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
     EXPECT_TRUE(cap->get()[0].empty());
     EXPECT_EQ(done.outcome, Outcome::Failed);
     EXPECT_EQ(d->errorCount(), 1u);
+    // Metal (not its trace device) injects it at the feedback's classification, as an error that is not a loss: its
+    // text names the code.
+    if (testkit::runsKernels(*d) && d->facts().backend == Backend::Metal)
+        EXPECT_NE(done.what.find("MTL4CommandQueueErrorInternal"), std::string::npos) << done.what;
     // The device goes on.
     auto f2 = testkit::admit(*d, w.g);
     auto r2 = d->record(f2, w.g);

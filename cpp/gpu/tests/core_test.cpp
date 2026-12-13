@@ -154,6 +154,20 @@ TEST(Device, ReportsItsClassAndFacts) {
     EXPECT_FALSE(classOf(f));
 }
 
+// A backend arms only the hooks it names and refuses every other: the trace device has the verdict and the loss, and
+// neither the lost completion signal (nothing signals on it) nor the dropped feedback (Metal's).
+TEST(Device, TheTraceDeviceArmsTheHooksItNamesAndRefusesTheOthers) {
+    using H = detail::BackendImpl::Hook;
+    for (DeviceClass c : {DeviceClass::AppleTile, DeviceClass::VulkanCore}) {
+        Fixture f(c);
+        detail::BackendImpl& b = detail::backendOf(f.d());
+        EXPECT_FALSE(b.armNext(H::LoseCompletionSignal));
+        EXPECT_FALSE(b.armNext(H::DropFeedback));
+        EXPECT_TRUE(b.armNext(H::FailSubmission));
+        EXPECT_TRUE(b.armNext(H::LoseDevice));
+    }
+}
+
 // The float16 facts are Vulkan's feature and float-controls properties, reported only; a trace device of either class
 // reports none of them (device_class.h).
 TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {
