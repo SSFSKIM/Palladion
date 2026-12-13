@@ -34,9 +34,10 @@
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
 #
 # cost: the cost cases (Sizes/GraphCost.*, the warming arms GraphCostWarm.*, GraphCostWarmCache.*,
-#   Threads/GraphCostWarmThreads.*, and the memory arms GraphCostMemory.*) on the host's GPU executor alone (metal on macOS, vulkan on Linux; never on the
-#   linux role's CPU driver), WITHOUT validation, run directly (not through the battery), as a sequence of launches,
-#   each a process of its own so no arm inherits another's compiled state. A cold arm warms the salted copy of the class
+#   Threads/GraphCostWarmThreads.*, and the memory arms GraphCostMemory.*) on the host's GPU executor alone (metal on
+#   macOS, vulkan on Linux; never on the linux role's CPU driver), WITHOUT validation, run directly (not through the
+#   battery), as a sequence of launches, each a process of its own so no arm inherits another's compiled state.
+#   A cold arm warms the salted copy of the class
 #   (cpp/graph/check/salt.h) under a salt drawn here for it, at least 0xF0000000, so its code is new to every cache:
 #   warming with the caches off; the class created on 1, 4 and 8 threads, a salt each; the layer's persistent cache in
 #   a first process with an empty directory, a second, and a fresh third after both exited, on one salt; then the
@@ -431,17 +432,21 @@ launch_line='{ echo "$$" > "$1" && echo "$$" > "$2"; } 2>/dev/null ||
   { echo "run_graph_check.sh: the GPU process could not publish its pid; not started" >&2; exit 4; }
 shift 2; exec "$@"'
 # launch <name> <filter> <driver cache: off|on> [NAME=value...]: one process of the binary on the filter, under the lock
-# and the pid rule; fails the run by name unless every test the filter lists completed OK in it.
+# and the pid rule; fails the run by name unless every test the filter lists completed OK in it. It leaves launch_ok
+# set when this launch itself passed and empty when it failed, whatever rc held before, so a loop that stops on its
+# own launch's failure reads launch_ok, not a change in rc (which an earlier failure would hide).
+launch_failed() { rc=1; launch_ok=""; }
 launch() {
+  launch_ok=1
   local name="$1" filt="$2" driver="$3" dir mine fam count ok lrc=0 owner
   shift 3
   if ! families "$filt" > "$private/launch-families" || ! grep -q ' [1-9]' "$private/launch-families"; then
-    echo "run_graph_check.sh: launch '$name': the binary lists no test for it" >&2; rc=1; return
+    echo "run_graph_check.sh: launch '$name': the binary lists no test for it" >&2; launch_failed; return
   fi
   owner="$(cat "$pidfile" 2>/dev/null || true)"
   if [ -n "$owner" ] && [ "$owner" != "$$" ] && kill -0 "$owner" 2>/dev/null; then
     echo "run_graph_check.sh: launch '$name': a battery process (pid $owner) holds the GPU; not started" >&2
-    rc=1; return
+    launch_failed; return
   fi
   if [ "$driver" = on ]; then dir="$driver_on"; else dir="$driver_off"; fi
   # NVIDIA's shader disk cache, by the switches its driver README documents (Chapter 11, "Specifying OpenGL
@@ -474,12 +479,12 @@ launch() {
       dg="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$private/launch-raw" | grep -Eo '[0-9a-f]{16}$' || true)"
       if [ "$(grep -c . <<<"$dg" || true)" != 1 ]; then
         echo "run_graph_check.sh: launch '$name': $(grep -c . <<<"$dg" || true) digests of its dispatches, not one" >&2
-        rc=1
+        launch_failed
       else
         echo "$dg" >> "$private/digests"
       fi ;;
   esac
-  [ "$lrc" = 0 ] || rc=1
+  [ "$lrc" = 0 ] || launch_failed
   # Between launches the pid file names this script, so a battery started in the gap refuses too.
   mine="$(cat "$private/pid" 2>/dev/null || true)"
   if [ -n "$mine" ] && [ "$(cat "$pidfile" 2>/dev/null || true)" = "$mine" ]; then echo "$$" > "$pidfile"; fi
@@ -487,7 +492,7 @@ launch() {
     ok="$(grep -c "^\[       OK \] $fam\." "$private/launch-raw" || true)"
     if [ "$ok" != "$count" ]; then
       echo "run_graph_check.sh: launch '$name': the cost family $fam completed $ok of its $count tests" >&2
-      rc=1
+      launch_failed
     fi
   done < "$private/launch-families"
   if [ "$executor" = vulkan ]; then
@@ -771,13 +776,12 @@ if [ "$executor" = metal ]; then
     if ! remove_apple_folder; then rc=1; break; fi
     echo "graph-cost $executor archive arm, before its $half process: Apple's cache emptied, removed: $apple_emptied" |
       tee -a "$out/graph-cost.log"
-    rc_before="$rc"
     launch_bin="$coldbin" launch "warming, Apple's cache empty, layer cache $([ $half = first ] && echo empty || echo full), salted" \
       'GraphCostColdCache.*' off PALLADION_GRAPH_COST_PIPELINE_CACHE="$archive_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
       PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}" \
       PALLADION_GRAPH_COST_SALT="$archive" \
       PALLADION_GRAPH_COST_SALT_USE="$([ $half = first ] && echo new || echo again)"
-    [ "$rc" = "$rc_before" ] || break
+    [ -n "$launch_ok" ] || break
     apple_folder_line "the archive arm's $half process" || { rc=1; break; }
     if [ "$half" = first ]; then archive_bytes=$(( apple_kb * 1024 )); fi
     halves=$((halves + 1))
@@ -848,11 +852,10 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
       tee -a "$out/graph-cost.log"
     for step in "C $ec new" "C $ec again" "A $ea new" "B $eb new" "A $ea again"; do
       read -r which sv use <<<"$step"
-      rc_before="$rc"
       launch_bin="$coldbin" launch "eviction probe, salt $which$([ "$use" = again ] && echo " again")" 'GraphCostWarm.*' off \
         PALLADION_GRAPH_COST_SALT="$sv" PALLADION_GRAPH_COST_SALT_USE="$use" MTL_SHADER_CACHE_SIZE="$probe_bytes" \
         PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}"
-      [ "$rc" = "$rc_before" ] || break
+      [ -n "$launch_ok" ] || break
       # One timing from the launch's own warming line, or the probe stops (and gives no verdict).
       t="$(grep -Eo 'warming, .*pipelines created in [0-9]+(\.[0-9]+)? ms' "$private/launch-raw" |
            grep -Eo '[0-9]+(\.[0-9]+)? ms$' | sed 's/ ms$//' || true)"
