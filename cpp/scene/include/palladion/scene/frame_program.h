@@ -251,6 +251,7 @@ struct WorkerCounts {
   /// nodes given their exact world on demand and production's test; and of them, those written for
   /// the step from their exact world (past the switch, at exceptional values, or decided per step).
   std::uint64_t stretches_certified = 0, stretches_tested = 0;
+  std::uint64_t stretch_members_read = 0;  // members read making a stretch of owned nodes' maximum again
   std::uint64_t node_bound_tests = 0, node_bound_certified = 0;
   std::uint64_t exact_tests = 0, exact_written = 0;
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)

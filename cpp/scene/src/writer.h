@@ -93,12 +93,13 @@ struct Kept {
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
   /// D19, by OpenedScene::Impl's stretch of owned nodes: the maximum of its members' `q` over the
-  /// plain forms now kept (made again once a member's is written again), and its bound's answer at
-  /// the advance it was last taken.
+  /// plain forms now kept (stale once a member's is written again, made again at most once an
+  /// advance), the advance it was made at, and its bound's answer at the advance it was last taken.
   struct NodeStretch {
     std::array<double, 4> q{};
     bool valid = false;
     bool certified = false;
+    std::uint64_t made_at = ~std::uint64_t(0);
     std::uint64_t tested_at = ~std::uint64_t(0);
   };
   std::vector<NodeStretch> node_stretches;

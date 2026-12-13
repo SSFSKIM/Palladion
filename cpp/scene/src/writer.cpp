@@ -1062,22 +1062,27 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   };
   // D19: the stretches of owned nodes (OpenedScene::Impl::node_stretch) and whether node i's
   // stretch certifies its plain form at this step: the maximum of the members' q over the plain
-  // forms kept now (members not yet written are left out; writing one makes the maximum again,
-  // so a node's own q is always in it), tested once per advance of this scene.
+  // forms kept now (members not yet written are left out; writing one makes it stale, so a node's
+  // own q is always in it when it is used), tested once per advance of this scene. A node written
+  // again at this step (`fresh`) is decided on its own bound, and a stale maximum is made again at
+  // most once an advance (else its node too is decided on its own bound): linear in the stretch
+  // on the frames that rewrite it (a first frame, a moving ancestor) as on the settled ones.
   auto node_stretches = [&]() -> std::vector<Kept::NodeStretch>& {
     if (kept.node_stretches.empty() && o_.stretch_starts.size() > 1)
       kept.node_stretches.resize(o_.stretch_starts.size() - 1);
     return kept.node_stretches;
   };
-  auto stretch_certifies = [&](std::uint32_t i, const PlainForm& pf) {
-    if (!ctx_.stretch_bound || !step_header_ok_ || pf.per_step || !pf.switches) return false;
+  auto stretch_certifies = [&](std::uint32_t i, const PlainForm& pf, bool fresh) {
+    if (fresh || !ctx_.stretch_bound || !step_header_ok_ || pf.per_step || !pf.switches) return false;
     const std::uint32_t g = o_.node_stretch[i];
     if (g == OpenedScene::Impl::kNoStretch) return false;
     Kept::NodeStretch& st = node_stretches()[g];
     if (!st.valid) {
+      if (st.made_at == kept.advance) return false;  // made once at this advance already
       st.q = {};
       for (std::uint32_t at = o_.stretch_starts[g]; at < o_.stretch_starts[g + 1]; ++at) {
         const Kept::Node& m = kept.nodes[std::size_t(o_.draw_slot[o_.stretch_nodes[at]])];
+        ++counts.stretch_members_read;
         if (!m.plain || m.plain->per_step || !m.plain->switches) continue;
         for (std::size_t j = 0; j < 4; ++j) {  // a NaN is kept: it never certifies
           double& x = st.q[j];
@@ -1086,6 +1091,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         }
       }
       st.valid = true;
+      st.made_at = kept.advance;
       st.tested_at = ~std::uint64_t(0);
     }
     if (st.tested_at != kept.advance) {
@@ -1148,7 +1154,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       draws(at(sc, i), times_[k], *block, &sc, k, nullptr, &pf);
       kn.plain = pf;
       if (const std::uint32_t g = o_.node_stretch[i]; g != OpenedScene::Impl::kNoStretch)
-        node_stretches()[g].valid = false;  // its maximum is made again with this q
+        node_stretches()[g].valid = false;  // stale: its maximum is made again with this q
       kn.unresolved = kn.rebased = kn.by_width = kn.by_range = false;
       kn.finite = finite_draws(*block);
       kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
@@ -1182,7 +1188,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       kn.block = block->empty() ? nullptr : std::move(block);
     }
     kept.moved[slot] = 0;
-    if (kn.plain && exceptional(i, k, *kn.plain, stretch_certifies(i, *kn.plain))) {
+    if (kn.plain && exceptional(i, k, *kn.plain, stretch_certifies(i, *kn.plain, fresh))) {
       kn.exact_shown = true;
       return emit_exact(i);
     }

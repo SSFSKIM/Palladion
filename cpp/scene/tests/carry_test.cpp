@@ -60,6 +60,7 @@ std::vector<Frame> run(const Built& b, std::uint32_t steps, const std::vector<st
     r.d.node_bound_certified = now.node_bound_certified - before.node_bound_certified;
     r.d.stretches_certified = now.stretches_certified - before.stretches_certified;
     r.d.stretches_tested = now.stretches_tested - before.stretches_tested;
+    r.d.stretch_members_read = now.stretch_members_read - before.stretch_members_read;
     r.d.records_made = now.records_made - before.records_made;
     for (int c = 0; c < 3; ++c) r.d.steps_by_class[c] = now.steps_by_class[c] - before.steps_by_class[c];
     if (desc)
@@ -533,8 +534,8 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
       }
       const WorkerCounts& c = w.counts();
       // Which test decided: the pan's stretches certify the plot's neighbours; a draw own by range is
-      // written from its exact world; under a varying Opacity the nodes are owned, and their kept
-      // records are certified by the stretches of owned nodes.
+      // written from its exact world; under a varying Opacity the nodes are owned, their kept records
+      // certified by the stretches of owned nodes and those written again by their own bounds.
       switch (row) {
         case Row::CutAndLattice:
           EXPECT_GT(c.stretches_certified, 0u) << name;
@@ -545,9 +546,9 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
           EXPECT_GT(c.own_by_range, 0u) << name;
           EXPECT_EQ(c.exact_written, c.own_by_range) << name;
           break;
-        case Row::OpacityAbove:
+        case Row::OpacityAbove:  // a node written again (while the opacity moves) on its own bound
           EXPECT_GT(c.stretches_certified, 0u) << name;
-          EXPECT_EQ(c.node_bound_tests, 0u) << name;
+          EXPECT_EQ(c.node_bound_certified, c.node_bound_tests) << name;
           EXPECT_EQ(c.exact_written, 0u) << name;
           break;
       }
@@ -728,6 +729,13 @@ TEST(SceneCarry, ASettledOwnedSubtreeIsDecidedByItsStretchUnderAPan) {
     wo.stretch_bound = bound;
     for (std::uint32_t steps : {1u, 8u}) {
       const auto v = run(*built, steps, frames(12), {}, wo);
+      for (std::size_t f = 0; f < 3; ++f) {  // the group moving: every record written again
+        // Linear work: a rewritten node is decided on its own bound, and the stretch's maximum is
+        // made again at most once a step; at most one stretch test a step.
+        const WorkerCounts& d = v[f].d;
+        EXPECT_LE(d.stretch_members_read, std::uint64_t(kSquares) * steps) << bound << " " << steps << " frame " << f;
+        EXPECT_LE(d.stretches_certified + d.stretches_tested, std::uint64_t(steps)) << bound << " " << steps << " frame " << f;
+      }
       for (std::size_t f = 4; f < v.size(); ++f) {  // settled: the records kept, the camera moving
         const WorkerCounts& d = v[f].d;
         EXPECT_EQ(d.records_made, 0u) << bound << " " << steps << " frame " << f;
