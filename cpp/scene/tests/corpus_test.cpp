@@ -1,10 +1,14 @@
 // N1's corpus (the plan's D9): a named fixture for each branch of the two mirrors (the record
 // writer, writer.cpp; the analysis of what varies, varies.cpp), each compared with the present
 // evaluator in every mode of `--all-modes` (corpus.h expect_same).
+#include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <numbers>
 
 #include "corpus.h"
+#include "program.h"     // Varies (the stepped spans)
+#include "scene_impl.h"  // eval::switched_draws, K5.d's count (tests)
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -122,8 +126,316 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
   expect_same("view-group", *built);
 }
 
+/// K5.d's switch guard (D11, until M3b carries the re-based form; M3b's carry replaces these tests
+/// with byte equality past the switch): under a view group, a square that moves out past kRebaseM0
+/// frame units (2,000 at the end) and a constant one that stays near. Frames below the switch are
+/// compared as ever; a frame past it is one trunk writes (its writer counts draws past the switch),
+/// and N1 refuses it by name, counted apart from refused_one_side.
+/// A fixture that crosses the switch: in every mode, frames past the switch, and every other
+/// bucket 0 (refused_both included: a frame past the scene's end is evaluated as the end holds it,
+/// so it is past the switch or compared like any other); production is asked for the compared
+/// frames only. Returns the results.
+std::vector<VerifyResult> past_switch_frames(const std::string& name, const Built& b) {
+  std::vector<VerifyResult> out = expect_same(name, b, {}, true);
+  for (const VerifyResult& r : out) {
+    EXPECT_GT(r.refused_past_switch, 0u) << name << ": " << summary(r);
+    EXPECT_EQ(r.refused_both, 0u) << name << ": " << summary(r);
+    EXPECT_EQ(r.oracle_frames, r.frames - r.refused_past_switch) << name << ": " << summary(r);
+  }
+  EXPECT_FALSE(out.empty()) << name;
+  return out;
+}
+
+TEST(SceneCorpus, AFramePastKFiveDsSwitchIsRefusedByName) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto near = s.path(view, unit_square());
+  styled(s, near);
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.tween(far, P::Translation, span(0, 20), constant({0, 0, 0}), constant({2000, 0, 0}));
+  span.finish(24);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  past_switch_frames("past-switch", *built);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics below, beyond;
+  EXPECT_TRUE(w.describe(2, 1, below)) << messages(below);  // 200 frame units out: below the switch
+  EXPECT_EQ(eval::switched_draws(*e), 0u);
+  ASSERT_TRUE(e->snapshot(22, 1, d)) << messages(d);
+  EXPECT_GT(eval::switched_draws(*e), 0u);  // trunk writes frame 22 with its draw past the switch
+  EXPECT_FALSE(w.describe(22, 1, beyond));
+  EXPECT_NE(messages(beyond).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
+      << messages(beyond);
+  EXPECT_EQ(w.counts().refused_past_switch, 1u);
+}
+
+/// The same guard on a resident record: a constant square 3,000 frame units out under a still view
+/// group refuses every frame by name, from its record realized once.
+TEST(SceneCorpus, AResidentDrawPastKFiveDsSwitchRefusesEveryFrame) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto near = s.path(view, unit_square());
+  styled(s, near);
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.base(far, P::Translation, constant({0, 3000, 0}));
+  s.t().root = s.frames(6);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  for (const VerifyResult& r : past_switch_frames("past-switch-resident", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
+  // A contact sheet whose frames are all refused counts nothing realized against nothing
+  // referenced; it is still no sheet, and it says why.
+  ir::Diagnostics d;
+  const auto sheet = contact_sheet(built->file, 12, 1, d);
+  ASSERT_TRUE(sheet) << messages(d);
+  EXPECT_EQ(sheet->requested, 12u);
+  EXPECT_EQ(sheet->described, 0u);
+  EXPECT_FALSE(sheet->ok());
+  ASSERT_EQ(sheet->refused.size(), sheet->frames.size());
+  EXPECT_NE(sheet->refused.front().second.find("past K5.d's switch"), std::string::npos)
+      << sheet->refused.front().second;
+  // And a sheet of no frames, or of no shutter step, is refused rather than passed empty.
+  for (const auto& [count, steps] : {std::pair{0u, 1u}, std::pair{12u, 0u}}) {
+    ir::Diagnostics z;
+    EXPECT_FALSE(contact_sheet(built->file, count, steps, z)) << count << " frames, " << steps << " steps";
+    EXPECT_TRUE(z.has_errors()) << count << " frames, " << steps << " steps";
+  }
+}
+
+/// The guard refuses first and alone: a frame with a draw past the switch (a square 3,000 frame
+/// units out under the view group) and a transform that is not finite (a square outside it at
+/// scale 1e200), which production refuses for its own reason, is refused by name as past the
+/// switch and goes to that bucket, neither compared nor one-sided, with no abort under the
+/// self-check.
+TEST(SceneCorpus, AFramePastTheSwitchThatProductionRefusesIsInTheSwitchsBucket) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto far = s.path(view, unit_square());
+  styled(s, far);
+  s.base(far, P::Translation, constant({0, 3000, 0}));
+  const auto huge = s.path(0, unit_square());
+  styled(s, huge);
+  s.base(huge, P::Scale, constant({1e200, 1e200, 1}));
+  s.t().root = s.frames(4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  for (const VerifyResult& r : past_switch_frames("past-switch-and-not-finite", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics got, want;
+  EXPECT_FALSE(w.describe(1, 1, got));
+  EXPECT_NE(messages(got).find("node " + std::to_string(far) + " is past K5.d's switch"), std::string::npos)
+      << messages(got);
+  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
+  EXPECT_EQ(w.counts().refused_past_switch, 1u);
+  EXPECT_FALSE(e->snapshot(1, 1, want));  // production refuses it for its own reason
+  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+}
+
+/// The guard decides before any validation: one draw both past the switch and not finite (a
+/// square and its parent under the view group, each at x scale 1e200, so its world's x scale is
+/// infinite), which production writes plain and refuses as not finite, is refused by name as past
+/// the switch, in every mode, with no SNAPSHOT_INVALID beside it.
+TEST(SceneCorpus, ADrawPastTheSwitchWhoseTransformIsNotFiniteIsInTheSwitchsBucket) {
+  Package s;
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  const auto parent = s.group(view);
+  s.base(parent, P::Scale, constant({1e200, 1, 1}));
+  const auto square = s.path(parent, unit_square());
+  styled(s, square);
+  s.base(square, P::Scale, constant({1e200, 1, 1}));
+  s.t().root = s.frames(4);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  for (const VerifyResult& r : past_switch_frames("past-switch-not-finite-one-draw", *built))
+    EXPECT_EQ(r.refused_past_switch, r.frames) << summary(r);
+  ir::Diagnostics d;
+  auto e = eval::SceneEvaluator::create(*built->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  ir::Diagnostics got, want;
+  EXPECT_FALSE(w.describe(1, 1, got));
+  EXPECT_NE(messages(got).find("node " + std::to_string(square) + " is past K5.d's switch"), std::string::npos)
+      << messages(got);
+  EXPECT_EQ(messages(got).find("SNAPSHOT_INVALID"), std::string::npos) << messages(got);
+  EXPECT_FALSE(e->snapshot(1, 1, want));  // production writes it plain and refuses it as not finite
+  EXPECT_NE(messages(want).find("SNAPSHOT_INVALID"), std::string::npos) << messages(want);
+}
+
+/// A step clip (C3 AD13, #284; D11): N1 opens with default EvaluatorOptions, so every StepClip
+/// reads its package's bake through sample_step. `discrete`: a path whose Visible a StepClip steps
+/// over [2, 6) (samples by hand); else its Translation stepped over [5, 9) between two tweens.
+std::unique_ptr<Built> stepped(bool discrete, bool strip_bakes = false) {
+  Package s;
+  const std::int64_t F = s.frame;
+  const auto a = s.frames(5), b = s.frames(4), c = s.frames(3);
+  s.t().root = s.seq({a, b, c});
+  const auto pre = s.frames(2), v = s.frames(4);
+  s.t().root = s.par({s.t().root, s.seq({pre, v})});
+  const auto node = s.path(0, unit_square());
+  styled(s, node);
+  const auto near = s.path(0, unit_square());  // a constant draw beside it
+  styled(s, near, 0.02);
+  s.base(near, P::Translation, constant({-2, 1, 0}));
+  std::vector<HandBake> bakes;
+  if (discrete) {
+    s.step(node, P::Visible, v, {s.b.param(1).id});  // track 0
+    bakes.push_back({0, 0, F, 1, {1, 0, 1, 1, 0}, {}});
+  } else {
+    s.tween(node, P::Translation, a, constant({0, 0, 0}), constant({1, 0, 0}));  // track 0
+    std::vector<std::uint32_t> prev;
+    for (std::uint32_t j = 0; j < 3; ++j) prev.push_back(s.b.param(1 + j).id);
+    s.step(node, P::Translation, b, prev);
+    s.tween(node, P::Translation, c, from_current(), constant({0, 0, 0}));
+    bakes.push_back({0, 1, F, 3, {1, 0, 0, 1.1, -0.3, 2, 0.7, 0.2, 1e-9, 2.0 / 3, -5, 4, 0.25, 0.5, 0.125}, {}});
+  }
+  return build(s, [&](ir::PackageBuild& pb) {
+    add_bakes(pb, bakes);
+    if (strip_bakes) pb.object().baked->tracks.clear();
+  });
+}
+
+/// Many step clips of a discrete property on one track (1,000 of 1 to 5 frames, with gaps): every
+/// span's answer, indexed at open, equals the clips taken one by one (a clip's start or end inside
+/// the span, or its sample index differing at the span's two ends), over spans inside a frame, of
+/// one frame, of a few, of many, and all time; and the frames equal production's. Prints what a
+/// query costs (untimed).
+TEST(SceneCorpus, ManyStepClipsOnOneTrackAnswerAsEachClipAlone) {
+  Package s;
+  Spans span{s, {}};
+  const auto node = s.path(0, unit_square());
+  styled(s, node);
+  std::int64_t at = 1;
+  for (int k = 0; k < 1000; ++k) {
+    const std::int64_t length = 1 + (k * 7) % 5, gap = (k * 3) % 4;
+    s.step(node, P::Visible, span(at, length), {s.b.param(1).id});
+    at += length + gap;
+  }
+  span.finish(at + 2);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(built->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  const scene::detail::EvalImpl& e = *o->impl().e;
+  const std::int64_t F = e.grid.frame_start(1);
+  std::vector<std::pair<std::int64_t, std::int64_t>> clips;
+  for (const eval::TrackEval& tr : e.tracks)
+    if (tr.node == node && tr.property == P::Visible)
+      for (const eval::ClipEval& c : tr.clips) clips.emplace_back(c.start, c.end);
+  ASSERT_EQ(clips.size(), 1000u);
+  auto alone = [&](scene::detail::Span sp) {
+    for (const auto& [start, end] : clips) {
+      if ((sp.t0 < start && start <= sp.t1) || (sp.t0 < end && end <= sp.t1)) return true;
+      const auto index = [&](std::int64_t t) {
+        const std::int64_t local = t <= start ? 0 : t >= end ? end - start : t - start;
+        return local / F;
+      };
+      if (index(sp.t0) != index(sp.t1)) return true;
+    }
+    return false;
+  };
+  const scene::detail::Varies& v = *o->impl().varies;
+  scene::detail::Varies::Scratch scratch = v.scratch();
+  std::vector<scene::detail::Span> spans{scene::detail::Span{}};
+  for (std::int64_t f = 0; f < at; ++f) {
+    const std::int64_t t = e.grid.frame_start(f);
+    for (std::int64_t length : {F / 3, F, F + F / 2, 5 * F, 37 * F})
+      spans.push_back(scene::detail::Span::between(t + (f % 3) * F / 4, t + length));
+  }
+  std::size_t varying = 0;
+  for (const scene::detail::Span& sp : spans) {
+    const bool want = alone(sp);
+    varying += want;
+    ASSERT_EQ(v.any(sp, scratch), want) << "span [" << sp.t0 << ", " << sp.t1 << "]";
+  }
+  EXPECT_GT(varying, spans.size() / 4);
+  EXPECT_LT(varying, spans.size());
+  const auto t0 = std::chrono::steady_clock::now();
+  std::size_t sink = 0;
+  for (int round = 0; round < 10; ++round)
+    for (const scene::detail::Span& sp : spans) sink += v.any(sp, scratch);
+  const double ns = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - t0).count() /
+                    double(10 * spans.size());
+  std::printf("%zu spans over %zu step clips on one track: %.1f ns a query (%zu)\n", spans.size(), clips.size(), ns,
+              sink % 2);
+  for (std::uint32_t steps : {1u, 8u}) {
+    VerifyMode m{"many-step-clips", steps, VerifyMode::Order::InOrder};
+    ir::Diagnostics x;
+    const auto r = verify(built->file, m, 0, 400, x);
+    ASSERT_TRUE(r) << messages(x);
+    EXPECT_TRUE(clean(*r));
+  }
+}
+
+/// Both step clips: all ten modes, the thread deals over 1, 4 and 16 workers in each deal at 1 and 8
+/// steps, and a contact sheet, each equal to production. A discrete step clip holds inside a frame
+/// (D11), so at 8 steps a frame inside it is one scene; a continuous one is eight.
+TEST(SceneCorpus, AStepClipOfADiscreteAndOfAContinuousProperty) {
+  for (bool discrete : {true, false}) {
+    const std::string name = discrete ? "step-clip-visible" : "step-clip-translation";
+    auto built = stepped(discrete);
+    ASSERT_TRUE(built);
+    expect_same(name, *built);
+    for (std::uint32_t threads : {1u, 4u, 16u})
+      for (VerifyMode::Deal deal : {VerifyMode::Deal::Blocks, VerifyMode::Deal::Interleaved, VerifyMode::Deal::Claimed})
+        for (std::uint32_t steps : {1u, 8u}) {
+          VerifyMode m{name + "-deal", steps, VerifyMode::Order::Random};
+          m.threads = threads;
+          m.deal = deal;
+          ir::Diagnostics x;
+          const auto r = verify(built->file, m, 0, 14, x);
+          ASSERT_TRUE(r) << messages(x);
+          EXPECT_TRUE(clean(*r));
+        }
+    ir::Diagnostics d;
+    for (std::uint32_t steps : {1u, 8u}) {
+      const auto sheet = contact_sheet(built->file, 12, steps, d);
+      ASSERT_TRUE(sheet) << messages(d);
+      EXPECT_TRUE(sheet->ok()) << name;
+    }
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ir::Diagnostics x;
+    ASSERT_TRUE(w.describe(discrete ? 3 : 6, 8, x)) << messages(x);
+    EXPECT_EQ(w.counts().scene_copies, discrete ? 1u : 8u) << name;
+  }
+}
+
+/// A step clip whose bake is missing is refused at open, with the evaluator's message naming it.
+TEST(SceneCorpus, AStepClipWithoutItsBakeIsRefusedAtOpen) {
+  for (bool discrete : {true, false}) {
+    auto built = stepped(discrete, true);
+    ASSERT_TRUE(built);
+    ir::Diagnostics d;
+    EXPECT_FALSE(OpenedScene::open(built->file, d));
+    EXPECT_NE(messages(d).find("the StepClip has no bake"), std::string::npos) << messages(d);
+  }
+}
+
 TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
-  // The same content under a view group that never moves: its constant draws are made at open.
+  // The same content under a view group that never moves: its constant draws are resident (their
+  // scene maps made at open, the records at first use).
   Package s;
   const auto view = s.group();
   s.pkg->composition->view_group = view;
@@ -135,7 +447,30 @@ TEST(SceneCorpus, AStillViewGroupKeepsItsResidentRecords) {
   ir::Diagnostics d;
   const auto o = OpenedScene::open(built->file, d);
   ASSERT_TRUE(o) << messages(d);
-  EXPECT_GT(o->counts().resident_draws, 0u);
+  EXPECT_GT(o->counts().resident_nodes, 0u);
+  Worker w(o);
+  ASSERT_TRUE(w.describe(0, 1, d)) << messages(d);
+  const SlotCounts first = o->slot_counts();
+  EXPECT_GT(first.draws, 0u);
+  EXPECT_EQ(first.held_draws, first.draws);
+  EXPECT_EQ(first.held_paths, first.paths);
+  // The control empties the generation: the counters over the scene's life stay, what is held is
+  // nothing; the frame described again realizes the same again.
+  o->empty_slots();
+  const SlotCounts emptied = o->slot_counts();
+  EXPECT_EQ(emptied.made, first.made);
+  EXPECT_EQ(emptied.draws, first.draws);
+  EXPECT_EQ(emptied.paths, first.paths);
+  EXPECT_EQ(emptied.held_draws, 0u);
+  EXPECT_EQ(emptied.held_paths, 0u);
+  EXPECT_EQ(emptied.emptied, 1u);
+  Worker w2(o);
+  ASSERT_TRUE(w2.describe(0, 1, d)) << messages(d);
+  const SlotCounts again = o->slot_counts();
+  EXPECT_EQ(again.made, 2 * first.made);
+  EXPECT_EQ(again.draws, 2 * first.draws);
+  EXPECT_EQ(again.held_draws, first.draws);
+  EXPECT_EQ(again.held_paths, first.paths);
 }
 
 TEST(SceneCorpus, AFixedWarp) {
