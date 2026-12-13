@@ -361,33 +361,57 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
 
 // ---- Frame memory past the spare bound, under validation (the plan's M3 item G) -------------------------------------
 
-// One device's life through about 2.5 GB of frame memory of varied sizes, so the backend makes and frees heaps and
-// buffers of new sizes all along (on main, past the backend's spare bound of 2 GB; here, the frame pool's chunks freed
-// by the reclaim step after every frame). Another lane saw Apple's GPU validation crash inside a queue's commit in such
-// a life (MetalTools HeapUsageTable::processHeapEntry from MTL4GPUDebugCommandQueue preCommit): this case reproduces
-// that life for a validated run on a line of its own. Each frame fills a scratch slot of 4, 12, 28 or 60 MB and clears
-// and stores a placed RGBA16F target of 1024 or 2048 texels square, is submitted, completes and is released, and the
-// reclaim step runs. Asserts that every frame completed with no error; prints what it made, freed and committed to
-// the residency set. Bounded: it fails past 180 s. Only when PALLADION_GPU_FRAME_CHURN=1 (it is not part of the
-// battery's own passes) and under validation.
+// One device's life through 5 GiB of frame memory where no two frames take memory of the same size: frame i fills a
+// scratch slot of 4 MiB + i * 320 KiB and clears and stores a placed RGBA16F target of 1024 + 8i texels square, is
+// submitted, completes and is released, and the reclaim step runs. Another lane saw Apple's GPU validation crash inside
+// a queue's commit in such a life (MetalTools HeapUsageTable::processHeapEntry from MTL4GPUDebugCommandQueue
+// preCommit). The case runs on two lines of its own, each for one path that frees heaps and buffers under validation:
+//  - on main (its own form of this case, on a branch off main): the Metal backend's spare list keeps a freed
+//    allocation for reuse at its exact kind and size up to 2 GiB; sizes that never repeat fill it within the first
+//    2 GiB, and from then on every heap and buffer a frame frees is removed from the residency set (the spare-bound
+//    eviction), the removal committed with the next submission;
+//  - here (M3): the frame pool takes chunks of 8 sizes per doubling, and the reclaim step after each frame frees the
+//    idle ones past its floor of 16 MiB, so heaps and buffers are removed and the removals committed there, all along.
+// Asserts that every frame completed with no error. Prints a flushed progress line every 8 frames and a last line:
+// frames, GiB, the frame pool's chunks made, freed and reused (of made and freed, the heaps), device memory made and
+// freed and residency changes and commits as the driver calls count them. The 180 s assertion bounds the loop between
+// frames; a hang inside a frame is the delivery watchdog's (it aborts by name). Only when PALLADION_GPU_FRAME_CHURN=1
+// (not one of the battery's own passes) and under validation.
 TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
     const char* on = std::getenv("PALLADION_GPU_FRAME_CHURN");
     if (!on || std::string(on) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_FRAME_CHURN=1, validated";
     if (!testkit::options().validation) GTEST_SKIP() << "the validated pass only";
     PLD_GPU_OPEN(d, testkit::options());
-    constexpr uint64_t MB = uint64_t(1) << 20, kTotal = uint64_t(5) << 29;  // 2.5 GiB
-    const uint64_t scratch[4] = {4 * MB, 12 * MB, 28 * MB, 60 * MB};
-    const uint32_t sides[2] = {1024, 2048};
+    constexpr uint64_t KiB = 1024, MiB = KiB * KiB, kTotal = uint64_t(5) << 30;
     testkit::resetDriverCounts();
     const auto t0 = std::chrono::steady_clock::now();
+    const auto seconds = [&] { return std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(); };
+    const auto line = [&](const char* what, uint32_t frames, uint64_t passed) {
+        const testkit::DriverCounts c = testkit::driverCounts();
+        uint64_t made = 0, released = 0, residency = 0;
+        for (size_t role = 0; role < testkit::kRoles; ++role) {
+            made += c.madeOf[size_t(testkit::DriverClass::Memory)][role];
+            released += c.releasedOf[size_t(testkit::DriverClass::Memory)][role];
+            residency += c.residency[role];
+        }
+        const testkit::FramePool pool = testkit::framePool(*d);
+        std::printf("[gpu-battery] %s: %s; frame churn %s: %u frames, %.2f GiB in %.1f s; the frame pool made %llu "
+                    "chunks (%llu heaps), freed %llu (%llu heaps), reused %llu; device memory made %llu, freed %llu; "
+                    "residency changes and commits %llu\n",
+                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(), what, frames,
+                    double(passed) / double(uint64_t(1) << 30), seconds(), (unsigned long long)pool.made,
+                    (unsigned long long)pool.textureMade, (unsigned long long)pool.freed,
+                    (unsigned long long)pool.textureFreed, (unsigned long long)pool.reused, (unsigned long long)made,
+                    (unsigned long long)released, (unsigned long long)residency);
+        std::fflush(stdout);
+    };
     uint64_t passed = 0;
     uint32_t frames = 0;
     for (; passed < kTotal; ++frames) {
-        ASSERT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(180))
-            << "past the bound after " << frames << " frames, " << passed / MB << " MB";
+        ASSERT_LT(seconds(), 180.0) << "past the bound after " << frames << " frames, " << passed / MiB << " MiB";
         Builder b;
-        const uint64_t bytes = scratch[frames % 4];
-        const uint32_t side = sides[(frames / 4) % 2];
+        const uint64_t bytes = 4 * MiB + uint64_t(frames) * 320 * KiB;
+        const uint32_t side = 1024 + 8 * frames;
         const uint32_t S = b.scratch(bytes), T = b.texture(kTexColorTarget, Format::RGBA16Float, side, side);
         b.fill(S);
         b.render({{T, W, kStageColorTarget}});
@@ -412,23 +436,9 @@ TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
         f.reset();
         d->reclaim();
         passed += bytes + uint64_t(side) * side * 8;
+        if ((frames + 1) % 8 == 0) line("so far", frames + 1, passed);
     }
-    const testkit::DriverCounts c = testkit::driverCounts();
-    uint64_t made = 0, released = 0, residency = 0;
-    for (size_t role = 0; role < testkit::kRoles; ++role) {
-        made += c.madeOf[size_t(testkit::DriverClass::Memory)][role];
-        released += c.releasedOf[size_t(testkit::DriverClass::Memory)][role];
-        residency += c.residency[role];
-    }
-    const testkit::FramePool pool = testkit::framePool(*d);
-    std::printf("[gpu-battery] %s: %s; frame churn: %u frames, %.2f GB of frame memory in %.1f s; device memory "
-                "made %llu, freed %llu; residency changes and commits %llu; the frame pool made %llu chunks, freed "
-                "%llu, reused %llu\n",
-                testkit::executor().c_str(), testkit::validationTag(*d).c_str(), frames,
-                double(passed) / double(1 << 30),
-                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count(), (unsigned long long)made,
-                (unsigned long long)released, (unsigned long long)residency, (unsigned long long)pool.made,
-                (unsigned long long)pool.freed, (unsigned long long)pool.reused);
+    line("done", frames, passed);
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
