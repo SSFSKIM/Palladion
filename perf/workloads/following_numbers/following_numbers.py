@@ -11,7 +11,7 @@
     python3 following_numbers.py <out> <form> [--frames 300]
 
 Run inside tools/env from the checkout root, with a release build (palladiond, pld-ir and
-the typesetting tool); the daemon's runtime directory is <out>/rt, its own."""
+the typesetting tool, which measures the numbers' structure); the daemon's runtime directory is <out>/rt, its own."""
 
 from __future__ import annotations
 
@@ -58,9 +58,12 @@ def main() -> None:
     os.environ["PALLADION_RUNTIME_DIR"] = str(rt)
     from palladion import runner
     from palladion.client import Client
+    from palladion.glyphs.structure import TypesetToolProvider, typeset_tool
+    from palladion.mobject.typeset import using_measure_provider
 
     try:
-        code = runner.run(scene(a.form, a.frames), ["--build", "--out", str(out)], script=out / f"{a.form}.py")
+        with using_measure_provider(TypesetToolProvider(typeset_tool())):  # the library's own structure
+            code = runner.run(scene(a.form, a.frames), ["--build", "--out", str(out)], script=out / f"{a.form}.py")
     finally:
         Client().stop(wait=10)
     sys.exit(0 if code == runner.EXIT_OK else 1)
