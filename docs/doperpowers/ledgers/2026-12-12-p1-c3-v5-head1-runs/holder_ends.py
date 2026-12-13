@@ -30,6 +30,14 @@ self.wait(1, frozen_frame=False) unless stated. w is x unless stated.
                  AnimationGroup(Wait(2), group=x))
   (overlap-dropped) the write of (dropped) under Indicate beside the same two-second hold of x,
                  with no move: self.play(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x))
+  (pinned-dropped) the write of (dropped) under Indicate starting at 0.5 s inside the same
+                 two-second hold of x, with no move. This build's form is
+                 Parallel(AnimationGroup(Wait(2), group=x), Indicate(x, run_time=1).at(0.5)), a pin
+                 that only the solve orders against the hold's end. A play's member starts with its
+                 play in Manim, so the release's form puts the late start in a group whose members
+                 finish at the group's end, as a play's members finish at the play's end (R3, R4):
+                 self.play(AnimationGroup(Wait(2), group=x),
+                           AnimationGroup(Wait(0.5), Indicate(x, run_time=1), lag_ratio=1))
 V3's suspension runs (R3 to R5): every member of a plain play, and every member of a group,
 finishes at the play's end; a Succession finishes each member at its own end. Indicate
 updates its copies of x every frame of the play, and writes x from them to the play's end.
@@ -62,6 +70,8 @@ CASES = {
                      "AnimationGroup(Wait(2), group=x)",
     "overlap-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) beside "
                        "AnimationGroup(Wait(2), group=x)",
+    "pinned-dropped": "argument write m.other.shift(RIGHT * dt), Indicate(x, run_time=1) from 0.5 s inside "
+                      "AnimationGroup(Wait(2), group=x)",
 }
 
 
@@ -108,6 +118,9 @@ class S(Scene):
                 self.play(AnimationGroup(Wait(0.01), group=x), AnimationGroup(Wait(2), group=x))
             elif case == "overlap-dropped":
                 self.play(Indicate(x, run_time=1), AnimationGroup(Wait(2), group=x))
+            elif case == "pinned-dropped":
+                self.play(AnimationGroup(Wait(2), group=x),
+                          AnimationGroup(Wait(0.5), Indicate(x, run_time=1), lag_ratio=1))
             elif case == "brief":
                 self.play(AnimationGroup(Wait(0.01), group=x), move)
             elif case == "brief-ii":
