@@ -2635,6 +2635,44 @@ def _short_text(g="AnimationGroup", unordered="", written="<Dot key='x'>", remed
                  f"updater's suspension where Manim ends it. {remedy}")
 
 
+def _whole_text(g="AnimationGroup", play="Parallel", written="<Dot key='x'>"):
+    """The refusal of a stateful write under holder `g` that this build does not prove plays
+    for the whole of its play `play`, with the one remedy."""
+    return _site(f"the updater _advance, attached to <Dot key='x'> at @, steps {written}'s translation from state it "
+                 f"carries from frame to frame, and {g} at @ holds <Dot key='x'>'s updaters in {play} at @, which "
+                 "this build does not prove it plays for the whole of: this build places the updater's suspension "
+                 f"only where its holder does. Put {g} at @ in a play of its own, a child of the scene's root "
+                 "Sequential.")
+
+
+def _cannot(kind, holds, pins, written="<Dot key='x'>", upd="the updater _advance", h="<Dot key='x'>", play="Parallel",
+            where="those holds"):
+    """The refusal, facts only, of a write around holds whose times this build cannot take
+    from the tree: `kind` "no solve" (a pin, no solve read), "in play" (the holder's play
+    `play` carries the pins) or "moved" (the solve places `where` elsewhere)."""
+    base = (f"{upd}, attached to {h} at @, writes {written}'s translation around the holds of {h}'s updaters by "
+            f"{holds}")
+    end = "this build cannot place the updater's suspension there."
+    if kind == "no solve":
+        text = (f"{base}, on a timeline whose {pins} can move the times of those holds, and no solve is read here to "
+                f"tell where they fall: {end}")
+    elif kind == "in play":
+        text = (f"{base}, and {play} at @, the play that holds them, carries {pins}, whose times this build does not "
+                f"take from the timeline's tree: {end}")
+    else:
+        text = f"{base}, and the solve places {where} elsewhere than the timeline's tree, moved by {pins}: {end}"
+    return _site(text)
+
+
+def _route(route, request, monkeypatch):
+    from palladion.timeline import solve
+
+    if route == "solve":
+        request.getfixturevalue("pld_ir")
+    else:
+        monkeypatch.setattr(solve, "tool", lambda: None)
+
+
 def test_a_stateful_write_under_a_group_shorter_than_its_play_is_refused_and_the_remedy_builds(
         suspending, pld_ir, tmp_path):
     """Case (c) of the shorter-holder runs: Manim finishes the group only at its play's end,
@@ -2657,8 +2695,9 @@ def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending
     """Every frozen holder that is no `Succession`'s member is finished at its play's end
     (R3, R4), whatever it is nested in: a group inside a group, a `LaggedStart`, a group after
     a wait in a `Sequential` inside the play, one anchored to end before the play does; and a captured
-    write of another object stops with the carrier's updaters all the same. The anchored one
-    is told by its solved frames (the solve needs `pld-ir`)."""
+    write of another object stops with the carrier's updaters all the same. The anchored one's
+    pin is in its play, whose times this build does not take from the tree: refused with its
+    facts and no remedy (with the solve, which needs `pld-ir`)."""
     if shape == "anchored early":
         request.getfixturevalue("pld_ir")
     def holder(x, y):
@@ -2683,7 +2722,9 @@ def test_frozen_holders_manim_finishes_at_their_plays_end_are_refused(suspending
         with pytest.raises(UpdaterRefused, match=_short_text(written="<Dot key='inc'>")):
             scene(x, y, inc, timeline=timeline_of(x, y)).to_wire()
         return
-    with pytest.raises(UpdaterRefused, match=_short_text(g)):
+    text = (_cannot("in play", "AnimationGroup at @", "the .at of AnimationGroup at @") if shape == "anchored early"
+            else _short_text(g))
+    with pytest.raises(UpdaterRefused, match=text):
         _short_scene(timeline_of).to_wire()
 
 
@@ -2705,37 +2746,52 @@ def test_a_hold_of_no_frame_beside_a_longer_member_is_refused_and_the_remedy_bui
     assert x(ev, "x", 21) == pytest.approx(2.0, abs=1e-12)  # the release's 1.9: its zero step at the wait
 
 
-@pytest.mark.parametrize("shape", ["as long as its play", "ending its play after a wait", "anchored to the play's end",
-                                   "its own play"])
-def test_a_frozen_holder_that_ends_its_play_builds(suspending, request, shape):
-    """A frozen holder that ends with its play is finished where this build resumes the step:
-    a group given the play's length (case (c-i), which matches the release frame for frame), a
-    group after a wait that ends the play, one anchored to end with it (the solve proves it,
-    so that one needs `pld-ir`), and one in a play of its own. Each builds; with no anchor in
-    the play, on a checkout with no solver too."""
-    if shape == "anchored to the play's end":
-        request.getfixturevalue("pld_ir")
-    g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
+@pytest.mark.parametrize("shape", ["as long as its play", "its own play"])
+def test_a_frozen_holder_that_plays_for_the_whole_of_its_play_builds(suspending, shape):
+    """The plain shapes: a group given its play's length (case (c-i), which matches the release
+    frame for frame) and one in a play of its own are finished where this build resumes the
+    step. Each builds, on a checkout with no solver too."""
     timeline_of = {
         "as long as its play": lambda x, y: _short(x, y, AnimationGroup(Indicate(x, run_time=1), run_time=2)),
-        "ending its play after a wait": lambda x, y: Sequential(
-            Parallel(Sequential(Wait(1), g(x)), y.animate(run_time=2).shift(C.RIGHT)), Wait(1)),
-        "anchored to the play's end": lambda x, y: _short(x, y, g(x).at(1)),
         "its own play": lambda x, y: _short(x, y, shape="own play")}[shape]
     _short_scene(timeline_of).to_wire()
 
 
+def test_a_frozen_holder_that_ends_its_play_after_a_wait_is_refused_and_the_remedy_builds(suspending):
+    """Outside the plain shapes: a group after a wait inside its play ends with the play, but
+    does not play for the whole of it, so it is refused (Manim finishes it at the play's end,
+    which this build would resume the step at too; the finer shapes wait for the release's own
+    spans). The remedy as worded, the group in a play of its own, builds."""
+    g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
+    with pytest.raises(UpdaterRefused, match=_whole_text()):
+        _short_scene(lambda x, y: Sequential(Parallel(Sequential(Wait(1), g(x)), y.animate(run_time=2).shift(C.RIGHT)),
+                                             Wait(1))).to_wire()
+    _short_scene(lambda x, y: Sequential(g(x), Parallel(Sequential(Wait(1)), y.animate(run_time=2).shift(C.RIGHT)),
+                                         Wait(1))).to_wire()
+
+
 @pytest.mark.parametrize("shape", ["first", "last", "a group's member"])
-def test_a_frozen_holder_a_succession_hands_off_is_not_refused(suspending, shape):
+def test_a_frozen_holder_a_succession_hands_off_is_refused_and_the_remedy_builds(suspending, shape):
     """A `Succession` finishes each member at the member's own end, the last included (R5),
-    and a group that is its member finishes its own members there (R4): where this build
-    resumes the step. A one-second group as a `Succession`'s first member, as its last after a
-    wait, and inside a group that is a `Succession`'s member, beside a longer move: each builds."""
+    and a group that is its member finishes its own members there (R4), and this build steps
+    the write first on the frame after the hand-off where Manim steps it on the hand-off frame
+    (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`). Such a holder does not play for
+    the whole of its play, so a stateful write under it is refused: a one-second group as a
+    `Succession`'s first member, as its last after a wait, and inside a group that is a
+    `Succession`'s member, beside a longer move. The remedy as worded, the group in a play of
+    its own, builds."""
     g = lambda x: AnimationGroup(Indicate(x, run_time=1))  # noqa: E731
     su = {"first": lambda x: Succession(g(x), Wait(1)),
           "last": lambda x: Succession(Wait(0.5), g(x)),
           "a group's member": lambda x: Succession(AnimationGroup(g(x), Wait(1.5)), Wait(1))}[shape]
-    _short_scene(lambda x, y: Sequential(Parallel(su(x), y.animate(run_time=3).shift(C.RIGHT)), Wait(1))).to_wire()
+    rest = {"first": lambda: Succession(Wait(1)),
+            "last": lambda: Succession(Wait(0.5)),
+            "a group's member": lambda: Succession(AnimationGroup(Wait(1.5)), Wait(1))}[shape]
+    with pytest.raises(UpdaterRefused, match=_whole_text()):
+        _short_scene(lambda x, y: Sequential(Parallel(su(x), y.animate(run_time=3).shift(C.RIGHT)), Wait(1))).to_wire()
+    _short_scene(lambda x, y: Sequential(g(x), Parallel(rest(), y.animate(run_time=3).shift(C.RIGHT)),
+                                         Wait(1))).to_wire()
 
 
 def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspending, steps):
@@ -2750,18 +2806,20 @@ def test_a_stateless_follower_under_a_group_shorter_than_its_play_builds(suspend
 
 def test_a_frozen_holder_whose_end_this_build_cannot_order_against_its_plays_is_refused(suspending, pld_ir,
                                                                                          monkeypatch):
-    """A group anchored to end with its play: with the solve, its frames prove it and it builds;
-    with no solver (the windows route) neither the tree nor a solved frame orders its end
-    against the play's, and it is refused, saying so, never building on a guess."""
+    """A group anchored with `.at` to end with its play (it built with the solve before the
+    hold check fell back to the plain shapes): the pin is in the holder's play, whose times
+    this build does not take from the tree, so it is refused with its facts and no remedy,
+    with the solve and with no solver (the windows route) alike, never building on a guess."""
     from palladion.timeline import solve
 
     def timeline_of(x, y):
         return _short(x, y, AnimationGroup(Indicate(x, run_time=1)).at(1))
 
-    _short_scene(timeline_of).to_wire()
+    pins = "the .at of AnimationGroup at @"
+    with pytest.raises(UpdaterRefused, match=_cannot("in play", "AnimationGroup at @", pins)):
+        _short_scene(timeline_of).to_wire()
     monkeypatch.setattr(solve, "tool", lambda: None)
-    with pytest.raises(UpdaterRefused, match=_short_text(
-            unordered=", an instant this build cannot order against the end of AnimationGroup")):
+    with pytest.raises(UpdaterRefused, match=_cannot("no solve", "AnimationGroup at @", pins)):
         _short_scene(timeline_of).to_wire()
 
 
@@ -2787,44 +2845,33 @@ def test_a_holder_beside_a_pinned_sibling_that_ends_its_play_later_is_refused(su
                                                                              monkeypatch):
     """A pinned sibling's implicit hold ends the play at 2 s, where Manim resumes the
     updater (R3), while the holder ends at 1 s: the tree's length of the play, which leaves
-    the hold out, proves nothing. With the solve its frames tell the two ends apart; with
-    none (the windows route) this build cannot order them. Refused on both routes, frozen,
-    live-held and live-dropped alike, never resuming at 1 s."""
+    the hold out, proves nothing. The pin is in the holder's play, whose times this build does
+    not take from the tree: refused by name with its facts on both routes, frozen, live-held
+    and live-dropped alike, never resuming at 1 s."""
     g = "AnimationGroup" if holder == "frozen" else "Indicate"
     written = "<Dot key='w'>" if holder == "dropped" else "<Dot key='x'>"
-    unordered = "" if route == "solve" else f", an instant this build cannot order against the end of {g}"
-    with pytest.raises(UpdaterRefused, match=_short_text(g, unordered=unordered, written=written)):
+    with pytest.raises(UpdaterRefused, match=_cannot("in play" if route == "solve" else "no solve", f"{g} at @",
+                                                     "the .at of Wait at @", written=written)):
         _pinned_play(holder, route, request, monkeypatch).to_wire()
 
 
 @pytest.mark.parametrize("route", ["solve", "windows"])
 def test_a_holder_behind_a_pin_is_refused_without_a_solver_and_builds_with_one(suspending, route, request, monkeypatch):
     """The known narrowing (the second read's second finding, shipped): a frozen holder as
-    long as its play, in a play after a pinned wait. Its end and the play's are one instant,
-    but behind the pin the tree fixes neither time, so with no solver (the windows route,
-    which no build takes) the check decides only where no pin sits in the play or before it
-    among its ancestors' children, and refuses this, saying it cannot order the two ends and
-    claiming no later finish; the remedy as worded builds there. With the solve its frames
-    order them, and it builds."""
-    from palladion.timeline import solve
+    long as its play, in a play after a pinned wait. With the solve the holder's frames are its
+    play's, as the tree says, and it builds. With no solver (the windows route, which no build
+    takes) any pin on the timeline refuses a write around holds, with its facts and no remedy,
+    claiming no later finish."""
+    _route(route, request, monkeypatch)
 
-    if route == "solve":
-        request.getfixturevalue("pld_ir")
-    else:
-        monkeypatch.setattr(solve, "tool", lambda: None)
-
-    def timeline_of(x_, y, own=False):
-        g = AnimationGroup(Wait(1), group=x_)
-        play = [g, Parallel(Wait(1))] if own else [Parallel(g, Wait(1))]
-        return Sequential(Wait(1).at(0), *play, Wait(1))
+    def timeline_of(x_, y):
+        return Sequential(Wait(1).at(0), Parallel(AnimationGroup(Wait(1), group=x_), Wait(1)), Wait(1))
 
     if route == "solve":
         _short_scene(timeline_of).to_wire()
         return
-    with pytest.raises(UpdaterRefused, match=_short_text(
-            unordered=", an instant this build cannot order against the end of AnimationGroup")):
+    with pytest.raises(UpdaterRefused, match=_cannot("no solve", "AnimationGroup at @", "the .at of Wait at @")):
         _short_scene(timeline_of).to_wire()
-    _short_scene(lambda x_, y: timeline_of(x_, y, own=True)).to_wire()
 
 
 def _live(write):
@@ -2923,44 +2970,119 @@ def _pinned_inside(route, request, monkeypatch, pinned=True):
 
 
 @pytest.mark.parametrize("route", ["solve", "windows"])
-def test_holds_this_build_orders_by_the_solve_build_and_holds_it_cannot_order_are_refused_by_name(
-        suspending, route, request, monkeypatch):
-    """A live play pinned inside a longer frozen holder's gap: the tree does not order the
-    pinned play's edges against the holder's end. With the solve, its frames do: the write
-    is held over one run of the two gaps, to 2 s, where Manim resumes the updater (R3), and
-    the refusal and the clips read that one run, so it builds with its one clip from 2 s and
-    no backwards piece reaches the timing solve. With no solver (the windows route) nothing
-    orders them: refused by name, never an infeasible-timing error; the remedy as worded,
-    the play without its pin (the evaluated case (overlap-dropped) of
-    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends_build.out`), builds."""
-    pieces = []
-    real = updaters._span
-
-    def span(compiler, clock, a, b, fn):
-        pieces.append((type(a.item).__name__, a.which, b.item, b.which))
-        return real(compiler, clock, a, b, fn)
-
-    monkeypatch.setattr(updaters, "_span", span)
+def test_a_live_play_pinned_inside_a_frozen_holders_play_is_refused_by_name(suspending, route, request, monkeypatch):
+    """A live play pinned inside a longer frozen holder's play (the second read's first
+    finding; case (pinned-dropped) of
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends_build.out`, which the
+    release draws as the build did before this check fell back): the pin is in the holders'
+    play, whose times this build does not take from the tree, so it is refused with its facts
+    and no remedy on both routes, never an infeasible-timing error. The same scene without the
+    pin (case (overlap-dropped)) builds."""
     s = _pinned_inside(route, request, monkeypatch)
-    if route == "solve":
-        s.to_wire()
-        assert pieces == [("AnimationGroup", "end", None, "end")]
-        return
-    with pytest.raises(UpdaterRefused, match=_site(
-            "the updater _advance, attached to <Dot key='x'> at @, writes <Dot key='w'>'s translation around the "
-            "holds of <Dot key='x'>'s updaters, and this build cannot order the end of AnimationGroup at @ against the "
-            "start of Indicate at @: it cannot tell where the updater runs between them. Play Indicate at @ "
-            "without .at.")):
+    holds = "AnimationGroup at @ and Indicate at @"
+    with pytest.raises(UpdaterRefused, match=_cannot("in play" if route == "solve" else "no solve", holds,
+                                                     "the .at of Indicate at @", written="<Dot key='w'>")):
         s.to_wire()
     _pinned_inside(route, request, monkeypatch, pinned=False).to_wire()
+
+
+def _f1(x_, hs):
+    """The last read's first finding: a frozen group after a wait on one branch, and on the
+    other a live play whose `.until` the solve meets by holding the branch, so its start is
+    later than the tree reads it."""
+    return Sequential(Parallel(Sequential(Wait(1), AnimationGroup(Wait(3), group=x_)),
+                               Sequential(Parallel(Wait(1)), Indicate(x_, run_time=1).until(3))), Wait(1))
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+def test_a_time_a_pin_in_the_play_moves_is_refused_by_name_and_never_stepped_through(
+        suspending, route, request, monkeypatch):
+    """The last read's first finding: the tree read both holders' starts as 1 s while the
+    solve starts the pinned `Indicate` at 2 s, and the write stepped through the first second
+    of the frozen hold. Now refused with its facts, naming the `.until` and its site, on both
+    routes."""
+    _route(route, request, monkeypatch)
+    x_, _, hs = _live("argument")
+    with pytest.raises(UpdaterRefused, match=_cannot(
+            "in play" if route == "solve" else "no solve", "AnimationGroup at @ and Indicate at @",
+            "the .until of Indicate at @", written="<Dot key='w'>")):
+        scene(*hs, timeline=_f1(x_, hs)).to_wire()
+
+
+def test_a_pin_before_the_holders_play_is_refused_by_name_without_a_solver(suspending, monkeypatch):
+    """The last read's third finding: with no solver, a write around holds behind a pinned
+    wait and a pinned live play; the remedy it was offered (the two in one Sequential) did not
+    build. Now refused with its facts and no remedy, naming both pins."""
+    from palladion.timeline import solve
+
+    monkeypatch.setattr(solve, "tool", lambda: None)
+    x_, _, hs = _live("argument")
+    G, I = AnimationGroup(Wait(2), group=x_), Indicate(x_, run_time=1)
+    with pytest.raises(UpdaterRefused, match=_cannot(
+            "no solve", "AnimationGroup at @ and Indicate at @", "the .at of Wait at @ and the .at of Indicate at @",
+            written="<Dot key='w'>")):
+        scene(*hs, timeline=Sequential(Wait(1).at(0), Parallel(G, I.at(1.5), Wait(4)), Wait(1))).to_wire()
+
+
+def _placement(where, x_):
+    """A frozen holder of x, `AnimationGroup(Wait(1), group=x)`, with a pin placed `where`:
+    "until from outside" an `.until` on an item before the play naming the holder's start;
+    "sibling branch" an `.until` on a branch of the holder's own `Parallel`; "after the play"
+    a pinned wait after the play, which the solve meets by stretching an elastic hold in it."""
+    from palladion.timeline.animation import Hold
+
+    g = AnimationGroup(Wait(1), group=x_)
+    if where == "until from outside":
+        return Sequential(Hold().until(g.start), Parallel(g, Wait(1)), Wait(1))
+    if where == "sibling branch":
+        return Sequential(Parallel(g, Sequential(Wait(0.5), Hold().until(2))), Wait(1))
+    return Sequential(Parallel(g, Hold()), Wait(1).at(3), Wait(1))
+
+
+PLACED = {"until from outside": "builds", "sibling branch": "in play", "after the play": "whole"}
+
+
+@pytest.mark.parametrize("route", ["solve", "windows"])
+@pytest.mark.parametrize("where", list(PLACED))
+def test_a_pin_outside_or_beside_the_holder_never_builds_a_time_the_solve_moves(
+        suspending, where, route, request, monkeypatch):
+    """The three placements through which a pin outside a holder can reach a time the tree
+    reads as fixed (the design owner's list). With no solver every one is refused with its
+    facts, any pin on the timeline being enough. With the solve each is pinned as it comes
+    out (`PLACED`): the sibling branch's `.until` is in the holder's play, refused by name; the
+    pin after the play stretches the play's elastic hold, so the holder does not play for the
+    whole of it, the plain refusal; the `.until` from outside ends an elastic hold where the
+    play starts, which moves no time the tree reads, and the holder's solved frames are its
+    play's: it builds."""
+    _route(route, request, monkeypatch)
+    x_ = dot("x")
+    x_.add_updater(_advance)
+    s = scene(x_, timeline=_placement(where, x_))
+    pins = {"until from outside": "the .until of Hold at @", "sibling branch": "the .until of Hold at @",
+            "after the play": "the .at of Wait at @"}[where]
+    if route == "windows":
+        with pytest.raises(UpdaterRefused, match=_cannot("no solve", "AnimationGroup at @", pins)):
+            s.to_wire()
+        return
+    outcome = PLACED[where]
+    if outcome == "builds":
+        s.to_wire()
+    elif outcome == "whole":
+        with pytest.raises(UpdaterRefused, match=_whole_text()):
+            s.to_wire()
+    else:
+        with pytest.raises(UpdaterRefused, match=_cannot(outcome, "AnimationGroup at @", pins)):
+            s.to_wire()
 
 
 def test_the_hold_check_does_work_per_write_that_grows_no_faster_than_its_holders(suspending, monkeypatch):
     """A chain of consecutive frozen holders, each a play of its own, ahead of a wait: the
     write is held over one run of their gaps. The runs are taken once per write, and each gap
-    is tried first against the holders it names, so the tree's order (`_Clock.le`) is asked a
-    number of times that grows with the holders, not with their square (counted, not timed):
-    doubling the chain at most a little more than doubles it."""
+    is tried first against the holders it names, so the calls of the tree's order
+    (`_Clock.le`) grow with the holders, not with their square (counted, not timed): doubling
+    the chain at most a little more than doubles them. It counts those calls only: the
+    clock's own scans inside them (the root's length, a holder's siblings) and the compile's
+    clustering are not counted, and are known to grow faster."""
     calls = [0]
     real = updaters._Clock.le
 
@@ -2992,24 +3114,20 @@ def test_a_captured_follower_split_around_a_live_play_shorter_than_its_play_buil
 
 
 @pytest.mark.parametrize("after", [True, False], ids=["a wait after", "the scene ends"])
-def test_a_succession_hand_off_builds_a_frame_behind_the_release(suspending, pld_ir, tmp_path, after):
-    """A named difference: after a `Succession` hands a frozen holder off at 1 s, the step
-    first moves the object at frame 11, where Manim moves it at frame 10, the hand-off frame;
-    with a wait after the play, Manim's zero step at its entry levels the two at frame 20, and
-    where the scene ends with the play nothing does
-    (`docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out` and
-    `holder_ends_build.out`, cases (handoff) and (handoff-end)). It builds."""
+def test_a_succession_hand_off_is_refused_for_a_stateful_write(suspending, after):
+    """Cases (handoff) and (handoff-end) of
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/holder_ends.out`: after a
+    `Succession` hands a frozen holder off at 1 s, this build would first move the object at
+    frame 11, where Manim moves it at frame 10 (`holder_ends_build.out`). The holder does not
+    play for the whole of its play, so the stateful write is refused, with a wait after the
+    play and where the scene ends with it."""
     def timeline_of(x_, y):
         play = Parallel(Succession(AnimationGroup(Indicate(x_, run_time=1)), Wait(1)),
                         y.animate(run_time=2).shift(C.RIGHT))
         return Sequential(play, Wait(1)) if after else Sequential(play)
 
-    ev = golden.Evaluated(pld_ir, _short_scene(timeline_of), tmp_path)
-    built = [round(x(ev, "x", k), 4) for k in range(20)]
-    assert built == [0.0] * 11 + [round(0.1 * k, 4) for k in range(1, 10)]  # the release: 0.1 from frame 10
-    if after:
-        assert x(ev, "x", 20) == pytest.approx(1.0, abs=1e-12)  # the release's 1.0 too: level again
-        assert x(ev, "x", 29) == pytest.approx(1.9, abs=1e-12)
+    with pytest.raises(UpdaterRefused, match=_whole_text()):
+        _short_scene(timeline_of).to_wire()
 
 
 def _manim_clock(text: str) -> str:
@@ -3158,9 +3276,9 @@ def test_an_updater_item_names_a_callable_whose_truth_is_false_or_raises(emittin
 def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending, route, request, monkeypatch):
     """Holds of a fixed length that rounds to no frames are no suspension, which the
     compile leaves out, so neither is refused as a hold this build places none over. Under
-    an anchored parent the tree fixes no time: with the solve, the solved frames prove each
-    hold's end no earlier than its play's, and the scene builds; with no solver (the windows
-    route), the short-hold check cannot order the two and refuses, saying so."""
+    an anchored parent the tree fixes no time, but each hold is as long as its play, as
+    their solved frames confirm, and with the solve the scene builds; with no solver (the
+    windows route, which no build takes), a pin on the timeline refuses it with its facts."""
     from palladion.timeline import solve
 
     if route == "solve":
@@ -3173,12 +3291,9 @@ def test_brief_holds_under_an_anchored_parent_are_no_holds(suspending, route, re
     if route == "solve":
         s.to_wire()
         return
-    with pytest.raises(UpdaterRefused, match=_site(
-            "the updater move, attached to <Dot key='e'> at @, steps <Dot key='e'>'s translation from state it "
-            "carries from frame to frame, and AnimationGroup at @ holds <Dot key='e'>'s updaters, which Manim "
-            "resumes at the end of Parallel at @, an instant this build cannot order against the end of "
-            "AnimationGroup: this build cannot tell that it places the updater's suspension where Manim ends it. Play "
-            "AnimationGroup at @ on its own, with a run time of one frame (1/10 s).")):
+    with pytest.raises(UpdaterRefused, match=_cannot(
+            "no solve", "AnimationGroup at @ and AnimationGroup at @", "the .at of Parallel at @",
+            written="<Dot key='e'>", upd="the updater move", h="<Dot key='e'>")):
         s.to_wire()
 
 

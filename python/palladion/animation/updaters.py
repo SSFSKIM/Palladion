@@ -91,14 +91,17 @@ animation that plays on it, and the animation's copies may run them):
   animation: an updater on a morph's source across its play, or on a
   `ReplacementTransform`'s source after it; plays that hold the object's updaters where the
   compile places no hold over them (so the updater would step through them; the solve
-  route places them); a write around holds whose order this build does not prove, by the tree or
-  the solved frames (it cannot tell where the updater runs; `_runs`); an updater that writes
-  what an animation writes while nothing holds its own
-  updaters (which of the two a frame shows is not decided here); a stateful write split around
-  a hold that Manim ends later than this build does (frozen copies, or under live copies a
-  captured write of what the play animates or an argument write its clone takes, in a play
-  member shorter than its play, which Manim finishes only at the play's end;
-  `_refuse_short_hold`).
+  route places them); an updater that writes what an animation writes while nothing holds
+  its own updaters (which of the two a frame shows is not decided here); a stateful write
+  under a holder outside the plain shapes this build proves, the holder playing for the
+  whole of its play or another holder of the write in that play doing so (frozen copies, or
+  under live copies a captured write of what the play animates or an argument write its
+  clone takes; `_refuse_unplain`), the finer shapes waiting for the release's own spans.
+- Refused with their facts and no remedy: a write around holds whose times the tree reads
+  as fixed and the build's solve places elsewhere, an `.at` or `.until` having moved them,
+  or that the tree does not order on a timeline that carries a pin; and, with no solve read
+  (the windows route, which no build takes), any write around holds on a timeline that
+  carries an `.at` or `.until` (`_hold_runs`, `_refuse_cannot_tell`).
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 - A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
@@ -132,12 +135,11 @@ animation that plays on it, and the animation's copies may run them):
   and equals the release from there (in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`:
   `shorter_holder.out` and `shorter_holder_build.out`, case (d); `holder_ends.out` and
   `holder_ends_build.out`, case (live-follower)).
-- After a `Succession` hands a frozen holder off, this build first steps the updater on the
-  frame after the hand-off, where Manim steps it on the hand-off frame itself: the object is
-  one frame behind, and level again at the next play boundary, where Manim's zero step loses
-  the frame back. It does not recover where no play boundary follows before the scene ends
+- After a `Succession` hands a frozen holder off, this build would first step the updater on
+  the frame after the hand-off, where Manim steps it on the hand-off frame itself
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
-  same directory).
+  same directory). Such a holder does not play for the whole of its play, so a stateful write
+  under it is refused (`_refuse_unplain`); a stateless one follows again from the frame after it.
 
 **Named differences past a model stop**, in a stateful or foreign write only:
 
@@ -2199,7 +2201,8 @@ class _Clock:
         an interval of its own, a Succession at its lag). None for a `Sequential` or
         `Parallel` with a pinned child (`.at`): the implicit hold before the pin, which the
         solve sizes (the compile's module docstring), can lengthen it, so no order is taken
-        as proved from it (the hold checks then ask the solved frames, or cannot tell)."""
+        as proved from it (the hold checks set the tree's times against the solved frames, or cannot
+        tell)."""
         from palladion.core import timing as T
         from palladion.timeline.animation import Animation, Parallel, Sequential, played
         from palladion.timeline.composition import AnimationGroup, Succession
@@ -2431,9 +2434,8 @@ def emit(compiler, handles) -> None:
         gaps = _gaps(compiler, clock, pw)
         upd = _who(w, pw.fns)
         _refuse_unplaced_hold(compiler, clock, pw, gaps, upd)
-        runs = _runs(pw.start, pw.end, gaps, lambda a, b: _no_later(compiler, clock, a, b))
-        _refuse_unordered(clock, pw, runs, upd)
-        _refuse_short_hold(compiler, clock, pw, runs, upd)
+        _refuse_unplain(compiler, clock, pw, upd)
+        runs = _hold_runs(compiler, clock, pw, gaps, upd)
         ivs = runs.pieces
         _check_drawn(compiler, clock, pw, ivs, gaps, upd, drawn, written)
         for a, b in ivs:
@@ -2950,44 +2952,37 @@ def _is_transform(item) -> bool:
 
 @dataclass
 class _Runs:
-    """Where a write runs and where it is held over one segment `[s0, s1)` (`_runs`): the
-    pieces it runs over, in order (`pieces`); the uninterrupted runs of gaps (`_gaps`) that
-    hold it, in order, each as `(start, end)` (`held`); and the index in `held` of the last
-    run that holds a gap naming each item (`last`, by id). Where the order it needs is not
-    proved, `unordered` names the two points, and the rest is empty."""
+    """Where a write runs over one segment `[s0, s1)` (`_runs`): the pieces it runs over, in
+    order (`pieces`). Where the order it needs is not proved, `unordered` names the two
+    points, and `pieces` is empty."""
 
     pieces: list
-    held: list
-    last: dict
     unordered: tuple | None = None
 
 
 def _runs(s0: _Pt, s1: _Pt, gaps: list, le) -> _Runs:
     """[s0, s1) less each gap (`_gaps`), as the pieces of positive length the write runs
-    over, and the runs of gaps that hold it, each taken once, by one order: `le(a, b)`, that
-    `a` is proved no later than `b` (`_no_later`: the tree, else the solved frames). A gap
-    proved outside the segment is left out; the rest are put in order of their starts and
-    swept once, a gap that starts no later than where the write is held to joining that run
-    (overlapping or adjacent) and one proved to start later closing it, with a piece between.
-    Every order the sweep needs is proved, or the two points it cannot order are returned
-    (`_Runs.unordered`) and no piece is: the refusal (`_refuse_unordered`) and the clips read
-    this one result, so they cannot disagree and no backwards piece reaches the timing
-    solve. Order-of-the-starts sort, then one pass: the order is asked a number of times
-    that grows with the gaps' count times its logarithm."""
+    over, each gap taken once, by one order: `le(a, b)`, that `a` is proved no later than
+    `b` (the tree's, `_Clock.le`; the solved frames' where the check sets the two side by
+    side, `_hold_runs`). A gap proved outside the segment is left out; the rest are put in
+    order of their starts and swept once, a gap that starts no later than where the write is
+    held to joining the hold (overlapping or adjacent) and one proved to start later closing
+    it, with a piece between. Every order the sweep needs is proved, or the two points it
+    cannot order are returned (`_Runs.unordered`) and no piece is, so no backwards piece
+    reaches the timing solve. Order-of-the-starts sort, then one pass: the order is asked a
+    number of times that grows with the gaps' count times its logarithm."""
     def none(a, b) -> _Runs:
-        return _Runs([], [], {}, (a, b))
+        return _Runs([], (a, b))
 
-    live = [(i, a, b) for i, (a, b, _) in enumerate(gaps) if not (le(b, s0) or le(s1, a))]
-    live.sort(key=functools.cmp_to_key(lambda x, y: -1 if le(x[1], y[1]) else (1 if le(y[1], x[1]) else 0)))
+    live = [(a, b) for a, b, _ in gaps if not (le(b, s0) or le(s1, a))]
+    live.sort(key=functools.cmp_to_key(lambda x, y: -1 if le(x[0], y[0]) else (1 if le(y[0], x[0]) else 0)))
     for p, q in zip(live, live[1:]):
-        if not le(p[1], q[1]):
-            return none(p[1], q[1])
-    pieces, held, of = [], [], {}  # of: gap index -> its run's index in `held`
-    free, run0 = s0, None  # where the write runs from; the open run's start (None: no run open)
-    for i, a, b in live:
+        if not le(p[0], q[0]):
+            return none(p[0], q[0])
+    pieces = []
+    free = s0  # where the write runs from
+    for a, b in live:
         if le(a, free):  # it holds the write where it is held to, or from before s0
-            if run0 is None:
-                run0 = a
             if not le(b, free):
                 if not le(free, b):
                     return none(free, b)
@@ -2997,43 +2992,13 @@ def _runs(s0: _Pt, s1: _Pt, gaps: list, le) -> _Runs:
                 return none(free, a)
             if not le(a, s1):
                 return none(a, s1)
-            if run0 is not None:
-                held.append((run0, free))
             pieces.append((free, a))
-            run0, free = a, b
-        of[i] = len(held)
-    if run0 is not None:
-        held.append((run0, free))
+            free = b
     if not le(s1, free):
         if not le(free, s1):
             return none(free, s1)
         pieces.append((free, s1))
-    last: dict = {}
-    for i, r in of.items():
-        for x in gaps[i][2]:
-            last[id(x)] = max(r, last.get(id(x), r))
-    return _Runs(pieces, held, last)
-
-
-def _resume(runs: _Runs, at: _Pt, le):
-    """Where the write held to `at` resumes: the end of the run of gaps (`_Runs.held`) that
-    holds it at `at`, else `at`; None where the order it needs is not proved (`le`). A
-    search of the runs, which are in order."""
-    lo, hi = 0, len(runs.held)
-    while lo < hi:
-        mid = (lo + hi) // 2
-        if le(runs.held[mid][0], at):
-            lo = mid + 1
-        elif le(at, runs.held[mid][0]):
-            hi = mid
-        else:
-            return None
-    if lo == 0:
-        return at
-    end = runs.held[lo - 1][1]
-    if le(end, at):
-        return at
-    return end if le(at, end) else None
+    return _Runs(pieces)
 
 
 def _point_text(pt: _Pt) -> str:
@@ -3044,34 +3009,117 @@ def _point_text(pt: _Pt) -> str:
     return f"the {pt.which} of {_play(pt.item)}" + (f" at {_where(site)}" if site is not None else "")
 
 
-def _refuse_unordered(clock: _Clock, pw: _Planned, runs: _Runs, upd: str) -> None:
-    """A write whose runs (`_runs`) need an order this build does not prove: refused by
-    name, the two points it cannot order given, never built on a guess. The remedy drops the
-    anchor (`.at`, `.until`) of the nearest item at or above either point that carries one,
-    which the tree then orders (on the windows route, where no solve tells pinned edges
-    apart); where none does, it puts the two in one `Sequential`."""
-    if runs.unordered is None:
-        return
-    p, q = runs.unordered
-    remedy = None
-    for pt in (p, q):
-        x = pt.item
-        while x is not None and remedy is None:
-            marks = [m for m, v in ((".at", x._at), (".until", x._until)) if v is not None]
-            if marks:
-                remedy = f"Play {_play(x)} at {_where(x.site)} without {' and '.join(marks)}."
-            x = clock.parent.get(id(x))
-        if remedy is not None:
-            break
-    if remedy is None:
-        named = [pt.item for pt in (p, q) if pt.item is not None]
-        remedy = (f"Put {_and([f'{_play(x)} at {_where(x.site)}' for x in named])} in one Sequential, in the order "
-                  "they should play, with no .at or .until on any of them.")
+def _pins(clock: _Clock) -> list:
+    """Every `.at` and `.until` on the scene's timeline, as `(item, ".at" | ".until")` in the
+    tree's order (an item and its stand-in once). Taken once per compile."""
+    from palladion.timeline.animation import played
+
+    got = clock.__dict__.get("_pins")
+    if got is None:
+        got, seen, stack = [], set(), [clock.root]
+        while stack:
+            x = stack.pop(0)
+            for y in (x, played(x)):
+                if id(y) in seen:
+                    continue
+                seen.add(id(y))
+                got += [(y, m) for m, v in ((".at", getattr(y, "_at", None)), (".until", getattr(y, "_until", None)))
+                        if v is not None]
+            stack[:0] = list(clock._children(played(x)))
+        clock.__dict__["_pins"] = got
+    return got
+
+
+def _pins_text(pins: list) -> str:
+    return _and([f"the {m} of {_play(x)} at {_where(x.site)}" for x, m in pins])
+
+
+def _frame_at(compiler, clock: _Clock, pt: _Pt):
+    """`pt`'s frame in the build's solve (`Compiler.solved_frame`; the edge of a span
+    `suspension_spans` gave, by its interval), or None where it has no interval there."""
+    try:
+        if pt.item is None:
+            return 0 if pt.which == "start" else compiler.solved_frame(clock.root, "end")
+        return compiler.solved_frame(pt.iv if pt.iv is not None else pt.item, pt.which)
+    except ValueError:
+        return None
+
+
+def _hold_runs(compiler, clock: _Clock, pw: _Planned, gaps: list, upd: str) -> _Runs:
+    """The pieces `pw`'s clip runs over (`_runs`, by the tree's order), where every time the
+    tree gave them is the build's: the property the check holds to is that no scene builds
+    in which a time it took from the tree differs from the time the build's solve gives (an
+    `.at` or `.until` can move a time the tree reads as fixed: one that ends an edge inside a
+    play from outside it, one on a sibling branch of an ancestor `Parallel`, one after the
+    play that the solve meets by lengthening something before it). Where the solve was read,
+    each point the pieces are cut at whose time the tree fixes is set against its solved
+    frame, and the pieces the tree's order cuts against the pieces the solved frames' order
+    cuts; where either differs, or where the tree does not order the points and the
+    timeline carries a pin, refused by name with its facts (`_refuse_cannot_tell`). Without
+    a solve (the windows route, which no build takes), a write around holds on a timeline
+    that carries any pin is refused the same way. Where the tree does not order them on a
+    timeline with no pin, an internal error: the tree orders every point of such a
+    timeline."""
+    if not gaps:
+        return _runs(pw.start, pw.end, gaps, clock.le)
+    pins = _pins(clock)
+    solved = compiler._frames(need=False) is not None
+    if not solved and pins:
+        _refuse_cannot_tell(pw, upd, pins, "no solve")
+    runs = _runs(pw.start, pw.end, gaps, clock.le)
+    if runs.unordered is not None:
+        if not pins:
+            raise RuntimeError(f"internal: the tree does not order {runs.unordered[0]!r} against "
+                               f"{runs.unordered[1]!r} on a timeline with no pin (a bug in the updaters' emitter)")
+        _refuse_cannot_tell(pw, upd, pins, "unordered", *runs.unordered)
+    if not solved:
+        return runs
+    frame = clock._frame()
+    for pt in [pw.start, pw.end, *(p for a, b, _ in gaps for p in (a, b))]:
+        t, f = clock.time(pt), _frame_at(compiler, clock, pt)
+        if t is not None and (f is None or f not in (int(t // frame), -int(-t // frame))):
+            _refuse_cannot_tell(pw, upd, pins, "moved", pt)
+
+    def frames(ps):
+        return [(_frame_at(compiler, clock, a), _frame_at(compiler, clock, b)) for a, b in ps]
+
+    def le_solved(a, b):
+        fa, fb = _frame_at(compiler, clock, a), _frame_at(compiler, clock, b)
+        return fa is not None and fb is not None and fa <= fb
+
+    by_tree = [(a, b) for a, b in frames(runs.pieces) if a is None or b is None or a != b]
+    by_solve = _runs(pw.start, pw.end, gaps, le_solved)
+    if by_solve.unordered is not None or by_tree != [(a, b) for a, b in frames(by_solve.pieces) if a != b]:
+        _refuse_cannot_tell(pw, upd, pins, "moved")
+    return runs
+
+
+def _refuse_cannot_tell(pw: _Planned, upd: str, pins: list, kind: str, pt=None, other=None) -> None:
+    """A write around holds whose times this build cannot take from the tree (`_hold_runs`,
+    `_refuse_unplain`): refused with its facts and no remedy, naming the holds, the pins and
+    their sites. `kind` "no solve": the timeline carries a pin and no solve is read;
+    "moved": the solve places `pt` (or the holds) elsewhere than the tree; "unordered": the
+    tree does not order `pt` against `other`; "in play": the holder's play, `pt.item`,
+    carries the pins. No remedy is offered that no test has built."""
     w = pw.write
-    raise UpdaterRefused(
-        f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} around the holds of "
-        f"{pw.h!r}'s updaters, and this build cannot order {_point_text(p)} against {_point_text(q)}: it cannot "
-        f"tell where the updater runs between them. {remedy}")
+    holds = _and([f"{_play(g)} at {_where(g.site)}" for g, _ in [*pw.splits, *pw.dropped]] or ["its holders"])
+    base = (f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, writes {w.handle!r}'s {w.prop} around the holds of "
+            f"{pw.h!r}'s updaters by {holds}")
+    end = "this build cannot place the updater's suspension there."
+    if kind == "no solve":
+        text = (f"{base}, on a timeline whose {_pins_text(pins)} can move the times of those holds, and no solve is "
+                f"read here to tell where they fall: {end}")
+    elif kind == "moved":
+        moved = f", moved by {_pins_text(pins)}" if pins else ""
+        text = (f"{base}, and the solve places {_point_text(pt) if pt is not None else 'those holds'} elsewhere than "
+                f"the timeline's tree{moved}: {end}")
+    elif kind == "unordered":
+        text = (f"{base}, and the timeline's tree does not order {_point_text(pt)} against {_point_text(other)} on a "
+                f"timeline whose {_pins_text(pins)} it does not take the times of: {end}")
+    else:
+        text = (f"{base}, and {_play(pt.item)} at {_where(pt.item.site)}, the play that holds them, carries "
+                f"{_pins_text(pins)}, whose times this build does not take from the timeline's tree: {end}")
+    raise UpdaterRefused(text)
 
 
 def _meets(clock: _Clock, item, a: _Pt, b: _Pt, gaps: list) -> bool:
@@ -3320,85 +3368,90 @@ def _release_finish(compiler, clock: _Clock, g):
     return _Pt(child, "end")
 
 
-def _solved_at(compiler, pt: _Pt):
-    """`pt`'s solved frame (`Compiler.solved_frame`; an edge of a span `suspension_spans`
-    gave, by its interval), or None where the compile cannot answer it (no solve read and the
-    tree does not prove the frame, or no interval)."""
-    from palladion.timeline import solve
-
-    if pt.item is None:
-        return None
-    try:
-        return compiler.solved_frame(pt.iv if pt.iv is not None else pt.item, pt.which)
-    except solve.NoSolverAnswered:  # a build with no solver: refused as the compile refuses it
-        raise
-    except (ValueError, solve.SolverMissing):
-        return None
-
-
-def _no_later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
-    """Whether `a` is proved no later than `b`: by the tree (`_Clock.le`), else by the solved
-    frames (`_solved_at`). False where neither tells."""
-    if clock.le(a, b):
-        return True
-    fa, fb = _solved_at(compiler, a), _solved_at(compiler, b)
-    return fa is not None and fb is not None and fa <= fb
-
-
-def _later(compiler, clock: _Clock, a: _Pt, b: _Pt) -> bool:
-    """Whether `a` is proved later than `b`, by the times the tree fixes or the solved frames."""
+def _later(compiler, clock: _Clock, a: _Pt, b: _Pt, solved: bool) -> bool:
+    """Whether `a` is proved later than `b`: by the times the tree fixes, or by the solved
+    frames where the solve was read. Said in a refusal's facts only, never to decide what
+    builds."""
     ta, tb = clock.time(a), clock.time(b)
     if ta is not None and tb is not None:
         return ta > tb
-    fa, fb = _solved_at(compiler, a), _solved_at(compiler, b)
+    if not solved:
+        return False
+    fa, fb = _frame_at(compiler, clock, a), _frame_at(compiler, clock, b)
     return fa is not None and fb is not None and fa > fb
 
 
-def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, runs: _Runs, upd: str) -> None:
-    """A stateful write (`_Planned.stateful`) split around a holder whose suspension the
-    release ends later than this build does: frozen copies (`_kind`), and under live copies a
-    captured write of what the play animates (frozen there, `_Planned.splits`) or a write
-    through the argument outside it (Manim's clone takes it, `_Planned.dropped`). The build
-    resumes the write where the span `_gaps` took for the holder ends (the holder's own end,
-    or its cluster's; where no span took it, nothing holds the write past the holder's end),
-    while the release resumes it where it finishes the holder (`_release_finish`; live copies
-    are updated, and their object written from them, to that finish too), and the offset
-    carried from there on never recovers (`shorter_holder.out` and `shorter_holder_build.out`
-    in `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, case (c); `holder_ends.out`
-    and `holder_ends_build.out` there, cases (live) and (dropped)). Refused unless the
-    release's finish is proved no later than the build's end (`_no_later`), so a shape whose
-    finish or times this build cannot tell is refused too (a holder anchored inside its play,
-    on the windows route). The remedy, the holder in a play of its own, ends its play with
-    it, and matches the release per frame but for the named zero step at a wait's entry (the
-    same runs, cases (c-ii), (live-ii) and (dropped-ii)). A hold of no frame (`Compiler.brief`)
-    alone in its play still takes a frame in Manim and none here, so its remedy plays it on its
-    own with a run time of one frame, the duration the release run tested, which matches the
-    same way (case (brief-1f)). The build's resume is the one the clips are written from: the end
-    of the run of gaps that holds the holder's (`_runs`), or holds its own end where it has
-    none (`_resume`), so a holder inside a longer holder's gap is held to that gap's end. Where
-    this build cannot order the two ends (an anchor before the play, on the windows route,
-    which has no solve to tell them apart), the text says so and claims no later finish. A
-    stateless write is right again from the play's end and builds (this module's named
-    differences)."""
+def _spans_play(clock: _Clock, g, giv, child) -> bool:
+    """Whether holder `g` (over `giv`) plays for the whole of `child`, its play, by the tree:
+    it is the play, or it starts with it and ends with it (the same instant, or as long)."""
+    from palladion.timeline.animation import played
+
+    if played(g) is played(child):
+        return True
+    if not clock.same(_Pt(g, "start", giv), _Pt(child, "start")):
+        return False
+    if clock.same(_Pt(g, "end", giv), _Pt(child, "end")):
+        return True
+    n, m = clock.length(g), clock.length(child)
+    return n is not None and n == m
+
+
+def _refuse_unplain(compiler, clock: _Clock, pw: _Planned, upd: str) -> None:
+    """A stateful write (`_Planned.stateful`) under a holder (frozen copies, `_kind`; under
+    live copies a captured write of what the play animates, `_Planned.splits`, or a write
+    through the argument outside it, `_Planned.dropped`) builds only in the plain shapes
+    this build proves: the holder plays for the whole of its play, the root child that holds
+    it (`_spans_play`), or another holder of the same write in the same play does, so the
+    write is held to the play's end either way. Manim resumes the updater where it finishes
+    the holder (V3's suspension runs, R3 to R5,
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-suspension-runs/`: at its play's end, or a
+    `Succession`'s member at its own end, `_release_finish`); in a plain shape that is where
+    this build resumes it. Every other such write is refused by name, the finer shapes
+    waiting for the release's own spans. The one remedy, the holder in a play of its own,
+    matches the release per frame but for the named zero step at a wait's entry
+    (`shorter_holder.out` and `holder_ends.out` with their builds in
+    `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, cases (c-ii), (live-ii) and
+    (dropped-ii)); a hold of no frame (`Compiler.brief`) alone in its play still takes a
+    frame in Manim and none here, so its remedy plays it on its own with a run time of one
+    frame (case (brief-1f)). Where the solve was read, the instants the tree proved equal
+    are set against their solved frames, and a difference is refused with its facts
+    (`_refuse_cannot_tell`). A stateless write is right again from the play's end and builds
+    (this module's named differences)."""
+    from palladion.timeline.animation import played
+
     if not pw.stateful:
         return
-    le = lambda a, b: _no_later(compiler, clock, a, b)  # noqa: E731
-    for g, giv in [*pw.splits, *pw.dropped]:  # frozen copies and the live plays' holds and drops
-        r = runs.last.get(id(g))
-        built = runs.held[r][1] if r is not None else _resume(runs, _Pt(g, "end", giv), le)
-        finish = _release_finish(compiler, clock, g)
-        if finish is not None and built is not None and le(finish, built):
+    holders = [*pw.splits, *pw.dropped]
+    solved = compiler._frames(need=False) is not None
+    if holders and not solved and _pins(clock):
+        _refuse_cannot_tell(pw, upd, _pins(clock), "no solve")
+    plain, child_of = set(), {}
+    for g, giv in holders:
+        try:
+            child = compiler.root_child(g)
+        except ValueError:
+            child = _root_child(clock, g)
+        child_of[id(g)] = child
+        if _spans_play(clock, g, giv, child):
+            if solved:
+                for which in ("start", "end"):
+                    if _frame_at(compiler, clock, _Pt(g, which, giv)) != _frame_at(compiler, clock, _Pt(child, which)):
+                        _refuse_cannot_tell(pw, upd, _pins(clock), "moved", _Pt(g, which, giv))
+            plain.add(id(child))
+    for g, giv in holders:
+        child = child_of[id(g)]
+        if id(child) in plain:
             continue
-        unordered = finish is not None and (built is None or not _later(compiler, clock, finish, built))
-        if finish is None:
-            where = ", whose finish in Manim this build cannot tell"
-        elif unordered:
-            where = (f", which Manim resumes at the end of {_play(finish.item)} at {_where(finish.item.site)}, an "
-                     f"instant this build cannot order against the end of {_play(g)}")
+        inside = [(x, m) for x, m in _pins(clock) if x is child or played(x) is child or clock.within(x, child)]
+        if inside:  # "Play <holder> on its own" may not fix a time a pin in its play moves
+            _refuse_cannot_tell(pw, upd, inside, "in play", _Pt(child, "start"))
+        finish = _release_finish(compiler, clock, g)
+        if finish is not None and _later(compiler, clock, finish, _Pt(g, "end", giv), solved):
+            facts = (f", which Manim resumes only at the end of {_play(finish.item)} at {_where(finish.item.site)}: "
+                     "this build does not yet place the updater's suspension where Manim ends it")
         else:
-            where = f", which Manim resumes only at the end of {_play(finish.item)} at {_where(finish.item.site)}"
-        verdict = ("this build cannot tell that it places the updater's suspension where Manim ends it" if unordered
-                   else "this build does not yet place the updater's suspension where Manim ends it")
+            facts = (f" in {_play(child)} at {_where(child.site)}, which this build does not prove it plays for the "
+                     "whole of: this build places the updater's suspension only where its holder does")
         if id(giv) in compiler.brief:  # a hold of no frame: alone in its play, Manim still draws it a frame
             remedy = (f"Play {_play(g)} at {_where(g.site)} on its own, with a run time of one frame "
                       f"({Fraction(1) / Fraction(compiler.s.frame_rate)} s).")
@@ -3407,7 +3460,7 @@ def _refuse_short_hold(compiler, clock: _Clock, pw: _Planned, runs: _Runs, upd: 
         raise UpdaterRefused(
             f"{upd}, attached to {pw.h!r} at {_where(pw.site)}, steps {pw.write.handle!r}'s {pw.write.prop} from "
             f"state it carries from frame to frame, and {_play(g)} at {_where(g.site)} holds {pw.h!r}'s "
-            f"updaters{where}: {verdict}. {remedy}")
+            f"updaters{facts}. {remedy}")
 
 
 def _and(names: list) -> str:
