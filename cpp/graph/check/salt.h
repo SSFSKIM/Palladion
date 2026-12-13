@@ -38,6 +38,10 @@ std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, s
 /// entries checked equal to the shipped module's. Null, with the reason, on any refusal.
 std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::string* error);
 
+/// The salted copy of every module of the class (the twelve the warm compiles), each salted by `salt`. Empty, with the
+/// module and the reason, on any refusal.
+std::vector<std::shared_ptr<const gpu::ShaderModule>> salted_modules(std::uint32_t salt, std::string* error);
+
 /// FNV-1a over the distinct modules the declarations name, in the order of their ids: each id, SPIR-V and Metal text.
 /// The unsalted warming lines print it beside kShippedTextAtCf709b7d1, the same hash of the shipped modules as built
 /// from cf709b7d1's sources (Slang 2026.23.1), so a run on a rebuilt binary says whether its kernel text is that run's.
@@ -52,6 +56,25 @@ constexpr std::uint64_t kShippedTextAtCf709b7d1 = 0x0823be078dbb3856ull;
 std::string physical(const std::string& path);
 std::string cache_relative(const std::string& dir, const std::string& file);
 std::vector<std::string> open_files_containing(const std::string& marker);
+
+/// The entries Apple's shader cache writes in a program's folder, as the script names them to the binary
+/// (PALLADION_GRAPH_COST_APPLE_PARTS, space-separated): each an exact name `com.apple.` followed by lowercase letters.
+/// Empty, with the reason, when the variable is unset or any name is not of that form.
+std::vector<std::string> apple_parts(const char* env, std::string* error);
+
+/// Apple's cache files among `files` (physical paths a process holds open): those under the physical cache directory
+/// `dir` with one of `parts` as a path component. Inside when under <dir>/<id>/<part>/, counted per part in `parts`'
+/// order (distinct files, not descriptors); every other such file (the shared root's same entries, another
+/// identifier's) is outside, the first named relative to `dir`. Files not under `dir`, or with no part as a component,
+/// are not counted.
+struct AppleOpen {
+  std::vector<std::size_t> inside;  // per part
+  std::vector<std::string> inside_files;  // relative to dir ("<cache dir>/..."), sorted
+  std::size_t outside = 0;
+  std::string first_outside;
+};
+AppleOpen apple_open(const std::string& dir, const std::string& id, const std::vector<std::string>& parts,
+                     const std::vector<std::string>& files);
 
 /// What a warmed set's pipelines did when the job's runs and the coverage runs (arms.h) ran through them.
 struct Dispatched {

@@ -16,6 +16,9 @@
 #include "arms.h"
 #include "evidence.h"
 #include "salt.h"
+#ifdef __APPLE__
+#include "text_to_library.h"
+#endif
 #include "palladion/gpu/testkit.h"
 #include "palladion/shaders/pld_graph_probe_free_shaders.h"
 #include "palladion/shaders/pld_graph_probe_shaders.h"
@@ -201,6 +204,19 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
     std::printf("graph-check salted copy under validation, salt 0x%08x: %zu of %zu pipelines salted, %zu dispatched; "
                 "digest %016llx, the shipped class's %016llx\n",
                 kFixedSalt, salted, decls.size(), v.by_all, (unsigned long long)v.digest, (unsigned long long)u.digest);
+#ifdef __APPLE__
+    // graph-cost's text-to-library step alone (text_to_library.h), on Metal: the same function on the same salt, under
+    // this process's validation, makes every module's library with no error before graph-cost runs it unvalidated.
+    if (testkit::executor() == "metal") {
+      const auto mods = salted_modules(kFixedSalt, &e);
+      ASSERT_EQ(mods.size(), 12u) << e;
+      const TextToLibrary r = text_to_library(mods);
+      EXPECT_EQ(r.error, "");
+      EXPECT_EQ(r.libraries, mods.size());
+      std::printf("graph-check text to library alone under validation, salt 0x%08x: %zu of %zu modules' libraries made\n",
+                  kFixedSalt, r.libraries, mods.size());
+    }
+#endif
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

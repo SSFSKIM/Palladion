@@ -792,6 +792,46 @@ TEST(Salt, OpenCacheFilesAreNamedRelativeToTheResolvedDirectory) {
   std::system(("rm -rf '" + b + "'").c_str());
 }
 
+// Apple's cache entries as the script names them: exact names only, no glob, prefix or path.
+TEST(Salt, AppleCacheEntriesAreExactNames) {
+  std::string e;
+  EXPECT_EQ(apple_parts("com.apple.metal com.apple.metalfe  com.apple.gpuarchiver", &e),
+            (std::vector<std::string>{"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"}));
+  for (const char* bad : {"", "com.apple.metal*", "com.apple.", "com.apple.metal/x", "../com.apple.metal",
+                          "com.apple.Metal", "org.apple.metal"}) {
+    e.clear();
+    EXPECT_TRUE(apple_parts(bad, &e).empty()) << bad;
+    EXPECT_NE(e, "") << bad;
+  }
+  EXPECT_TRUE(apple_parts(nullptr, &e).empty());
+}
+
+// The open-file scan: a file under one of the entries in the arm's folder is inside, counted under its entry and once
+// however many descriptors hold it; one under the shared root's same entries or another identifier's is outside; one
+// under no entry, or not under the cache directory, is not Apple's cache.
+TEST(Salt, AppleCacheFilesOpenAreClassifiedByEntry) {
+  const std::string dir = "/c", id = "org.palladion.graph-cost-cold";
+  const std::vector<std::string> parts = {"com.apple.metal", "com.apple.metalfe", "com.apple.gpuarchiver"};
+  const AppleOpen a = apple_open(dir, id, parts,
+                                 {"/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metal/1/functions.data",
+                                  "/c/" + id + "/com.apple.metalfe/X/modules.idx",
+                                  "/c/" + id + "/com.apple.metalfe.old/x",
+                                  "/c/" + id + "/other/y",
+                                  "/elsewhere/" + id + "/com.apple.metal/z",
+                                  "/cx/" + id + "/com.apple.metal/z"});
+  EXPECT_EQ(a.inside, (std::vector<std::size_t>{1, 1, 0}));
+  EXPECT_EQ(a.outside, 0u);
+  EXPECT_EQ(a.inside_files, (std::vector<std::string>{"<cache dir>/" + id + "/com.apple.metal/1/functions.data",
+                                                      "<cache dir>/" + id + "/com.apple.metalfe/X/modules.idx"}));
+  const AppleOpen b = apple_open(dir, id, parts,
+                                 {"/c/com.apple.gpuarchiver/g/PersistentState", "/c/com.example.app/com.apple.metal/q",
+                                  "/c/" + id + "/com.apple.gpuarchiver/s/descriptor"});
+  EXPECT_EQ(b.inside, (std::vector<std::size_t>{0, 0, 1}));
+  EXPECT_EQ(b.outside, 2u);
+  EXPECT_EQ(b.first_outside, "<cache dir>/com.apple.gpuarchiver/g/PersistentState");
+}
+
 // The shipped modules' text hash (salt.h's kShippedTextAtCf709b7d1), per class: the warm set is the same twelve modules
 // on both.
 TEST_P(Trace, TheShippedTextHash) {

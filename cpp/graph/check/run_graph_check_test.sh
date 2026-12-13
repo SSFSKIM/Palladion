@@ -30,7 +30,7 @@ tests=()
 for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
 [ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A)
-tests+=(GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
+tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -68,8 +68,18 @@ if [ -n "$aid" ]; then
     empty) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" ;;
     unreadable) mkdir -p "$STUB_CACHE/$aid/com.apple.metal/locked" &&
       head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" && chmod 000 "$STUB_CACHE/$aid/com.apple.metal/locked" ;;
-    *) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" && head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" ;;
+    *) mkdir -p "$STUB_CACHE/$aid/com.apple.metal" "$STUB_CACHE/$aid/com.apple.metalfe/NIJM" \
+         "$STUB_CACHE/$aid/com.apple.gpuarchiver/gpuarchiver-18d08b" &&
+       head -c 8192 /dev/zero > "$STUB_CACHE/$aid/com.apple.metal/functions.data" &&
+       : > "$STUB_CACHE/$aid/com.apple.metalfe/NIJM/modules.idx" &&
+       : > "$STUB_CACHE/$aid/com.apple.gpuarchiver/gpuarchiver-18d08b/descriptor" ;;
   esac
+fi
+# The cold binary's own open-file line, as cost.cpp prints it (names relative to "<cache dir>"), with an absolute path
+# beside it; and the entries of Apple's cache it was handed.
+if [ "$(basename "$0")" = graph-cost-coldcache ]; then
+  echo "apple parts ${PALLADION_GRAPH_COST_APPLE_PARTS-unset}"
+  echo "graph-cost metal archive arm, stub process: 1 Apple cache files open under <cache dir>/org.palladion.graph-cost-cold/ (com.apple.metal 1, com.apple.metalfe 0, com.apple.gpuarchiver 0), 0 under the same entries elsewhere; open: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal/16777235_434/functions.data beside /SENTINEL-PATH/user-name/x.data"
 fi
 # The cold binary plays Apple's cache in its folder: a salt it holds is warm (1 ms), any other cold (100 ms); under
 # STUB_EVICT=1 a set MTL_SHADER_CACHE_SIZE evicts every other salt first.
@@ -360,8 +370,10 @@ want_launches+='warming on 4 threads, caches off, salted|warming on 8 threads, c
 want_launches+='warming, layer cache on, first process, salted|warming, layer cache on, second process, salted|'
 want_launches+='warming, layer cache on, third process, salted|warming, caches off, unsalted|'
 want_launches+='warming, caches off, unsalted again|'
+[ "$gpu" = metal ] && want_launches+="text to library alone, caches off, salted|"
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache empty, salted|"
 [ "$gpu" = metal ] && want_launches+="warming, Apple's cache empty, layer cache full, salted|"
+[ "$gpu" = metal ] && want_launches+="text to library alone, Apple's cache empty, salted|"
 [ "$gpu" = metal ] && want_launches+="eviction probe, salt A|eviction probe, salt B|eviction probe, salt A again|"
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
@@ -372,7 +384,7 @@ nl=$(tr -cd '|' <<<"$want_launches" | wc -c | tr -d ' ')
 ran="$(grep -o '^\[       OK \] [^ ]*' <<<"$o" | sed 's/.* //' | tr '\n' ' ')"
 want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8 "
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
-[ "$gpu" = metal ] && want_ran+="GraphCostColdCache.A GraphCostColdCache.A GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
+[ "$gpu" = metal ] && want_ran+="GraphCostText.M GraphCostColdCache.A GraphCostColdCache.A GraphCostText.M GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
@@ -421,6 +433,12 @@ layer="$(sed -n '5p;6p;7p' <<<"$salts")"
 [ "$(awk '{print $2}' <<<"$layer" | sort -u | wc -l | tr -d ' ')" = 1 ] || fail "the layer arm's salts differ: $layer"
 grep -q "$(awk 'NR==1{print $2}' <<<"$layer")" <<<"$cold" && fail "the layer arm reused a cold arm's salt: $salts"
 [ "$(sed -n '8p;9p' <<<"$salts" | awk '{print $2, $3}' | tr '\n' ,)" = "unset unset,unset unset," ] || fail "the unsalted launches: $salts"
+if [ "$gpu" = metal ]; then
+  #  The text-to-library launches (the shared folder's, then the archive arm's): each a salt of its own, new.
+  tx="$(awk 'NR==10 || NR==13 {print $2, $3}' <<<"$salts" | tr '\n' ,)"
+  [[ "$tx" =~ ^f[0-9a-f]{7}\ new,f[0-9a-f]{7}\ new,$ ]] || fail "the text-to-library launches' salts: $salts"
+  [ "$(awk '$2 ~ /^f/ && $3 == "new" {print $2}' <<<"$salts" | sort | uniq -d)" = "" ] || fail "a new salt drawn twice: $salts"
+fi
 if [ "$gpu" = vulkan ]; then
   d="$(sed -n '10p;11p' <<<"$salts")"
   [[ "$(awk '{print $3}' <<<"$d" | tr '\n' ,)" = "new,again," && "$(awk '{print $2}' <<<"$d" | sort -u | wc -l | tr -d ' ')" = 1 ]] \
@@ -429,13 +447,13 @@ if [ "$gpu" = vulkan ]; then
   [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
 #     Every arm's salt is new to the run: as many distinct salts as arms.
-[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 8 || echo 6)" ] \
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 10 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
   || fail "a second run drew the same salt"
 if [ "$gpu" = metal ]; then
-  a="$(sed -n '10p;11p' <<<"$salts")"
+  a="$(sed -n '11p;12p' <<<"$salts")"
   [[ "$(awk '{print $1, $3}' <<<"$a" | tr '\n' ,)" = "first new,second again," && \
      "$(awk '{print $2}' <<<"$a" | sort -u | wc -l | tr -d ' ')" = 1 ]] || fail "the archive arm's salt: $salts"
 fi
@@ -443,7 +461,7 @@ pass
 
 # 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
 #     differing, or no digest at all, fails the run by name.
-[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1)) launches)"* ]] \
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1 - $([ "$gpu" = metal ] && echo 2 || echo 0))) launches)"* ]] \
   || fail "the digest line: $o"
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \
@@ -465,13 +483,15 @@ if [ "$gpu" = metal ]; then
   : > "$af/com.apple.metal/stale"
   o="$(cost)" || fail "the archive arm: $o"
   [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "the arm's folder not emptied first: $o"
-  [[ "$o" == *"after the archive arm's first process: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal holds 1 files"* ]] \
+  [[ "$o" == *"after the archive arm's first process: <cache dir>/org.palladion.graph-cost-cold holds com.apple.metal 1 files, "*" KB; com.apple.metalfe 1 files, "*" KB; com.apple.gpuarchiver 1 files, "*" KB"* ]] \
     || fail "the arm's folder line: $o"
+  [[ "$o" == *"archive arm, before its second process: Apple's cache emptied, removed: com.apple.metal (1 files), com.apple.metalfe (1 files), com.apple.gpuarchiver (1 files)"* ]] \
+    || fail "the entries emptied before the second half: $o"
   [ ! -e "$af" ] || fail "the arm's folder was left"
   [ -e "$tmp/cache/com.apple.metal/othersprogram.data" ] || fail "the shared com.apple.metal was touched"
   mkdir -p "$af"; : > "$af/mine"
   if o="$(cost)"; then fail "a folder holding something else was removed: $o"; fi
-  [[ "$o" == *"holds something other than Apple's com.apple.metal folder; nothing removed"* && -e "$af/mine" ]] \
+  [[ "$o" == *"holds what is not one of Apple's entries (com.apple.metal com.apple.metalfe com.apple.gpuarchiver, each a real directory): 'mine' (not an entry of Apple's cache); nothing removed"* && -e "$af/mine" ]] \
     || fail "a foreign entry: $o"
   rm -rf "$af"; mkdir -p "$tmp/elsewhere/com.apple.metal"; ln -s "$tmp/elsewhere" "$af"
   if o="$(cost)"; then fail "a link was followed: $o"; fi
@@ -481,7 +501,8 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"does not exist: Apple's cache did not use the arm's folder"* ]] || fail "an unused folder: $o"
   rm -rf "$af"
   if o="$(STUB_APPLE=empty cost)"; then fail "an arm whose folder Apple's cache left empty passed: $o"; fi
-  [[ "$o" == *"holds 0 files, 0 KB: Apple's cache wrote nothing readable there"* ]] || fail "an empty folder: $o"
+  [[ "$o" == *"holds com.apple.metal 0 files, 0 KB; com.apple.metalfe absent; com.apple.gpuarchiver absent: Apple's cache wrote nothing readable in com.apple.metal"* ]] \
+    || fail "an empty folder: $o"
   [ ! -e "$af" ] || fail "an empty folder was left behind"
   #   A stand-in for getconf that answers outside the run's TMPDIR is refused, and nothing there is removed.
   #   (A real directory beside the run's TMPDIR, holding the arm's folder; and one reached through a link and "..".)
@@ -524,8 +545,8 @@ if [ "$gpu" = metal ]; then
   pass
 #     The shared folder is listed (metadata only) before and after the arm: unchanged, the probe runs; changed or
 #     unreadable, the probe is skipped as inconclusive and the run still passes; the listing's names are never printed.
-  [[ "$o_probe" == *"the shared com.apple.metal folder before the archive arm: 1 entries"* &&
-     "$o_probe" == *"the shared com.apple.metal folder after the archive arm: 1 entries, unchanged"* &&
+  [[ "$o_probe" == *"the shared com.apple.metal folder (that folder only, not the shared com.apple.metalfe or com.apple.gpuarchiver) before the archive arm: 1 entries"* &&
+     "$o_probe" == *"the shared com.apple.metal folder (that folder only, not the shared com.apple.metalfe or com.apple.gpuarchiver) after the archive arm: 1 entries, unchanged"* &&
      "$o_probe" == *"launch: eviction probe, salt A"* ]] || fail "an unchanged shared folder: $o_probe"
   o="$(STUB_TOUCH_SHARED=1 cost)" || fail "a shared folder another program wrote failed the run: $o"
   [[ "$o" == *"after the archive arm: 2 entries, CHANGED"* && "$o" == *"eviction probe not run: inconclusive: the shared folder changed during the arm"* &&
@@ -561,6 +582,50 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"find or du said: "*"<cache dir>/org.palladion.graph-cost-cold/com.apple.metal/locked"* ]] \
     && noleak "$o" || fail "a failed read-back's cause: $o"
   rm -rf "$af"
+  pass
+
+# 13. The delete's list (the Phase 1 writer's four checks): (1) exact names, no prefix or glob; (2) a listed name that is
+#     a link or not a directory is refused by name and not followed; (3) the refusal names every entry it refused;
+#     (4) the remove-first of a run finds a folder an earlier run left, and goes through the same checked function.
+  mkdir -p "$af/com.apple.metal" "$af/com.apple.metal.bak" "$af/com.apple.metalx" "$tmp/elsewhere2/keep"
+  : > "$af/mine"; : > "$af/com.apple.gpuarchiver"; ln -s "$tmp/elsewhere2" "$af/com.apple.metalfe"
+  if o="$(cost)"; then fail "a folder holding entries outside the list was removed: $o"; fi
+  r="$(grep "holds what is not one of Apple's entries" <<<"$o" | head -1)"
+  for e in "'com.apple.metal.bak' (not an entry of Apple's cache)" "'com.apple.metalx' (not an entry of Apple's cache)" \
+           "'mine' (not an entry of Apple's cache)" "'com.apple.gpuarchiver' (not a directory)" \
+           "'com.apple.metalfe' (a symbolic link)"; do
+    [[ "$r" == *"$e"* ]] || fail "the refusal does not name $e: $o"
+  done
+  [[ "$r" != *"'com.apple.metal' ("* && "$r" == *"; nothing removed" ]] || fail "the refusal: $r"
+  [[ -d "$af/com.apple.metal" && -d "$af/com.apple.metal.bak" && -e "$af/mine" && -L "$af/com.apple.metalfe" &&
+     -e "$tmp/elsewhere2/keep" ]] || fail "a refused folder was touched"
+  [[ "$o" != *"launch: warming, Apple's cache empty"* ]] || fail "the arm launched behind a refused remove-first: $o"
+  grep -q "holds what is not one of Apple's entries" "$tmp/out/graph-cost.log" || fail "the refusal is not in the log"
+  rm -rf "$af" "$tmp/elsewhere2"
+  #   A folder a run left with all three entries, each holding files: the next run's remove-first empties it.
+  mkdir -p "$af/com.apple.metal/16777235_434" "$af/com.apple.metalfe/NIJM6ZK7ZPU5" "$af/com.apple.gpuarchiver/g/air64_v29"
+  : > "$af/com.apple.metal/16777235_434/functions.data"; : > "$af/com.apple.metal/16777235_434/functions.list"
+  : > "$af/com.apple.metalfe/modules.timestamp"; : > "$af/com.apple.gpuarchiver/g/air64_v29/x"
+  o="$(cost)" || fail "a left folder of Apple's three entries: $o"
+  [[ "$o" == *"archive arm, before its first process: Apple's cache emptied, removed: com.apple.metal (2 files), com.apple.metalfe (1 files), com.apple.gpuarchiver (1 files)"* ]] \
+    || fail "the remove-first of a left folder: $o"
+  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "a half found Apple's cache full: $o"
+  #   One path removes anything of Apple's cache: every rm or rmdir in the script that names the cache is inside
+  #   remove_apple_folder.
+  stray="$(awk '/^remove_apple_folder\(\) \{/ { inside = 1 } inside && /^}/ { inside = 0; next }
+                !inside && /(^|[^a-z_])rm(dir)? / && /apple_cache|apple_id|com\.apple/' "$script")"
+  [ -z "$stray" ] || fail "a removal outside remove_apple_folder: $stray"
+  [ "$(grep -c 'rm -rf -- "\$n"' "$script")" = 1 ] || fail "the entries are removed in more than one place"
+  pass
+
+# 14. The launch filter keeps a name relative to "<cache dir>" whole (the binary's open-file line) and still replaces
+#     an absolute path beside it; the archive and probe launches are handed the entries of Apple's cache.
+  o="$(cost)" || fail "the filter's run: $o"
+  want="open: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal/16777235_434/functions.data beside <path>"
+  [[ "$o" == *"$want"* ]] && grep -qF "$want" "$tmp/out/graph-cost.log" || fail "the binary's open-file line: $o"
+  [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"<cache dir <path>"* ]] || fail "a path leaked: $o"
+  [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 6 ] \
+    || fail "the cold binary's launches and the entries handed them: $o"
   pass
 fi
 

@@ -53,6 +53,9 @@
 #include "palladion/shaders/pld_graph_shaders.h"
 #include "pushes.h"
 #include "salt.h"
+#ifdef __APPLE__
+#include "text_to_library.h"
+#endif
 
 namespace palladion::graph::check {
 namespace {
@@ -455,7 +458,7 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
 // graph-cost-coldcache, the archive arm's binary: graph-cost's cases linked once more with an Info.plist section whose
 // bundle identifier gives Apple's shader cache a folder of this binary's own under the user's cache directory, which
 // the script empties (its checked delete) before each process of the arm. Read back here, not assumed: the identifier
-// the process runs under, and the files under a com.apple.metal directory it holds open, each printed relative to the
+// the process runs under, and the files under the entries of Apple's cache it holds open, each printed relative to the
 // cache directory (no path naming the user reaches a log).
 /// The user's cache directory as confstr gives it, resolved physically once (F_GETPATH answers physical paths, under
 /// /private/var on macOS where confstr says /var): every comparison and printed name uses this form.
@@ -470,43 +473,51 @@ std::string bundle_identifier() {
   char out[256];
   return id && CFStringGetCString(id, out, sizeof out, kCFStringEncodingUTF8) ? std::string(out) : std::string();
 }
-/// Apple's cache files this process holds open (F_GETPATH over its descriptors), relative to the cache directory.
-std::string apple_cache_open() {
+/// Apple's cache entries the script names (PALLADION_GRAPH_COST_APPLE_PARTS), and the files of them this process holds
+/// open (F_GETPATH over its descriptors), classified against the arm's folder (salt.h's apple_open).
+struct AppleScan {
+  std::vector<std::string> parts;
+  std::string id;
+  AppleOpen open;
+  std::string error;
+};
+AppleScan apple_scan() {
+  AppleScan s;
+  s.parts = apple_parts(std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS"), &s.error);
+  s.id = bundle_identifier();
   const std::string dir = cache_dir();
-  std::set<std::string> seen;
-  for (const std::string& f : open_files_containing("/com.apple.metal/")) seen.insert(cache_relative(dir, f));
-  std::string out;
-  for (const std::string& f : seen) out += (out.empty() ? "" : ", ") + f;
-  return out.empty() ? "no file under a com.apple.metal directory open in this process" : "open: " + out;
+  if (s.error.empty() && (dir.empty() || s.id.empty())) s.error = "the cache directory or the identifier is unknown";
+  if (s.error.empty()) s.open = apple_open(dir, s.id, s.parts, open_files_containing("/"));
+  return s;
 }
-/// Whether Apple's cache is this binary's alone: at least one file open under a com.apple.metal directory, and every
-/// such file, resolved physically, under <cache dir>/<this process's identifier>/com.apple.metal/. A file under the
-/// shared com.apple.metal at the top of the cache directory, or under any other identifier, fails. `what` says which.
-bool apple_cache_isolated(std::string& what) {
-  const std::string dir = cache_dir(), id = bundle_identifier();
-  const std::string folder = dir.empty() || id.empty() ? std::string() : physical(dir + "/" + id);
-  if (folder.empty()) {
-    what = "the arm's folder could not be resolved";
+/// Apple's cache files this process holds open in the arm's folder, relative to the cache directory.
+std::string apple_cache_open() {
+  const AppleScan s = apple_scan();
+  if (!s.error.empty()) return "Apple's cache files open: unknown (" + s.error + ")";
+  std::string out;
+  for (const std::string& f : s.open.inside_files) out += (out.empty() ? "" : ", ") + f;
+  return out.empty() ? "no file of Apple's cache open in the arm's folder" : "open: " + out;
+}
+/// Whether Apple's cache is this binary's alone: at least one file open under <cache dir>/<identifier>/com.apple.metal/
+/// (unless `need_metal` is false: the text-to-library step alone makes no pipeline), and no file open under any of the entries the script names anywhere else in the cache directory (the shared root's
+/// same entries, another identifier's). `what` says how many under which entry.
+bool apple_cache_isolated(std::string& what, bool need_metal = true) {
+  const AppleScan s = apple_scan();
+  if (!s.error.empty()) {
+    what = s.error;
     return false;
   }
-  const std::string mine = folder + "/com.apple.metal/";
-  std::size_t inside = 0, outside = 0;
-  std::string first_outside;
-  for (const std::string& real : open_files_containing("/com.apple.metal/")) {
-    if (real.compare(0, mine.size(), mine) == 0) {
-      ++inside;
-    } else {
-      ++outside;
-      if (first_outside.empty()) first_outside = cache_relative(dir, real);
-    }
+  std::size_t inside = 0, metal = 0;
+  std::string per;
+  for (std::size_t i = 0; i < s.parts.size(); ++i) {
+    inside += s.open.inside[i];
+    if (s.parts[i] == "com.apple.metal") metal = s.open.inside[i];
+    per += (per.empty() ? "" : ", ") + s.parts[i] + " " + std::to_string(s.open.inside[i]);
   }
-  if (!inside && !outside) {
-    what = "no Apple cache file open in this process";
-    return false;
-  }
-  what = std::to_string(inside) + " Apple cache files open under <cache dir>/" + id + "/com.apple.metal/, " +
-         std::to_string(outside) + " elsewhere" + (outside ? " (the first: " + first_outside + ")" : "");
-  return outside == 0 && inside > 0;
+  what = std::to_string(inside) + " Apple cache files open under <cache dir>/" + s.id + "/ (" + per + "), " +
+         std::to_string(s.open.outside) + " under the same entries elsewhere in the cache directory" +
+         (s.open.outside ? " (the first: " + s.open.first_outside + ")" : "");
+  return s.open.outside == 0 && (metal > 0 || !need_metal);
 }
 #endif
 
@@ -731,15 +742,59 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
       EXPECT_TRUE(c.hits == 0 && c.misses == all->created()) << "found " << c.hits << ", missing " << c.misses;
     else
       EXPECT_TRUE(c.misses == 0 && c.hits == all->created()) << "found " << c.hits << ", missing " << c.misses;
+    const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
+    const std::string emptied = std::string("its folder and every entry of it (") + (parts ? parts : "") +
+                                ") removed by the script before this process";
     const std::string which = std::string(launch) == "first"
-                                  ? "Apple's cache empty, layer cache empty (true cold)"
-                                  : "Apple's cache empty again, layer cache full (what the archive alone buys; it "
-                                    "skips only the pipeline step, the text-to-library step is paid here too)";
+                                  ? "Apple's cache empty, " + emptied + ", layer cache empty (true cold)"
+                                  : "Apple's cache empty again, " + emptied +
+                                        ", layer cache full (what the archive alone buys; it skips only the pipeline "
+                                        "step: the text-to-library step, the front end's module build included, is "
+                                        "paid here too)";
     warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
                  "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")",
                  dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
+}
+#endif
+
+#ifdef __APPLE__
+// The text-to-library step alone (text_to_library.h), Metal only: the twelve salted modules' Metal text compiled into
+// libraries directly, in a process of its own on a salt of its own, timed alone. Beside the salted caches-off whole it
+// gives the split of the front ends against the pipeline builds, which N2's own timers will replace. In graph-cost it
+// runs in Apple's shared cache folder; in graph-cost-coldcache, in the archive arm's folder the script emptied first,
+// so the front end's module is built there and the figure against the shared folder's bounds what that build costs.
+TEST(GraphCostText, MetalTextToLibraryAlone) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  ASSERT_EQ(testkit::executor(), "metal") << "the text-to-library step alone is Metal's (the script launches it there)";
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  ASSERT_TRUE(v && *v) << "the text-to-library step alone runs on a salt the script draws for it";
+  ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
+  std::string e;
+  const auto mods = salted_modules(std::uint32_t(std::strtoul(v, nullptr, 16)), &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  const TextToLibrary r = text_to_library(mods);
+  EXPECT_EQ(r.error, "");
+  EXPECT_EQ(r.libraries, mods.size());
+#ifdef PLD_GRAPH_COST_COLD
+  std::string isolated;
+  EXPECT_TRUE(apple_cache_isolated(isolated, false)) << "Apple's cache is not the arm's alone: " << isolated;
+  const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
+  const std::string where = "in the archive arm's folder, every entry of it (" + std::string(parts ? parts : "") +
+                            ") removed by the script before this process, so the front end's module is built here; " +
+                            isolated;
+#else
+  const std::string where = "in Apple's shared cache folder, where earlier processes on this machine left the front "
+                            "end's precompiled module";
+#endif
+  std::printf("graph-cost metal text to library alone: %zu modules' Metal text compiled to %zu libraries in %.1f ms "
+              "(%.2f ms each); %s; through an MTL4Compiler and a device of its own, the layer's options mirrored "
+              "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "
+              "id), sharing nothing with the layer's memo, no pipeline made; %s\n",
+              mods.size(), r.libraries, r.ms, mods.empty() ? 0.0 : r.ms / mods.size(), w.code.c_str(), where.c_str());
+  std::fflush(stdout);
 }
 #endif
 
@@ -794,10 +849,17 @@ TEST_P(GraphCostWarmThreads, TheClassOnAPoolOfThreads) {
     char after[160];
     std::snprintf(after, sizeof after, "the same snapshot warmed again in this process took %.1f ms, and of that set ",
                   again_ms);
-    warming_line(arm.c_str(), *d, w, distinct_modules(decls), distinct.size(), ms, salted_count(decls, w), "off",
-                 "the layer under it does not yet compile a module once across threads (Metal: a module's first "
-                 "pipelines on several threads may each compile it); the pool's own pipelines are not dispatched: " +
-                     std::string(after) + dispatched(*d, again, w));
+    // How many module compiles the pool made is not counted here (N2's timers will): on Metal the layer's memo
+    // checks under its lock and compiles outside it, so the count lies between the modules and the pipelines.
+    const std::size_t modules = distinct_modules(decls);
+    const std::string compiles =
+        testkit::executor() == "metal"
+            ? "module compiles: unknown, between " + std::to_string(modules) + " and " +
+                  std::to_string(decls.size()) + ": the layer's memo checks under its lock and compiles outside it"
+            : std::string("module compiles: unknown");
+    warming_line(arm.c_str(), *d, w, modules, distinct.size(), ms, salted_count(decls, w), "off",
+                 compiles + "; the pool's own pipelines are not dispatched: " + std::string(after) +
+                     dispatched(*d, again, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }

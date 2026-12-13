@@ -8,6 +8,7 @@
 #include <unistd.h>
 #include <cstdio>
 #include <cstring>
+#include <algorithm>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -110,7 +111,7 @@ std::shared_ptr<const gpu::ShaderModule> salted(const gpu::ShaderModule& copy, s
   return m;
 }
 
-std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::string* error) {
+static const std::map<std::string, std::shared_ptr<const gpu::ShaderModule>>& salted_copies() {
   static const std::map<std::string, std::shared_ptr<const gpu::ShaderModule>> copies = {
       {"kinds", cs::kinds()},           {"ops", cs::ops()},
       {"fused", cs::fused()},           {"fused_hw8", cs::fused_hw8()},
@@ -118,6 +119,21 @@ std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::st
       {"pkg_texel_h16", cs::pkg_texel_h16()}, {"pkg_effect", cs::pkg_effect()},
       {"pkg_grain", cs::pkg_grain()},   {"pkg_filter", cs::pkg_filter()},
       {"effect_encode", cs::effect_encode()}, {"grain_encode", cs::grain_encode()}};
+  return copies;
+}
+
+std::vector<std::shared_ptr<const gpu::ShaderModule>> salted_modules(std::uint32_t salt, std::string* error) {
+  std::vector<std::shared_ptr<const gpu::ShaderModule>> out;
+  for (const auto& [name, copy] : salted_copies()) {
+    std::shared_ptr<const gpu::ShaderModule> s = salted(*copy, salt, error);
+    if (!s) return {};
+    out.push_back(std::move(s));
+  }
+  return out;
+}
+
+std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::string* error) {
+  const auto& copies = salted_copies();
   std::map<const gpu::ShaderModule*, std::shared_ptr<const gpu::ShaderModule>> made;
   const ModuleOf of = [&](const std::shared_ptr<const gpu::ShaderModule>& m) {
     if (auto it = made.find(m.get()); it != made.end()) return it->second;
@@ -180,6 +196,57 @@ std::vector<std::string> open_files_containing(const std::string& marker) {
     const std::string real = physical(p);
     out.push_back(real.empty() ? std::string(p) : real);
   }
+  return out;
+}
+
+std::vector<std::string> apple_parts(const char* env, std::string* error) {
+  const auto fail = [&](std::string m) {
+    if (error) *error = std::move(m);
+    return std::vector<std::string>();
+  };
+  if (!env || !*env) return fail("PALLADION_GRAPH_COST_APPLE_PARTS names no entry of Apple's cache");
+  std::vector<std::string> out;
+  const std::string v = env, prefix = "com.apple.";
+  for (std::size_t p = 0; p <= v.size();) {
+    const std::size_t e = std::min(v.find(' ', p), v.size());
+    const std::string n = v.substr(p, e - p);
+    p = e + 1;
+    if (n.empty()) continue;
+    bool ok = n.size() > prefix.size() && n.compare(0, prefix.size(), prefix) == 0;
+    for (std::size_t i = prefix.size(); ok && i < n.size(); ++i) ok = n[i] >= 'a' && n[i] <= 'z';
+    if (!ok) return fail("PALLADION_GRAPH_COST_APPLE_PARTS holds '" + n + "', not an exact name of Apple's cache");
+    out.push_back(n);
+  }
+  if (out.empty()) return fail("PALLADION_GRAPH_COST_APPLE_PARTS names no entry of Apple's cache");
+  return out;
+}
+
+AppleOpen apple_open(const std::string& dir, const std::string& id, const std::vector<std::string>& parts,
+                     const std::vector<std::string>& files) {
+  AppleOpen out;
+  out.inside.assign(parts.size(), 0);
+  std::set<std::string> named;
+  for (const std::string& f : files) {
+    if (dir.empty() || f.size() <= dir.size() || f.compare(0, dir.size(), dir) != 0 || f[dir.size()] != '/') continue;
+    std::vector<std::string> comp;  // the path's components below dir
+    for (std::size_t p = dir.size() + 1; p <= f.size();) {
+      const std::size_t e = std::min(f.find('/', p), f.size());
+      comp.push_back(f.substr(p, e - p));
+      p = e + 1;
+    }
+    bool apple = false;
+    for (const std::string& c : comp)
+      for (const std::string& part : parts) apple = apple || c == part;
+    if (!apple) continue;
+    bool in = false;
+    for (std::size_t i = 0; !in && i < parts.size(); ++i)
+      if (comp.size() > 2 && comp[0] == id && comp[1] == parts[i]) {
+        if (named.insert(cache_relative(dir, f)).second) ++out.inside[i];  // a file, not a descriptor
+        in = true;
+      }
+    if (!in && !out.outside++) out.first_outside = cache_relative(dir, f);
+  }
+  out.inside_files.assign(named.begin(), named.end());
   return out;
 }
 
