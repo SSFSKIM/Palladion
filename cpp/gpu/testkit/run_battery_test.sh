@@ -6,10 +6,12 @@ set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
-# The stand-in prints "ran <executor>", with " cost" for a cost run; FAKE_FAIL_VALIDATED=1 fails its validated runs.
+# The stand-in prints "ran <executor>", with " cost" for a cost run, and a cost run's arguments; FAKE_FAIL_VALIDATED=1
+# fails its validated runs.
 cat > "$tmp/fake" <<'EOF'
 #!/bin/sh
 echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
+[ -n "${PALLADION_GPU_COST:-}" ] && echo "cost arguments $*"
 [ "${FAKE_FAIL_VALIDATED:-}" = 1 ] && [ -z "${PALLADION_GPU_NO_VALIDATION:-}" ] && exit 1
 exit 0
 EOF
@@ -64,8 +66,10 @@ expect 2 "names 'bogus', not an executor" PALLADION_BATTERY_EXECUTORS=bogus
 # An executor whose validated pass failed gets no unvalidated cost run: it says so, and the job fails.
 gpu=vulkan
 [ "$(uname -s)" = Darwin ] && gpu=metal
+cases='BumpCost\.\*:EncoderCost\.\*:SteadyFrame\.\*:PipelinedRate\.\*'
 expect 0 "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu
-expect 1 "skipped: the validated pass failed on $gpu" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
+expect 0 "^cost arguments --gtest_filter=$cases" PALLADION_BATTERY_EXECUTORS=$gpu
+expect 1 "skipped $cases: the validated pass failed on $gpu" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
 expect_not "^ran $gpu cost$" PALLADION_BATTERY_EXECUTORS=$gpu FAKE_FAIL_VALIDATED=1
 expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
 exit "$fail"

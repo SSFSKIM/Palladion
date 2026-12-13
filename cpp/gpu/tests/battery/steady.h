@@ -10,6 +10,7 @@
 #include <memory>
 #include <mutex>
 #include <span>
+#include <string>
 #include <unordered_map>
 #include <utility>
 #include <thread>
@@ -20,6 +21,34 @@ namespace palladion::gpu::battery {
 // Words of a frame's upload, and of the larger shape's scratch slot and readback: a burst of eight frames holds more
 // than the pools' 16 MiB floors, so the idle point has something to trim.
 inline constexpr uint32_t kN = 1u << 20;
+
+// The driver calls of a steady loop on a frame's path, by class (testkit.h, DriverClass): none of any class but one.
+// Metal under its API validation layer takes a fresh argument table for each encoder and never pools it, so there the
+// validation tables made equal the encoders begun exactly; everywhere else (Vulkan, an unvalidated Metal device, a
+// trace device) they are zero as well. A trace device counts only memory and textures: no CPU flow can show a
+// per-encoder object made on Metal's frame path, only a Metal device's validated and cost passes do.
+inline void expectSteadyCounts(Device& d, const testkit::DriverCounts& c, const std::string& where) {
+    using testkit::DriverClass;
+    const bool metal = testkit::runsKernels(d) && d.facts().backend == Backend::Metal;
+    const uint64_t tables = c.madeOnFramePath(DriverClass::ValidationArgumentTable);
+    EXPECT_EQ(c.onFramePathExcept(DriverClass::ValidationArgumentTable), 0u) << where << ": " << c.describe();
+    EXPECT_EQ(tables, metal && d.validationState().api ? c.encodersOnFramePath() : 0u) << where << ": " << c.describe();
+    if (metal) EXPECT_GT(c.encodersOnFramePath(), 0u) << where << ": no encoder counted";
+}
+// The log's line of the same counts: every class made or released on a frame's path, the validation tables always.
+inline void printSteadyCounts(const char* arm, const testkit::DriverCounts& c) {
+    using testkit::DriverClass;
+    std::string classes;
+    for (size_t k = 0; k < testkit::kDriverClasses; ++k) {
+        const auto cls = DriverClass(k);
+        const uint64_t made = c.madeOnFramePath(cls), released = c.releasedOnFramePath(cls);
+        if (!made && !released && cls != DriverClass::ValidationArgumentTable) continue;
+        classes += (classes.empty() ? "" : "; ") + std::string(testkit::driverClassName(cls)) + " made " +
+                   std::to_string(made) + " released " + std::to_string(released);
+    }
+    std::printf("[gpu-battery] %s: %s: on a frame's path by class: %s; encoders %llu\n", testkit::executor().c_str(),
+                arm, classes.c_str(), (unsigned long long)c.encodersOnFramePath());
+}
 
 struct Shape {
     Format format = Format::R32Uint;

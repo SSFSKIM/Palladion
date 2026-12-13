@@ -4,9 +4,10 @@
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
-# the bump helper's forms and the encoder boundaries timed without validation (BumpCost.*, EncoderCost.*; Metal, and the
-# host's Vulkan GPU). An executor whose validated pass failed gets no cost run (it says "skipped", and the job fails):
-# a fault the debug layer turned into an assertion is undefined behaviour on the GPU without it.
+# the bump helper's forms and the encoder boundaries timed without validation, and the steady loop's driver calls
+# (BumpCost.*, EncoderCost.*, SteadyFrame.*, PipelinedRate.*; Metal, and the host's Vulkan GPU). An executor whose
+# validated pass failed gets no cost run (it says "skipped", and the job fails): a fault the debug layer turned into an
+# assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
 # refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
@@ -89,16 +90,20 @@ run() {
   rm -f "$lock"
 }
 
+# The cost run's cases: the timed ones, and the steady loop's, whose driver calls on a frame's path read zero of every
+# class without validation (Metal's validation tables included).
+cost_cases='BumpCost.*:EncoderCost.*:SteadyFrame.*:PipelinedRate.*'
 # unvalidated <executor> <validated pass's status> [arguments...]: the cost run, only after the validated pass passed.
 unvalidated() {
   local executor="$1" validated="$2"
   shift 2
   if [ "$validated" != 0 ]; then
-    echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped: the validated pass failed on $executor"
+    echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $cost_cases: the validated pass" \
+      "failed on $executor"
     rc=1
     return
   fi
-  run "$executor" PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*:EncoderCost.*' "$@"
+  run "$executor" PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter="$cost_cases" "$@"
 }
 
 if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then

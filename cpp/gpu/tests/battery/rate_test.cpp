@@ -70,7 +70,7 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
             L.runWorkers({A}, 2 * depth + 4, depth, workers);
             ASSERT_FALSE(L.failed) << L.why;
             warmed += 2 * depth + 4;
-            lastBlock = testkit::driverCounts().onFramePath();
+            lastBlock = testkit::driverCounts().onFramePathExcept(testkit::DriverClass::ValidationArgumentTable);
         }
         EXPECT_EQ(lastBlock, 0u) << "depth " << depth << ", workers " << workers << ": the warm-up never settled ("
                                  << warmed << " frames)";
@@ -126,7 +126,9 @@ TEST(PipelinedRate, TheRowAtEachDepthAfterABurstWithZeroDriverCallsOnAFramesPath
                     waited(testkit::Role::Reclaiming), double(in.submitLockWaitNs) * per, double(held.lockHoldMaxNs) / 1e3);
         EXPECT_FALSE(in.holdsTimed) << "the timed arm read a clock at every hold";
         EXPECT_GT(held.lockHoldMaxNs, 0u) << "the instrumented arm timed no hold";
-        EXPECT_EQ(c.onFramePath(), 0u) << "depth " << depth << ": " << c.describe();
+        const std::string point = "workers " + std::to_string(workers) + ", depth " + std::to_string(depth);
+        printSteadyCounts(point.c_str(), c);
+        expectSteadyCounts(*d, c, point);
         EXPECT_EQ(r1.pressureFrees, r0.pressureFrees) << "depth " << depth;
         EXPECT_EQ(in.submits, frames) << "depth " << depth;
     }

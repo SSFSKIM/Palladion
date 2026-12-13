@@ -97,9 +97,11 @@ constexpr uint32_t kTimestampHeaps = 4, kHeapEntries = 256;
 // A commit feedback's error as the completion thread reads it: its domain and code. Metal 4's commits report
 // MTL4CommandQueueErrorDomain; MTLCommandBufferErrorDomain is read too, at no cost.
 enum class FeedbackDomain : uint8_t { None, Queue, CommandBuffer, Other };
-// Testing (armNext): the error a submission's feedback is taken to carry, given to the classification below in place
-// of what the feedback reported, so the classification itself runs under the case.
-enum class Inject : uint8_t { None, Verdict, Loss };  // FailSubmission: Internal; LoseDevice: AccessRevoked
+// Testing (armNext): the error a submission's feedback is taken to carry, so the classification below runs under the
+// case. LoseDevice: AccessRevoked, written into the submission's feedback as it is committed, as a revoked queue
+// reports it, where the completion thread finds it while an earlier submission is still running. FailSubmission:
+// Internal, in place of what its own feedback reported once it is in.
+enum class Inject : uint8_t { None, Verdict, Loss };
 struct FeedbackClass {
     bool failed = false, lost = false;
     const char* name = "";  // the code's name, carried into the failure's text
@@ -446,7 +448,7 @@ private:
     // Under resM: adds `a` to the residency set and commits it (an allocation is resident before it is handed out).
     void addResident(id<MTLAllocation> a) {
         [residency addAllocation:a];
-        countDriver(DriverOp::Residency);
+        countDriver(DriverOp::Residency, DriverClass::ResidencySet);
         ++resAdded;
         residencyDirty = true;
         commitResidency();
@@ -457,7 +459,7 @@ private:
         const auto t0 = std::chrono::steady_clock::now();
         [residency commit];
         const uint64_t ns = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
-        countDriver(DriverOp::Residency);
+        countDriver(DriverOp::Residency, DriverClass::ResidencySet);
         ++resStats.commits, resStats.ns += ns, resStats.maxNs = std::max(resStats.maxNs, ns);
         resStats.added += resAdded, resStats.removed += resRemoved;
         resAdded = resRemoved = 0;
@@ -522,6 +524,7 @@ private:
     void lose(const std::string& what);  // the completion thread's, on a feedback that means the device is lost
     void abandon(Serial);                // under m
     std::string lostWhat;  // under m, with `lost`
+    bool dropGives = false;  // under m: set by the close when a lost device's work outlived the bound (reap)
     bool lost = false;     // under m: set as the completion thread learns of it; what is submitted after fails
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
@@ -797,7 +800,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     const uint64_t size = std::max<uint64_t>(bytes, 256);
     MtlMem mem;
     // Made outside `m`; joins the residency set under resM.
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Memory);
     if (kind == MemKind::Textures) {
         MTLHeapDescriptor* hd = [MTLHeapDescriptor new];
         hd.type = MTLHeapTypePlacement;
@@ -831,7 +834,7 @@ bool MtlBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
 bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return false;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Texture);
     id<MTLTexture> t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModePrivate)];
     if (!t) return false;
     {
@@ -859,11 +862,11 @@ void MtlBackend::free(const Allocation& a) {
             t = std::move(it->second);
             textures.erase(it);
         }
-        countDriver(DriverOp::Released);
+        countDriver(DriverOp::Released, DriverClass::Texture);
         if (t->resident) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
-            countDriver(DriverOp::Residency);
+            countDriver(DriverOp::Residency, DriverClass::ResidencySet);
             ++resRemoved;
             residencyDirty = true;
         }
@@ -878,11 +881,11 @@ void MtlBackend::free(const Allocation& a) {
         mems.erase(it);
     }
     // It leaves the residency set at the reclaim step's commit (reclaim), and its memory then.
-    countDriver(DriverOp::Released);
+    countDriver(DriverOp::Released, DriverClass::Memory);
     std::lock_guard<std::mutex> rl(resM);
     if (mem.buffer) [residency removeAllocation:mem.buffer];
     if (mem.heap) [residency removeAllocation:mem.heap];
-    countDriver(DriverOp::Residency);
+    countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
 }
@@ -905,7 +908,7 @@ uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, cons
     Pool pool;
     if (toMtl(d.format) == MTLPixelFormatInvalid) return 0;
     id<MTLTexture> t;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Texture);
     if (!arena.id) {
         // A transient texture: tile memory only (MTLStorageModeMemoryless), nothing to make resident.
         t = [device newTextureWithDescriptor:textureDescriptor(d, MTLStorageModeMemoryless)];
@@ -935,7 +938,7 @@ void MtlBackend::unplaceTexture(uint64_t id) {
     if (it == textures.end()) return;
     t = std::move(it->second);
     textures.erase(it);
-    countDriver(DriverOp::Released);
+    countDriver(DriverOp::Released, DriverClass::Texture);
 }
 
 TableIndex MtlBackend::tableEntry(const Allocation& a) {
@@ -1149,14 +1152,14 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
 id<MTL4CommandAllocator> MtlBackend::takeAllocator() {
     std::lock_guard<std::mutex> l(m);
     id<MTL4CommandAllocator> a = freeAllocators.take();
-    if (!a) return countDriver(DriverOp::Made), [device newCommandAllocator];
+    if (!a) return countDriver(DriverOp::Made, DriverClass::CommandPool), [device newCommandAllocator];
     [a reset];
     return a;
 }
 id<MTL4CommandBuffer> MtlBackend::takeCommandBuffer() {
     std::lock_guard<std::mutex> l(m);
     if (id<MTL4CommandBuffer> c = freeCommandBuffers.take()) return c;
-    return countDriver(DriverOp::Made), [device newCommandBuffer];
+    return countDriver(DriverOp::Made, DriverClass::CommandBuffer), [device newCommandBuffer];
 }
 id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     if (!apiValidation) {
@@ -1167,7 +1170,7 @@ id<MTL4ArgumentTable> MtlBackend::takeTable(bool render) {
     ad.maxBufferBindCount = kTableSlots;
     ad.initializeBindings = YES;
     NSError* err = nil;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, apiValidation ? DriverClass::ValidationArgumentTable : DriverClass::ArgumentTable);
     id<MTL4ArgumentTable> t = [device newArgumentTableWithDescriptor:ad error:&err];
     if (!t) core->raise(std::string("metal: no argument table: ") + (err ? err.localizedDescription.UTF8String : "failed"));
     return t;
@@ -1177,7 +1180,7 @@ id<MTLBuffer> MtlBackend::takeChunk() {
         std::lock_guard<std::mutex> l(m);
         if (id<MTLBuffer> c = freeChunks.take()) return c;
     }
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::PushChunk);
     id<MTLBuffer> c = [device newBufferWithLength:kPushChunk
                                           options:MTLResourceStorageModeShared | MTLResourceHazardTrackingModeUntracked];
     if (c) {
@@ -1189,6 +1192,7 @@ id<MTLBuffer> MtlBackend::takeChunk() {
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
                           std::vector<id<MTLBuffer>>& chunks) {
     std::lock_guard<std::mutex> l(m);
+    if (dropGives) return;  // the close, after a lost device's work did not signal: released by their holders, not kept
     if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
@@ -1250,6 +1254,7 @@ MtlList::~MtlList() {
     // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
     std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
+    if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
     // holds them as one in flight does (the completion read them, if it was submitted, before letting it go).
     if (!timestamps.empty()) b.giveBackTimestamps(timestamps);
@@ -1265,7 +1270,11 @@ void MtlList::endEncoder() {
 void MtlList::beginEncoder(Encoder k, const PassOpen& po) {
     endEncoder();
     encoded = true;
-    if (b.apiValidation) table = b.takeTable(k == Encoder::Render);  // a fresh one: nothing left bound by another pass
+    countEncoder();
+    if (b.apiValidation) {  // a fresh one: nothing left bound by another pass; the last one's reference goes
+        if (table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
+        table = b.takeTable(k == Encoder::Render);
+    }
     if (k == Encoder::Render) {
         MTL4RenderPassDescriptor* pd = [MTL4RenderPassDescriptor new];
         uint32_t color = 0, w = 0, h = 0;
@@ -1676,6 +1685,9 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         c.left = uint32_t(commits.size());
         c.dropped = drop;
         c.times.assign(commits.size(), {0.0, 0.0});
+        if (f.inject == Inject::Loss)
+            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked,
+            c.error = "injected by the test hook (testkit::Hook::LoseDevice)";
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
@@ -1799,24 +1811,30 @@ void MtlBackend::complete() {
             cv.notify_all();
             continue;
         }
-        // A feedback that reports a loss ends the wait too: a revoked queue may never signal the event.
-        const auto reportsLoss = [](const Feedback::Commits& p) { return classifyFeedback(p.domain, p.code).lost; };
+        // A loss reported by any pending submission's feedback ends both waits: the queue is one, and a revoked queue
+        // may never signal the event (a revocation after the head's last commit leaves its own feedback clean). Under
+        // feedback->m; the map holds the submissions in flight.
+        const auto reportedLoss = [this]() -> const Feedback::Commits* {
+            for (const auto& [s, p] : feedback->pending)
+                if (classifyFeedback(p.domain, p.code).lost) return &p;
+            return nullptr;
+        };
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
             std::lock_guard<std::mutex> l(feedback->m);
-            auto it = feedback->pending.find(serial);
-            if (it != feedback->pending.end() && reportsLoss(it->second)) break;
+            if (reportedLoss()) break;
         }
         // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
         // How long this wait holds the submission (and its frame's memory) after the event signalled: FeedbackHold.
         const auto signalled = std::chrono::steady_clock::now();
-        Feedback::Commits c;
+        Feedback::Commits c, elsewhere;  // elsewhere: a later submission's feedback that reported a loss
         bool late = false;
         {
             std::unique_lock<std::mutex> l(feedback->m);
             auto& p = feedback->pending[serial];
             late = !feedback->cv.wait_for(l, kFeedbackBound,
-                                          [&] { return (p.left == 0 && !p.dropped) || reportsLoss(p); });
+                                          [&] { return (p.left == 0 && !p.dropped) || reportedLoss(); });
             c = p;
+            if (const Feedback::Commits* x = reportedLoss()) elsewhere = *x;
             feedback->pending.erase(serial);
         }
         {
@@ -1824,13 +1842,12 @@ void MtlBackend::complete() {
             std::lock_guard<std::mutex> hl(holdM);
             ++hold.count, hold.ns += ns, hold.maxNs = std::max(hold.maxNs, ns);
         }
-        // The feedback's error, classified; an armed hook replaces it at the classification's input.
-        if (f->inject == Inject::Loss)
-            c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorAccessRevoked,
-            c.error = "injected by the test hook (testkit::Hook::LoseDevice)";
-        else if (f->inject == Inject::Verdict)
+        // The feedback's error, classified; an armed verdict replaces it at the classification's input.
+        if (f->inject == Inject::Verdict)
             c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal,
             c.error = "injected by the test hook (testkit::Hook::FailSubmission)";
+        if (!classifyFeedback(c.domain, c.code).lost && classifyFeedback(elsewhere.domain, elsewhere.code).lost)
+            c = elsewhere;
         const FeedbackClass verdict = classifyFeedback(c.domain, c.code);
         if (verdict.lost) {
             lose(std::string("the Metal device was lost (") + verdict.name + ": " + c.error + ")");
@@ -1925,28 +1942,32 @@ void MtlBackend::retire(Flight&& done) {
 
 void MtlBackend::reap(bool wait) {
     if (graveyard.empty()) return;
-    if (wait) {  // the close: a lost device's work is waited for up to the feedback's bound, then let go
+    if (wait) {  // the close: a lost device's work is waited for once, up to the feedback's bound
         Serial last = 0;
         for (const Flight& x : graveyard) last = std::max(last, x.serial);
         const auto until = std::chrono::steady_clock::now() + kFeedbackBound;
         while (event.signaledValue < last && std::chrono::steady_clock::now() < until)
             [event waitUntilSignaledValue:last timeoutMS:100];
     }
-    std::vector<Flight> keep;
+    std::vector<Flight> keep, outlived;
     for (Flight& x : graveyard)
-        if (!wait && event.signaledValue < x.serial) keep.push_back(std::move(x));
-        else {
-            x.committed = false;
-            retire(std::move(x));
-        }
+        if (event.signaledValue >= x.serial) retire(std::move(x));
+        else (wait ? outlived : keep).push_back(std::move(x));
     graveyard.swap(keep);
+    if (outlived.empty()) return;
+    // Their work may still run: their command buffers, allocators, tables and chunks are released, never reset or
+    // pooled (giveBack gives nothing from here; only the close comes here, after the completion thread is joined).
+    std::fprintf(stderr,
+                 "[gpu][metal] the close waited %lld s for %zu submissions of a lost device that did not signal: their "
+                 "command buffers are released, not reused\n",
+                 (long long)kFeedbackBound.count(), outlived.size());
+    {
+        std::lock_guard<std::mutex> l(m);
+        dropGives = true;
+    }
+    outlived.clear();
 }
 
-// A feedback whose error ends the device (classifyFeedback): as Vulkan's VK_ERROR_DEVICE_LOST (device_vk.cpp). From
-// here every submission fails without being committed. The flights outstanding leave together and the core fails
-// every one of them at once (backendLost): nothing waits for a feedback that may never come, so the delivery watchdog
-// has nothing to end. Their command buffers are given back only once the shared event shows their work ended (the
-// graveyard): an injected loss's work still runs.
 // A failed submission's bracket entry, read no further (under m): nothing of a lost device's is given out.
 void MtlBackend::abandon(Serial serial) {
     if (auto it = tracked.find(serial); it != tracked.end()) {
@@ -1956,6 +1977,15 @@ void MtlBackend::abandon(Serial serial) {
     settleBrackets();
 }
 
+// A feedback whose error ends the device (classifyFeedback): as Vulkan's VK_ERROR_DEVICE_LOST (device_vk.cpp). From
+// here every submission fails without being committed. The flights outstanding leave together and the core fails
+// every one of them at once (backendLost): nothing waits for a feedback that may never come, so the delivery watchdog
+// has nothing to end. Their command buffers are given back only once the shared event shows their work ended (the
+// graveyard): an injected loss's work still runs. A close after a real loss waits once, up to kFeedbackBound, for work
+// that may never signal, then releases the graveyard's command buffers whether or not the event signalled: right for a
+// revoked queue, and it rests on the classification taking only those three codes as a loss. Not observed by us: a
+// real revocation, whether Metal fails a commit made after one, and whether the shared event signals on a revoked
+// queue.
 void MtlBackend::lose(const std::string& what) {
     std::deque<Flight> gone;
     {

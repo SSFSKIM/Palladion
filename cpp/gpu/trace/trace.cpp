@@ -271,7 +271,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         }
         mem.size = size;
         ++made;
-        detail::countDriver(detail::DriverOp::Made);
+        detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Memory);
         out.id = id;
         out.buffer = id;
         out.address = id << 32;
@@ -285,7 +285,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
         if (underLock) ++freedUnderLock;
-        detail::countDriver(detail::DriverOp::Released);
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
         named(a.id, "freed allocation");
         if (a.texture) named(a.texture, "freed texture");
         auto it = live.find(a.id);
@@ -345,7 +345,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // unique (several kept images may sit at one place in a chunk).
     uint64_t placeTexture(const detail::Allocation&, uint64_t, const TextureDesc&) override {
         std::lock_guard<std::mutex> l(m);
-        detail::countDriver(detail::DriverOp::Made);
+        detail::countDriver(detail::DriverOp::Made, detail::DriverClass::Texture);
         ++texturesLive, ++texturesMade;
         const uint64_t id = (uint64_t(1) << 62) | ++nextTexture;
         placed.insert(id);
@@ -353,7 +353,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     void unplaceTexture(uint64_t id) override {
         std::lock_guard<std::mutex> l(m);
-        detail::countDriver(detail::DriverOp::Released);
+        detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Texture);
         named(id, "unplaced texture");
         --texturesLive;
         placed.erase(id);

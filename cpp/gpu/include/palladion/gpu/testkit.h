@@ -174,11 +174,28 @@ FramePool framePool(Device&);
 // (Metal's set changed or committed), process-wide since the last reset. On a trace device, the core's calls into it.
 enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting, Delivering, Reclaiming };
 inline constexpr size_t kRoles = 7;
+// Each count is of a class. ValidationArgumentTable: Metal under its API validation layer takes a fresh argument table
+// for each encoder and never pools it (a pooled one carries another pass's bindings, which the layer reports), so
+// there one is made for each encoder begun; ArgumentTable: the pooled ones otherwise. ResidencySet: Metal's set
+// changed or committed (the residency counts). A trace device counts Memory (allocate and free) and Texture (place
+// and unplace): it has no driver, so nothing of the other classes and no encoders.
+enum class DriverClass : uint8_t {
+    Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
+    QueryPool, ResidencySet,
+};
+inline constexpr size_t kDriverClasses = 11;
+const char* driverClassName(DriverClass);
 struct DriverCounts {
-    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
+    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};  // every class
+    uint64_t madeOf[kDriverClasses][kRoles] = {}, releasedOf[kDriverClasses][kRoles] = {};
+    uint64_t encoders[kRoles] = {};  // Metal's encoders begun; zero on other backends
     // Made, released and residency on a frame's path (recording, committing, submitting, delivering) and admitting.
     uint64_t onFramePath() const;
-    std::string describe() const;  // every nonzero count, by role
+    uint64_t madeOnFramePath(DriverClass) const;
+    uint64_t releasedOnFramePath(DriverClass) const;
+    uint64_t encodersOnFramePath() const;
+    uint64_t onFramePathExcept(DriverClass) const;  // every other class's made and released, and residency
+    std::string describe() const;  // every nonzero count, by class and role
 };
 DriverCounts driverCounts();
 void resetDriverCounts();

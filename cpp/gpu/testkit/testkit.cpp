@@ -299,23 +299,58 @@ void park(Device& d, Park p) { detail::coreOf(d).armPark(parkPoint(p)); }
 bool parked(Device& d, Park p, uint32_t ms) { return detail::coreOf(d).waitParked(parkPoint(p), ms); }
 void unpark(Device& d, Park p) { detail::coreOf(d).releasePark(parkPoint(p)); }
 
+namespace {
+constexpr Role kFramePath[] = {Role::Admitting, Role::Recording, Role::Committing, Role::Submitting, Role::Delivering};
+uint64_t framePathSum(const uint64_t (&n)[kRoles]) {
+    uint64_t sum = 0;
+    for (Role r : kFramePath) sum += n[size_t(r)];
+    return sum;
+}
+}  // namespace
+
+const char* driverClassName(DriverClass c) {
+    switch (c) {
+        case DriverClass::Memory: return "memory";
+        case DriverClass::Buffer: return "buffer";
+        case DriverClass::Texture: return "texture";
+        case DriverClass::TextureView: return "texture view";
+        case DriverClass::CommandBuffer: return "command buffer";
+        case DriverClass::CommandPool: return "command pool";
+        case DriverClass::ArgumentTable: return "argument table";
+        case DriverClass::ValidationArgumentTable: return "validation argument table";
+        case DriverClass::PushChunk: return "push chunk";
+        case DriverClass::QueryPool: return "query pool";
+        case DriverClass::ResidencySet: return "residency set";
+    }
+    return "?";
+}
+
 uint64_t DriverCounts::onFramePath() const {
-    uint64_t n = 0;
-    for (Role r : {Role::Admitting, Role::Recording, Role::Committing, Role::Submitting, Role::Delivering})
-        n += made[size_t(r)] + released[size_t(r)] + residency[size_t(r)];
-    return n;
+    return framePathSum(made) + framePathSum(released) + framePathSum(residency);
+}
+uint64_t DriverCounts::madeOnFramePath(DriverClass c) const { return framePathSum(madeOf[size_t(c)]); }
+uint64_t DriverCounts::releasedOnFramePath(DriverClass c) const { return framePathSum(releasedOf[size_t(c)]); }
+uint64_t DriverCounts::encodersOnFramePath() const { return framePathSum(encoders); }
+uint64_t DriverCounts::onFramePathExcept(DriverClass c) const {
+    return onFramePath() - madeOnFramePath(c) - releasedOnFramePath(c);
 }
 
 std::string DriverCounts::describe() const {
     std::string out;
+    auto add = [&](const char* role, const char* what, const char* cls, uint64_t n) {
+        if (!n) return;
+        out += (out.empty() ? "" : ", ") + std::string(role) + " " + what;
+        if (cls) out += std::string(" ") + cls;
+        out += " " + std::to_string(n);
+    };
     for (size_t r = 0; r < kRoles; ++r) {
         const char* name = detail::roleName(detail::Role(r));
-        auto add = [&](const char* what, uint64_t n) {
-            if (n) out += (out.empty() ? "" : ", ") + std::string(name) + " " + what + " " + std::to_string(n);
-        };
-        add("made", made[r]);
-        add("released", released[r]);
-        add("residency", residency[r]);
+        for (size_t k = 0; k < kDriverClasses; ++k) {
+            add(name, "made", driverClassName(DriverClass(k)), madeOf[k][r]);
+            add(name, "released", driverClassName(DriverClass(k)), releasedOf[k][r]);
+        }
+        add(name, "residency", nullptr, residency[r]);
+        add(name, "encoders", nullptr, encoders[r]);
     }
     return out.empty() ? "none" : out;
 }
@@ -323,8 +358,12 @@ std::string DriverCounts::describe() const {
 DriverCounts driverCounts() {
     const detail::DriverCounts c = detail::driverCounts();
     DriverCounts out;
-    for (size_t r = 0; r < kRoles; ++r)
+    for (size_t r = 0; r < kRoles; ++r) {
         out.made[r] = c.made[r], out.released[r] = c.released[r], out.residency[r] = c.residency[r];
+        out.encoders[r] = c.encoders[r];
+        for (size_t k = 0; k < kDriverClasses; ++k)
+            out.madeOf[k][r] = c.madeOf[k][r], out.releasedOf[k][r] = c.releasedOf[k][r];
+    }
     return out;
 }
 

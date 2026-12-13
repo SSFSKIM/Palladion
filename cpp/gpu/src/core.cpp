@@ -31,6 +31,8 @@ namespace {
 thread_local Role tlRole = Role::Other;
 struct Counters {
     std::atomic<uint64_t> made[kRoles], released[kRoles], residency[kRoles];
+    std::atomic<uint64_t> madeOf[kDriverClasses][kRoles], releasedOf[kDriverClasses][kRoles];
+    std::atomic<uint64_t> encoders[kRoles];
 };
 Counters counters;
 }  // namespace
@@ -170,11 +172,15 @@ Role role() { return tlRole; }
 RoleScope::RoleScope(Role r) : prev_(tlRole) { tlRole = r; }
 RoleScope::~RoleScope() { tlRole = prev_; }
 
-void countDriver(DriverOp op, uint64_t n) {
-    const size_t r = size_t(tlRole);
+void countDriver(DriverOp op, DriverClass cls, uint64_t n) {
+    const size_t r = size_t(tlRole), k = size_t(cls);
     auto& c = op == DriverOp::Made ? counters.made : op == DriverOp::Released ? counters.released : counters.residency;
     c[r].fetch_add(n, std::memory_order_relaxed);
+    if (op == DriverOp::Made) counters.madeOf[k][r].fetch_add(n, std::memory_order_relaxed);
+    if (op == DriverOp::Released) counters.releasedOf[k][r].fetch_add(n, std::memory_order_relaxed);
 }
+
+void countEncoder() { counters.encoders[size_t(tlRole)].fetch_add(1, std::memory_order_relaxed); }
 
 DriverCounts driverCounts() {
     DriverCounts out;
@@ -182,6 +188,11 @@ DriverCounts driverCounts() {
         out.made[r] = counters.made[r].load(std::memory_order_relaxed);
         out.released[r] = counters.released[r].load(std::memory_order_relaxed);
         out.residency[r] = counters.residency[r].load(std::memory_order_relaxed);
+        out.encoders[r] = counters.encoders[r].load(std::memory_order_relaxed);
+        for (size_t k = 0; k < kDriverClasses; ++k) {
+            out.madeOf[k][r] = counters.madeOf[k][r].load(std::memory_order_relaxed);
+            out.releasedOf[k][r] = counters.releasedOf[k][r].load(std::memory_order_relaxed);
+        }
     }
     return out;
 }
@@ -191,6 +202,8 @@ void resetDriverCounts() {
         counters.made[r] = 0;
         counters.released[r] = 0;
         counters.residency[r] = 0;
+        counters.encoders[r] = 0;
+        for (size_t k = 0; k < kDriverClasses; ++k) counters.madeOf[k][r] = 0, counters.releasedOf[k][r] = 0;
     }
 }
 

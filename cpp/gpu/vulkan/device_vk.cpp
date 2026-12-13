@@ -1159,7 +1159,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         mai.allocationSize = size;
         mai.memoryTypeIndex = memoryType(imageTypeBits, {L, 0});
         if (mai.memoryTypeIndex == ~0u) return false;
-        countDriver(DriverOp::Made);
+        countDriver(DriverOp::Made, DriverClass::Memory);
         return vkAllocateMemory(dev, &mai, nullptr, &out.memory) == VK_SUCCESS;
     }
     VkBufferCreateInfo bci{VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO};
@@ -1167,7 +1167,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT |
                 VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT | VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
     bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Buffer);
     if (vkCreateBuffer(dev, &bci, nullptr, &out.buffer) != VK_SUCCESS) return false;
     vkGetBufferMemoryRequirements(dev, out.buffer, &req);
     uint32_t type = ~0u;
@@ -1188,7 +1188,7 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
     mai.pNext = &fi;
     mai.allocationSize = req.size;
     mai.memoryTypeIndex = type;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Memory);
     if (vkAllocateMemory(dev, &mai, nullptr, &out.memory) != VK_SUCCESS) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
         out.buffer = VK_NULL_HANDLE;
@@ -1203,7 +1203,9 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
 }
 
 void VkBackend::destroyBuffer(VkBuf& b) {
-    countDriver(DriverOp::Released, uint64_t(b.map != nullptr) + (b.buffer != VK_NULL_HANDLE) + (b.memory != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Buffer, b.buffer != VK_NULL_HANDLE);
+    // Unmapped and freed: both the memory's.
+    countDriver(DriverOp::Released, DriverClass::Memory, uint64_t(b.map != nullptr) + (b.memory != VK_NULL_HANDLE));
     if (b.map) vkUnmapMemory(dev, b.memory);
     if (b.buffer) vkDestroyBuffer(dev, b.buffer, nullptr);
     if (b.memory) vkFreeMemory(dev, b.memory, nullptr);
@@ -1317,7 +1319,7 @@ void VkBackend::writeSlot(uint32_t slot, VkDescriptorType type, VkImageView view
 bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t offset, VkTex& t) {
     t.desc = d;
     VkImageCreateInfo ci = imageInfo(d);
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::Texture);
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
         vkBindImageMemory(dev, t.image, mem, offset);
@@ -1327,7 +1329,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         VkMemoryAllocateInfo mai{VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO};
         mai.allocationSize = req.size;
         mai.memoryTypeIndex = memoryType(req.memoryTypeBits, {VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, 0});
-        countDriver(DriverOp::Made);
+        countDriver(DriverOp::Made, DriverClass::Memory);
         if (mai.memoryTypeIndex == ~0u || vkAllocateMemory(dev, &mai, nullptr, &t.own) != VK_SUCCESS) {
             vkDestroyImage(dev, t.image, nullptr);
             t.image = VK_NULL_HANDLE;
@@ -1340,7 +1342,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     vi.viewType = d.layers > 1 ? VK_IMAGE_VIEW_TYPE_2D_ARRAY : VK_IMAGE_VIEW_TYPE_2D;
     vi.format = ci.format;
     vi.subresourceRange = {aspectOf(d.format), 0, ci.mipLevels, 0, ci.arrayLayers};
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::TextureView);
     vkCreateImageView(dev, &vi, nullptr, &t.view);
     {
         HeldMessages held(*this);  // raised after tableM is let go
@@ -1361,8 +1363,9 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
 void VkBackend::destroyTexture(VkTex& t) {
-    countDriver(DriverOp::Released, t.attachViews.size() + (t.view != VK_NULL_HANDLE) + (t.image != VK_NULL_HANDLE) +
-                                        (t.own != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::TextureView, t.attachViews.size() + (t.view != VK_NULL_HANDLE));
+    countDriver(DriverOp::Released, DriverClass::Texture, t.image != VK_NULL_HANDLE);
+    countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
     for (auto& [k, v] : t.attachViews) vkDestroyImageView(dev, v, nullptr);
     if (t.view) vkDestroyImageView(dev, t.view, nullptr);
     {
@@ -1454,7 +1457,7 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     vi.format = toVk(t.desc.format);
     vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
     VkImageView made = VK_NULL_HANDLE;
-    countDriver(DriverOp::Made);
+    countDriver(DriverOp::Made, DriverClass::TextureView);
     vkCreateImageView(dev, &vi, nullptr, &made);
     VkImageView kept;
     {
@@ -1462,7 +1465,7 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
         kept = t.attachViews.emplace(std::pair{level, layer}, made).first->second;
     }
     if (kept != made && made) {
-        countDriver(DriverOp::Released);
+        countDriver(DriverOp::Released, DriverClass::TextureView);
         vkDestroyImageView(dev, made, nullptr);
     }
     return kept;
@@ -1647,7 +1650,8 @@ CmdSet VkBackend::takeSet() {
         VkCommandPoolCreateInfo pci{VK_STRUCTURE_TYPE_COMMAND_POOL_CREATE_INFO};
         pci.flags = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
         pci.queueFamilyIndex = family;
-        countDriver(DriverOp::Made, 2);  // the pool and its command buffer
+        countDriver(DriverOp::Made, DriverClass::CommandPool);
+        countDriver(DriverOp::Made, DriverClass::CommandBuffer);  // the pool's one
         vkCreateCommandPool(dev, &pci, nullptr, &s.pool);
         VkCommandBufferAllocateInfo ai{VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO};
         ai.commandPool = s.pool;
@@ -1803,7 +1807,7 @@ void VkList::open(const PassOpen& po) {
                     VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
                     qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
                     qi.queryCount = kQueriesPerList;
-                    countDriver(DriverOp::Made);
+                    countDriver(DriverOp::Made, DriverClass::QueryPool);
                     vkCreateQueryPool(b.dev, &qi, nullptr, &set.queries);
                 }
                 if (queries == 0) vkCmdResetQueryPool(cb, set.queries, 0, kQueriesPerList);
@@ -1908,7 +1912,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
             VkQueryPoolCreateInfo qi{VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO};
             qi.queryType = VK_QUERY_TYPE_TIMESTAMP;
             qi.queryCount = kQueriesPerList;
-            countDriver(DriverOp::Made);
+            countDriver(DriverOp::Made, DriverClass::QueryPool);
             vkCreateQueryPool(dev, &qi, nullptr, &timingSet.queries);
         }
         vkCmdResetQueryPool(timingSet.cb, timingSet.queries, 0, 2);

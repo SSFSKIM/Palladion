@@ -168,6 +168,24 @@ TEST(Device, TheTraceDeviceArmsTheHooksItNamesAndRefusesTheOthers) {
     }
 }
 
+// Every driver call is counted in its class as well as in the total: the trace device's are memory (a frame's chunk
+// made at admission) and nothing else, and it begins no encoder.
+TEST(Device, ADriverCallIsCountedInItsClass) {
+    Fixture f;
+    detail::resetDriverCounts();
+    auto frame = f.admit();
+    const detail::DriverCounts c = detail::driverCounts();
+    uint64_t made = 0, memory = 0, encoders = 0;
+    for (size_t r = 0; r < detail::kRoles; ++r) {
+        made += c.made[r], encoders += c.encoders[r];
+        memory += c.madeOf[size_t(detail::DriverClass::Memory)][r];
+    }
+    EXPECT_GT(memory, 0u);
+    EXPECT_EQ(memory, made);
+    EXPECT_EQ(encoders, 0u);
+    frame->release();
+}
+
 // The float16 facts are Vulkan's feature and float-controls properties, reported only; a trace device of either class
 // reports none of them (device_class.h).
 TEST(Device, TheFloat16FactsAreFalseOnATraceDeviceOfEitherClass) {

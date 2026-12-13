@@ -193,6 +193,55 @@ TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComes
                 testkit::executor().c_str());
 }
 
+// Metal: a loss reported on a submission that is not the oldest outstanding (a revoked queue reports it on what comes
+// after) is delivered while the oldest still runs, not after it ends nor at the watchdog's bound: the oldest and it
+// fail together. The oldest's length is measured first, alone, and the loss must arrive within half of it.
+TEST(Errors, ALossReportedBehindABusySubmissionIsDeliveredWithoutWaitingForIt) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!testkit::runsKernels(*d) || d->facts().backend != Backend::Metal)
+        GTEST_SKIP() << "Metal's feedback of a later submission: no other backend reports a loss before the oldest "
+                        "ends";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    using Clock = std::chrono::steady_clock;
+    uint32_t iters = 2000;
+    double alone = 0;  // seconds
+    for (; iters <= (1u << 22); iters *= 4) {  // long enough that half of it is far above a delivery's time
+        const auto t0 = Clock::now();
+        const Busy b = submitBusy(*d, *write, 1u << 16, iters);
+        ASSERT_NE(b.serial, 0u);
+        ASSERT_EQ(outcomeOf(*d, b.serial), Outcome::Completed);
+        alone = std::chrono::duration<double>(Clock::now() - t0).count();
+        if (alone >= 0.4) break;
+    }
+    ASSERT_GE(alone, 0.4) << "no busy submission ran 0.4 s";
+    const auto t0 = Clock::now();
+    const Busy oldest = submitBusy(*d, *write, 1u << 16, iters);
+    ASSERT_NE(oldest.serial, 0u);
+    ASSERT_TRUE(testkit::armNext(*d, testkit::Hook::LoseDevice));
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    const Serial behind = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 9));
+    ASSERT_NE(behind, 0u);
+    Completion seen;
+    try {
+        seen = d->wait(behind);
+    } catch (const SubmissionFailed& e) {
+        seen.outcome = e.outcome, seen.what = e.what();
+    }
+    const double took = std::chrono::duration<double>(Clock::now() - t0).count();
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("MTL4CommandQueueErrorAccessRevoked"), std::string::npos) << seen.what;
+    EXPECT_EQ(outcomeOf(*d, oldest.serial), Outcome::Failed);
+    EXPECT_LT(took, alone / 2) << "the loss waited for the oldest submission (alone it ran " << alone << " s)";
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    f->release();
+    std::printf("[gpu-battery] %s: a loss reported behind a busy submission (%.3f s alone) was delivered in %.3f s\n",
+                testkit::executor().c_str(), alone, took);
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {

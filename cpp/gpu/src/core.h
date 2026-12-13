@@ -100,10 +100,20 @@ inline bool framePath(Role r) {
 // Every backend call that makes a driver object or allocates device memory (Made), destroys one or frees memory
 // (Released), or changes or commits Metal's residency set (Residency), counted by the calling thread's role,
 // process-wide (the trace device counts the core's calls into it: it has no driver).
+// Each call names the class of what it makes or releases (testkit.h, DriverClass: the same values); a residency call
+// is ResidencySet's. countEncoder: Metal's encoders begun, by role (the validation layer's tables are one an encoder).
 enum class DriverOp : uint8_t { Made, Released, Residency };
-void countDriver(DriverOp, uint64_t n = 1);
+enum class DriverClass : uint8_t {
+    Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
+    QueryPool, ResidencySet,
+};
+inline constexpr size_t kDriverClasses = 11;
+void countDriver(DriverOp, DriverClass, uint64_t n = 1);
+void countEncoder();
 struct DriverCounts {
     uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
+    uint64_t madeOf[kDriverClasses][kRoles] = {}, releasedOf[kDriverClasses][kRoles] = {};
+    uint64_t encoders[kRoles] = {};
 };
 DriverCounts driverCounts();
 // The layer's own locks this thread holds now (the device's, a recording's pins and bump state, the submitters'): zero

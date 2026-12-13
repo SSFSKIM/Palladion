@@ -1,10 +1,11 @@
 // A steady frame frees nothing and creates nothing (the plan's NX3 Budget, binding; M3's test; residue 39). Every
 // backend call that makes, frees or destroys a driver object or device memory, or changes Metal's residency set, is
-// counted by the calling thread's role. After a burst and the warm-up its shapes need, a pipelined loop whose every
-// frame carries a staged upload and a texture slot reads zero of each on the admitting, recording, committing,
-// submitting and delivering threads, and zero frees made to relieve pressure; after the idle point the pools read back
-// at their bound. A second arm alternates two frame shapes, whose images share ranges of the frame pool's chunks, and
-// reads zero once both are warm.
+// counted by its class and the calling thread's role; Metal under its API validation layer makes one argument table for
+// each encoder by design, which is counted as its own class and asserted equal to the encoders (steady.h). After a
+// burst and the warm-up its shapes need, a pipelined loop whose every frame carries a staged upload and a texture slot
+// reads zero of each on the admitting, recording, committing, submitting and delivering threads, and zero frees made to
+// relieve pressure; after the idle point the pools read back at their bound. A second arm alternates two frame shapes,
+// whose images share ranges of the frame pool's chunks, and reads zero once both are warm.
 #include "steady.h"
 
 #include <chrono>
@@ -59,7 +60,8 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     const testkit::DriverCounts c = testkit::driverCounts();
     const testkit::Reclaim after = testkit::reclaim(*d);
     report("one shape", c, after);
-    EXPECT_EQ(c.onFramePath(), 0u) << c.describe();
+    printSteadyCounts("one shape", c);
+    expectSteadyCounts(*d, c, "one shape");
     EXPECT_EQ(after.pressureFrees, before.pressureFrees) << "frees made to relieve pressure in the steady loop";
 
     // The idle point: the pools read back at their bound.
@@ -70,6 +72,25 @@ TEST(SteadyFrame, APipelinedLoopAfterABurstFreesAndCreatesNothingOnAFramesPath) 
     EXPECT_EQ(p.bytes, p.idleBytes) << "no frame holds a chunk";
     EXPECT_LE(idle.stagingIdleBytes, kFloor) << "the staging pool after the idle point";
     EXPECT_EQ(idle.stagingBytes, idle.stagingIdleBytes) << "no copy holds staging memory";
+
+    // Between two idle points, every validation table made is released (Metal under its API validation layer; zero
+    // elsewhere): none is kept or leaked. It rests on a list being destroyed when its submission's recording goes,
+    // after its delivery, so ~MtlList lets go of each list's last table before the idle point; a list kept alive past
+    // it holding a table would read here as a table unreleased, which is not a leak.
+    testkit::resetDriverCounts();
+    L.run({A}, 8, kDepth);
+    ASSERT_FALSE(L.failed) << L.why;
+    ASSERT_TRUE(reclaimedSince(*d, idle.runs)) << "the reclaim step did not run at the second idle point";
+    const testkit::DriverCounts v = testkit::driverCounts();
+    const size_t vt = size_t(testkit::DriverClass::ValidationArgumentTable);
+    uint64_t made = 0, released = 0, encoders = 0;
+    for (size_t r = 0; r < testkit::kRoles; ++r)
+        made += v.madeOf[vt][r], released += v.releasedOf[vt][r], encoders += v.encoders[r];
+    std::printf("[gpu-battery] %s: between two idle points: validation argument tables made %llu, released %llu; "
+                "encoders %llu\n",
+                testkit::executor().c_str(), (unsigned long long)made, (unsigned long long)released,
+                (unsigned long long)encoders);
+    EXPECT_EQ(released, made) << v.describe();
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
@@ -93,7 +114,8 @@ TEST(SteadyFrame, TwoAlternatingShapesFreeAndCreateNothingOnceBothAreWarm) {
     const testkit::DriverCounts c = testkit::driverCounts();
     const testkit::Reclaim after = testkit::reclaim(*d);
     report("two shapes", c, after);
-    EXPECT_EQ(c.onFramePath(), 0u) << c.describe();
+    printSteadyCounts("two shapes", c);
+    expectSteadyCounts(*d, c, "two shapes");
     EXPECT_EQ(after.pressureFrees, before.pressureFrees) << "frees made to relieve pressure in the steady loop";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
