@@ -18,9 +18,10 @@ import numpy as np
 import pytest
 
 from palladion import AddUpdater, Dot, FadeIn, Indicate, ValueTracker
-from palladion.animation import bake, running
+from palladion.animation import bake, running, updaters
 from palladion.animation.do import Do
 from palladion.animation.updaters import UpdaterRefused
+from palladion.expr import time
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
 from palladion.timeline import Scene, Sequential, Wait
@@ -498,3 +499,89 @@ def test_a_write_through_the_argument_under_the_play_is_the_holds_refusal(pld_ir
                                              r"step around a hold yet\."):
         bake.record(s)
     assert st.k == 3  # frames 0 and 1, then the call at frame 2 that met the hold
+
+
+# -- calls at the line: made there, or left for the bake ---------------------------------------
+
+def test_a_call_made_at_the_line_is_not_made_again_by_the_bake(pld_ir):
+    """`call_updater=True` on an updater whose reads the line can serve: Manim's call is made
+    there, and a bake scene's loop does not make it again at frame 0."""
+    made = []
+
+    def mark(m):
+        made.append(len(made))
+        m.set_fill(opacity=0.5)
+
+    d = dot("d")
+    d.add_updater(mark, call_updater=True)
+    assert made == [0] and updaters.pending_calls(d) == []
+    d.add_updater(bounce_updater(SimpleNamespace(v=1.0)))  # the tracer refuses this one: a bake scene
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    baked(s)
+    assert len(made) == 1 + 4  # the line, then frames 0 to 3 (the first frame's call at dt 0 included)
+
+
+def _reads_varying(log, first=None):
+    """A step that branches on its fill opacity, whose base follows the scene's time: a read
+    neither the line nor a bake's loop can give as a number. `first` is set on x before
+    that read; `log` records each call."""
+
+    def step(m):
+        log.append(len(log))
+        if first is not None:
+            m.set_x(first)
+        if m.node.fill_opacity > 0.4:
+            m.set_x(1.0)
+
+    return step
+
+
+def _varying(d):
+    d.node.fill_opacity = 0.5 + 0.0 * time()
+    return d
+
+
+def test_a_call_the_line_cannot_serve_is_left_pending_and_made_by_the_bake_at_frame_0(pld_ir):
+    """The call at the line meets a read only the scene's run could give: it is left pending
+    and the bake's loop makes it at frame 0, before the first frame's own call. The loop's
+    reads give numbers only where a property's base is a number or the bake wrote it, so
+    this read is refused there too, by name: no pending call builds yet."""
+    log = []
+    d = _varying(dot("d"))
+    d.add_updater(_reads_varying(log), call_updater=True)
+    assert log == [0] and [p.verb for p in updaters.pending_calls(d)] == ["add_updater(..., call_updater=True)"]
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with bake.forced(s), pytest.raises(DiagnosticError, match="TIME_VARYING_READ"):
+        bake.record(s)
+    assert log == [0, 1]  # the line's attempt, then the loop's call at frame 0, before the first frame's
+
+
+def test_a_call_left_pending_undoes_what_it_wrote_before_the_read(pld_ir):
+    log = []
+    d = _varying(dot("d"))
+    before = d.node.base("translation")
+    d.add_updater(_reads_varying(log, first=2.0), call_updater=True)
+    assert d.node.base("translation") == before  # the x set before the refused read is undone
+    assert len(updaters.pending_calls(d)) == 1
+
+
+def test_a_call_left_pending_in_a_scene_that_traces_is_refused_by_name(pld_ir):
+    """An updater the tracer follows (the frame's step at the scene's dt never reaches the
+    branch) whose call at the line, at dt 0, reads a value only the run gives: only a bake
+    makes a pending call later, so the traced scene refuses it."""
+
+    def step(m, dt):
+        if dt == 0:
+            if m.node.fill_opacity > 0.4:
+                m.set_x(1.0)
+        else:
+            m.shift(C.RIGHT * dt)
+
+    d = _varying(dot("d"))
+    d.add_updater(step, call_updater=True)
+    s = scene(d, timeline=Sequential(Wait(0.3)))
+    with pytest.raises(UpdaterRefused, match=r"^add_updater\(\.\.\., call_updater=True\) at test_bake\.py:\d+ could "
+                                             r"not run the updater step on <Dot key='d'> at its line, since it reads a "
+                                             r"value only the scene's run gives \(.*TIME_VARYING_READ.*\); this scene's "
+                                             r"updaters trace, and a traced scene's call at the line is made there\.$"):
+        s.to_wire()

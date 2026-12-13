@@ -455,15 +455,31 @@ def _takes_dt(fn) -> bool:
     return "dt" in inspect.signature(fn).parameters
 
 
-def _call_now(handle, fn) -> None:
+# The read refusals a call at the line can meet where its reads need values only the scene's
+# run gives (a box, a world transform): such a call is left pending for the bake (`_call_now`).
+_PENDING_CODES = frozenset({"TIME_VARYING_READ", "RUNTIME_INPUT_READ"})
+_PENDING = "_pending_calls"  # on a handle: `(n, fn)` of its calls at the line left for the bake
+_UNSET = object()
+
+
+def _call_now(handle, fn):
     """Manim's call of an updater at the line (`call_updater`, `resume_updating`): run on
     the handle itself, a base edit, with a zero step, made before time runs. Every read
     it makes is the value authored at that line (`Node.base`), as Manim's call reads it,
     so what it writes is a constant wherever those are (a base that already follows an
-    expression stays that expression)."""
-    from palladion.core.nodes import Node
+    expression stays that expression). None where it was made; the refusal where a read it
+    makes needs a value only the scene's run gives (`_PENDING_CODES`): every base write it
+    made is undone and the call is pending (`_pend`), made by the bake's loop at frame 0,
+    before the first step, and refused by name in a scene whose updaters trace. *Named
+    difference:* the script's lines between a pending call and the timeline see the state
+    before it, Manim's the state after. An author's own exception propagates."""
+    from palladion.core.nodes import Node, Prop
+    from palladion.ir.diagnostics import DiagnosticError
 
     real = Node.read
+    own_setattr = "__setattr__" in Node.__dict__
+    real_set = Node.__setattr__
+    undo, seen = [], set()
 
     def authored(node, prop, component=0, *, captured=False):
         b = node.base(prop)
@@ -471,14 +487,69 @@ def _call_now(handle, fn) -> None:
             return real(node, prop, component, captured=captured)
         return b if node._prop(prop).components == 1 else b[component]
 
+    def recorded(node, name, value):
+        if (id(node), name) not in seen:
+            seen.add((id(node), name))
+            p = getattr(type(node), name, None)
+            undo.append((node, name, p, node.stored(name) if isinstance(p, Prop) else node.__dict__.get(name, _UNSET)))
+        real_set(node, name, value)
+
     Node.read = authored
+    Node.__setattr__ = recorded
     try:
         if _takes_dt(fn):
             fn(handle, 0)
         else:
             fn(handle)
+    except DiagnosticError as e:
+        if e.code not in _PENDING_CODES:
+            raise
+        for node, name, p, old in reversed(undo):
+            if isinstance(p, Prop):  # `stored` gives None where the node states nothing
+                stated = node.stated_properties()
+                if old is None:
+                    stated.pop(name, None)
+                else:
+                    stated[name] = old
+                node.replace_stated_properties(stated)
+            elif old is _UNSET:
+                node.__dict__.pop(name, None)
+            else:
+                node.__dict__[name] = old
+        return e
     finally:
         Node.read = real
+        if own_setattr:
+            Node.__setattr__ = real_set
+        else:
+            del Node.__setattr__
+    return None
+
+
+@dataclass(frozen=True)
+class Pending:
+    """A call at the line left for the bake (`_call_now`): the script's order `n`, the
+    updater, the line and verb that asked it, and why it could not run there."""
+    n: int
+    fn: object
+    site: tuple
+    verb: str
+    why: str
+
+
+def _pend(handle, fn, n: int, site, verb: str, error) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    why = str(error).rpartition(" Fix: ")[0] if isinstance(error, DiagnosticError) else str(error)
+    if isinstance(error, DiagnosticError) and error.file is not None:
+        why = why.replace(f"{error.file}:", f"{error.file.rsplit('/', 1)[-1]}:", 1)
+    handle.__dict__.setdefault(_PENDING, []).append(Pending(n, fn, site, verb, why))
+
+
+def pending_calls(handle) -> list:
+    """`handle`'s calls at the line left pending (`Pending`, `_call_now`), in the script's
+    order."""
+    return list(handle.__dict__.get(_PENDING, ()))
 
 
 def _checked(fn, index, what: str):
@@ -526,9 +597,12 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     once now, with a zero step, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
-    _record(handle, _Event("add", update_function, index, call_site(), n=next(_CALLS), call=bool(call_updater)))
+    n, site = next(_CALLS), call_site()
+    _record(handle, _Event("add", update_function, index, site, n=n, call=bool(call_updater)))
     if call_updater:
-        _call_now(handle, update_function)
+        left = _call_now(handle, update_function)
+        if left is not None:
+            _pend(handle, update_function, n, site, "add_updater(..., call_updater=True)", left)
     return handle
 
 
@@ -572,9 +646,13 @@ def resume_updating(handle, recursive=True):
     family = _family(handle, recursive)
     for h in family:
         _record(h, _Event("resume", None, None, site, n=n, top=handle, recursive=bool(recursive)))
+    left = None
     for h in family:
         for fn in _attached_now(h):
-            _call_now(h, fn)
+            if left is None:  # once one is left, the rest keep their order after it
+                left = _call_now(h, fn)
+            if left is not None:
+                _pend(h, fn, n, site, "resume_updating()", left)
     return handle
 
 
@@ -2832,6 +2910,7 @@ def plan(compiler, handles) -> None:
         if bake.takes(compiler, handles, e):  # an updater that does not trace: the bake takes every updater
             return
         raise
+    _refuse_pending(handles)
     declared = {k: set(compiler.__dict__[k]) for k in ("_stepped", "_live") if k in compiler.__dict__}
     try:
         out = _plan(compiler, handles, items, admission)
@@ -2843,6 +2922,17 @@ def plan(compiler, handles) -> None:
                 compiler.__dict__.pop(k, None)
         out = Schedule.refusal(admission, e)
     _PLANS[compiler] = out
+
+
+def _refuse_pending(handles) -> None:
+    """A call at the line left pending (`_call_now`) in a scene whose updaters trace: only a
+    bake makes it later, so it is refused by name, facts only."""
+    for h in handles:
+        for x in h.get_family():
+            for p in pending_calls(x):
+                raise UpdaterRefused(f"{p.verb} at {_where(p.site)} could not run {_updater_name(p.fn)} on {x!r} at "
+                                     f"its line, since it reads a value only the scene's run gives ({p.why}); this "
+                                     "scene's updaters trace, and a traced scene's call at the line is made there.")
 
 
 def _plan(compiler, handles, items: list, admission) -> Schedule:

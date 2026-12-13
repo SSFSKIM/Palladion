@@ -695,7 +695,9 @@ class Schedule:
         order within each phase: first the frame's step of every run over (f0, f1] at the frame
         period, then the call at the first frame f0 of every run starting there, at dt 0 (every
         updater of a bake scene takes it, M1's acceptance 18), so a starting run's first call
-        sees what the runs ending at that frame left; none outside [f0, f1]."""
+        sees what the runs ending at that frame left; none outside [f0, f1]. Before both, at
+        frame 0 (side "before"), the calls the script made before the first play, as Manim's
+        frame clock gives them (`_line_calls`)."""
         if self.frame_clock == "manim":
             from . import calls
 
@@ -703,7 +705,7 @@ class Schedule:
         from .updaters import _takes_dt
 
         period = self.compiler.core.frame / _flicks_per_second()
-        out: list = []
+        out: list = self._line_calls() if frame == 0 else []
         for phase in (FRAME, FIRST_FRAME):
             for run in self.made:
                 f0, f1 = self._frames_of(run)
@@ -713,6 +715,45 @@ class Schedule:
                 for key, fn, _ in run.entries:
                     out.append((run, Call(dt if _takes_dt(fn) else None, run.handle, phase, None, key, len(out))))
         return out
+
+    def _line_calls(self) -> list:
+        """The calls the script made before the first play, at frame 0, side "before": each
+        `add_updater(..., call_updater=True)` (CALL_UPDATER) and each `resume_updating()`'s
+        update of every updater then attached on its handle and, recursive, its members
+        (BODY_RESUME), in the script's order across handles (`_Event.n`), each keyed to the
+        run of its handle that starts at frame 0 and holds the updater (none where none
+        does: an updater removed before the timeline). Made at the line where they could be
+        (`updaters._call_now`); the bake makes the ones left pending."""
+        from .updaters import _events, _takes_dt
+
+        starting = [r for r in self.made if self._frames_of(r)[0] == 0]
+        handles = {id(r.handle): r.handle for r in starting}
+        evs = sorted(((e.n, j, k, h, e) for j, h in enumerate(handles.values()) for k, e in enumerate(_events(h))
+                      if not e.item), key=lambda x: x[:3])
+        out: list = []
+        attached: dict = {}
+        for n, _, _, h, e in evs:
+            fns = attached.setdefault(id(h), [])
+            if e.kind == "add":
+                fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
+                if e.call:
+                    self._line_call(out, starting, h, e.fn, CALL_UPDATER, _takes_dt)
+            elif e.kind == "remove":
+                attached[id(h)] = [f for f in fns if not f == e.fn]
+            elif e.kind == "clear":
+                attached[id(h)] = []
+            elif e.kind == "resume":
+                for fn in list(fns):
+                    self._line_call(out, starting, h, fn, BODY_RESUME, _takes_dt)
+        return out
+
+    def _line_call(self, out: list, starting: list, h, fn, phase: str, takes_dt) -> None:
+        for r in starting:
+            if r.handle is h:
+                for key, f, _ in r.entries:
+                    if f is fn:
+                        out.append((r, Call(0.0 if takes_dt(fn) else None, h, phase, "before", key, len(out))))
+                        return
 
     def calls(self, run: Run, frame: int) -> list:
         """Manim's calls of `run`'s updaters at `frame`, in order (`Call`): `frame_calls`

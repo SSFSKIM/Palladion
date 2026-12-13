@@ -54,7 +54,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from . import running
-from .updaters import UpdaterRefused, _updater_name, _where
+from .schedule import BODY_RESUME, CALL_UPDATER
+from .updaters import UpdaterRefused, _updater_name, _where, pending_calls
 
 # -- the samples and their hand-over -------------------------------------------------------
 
@@ -772,10 +773,12 @@ class _Loop:
         for d in p.dos:
             dos.setdefault(self.compiler.solved_frame(d, "start"), []).append(d)
         last = max([f1 for _, f1 in self.frames] + list(dos), default=0)
+        self.pending = {id(x): list(pending_calls(x)) for h in p.handles for x in h.get_family()
+                        if pending_calls(x)}
         with _redirected(p.handles):
             for k in range(last + 1):
                 self.working.frame = k
-                calls = sched.frame_calls(k)
+                calls = [rc for rc in sched.frame_calls(k) if self._due(rc[1])]
                 cut = next((j for j, (_, c) in enumerate(calls)
                             if c.side == "after" or c.phase == "first_frame"), len(calls))
                 self._calls(calls[:cut], index, k)
@@ -786,7 +789,34 @@ class _Loop:
                     self.history.setdefault(key, {})[k] = v
         for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window
             raise refusal
+        for left in self.pending.values():
+            for c in left:
+                raise UpdaterRefused(f"{c.verb} at {_where(c.site)} could not run {_updater_name(c.fn)} at its line, "
+                                     f"since it reads a value only the scene's run gives ({c.why}), and the updater "
+                                     "is not attached when the scene starts, where a bake would make the call.")
         return self._samples()
+
+    def _due(self, c) -> bool:
+        """Whether the loop makes call `c`: every call but one at the line (CALL_UPDATER,
+        BODY_RESUME) that was made there (`updaters._call_now`); one left pending is made
+        here, once, in the script's order."""
+        if c.phase not in (CALL_UPDATER, BODY_RESUME):
+            return True
+        left = self.pending.get(id(c.bound), [])
+        fn = self._fn_of(c)
+        for j, pc in enumerate(left):
+            if pc.fn is fn:
+                del left[j]
+                return True
+        return False
+
+    def _fn_of(self, c):
+        for r in self.p.runs:
+            if r.handle is c.bound:
+                for key, fn, _ in r.entries:
+                    if key == c.key:
+                        return fn
+        return None
 
     def _calls(self, calls, index, k) -> None:
         j = 0
