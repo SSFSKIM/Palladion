@@ -2116,7 +2116,7 @@ class Compiler(PresenceMixin):
     def frozen(self, item: Item) -> list[Node]:
         """The nodes whose followed properties `item` suspends while it plays: the item's
         answer (`Animation._suspends_nodes`; a group's, the whole group's, less every
-        Succession's members at any depth)."""
+        Succession's members at any depth, a nested group's explicit `group=` included)."""
         return played(item)._suspends_nodes()
 
     def suspended(self, item: Item) -> list[Node]:

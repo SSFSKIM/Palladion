@@ -568,3 +568,135 @@ def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) 
     monkeypatch.setattr(Cm.Compiler, "never_on_screen", late)
     with pytest.raises(RuntimeError, match="declared stepped after freeze_unwritten planned its holds"):
         s.to_wire()
+
+
+# -- a nested group's explicit `group=`, as the release builds an AnimationGroup's group --------
+# The release's runs: ~/.local/share/palladion-c3/v3/scratch/unsequenced/release1v.py and release2.py
+# (Manim CE 0.20.1, 10 fps, the updater's calls on the object itself). An AnimationGroup with no
+# `group=` suspends Group(member.mobject for each non-introducing member), and a nested group's
+# `mobject` is its own group, `group=` included; a Succession's `begin` suspends nothing itself.
+def _nested_play(inner, **outer):
+    """`Sequential(Wait(.5), AnimationGroup(inner, **outer), Wait(.5))` at 10 fps: the group plays
+    frames 5 to 15."""
+    from palladion.timeline.composition import AnimationGroup
+
+    group = AnimationGroup(inner, key="outer", **outer)
+    return group, TL.Sequential(TL.Wait(0.5), group, TL.Wait(0.5))
+
+
+def _held(monkeypatch, s, node) -> tuple[list, list]:
+    """`(holds, suspenders)` of one compile: each span the freeze writes on `node`'s followed
+    properties, as `(prop, items, (start frame, end frame))`, and the items `suspenders` names
+    for `node` (both read while compiling). The solved route: the tree proves no frame for a
+    group holding a Succession."""
+    from palladion.timeline import compile as Cm
+
+    written, named = [], []
+    real = Cm.Compiler._gaps
+
+    def gaps(self, n, prop, holds):
+        for items, during in real(self, n, prop, holds):
+            if n is node:
+                named[:] = [it for it, _ in self.suspenders(node)]
+                written.append((prop, items, (self.solved_frame(during, "start"), self.solved_frame(during, "end"))))
+            yield items, during
+
+    monkeypatch.setattr(Cm.Compiler, "_gaps", gaps)
+    s.to_wire()
+    return written, named
+
+
+def test_a_nested_successions_group_is_suspended_over_the_outer_groups_play(monkeypatch, needs_solver) -> None:
+    """release1v.py "plain": `d`'s updater runs with a nonzero step on frames 1-4 and 16-19 only,
+    with zero steps at 0, 5, 15 and 20: the outer group suspends `d`, the Succession's group,
+    over frames 5 to 15. The freeze holds each followed property of `d` over one span whose
+    frames are 5 and 15, and `suspenders` names the outer group."""
+    from palladion.timeline.composition import Succession
+
+    d, b = _two_followed()
+    s = TL.Scene(fps=10)
+    s.add(d, b)
+    group, s.timeline = _nested_play(Succession(TL.Wait(1), group=d))
+    held, named = _held(monkeypatch, s, d.node)
+    assert named == [group]
+    assert held == [("trim_start", (group,), (5, 15)), ("trim_end", (group,), (5, 15))]
+
+
+def test_a_nested_animation_groups_group_replaces_its_members_in_the_outer_groups_family(monkeypatch,
+                                                                                      needs_solver) -> None:
+    """release2.py "plain": with `AnimationGroup(AnimationGroup(MoveAlongPath(x, path), group=y))`,
+    `y`'s updater runs on frames 1-4 and 16-19 only (suspended over 5 to 15) and `x`'s on every
+    frame 1-19 (MoveAlongPath does not suspend, and `x` is not in the outer group's group, which
+    is Group(y)). The freeze holds `y` over frames 5 to 15 and holds nothing of `x`."""
+    from palladion.animation.movement import MoveAlongPath
+    from palladion.timeline.composition import AnimationGroup
+
+    x, _ = _two_followed()
+    y, path = _two_followed()
+    s = TL.Scene(fps=10)
+    s.add(x, y, path)
+    group, s.timeline = _nested_play(AnimationGroup(MoveAlongPath(x, path), group=y))
+    assert _held(monkeypatch, s, x.node) == ([], [])  # no hold of x's followed trim: not suspended
+    held, named = _held(monkeypatch, s, y.node)
+    assert named == [group]
+    assert held == [("trim_start", (group,), (5, 15)), ("trim_end", (group,), (5, 15))]
+
+
+def _kw(base):
+    """`base` taking Manim's base keywords (`suspend_mobject_updating`, ...), as the library's
+    groups do (`ManimGroup`)."""
+    from palladion.animation._base import ManimGroup
+
+    return type(f"Kw{base.__name__}", (ManimGroup, base), {})
+
+
+def _KwGroup(*a, **k):
+    from palladion.timeline.composition import AnimationGroup
+
+    return _kw(AnimationGroup)(*a, **k)
+
+
+def _KwSuccession(*a, **k):
+    from palladion.timeline.composition import Succession
+
+    return _kw(Succession)(*a, **k)
+
+
+@pytest.mark.parametrize(("inner_on", "outer_on", "held"), [
+    (True, True, True), (False, True, True), (True, False, False), (False, False, False)])
+def test_a_nested_successions_group_follows_the_outer_groups_suspension_alone(inner_on, outer_on, held) -> None:
+    """release1v.py: `d` is suspended over 5 to 15 in "plain" and "inner_off", and runs on every
+    frame in "outer_off" and "both_off" (Succession.begin suspends nothing of its own)."""
+    d = square()
+    inner = _KwSuccession(TL.Wait(1), group=d, suspend_mobject_updating=inner_on)
+    outer = _KwGroup(inner, suspend_mobject_updating=outer_on)
+    assert (d.node in outer._suspends_nodes()) is held
+
+
+@pytest.mark.parametrize(("leaf_on", "inner_on", "outer_on", "x_held", "y_held"), [
+    (False, True, True, False, True),  # "plain"
+    (True, True, True, True, True),  # "leaf_on": the leaf's own suspension holds x
+    (False, False, True, False, True),  # "inner_off": the outer group's group is still Group(y)
+    (False, True, False, False, True),  # "outer_off": the inner group suspends y itself
+    (False, False, False, False, False)])  # "inner_outer_off"
+def test_a_nested_animation_groups_group_against_the_releases_suspension_flags(leaf_on, inner_on, outer_on,
+                                                                              x_held, y_held) -> None:
+    """release2.py's five variants: which of `x` and `y` the outer group's play suspends."""
+    from palladion.animation.movement import MoveAlongPath
+
+    x, y, path = square(), square(at=(2.0, 0.0)), square(at=(0.0, 2.0))
+    inner = _KwGroup(MoveAlongPath(x, path, suspend_mobject_updating=leaf_on), group=y,
+                     suspend_mobject_updating=inner_on)
+    nodes = _KwGroup(inner, suspend_mobject_updating=outer_on)._suspends_nodes()
+    assert ((x.node in nodes), (y.node in nodes)) == (x_held, y_held)
+
+
+def test_a_nested_succession_without_group_keeps_its_members_to_their_own_leaves() -> None:
+    """The composite's named difference, kept: a Succession with no `group=` adds nothing to
+    the outer group's family (its members suspend from their own leaves, not the group's start),
+    where the release's group holds them from the outer group's start."""
+    from palladion.timeline.composition import AnimationGroup, Succession
+
+    a, b = square(), square(at=(2.0, 0.0))
+    nodes = AnimationGroup(Succession(Fade(a)), Fade(b))._suspends_nodes()
+    assert a.node not in nodes and b.node in nodes

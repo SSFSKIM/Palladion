@@ -125,10 +125,11 @@ class AnimationGroup(Animation):
 
     def _suspends_nodes(self) -> list:
         """The whole group's nodes (Manim's `AnimationGroup.begin` suspends its group):
-        each member's own answer and the families of the members' handles, or with
-        `group=` that group; with suspension off, the members' own. A `Succession` among the
-        members at any depth is left out: its members are their own leaves, each
-        suspending from its start to its hand-off."""
+        each member's own answer and the family of the group as the release builds it
+        (`_unsequenced`), or with `group=` that group; with suspension off, the members'
+        own. A `Succession`'s members at any depth are left out (a named difference): they
+        are their own leaves, each suspending from its start to its hand-off; a nested
+        group's explicit `group=`, a `Succession`'s included, is the outer group's."""
         from palladion.mobject.handle import family_nodes
 
         own = [n for a in self._played() if not isinstance(a, Succession) for n in a._suspends_nodes()]
@@ -561,12 +562,22 @@ __all__ = ["AnimationGroup", "LaggedStart", "LaggedStartMap", "Succession", "DEF
 
 
 def _unsequenced(g: AnimationGroup) -> list:
-    """The handles a group's members animate, less those of a Succession at any depth."""
+    """The handles of a group with no `group=`, as the release builds its group from its
+    members' `mobject` (a nested group's is its own group): a leaf's handles; a nested
+    group's explicit `group=` (an `AnimationGroup`'s or a `Succession`'s), whatever that
+    group's own suspension; else a nested `AnimationGroup`'s members', recursively; else,
+    for a `Succession`, none: its members are their own leaves (a named difference: the
+    release's group holds them from the outer group's start)."""
     out = []
     for a in g._played():
-        if isinstance(a, Succession):
+        if isinstance(a, AnimationGroup) and a.group is not None:
+            out.append(a.group)
+        elif isinstance(a, Succession):
             continue
-        out.extend(_unsequenced(a) if isinstance(a, AnimationGroup) else a._grouped_mobjects())
+        elif isinstance(a, AnimationGroup):
+            out.extend(_unsequenced(a))
+        else:
+            out.extend(a._grouped_mobjects())
     return out
 
 
