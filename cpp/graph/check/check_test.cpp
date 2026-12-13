@@ -71,6 +71,17 @@ TEST_P(Trace, WarmDeclarationsAreWhatWarmingMakes) {
   EXPECT_LT(distinct_modules(decls), decls.size());  // modules are shared: the count is not the pipelines'
 }
 
+// What a Vulkan first process of graph-cost's persistent-cache arm finds in its own empty cache: one pipeline the class
+// names twice, the byte encode's kernel, which g.tobytes and then g.encode both declare.
+TEST_P(Trace, OnePipelineIsDeclaredTwice) {
+  const std::vector<RepeatedPipeline> r = repeated_pipelines(*world(), td_->device());
+  ASSERT_EQ(r.size(), 1u);
+  EXPECT_EQ(r[0].first, "g.tobytes");
+  EXPECT_EQ(r[0].again, "g.encode");
+  EXPECT_EQ(r[0].module, palladion::graph::shaders::kinds()->id);
+  EXPECT_EQ(r[0].entry, "csToBytes");
+}
+
 TEST_P(Trace, Fusion) { fusion_arm(ex_); }
 TEST_P(Trace, Insertion) { insertion_arm(ex_); }
 TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
@@ -780,6 +791,40 @@ TEST(Salt, ASaltReplacesTheSentinelAlone) {
 // The archive arm's read-back names files relative to the cache directory resolved physically: a directory reached
 // through a linked parent (as /var is /private/var on macOS) still gives "<cache dir>/<rest>" for the files this
 // process holds open under it, the arm's folder and the shared one alike, and nothing else.
+// The offline route's files: the writer puts each salted module's Metal text in <stem>.metal, its stem the id without
+// namespaces or salt; the reader takes <stem>.metallib per module in order, and names the module whose file is absent
+// or empty.
+TEST(Salt, OfflineFilesAreNamedByStem) {
+  EXPECT_EQ(module_stem("palladion::graph::cost_salt::kinds~saltf0c0ffee"), "kinds");
+  EXPECT_EQ(module_stem("kinds"), "kinds");
+  char base[] = "/tmp/pld-offline-XXXXXX";
+  ASSERT_TRUE(mkdtemp(base));
+  const std::string b = base;
+  std::string e;
+  const auto mods = salted_modules(0xF0C0FFEEu, &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  ASSERT_TRUE(write_msl(b, mods, &e)) << e;
+  for (const auto& m : mods) {
+    const std::string metal = b + "/" + module_stem(m->id) + ".metal";
+    std::FILE* f = std::fopen(metal.c_str(), "rb");
+    ASSERT_TRUE(f) << metal;
+    std::string text(m->msl.size() + 1, '\0');
+    text.resize(std::fread(text.data(), 1, text.size(), f));
+    std::fclose(f);
+    EXPECT_EQ(text, m->msl) << m->id;
+    EXPECT_NE(text.find("4039180270U"), std::string::npos) << m->id << ": not the salted text";  // 0xF0C0FFEE
+    ASSERT_EQ(std::system(("cp '" + metal + "' '" + b + "/" + module_stem(m->id) + ".metallib'").c_str()), 0);
+  }
+  const auto bytes = read_metallibs(b, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  EXPECT_EQ(std::string(bytes[3].begin(), bytes[3].end()), mods[3]->msl);
+  ASSERT_EQ(std::system(("rm '" + b + "/" + module_stem(mods[5]->id) + ".metallib'").c_str()), 0);
+  e.clear();
+  EXPECT_TRUE(read_metallibs(b, mods, &e).empty());
+  EXPECT_NE(e.find(mods[5]->id), std::string::npos) << e;
+  ASSERT_EQ(std::system(("rm -rf '" + b + "'").c_str()), 0);
+}
+
 TEST(Salt, OpenCacheFilesAreNamedRelativeToTheResolvedDirectory) {
   char base[] = "/tmp/pld-salt-XXXXXX";
   ASSERT_TRUE(mkdtemp(base));

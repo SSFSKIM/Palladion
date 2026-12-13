@@ -54,6 +54,7 @@
 #include "pushes.h"
 #include "salt.h"
 #ifdef __APPLE__
+#include "library_from_data.h"
 #include "text_to_library.h"
 #endif
 
@@ -213,9 +214,12 @@ struct Bench {
   }
 };
 
-/// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel.
+/// Times `a` and `b` alternately, kRounds each, and prints their medians, per repetition of the kernel. `bytes_a` and
+/// `bytes_b`, a texel's bytes read plus written by one repetition of each side (from the formats: the case's reads and
+/// writes as its passes declare them), give each side's bytes per repetition and the rate they imply.
 void compare(gpu::Device& d, const char* what, const char* ra, const std::function<double()>& a, const char* rb,
-             const std::function<double()>& b, std::uint32_t w, std::uint32_t h) {
+             const std::function<double()>& b, std::uint32_t w, std::uint32_t h, double bytes_a, double bytes_b,
+             const char* traffic) {
   std::vector<double> ta, tb;
   for (std::uint32_t i = 0; i < kRounds; ++i) {
     ta.push_back(a());
@@ -224,9 +228,11 @@ void compare(gpu::Device& d, const char* what, const char* ra, const std::functi
   std::sort(ta.begin(), ta.end());
   std::sort(tb.begin(), tb.end());
   const double ma = ta[ta.size() / 2], mb = tb[tb.size() / 2];
-  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); %s; "
-              "median of %u rounds, per repetition of %u\n",
+  const double na = bytes_a * w * h, nb = bytes_b * w * h;  // bytes per repetition; bytes per ns is GB/s
+  std::printf("graph-cost %s %s %ux%u: %s %.1f us, %s %.1f us (%+.1f%%); bytes read and written per repetition "
+              "(%s): %s %.1f MB, %.0f GB/s, %s %.1f MB, %.0f GB/s; %s; median of %u rounds, per repetition of %u\n",
               testkit::executor().c_str(), what, w, h, ra, ma / 1e3, rb, mb / 1e3, mb > 0 ? (ma / mb - 1) * 100 : 0.0,
+              traffic, ra, na / 1e6, ma > 0 ? na / ma : 0.0, rb, nb / 1e6, mb > 0 ? nb / mb : 0.0,
               testkit::validationTag(d).c_str(), kRounds, kReps);
   EXPECT_GT(ma, 0) << what << ": no timestamps";
   EXPECT_GT(mb, 0) << what << ": no timestamps";
@@ -290,7 +296,8 @@ TEST_P(GraphCost, ContractionPin) {
       return as_bytes(p);
     };
     compare(*d, "pin (fused F3)", "pinned", [&] { return one_kernel(*d, pp, src, pinned, gpu::Format::RGBA32Float, w, h, push); },
-            "unpinned", [&] { return one_kernel(*d, pp, src, free, gpu::Format::RGBA32Float, w, h, push); }, w, h);
+            "unpinned", [&] { return one_kernel(*d, pp, src, free, gpu::Format::RGBA32Float, w, h, push); }, w, h, 32,
+            32, "RGBA32F read, RGBA32F written: 16 + 16 bytes a texel");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -309,13 +316,16 @@ TEST_P(GraphCost, RoundingInTheKernel) {
                                     std::pair<std::string, gpu::Format>{"u8", gpu::Format::RGBA8Unorm}}) {
       gpu::Pipeline* rounded = pp.get(sh::ops(), "csMad_" + form);
       gpu::Pipeline* raw = pp.get(sh::cost(), "csMadRaw_" + form);
+      const double out = form == "h16" ? 8 : 4;
+      const std::string traffic = "RGBA32F read, " + std::string(form == "h16" ? "RGBA16F" : "RGBA8") +
+                                  " written: 16 + " + std::to_string(int(out)) + " bytes a texel";
       compare(*d, ("rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "store-converted",
-              [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h);
+              [&] { return one_kernel(*d, pp, src, raw, fmt, w, h, push); }, w, h, 16 + out, 16 + out, traffic.c_str());
       gpu::Pipeline* hw = pp.get(palladion::graph::hw::cost_hw(), "csMadHw_" + form);
       compare(*d, ("hardware rounding (g.mad." + form + ")").c_str(), "rounded",
               [&] { return one_kernel(*d, pp, src, rounded, fmt, w, h, push); }, "hardware pack",
-              [&] { return one_kernel(*d, pp, src, hw, fmt, w, h, push); }, w, h);
+              [&] { return one_kernel(*d, pp, src, hw, fmt, w, h, push); }, w, h, 16 + out, 16 + out, traffic.c_str());
     }
   }
   EXPECT_TRUE(testkit::noErrors(*d));
@@ -368,7 +378,9 @@ TEST_P(GraphCost, ParamsInThePushedBlockOrATexture) {
             if (s.size() >= 32) std::memcpy(s.data(), &tp, 32);
           });
     };
-    compare(*d, "params (frame effect)", "pushed", in_push, "from a texture", in_texture, w, h);
+    compare(*d, "params (frame effect)", "pushed", in_push, "from a texture", in_texture, w, h, 24, 24,
+            "RGBA32F read, RGBA16F written: 16 + 8 bytes a texel; the texture side also reads its 32-byte params, not "
+            "counted");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -432,7 +444,9 @@ TEST_P(GraphCost, SeparatePackageKernelOrSpecialised) {
       });
     };
     compare(*d, "package frame effect then encode", "separate", [&] { return run(true); }, "specialised",
-            [&] { return run(false); }, w, h);
+            [&] { return run(false); }, w, h, 48, 32,
+            "separate: RGBA32F read, RGBA16F written, read again, 16-byte records written, 16 + 8 + 8 + 16 bytes a "
+            "texel; specialised: RGBA32F read, 16-byte records written, 16 + 16");
   }
   EXPECT_TRUE(testkit::noErrors(*d));
 }
@@ -703,18 +717,33 @@ TEST(GraphCostWarmCache, PersistentCacheAcrossProcesses) {
     // Read before the dispatches: what the warm found, not what running the job looked up.
     const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
     // The label is the counts': an empty directory finds nothing, and every later process finds every pipeline. On
-    // Metal (whose counts are archive lookups) a disagreement fails the case; on Vulkan, whose counting has not been
-    // read against a run yet, the line says so instead.
-    const bool agree = std::string(launch) == "first" ? c.hits == 0 && c.misses == all->created()
-                                                      : c.misses == 0 && c.hits == all->created();
+    // Vulkan a first process also finds each pipeline the declarations name again (the same module, entry and layout
+    // as one made earlier in the process: the application cache holds the first by then); on Metal (whose counts are
+    // archive lookups) it finds none, and a disagreement fails the case. On Vulkan any other count is a line that says
+    // so, not a failure.
+    const bool first = std::string(launch) == "first";
+    const std::vector<RepeatedPipeline> again =
+        first && testkit::executor() == "vulkan" ? repeated_pipelines(*w.registry, *d) : std::vector<RepeatedPipeline>{};
+    const bool agree = first ? c.hits == again.size() && c.misses + again.size() == all->created()
+                             : c.misses == 0 && c.hits == all->created();
     if (testkit::executor() == "metal") EXPECT_TRUE(agree) << "found " << c.hits << ", missing " << c.misses;
+    std::string repeats;
+    for (const RepeatedPipeline& r : again)
+      repeats += (repeats.empty() ? "" : "; ") + r.again + " and " + r.first + " both " + module_stem(r.module) +
+                 "::" + r.entry;
+    const std::string found =
+        std::to_string(c.hits) +
+        (again.empty() ? ""
+                       : std::string(" (") + (again.size() == 1 ? "a pipeline" : "pipelines") +
+                             " the same as one made earlier in this process: " + repeats + ")");
     const std::string which = std::string(launch) == "first"    ? "layer cache on, first process (empty directory)"
                               : std::string(launch) == "second" ? "layer cache on, second process"
                               : std::string(launch) == "third"  ? "layer cache on, a fresh process after both exited"
                                                                 : "layer cache on, launch unnamed";
     warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
-                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) +
-                     (agree ? ", as the launch's name says)" : ": NOT what the launch's name says)"),
+                 "on (found " + found + ", missing " + std::to_string(c.misses) +
+                     (agree ? (again.empty() ? ", as the launch's name says)" : ", as expected)")
+                            : ": NOT what the launch's name says)"),
                  dispatched(*d, all, w));
   }
   EXPECT_TRUE(testkit::noErrors(*d));
@@ -817,6 +846,57 @@ TEST(GraphCostText, MetalTextToLibraryAlone) {
               "(MTLCompileOptions mathMode MTLMathModeSafe, preserveInvariance YES; each library named by its module "
               "id), sharing nothing with the layer's memo, no pipeline made; %s\n",
               mods.size(), r.libraries, r.ms, mods.empty() ? 0.0 : r.ms / mods.size(), w.code.c_str(), where.c_str());
+  std::fflush(stdout);
+}
+#endif
+
+// graph-cost's writer for the offline compile (run_graph_check.sh, both modes): the twelve salted modules' Metal text,
+// salted by PALLADION_GRAPH_COST_SALT, each to <PALLADION_GRAPH_COST_MSL_DIR>/<stem>.metal, from which the script
+// compiles the libraries the offline arm and graph-check's validated meeting load. No device is opened. Outside the
+// script (no directory named) it has nothing to do and skips.
+TEST(GraphCostMsl, WriteSaltedModules) {
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_MSL_DIR");
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  if (!dir || !*dir) GTEST_SKIP() << "run_graph_check.sh names the directory the Metal text is written to";
+  ASSERT_TRUE(v && *v) << "the writer writes the modules for the salt the script hands it";
+  const std::uint32_t salt = std::uint32_t(std::strtoul(v, nullptr, 16));
+  std::string e;
+  const auto mods = salted_modules(salt, &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  ASSERT_TRUE(write_msl(dir, mods, &e)) << e;
+  std::printf("graph-cost metal text written: %zu salted modules' Metal text, salt 0x%08x, one file each\n", mods.size(),
+              salt);
+}
+
+#ifdef __APPLE__
+// The offline route's runtime part (library_from_data.h), Metal only: the twelve salted modules' metallibs, compiled by
+// run_graph_check.sh ahead of this process from what the writer above wrote for the same salt, loaded with
+// newLibraryWithData: on a device of the case's own, in a process of its own, timed alone. Beside the text-to-library
+// step it says what loading compiled libraries costs in place of compiling text; the compile itself is the script's
+// line (paid at build).
+TEST(GraphCostOffline, MetalLibraryFromData) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  ASSERT_EQ(testkit::executor(), "metal") << "the load from data is Metal's (the script launches it there)";
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  ASSERT_TRUE(dir && *dir && v && *v) << "the load from data runs on the libraries and the salt the script hands it";
+  ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
+  std::string e;
+  const auto mods = salted_modules(std::uint32_t(std::strtoul(v, nullptr, 16)), &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  const auto bytes = read_metallibs(dir, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  std::size_t total = 0;
+  for (const auto& b : bytes) total += b.size();
+  const DataToLibrary r = data_to_library(mods, bytes);
+  EXPECT_EQ(r.error, "");
+  EXPECT_EQ(r.libraries, mods.size());
+  std::printf("graph-cost metal library from data: %zu modules' metallibs (%zu KB, compiled by the job before this "
+              "process) loaded into %zu libraries in %.1f ms (%.2f ms each), every entry present; newLibraryWithData: "
+              "on a device of its own, sharing nothing with the layer's memo, no pipeline made; %s\n",
+              mods.size(), (total + 1023) / 1024, r.libraries, r.ms, mods.empty() ? 0.0 : r.ms / mods.size(),
+              w.code.c_str());
   std::fflush(stdout);
 }
 #endif

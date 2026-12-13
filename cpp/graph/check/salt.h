@@ -42,6 +42,22 @@ std::shared_ptr<const RegistrySnapshot> salted_world(std::uint32_t salt, std::st
 /// module and the reason, on any refusal.
 std::vector<std::shared_ptr<const gpu::ShaderModule>> salted_modules(std::uint32_t salt, std::string* error);
 
+/// A module's id without its namespaces or its salt: "kinds" for palladion::graph::cost_salt::kinds~saltf0c0ffee. The
+/// name of the module's files in an offline-library directory (graph-cost's writer, and what reads the libraries).
+std::string module_stem(const std::string& id);
+
+/// graph-cost's writer for the offline compile (run_graph_check.sh): each module's Metal text to <dir>/<stem>.metal, in
+/// order. False, with the module and the reason, for a module without Metal text, two modules of one stem, or a file
+/// that cannot be written.
+bool write_msl(const std::string& dir, const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules,
+               std::string* error);
+
+/// <dir>/<stem>.metallib for each module, in order, as run_graph_check.sh's offline compile left them. Empty, with the
+/// module and the reason, when one is absent, empty or unreadable.
+std::vector<std::vector<std::uint8_t>> read_metallibs(const std::string& dir,
+                                                      const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules,
+                                                      std::string* error);
+
 /// FNV-1a over the distinct modules the declarations name, in the order of their ids: each id, SPIR-V and Metal text.
 /// The unsalted warming lines print it beside kShippedTextAtCf709b7d1, the same hash of the shipped modules as built
 /// from cf709b7d1's sources (Slang 2026.23.1), so a run on a rebuilt binary says whether its kernel text is that run's.

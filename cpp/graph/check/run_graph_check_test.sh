@@ -31,6 +31,7 @@ for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; 
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
 [ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A)
 tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
+tests+=(GraphCostMsl.W GraphCostOffline.L)
 matching() {  # the tests a gtest filter selects
   local IFS=: p t
   for t in "${tests[@]}"; do for p in $1; do [[ "$t" == $p ]] && { echo "$t"; break; }; done; done
@@ -105,6 +106,16 @@ while read -r t; do
   [ "$t" = GraphCostColdCache.A ] && [ "${STUB_APPLE_SHARED-}" = 1 ] && r="  FAILED  "
   case "$t" in
     Sizes/*) ;;
+    GraphCostMsl.W)
+      if [ -n "${PALLADION_GRAPH_COST_MSL_DIR-}" ]; then
+        k=12; [ "${STUB_WRITER-}" = short ] && k=11
+        for i in $(seq "$k"); do echo "msl $i salt ${PALLADION_GRAPH_COST_SALT-unset}" > "$PALLADION_GRAPH_COST_MSL_DIR/m$i.metal"; done
+      fi
+      [ "${STUB_WRITER-}" = fail ] && r="  FAILED  " ;;
+    GraphCostOffline.L)
+      od="${PALLADION_GRAPH_COST_METALLIB_DIR-}"
+      echo "offline dir=$(name "$od") libs=$([ -n "$od" ] && find "$od" -name '*.metallib' | wc -l | tr -d ' ' || echo -) salt=${PALLADION_GRAPH_COST_SALT-unset}"
+      echo "graph-cost metal library from data: 12 modules' metallibs (9 KB, compiled by the job before this process) loaded into 12 libraries in ${STUB_LOAD_MS:-4.5} ms (0.38 ms each)" ;;
     *) d=0123456789abcdef
        [ "$filt" = "${STUB_DIGEST_FILTER-}" ] && d=fedcba9876543210
        [ "${STUB_DIGEST-}" = none ] || [ "$filt" = "${STUB_NODIGEST_FILTER-}" ] || echo "graph-cost $PALLADION_GPU_EXECUTOR warming, $t: 36 pipelines created in $ms ms; digest $d"
@@ -123,6 +134,9 @@ R
 # completes a third of its tests, as gtest would. Headers and lines carry an absolute path and assignments.
 cat > "$tmp/runner" <<'R'
 #!/usr/bin/env bash
+ml="${PALLADION_GRAPH_CHECK_METALLIB_DIR-}"
+[ -z "$ml" ] || echo "handed metallibs=$(basename "$ml") salt=$(cat "$ml/salt") settings=$(tr '\n' , < "$ml/settings") libs=$(for v in $(cat "$ml/settings"); do printf '%s:%s,' "$v" "$( [ -e "$ml/$v/refused" ] && echo refused || find "$ml/$v" -name '*.metallib' | wc -l | tr -d ' ')"; done)"
+[ -n "$ml" ] || echo "handed metallibs=unset"
 echo "handed executors=${PALLADION_BATTERY_EXECUTORS-unset} filter=${GTEST_FILTER-unset} novalidation=${PALLADION_GPU_NO_VALIDATION-unset} apionly=${PALLADION_GPU_API_VALIDATION_ONLY-unset} hang=${PALLADION_GPU_HANG_TESTS-unset} vkdriver=${VK_DRIVER_FILES-unset} lavapipe=${PALLADION_LAVAPIPE_ICD-unset} lvplib=${PALLADION_LAVAPIPE_LIBRARY_PATH-unset} gtest=$(compgen -e | grep '^GTEST_' | grep -v '^GTEST_FILTER$' | tr '\n' ,) vk=$(compgen -e | grep '^VK_' | sort | tr '\n' ,) addlayer=${VK_ADD_LAYER_PATH-unset}"
 for s in ${STUB_SECTIONS:-}; do
   IFS=: read -r e c p <<<"$s"
@@ -148,19 +162,55 @@ cat > "$tmp/lacks" <<'R'
 echo "bootstrap: the extra 'cpu-vulkan' is not installed on this machine" >&2; exit 1
 R
 cp "$tmp/bin" "$tmp/graph-cost-coldcache"  # the archive arm's binary, beside the binary as the build puts it
+# xcrun's stand-in (PLD_XCRUN, honoured inside the run's TMPDIR): -sdk macosx and then --find <tool> (a path, or a
+# failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path; a failure
+# under STUB_METAL_RUNS=no), metal -c <flags> <src> -o <air> (refusing STUB_REFUSE_STD's -std, or every module under
+# STUB_REFUSE_ALL=1, with an error naming the source's path), metallib <air> -o <lib>. Each call's arguments are added
+# to $TMPDIR/xcrun-calls.
+cat > "$tmp/xcrun" <<'R'
+#!/usr/bin/env bash
+[ "$1" = -sdk ] && [ "$2" = macosx ] || { echo "xcrun stand-in: no -sdk macosx: $*" >&2; exit 64; }
+shift 2
+echo "$*" >> "$TMPDIR/xcrun-calls"
+case "$1" in
+  --find)
+    [[ " ${STUB_XCRUN_LACKS-} " == *" $2 "* ]] && { echo "xcrun: error: unable to find utility \"$2\"" >&2; exit 72; }
+    echo "$TMPDIR/toolchain/$2" ;;
+  metal)
+    shift
+    if [ "$1" = --version ]; then
+      [ "${STUB_METAL_RUNS-}" = no ] && { echo "error: cannot execute tool 'metal' due to missing Metal Toolchain at /SENTINEL-PATH/user-name/x" >&2; exit 1; }
+      echo "Apple metal version 32023.922 (metalfe-32023.922.4)"; echo "InstalledDir: /SENTINEL-PATH/user-name/bin"; exit 0
+    fi
+    out="" src="" std=""
+    while [ "$#" -gt 0 ]; do
+      case "$1" in -o) out="$2"; shift 2 ;; -std=*) std="${1#-std=}"; shift ;; -*) shift ;; *) src="$1"; shift ;; esac
+    done
+    if [ "${STUB_REFUSE_ALL-}" = 1 ] || { [ -n "$std" ] && [ "$std" = "${STUB_REFUSE_STD-}" ]; }; then
+      echo "$src:1:10: error: invalid value '$std' in '-std=$std'" >&2; exit 1
+    fi
+    cat "$src" > "$out" ;;
+  metallib)
+    shift
+    out="" in=""
+    while [ "$#" -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) in="$1"; shift ;; esac; done
+    cat "$in" > "$out" ;;
+  *) echo "xcrun stand-in: unknown $*" >&2; exit 64 ;;
+esac
+R
 # getconf's stand-in: the user's cache directory is the test's own.
 printf '#!/usr/bin/env bash\n[ "$1" = DARWIN_USER_CACHE_DIR ] && echo "%s/cache/"\n' "$tmp" > "$tmp/getconf"
 mkdir -p "$tmp/cache"
-chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin" "$tmp/graph-cost-coldcache" "$tmp/getconf"
+chmod +x "$tmp"/runner "$tmp"/has "$tmp"/lacks "$tmp/bin" "$tmp/graph-cost-coldcache" "$tmp/getconf" "$tmp/xcrun"
 
 # Every run starts from an environment with none of the variables the script reads or clears.
 clean=(env -u PALLADION_GATE_HOST -u PALLADION_GRAPH_COST -u PALLADION_GPU_NO_VALIDATION -u PALLADION_GPU_API_VALIDATION_ONLY
        -u PALLADION_GPU_HANG_TESTS -u PALLADION_BATTERY_EXECUTORS -u PALLADION_LAVAPIPE_ICD -u VK_DRIVER_FILES
        -u MTL_DEBUG_LAYER)
 for v in $(compgen -e); do case "$v" in GTEST_*|VK_*) clean+=(-u "$v") ;; esac; done
-clean+=(PLD_RUN_BATTERY="$tmp/runner" PLD_GETCONF="$tmp/getconf" STUB_CACHE="$tmp/cache")  # after every -u: env reads the first assignment's end as its options' end
-check() { rm -rf "$tmp/out"; "${clean[@]}" "$@" bash "$script" check "$tmp/bin" "$tmp/out" 2>&1; }
-cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" 2>&1; }
+clean+=(PLD_RUN_BATTERY="$tmp/runner" PLD_GETCONF="$tmp/getconf" STUB_CACHE="$tmp/cache" PLD_XCRUN="$tmp/xcrun")  # after every -u: env reads the first assignment's end as its options' end
+check() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" check "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
+cost() { rm -rf "$tmp/out"; "${clean[@]}" TMPDIR="$tmp" "$@" bash "$script" cost "$tmp/bin" "$tmp/out" ${SETTINGS-} 2>&1; }
 
 # 1. N3's jobs are graph-check and graph-cost, and linux is a host of neither (graph-check's until the lock defines
 #    the extra; graph-cost's never, a CPU driver's cost being no GPU's).
@@ -243,7 +293,13 @@ if o="$(STUB_LIST_RC=1 STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4)"
 # 5. The mode is an argument.
 if o="$("${clean[@]}" bash "$script" "$tmp/bin" "$tmp/out" 2>&1)"; then fail "no mode passed: $o"; fi; pass
 if o="$("${clean[@]}" bash "$script" timed "$tmp/bin" "$tmp/out" 2>&1)"; then fail "an unknown mode passed: $o"; fi
-[[ "$o" == "usage: run_graph_check.sh check|cost <graph-check binary> <out>" ]] || fail "the usage line: $o"; pass
+[[ "$o" == "usage: run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]" ]] || fail "the usage line: $o"; pass
+#    The Metal settings are arguments too: each `none` or a -std value, no repeat, and cost mode takes one.
+for bad in "check -std=metal4.0" "check Metal4.0" "check none none" "cost none metal4.0"; do
+  read -r m a <<<"$bad"
+  if o="$("${clean[@]}" bash "$script" "$m" "$tmp/bin" "$tmp/out" $a 2>&1)"; then fail "settings '$bad' passed: $o"; fi
+  [[ "$o" == "usage: "* ]] || fail "settings '$bad': $o"
+done; pass
 
 # 6. No absolute path and no NAME=value passes into what is printed or written, in passing and failing runs; each
 #    executor's header becomes its name and its validation mode.
@@ -385,6 +441,7 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, empty directory, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
+[ "$gpu" = metal ] && want_launches+="library from data, salted|"
 want_launches+='the kernels|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 [[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
@@ -394,6 +451,7 @@ want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarm
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = metal ] && want_ran+="GraphCostText.M GraphCostColdCache.A GraphCostColdCache.A GraphCostText.M GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
+[ "$gpu" = metal ] && want_ran+="GraphCostOffline.L "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
@@ -455,7 +513,7 @@ if [ "$gpu" = vulkan ]; then
   [[ "$(sed -n '10p' <<<"$salts" | awk '{print $2}')" =~ ^f[0-9a-f]{7}$ ]] || fail "the driver-cache pair's salt: $salts"
 fi
 #     Every arm's salt is new to the run: as many distinct salts as arms.
-[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 11 || echo 6)" ] \
+[ "$(awk '$2 != "unset" {print $2}' <<<"$salts" | sort -u | wc -l | tr -d ' ')" = "$([ "$gpu" = metal ] && echo 12 || echo 6)" ] \
   || fail "salts shared between arms: $salts"
 #     A second run draws new salts.
 [ "$(grep -o ' salt=f[0-9a-f]*' <<<"$o" | head -1)" != "$(grep -o ' salt=f[0-9a-f]*' <<<"$o2" | head -1)" ] \
@@ -469,7 +527,7 @@ pass
 
 # 11. Every warming launch's dispatches wrote the same bytes: one digest across them, said once; one launch's digest
 #     differing, or no digest at all, fails the run by name.
-[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1 - $([ "$gpu" = metal ] && echo 2 || echo 0))) launches)"* ]] \
+[[ "$o" == *"graph-cost $gpu warming: every launch's dispatches wrote the same bytes (digest 0123456789abcdef, $((nl - 1 - $([ "$gpu" = metal ] && echo 3 || echo 0))) launches)"* ]] \
   || fail "the digest line: $o"
 if o4="$(STUB_DIGEST_FILTER='Threads/GraphCostWarmThreads.*/4' cost)"; then fail "differing digests passed: $o4"; fi
 [[ "$o4" == *"the warming launches' dispatches differ in what they wrote"* && "$o4" == *"1 fedcba9876543210"* ]] \
@@ -529,17 +587,17 @@ if [ "$gpu" = metal ]; then
   [[ "$o" == *"answered outside the run's TMPDIR"* && -d "$tmp/sibling/org.palladion.graph-cost-cold/com.apple.metal" ]] \
     || fail "getconf through a link: $o"
   pass
-#     The eviction probe: five processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone to twice what
-#     the archive arm's first process left in com.apple.metal; a control (salt C, C again), then salts A, B, A again.
-#     C again warm and A again cold reads as eviction shown; C again cold as a size that keeps nothing; everything warm
-#     as uninformative. Each again-process is set against the text-to-library step's time.
+#     The eviction probe: five processes in the arm's folder, MTL_SHADER_CACHE_SIZE set for them alone to one and a half
+# times what     the archive arm's first process left in com.apple.metal; a control (salt C, C again), then salts A, B,
+# A again.     C again warm and A again cold reads as eviction shown; C again cold as a size that keeps nothing;
+# everything warm     as uninformative. Each again-process is set against the text-to-library step's time.
   o="$(cost)" || fail "the eviction probe: $o"
   o_probe="$o"
-  [ "$(grep -c 'mtlsize=16384$' <<<"$o")" = 5 ] || fail "the probe's size reached other launches, or not its own: $o"
+  [ "$(grep -c 'mtlsize=12288$' <<<"$o")" = 5 ] || fail "the probe's size reached other launches, or not its own: $o"
   [ "$(grep -c 'mtlsize=unset$' <<<"$o")" = "$((nl - 5))" ] || fail "MTL_SHADER_CACHE_SIZE outside the probe: $o"
-  [[ "$o" == *"MTL_SHADER_CACHE_SIZE 16384 (twice the 8192 bytes the archive arm's first process left"* ]] \
+  [[ "$o" == *"MTL_SHADER_CACHE_SIZE 12288 (one and a half times the 8192 bytes the archive arm's first process left"* ]] \
     || fail "the probe's size line: $o"
-  p="$(awk '/^cost executor=/ && /mtlsize=16384$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
+  p="$(awk '/^cost executor=/ && /mtlsize=12288$/ { for (i = 1; i <= NF; i++) { split($i, kv, "="); f[kv[1]] = kv[2] }
                                                       print f["salt"], f["use"] }' <<<"$o" | tr '\n' ,)"
   [[ "$p" =~ ^(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ new,(f[0-9a-f]{7})\ again,$ &&
      "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" && "${BASH_REMATCH[3]}" = "${BASH_REMATCH[5]}" &&
@@ -673,6 +731,88 @@ if [ "$gpu" = metal ]; then
   [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"<cache dir <path>"* ]] || fail "a path leaked: $o"
   [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 8 ] \
     || fail "the cold binary's launches and the entries handed them: $o"
+  pass
+fi
+
+# 15. The offline route (macOS). Check mode: the twelve modules' Metal text on SaltedCopyUnderValidation's salt,
+#     compiled under the ruled flags, one set per setting, handed to the battery with its salt and settings; a refused
+#     setting printed by name and failing nothing, the default one failing the run; the compiler's version line printed
+#     once and no path. The tools check: a missing metal, metallib or a metal that does not run prints one line and
+#     nothing is built or fails; a stand-in for xcrun outside the run's TMPDIR fails the run. Cost mode: the writer on
+#     a salt of its own, the compile serial then all at once (with the job's -std), the libraries loaded from data in a
+#     launch of their own on that salt, set beside the text step's time. On Linux nothing of it runs.
+flags='-fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast'
+if [ "$(uname -s)" = Darwin ]; then
+  rm -f "$tmp/xcrun-calls"
+  o="$(STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)" || fail "check with the offline libraries: $o"
+  log="$(cat "$tmp/out/graph-check.log")"
+  [[ "$o" == *"handed metallibs=metallib salt=f0c0ffee settings=none, libs=none:12,"* ]] || fail "the libraries handed: $o"
+  [ "$(grep -c 'Apple metal version 32023.922 (metalfe-32023.922.4)' <<<"$o")" = 1 ] || fail "the version line once: $o"
+  [[ "$log" == *"Apple metal version"*"setting none (no -std): 12 metallibs"* ]] || fail "the log's offline lines: $log"
+  [[ "$o$log" != *SENTINEL* && "$o$log" != *"$tmp"* ]] || fail "a path in the offline lines: $o"
+  ! grep -Eq '[A-Z][A-Z0-9_]+=' <<<"$o$log" || fail "an assignment in the offline lines: $o"
+  [ "$(grep -c "^metal -c $flags .*/m[0-9]*\.metal -o .*/m[0-9]*\.air$" "$tmp/xcrun-calls")" = 12 ] \
+    || fail "the compile's flags: $(cat "$tmp/xcrun-calls")"
+  [ "$(grep -c '^metallib .*\.air -o .*\.metallib$' "$tmp/xcrun-calls")" = 12 ] || fail "the link: $(cat "$tmp/xcrun-calls")"
+  pass
+  rm -f "$tmp/xcrun-calls"
+  o="$(SETTINGS="none metal4.1 metal4.0" STUB_REFUSE_STD=metal4.1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check \
+       PALLADION_GATE_HOST=mac)" || fail "a refused setting failed the run: $o"
+  [[ "$o" == *"settings=none,metal4.1,metal4.0, libs=none:12,metal4.1:refused,metal4.0:12,"* ]] || fail "three settings: $o"
+  [[ "$o" == *"setting metal4.1 (-std=metal4.1): refused by the compiler: module m"*" metal -c failed: <path>"*"error: invalid value 'metal4.1'"* ]] \
+    || fail "the refusal's line: $o"
+  [ "$(grep -c -- "^metal -c $flags -std=metal4.0 " "$tmp/xcrun-calls")" = 12 ] || fail "-std=metal4.0: $(cat "$tmp/xcrun-calls")"
+  [[ "$o" != *"$tmp"* ]] || fail "a path in a refusal: $o"
+  if o="$(STUB_REFUSE_ALL=1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)"; then
+    fail "a refused default setting passed: $o"; fi
+  [[ "$o" == *"the offline libraries' default setting (no -std) does not compile"* ]] || fail "a refused default: $o"
+  pass
+  for lack in "STUB_XCRUN_LACKS=metallib:lacks metallib" "STUB_XCRUN_LACKS=metal metallib:lacks metal and metallib" \
+              "STUB_METAL_RUNS=no:lacks a metal that runs (its --version said: error: cannot execute tool 'metal'"; do
+    rm -f "$tmp/xcrun-calls"
+    o="$(env "${lack%%:*}" bash -c 'STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" "$@"' _ "${clean[@]}" TMPDIR="$tmp" \
+         PALLADION_GATE_HOST=mac bash "$script" check "$tmp/bin" "$tmp/out" 2>&1)" || fail "missing tools failed: $o"
+    [[ "$o" == *"graph-check offline libraries: not built, this host ${lack#*:}"* && "$o" == *"handed metallibs=unset"* ]] \
+      || fail "missing tools (${lack%%:*}): $o"
+    ! grep -q '^metal -c' "$tmp/xcrun-calls" || fail "compiled without the tools: $(cat "$tmp/xcrun-calls")"
+    [[ "$o" != *SENTINEL* ]] || fail "a path in the tools line: $o"
+  done
+  pass
+  mkdir -p "$tmp/inner"
+  if o="$(STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" "${clean[@]}" TMPDIR="$tmp/inner" PALLADION_GATE_HOST=mac \
+          bash "$script" check "$tmp/bin" "$tmp/out" 2>&1)"; then fail "a stand-in for xcrun outside TMPDIR passed: $o"; fi
+  [[ "$o" == *"a stand-in for xcrun outside the run's TMPDIR; the offline libraries are not built"* && \
+     "$o" == *"handed metallibs=unset"* ]] || fail "a stand-in outside TMPDIR: $o"
+  pass
+  rm -f "$tmp/xcrun-calls"
+  o="$(SETTINGS=metal4.0 STUB_TEXT_MS=90 STUB_LOAD_MS=4.5 cost)" || fail "the offline arm: $o"
+  ol="$(grep '^offline dir=' <<<"$o")"
+  [[ "$ol" =~ ^offline\ dir=offline-serial\ libs=12\ salt=(f[0-9a-f]{7})$ ]] || fail "the load's launch: $o"
+  os="${BASH_REMATCH[1]}"
+  [[ "$o" == *"graph-cost metal offline compile: Apple metal version 32023.922 (metalfe-32023.922.4); metal -c $flags -std=metal4.0, then metallib, each module apart: the twelve salted modules' Metal text to 12 metallibs serially in "*" ms each), and with all twelve at once in "*" ms; salt $os"* ]] \
+    || fail "the compile's line: $o"
+  [[ "$o" == *"offline against text: the load from data 4.5 ms where the text-to-library step took 90 ms in this run"* ]] \
+    || fail "the comparison line: $o"
+  [ "$(grep -c "^metal -c $flags -std=metal4.0 " "$tmp/xcrun-calls")" = 24 ] || fail "serial and parallel: $(cat "$tmp/xcrun-calls")"
+  [ "$(grep -o " salt=$os " <<<"$o" | wc -l | tr -d ' ')" = 1 ] || fail "the offline salt shared with another launch: $o"
+  [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"$tmp"* ]] || fail "a path in the offline arm: $o"
+  pass
+  o="$(STUB_XCRUN_LACKS=metal cost)" || fail "the offline arm without metal failed: $o"
+  [[ "$o" == *"graph-cost metal offline arm not run: this host lacks metal"* && "$o" != *"library from data"* ]] \
+    || fail "the offline arm without metal: $o"
+  o="$(SETTINGS=metal4.1 STUB_REFUSE_STD=metal4.1 cost)" || fail "a refused -std failed the cost run: $o"
+  [[ "$o" == *"offline arm, setting metal4.1 (-std=metal4.1): refused by the compiler"*"nothing loaded"* && \
+     "$o" != *"graph-cost launch: library from data"* ]] || fail "a refused -std in cost mode: $o"
+  if o="$(STUB_REFUSE_ALL=1 cost)"; then fail "a refused default in cost mode passed: $o"; fi
+  [[ "$o" == *"the offline arm's default setting (no -std) does not compile"* ]] || fail "a refused default in cost mode: $o"
+  if o="$(STUB_WRITER=short cost)"; then fail "a short writer passed: $o"; fi
+  [[ "$o" == *"the binary's writer did not write the twelve modules' Metal text"* && "$o" != *"$tmp"* ]] || fail "a short writer: $o"
+  pass
+else
+  o="$(STUB_SECTIONS="vulkan:9:9" check PALLADION_GATE_HOST=l4)" || fail "l4 check: $o"
+  [[ "$o" == *"handed metallibs=unset"* && "$o" != *"offline libraries"* ]] || fail "offline libraries on Linux: $o"
+  o="$(cost)" || fail "cost on Linux: $o"
+  [[ "$o" != *offline* && ! -e "$tmp/xcrun-calls" ]] || fail "the offline arm on Linux: $o"
   pass
 fi
 

@@ -10,6 +10,7 @@
 #include <fcntl.h>
 #include <sys/param.h>
 #include <unistd.h>
+#include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <algorithm>
@@ -124,6 +125,55 @@ static const std::map<std::string, std::shared_ptr<const gpu::ShaderModule>>& sa
       {"pkg_grain", cs::pkg_grain()},   {"pkg_filter", cs::pkg_filter()},
       {"effect_encode", cs::effect_encode()}, {"grain_encode", cs::grain_encode()}};
   return copies;
+}
+
+std::string module_stem(const std::string& id) {
+  const std::string s = stem(id);
+  return s.substr(0, s.find('~'));
+}
+
+bool write_msl(const std::string& dir, const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules,
+               std::string* error) {
+  std::set<std::string> stems;
+  for (const auto& m : modules) {
+    const std::string st = module_stem(m->id);
+    const auto fail = [&](const std::string& why) {
+      if (error) *error = "module '" + m->id + "': " + why;
+      return false;
+    };
+    if (m->msl.empty()) return fail("no Metal Shading Language");
+    if (!stems.insert(st).second) return fail("a second module of the stem '" + st + "'");
+    const std::string path = dir + "/" + st + ".metal";
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    if (!f) return fail(std::string("its file cannot be opened: ") + std::strerror(errno));
+    const bool wrote = std::fwrite(m->msl.data(), 1, m->msl.size(), f) == m->msl.size();
+    if (std::fclose(f) != 0 || !wrote) return fail("its file cannot be written");
+  }
+  return true;
+}
+
+std::vector<std::vector<std::uint8_t>> read_metallibs(const std::string& dir,
+                                                      const std::vector<std::shared_ptr<const gpu::ShaderModule>>& modules,
+                                                      std::string* error) {
+  std::vector<std::vector<std::uint8_t>> out;
+  for (const auto& m : modules) {
+    const std::string name = module_stem(m->id) + ".metallib";
+    const auto fail = [&](const std::string& why) {
+      if (error) *error = "module '" + m->id + "': " + name + " " + why;
+      return std::vector<std::vector<std::uint8_t>>{};
+    };
+    std::FILE* f = std::fopen((dir + "/" + name).c_str(), "rb");
+    if (!f) return fail(std::string("cannot be opened: ") + std::strerror(errno));
+    std::vector<std::uint8_t> bytes;
+    std::uint8_t buf[1 << 16];
+    for (std::size_t k; (k = std::fread(buf, 1, sizeof buf, f)) > 0;) bytes.insert(bytes.end(), buf, buf + k);
+    const bool bad = std::ferror(f) != 0;
+    std::fclose(f);
+    if (bad) return fail("cannot be read");
+    if (bytes.empty()) return fail("is empty");
+    out.push_back(std::move(bytes));
+  }
+  return out;
 }
 
 std::vector<std::shared_ptr<const gpu::ShaderModule>> salted_modules(std::uint32_t salt, std::string* error) {

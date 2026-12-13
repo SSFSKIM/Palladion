@@ -12,12 +12,15 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <iterator>
 #include <map>
+#include <string>
 
 #include "arms.h"
 #include "evidence.h"
 #include "salt.h"
 #ifdef __APPLE__
+#include "library_from_data.h"
 #include "text_to_library.h"
 #endif
 #include "palladion/gpu/testkit.h"
@@ -252,6 +255,46 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
       EXPECT_EQ(r.libraries, mods.size());
       std::printf("graph-check text to library alone under validation, salt 0x%08x: %zu of %zu modules' libraries made\n",
                   kFixedSalt, r.libraries, mods.size());
+      // graph-cost's offline route under the same validation: the libraries run_graph_check.sh compiled for this salt
+      // before the battery, one set per setting it was given, each loaded from data (library_from_data.h) on a device
+      // of its own with no error and every entry present. A setting the compiler refused prints its refusal and fails
+      // nothing (the script fails the run when the default setting is refused); no directory handed in (the script's
+      // tools check found no Metal compiler) prints that and runs nothing.
+      if (const char* root = std::getenv("PALLADION_GRAPH_CHECK_METALLIB_DIR"); root && *root) {
+        const auto read = [&](const std::string& path) {
+          std::ifstream f(path);
+          std::string text((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+          while (!text.empty() && (text.back() == '\n' || text.back() == '\r')) text.pop_back();
+          return text;
+        };
+        char want[16];
+        std::snprintf(want, sizeof want, "%08x", kFixedSalt);
+        ASSERT_EQ(read(std::string(root) + "/salt"), want) << "the offline libraries were compiled for another salt";
+        std::ifstream list(std::string(root) + "/settings");
+        std::size_t settings = 0;
+        for (std::string setting; std::getline(list, setting);) {
+          if (setting.empty()) continue;
+          ++settings;
+          const std::string dir = std::string(root) + "/" + setting;
+          const std::string refused = read(dir + "/refused");
+          if (!refused.empty()) {
+            std::printf("graph-check library from data under validation, salt 0x%08x, setting %s: the compiler refused "
+                        "the setting (%s); not loaded\n", kFixedSalt, setting.c_str(), refused.c_str());
+            continue;
+          }
+          const auto bytes = read_metallibs(dir, mods, &e);
+          ASSERT_EQ(bytes.size(), mods.size()) << "setting " << setting << ": " << e;
+          const DataToLibrary l = data_to_library(mods, bytes);
+          EXPECT_EQ(l.error, "") << "setting " << setting;
+          EXPECT_EQ(l.libraries, mods.size()) << "setting " << setting;
+          std::printf("graph-check library from data under validation, salt 0x%08x, setting %s: %zu of %zu modules' "
+                      "metallibs loaded, every entry present\n", kFixedSalt, setting.c_str(), l.libraries, mods.size());
+        }
+        EXPECT_GT(settings, 0u) << "the offline-library directory names no setting";
+      } else {
+        std::printf("graph-check library from data under validation: no offline libraries handed in (the job's tools "
+                    "check found no Metal compiler, and said so); not run\n");
+      }
     }
 #endif
   }

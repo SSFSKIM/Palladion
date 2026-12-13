@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
 # Runs graph-check on this host's executors (ci/jobs.d/n3.toml). Run from the checkout root inside tools/env.
-#   cpp/graph/check/run_graph_check.sh check|cost <graph-check binary> <out>
-# The mode is an argument, given by the job's own line; nothing inherited chooses or changes what it runs.
+#   cpp/graph/check/run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]
+# The mode is an argument, given by the job's own line; nothing inherited chooses or changes what it runs. So are the
+# Metal compiler settings of the offline libraries (macOS, below): each `none` (no -std) or a value for metal's -std
+# (metal4.0, say); none given is `none`; cost mode takes one, check mode one or more.
 #
 # check: GraphCheck.* through N2's cpp/gpu/testkit/run_battery.sh and nothing else (one process per executor, each
 #   under its backend's validation, the battery's watchdog and pid lock, artifacts under <out>/<executor>/).
@@ -21,6 +23,11 @@
 #      It also fails when one of the role's executors did not run (mac: metal and kosmickrisp; l4: vulkan; linux:
 #      lavapipe), and when none ran. A failing executor's line names its artifact directory (<out>/<executor>/, which
 #      run_battery.sh's testkit writes unfiltered and which stays on the host).
+#    - On macOS, before the battery: the offline libraries of graph-cost's salted class on SaltedCopyUnderValidation's
+#      fixed salt (f0c0ffee), one set per setting, written and compiled as cost mode's offline arm does (all modules at
+#      once), their directory handed to the battery's processes (PALLADION_GRAPH_CHECK_METALLIB_DIR) for that case's
+#      validated load from data. A setting the compiler refuses is printed by name and fails nothing, but `none` must
+#      compile. Where the tools check finds no Metal compiler, one line says what is missing and nothing is built.
 #    - What it prints and writes (<out>/graph-check.log) is the battery's output filtered: each executor's header
 #      becomes its name and its validation mode, and no absolute path and no NAME=value assignment passes. The
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
@@ -37,8 +44,18 @@
 #   text-to-library step alone (GraphCostText.*, a salt of its own), the archive arm (graph-cost-coldcache, beside the
 #   binary: Apple's cache in a folder of its own bundle identifier, removed by a checked delete before each of its
 #   processes and after them, the layer's cache empty then full on one salt, then the text-to-library step alone in the
-#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, twice one set's footprint, set
-#   for its five processes only: a control, salt C then C again, then salt A, B, A again); and last the kernels' cases.
+#   emptied folder), then the eviction probe in that folder alone (MTL_SHADER_CACHE_SIZE, one and a half times one
+#   set's footprint, set for its five processes only: a control, salt C then C again, then salt A, B, A again); on
+#   macOS the offline arm (below); and last the kernels' cases.
+#    - The offline arm (macOS): the twelve salted modules' Metal text on a salt of its own, written by the binary
+#      (GraphCostMsl.*), compiled by Apple's command-line tools as a build would, `xcrun -sdk macosx metal -c
+#      -fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast [-std=<setting>]` then `metallib`,
+#      each module apart, timed serially and with every module at once; then the libraries loaded from data in a
+#      process of their own (GraphCostOffline.*), and that time set beside the text-to-library step's. The compiler's
+#      version line is printed once. The tools check (xcrun finds metal and metallib, and metal runs) gates the arm:
+#      where it fails, one line says what is missing and nothing of the arm runs or fails. A refused setting other than
+#      `none` is printed by name and fails nothing. PLD_XCRUN, the script test's stand-in for xcrun, is honoured only
+#      inside the run's TMPDIR, as PLD_GETCONF is.
 #   Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be one
 #   across the launches (a salt changes no result), or the run fails by name.
 #    - The GPU lock is one primitive, flock(2) on a per-user lock file, taken once without waiting on a descriptor every
@@ -61,10 +78,19 @@
 #    - Its output and <out>/graph-cost.log are filtered as check's are, the launching shell's report of a signal
 #      death included.
 set -euo pipefail
-usage() { echo "usage: run_graph_check.sh check|cost <graph-check binary> <out>" >&2; exit 2; }
-[ "$#" -eq 3 ] || usage
+usage() { echo "usage: run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]" >&2; exit 2; }
+[ "$#" -ge 3 ] || usage
 mode="$1" bin="$2" out="$3"
 case "$mode" in check|cost) ;; *) usage ;; esac
+shift 3
+metal_settings=("$@")
+[ "${#metal_settings[@]}" -gt 0 ] || metal_settings=(none)
+[ "$mode" = check ] || [ "${#metal_settings[@]}" = 1 ] || usage
+seen_settings=" "
+for v in "${metal_settings[@]}"; do
+  [[ "$v" =~ ^[a-z][a-z0-9.-]*$ && "$seen_settings" != *" $v "* ]] || usage
+  seen_settings+="$v "
+done
 [ -x "$bin" ] || { echo "run_graph_check.sh: no graph-check binary (build it first)" >&2; exit 2; }
 here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd -P)"
 runner="${PLD_RUN_BATTERY:-$here/../../gpu/testkit/run_battery.sh}"  # the script's test's stand-in, else N2's
@@ -78,7 +104,8 @@ mkdir -p "$out"
 lavapipe_icd="${PALLADION_LAVAPIPE_ICD-}" lavapipe_lib="${PALLADION_LAVAPIPE_LIBRARY_PATH-}"
 unset PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_HANG_TESTS PALLADION_GPU_COST \
       PALLADION_GRAPH_COST PALLADION_BATTERY_EXECUTORS PALLADION_GPU_EXECUTOR PALLADION_LAVAPIPE_ICD \
-      PALLADION_LAVAPIPE_LIBRARY_PATH MTL_DEBUG_LAYER MTL_SHADER_VALIDATION MTL_DEBUG_LAYER_ERROR_MODE
+      PALLADION_LAVAPIPE_LIBRARY_PATH MTL_DEBUG_LAYER MTL_SHADER_VALIDATION MTL_DEBUG_LAYER_ERROR_MODE \
+      PALLADION_GRAPH_CHECK_METALLIB_DIR
 # Vulkan: a keep-list, not a deny-list. The Khronos layer's settings resolve environment first, then a settings file,
 # then the application's VkLayerSettingsCreateInfoEXT (Vulkan-Utility-Libraries docs/layer_configuration.md, its
 # priority order), so any inherited setting outranks what N2's testkit passes in code. A setting's environment name
@@ -123,6 +150,97 @@ filter() {
       print; fflush()
     }'
 }
+# The offline route (macOS): the salted class's Metal text, written by the binary, compiled ahead of the run by Apple's
+# command-line tools into one metallib per module (<stem>.metallib), as a build would make them.
+offline_flags=(-fmetal-math-mode=safe -fpreserve-invariance -fmetal-math-fp32-functions=fast)
+# Each tool and the writer run in a subshell whose stderr is captured, so the shell's own report of a signal death
+# (which names this script's path) is captured with it, not printed.
+# The tools check. Sets offline_refused (a stand-in for xcrun outside the run's TMPDIR: the run fails), else
+# offline_missing (what the host lacks: the route does not run, and nothing fails), else offline_version (the
+# compiler's version line, its first; no path).
+offline_tools() {
+  local t x tool
+  offline_refused="" offline_missing="" offline_version="" xcrun=/usr/bin/xcrun
+  if [ -n "${PLD_XCRUN-}" ]; then
+    t="$(cd -P -- "${TMPDIR:-/nonexistent}" 2>/dev/null && pwd -P || true)"
+    x="$(cd -P -- "$(dirname -- "$PLD_XCRUN")" 2>/dev/null && pwd -P || true)"
+    if [[ -n "$t" && "$t" != / && -n "$x" && "$x/" == "$t"/* ]]; then xcrun="$x/$(basename -- "$PLD_XCRUN")"
+    else offline_refused="a stand-in for xcrun outside the run's TMPDIR"; return 0; fi
+  fi
+  [ -x "$xcrun" ] || { offline_missing="xcrun"; return 0; }
+  for tool in metal metallib; do
+    ( "$xcrun" -sdk macosx --find "$tool" || exit "$?" ) >/dev/null 2>&1 ||
+      offline_missing+="${offline_missing:+ and }$tool"
+  done
+  [ -z "$offline_missing" ] || return 0
+  if ! offline_version="$( ( "$xcrun" -sdk macosx metal --version || exit "$?" ) 2>"$private/xcrun-err" | head -n 1)" ||
+     [ -z "$offline_version" ]; then
+    offline_missing="a metal that runs (its --version said: $(head -n 1 "$private/xcrun-err" | filter))"
+    offline_version=""
+  fi
+  offline_version="$(filter <<<"$offline_version")"
+}
+# offline_write <salt> <dir>: the binary's writer (GraphCostMsl.*) writes the twelve salted modules' Metal text for the
+# salt into the emptied directory, one <stem>.metal each. True when its one test passed and the twelve files are there;
+# otherwise its output is printed, filtered.
+offline_write() {
+  local wenv=(PALLADION_GRAPH_COST_MSL_DIR="$2" PALLADION_GRAPH_COST_SALT="$1")
+  rm -rf "$2"; mkdir -p "$2"
+  ( env -u GTEST_FILTER "${wenv[@]}" "$bin" --gtest_filter='GraphCostMsl.*' || exit "$?" ) >"$private/writer-raw" 2>&1 \
+    || true
+  if grep -q '^\[       OK \] GraphCostMsl\.' "$private/writer-raw" &&
+     [ "$(find "$2" -name '*.metal' | wc -l | tr -d ' ')" = 12 ]; then return 0; fi
+  filter < "$private/writer-raw" >&2
+  echo "run_graph_check.sh: the binary's writer did not write the twelve modules' Metal text" >&2
+  return 1
+}
+# The wall clock in seconds, to the microsecond (bash 5's EPOCHREALTIME, else perl's).
+now() {
+  if [ -n "${EPOCHREALTIME-}" ]; then echo "${EPOCHREALTIME/,/.}"
+  else perl -MTime::HiRes=time -e 'printf "%.6f\n", time'; fi
+}
+# One module: metal -c to <stem>.air, then metallib to <stem>.metallib, in <lib dir>; a failure leaves <stem>.failed
+# naming the step, the tool's stderr in <stem>.err.
+compile_one() {
+  local src="$1" dst="$2" setting="$3" stem std=()
+  stem="$(basename "$src" .metal)"
+  [ "$setting" = none ] || std=("-std=$setting")
+  if ! ( "$xcrun" -sdk macosx metal -c "${offline_flags[@]}" ${std[@]+"${std[@]}"} "$src" -o "$dst/$stem.air" ||
+         exit "$?" ) 2>"$dst/$stem.err"; then
+    echo "metal -c" > "$dst/$stem.failed"; return 1
+  fi
+  ( "$xcrun" -sdk macosx metallib "$dst/$stem.air" -o "$dst/$stem.metallib" || exit "$?" ) 2>"$dst/$stem.err" ||
+    { echo metallib > "$dst/$stem.failed"; return 1; }
+}
+# offline_compile <msl dir> <lib dir> <setting> serial|parallel: every module of the Metal text directory compiled into
+# the emptied library directory, one after another (stopping at the first failure) or all at once. Sets offline_ms to
+# the wall time, and offline_error to the first failing module's step and its tool's first error line (filtered), or
+# to the count when fewer libraries than modules came out; empty when every module has its library.
+offline_compile() {
+  local src="$1" dst="$2" setting="$3" how="$4" f t0 t1 p pids=() n_src n_lib
+  rm -rf "$dst"; mkdir -p "$dst"
+  offline_error=""
+  t0="$(now)"
+  for f in "$src"/*.metal; do
+    if [ "$how" = serial ]; then compile_one "$f" "$dst" "$setting" || break
+    else compile_one "$f" "$dst" "$setting" & pids+=($!); fi
+  done
+  for p in ${pids[@]+"${pids[@]}"}; do wait "$p" || true; done
+  t1="$(now)"
+  offline_ms="$(awk -v a="$t0" -v b="$t1" 'BEGIN { printf "%.1f", (b - a) * 1000 }')"
+  for f in "$dst"/*.failed; do
+    [ -e "$f" ] || continue
+    p="$(basename "$f" .failed)"
+    offline_error="module $p: $(cat "$f") failed: $( { grep -m 1 'error' "$dst/$p.err" || head -n 1 "$dst/$p.err"; } |
+                                                    filter | sed 's/^ *//' | tr -d '\n')"
+    return 0
+  done
+  n_src="$(find "$src" -name '*.metal' | wc -l | tr -d ' ')"
+  n_lib="$(find "$dst" -name '*.metallib' | wc -l | tr -d ' ')"
+  [ "$n_lib" = "$n_src" ] || offline_error="$n_lib libraries from $n_src modules"
+}
+# The settings, as the compile line says them.
+std_words() { [ "$1" = none ] && echo "no -std" || echo "-std=$1"; }
 if [ "$mode" = check ]; then
   export GTEST_FILTER="GraphCheck.*"
 
@@ -148,7 +266,45 @@ if [ "$mode" = check ]; then
   esac
 
   rc=0
-  "$runner" "$bin" "$out" 2>&1 | tee "$raw" | filter | tee "$out/graph-check.log" || rc=$?
+  : > "$out/graph-check.log"
+  # The offline libraries for SaltedCopyUnderValidation's validated load from data (macOS): one set per setting, on
+  # that case's fixed salt, built before the battery and handed to its processes.
+  if [ "$(uname -s)" = Darwin ]; then
+    offline_tools
+    if [ -n "$offline_refused" ]; then
+      echo "run_graph_check.sh: $offline_refused; the offline libraries are not built" >&2; rc=1
+    elif [ -n "$offline_missing" ]; then
+      echo "graph-check offline libraries: not built, this host lacks $offline_missing; the validated load from data" \
+           "does not run" | tee -a "$out/graph-check.log"
+    else
+      lib_root="$private/metallib"
+      mkdir -p "$lib_root"
+      if offline_write f0c0ffee "$private/msl"; then
+        echo f0c0ffee > "$lib_root/salt"
+        : > "$lib_root/settings"
+        echo "graph-check offline libraries: $offline_version; the salted class on salt 0xf0c0ffee, metal -c" \
+             "${offline_flags[*]} then metallib, each module apart" | tee -a "$out/graph-check.log"
+        for v in "${metal_settings[@]}"; do
+          offline_compile "$private/msl" "$lib_root/$v" "$v" parallel
+          echo "$v" >> "$lib_root/settings"
+          if [ -n "$offline_error" ]; then
+            echo "$offline_error" > "$lib_root/$v/refused"
+            echo "graph-check offline libraries, setting $v ($(std_words "$v")): refused by the compiler:" \
+                 "$offline_error" | tee -a "$out/graph-check.log"
+            [ "$v" != none ] || { echo "run_graph_check.sh: the offline libraries' default setting (no -std) does not" \
+                                       "compile" >&2; rc=1; }
+          else
+            echo "graph-check offline libraries, setting $v ($(std_words "$v")): 12 metallibs" |
+              tee -a "$out/graph-check.log"
+          fi
+        done
+        export PALLADION_GRAPH_CHECK_METALLIB_DIR="$lib_root"
+      else
+        rc=1
+      fi
+    fi
+  fi
+  "$runner" "$bin" "$out" 2>&1 | tee "$raw" | filter | tee -a "$out/graph-check.log" || rc=$?
 
   ran=$(awk '/^== /{print $2}' "$raw" | sort -u | tr '\n' ' ')
   for e in $required; do
@@ -647,14 +803,15 @@ if [ "$executor" = metal ] && [ -z "$probe_stop" ]; then
   # The eviction probe, the job's last warming arm: in the archive arm's folder only (the same binary and the same
   # checked delete), emptied once before its first process and kept between them, with MTL_SHADER_CACHE_SIZE, an
   # undocumented variable known from strings in the system's binaries and one third-party report, set for these five
-  # processes alone to twice what one salt's set left in the folder's com.apple.metal in this run (so one set fits and
-  # two do not). A control first: salt C, then C again with nothing between. Then salt A, salt B, A again. Readings:
-  # C again warm and A again cold, eviction shown; C again cold, the size keeps nothing (uninformative about eviction);
-  # everything again warm, uninformative (no eviction at that size, or the variable not honoured). Each again-process's
-  # time is also set against the text-to-library step's of this run, to say what it paid again.
-  probe_bytes=$(( archive_bytes * 2 ))
+  # processes alone to one and a half times what one salt's set left in the folder's com.apple.metal in this run (so one
+  # set fits and two do not). A control first: salt C, then C again with nothing between. Then salt A, salt B, A again.
+  # Readings: C again warm and A again cold, eviction shown; C again cold, the size keeps nothing (uninformative about
+  # eviction); everything again warm, uninformative (no eviction at that size, or the variable not honoured). Each
+  # again-process's time is also set against the text-to-library step's of this run, to say what it paid again.
+  probe_bytes=$(( archive_bytes * 3 / 2 ))
   ec="$(salt)"; drawn+="$ec "; ea="$(salt)"; drawn+="$ea "; eb="$(salt)"; drawn+="$eb "
-  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $probe_bytes (twice the $archive_bytes bytes the" \
+  echo "graph-cost $executor eviction probe: MTL_SHADER_CACHE_SIZE $probe_bytes (one and a half times the" \
+       "$archive_bytes bytes the" \
        "archive arm's first process left in its folder's com.apple.metal; the variable and its unit are undocumented," \
        "known from strings in the system's binaries and one third-party report), in <cache dir>/$apple_id only" |
     tee -a "$out/graph-cost.log"
@@ -762,6 +919,49 @@ elif [ "$(wc -l <<<"$digests" | tr -d ' ')" != 1 ]; then
 else
   echo "graph-cost $executor warming: every launch's dispatches wrote the same bytes (digest $(awk '{print $2}' <<<"$digests"), $(awk '{print $1}' <<<"$digests") launches)" |
     tee -a "$out/graph-cost.log"
+fi
+if [ "$executor" = metal ]; then
+  # The offline arm: the salted class's Metal text on a salt of its own, compiled as a build would (serially, which
+  # compares with the text-to-library step; then every module at once, what a build pays), then loaded from data in a
+  # process of its own, beside the text-to-library step's time from this run.
+  offline_tools
+  setting="${metal_settings[0]}"
+  if [ -n "$offline_refused" ]; then
+    echo "run_graph_check.sh: $offline_refused; the offline arm does not run" >&2; rc=1
+  elif [ -n "$offline_missing" ]; then
+    echo "graph-cost $executor offline arm not run: this host lacks $offline_missing" | tee -a "$out/graph-cost.log"
+  else
+    offline="$(salt)"; drawn+="$offline "
+    if offline_write "$offline" "$private/msl"; then
+      offline_compile "$private/msl" "$private/offline-serial" "$setting" serial
+      serial_ms="$offline_ms" serial_error="$offline_error"
+      offline_compile "$private/msl" "$private/offline-parallel" "$setting" parallel
+      parallel_ms="$offline_ms"
+      if [ -n "$serial_error$offline_error" ]; then
+        echo "graph-cost $executor offline arm, setting $setting ($(std_words "$setting")): refused by the compiler:" \
+             "${serial_error:-$offline_error}; nothing loaded" | tee -a "$out/graph-cost.log"
+        [ "$setting" != none ] || { echo "run_graph_check.sh: the offline arm's default setting (no -std) does not" \
+                                          "compile" >&2; rc=1; }
+      else
+        echo "graph-cost $executor offline compile: $offline_version; metal -c ${offline_flags[*]}" \
+             "$(std_words "$setting"), then metallib, each module apart: the twelve salted modules' Metal text to 12" \
+             "metallibs serially in $serial_ms ms ($(awk -v t="$serial_ms" 'BEGIN { printf "%.1f", t / 12 }') ms" \
+             "each), and with all twelve at once in $parallel_ms ms; salt $offline" | tee -a "$out/graph-cost.log"
+        launch "library from data, salted" 'GraphCostOffline.*' off \
+          PALLADION_GRAPH_COST_METALLIB_DIR="$private/offline-serial" PALLADION_GRAPH_COST_SALT="$offline" \
+          PALLADION_GRAPH_COST_SALT_USE=new
+        load_ms="$(grep -Eo 'library from data: .* libraries in [0-9]+(\.[0-9]+)? ms' "$private/launch-raw" |
+                   grep -Eo '[0-9]+(\.[0-9]+)? ms$' | sed 's/ ms$//' || true)"
+        [[ "$load_ms" =~ ^[0-9]+(\.[0-9]+)?$ ]] || load_ms=""
+        echo "graph-cost $executor offline against text: the load from data ${load_ms:-(no time)}${load_ms:+ ms}" \
+             "where the text-to-library step took ${text_ms:-(no time)}${text_ms:+ ms} in this run; the compile," \
+             "$serial_ms ms serially or $parallel_ms ms all at once, is paid when the libraries are built" |
+          tee -a "$out/graph-cost.log"
+      fi
+    else
+      rc=1
+    fi
+  fi
 fi
 launch "the kernels" 'Sizes/GraphCost.*' off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi
