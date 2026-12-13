@@ -11,6 +11,8 @@ and `admitted_build.py`)."""
 from __future__ import annotations
 
 import functools
+import re
+import sys
 import types
 import weakref
 
@@ -30,7 +32,6 @@ from . import golden
 from .updater_seams import classing, emitting, entering, hooks, pending, suspending  # noqa: F401  (fixtures)
 
 FPS = 10
-DT = 1 / FPS
 
 
 def dot(key, at=(0.0, 0.0, 0.0)):
@@ -57,10 +58,9 @@ def move(m, dt):
 
 
 def refused(s, clause, facts=""):
-    """Builds `s`, which the admission refuses by `clause` (None: the hold no read places),
-    the message naming it and its facts matching `facts`."""
-    words = (rf"clause {clause} \({updaters.CLAUSES[clause].replace('.', r'\.')}\) fails: " if clause is not None
-             else "")
+    """Builds `s`, which the admission refuses by `clause`, the message naming it and its
+    facts matching `facts`."""
+    words = rf"clause {clause} \({re.escape(updaters.CLAUSES[clause])}\) fails: "
     with pytest.raises(updaters.Inadmissible, match=rf"^.* is not admitted: {words}{facts}") as got:
         s.to_wire()
     assert got.value.clause == clause
@@ -183,15 +183,15 @@ def test_s9_a_collection_with_no_node_is_clause_2(suspending):
     refused(scene(g, timeline=Sequential(AnimationGroup(Wait(1), group=g))), 2, r"VGroup\(.*\) has no node")
 
 
-def test_s10_a_hold_no_read_places_beside_one_it_does_is_refused(suspending):
-    """Not one of the six clauses: a stateless follower under `Indicate(d)`, which V3's read
+def test_s10_a_hold_no_read_places_beside_one_it_does_is_clause_5(suspending):
+    """Clause 5's second part: a stateless follower under `Indicate(d)`, which V3's read
     places, and under a `Succession` naming `d` inside a group, which it does not: the hold
-    the walk finds and no read covers refuses it."""
+    the walk finds and the lifecycle read does not cover refuses it."""
     d, t = dot("d"), tracker("t")
     d.add_updater(lambda m: m.set_x(t.get_value()))
     tl = Sequential(Indicate(d), Parallel(AnimationGroup(Succession(Wait(1), group=d)), t.animate.set_value(3)),
                     Wait(1))
-    refused(scene(d, t, timeline=tl), None, r"\w+ at .* names <Dot key='d'> inside a group or a wrapper")
+    refused(scene(d, t, timeline=tl), 5, r"\w+ at .* names <Dot key='d'> inside a group or a wrapper")
 
 
 def test_s11_a_collection_writing_an_object_its_attribute_holds_is_clause_1(suspending):
@@ -394,32 +394,195 @@ def test_takes_dt_reads_the_signature_as_manim_does():
         updaters._takes_dt(max)
 
 
+# -- the leaks' detectors (C3's second ruling): one case each, refused --------------------------
+# A path the capture does not rebind, for the cases that need one: `sys` (a library's module,
+# which clause 3 lets through) reaching this module, and through it the handles kept here.
+
+_HERE: dict = {}
+
+
+def _here():
+    return sys.modules[__name__]._HERE
+
+
+def test_c1_a_change_to_a_nodes_private_state_shows(suspending):
+    """The whole node is compared, by value: a private attribute the updater adds to another
+    node, through a path the trace does not rebind, is a change no view records (clause 1)."""
+    d, b = dot("d"), dot("b")
+    _HERE["b"] = b
+    d.add_updater(lambda m: (_here()["b"].node.__dict__.__setitem__("_mark", 1), m.set_x(1.0)))
+    refused(scene(d, b, timeline=Sequential(Wait(1))), 1, r"it changes Dot\['b'\] on the object itself")
+
+
+def test_c1_a_value_the_comparison_cannot_read_refuses(suspending):
+    """A node holding a value with no `__dict__`, no `__slots__` and no `__reduce_ex__` (a
+    `memoryview`) could be written into unseen: every updater of the scene is refused."""
+    d, b = dot("d"), dot("b")
+    b.node.__dict__["_buffer"] = memoryview(bytearray(2))
+    d.add_updater(lambda m: m.set_x(1.0))
+    refused(scene(d, b, timeline=Sequential(Wait(1))), 1, r"Dot\['b'\]\._buffer holds a memoryview, which the "
+                                                          r"comparison of what an updater changes cannot read")
+
+
+def test_c1_a_change_inside_a_handles_attribute_shows(suspending):
+    """A handle is compared whole, by value: a change inside the dict on its attribute, made on
+    the handle itself, is Python state no view records (clause 3)."""
+    d = dot("d")
+    _HERE["d"] = d
+    d.add_updater(lambda m: (_here()["d"].tip_style.__setitem__("seen", True), m.set_x(1.0)))
+    refused(scene(d, timeline=Sequential(Wait(1))), 3, r"it changes Dot\['d'\]\.tip_style on the object itself")
+
+
+def test_c3_a_binding_the_compile_changes_after_the_trace_refuses(suspending):
+    """A closure's cell the updater reads, rebound by the author's code the compile runs after
+    the trace (a rate function, which the leaves' emit calls on the progress's expression):
+    read again at the emit."""
+    k = 1.0
+
+    def bump(t):
+        nonlocal k
+        k = 2.0
+        return t
+
+    d, e = dot("d"), dot("e")
+    d.add_updater(lambda m: m.set_x(k))
+    tl = Sequential(e.animate(rate_func=bump).shift(C.RIGHT), Wait(1))
+    refused(scene(d, e, timeline=tl), 3, r"k changed between the trace and the emit")
+
+
+def test_c3_a_change_inside_a_librarys_constant_shows(suspending, monkeypatch):
+    """A library's constant (an object a module of palladion's holds at its top level) that
+    the capture passes through as it is, compared after the call by value: a change inside
+    the list it holds is state the call keeps (clause 3)."""
+    probe = types.ModuleType("palladion._leak_probe")
+    probe.__file__ = updaters._PKG + "_leak_probe.py"
+
+    class Box:
+        def __init__(self):
+            self.items = [1.0]
+
+    Box.__module__ = probe.__name__
+    probe.BOX = box = Box()
+    monkeypatch.setitem(sys.modules, probe.__name__, probe)
+    d = dot("d")
+    d.add_updater(lambda m: (box.items.append(1.0), m.set_x(1.0)))
+    refused(scene(d, timeline=Sequential(Wait(1))), 3, r"it changes box\.items from call to call")
+
+
+@pytest.mark.parametrize("form", ["a clock", "the system's entropy, handed to C code", "a key C code calls"])
+def test_c3_c_code_not_shown_the_same_each_frame_refuses(suspending, form):
+    """A call of C code outside the modules shown to give the same value for the same
+    arguments (`updaters._SHOWN_C`), one handed to C code that may call it, and a keyword
+    handed to C code that calls it: clause 3, at the line, before the call."""
+    import os
+    import time
+
+    fn = {"a clock": lambda m: m.set_x(time.time() % 1.0),
+          "the system's entropy, handed to C code": lambda m: m.set_x(len(list(map(os.urandom, [1])))),
+          "a key C code calls": lambda m: m.set_x(sorted([2.0, 1.0], key=abs)[0])}[form]
+    d = dot("d")
+    d.add_updater(fn)
+    what = {"a clock": r"it calls time\.time",
+            "the system's entropy, handed to C code": r"it hands posix\.urandom to map",
+            "a key C code calls": r"it hands sorted more than its first argument"}[form]
+    refused(scene(d, timeline=Sequential(Wait(1))), 3, rf"{what}.* at test_updater_admission\.py:\d+: C code this "
+                                                       r"build cannot show gives the same value each frame")
+
+
+@pytest.mark.parametrize("form", ["a frozenset's member", "the node's own value", "the handle's own Python value"])
+def test_c4_a_read_the_trace_cannot_classify_refuses(suspending, form):
+    """A handle the capture does not rebind (a frozenset's member), a node's value read by the
+    author's code, and a handle's plain attribute: each read at the compile, not the frame."""
+    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+    held = frozenset([y])
+    fn = {"a frozenset's member": lambda m: m.next_to(next(iter(held)), C.UP),
+          "the node's own value": lambda m: m.set_x(float(m.node.base("translation")[0]) + 1.0),
+          "the handle's own Python value": lambda m: m.set_x(m.radius)}[form]
+    x.add_updater(fn)
+    what = {"a frozenset's member": r"it reads Dot\['y'\]\.\w+ at .* on the object itself",
+            "the node's own value": r"it reads the node behind <Dot key='x'> at .*, the engine's",
+            "the handle's own Python value":
+                r"it reads <Dot key='x'>\.radius at .*, the handle's own Python value"}[form]
+    refused(scene(x, y, timeline=Sequential(y.animate.shift(C.RIGHT), Wait(0.5))), 4, what)
+
+
+def test_c5_a_class_not_known_as_a_leaf_suspends_whatever_its_flag(suspending):
+    """An author's subclass of `FadeIn`, written not to suspend: not a class the walk knows as a
+    leaf, so it counts as a group, which suspends its family whatever its flag (clause 5)."""
+    class Arrive(FadeIn):
+        pass
+
+    d = dot("d")
+    d.add_updater(move)
+    tl = Sequential(Arrive(d, suspend_mobject_updating=False), Wait(1))
+    refused(scene(d, timeline=tl), 5, r"it is stateful \(it takes dt\), and Arrive at .* suspends <Dot key='d'>")
+    d = dot("d")
+    d.add_updater(move)
+    scene(d, timeline=Sequential(FadeIn(d, suspend_mobject_updating=False), Wait(1))).to_wire()
+
+
 # -- the admitted forms, each held to a release run (`admitted.py`, `admitted_build.py`) ---------
 
 def x_of(ev, key, k):
     return ev.prop(key, "translation", k)[0]
 
 
+# The release's rows, from `admitted.out` (frame k is the release's at k / 10 s), and the
+# engine's: one step a frame. Manim's zero step at the wait's entry (frame 10) is no event
+# here, so from frame 10 a step that advances by dt is one step ahead: the named difference.
+_RELEASE_STEP = [0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.9, 1.0, 1.1, 1.2, 1.3]
+_RELEASE_Y = [-2.0, -1.9886, -1.9587, -1.8860, -1.7342, -1.5, -1.2658, -1.1140, -1.0413, -1.0114, -1.0, -1.0,
+              -1.0, -1.0, -1.0]
+
+
 def test_a_follower_next_to_an_animated_object_builds(emitting, pld_ir, tmp_path):
+    """Equal to the release from frame 1 (four decimals, as `admitted.out` prints them); frame
+    0 is the named first-frame difference: the engine shows the first write one frame after
+    the attachment (x as placed, 0.0), the release on the attachment's frame (-2.0)."""
     x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
     x.add_updater(lambda m: m.next_to(y, C.UP))
     ev = golden.Evaluated(pld_ir, scene(x, y, timeline=Sequential(y.animate.shift(C.RIGHT), Wait(0.5))), tmp_path)
-    for k in range(1, 16):
-        assert x_of(ev, "x", k) == pytest.approx(x_of(ev, "y", k) - x_of(ev, "y", 0) - 2.0, abs=1e-9)
+    assert x_of(ev, "x", 0) == pytest.approx(0.0, abs=1e-12) and _RELEASE_Y[0] == -2.0
+    for k in range(1, 15):
+        assert x_of(ev, "x", k) == pytest.approx(_RELEASE_Y[k], abs=5e-5)
 
 
-def test_a_step_on_its_own_object_with_no_suspender_builds(emitting, pld_ir, tmp_path):
-    x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
-    x.add_updater(move)
-    ev = golden.Evaluated(pld_ir, scene(x, y, timeline=Sequential(y.animate.shift(C.RIGHT), Wait(0.5))), tmp_path)
-    assert [x_of(ev, "x", k) for k in (0, 5, 15)] == pytest.approx([0.0, 0.5, 1.5], abs=1e-9)
+@pytest.mark.parametrize("form", ["a step on its own object", "a tracker incrementing itself"])
+def test_a_dt_step_with_no_suspender_builds_one_step_ahead_from_the_waits_entry(emitting, pld_ir, tmp_path, form):
+    """Equal to the release through frame 9; from frame 10, the wait's entry, the engine is one
+    step ahead (1.0 against the release's 0.9 there): Manim steps by zero at a play's first
+    frame, which the engine's meaning (one step a frame, zero steps no event) does not write."""
+    if form == "a step on its own object":
+        x, y = dot("x"), dot("y", (-2.0, -1.0, 0.0))
+        x.add_updater(move)
+        ev = golden.Evaluated(pld_ir, scene(x, y, timeline=Sequential(y.animate.shift(C.RIGHT), Wait(0.5))),
+                              tmp_path)
+        got = [x_of(ev, "x", k) for k in range(15)]
+    else:
+        t = tracker("t")
+        t.add_updater(lambda m, dt: m.increment_value(dt))
+        ev = golden.Evaluated(pld_ir, scene(t, timeline=Sequential(Wait(1), Wait(0.5))), tmp_path)
+        got = [ev.prop("t", "value", k)[0] for k in range(15)]
+    assert got[:10] == pytest.approx(_RELEASE_STEP[:10], abs=1e-9)
+    assert got[10] == pytest.approx(1.0, abs=1e-9) and _RELEASE_STEP[10] == 0.9
+    assert [g - r for g, r in zip(got[10:], _RELEASE_STEP[10:])] == pytest.approx([0.1] * 5, abs=1e-9)
 
 
-def test_a_tracker_incrementing_itself_builds(emitting, pld_ir, tmp_path):
-    t = tracker("t")
-    t.add_updater(lambda m, dt: m.increment_value(dt))
-    ev = golden.Evaluated(pld_ir, scene(t, timeline=Sequential(Wait(1), Wait(0.5))), tmp_path)
-    assert [ev.prop("t", "value", k)[0] for k in (0, 5, 15)] == pytest.approx([0.0, 0.5, 1.5], abs=1e-9)
+@pytest.mark.parametrize("form", ["a step on its own object", "a tracker incrementing itself"])
+def test_under_manims_frame_clock_the_dt_forms_are_refused(emitting, form):
+    """`Scene(frame_clock="manim")` refuses every updater (`updaters._refuse_frame_clock`):
+    this head writes no zero step, so these forms do not build there."""
+    if form == "a step on its own object":
+        x = dot("x")
+        x.add_updater(move)
+        s = scene(x, timeline=Sequential(Wait(1), Wait(0.5)), frame_clock="manim")
+    else:
+        t = tracker("t")
+        t.add_updater(lambda m, dt: m.increment_value(dt))
+        s = scene(t, timeline=Sequential(Wait(1), Wait(0.5)), frame_clock="manim")
+    with pytest.raises(updaters.UpdaterRefused, match=r"would run under Manim's frame clock \(frame_clock='manim'\), "
+                                                      r"whose zero steps"):
+        s.to_wire()
 
 
 def test_a_tracker_copying_another_no_updater_writes_builds(emitting, pld_ir, tmp_path):

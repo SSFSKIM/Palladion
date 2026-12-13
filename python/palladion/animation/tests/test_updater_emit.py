@@ -825,17 +825,18 @@ def test_an_updater_without_dt_that_draws_is_refused_by_clause_3(emitting):
     _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it draws a random value at ")
 
 
-def test_making_or_moving_a_generator_draws_nothing(emitting):
+def test_making_a_generator_in_a_step_is_refused_as_c_code_not_shown(emitting):
+    """Making, spawning or moving a generator draws nothing, but it calls `numpy.random`, C code
+    the trace cannot show gives the same value each frame: refused (clause 3), coarsely."""
     def step(m, dt):
         rng = np.random.default_rng(3)
         rng.spawn(1)
-        rng.bit_generator.jumped()
-        np.random.PCG64(1).advance(5)
         m.shift(C.RIGHT * dt)
 
     d = dot("d")
     d.add_updater(step)
-    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it calls numpy\.random\.\w+ at test_updater_emit\.py:\d+: "
+                                                         r"C code this build cannot show")
 
 
 def test_with_no_monitoring_tool_id_free_the_build_fails_by_name(emitting):
@@ -886,15 +887,16 @@ def test_a_draw_inside_a_library_function_is_refused_at_the_authors_call(emittin
              rf"it draws a random value at test_updater_emit\.py:{line} \(random\.choice\)")
 
 
-def test_reading_and_seeding_a_generator_draws_nothing(emitting):
+def test_reading_a_generators_state_in_a_step_is_refused_as_c_code_not_shown(emitting):
+    """Reading a generator's state draws nothing, but it is C code of `_random`, which the trace
+    cannot show gives the same value each frame: refused (clause 3), coarsely."""
     def step(m, dt):
         random.getstate()
-        np.random.default_rng(3).bit_generator.state  # noqa: B018 (a read)
         m.shift(C.RIGHT * dt)
 
     d = dot("d")
     d.add_updater(step)
-    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it calls random\.getstate at test_updater_emit\.py:\d+")
 
 
 def test_attach_and_remove_during_the_scene_are_items_of_the_timeline(emitting, steps, pld_ir, tmp_path):
@@ -2771,20 +2773,14 @@ def test_a_follower_of_a_value_an_updater_writes_is_refused_by_clause_4(suspendi
 @pytest.mark.parametrize("write", ["stateful", "stateless"])
 def test_a_succession_naming_the_object_inside_a_group_refuses_every_write(suspending, write):
     """`Succession(Wait(1), group=d)` inside an `AnimationGroup`: V3's read finds no suspender
-    of `d` there, the structural walk does. A stateful updater is clause 5's; a stateless one
-    is refused as a hold no read of this build places (outside the six clauses)."""
+    of `d` there, the structural walk does. A stateful updater is refused as stateful under a
+    suspender, a stateless one as a hold the lifecycle read does not cover: both clause 5."""
     d = dot("d")
     d.add_updater(mover() if write == "stateful" else _placing())
     s = scene(d, timeline=Sequential(Wait(0.5), AnimationGroup(Succession(Wait(1), group=d)), Wait(0.5)))
-    if write == "stateful":
-        _refused(s, 5)
-        return
-    with pytest.raises(updaters.Inadmissible, match=r"^the updater move, attached to <Dot key='d'> at .* is not "
-                                                    r"admitted: \w+ at .* names <Dot key='d'> inside a group or a "
-                                                    r"wrapper, where this build does not read whether or over what "
-                                                    r"span it holds") as got:
-        s.to_wire()
-    assert got.value.clause is None
+    _refused(s, 5, r"it is stateful" if write == "stateful" else
+             r"\w+ at .* names <Dot key='d'> inside a group or a wrapper, where the scene's lifecycle read does not "
+             r"say whether or over what span it holds")
 
 
 class _Targets:
@@ -3404,7 +3400,9 @@ def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
     while a step is being traced is a call in that thread's script, and is recorded. (Run
     through the trace itself: the admission refuses the events the step holds, clause 3.)"""
     d, other = dot("d"), dot("o")
-    started, finished, got = queue.SimpleQueue(), queue.SimpleQueue(), queue.SimpleQueue()
+    started, got = queue.SimpleQueue(), queue.SimpleQueue()
+    finished = threading.Lock()  # the step waits on a lock (`_thread`'s, C code the trace shows), not a queue's get
+    finished.acquire()
 
     def worker():
         started.get(timeout=30)
@@ -3413,12 +3411,12 @@ def test_a_verb_on_another_thread_while_a_trace_runs_is_not_refused(emitting):
             got.put(None)
         except Exception as e:  # noqa: BLE001 (the assertion names it)
             got.put(e)
-        finished.put(None)
+        finished.release()
 
     def step(m, dt):
         m.shift(C.RIGHT * dt)
         started.put(None)
-        finished.get(timeout=30)
+        finished.acquire(timeout=30)
 
     t = threading.Thread(target=worker)
     t.start()
