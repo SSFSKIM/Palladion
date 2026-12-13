@@ -15,16 +15,28 @@ point of `edge_to_fix` where it was; as in Manim, what was added to the number i
 dropped, and the new glyphs take the number's own paint.
 
 **A number given an expression** (a tracker's value, time, a runtime input, any F64
-`Expr`) shows the value at every frame (`following.py`); that waits for the glyph
-choice member of `AD9` and `K1.g`, and until both are on trunk the constructor and
-`set_value` raise saying so, at the author's line.
+`Expr`) is a following number (`following.py`): one equation whose composed source holds
+every glyph its slots can show, typeset once at build, and one glyph node per slot that
+draws the item its `Choice` selects where its `Translation` puts it, both expressions over
+`Tracker` registers. Its value is its value tracker (`value_tracker`), the one key of the
+value: `set_value` before the timeline writes the tracker's base, every animation of the
+value writes the tracker (`ChangeDecimalToValue`, `ChangingDecimal`, `.animate.set_value`;
+a constant subject becomes a following number at the author's line), and `get_value()`
+reads it. Given to the constructor, the expression is laid out as Manim's constructor lays
+out the value, at every frame; `set_value(expr)` on a constant keeps the critical point of
+`edge_to_fix`. Its members are its slots, in reading order (not Manim's characters of the
+current string); its box reads follow the value. A read of one slot, a turn or scale of
+one, a selection by TeX or term, `font_size`, a copy, a layout container's placement and a
+background rectangle are refused by name.
 
 Named differences from Manim 0.20.1:
 - a number keeps its turn and stretch across value changes: the new value is laid out
   in the number's own coordinates, where Manim rebuilds it upright and sizes it by
   its height;
 - `value_range=(lo, hi)` declares what a number that follows a value can show
-  (default |v| < 10^6, negatives included); outside it, the number shows a comparison
+  (default |v| < 10^6, negatives included, fewer integer slots where the decimal places
+  leave fewer than six of the 15), widened to a constant `set_value` and to the ends of an
+  animation of the value that are numbers; outside it, the number shows a comparison
   sign with all nines, or with the smallest value (`digits.py`). A constant shows its
   own digits, up to 15 with the decimal places;
 - `mob_class` other than `MathTex` (Manim's `Text` digits), complex values and NaN or
@@ -261,9 +273,12 @@ class DecimalNumber(SingleStringMathTex):
 
     def _following_format(self, cover=(), at_least: NumberFormat | None = None) -> NumberFormat:
         """The format of the following form: the slots `value_range` declares (default
-        |v| < 10^6 with negatives), widened to show each constant of `cover` (an
+        |v| < 10^6 with negatives, fewer integer slots where the decimal places leave fewer
+        than six of the 15), widened to show each constant of `cover` (an
         animation's ends) and to hold `at_least`'s."""
         int_slots, negatives = slots_for_range(self.value_range, self.num_decimal_places)
+        if self.value_range is None:  # the default range gives way to many decimal places
+            int_slots = max(1, min(int_slots, MAX_DIGITS - self.num_decimal_places))
         if at_least is not None:
             int_slots, negatives = max(int_slots, at_least.int_slots), negatives or at_least.negatives
         for c in cover:
@@ -664,6 +679,10 @@ class DecimalNumber(SingleStringMathTex):
             return self._follow.value
         where = f"{type(self).__name__} showing {self._describe()}: {what} rebuilds its characters when it starts, " \
                 "as Manim's set_value does, "
+        if self.include_background_rectangle:
+            raise NotImplementedError(where + "and a rectangle that follows the number's box is not built yet "
+                                      "(include_background_rectangle): make the number without it and put a "
+                                      "BackgroundRectangle of the widest value behind it")
         if self._foreign():
             raise NotImplementedError(where + f"which drops what was added to it ({self._foreign()[0]!r}): keep that "
                                       "beside the number in a VGroup")
