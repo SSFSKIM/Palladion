@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import importlib.util
 import os
+import re
 import sys
 from collections import Counter
 from pathlib import Path
@@ -109,10 +110,10 @@ def refusal(case) -> str | None:
     return None
 
 
-def judge(monkeypatch, R, case) -> tuple[tuple, tuple]:
+def judge(monkeypatch, R, case, info: dict | None = None) -> tuple[tuple, tuple]:
     """((spans verdict, detail), (calls verdict, detail)) for one case. A verdict is "equal", "unknown",
     "frame-count" (the page's item 5, counted apart), "refused" (the SDK refuses the scene: nothing is asked) or
-    "differs"."""
+    "differs". With `info`, `info["forms"]` is the run's `[(play form, x's label in it or None)]`."""
     refused = refusal(case)
     if refused is not None:
         why = ("refused", refused)
@@ -120,6 +121,8 @@ def judge(monkeypatch, R, case) -> tuple[tuple, tuple]:
     s, x, paths = build(case)
 
     def ask(c):
+        if info is not None:
+            info["forms"] = [(f, labels.get(id(x.node))) for f, labels in c.release_run().forms]
         return c.release_spans(x.node), c.release_calls(x)
 
     got, calls = asked(monkeypatch, s, ask)  # any exception here is the read's, and fails the case
@@ -144,7 +147,6 @@ def judge(monkeypatch, R, case) -> tuple[tuple, tuple]:
 
 def _short(why: str) -> str:
     """A reason without its source places, so equal reasons tally together."""
-    import re
 
     return re.sub(r" at (<string>|/\S+):\d+", "", why)
 
@@ -181,58 +183,124 @@ def test_the_grid_on_the_windows_route(monkeypatch, windows_route) -> None:
     assert not differs, f"{len(differs)} answers differ from the release"
 
 
+# -- the forms: the grid's own (the page's item 5; C3's consequence rule on read a17c742f) ------------------------
+# The conditions under which the read answers Unknown inside a form, each named from the compiled scene: a case
+# whose verdict is Unknown for one of these does not count against its forms (the read says Unknown there).
+SEPARATING = ("the release draws", "the scene-list model stops", "inside its release play",
+              "where the run begins no Succession member")
+
+
+def derive(monkeypatch, R) -> dict:
+    """`FORMS` from the grid, with no gate: every play form some case exercises with rows equal to the release's on
+    both spans and calls (the first such case), and each place in it where an equal case had x (the first such
+    case). A case that differs, or is Unknown for any reason outside `SEPARATING`, must then hold a form or a place
+    of x the table does not: else the forms could not keep it out, and the derivation fails."""
+    table: dict = {}
+    bad = []
+    with monkeypatch.context() as m:
+        m.setattr(RUN, "FORMS", RUN.EVERY_FORM)
+        for stem in R.STEMS:
+            for case in R.cases(stem):
+                info: dict = {}
+                (sv, sw), (cv, cw) = judge(monkeypatch, R, case, info)
+                if sv == "refused":
+                    continue
+                if sv == cv == "equal":
+                    for f, label in info["forms"]:
+                        entry = table.setdefault(f, (case["name"], {}))
+                        if label is not None:
+                            entry[1].setdefault(label, case["name"])
+                elif "differs" in (sv, cv) or not all(any(k in w for k in SEPARATING)
+                                                      for v, w in ((sv, sw), (cv, cw)) if v != "equal"):
+                    bad.append((case["name"], info.get("forms", []), sw or cw))
+    kept = [(n, w) for n, forms, w in bad  # no forms: the scene is outside them, Unknown with the gate too
+            if forms and all(f in table and (label is None or label in table[f][1]) for f, label in forms)]
+    assert not kept, f"cases the forms cannot keep out: {kept[:10]}"
+    return table
+
+
+def _write(table: dict) -> None:
+    import pprint
+
+    from palladion.timeline import release_forms
+
+    path = Path(release_forms.__file__)
+    text = path.read_text()
+    head = text[:text.index("FORMS: dict = ")]
+    path.write_text(head + "FORMS: dict = " + pprint.pformat(table, width=118, sort_dicts=True) + "\n")
+
+
+def test_the_forms_are_the_grids_own(monkeypatch, needs_solver) -> None:
+    """`FORMS` is what the grid derives (`derive`); PALLADION_WRITE_FORMS=1 rewrites it from the grid."""
+    table = derive(monkeypatch, _grid())
+    if os.environ.get("PALLADION_WRITE_FORMS"):
+        _write(table)
+    assert RUN.FORMS == table, (set(RUN.FORMS) ^ set(table))
+
+
+def test_each_form_names_a_golden_case_the_read_answers_equal(monkeypatch, needs_solver) -> None:
+    """C3's point 2 as the forms' own check: each form's named case, and each place's, is a grid case that plays that
+    form (with x at that place) and on which the gated read equals the release on spans and calls; an emptied or
+    narrowed table fails here, where a test that only counts differences would pass."""
+    R = _grid()
+    assert RUN.FORMS, "the forms are empty"
+    by_name = {c["name"]: c for st in R.STEMS for c in R.cases(st)}
+    seen: dict = {}
+
+    def judged(name):
+        if name not in seen:
+            info: dict = {}
+            verdicts = judge(monkeypatch, R, by_name[name], info)
+            seen[name] = (verdicts, info.get("forms", []))
+        return seen[name]
+
+    for f, (name, places) in RUN.FORMS.items():
+        for case, label in [(name, None), *((c, lab) for lab, c in places.items())]:
+            ((sv, sw), (cv, cw)), forms = judged(case)
+            assert (sv, cv) == ("equal", "equal"), (f, case, sw, cw)
+            assert any(g == f and (label is None or got == label) for g, got in forms), (f, case, label, forms)
+
+
 def test_a_failure_of_the_read_fails_the_case(monkeypatch) -> None:
-    """Read a17c742f, finding 8: a valid scene whose read raises is not counted as the SDK's refusal."""
+    """Read a17c742f, finding 8; C3's I2: a valid scene whose read raises, a ValueError included, is not counted as
+    the SDK's refusal."""
     case = {"name": "Wait alone", "plays": [["Wait(1)"]], "add": ["x"], "fps": 10}
 
     def broken(compiler):
-        raise RuntimeError("the read failed")
+        raise ValueError("Wait(frozen_frame=True) " + FROZEN)
 
     monkeypatch.setattr(RUN, "run", broken)
-    with pytest.raises(RuntimeError, match="the read failed"):
+    with pytest.raises(ValueError, match="frozen_frame"):
         judge(monkeypatch, None, case)
+
+
+def test_an_unrelated_compile_refusal_fails_the_case(monkeypatch) -> None:
+    """C3's I2: a ValueError of the compile that is not the default clock's frozen-wait refusal fails the case, even
+    on a case whose text writes frozen_frame, and even where its message starts as that refusal's does."""
+    case = {"name": "frozen", "plays": [["Wait(1, frozen_frame=True)"]], "add": ["x"], "fps": 10}
+    for message in ("an unrelated refusal", "Wait(frozen_frame=True) is out of range"):
+        def refuse(self, *a, message=message, **k):
+            raise ValueError(message)
+
+        with monkeypatch.context() as m:
+            m.setattr(TL.Scene, "to_wire", refuse)
+            with pytest.raises(ValueError, match=re.escape(message)):
+                judge(monkeypatch, None, case)
+
+
+def test_a_frozen_wait_is_refused_and_asks_nothing(monkeypatch) -> None:
+    """C3's I2: the real frozen-wait refusal, through `judge`, counts as refused on both verdicts, and no read is
+    made: neither the probe nor the run is called."""
+    case = {"name": "frozen", "plays": [["Wait(1, frozen_frame=True)"]], "add": ["x"], "fps": 10}
+    probed: list = []
+    monkeypatch.setattr(sys.modules[__name__], "asked", lambda *a, **k: probed.append(a))
+    monkeypatch.setattr(RUN, "run", lambda c: probed.append(c))
+    (sv, sw), (cv, cw) = judge(monkeypatch, None, case)
+    assert (sv, cv) == ("refused", "refused") and sw.startswith("ValueError: Wait(frozen_frame=True)")
+    assert probed == []
 
 
 def test_a_refusal_is_the_compiles_own() -> None:
     case = {"name": "frozen", "plays": [["Wait(1, frozen_frame=True)"]], "add": ["x"], "fps": 10}
     assert refusal(case).startswith("ValueError: Wait(frozen_frame=True)")
     assert refusal({**case, "plays": [["Wait(1)"]]}) is None
-
-
-# For each class the admission names, a grid case that plays it and on which the read equals the release, spans and
-# calls both: an emptied or narrowed admission fails here, where a test that only counts differences would pass.
-# (case name, a token of the case's text naming the class, the calls verdict the case is held to)
-NAMED = {
-    "palladion.timeline.animation.Wait": ("H bare d=1 | step", "Wait(", "equal"),
-    "palladion.animation.indication.Indicate": ("Indicate top-level 1.5 s | stroke", "Indicate(", "equal"),
-    "palladion.animation.fading.FadeIn": ("FadeIn top-level 1.5 s | step", "FadeIn(", "equal"),
-    "palladion.animation.fading.FadeOut": ("FadeOut top-level 1.5 s | step", "FadeOut(", "equal"),
-    "palladion.mobject.animate.AnimationBuilder": (".animate top-level 1.5 s | stroke", ".animate(", "equal"),
-    "palladion.timeline.composition.AnimationGroup": ("H bare d=1 | step", "AnimationGroup(", "equal"),
-    "palladion.timeline.composition.Succession": ("H Succession first d=1 | step", "Succession(", "equal"),
-    "palladion.timeline.composition.LaggedStart": ("1 LaggedStart, H staggered d=1 | step", "LaggedStart(", "equal"),
-    # the scene-list model does not play LaggedStartMap, so no grid case answers the calls on x; its copies are
-    # held to the release (the calls verdict is reached only after they compare equal), and its flag; the release
-    # record has no LaggedStartMap run
-    "palladion.timeline.composition.LaggedStartMap": (
-        "1 LaggedStartMap of Indicate over VGroup(x, z) d=1 | step", "LaggedStartMap(",
-        "unknown: original: the scene-list model stops (LaggedStartMap"),
-    # the root Sequential of plays; a Sequential below a play is not on the grid (it writes Succession), and is held
-    # by the release record's r3, r3b, r7, r8a, r8b, r9a, r9b and read-2b
-    "palladion.timeline.animation.Sequential": ("H bare d=1 ; L bare d=1 | step", None, "equal"),
-    "palladion.timeline.animation.Parallel": ("H bare d=1 + L bare d=1 | step", None, "equal"),
-}
-
-
-def test_every_admitted_class_has_a_grid_case_the_read_answers_equal(monkeypatch, needs_solver) -> None:
-    R = _grid()
-    assert set(NAMED) == set(RUN.ADMISSION), set(NAMED) ^ set(RUN.ADMISSION)
-    by_name = {c["name"]: c for st in R.STEMS for c in R.cases(st)}
-    for path, (name, token, calls_verdict) in NAMED.items():
-        case = by_name[name]
-        if token is not None:
-            assert any(token in t for p in case["plays"] for t in p), (path, name)
-        (spans, sw), (calls, cw) = judge(monkeypatch, R, case)
-        assert spans == "equal", (path, name, sw)
-        got = calls if calls == "equal" else f"{calls}: {cw}"
-        assert got.startswith(calls_verdict), (path, name, got)

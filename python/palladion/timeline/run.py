@@ -1,44 +1,46 @@
 """The play's run, its event half (C3 `AD18` §3.1, pulled forward by the release-spans page).
 
-The compile runs the pinned release's play loop once over the timeline's root children, each a play, on the frames
-the build's solve gives them (`AD18` B3), and records what the release does to each object's suspension flag and to
-the animations' starting copies: begins, finishes, suspends, resumes, copies made and copies called. Its first
-output is `Compiler.release_spans` (the release-spans page, `docs/doperpowers/plans/2026-12-13-p1-c3-v3-release-
-spans.md`): the frames on which the release's flag holds a node at the scene's update pass. `Compiler.release_calls`
-joins the flag with where the scene's list holds the object (`Compiler.on_lists`, `AD17`'s model) and with the
-copies' call frames; `Compiler.release_parity` sets the flag against `suspension_spans`. Stage 1 of `AD18` adds the
-list half to the same run.
+The compile runs the pinned release's play loop once over the timeline's root children, each a play, and records what
+the release does to each object's suspension flag and to the animations' starting copies: begins, finishes, suspends,
+resumes, copies made and copies called. Its first output is `Compiler.release_spans` (the release-spans page,
+`docs/doperpowers/plans/2026-12-13-p1-c3-v3-release-spans.md`): the frames on which the release's flag holds a node at
+the scene's update pass. `Compiler.release_calls` joins the flag with where the scene's list holds the object
+(`Compiler.on_lists`, `AD17`'s model) and with the copies' call frames; `Compiler.release_parity` sets the flag against
+`suspension_spans`. Stage 1 of `AD18` adds the list half to the same run.
 
 The control flow is a port of the release's methods, executed on concrete numbers (`AD18` B2): `Scene.begin_animations`,
 `play_internal`'s loop and its finish pass, `Scene.update_to_time`; `Animation.begin`, `finish` and `update_mobjects`;
 `suspend_updating` and `resume_updating`; `AnimationGroup`'s and `Succession`'s `begin`, `interpolate`, `finish`,
 `update_mobjects` and `next_animation` (`manim/animation/composition.py`, CE 0.20.1), in float64 as the release
 computes them. A play's frames are its solved frames: its begin pass at its first, frame j of its loop at its first
-plus j, its finish pass at its end. Inside one play the run does the release's per-frame arithmetic and nothing else.
+plus j, its finish pass at its end. A play that is a `Parallel` plays its items as top-level animations, any other is
+one; below them a `Sequential` is a `Succession` and a `Parallel` an `AnimationGroup`, both structural.
 
-How the timeline is the release's (`AD18` §3.6): the root children are plays (a `Sequential` reached only through
-`Sequential`s from the root is flattened); a play that is a `Parallel` plays its items as top-level animations, any
-other is one; below them a `Sequential` is a `Succession` and a `Parallel` an `AnimationGroup`, both structural (no
-group of their own, no suspension), and the SDK's `AnimationGroup`, `Succession`, `LaggedStart` and `LaggedStartMap`
-are the release's. A play whose times no Manim script can write (an anchor, an elastic length, a narration) runs on
-its solved events (the page's item 4): each item's length is its solved one, and an item that starts after the item
-before it ends, or after its `Parallel` starts, waits the solved difference first, as `Succession(Wait(d), item)`.
-
-The run answers concretely only through what `ADMISSION` names (the page's item 5, as C3 ruled on read a17c742f,
-2026-12-13): each name is backed by recorded runs of the pinned release or by `V10`'s grid, with the conditions under
-which they back it (`_admit`). Everything else is `Unknown`, with its reason: an item, wrapper, composition or
-condition the admission does not name, for every object its play reaches (`_operands`) over the whole scene; a play
-whose solved frame count differs from the release's, the same; a play boundary the windows route does not prove, or
-`frame_clock="manim"`, for every object; and for `release_calls`' calls on the object, where the scene-list model
-stops or places an edge inside the release's play. A proven play's first frame stays a dt-0 frame for every object,
-whether or not its animations are answered.
+The forms (the page's item 5; C3's consequence rule on read a17c742f, 2026-12-13). The run is a pinned skeleton that
+answers the grid's forms: it answers concretely only for a scene whose every play is a composition `V10`'s release-
+parity goldens exercise with rows equal to the release's on both spans and calls (`FORMS`, in `release_forms.py`,
+derived from the grid by `test_release_spans_grid.py`), and only for an object standing where the grid's tracked object
+x stood in an equal case. A play's form (`_Former`) names each item by its class object (`type(item) is cls`, never a
+name), with the parameters that change what the release begins, suspends, copies or lists: a leaf's flags and
+subjects, a group's `group=`, given run time, lag ratio and rate function, the members in order, and each object by
+its place in the play, its shape (one node, or a group of nodes) and whether the scene's list holds it at the play's
+begin. Lengths and the frame rate are not in it: the run does the release's float64 arithmetic on them, and a play
+whose frame count is not the release's is caught by that arithmetic. The structure classes go through the same check
+as the leaves and groups: the root must be a `Sequential` as authored, each of its items is one play as authored (a
+nested `Sequential` is not flattened into plays), and a wrapper (an item the compile plays through a stand-in) is
+refused as authored, before any stand-in. Anything else is `Unknown` for every object on the scene, with its reason:
+a class, wrapper, pin, elastic length or form no golden exercises with equal rows; a play whose solved frame count
+differs from the release's; a play boundary the windows route does not prove; `frame_clock="manim"`; and, object by
+object, a place in a form where no equal case had x. `release_calls` is also `Unknown` for a handle with no node of its
+own, and for its calls on the object where the scene-list model stops or places an edge inside the release's play.
+A proven play's first frame is a dt-0 frame for every object.
 
 Not modelled here, and not part of the flag: the zero-step calls of a resume (each level calls its subtree again,
 `AD18` §3.1 step 3) and the after-loop and wait-entry rounds (a play's first update is: its frame is in `firsts`),
 how many copies an animation calls (a `Transform` calls three; the run records the frames), and the updaters' own
-calls. An `.animate`'s copies are answered only where it is a play's own member beginning on a live object (the
-shapes V10's grid pins): the release also calls the target it copied at construction, with the flags its object had
-then, which the run does not model."""
+calls. An `.animate`'s target, copied at construction with the flags its object had then, is called by the release
+beside the starting copy; the run models the starting copy alone, so an `.animate`'s copies are answered only where
+its form is one the grid holds equal (C3's counter-scene `animate-target-hand-suspended` in the record is why)."""
 
 from __future__ import annotations
 
@@ -48,102 +50,151 @@ from typing import NamedTuple
 import numpy as np
 
 from . import solve
-from .animation import Animation, Parallel, Sequential, played
+from .animation import Parallel, Sequential, played
 from .composition import AnimationGroup, Succession
-
-# -- the admission (C3's ruling on read a17c742f, 2026-12-13) ------------------------------------------------------
-# The run answers concretely only through what this table names, by exact class: a leaf, a group or a timeline
-# structure it ports, each backed by recorded runs of the pinned release, and each with the conditions under which
-# that backing holds (`_admit`). Anything else, a class not named, a subclass of one named, a wrapper (an item the
-# compile plays through a stand-in), a named class outside its conditions, answers `Unknown` with its reason for
-# everything the release could touch through it: every object of its play (its operands, the members of every group
-# it sits in, by `_operands`), over the whole scene; where it puts a play boundary in doubt, every object. An entry
-# is added only with the runs that back it; a shape a read finds the port wrong on is taken out, not ported.
-#
-# A pin (`.at`, `.until`) on an admitted item, and any play no Manim script can write, runs on its solved events (the
-# page's item 4): `Wait`-led branches, backed by the suspension runs 9a and 9b and the release-spans runs
-# `v5-pinned-dropped` and `trunk-hole`.
-ADMISSION = {
-    # leaves: (role, the runs that back it)
-    "palladion.timeline.animation.Wait": ("leaf", "every suspension and release-spans run; V10's grid"),
-    "palladion.animation.indication.Indicate": ("leaf", "V10's grid (L in every wrap, forms 1, 3, 7, 9, 9w), the "
-                                                "exemption golden; the release-spans runs live-*, nested-*"),
-    "palladion.animation.fading.FadeIn": ("leaf", "V10's grid (form 4) and exemption golden; release-spans "
-                                          "fadein-group"),
-    "palladion.animation.fading.FadeOut": ("leaf", "V10's exemption golden"),
-    "palladion.mobject.animate.AnimationBuilder": ("leaf", "V10's grid (M in every wrap, form 2 on x, 9w), the "
-                                                   "exemption golden's .animate; its copies only as a play's own "
-                                                   "member beginning on a live object (read a17c742f, finding 1)"),
-    # groups
-    "palladion.timeline.composition.AnimationGroup": ("group", "the suspension runs (every holder), V10's grid (in a "
-                                                      "group, H, forms 4, 7, 9, 9w); release-spans nested-*"),
-    "palladion.timeline.composition.Succession": ("group", "the suspension runs 2, 3, 6, 8; V10's grid (Succession "
-                                                  "first and last, forms 7, 9, 9w); release-spans succession-*"),
-    "palladion.timeline.composition.LaggedStart": ("group", "V10's grid (form 1); the suspension run 4"),
-    "palladion.timeline.composition.LaggedStartMap": ("group", "V10's grid (form 1, over VGroup(x, z))"),
-    # timeline structure
-    "palladion.timeline.animation.Sequential": ("structure", "the root's plays; a branch below a play: the "
-                                                "suspension runs 3, 3b, 7, 8, 9"),
-    "palladion.timeline.animation.Parallel": ("structure", "a play of several members: the suspension runs, V10's "
-                                              "grid; a group below a play: the suspension run 7"),
-}
-# What an admitted leaf's flags must be, as each backing run has them: (introducer, remover, suspend_mobject_updating).
-LEAF_FLAGS = {
-    "palladion.animation.indication.Indicate": (False, False, True),
-    "palladion.animation.fading.FadeIn": (True, False, True),
-    "palladion.animation.fading.FadeOut": (False, True, True),
-    "palladion.mobject.animate.AnimationBuilder": (False, False, True),
-}
+from .release_forms import FORMS
 
 
-def _name(x) -> str:
-    t = type(x)
-    return f"{t.__module__}.{t.__qualname__}"
+# -- the forms ------------------------------------------------------------------------------------------------------
+def _kinds() -> dict:
+    """Each class a form can name, by class object: a subclass, an alias or a class of the same name is not one."""
+    got = globals().get("_KINDS")
+    if got is None:
+        from palladion.animation.fading import FadeIn, FadeOut
+        from palladion.animation.indication import Indicate
+        from palladion.mobject.animate import AnimationBuilder
+
+        from .animation import Wait
+        from .composition import LaggedStart, LaggedStartMap
+
+        got = globals()["_KINDS"] = {
+            Wait: "Wait", Indicate: "Indicate", FadeIn: "FadeIn", FadeOut: "FadeOut", AnimationBuilder: ".animate",
+            AnimationGroup: "AnimationGroup", Succession: "Succession", LaggedStart: "LaggedStart",
+            LaggedStartMap: "LaggedStartMap", Sequential: "Sequential", Parallel: "Parallel"}
+    return got
 
 
-def _admit(x) -> str | None:
-    """Why the run does not answer through the SDK item `x` as written (None: it does): `x` itself, not what it
-    stands for (a wrapper is not admitted)."""
-    from palladion.rate import linear
+class _Every:
+    """The forms with no gate: every form, every place (for deriving `FORMS` from the grid)."""
 
-    what = type(x).__name__
-    if played(x) is not x:
-        return f"{what} is played through a stand-in (a wrapper), which no recorded run admits (AD18 B7)"
-    entry = ADMISSION.get(_name(x))
-    if entry is None:
-        return (f"{what}'s phases are not admitted: no recorded run of the pinned release pins what its begin, "
-                "finish and copies do (AD18 B7)")
-    role = entry[0]
-    if role == "structure":
-        return None
-    if role == "group":
-        if x.rate_func is not linear:
-            return f"{what} has a rate function other than linear, which no recorded run admits"
-        if not isinstance(x.lag_ratio, int | float) or isinstance(x.lag_ratio, bool):
-            return f"{what}'s lag_ratio is not a number"
-        if not getattr(x, "suspend_mobject_updating", True):
-            return f"{what} does not suspend its group, which no recorded run admits"
-        if x.length[0] != "fixed" or not float(x.length[1]) > 0 or not float(x.max_end_time) > 0:
-            return f"{what} runs for no time, whose clock no recorded run admits (read a17c742f, finding 6)"
-        if any(m.length[0] != "fixed" or not float(m.length[1]) > 0 for m in x.animations):
-            return f"{what} has a member that runs for no time, whose clock no recorded run admits"
-        return None
-    if role == "leaf":
-        if _name(x) == "palladion.timeline.animation.Wait":
+    class _All:
+        def __contains__(self, label) -> bool:
+            return True
+
+    def get(self, form, default=None):
+        return ("", self._All())
+
+
+EVERY_FORM = _Every()
+
+
+def _letter(i: int) -> str:
+    return "abcdefghijklmnopqrstuvwxyz"[i] if i < 26 else f"o{i}"
+
+
+class _Former:
+    """The forms of a scene's plays, in order: each play's form string and its places (node id -> the label of the
+    object standing there). Raises `_Unknowable` naming the first item no form can hold."""
+
+    def __init__(self, compiler, r):
+        from palladion.mobject.handle import Mobject
+
+        self.c, self.r, self.Mobject = compiler, r, Mobject
+        s = compiler.s
+        try:
+            listed = r.family(list(s._handles), "the scene's list")
+            handles = [h for h in [*s._handles, *s._timeline_handles()] if isinstance(h, Mobject)]
+            self.inner = {n for h in handles if h.node is not None for n in r.family([h], "a handle") - {id(h.node)}}
+        except Exception as e:  # noqa: BLE001 - fail closed: a family the SDK cannot name
+            raise _Unknowable(f"the scene's objects' families cannot be named ({type(e).__name__}: {e})") from e
+        self.state = dict.fromkeys(listed, "+")  # node id -> on the scene's list at the next play's begin: + - ?
+
+    def plays(self) -> list:
+        root = self.c.root_item
+        if root is None:
+            raise _Unknowable("the scene has no timeline, and every golden's is a Sequential of plays")
+        self.refuse_as_authored(root)
+        if type(root) is not Sequential:
+            raise _Unknowable(f"the timeline's root is {type(root).__name__}, and every golden's is a Sequential of "
+                              "plays")
+        if self.c.s.narrations:
+            raise _Unknowable("the scene has narration, which no golden exercises")
+        out = []
+        for p in root.items:
+            self.labels, self.touched = {}, {}
+            f = self.form(p)
+            out.append((p, f, self.labels))
+            for nid, how in self.touched.items():  # the list after the play, as its leaves leave it
+                self.state[nid] = "?" if "out" in how and len(how) > 1 else "-" if "out" in how else "+"
+        return out
+
+    def refuse_as_authored(self, x) -> None:
+        what = type(x).__name__
+        if played(x) is not x:
+            raise _Unknowable(f"{what} at {_line(x)} is a wrapper: the compile plays it through a stand-in "
+                              f"({type(played(x)).__name__}), and no golden exercises a wrapper")
+        if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None:
+            raise _Unknowable(f"{what} at {_line(x)} is pinned (.at or .until), and no golden exercises a pinned item")
+
+    def form(self, x) -> str:
+        from palladion.rate import linear
+
+        what = type(x).__name__
+        self.refuse_as_authored(x)
+        kind = _kinds().get(type(x))
+        if kind is None:
+            raise _Unknowable(f"{what} at {_line(x)}: no golden exercises this class (a form names a class by the "
+                              "class itself, not by its name)")
+        if kind in ("Sequential", "Parallel"):
+            return f"{kind}[" + ", ".join(self.form(c) for c in x.items) + "]"
+        if x.length[0] != "fixed":
+            raise _Unknowable(f"{what} at {_line(x)} has an elastic length, which no golden exercises")
+        if not float(x.length[1]) > 0:
+            raise _Unknowable(f"{what} at {_line(x)} runs for no time, which no golden exercises")
+        if isinstance(x, AnimationGroup):
+            lag = x.lag_ratio
+            if not isinstance(lag, int | float) or isinstance(lag, bool):
+                raise _Unknowable(f"{what} at {_line(x)}: its lag_ratio is not a number")
+            group = "-" if x.group is None else self.obj(x.group, what, "on")
+            given = "given" if getattr(x, "_run_time_given", True) else "own"
+            rate = "linear" if x.rate_func is linear else f"rate {getattr(x.rate_func, '__qualname__', '?')}"
+            held = "" if getattr(x, "suspend_mobject_updating", True) else ", unsuspended"
+            members = ", ".join(self.form(m) for m in x.animations)
+            return f"{kind}(group {group}, run_time {given}, lag_ratio {float(lag)!r}, {rate}{held})[{members}]"
+        if kind == "Wait":
             if getattr(x, "frozen_frame", None) is not None:
-                return "Wait(frozen_frame=...) is Manim's frame clock's alone"
-            return None
-        flags = (bool(getattr(x, "introducer", False)), bool(getattr(x, "remover", False)),
-                 bool(getattr(x, "suspend_mobject_updating", True)))
-        if flags != LEAF_FLAGS[_name(x)]:
-            return (f"{what} with introducer, remover, suspend_mobject_updating = {flags}, which no recorded run "
-                    "admits")
+                raise _Unknowable(f"Wait(frozen_frame=...) at {_line(x)} is Manim's frame clock's alone")
+            return "Wait"
+        intro, remove = bool(getattr(x, "introducer", False)), bool(getattr(x, "remover", False))
+        flags = ("i" if intro else "") + ("r" if remove else "") + \
+            ("s" if getattr(x, "suspend_mobject_updating", True) else "")
         if getattr(x, "_edits_family", False) or getattr(x, "_layout_calls", None):
-            return f"{what} edits its object's family or pose in a container, which the run does not model"
-        if x.length[0] == "fixed" and not float(x.length[1]) > 0:
-            return f"{what} runs for no time, whose clock no recorded run admits (read a17c742f, finding 6)"
-        return None
-    return f"internal: {what} has an admission role {role!r}"
+            flags += ", edits its family"
+        how = "out" if remove else "in" if intro else "on"
+        subjects = ", ".join(self.obj(h, what, how) for h in x._grouped_mobjects())
+        return f"{kind}({subjects} | {flags})"
+
+    def obj(self, h, what: str, how: str) -> str:
+        """An object's token: a group of nodes as `G(...)` of its members; a node as its label in the play, `+` `-`
+        or `?` (on the scene's list at the play's begin), and `^n` where its family is not the node alone or the node
+        sits in another handle's family."""
+        if not isinstance(h, self.Mobject):
+            raise _Unknowable(f"{what} holds {type(h).__name__}, which is not a mobject")
+        if h.node is None:
+            return "G(" + ", ".join(self.obj(m, what, how) for m in (getattr(h, "submobjects", None) or ())) + ")"
+        try:
+            fam = self.r.family([h], what)
+        except Exception as e:  # noqa: BLE001 - fail closed: a family the SDK cannot name
+            raise _Unknowable(f"{type(h).__name__}'s family cannot be named ({type(e).__name__})") from e
+        nid = id(h.node)
+        label = self.labels.get(nid)
+        if label is None:
+            label = _letter(len({v for v in self.labels.values()}))
+        for n in fam:
+            self.labels.setdefault(n, label)
+            self.touched.setdefault(n, set()).add(how)
+        odd = "" if len(fam) == 1 and nid not in self.inner else f"^{len(fam)}"
+        return f"{label}{self.state.get(nid, '-')}{odd}"
 
 
 @dataclass(frozen=True)
@@ -174,13 +225,13 @@ class Run:
     """The run's output: its events in the release's order, and the `Unknown` each node's answer is, where it is."""
 
     events: list = field(default_factory=list)
-    unknown: dict = field(default_factory=dict)  # node id -> Unknown
-    everything: Unknown | None = None  # an Unknown for every node (Manim's frame clock)
+    unknown: dict = field(default_factory=dict)  # node id -> Unknown, where no equal case had x at its place
+    everything: Unknown | None = None  # an Unknown for every node (the scene outside the forms, Manim's clock, ...)
     firsts: frozenset = frozenset()  # each play's first frame, where the release's every call has dt 0
     begun: dict = field(default_factory=dict)  # id(item) -> the frame of its first begin
     setups: dict = field(default_factory=dict)  # id(item) -> the frame a Succession's hand-off began it
     plays: dict = field(default_factory=dict)  # id(root child) -> its (first frame, end frame), every proven play
-    copies_unknown: dict = field(default_factory=dict)  # node id -> Unknown, for its copies' calls alone
+    forms: list = field(default_factory=list)  # each play's (form, {node id: its label}), as `_Former` gives them
 
     def spans(self, node) -> list | Unknown:
         """`[(start_frame, end_frame, opener, closer)]`: the maximal runs of frames on which the flag holds `node` at
@@ -230,7 +281,7 @@ class Run:
         (`Animation.update_mobjects`, before the frame's `interpolate`), or the node's `Unknown`."""
         if self.everything is not None:
             return self.everything
-        got = self.unknown.get(id(node)) or self.copies_unknown.get(id(node))
+        got = self.unknown.get(id(node))
         if got is not None:
             return got
         index = self.__dict__.get("_copies")
@@ -259,6 +310,10 @@ class Calls:
 def calls(compiler, run: Run, handle) -> Calls:
     """`Compiler.release_calls`' answer for `handle` from the compile's run."""
     node = handle.node
+    if node is None:
+        why = Unknown(f"{type(handle).__name__} has no node of its own: the release calls a group's own updaters "
+                      "beside its members', which the run does not follow (ask for a member)")
+        return Calls(why, why, run.firsts)
     copies = run.copy_frames(node)
     flag = run.spans(node)
     if isinstance(flag, Unknown):
@@ -344,6 +399,7 @@ class _Unknowable(Exception):
         self.reason = reason
 
 
+
 # -- the release's animations, ported ----------------------------------------------------------------------------
 class _A:
     """`Animation`: begin makes the starting copy, then suspends its object's family; finish resumes it."""
@@ -356,22 +412,6 @@ class _A:
     def begin(self) -> None:
         if self.copy:  # create_starting_mobject: a copy of the object as it is, its flags with it
             self.copy_live = frozenset(n for n in self.family if not self.r.flag.get(n, False))
-            if _name(self.sdk) == "palladion.mobject.animate.AnimationBuilder":
-                # `.animate` copied its target at construction, with the flags its object had then, and the release
-                # calls that target beside the starting copy: the run answers its copies only in the shapes V10's grid
-                # pins, a play's own member beginning on a live object (read a17c742f, finding 1; C3's counter-scene
-                # `animate-target-hand-suspended`); elsewhere they are Unknown
-                why = None
-                if not getattr(self, "top", False):
-                    why = "is not a play's own member, the only place recorded runs pin an .animate's copies"
-                elif self.copy_live != self.family:
-                    why = "begins while its object is suspended"
-                if why is not None:
-                    for n in self.family:
-                        self.r.copies_unknown.setdefault(n, Unknown(
-                            f"{type(self.sdk).__name__} at {_line(self.sdk)} {why}: the release also calls the target "
-                            "it copied at construction, with the flags its object had then, which the run does not "
-                            "model"))
             self.r.emit("copy_made", self.sdk, self.copy_live)
         self.r.emit("begin", self.sdk)
         if self.suspend:
@@ -512,10 +552,11 @@ class _Succession(_Group):
             self.active.interpolate((cur - self.active_start) / rt if rt != 0.0 else 1.0)
 
 
+
+
 # -- the runner ---------------------------------------------------------------------------------------------------
 class _Runner:
     def __init__(self, compiler):
-
         self.c = compiler
         self.flag: dict = {}
         self.events: list = []
@@ -526,7 +567,6 @@ class _Runner:
         self.firsts: set = set()
         self.setups: dict = {}
         self.plays: dict = {}
-        self.copies_unknown: dict = {}
 
     # the flag
     def emit(self, kind, item, nodes=frozenset(), changed=frozenset()) -> None:
@@ -578,96 +618,51 @@ class _Runner:
     def mobject_of(self, a) -> list:
         """The release's `mobject` of `a` as a member of a group: a group's own group, a structural group's none, a
         leaf's (`_grouped_mobjects`)."""
-        a = played(a)
         if isinstance(a, (Sequential, Parallel)):
             return []
         if isinstance(a, AnimationGroup):
             if a.group is not None:
                 return [a.group]
-            return [m for x in a.animations if not _introduces(played(x)) for m in self.mobject_of(x)]
+            return [m for x in a.animations if not _introduces(x) for m in self.mobject_of(x)]
         return list(a._grouped_mobjects())
 
-    def build(self, x, solved: bool):
-        """The release's animation for the SDK item `x`, which the admission must name as written (`_admit`). With
-        `solved`, structural items and leaves take their solved lengths, and an item that starts after its place waits
-        the difference first (the page's item 4)."""
-        why = _admit(x)
-        if why is not None:
-            raise _Unknowable(why)
+    def build(self, x):
+        """The release's animation for the SDK item `x`, as authored (its form is one `FORMS` holds)."""
+        from palladion.rate import linear
+
         name = type(x).__name__
         if isinstance(x, Sequential):
-            members = []
-            prev_end = self.at(x, "start") if solved else None
-            for c in x.items:
-                m = self.build(c, solved)
-                if solved:
-                    gap = self.at(c, "start") - prev_end
-                    if gap < 0:
-                        raise _Unknowable(f"{type(c).__name__} starts before the item before it ends (solved frames)")
-                    if gap > 0:
-                        members.append(_Wait(self, None, gap * self.T))
-                    prev_end = self.at(c, "end")
-                members.append(m)
-            from palladion.rate import linear
-
-            return _Succession(self, x, members, linear, 1.0, None)
+            return _Succession(self, x, [self.build(c) for c in x.items], linear, 1.0, None)
         if isinstance(x, Parallel):
-            from palladion.rate import linear
-
-            return _Group(self, x, [self.delayed(c, x, solved) for c in x.items], frozenset(), False, linear, 0.0, None)
-        if isinstance(x, AnimationGroup):  # composition groups: the release's own timings, always fixed
-            members = [self.build(m, False) for m in x.animations]
+            return _Group(self, x, [self.build(c) for c in x.items], frozenset(), False, linear, 0.0, None)
+        if isinstance(x, AnimationGroup):  # composition groups: the release's own timings
+            members = [self.build(m) for m in x.animations]
             given = x.run_time if getattr(x, "_run_time_given", True) else None
             if isinstance(x, Succession):
                 return _Succession(self, x, members, x.rate_func, float(x.lag_ratio),
                                    None if given is None else float(given))
             return _Group(self, x, members, self.family(self.mobject_of(x), name), True, x.rate_func,
                           float(x.lag_ratio), None if given is None else float(given))
-        rt = (self.at(x, "end") - self.at(x, "start")) * self.T if solved else _release_run_time(x)
-        if not rt > 0:
-            raise _Unknowable(f"{name} runs for no time here, whose clock no recorded run admits (read a17c742f, "
-                              "finding 6)")
+        rt = _release_run_time(x)
         if name == "Wait":
             return _Wait(self, x, rt)
-        # its object's family, which its starting copy copies; its begin suspends it (LEAF_FLAGS)
-        return _A(self, x, rt, self.family(x._grouped_mobjects(), name), True)
-
-    def delayed(self, c, parent, solved: bool):
-        m = self.build(c, solved)
-        if not solved:
-            return m
-        d = self.at(c, "start") - self.at(parent, "start")
-        if d < 0:
-            raise _Unknowable(f"{type(c).__name__} starts before its Parallel (solved frames)")
-        if d == 0:
-            return m
-        from palladion.rate import linear
-
-        return _Succession(self, None, [_Wait(self, None, d * self.T), m], linear, 1.0, None)
+        # its object's family, which its starting copy copies; its begin suspends it
+        return _A(self, x, rt, self.family(x._grouped_mobjects(), name), bool(getattr(x, "suspend_mobject_updating",
+                                                                                      True)))
 
     # one play
     def play(self, p, s: int, e: int) -> None:
-        solved = not _writable(p)
-        tops = [self.delayed(c, p, solved) for c in p.items] if isinstance(p, Parallel) else [self.build(p, solved)]
-        for a in tops:  # a play's own members (an .animate's copies are answered there alone)
-            a.top = True
+        tops = [self.build(c) for c in p.items] if isinstance(p, Parallel) else [self.build(p)]
         if not tops:
             raise _Unknowable(f"{type(p).__name__} at {_line(p)}: a play of nothing, which the release refuses")
         R = max(a.run_time for a in tops)
-        if solved:
-            n = e - s
-            times = [j * self.T for j in range(n)]
-        else:
-            if not R > 0:
-                raise _Unknowable(f"{type(p).__name__}: a play of no run time, which the release refuses")
-            times = list(np.arange(0, max(R, self.T), self.T))
-            n = len(times)
-            if n != e - s:
-                raise _Unknowable(f"{type(p).__name__} at {_line(p)}: the release draws {n} frames for a play of "
-                                  f"{R!r} s and the solve gives it {e - s} (frames {s}–{e})")
-        if n == 0:
-            raise _Unknowable(f"{type(p).__name__} at {_line(p)}: the solve gives this play no frame, and the release "
-                              "draws at least one")
+        if not R > 0:
+            raise _Unknowable(f"{type(p).__name__} at {_line(p)}: a play of no run time, which the release refuses")
+        times = list(np.arange(0, max(R, self.T), self.T))
+        n = len(times)
+        if n != e - s:
+            raise _Unknowable(f"{type(p).__name__} at {_line(p)}: the release draws {n} frames for a play of {R!r} s "
+                              f"and the solve gives it {e - s} (frames {s}–{e})")
         self.frame = s
         for a in tops:  # the begin pass (Scene.begin_animations)
             a.begin()
@@ -689,37 +684,41 @@ def run(compiler) -> Run:
                                  "plan's part 2, not built yet")
         return out
     r = _Runner(compiler)
-    kids, _ = compiler._root_children()
-    for p in kids:
-        p = played(p) if _admit(p) is None else p
-        try:  # the play's boundaries: proven, or nothing after them is known for any object
+    try:
+        plays = _Former(compiler, r).plays()
+    except _Unknowable as err:
+        out.everything = Unknown(f"the scene is outside the forms: {err.reason}")
+        return out
+    out.forms = [(f, labels) for _, f, labels in plays]
+    unknown: dict = {}
+    for i, (p, f, labels) in enumerate(plays):
+        backed = FORMS.get(f)
+        if backed is None:
+            out.everything = Unknown(f"the scene is outside the forms: play {i + 1} ({type(p).__name__} at "
+                                     f"{_line(p)}) is {f}, which no golden exercises with rows equal to the "
+                                     "release's on both spans and calls")
+            return out
+        for nid, label in labels.items():
+            if label not in backed[1]:
+                unknown.setdefault(nid, Unknown(f"in play {i + 1} ({f}) the object stands at {label}, where no "
+                                                "golden case equal to the release has its tracked object"))
+    for p, _, _ in plays:
+        try:
             s, e = r.at(p, "start"), r.at(p, "end")
         except _Unknowable as err:
             out.everything = Unknown(f"a play's boundary is not proved ({err.reason}), so no frame of any object is "
                                      "known")
             return out
         r.plays[id(p)] = (s, e)
-        r.firsts.add(s)  # a play's first frame steps every object by dt 0, whatever its animations (finding 3)
-        mark = len(r.events)
-        saved = dict(r.flag), dict(r.begun), dict(r.setups), dict(r.copies_unknown)
+        r.firsts.add(s)  # a play's first frame steps every object by dt 0, whatever its animations
         try:
             r.play(p, s, e)
         except _Unknowable as err:
-            del r.events[mark:]
-            r.flag, r.begun, r.setups, r.copies_unknown = saved
-            try:
-                reach = _operands(r, p)
-            except _Unknowable as why:
-                out.everything = Unknown(f"{err.reason}; and the objects it could touch cannot be named ({why.reason})")
-                return out
-            for nid in reach:
-                out.unknown.setdefault(nid, Unknown(err.reason))
-    out.events = r.events
-    out.begun = r.begun
-    out.setups = r.setups
-    out.plays = r.plays
+            out.everything = Unknown(err.reason)
+            return out
+    out.events, out.begun, out.setups, out.plays = r.events, r.begun, r.setups, r.plays
     out.firsts = frozenset(r.firsts)
-    out.copies_unknown = r.copies_unknown
+    out.unknown = unknown
     return out
 
 
@@ -734,71 +733,9 @@ def _release_run_time(a) -> float:
     return _manim_run_time(a)
 
 
-def _writable(item) -> bool:
-    """Whether a Manim script can write the play: every item of fixed length, none anchored, no narration."""
-    stack = [played(item)]
-    while stack:
-        x = played(stack.pop())
-        if getattr(x, "_at", None) is not None or getattr(x, "_until", None) is not None:
-            return False
-        if isinstance(x, Sequential | Parallel):
-            stack.extend(x.items)
-            continue
-        if not isinstance(x, Animation):
-            return False
-        if x.length[0] != "fixed":
-            return False
-        if isinstance(x, AnimationGroup):
-            stack.extend(x.animations)
-    return True
-
-
-def _operands(r: _Runner, item) -> frozenset:
-    """Every node the release could touch through `item` (a play the run does not answer): the families of every
-    object any item below it names, found by walking each item's own attributes (its subjects, targets, groups and
-    other operands, a wrapper's inner items, what a closure-free attribute holds), so a class the run does not know
-    reaches no fewer objects than it names (read a17c742f, finding 4). An object whose family cannot be named makes it
-    raise `_Unknowable`."""
-    from palladion.core import Node
-    from palladion.mobject.handle import Mobject
-
-    from .animation import Item
-    from .presence import _subtree
-
-    out: set = set()
-    seen: set = set()
-    stack = [item]
-    while stack:
-        v = stack.pop()
-        if id(v) in seen:
-            continue
-        seen.add(id(v))
-        if isinstance(v, Mobject):
-            try:
-                out |= r.family([v], "a play the run does not answer")
-            except Exception as e:  # noqa: BLE001 - fail closed: an object whose family the SDK cannot name
-                raise _Unknowable(f"{type(v).__name__}'s family cannot be named ({type(e).__name__})") from e
-            for m in getattr(v, "submobjects", None) or ():
-                stack.append(m)
-            continue
-        if isinstance(v, Node):
-            out.update(id(m) for m in _subtree(v))
-            continue
-        if isinstance(v, Item):
-            stack.append(played(v))
-            stack.extend(vars(v).values())
-            continue
-        if isinstance(v, list | tuple | set | frozenset):
-            stack.extend(v)
-        elif isinstance(v, dict):
-            stack.extend(v.keys())
-            stack.extend(v.values())
-    return frozenset(out)
-
-
 def _line(item) -> str:
     site = getattr(item, "site", None)
     return f"{site[0]}:{site[1]}" if site is not None and site[1] > 0 else "an unknown line"
 
 
-__all__ = ["ADMISSION", "Calls", "Event", "LEAF_FLAGS", "Parity", "Run", "Unknown", "calls", "run"]
+__all__ = ["EVERY_FORM", "FORMS", "Calls", "Event", "Parity", "Run", "Unknown", "calls", "run"]

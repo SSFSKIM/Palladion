@@ -71,6 +71,8 @@ def spans_of(monkeypatch, sh: Shape) -> dict:
     def ask(c):
         out = {}
         for k, h in sh.tracked.items():
+            if h.node is None:  # a group has no node to ask
+                continue
             v = c.release_spans(h.node)
             out[k] = v if isinstance(v, RUN.Unknown) else [[s, e, name(o), name(cl)] for s, e, o, cl in v]
         return out
@@ -197,6 +199,14 @@ SHAPES = {
     # the .animate fence: the SDK's nearest form of C3's counter-scene (an .animate after a holder, in a Succession)
     "animate-after-holder": lambda: _sh(x1(), lambda s, x: S(P.Succession(s.H(x, 1), s.tag(x.animate.shift(P.RIGHT),
                                                                                          "ax")), W())),
+    # read afeee00fb1e391826's scenes (C3's consequence rule, 2026-12-13), each outside the forms
+    "read-c5-rotate-vgroup": lambda: _vgroup(lambda g: P.Rotate(g)),
+    "read-c5-indicate-vgroup": lambda: _vgroup(lambda g: P.Indicate(g)),
+    "read-c6-nested-parallel": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.FadeOut(x), "out"), Pa(Pa(
+        s.tag(P.Indicate(x), "ind"), W(1)), W(1)), W(1))),
+    "read-c7-pinned-root": lambda: _pinned_root(),
+    "read-c8-pinned-first": lambda: _sh(xy(), lambda s, x, y: S(s.tag(P.Indicate(y), "ind").at(1), W(1))),
+    "read-c8-pinned-after-wait": lambda: _sh(xy(), lambda s, x, y: S(W(1), s.tag(P.Indicate(y), "ind").at(2), W(1))),
     # the one-frame hole on trunk (V3's probe at 61cf8346a)
     "trunk-hole": lambda: _sh(x1(), lambda s, x: S(s.H(x, .01), W(1).until(1.1))),
 }
@@ -225,6 +235,21 @@ def _zero_group():
     return sh
 
 
+def _vgroup(anim):
+    a, b = P.Dot(), P.Dot(P.LEFT)
+    g = P.VGroup(a, b)
+    sh = Shape({"g": g, "a": a, "b": b}, add=[g])
+    sh.scene.timeline = TL.Sequential(sh.tag(anim(g), "rot" if "Rotate" in repr(anim) else "ind"), W())
+    return sh
+
+
+def _pinned_root():
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    sh = Shape({"x": x, "y": y}, add=[y])
+    sh.scene.timeline = sh.tag(P.FadeIn(x), "fade").at(1)
+    return sh
+
+
 def _mv(s, y):
     return s.tag(y.animate(run_time=2).shift(P.RIGHT), "move")
 
@@ -236,49 +261,50 @@ def _fadein():
     return sh
 
 
-# Where the read answers Unknown on the solved route, and why (the page's item 5); every other shape equals its run.
-FRAME_COUNT = "the release draws 1 frames for a play of {} s and the solve gives it 0"
-ZERO = "runs for no time, whose clock no recorded run admits"
-UNKNOWN = {
-    "subframe-alone": {"x": FRAME_COUNT.format(0.05)},
-    "v5-brief-ii": {"x": FRAME_COUNT.format(0.01)},
-    # outside the admission (C3's ruling on read a17c742f): the release's runs stay in the record beside them
-    "squish-early-finish": {"x": "a rate function other than linear, which no recorded run admits"},
-    "zero-member-beside": {"x": ZERO, "y": ZERO},
-    "zero-member-succession": {"x": "a member that " + ZERO, "y": "a member that " + ZERO},
-    "read-2a-fadeout-unsuspended": {"x": "FadeOut with introducer, remover, suspend_mobject_updating = (False, True, "
-                                         "False), which no recorded run admits"},
-    "read-3-rotate-beside": {"y": "Rotate's phases are not admitted"},
-    "read-4-replacement": {"x": "ReplacementTransform's phases are not admitted",
-                           "y": "ReplacementTransform's phases are not admitted"},
-    "read-4-matching-shapes": {"x": "TransformMatchingShapes's phases are not admitted",
-                               "y": "TransformMatchingShapes's phases are not admitted"},
-    "read-4-fade-transform": {"x": "FadeTransform's phases are not admitted",
-                              "y": "FadeTransform's phases are not admitted"},
-    "read-5-changespeed-fadein": {"x": "ChangeSpeed is played through a stand-in (a wrapper)"},
-    "read-5-changespeed-fadein-unsuspended": {"x": "ChangeSpeed is played through a stand-in (a wrapper)"},
-    "read-6-zero-duration-group": {"x": "a rate function other than linear"},
+# The forms (the page's item 5; C3's consequence rule on read a17c742f): the tracked objects each shape's read answers
+# concretely, every other answer `Unknown`. A shape whose every play is a form `FORMS` holds is answered for the
+# objects standing where an equal grid case had x; the rest are outside the forms, for every object (`WHY` names the
+# reason where the shape exists to show it; elsewhere it is a form no golden exercises with equal rows).
+ANSWERED = {
+    "r1a": {"c1"}, "r1b": {"c1", "c2"}, "live-second": {"x"}, "fadein-group": {"x"}, "succession-wait-.9": {"x"},
+    "succession-rt-1.9": {"x"}, "v5-brief": {"x"}, "v5-live": {"x"}, "v5-beside-succession": {"x"},
+    "read-c5-indicate-vgroup": {"a"},
 }
-# Where a part of `release_calls` is Unknown though the flag is answered, and why: the scene-list model stops, or
-# places an edge inside the release's play (the page's item 5's presence stop; read a17c742f, finding 2), or an
-# `.animate` begins on a suspended object, whose construction-time target the run does not model (finding 1).
-STOPS, INSIDE = "the scene-list model stops", "inside its release play"
-NOT_TOP = "is not a play's own member, the only place recorded runs pin an .animate's copies"
-CALLS_UNKNOWN: dict = {
-    "r8b": {("x", "original"): STOPS},
-    "v5-brief": {("x", "original"): STOPS, ("y", "original"): STOPS},
-    "v5-overlap-brief": {("x", "original"): STOPS},
-    "read-2b-fadeout-in-branch": {("x", "original"): INSIDE},
-    "lagged-animate": {("x", "copies"): NOT_TOP, ("y", "copies"): NOT_TOP},
-    "animate-after-holder": {("x", "copies"): NOT_TOP},
+OUTSIDE, PLACE, FRAMES = "the scene is outside the forms", "where no golden case equal to the release", \
+    "the release draws"
+WHY = {
+    "r1a": {"c2": PLACE + " has its tracked object"},
+    "r9a": "is pinned (.at or .until)", "r9b": "is pinned (.at or .until)", "v5-pinned-dropped": "is pinned",
+    "trunk-hole": "is pinned", "subframe-alone": FRAMES + " 1 frames for a play of 0.05 s",
+    "v5-brief-ii": FRAMES + " 1 frames for a play of 0.01 s", "squish-early-finish": "rate squish_rate_func",
+    "zero-member-beside": "runs for no time", "zero-member-succession": "runs for no time",
+    "read-2a-fadeout-unsuspended": "FadeOut(a+ | r)", "read-3-rotate-beside": "Rotate at",
+    "read-4-replacement": "ReplacementTransform at", "read-4-matching-shapes": "TransformMatchingShapes at",
+    "read-4-fade-transform": "FadeTransform at", "read-5-changespeed-fadein": "ChangeSpeed at",
+    "read-5-changespeed-fadein-unsuspended": "is a wrapper", "read-6-zero-duration-group": "runs for no time",
+    "v5-brief": {"y": PLACE}, "v5-live": {"y": PLACE}, "read-c5-indicate-vgroup": {"b": PLACE},
+    "read-c5-rotate-vgroup": "Rotate at", "read-c6-nested-parallel": "play 2 (Parallel at",
+    "read-c7-pinned-root": "FadeIn at", "read-c8-pinned-first": "is pinned", "read-c8-pinned-after-wait": "is pinned",
+    "animate-after-holder": "is Succession(group -, run_time own, lag_ratio 1.0, linear)[AnimationGroup(group a+",
 }
+# Where a part of `release_calls` is Unknown though the flag is answered: the scene-list model stops, or places an
+# edge inside the release's play (the page's item 5's presence stop; read a17c742f, finding 2).
+STOPS = "the scene-list model stops"
+CALLS_UNKNOWN: dict = {"v5-brief": {("x", "original"): STOPS}}
 # A play the solve gives fewer frames than the release draws moves every later frame: the read answers in solved
 # frames, so the release's later spans are its frames less the plays' differences.
-SHIFT = {"v5-brief-ii": -1}
+SHIFT: dict = {}
+
+
+def why(name: str, k: str) -> str:
+    w = WHY.get(name, OUTSIDE)
+    if isinstance(w, dict):
+        return w.get(k, OUTSIDE)
+    return w
 
 
 def expected(name: str) -> dict:
-    return {k: v for k, v in RECORD[name]["spans"].items() if k not in ("P",)}  # a VGroup has no node to ask
+    return {k: v for k, v in RECORD[name]["spans"].items() if k not in ("P", "g")}  # a VGroup has no node to ask
 
 
 # What each shape pins: R1-R6 are the suspension runs ledger's facts (`2026-12-12-p1-c3-v3-suspension-runs/`), the
@@ -294,7 +320,7 @@ FACTS = {
     "group construction: group=, else the non-introducing members' mobjects": [
         "nested-implicit", "nested-explicit", "nested-outer-group", "fadein-group", "nested-succession-group"],
     "eager begins": ["succession-early-begin", "lagged-animate"],
-    "an .animate's copies only as a play's own member": ["animate-after-holder"],
+    "an .animate's copies only in a form the grid holds equal": ["animate-after-holder"],
     "a Succession's hand-off at frame times": ["succession-wait-.9", "succession-rt-1.9", "succession-lagged",
                                                 "squish-early-finish"],
     "a begin before its own finish, where its window holds no frame": ["zero-member-beside",
@@ -306,6 +332,8 @@ FACTS = {
                                "read-4-replacement", "read-4-matching-shapes", "read-4-fade-transform",
                                "read-5-changespeed-fadein", "read-5-changespeed-fadein-unsuspended",
                                "read-6-zero-duration-group"],
+    "read afeee00fb1e391826's scenes": ["read-c5-rotate-vgroup", "read-c5-indicate-vgroup", "read-c6-nested-parallel",
+                                        "read-c7-pinned-root", "read-c8-pinned-first", "read-c8-pinned-after-wait"],
 }
 CASES = [pytest.param(name, id=f"{fact}: {name}") for fact, names in FACTS.items() for name in names]
 
@@ -315,15 +343,22 @@ def test_every_shape_pins_a_fact() -> None:
     assert sorted(named) == sorted(SHAPES), set(SHAPES) ^ set(named)
 
 
+def test_every_shape_answered_is_a_shape_with_a_record() -> None:
+    assert set(ANSWERED) | set(WHY) <= set(SHAPES), (set(ANSWERED) | set(WHY)) - set(SHAPES)
+
+
 @pytest.mark.parametrize("name", CASES)
 def test_release_spans_are_the_release_runs(monkeypatch, needs_solver, name) -> None:
+    """Each tracked object the forms admit has the release's spans; every other is `Unknown`, with its reason."""
     got = spans_of(monkeypatch, SHAPES[name]())
     want = expected(name)
-    for k, why in UNKNOWN.get(name, {}).items():
-        assert isinstance(got[k], RUN.Unknown) and why in got[k].reason, got[k]
-        del got[k], want[k]
     d = SHIFT.get(name, 0)
-    assert got == {k: [[s + d, e + d, o, c] for s, e, o, c in v] for k, v in want.items()}
+    assert set(got) == set(want)
+    for k, v in got.items():
+        if k in ANSWERED.get(name, ()):
+            assert v == [[s + d, e + d, o, c] for s, e, o, c in want[k]], (k, v)
+        else:
+            assert isinstance(v, RUN.Unknown) and why(name, k) in v.reason, (k, v)
 
 
 def test_every_shape_has_its_release_run() -> None:
@@ -333,15 +368,15 @@ def test_every_shape_has_its_release_run() -> None:
 @pytest.mark.parametrize("name", CASES)
 def test_on_the_windows_route_each_answer_is_the_release_run_or_unknown_why(monkeypatch, windows_route, name) -> None:
     """With no solver the times are the frames the tree proves (`Compiler.solved_frame`'s windows route): an answer
-    is the release's, or `Unknown` naming the point the tree does not prove."""
+    is the release's, for an object the forms admit, or `Unknown` naming why."""
     got = spans_of(monkeypatch, SHAPES[name]())
     want = expected(name)
     d = SHIFT.get(name, 0)
     for k, v in got.items():
         if isinstance(v, RUN.Unknown):
-            assert "on the windows route the tree proves no single frame" in v.reason or \
-                UNKNOWN.get(name, {}).get(k, "-") in v.reason, v
+            assert "on the windows route the tree proves no single frame" in v.reason or why(name, k) in v.reason, v
         else:
+            assert k in ANSWERED.get(name, ()), (k, v)
             assert v == [[s + d, e + d, o, c] for s, e, o, c in want[k]]
 
 
@@ -451,9 +486,6 @@ def test_the_run_is_made_once_per_compile(monkeypatch, needs_solver) -> None:
 
 # -- release_parity: the compile's spans against the release's, from the same run ----------------------------------
 @pytest.mark.parametrize("name, verdict, end, closer", [
-    ("r5", "proved", 20, "a"),  # both holders end with the play
-    ("r3b", "proved", 15, "h"),  # a Succession's last member finishes at its end
-    ("r3", "differs", 15, "h"),  # held to 20 by the compile's rule, resumed at 15 by the hand-off's finish
     ("v5-beside-succession", "differs", 10, "ind"),  # V5's breaking shape: the Succession's member resumes x at 10
     ("succession-wait-.9", "differs", 11, "h"),  # the hand-off on the frame clock, not at the member's end
 ])
@@ -465,6 +497,13 @@ def test_release_parity_names_the_releases_closer_and_end(monkeypatch, needs_sol
     assert (got.verdict, got.release_end, got.closer) == (verdict, end, played(sh.tags[closer]))
 
 
+def test_release_parity_proves_a_holder_alone(monkeypatch, needs_solver) -> None:
+    s, x = _plain()
+    holder = s.timeline.items[0]
+    (got,) = asked(monkeypatch, s, lambda c: c.release_parity(x.node))
+    assert (got.verdict, got.release_end, got.closer) == ("proved", 10, holder)
+
+
 def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solver) -> None:
     sh = SHAPES["subframe-alone"]()
     x = sh.tracked["x"]
@@ -472,55 +511,12 @@ def test_release_parity_is_unknown_with_the_runs_reason(monkeypatch, needs_solve
     assert got.verdict == "unknown" and "the release draws 1 frames" in got.why
 
 
-@pytest.mark.parametrize("suspends", [True, False])
-def test_a_class_no_run_admits_makes_its_objects_answer_unknown(monkeypatch, needs_solver, suspends) -> None:
-    """AD18 B7: no recorded run pins `Rotate`'s phases, so the read does not guess them, whether or not its begin
-    suspends its object (a starting copy is made either way). The play is not run, so every object it reaches is
-    `Unknown` with that reason over the whole scene (a class the run does not know may edit what other members
-    hold); an object the play does not reach keeps its answer."""
-    x, y = P.Dot(), P.Dot([-2, -1, 0])
-    s = TL.Scene(fps=10)
-    s.add(x, y)
-    s.timeline = TL.Sequential(TL.Parallel(P.Rotate(x, 1.0, suspend_mobject_updating=suspends), H(y, 1)), H(y, 1),
-                               P.Wait(1))
-    z = P.Dot()
-    s.add(z)
-    got = asked(monkeypatch, s, lambda c: [c.release_spans(n.node) for n in (x, y, z)])
-    assert all(isinstance(v, RUN.Unknown) and "Rotate's phases are not admitted" in v.reason for v in got[:2])
-    assert got[2] == []
-
-
-def test_a_succession_that_suspends_nothing_gives_its_group_to_the_group_holding_it(monkeypatch, needs_solver) -> None:
-    """V3's unsequenced case: `AnimationGroup(Succession(Wait(1), group=d))` suspends d from frame 5 to 15, by the
-    outer group, whose group holds the Succession's `group=` although the Succession suspends nothing itself. The
-    release calls d's updater with dt on 1-4 and 16-19 (V3's run): the update pass on 0-4 and 15-19, each play's
-    first frame (0, 5, 15) at dt 0."""
-    sh = SHAPES["nested-succession-group"]()
-    d = sh.tracked["d"]
-    spans, calls = asked(monkeypatch, sh.scene, lambda c: (c.release_spans(d.node), c.release_calls(d)))
-    assert spans == [(5, 15, played(sh.tags["outer"]), played(sh.tags["outer"]))]
-    assert calls.original == [(0, 5), (15, 20)] and {0, 5, 15} <= calls.firsts
-    stepped = {f for a, b in calls.original for f in range(a, b)} - calls.firsts
-    assert sorted(stepped) == [1, 2, 3, 4, 16, 17, 18, 19]
-
-
-def test_transform_matching_shapes_is_not_a_single_animation_to_the_run(monkeypatch, needs_solver) -> None:
-    """The release plays `TransformMatchingShapes` as an `AnimationGroup` of its matched parts and the SDK as one
-    animation: no record pins its phases (AD18 B7), so the run does not take it as a leaf; its objects are
-    `Unknown`."""
-    a, b = P.Square(), P.Circle()
-    s = TL.Scene(fps=10)
-    s.add(a)
-    s.timeline = TL.Sequential(P.TransformMatchingShapes(a, b), P.Wait(1))
-    got = asked(monkeypatch, s, lambda c: c.release_spans(a.node))
-    assert isinstance(got, RUN.Unknown) and "TransformMatchingShapes's phases are not admitted" in got.reason
-
-
 @pytest.mark.parametrize("name", CASES)
 def test_release_calls_are_the_release_runs(monkeypatch, needs_solver, name) -> None:
     """The release's calls of each tracked object's updater, recorded per frame (the scene's update pass on the
-    object, with dt or at dt 0, and calls on copies): `release_calls` gives exactly those frames, the dt-0 ones as its
-    `firsts`; or the object's `Unknown` with the shape's reason. The read's frames are solved frames (`SHIFT`)."""
+    object, with dt or at dt 0, and calls on copies): for an object the forms admit, `release_calls` gives exactly
+    those frames, the dt-0 ones as its `firsts`, or a part's `Unknown` where `CALLS_UNKNOWN` names it; every other
+    object's calls are `Unknown` with the shape's reason, and a group's (no node of its own) are `Unknown`."""
     sh = SHAPES[name]()
     got = asked(monkeypatch, sh.scene, lambda c: {k: c.release_calls(h) for k, h in sh.tracked.items()})
     rec, d = RECORD[name]["calls"], SHIFT.get(name, 0)
@@ -532,10 +528,13 @@ def test_release_calls_are_the_release_runs(monkeypatch, needs_solver, name) -> 
         return {f + d for f in fs if f + d >= 0}
 
     for k, calls in got.items():
-        why = UNKNOWN.get(name, {}).get(k)
-        if why is not None:
-            assert isinstance(calls.original, RUN.Unknown) and why in calls.original.reason, calls.original
-            assert isinstance(calls.copies, RUN.Unknown) and why in calls.copies.reason, calls.copies
+        if sh.tracked[k].node is None:
+            for v in (calls.original, calls.copies):
+                assert isinstance(v, RUN.Unknown) and "has no node of its own" in v.reason, (k, v)
+            continue
+        if k not in ANSWERED.get(name, ()):
+            for v in (calls.original, calls.copies):
+                assert isinstance(v, RUN.Unknown) and why(name, k) in v.reason, (k, v)
             continue
         unknown = CALLS_UNKNOWN.get(name, {})
         for part in ("copies", "original"):
@@ -552,72 +551,190 @@ def test_release_calls_are_the_release_runs(monkeypatch, needs_solver, name) -> 
             assert original & set(calls.firsts) == moved(rec[k]["zero"]), (k, sorted(calls.firsts))
 
 
-# -- the admission: fail closed by construction (C3's ruling on read a17c742f) --------------------------------------
-class Novel(TL.Animation):
-    """An animation class the read has never heard of, acting on its subject and holding a second object it might
-    touch (`other`), as a morph holds its target."""
+# -- outside the forms: Unknown for every object (C3's consequence rule on read afeee00fb1e391826) --------------------
+def _answers(monkeypatch, s, handles) -> list:
+    return asked(monkeypatch, s, lambda c: [(c.release_spans(h.node), c.release_calls(h)) for h in handles])
 
-    def __init__(self, mobject, other=None, run_time=1.0):
+
+def _all_unknown(got, reason: str) -> None:
+    for spans, calls in got:
+        for v in (spans, calls.original, calls.copies):
+            assert isinstance(v, RUN.Unknown) and OUTSIDE in v.reason and reason in v.reason, v
+
+
+def _concrete(got) -> None:
+    for spans, calls in got:
+        for v in (spans, calls.original, calls.copies):
+            assert not isinstance(v, RUN.Unknown), v
+
+
+def _xy_scene(*plays):
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    s = TL.Scene(fps=10)
+    s.add(x, y)
+    s.timeline = TL.Sequential(*(p(x, y) for p in plays), W(1))
+    return s, x, y
+
+
+def _speed(a):
+    return P.ChangeSpeed(a, {0: 1, 1: 1})
+
+
+@pytest.mark.parametrize("where", ["a root child", "a member"])
+def test_a_wrapper_alone_puts_a_play_the_forms_hold_outside_them(monkeypatch, needs_solver, where) -> None:
+    """C3's I1: the same play with and without a wrapper, whose unwrapped form the grid holds equal (`H bare d=1`;
+    `AnimationGroup(H)`): without it the scene is answered, with it every object is `Unknown`, the reason naming the
+    wrapper; the wrapper is refused as authored, before any stand-in is played (finding C1)."""
+    def play(wrap):
+        if where == "a root child":
+            return lambda x, y: wrap(H(x, 1))
+        return lambda x, y: P.AnimationGroup(wrap(H(x, 1)))
+
+    s, x, y = _xy_scene(play(lambda a: a))
+    _concrete(_answers(monkeypatch, s, [x]))
+    s, x, y = _xy_scene(play(_speed))
+    _all_unknown(_answers(monkeypatch, s, [x, y]), "ChangeSpeed at")
+    assert "is a wrapper" in asked(monkeypatch, s, lambda c: c.release_spans(x.node)).reason
+
+
+def test_c1_a_wrapper_filling_a_play_is_refused_as_authored(monkeypatch, needs_solver) -> None:
+    x = P.Dot()
+    s = TL.Scene(fps=10)
+    s.timeline = TL.Sequential(_speed(P.FadeIn(x)), W(1))
+    _all_unknown(_answers(monkeypatch, s, [x]), "ChangeSpeed at")
+
+
+class MyParallel(TL.Parallel):
+    pass
+
+
+class MySequential(TL.Sequential):
+    pass
+
+
+@pytest.mark.parametrize("case", ["a Parallel subclass as a play", "a Sequential subclass as the root",
+                                  "a Sequential subclass inside the root", "a Sequential inside the root"])
+def test_c2_structure_classes_go_through_the_forms(monkeypatch, needs_solver, case) -> None:
+    """Finding C2: a structure class is matched by the class itself, as the leaves are; the root is not flattened,
+    so a nested Sequential (a subclass or not) is a play no golden exercises. The plain Parallel play beside it is
+    answered (`H bare d=1 + L bare d=1`)."""
+    x, y = P.Dot(), P.Dot([-2, -1, 0])
+    s = TL.Scene(fps=10)
+    s.add(x, y)
+    if case == "a Parallel subclass as a play":
+        s.timeline = TL.Sequential(TL.Parallel(H(x, 1), P.Indicate(x, run_time=1)), W(1))
+        _concrete(_answers(monkeypatch, s, [x]))
+        s.timeline = TL.Sequential(MyParallel(H(x, 1), P.Indicate(x, run_time=1)), W(1))
+        reason = "MyParallel at"
+    elif case == "a Sequential subclass as the root":
+        s.timeline = MySequential(H(x, 1), W(1))
+        reason = "the timeline's root is MySequential"
+    elif case == "a Sequential subclass inside the root":
+        s.timeline = TL.Sequential(MySequential(H(x, 1)), W(1))
+        reason = "MySequential at"
+    else:
+        s.timeline = TL.Sequential(TL.Sequential(H(x, 1)), W(1))
+        reason = "is Sequential[AnimationGroup("
+    _all_unknown(_answers(monkeypatch, s, [x, y]), reason)
+
+
+def test_c3_a_class_is_matched_by_identity_not_by_name(monkeypatch, needs_solver) -> None:
+    """Finding C3: a class built under Indicate's own module and name is not Indicate; the scene with the real
+    Indicate (the exemption golden's `Indicate top-level 1.5 s`) is answered."""
+    from palladion.timeline.run import _kinds
+
+    alias = type("Indicate", (P.Indicate,), {"__module__": P.Indicate.__module__})
+    assert P.Indicate in _kinds() and alias not in _kinds()
+    s, x, y = _xy_scene(lambda x, y: P.Indicate(x, run_time=1.5))
+    _concrete(_answers(monkeypatch, s, [x]))
+    s, x, y = _xy_scene(lambda x, y: alias(x, run_time=1.5))
+    _all_unknown(_answers(monkeypatch, s, [x, y]), "Indicate at")
+
+
+class Slotted(TL.Animation):
+    """Finding C4's class: an animation holding a second object in a slot, where no attribute walk sees it."""
+
+    __slots__ = ("other",)
+
+    def __init__(self, mobject, other, run_time=1.0):
         super().__init__(mobject, run_time=run_time)
         self.other = other
 
 
-def _novel_scenes():
-    """(placement, scene, the objects its reach holds, an object outside it)."""
-    out = []
-
-    def scene(build, alone=False):
-        x, y, z, far = P.Dot(), P.Dot([-2, -1, 0]), P.Dot([1, 1, 0]), P.Dot([0, -2, 0])
-        s = TL.Scene(fps=10)
-        s.add(x, y, far)
-        s.timeline = TL.Sequential(build(x, y, z), W(1), H(far, 1), W(.5))
-        return s, ((x, z) if alone else (x, y, z)), far
-
-    out.append(("a root play", *scene(lambda x, y, z: Novel(x, z), alone=True)))
-    out.append(("a group member", *scene(lambda x, y, z: P.AnimationGroup(Novel(x, z), P.Indicate(y)))))
-    out.append(("a Succession member", *scene(lambda x, y, z: P.Succession(P.Indicate(y), Novel(x, z)))))
-    out.append(("a play's member", *scene(lambda x, y, z: TL.Parallel(Novel(x, z), P.Indicate(y)))))
-    out.append(("a branch of a play", *scene(lambda x, y, z: TL.Parallel(TL.Sequential(W(.5), Novel(x, z)),
-                                                                         P.Indicate(y)))))
-    out.append(("held by a wrapper", *scene(lambda x, y, z: TL.Parallel(P.ChangeSpeed(Novel(x, z), {0: 1, 1: 1}),
-                                                                        P.Indicate(y)))))
-    out.append(("a wrapper of an admitted class", *scene(lambda x, y, z: TL.Parallel(
-        P.ChangeSpeed(P.Indicate(x), {0: 1, 1: 1}), P.Indicate(y), Novel(z, None)))))
-    out.append(("a morph's target", *scene(lambda x, y, z: TL.Parallel(P.ReplacementTransform(x, z), P.Indicate(y)))))
-    return out
+def test_c4_a_class_holding_an_object_in_a_slot_is_unknown_for_every_object(monkeypatch, needs_solver) -> None:
+    """Finding C4: the release holds y over [0, 10) through such a class (the reader's run); the read names no reach,
+    so y, x and an object no play names are all `Unknown`."""
+    s, x, y = _xy_scene(lambda x, y: Slotted(x, y))
+    far = P.Dot([0, -2, 0])
+    s.add(far)
+    _all_unknown(_answers(monkeypatch, s, [x, y, far]), "Slotted at")
 
 
-@pytest.mark.parametrize("placement", [p[0] for p in _novel_scenes()])
-def test_an_unknown_class_is_unknown_for_everything_in_its_reach(monkeypatch, needs_solver, placement) -> None:
-    """In every position the admission distinguishes, a class it does not name (or a wrapper, or a named class's
-    morph cousin) gives `Unknown` for every object its play reaches, its second operand included, and no concrete
-    call anywhere in that reach; an object outside it, on later plays, keeps a concrete answer."""
-    _, s, reach, far = next(p for p in _novel_scenes() if p[0] == placement)
+def test_c5_a_group_handle_has_no_calls_of_its_own_to_answer(monkeypatch, needs_solver) -> None:
+    """Finding C5 (`read-c5-indicate-vgroup` in the record): the release calls g's copies on [0, 10) and g on
+    [10, 20); a VGroup has no node, so `release_calls(g)` is `Unknown`. Its member at x's place in the grid's
+    `Indicate(VGroup(x, z))` is answered as the release does (held in `test_release_calls_are_the_release_runs`)."""
+    rec = RECORD["read-c5-indicate-vgroup"]["calls"]["g"]
+    assert rec["copies"] == list(range(10)) and rec["pass"] == list(range(11, 20)) and rec["zero"] == [10]
+    sh = SHAPES["read-c5-indicate-vgroup"]()
+    calls = asked(monkeypatch, sh.scene, lambda c: c.release_calls(sh.tracked["g"]))
+    assert isinstance(calls.original, RUN.Unknown) and isinstance(calls.copies, RUN.Unknown)
 
-    def ask(c):
-        return [(c.release_spans(h.node), c.release_calls(h)) for h in (*reach, far)]
 
-    got = asked(monkeypatch, s, ask)
-    for spans, calls in got[:-1]:
-        assert isinstance(spans, RUN.Unknown), spans
-        assert isinstance(calls.original, RUN.Unknown) and isinstance(calls.copies, RUN.Unknown), calls
-    spans, calls = got[-1]
-    assert not isinstance(spans, RUN.Unknown) and len(spans) == 1, spans
-    assert not isinstance(calls.copies, RUN.Unknown)
+def test_a_class_no_golden_exercises_makes_every_object_unknown(monkeypatch, needs_solver) -> None:
+    """AD18 B7 under the forms: no golden exercises `Rotate`, so the scene is outside the forms, every object of it
+    `Unknown` (an object no play names included)."""
+    x, y, z = P.Dot(), P.Dot([-2, -1, 0]), P.Dot()
+    s = TL.Scene(fps=10)
+    s.add(x, y, z)
+    s.timeline = TL.Sequential(TL.Parallel(P.Rotate(x, 1.0), H(y, 1)), H(y, 1), P.Wait(1))
+    _all_unknown(_answers(monkeypatch, s, [x, y, z]), "Rotate at")
+
+
+def test_transform_matching_shapes_is_not_a_single_animation_to_the_run(monkeypatch, needs_solver) -> None:
+    """The release plays `TransformMatchingShapes` as an `AnimationGroup` of its matched parts and the SDK as one
+    animation: no golden exercises it, so its scene is outside the forms."""
+    a, b = P.Square(), P.Circle()
+    s = TL.Scene(fps=10)
+    s.add(a)
+    s.timeline = TL.Sequential(P.TransformMatchingShapes(a, b), P.Wait(1))
+    got = asked(monkeypatch, s, lambda c: c.release_spans(a.node))
+    assert isinstance(got, RUN.Unknown) and "TransformMatchingShapes at" in got.reason
+
+
+class Novel(TL.Animation):
+    """An animation class the read has never heard of."""
+
+
+@pytest.mark.parametrize("placement", ["a root play", "a group member", "a Succession member", "a play's member",
+                                       "a branch of a play"])
+def test_a_class_no_golden_exercises_is_unknown_for_every_object_wherever_it_sits(monkeypatch, needs_solver,
+                                                                                  placement) -> None:
+    """In every position, a class no form names puts the whole scene outside the forms: no answer depends on what
+    its play reaches."""
+    builds = {
+        "a root play": lambda x, y: Novel(x),
+        "a group member": lambda x, y: P.AnimationGroup(Novel(x), P.Indicate(y)),
+        "a Succession member": lambda x, y: P.Succession(P.Indicate(y), Novel(x)),
+        "a play's member": lambda x, y: TL.Parallel(Novel(x), P.Indicate(y)),
+        "a branch of a play": lambda x, y: TL.Parallel(TL.Sequential(W(.5), Novel(x)), P.Indicate(y)),
+    }
+    s, x, y = _xy_scene(builds[placement], lambda x, y: H(y, 1))
+    far = P.Dot([0, -2, 0])
+    s.add(far)
+    _all_unknown(_answers(monkeypatch, s, [x, y, far]), "Novel at")
 
 
 def test_a_time_varying_group_rate_is_unknown_not_a_compile_abort(monkeypatch, needs_solver) -> None:
-    """Read a17c742f, finding 7: a group rate that reads time has no concrete value at a frame; the read answers
-    `Unknown` for the group's objects and the compile goes on."""
+    """Read a17c742f, finding 7: a group rate that reads time is not linear, so its form is none the grid holds; the
+    read answers `Unknown` and the compile goes on."""
     from palladion import expr as X
 
     x = P.Dot()
     s = TL.Scene(fps=10)
     s.add(x)
     s.timeline = TL.Sequential(P.AnimationGroup(W(1), group=x, rate_func=lambda p: X.time()), W(1))
-    spans, calls = asked(monkeypatch, s, lambda c: (c.release_spans(x.node), c.release_calls(x)))
-    assert isinstance(spans, RUN.Unknown) and "rate function other than linear" in spans.reason
-    assert isinstance(calls.original, RUN.Unknown) and isinstance(calls.copies, RUN.Unknown)
+    _all_unknown(_answers(monkeypatch, s, [x]), "rate test_a_time_varying_group_rate")
 
 
 def test_the_probe_is_restored_when_the_compile_refuses(monkeypatch) -> None:
@@ -632,25 +749,16 @@ def test_the_probe_is_restored_when_the_compile_refuses(monkeypatch) -> None:
     assert Mobject.__dict__["_emit_updaters"] is real
 
 
-def test_admission_entries_are_exact_classes_that_exist() -> None:
-    """Every entry of the admission names a class the SDK has, by its exact module and name, so a subclass or a
-    renamed class is not admitted by accident; every leaf entry other than Wait states its flags."""
-    import importlib
-
-    for path, (role, backing) in RUN.ADMISSION.items():
-        mod, _, name = path.rpartition(".")
-        assert getattr(importlib.import_module(mod), name).__qualname__ == name, path
-        assert role in ("leaf", "group", "structure") and backing
-        if role == "leaf" and name != "Wait":
-            assert path in RUN.LEAF_FLAGS, path
-
-
-def test_c3s_counter_scene_to_the_animate_fence_cannot_be_written_and_its_nearest_form_is_unknown() -> None:
+def test_c3s_counter_scene_to_the_animate_fence_is_kept_out_by_the_forms(monkeypatch, needs_solver) -> None:
     """C3's counter-scene (`animate-target-hand-suspended` in the record): x suspended by hand, then
-    `Succession(Rotate(x), x.animate.shift(RIGHT))`, so the `.animate`'s target is copied frozen and the starting copy
-    live. The SDK has no hand suspension, so the scene cannot be written here; the fence does not rest on that: an
-    `.animate` that is not a play's own member has its copies Unknown (`animate-after-holder`, held to its run in
-    `test_release_calls_are_the_release_runs`)."""
+    `Succession(Rotate(x), x.animate.shift(RIGHT))`: the release calls the `.animate`'s copies on 11-19 though its
+    target was copied frozen, which the run, modelling the starting copy alone, does not follow. The SDK has no hand
+    suspension, and Rotate is no form; its nearest form, an `.animate` after a holder in a Succession
+    (`animate-after-holder`), is a form no golden exercises, so every object of it is `Unknown`: an `.animate`'s copies
+    are answered only in a form the grid holds equal (the fence, under the forms)."""
     rec = RECORD["animate-target-hand-suspended"]
     assert rec["flags"]["x"] == "s" * 20 + "." * 10 and rec["spans"]["x"][0][2] is None  # the hand opens it
+    assert rec["calls"]["x"]["copies"] == list(range(11, 20))
     assert not hasattr(P.Dot(), "suspend_updating")
+    sh = SHAPES["animate-after-holder"]()
+    _all_unknown(_answers(monkeypatch, sh.scene, [sh.tracked["x"]]), "Succession(group -")
