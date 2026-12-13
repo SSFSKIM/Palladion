@@ -1587,5 +1587,75 @@ TEST(VkCopyOrder, BufOneNothingBetween) {
                oneCB({fill(S, 0), fill(S, kSlot, kSentinelY), barrier(kFillToWriter), copy(S, 0, S, kSlot), barrier(), probe(S, kSlot, R, kSlot)}), E::Right, E::Right);
 }
 
+// Two shapes from the 570 driver's nine failing graphs, registered before any run.
+TEST(VkCopyOrder, IWOneTwoBetween) {
+    // 993/0's shape: two things between the writer and the probe's barrier, a barrier among them.
+    runVariant("IWOneTwoBetween", "the graph's second shape on 570: [fill U] then [barrier; IW -> S high; copy U -> R low; barrier COPY; copy S2 -> R2 low; barrier COPY; probe S high -> R high]: a barrier after the intervening copy but not directly after the writer (rule a)",
+               oneCB({imageToBuffer(S, kSlot), copy(U, 0, R, 0), barrier(kCopyOnlyBar), copy(S2, 0, R2, 0), barrier(kCopyOnlyBar), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Wrong);
+}
+// 975/4's shape: the 615 base (a buffer writer last in A; B = [copy; barrier; probe]) with two differences: B's first
+// copy reads U, which an image-to-buffer copy wrote in A; and A has a buffer-to-image copy (U into a second image) just
+// before its writer's barrier. B's barrier is COPY alone, as the graph's. `imageSource`: U low written by the
+// image-to-buffer copy (else by a fill); `toImage`: the buffer-to-image copy present (its image moved to GENERAL in a
+// head command buffer, as the layer).
+Plan twoImageCopies(bool imageSource, bool toImage) {
+    CB a = {fill(S, 0), imageSource ? imageToBuffer(U, 0) : fill(U, 0, kOther)};
+    if (toImage) a.push_back(barrier()), a.push_back(bufferToTarget(U, 0));
+    a.push_back(barrier());
+    a.push_back(copy(S, 0, S, kSlot));
+    Plan p;
+    p.cbs = {a, {copy(U, 0, R, 0), barrier(kCopyOnlyBar), probe(S, kSlot, R, kSlot)}, {barrier(kHostBar)}};
+    if (toImage) p.cbs.insert(p.cbs.begin(), CB{imageInit()});
+    p.submits = {{}};
+    for (int i = 0; i < int(p.cbs.size()); ++i) p.submits[0].push_back(i);
+    return p;
+}
+TEST(VkCopyOrder, TwoImageCopies) {
+    runVariant("TwoImageCopies", "the graph's third shape on 570: A = [fill S low; IW -> U low; barrier; copy U low -> image 2; barrier; copy S low -> S high, last], B = [copy U low -> R low; barrier COPY; probe S high -> R high]",
+               twoImageCopies(true, true), E::Wrong, E::Wrong);
+}
+TEST(VkCopyOrder, TwoImageCopiesSourceOnly) {
+    runVariant("TwoImageCopiesSourceOnly", "TwoImageCopies without the buffer-to-image copy: only B's first copy reads a buffer an image-to-buffer copy wrote in A", twoImageCopies(true, false),
+               E::Wrong, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, TwoImageCopiesToImageOnly) {
+    runVariant("TwoImageCopiesToImageOnly", "TwoImageCopies with U low filled instead of written from the image: only the buffer-to-image copy before A's writer", twoImageCopies(false, true),
+               E::Wrong, E::Wrong);  // 570: low
+}
+
+// Rule a' (a barrier directly after an image-to-buffer copy, before the next transfer command): an EXTRA barrier, owed by
+// nothing, with the probe's own barrier kept where it is; and the intervening copy reading the written buffer itself.
+constexpr Bar kUnrelatedBar{VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT, VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT,
+                            VK_ACCESS_2_SHADER_STORAGE_WRITE_BIT, VK_ACCESS_2_SHADER_STORAGE_READ_BIT};
+CB iwExtra(std::initializer_list<Cmd> between) {
+    CB c = {fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot)};
+    c.insert(c.end(), between.begin(), between.end());
+    c.push_back(barrier());
+    c.push_back(probe(S, kSlot, R, kSlot));
+    return c;
+}
+TEST(VkCopyOrder, IWOneExtraBarrier) {
+    runVariant("IWOneExtraBarrier", "IWOneCopyBetween with an extra barrier (COPY, TRANSFER_WRITE -> COPY, TRANSFER_READ) directly after the writer, before the intervening copy; the probe's barrier kept (rule a')",
+               oneCB(iwExtra({barrier(kCopyOnlyBar), copy(U, 0, R, 0)})), E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneExtraBarrierUnrelated) {
+    runVariant("IWOneExtraBarrierUnrelated", "IWOneExtraBarrier with the extra barrier's masks naming no transfer stage (COMPUTE_SHADER, SHADER_STORAGE_WRITE -> COMPUTE_SHADER, SHADER_STORAGE_READ): the barrier command itself, or its masks",
+               oneCB(iwExtra({barrier(kUnrelatedBar), copy(U, 0, R, 0)})), E::Right, E::Wrong);  // 570: low
+}
+TEST(VkCopyOrder, IWOneExtraBarrierBeforeCopy) {
+    runVariant("IWOneExtraBarrierBeforeCopy", "the extra barrier directly before the intervening copy but not directly after the writer: [...; IW; fill S2; barrier; copy U -> R low; barrier; probe]",
+               oneCB(iwExtra({fill(S2, 0, kOther), barrier(kCopyOnlyBar), copy(U, 0, R, 0)})), E::Right, E::Right);  // 570: low
+}
+TEST(VkCopyOrder, IWOneExtraBarrierAfterWriterOnly) {
+    runVariant("IWOneExtraBarrierAfterWriterOnly", "the extra barrier directly after the writer but not directly before the intervening copy: [...; IW; barrier; fill S2; copy U -> R low; barrier; probe]",
+               oneCB(iwExtra({barrier(kCopyOnlyBar), fill(S2, 0, kOther), copy(U, 0, R, 0)})), E::Right, E::Right);
+}
+TEST(VkCopyOrder, IWOneCopyOfTarget) {
+    runVariant("IWOneCopyOfTarget", "the intervening copy reads the writer's own target, so its barrier is owed: [fill S high; barrier; IW -> S high; barrier COPY; copy S high -> R low; probe S high -> R high] (no further barrier is owed)",
+               oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), barrier(kCopyOnlyBar), copy(S, kSlot, R, 0), probe(S, kSlot, R, kSlot)}),
+               E::Right, E::Right);
+}
+
 }  // namespace
 }  // namespace palladion::gpu::battery::vk_copy_order
