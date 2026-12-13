@@ -771,6 +771,45 @@ std::vector<Run> coverage_runs() {
   return out;
 }
 
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor) {
+  std::map<std::string, bool> equal;
+  for (const char* op : {"mad", "over", "lerp"})
+    for (const char* form : {"h16", "u8", "f32"}) {
+      const Chain alone{"", {std::string("g.") + op + "." + form}, "", ""};
+      const std::string n = "coverage." + alone.links[0];
+      equal[n] = false;
+      const Outcome o = go(ex, run(n, chain_graph(alone, 1)));
+      EXPECT_EQ(o.error, "") << executor << ", " << n << ": the run did not complete";
+      EXPECT_NE(std::find(o.kinds.begin(), o.kinds.end(), alone.links[0]), o.kinds.end())
+          << executor << ", " << n << ": " << alone.links[0] << " was not dispatched";
+      const auto* b = picture(o, n);
+      EXPECT_TRUE(b) << executor << ", " << n << ": no picture captured";
+      if (!b || !ex.kernels) continue;
+      const std::vector<std::array<float, 8>> p = chain_params(alone, 1);
+      std::uint64_t d = 0;
+      std::string first;
+      for (std::uint32_t y = 0; y < kH; ++y)
+        for (std::uint32_t x = 0; x < kW; ++x) {
+          const std::array<float, 4> g = texel(*b, x, y), w = chain_texel(alone, p, x, y, 1);
+          for (int c = 0; c < 4; ++c) {
+            if (std::bit_cast<std::uint32_t>(g[c]) == std::bit_cast<std::uint32_t>(w[c])) continue;
+            if (!d++) {
+              char m[160];
+              std::snprintf(m, sizeof m, "texel (%u, %u) component %d: device %08x, model %08x", x, y, c,
+                            std::bit_cast<std::uint32_t>(g[c]), std::bit_cast<std::uint32_t>(w[c]));
+              first = m;
+            }
+          }
+        }
+      EXPECT_EQ(d, 0u) << executor << ", " << n << ": " << d << " words differ from the CPU model; first: " << first;
+      equal[n] = d == 0;
+      std::printf("graph-check pointwise %s alone on %s: %s (%llu of %u words differ)\n", alone.links[0].c_str(),
+                  executor.c_str(), d ? ("DIFFERS from the CPU model; first: " + first).c_str() : "equal to the CPU model",
+                  (unsigned long long)d, kW * kH * 4);
+    }
+  return equal;
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {

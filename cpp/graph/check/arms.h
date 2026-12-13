@@ -22,6 +22,7 @@
 // Not here (they need N2's M3, part 2): reuse, the four-way comparison across a shared product, other frames.
 #pragma once
 #include <cstdint>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -45,6 +46,13 @@ std::vector<Run> acceptance_runs();
 /// each hardware-rounding kind (its chain as one node of the kind). graph-cost runs them beside the acceptance runs so
 /// every pipeline of the class is dispatched.
 std::vector<Run> coverage_runs();
+/// The pointwise coverage runs (every kind alone over g.source, seed 1) against the CPU's model (exact.h's chain_texel,
+/// the forms' integer rounding step for step), word for word, each a required assertion on `executor`: a run that
+/// fails, captures no picture or does not dispatch its kind fails by name, never skips. No acceptance run compares a
+/// chain's words with the model (the fusion arm holds fused equal to unfused), and no run at part 1's head dispatches
+/// g.lerp.u8 or g.over.h16. The hardware-rounding kinds stay records (HardwareRoundingRecorded). Per run, by name:
+/// whether its words equal the model's (with ex.kernels; without, every run is false and nothing is compared).
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
 /// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);

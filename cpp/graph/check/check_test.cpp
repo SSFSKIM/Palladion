@@ -895,6 +895,11 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
     const bool hw = name.find(".hw8.") != std::string::npos || name.find(".hw16.") != std::string::npos;
     if (u.runs[i].coverage) EXPECT_EQ(u.runs[i].hardware, hw) << name;
   }
+  // The pointwise kinds alone against the CPU's model: on the trace device every run plans, runs and captures one
+  // picture (its words are a GPU's to show), one line per kind.
+  const std::map<std::string, bool> model = pointwise_against_model(ex_, "trace");
+  EXPECT_EQ(model.size(), 9u);
+  EXPECT_TRUE(model.count("coverage.g.lerp.u8") && model.count("coverage.g.over.h16"));
   // The kinds only the coverage runs dispatch: no acceptance run (each compared with the CPU's model) reaches them.
   std::set<std::string> by_job, only;
   for (const auto& r : u.runs)
@@ -904,7 +909,7 @@ TEST_P(Trace, TheSaltedWorldIsTheWorldOnSaltedCode) {
       if (r.coverage && !by_job.count(k)) only.insert(k);
   std::string list;
   for (const std::string& k : only) list += " " + k;
-  std::printf("kinds only the coverage runs dispatch:%s\n", list.c_str());
+  std::printf("kinds no acceptance run dispatches:%s\n", list.c_str());
 }
 
 INSTANTIATE_TEST_SUITE_P(Classes, Trace, ::testing::Values(gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore),

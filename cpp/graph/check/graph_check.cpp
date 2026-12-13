@@ -12,6 +12,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <map>
 
 #include "arms.h"
 #include "evidence.h"
@@ -203,6 +204,10 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
     EXPECT_EQ(v.digest, u.digest) << "the salted class wrote other bytes than the shipped one";
     // Each run's digest, in run order, with its kinds and whether a hardware-rounding kind (the target's own pack) ran,
     // so two executors' logs compare line by line; the salted run must equal the shipped one on this executor.
+    // The pointwise kinds alone against the CPU's model, on the shipped class (arms.h): required, word for word.
+    ASSERT_TRUE(plain.kernels) << "the model comparison needs the real kernels";
+    const std::map<std::string, bool> model = pointwise_against_model(plain, testkit::executor());
+    for (const auto& [run_name, eq] : model) EXPECT_TRUE(eq) << testkit::executor() << ", " << run_name;
     ASSERT_EQ(v.runs.size(), u.runs.size());
     for (std::size_t i = 0; i < u.runs.size(); ++i) {
       const Dispatched::RunDigest &a = u.runs[i], &b = v.runs[i];
@@ -210,9 +215,12 @@ TEST(GraphCheck, SaltedCopyUnderValidation) {
       EXPECT_EQ(b.digest, a.digest) << a.name << ": the salted run wrote other bytes than the shipped one";
       std::string kinds;
       for (const std::string& k : a.kinds) kinds += (kinds.empty() ? "" : ",") + k;
-      std::printf("graph-check run digest %zu/%zu %s (%s run): %016llx, salted %s; %s; kinds %s\n", i + 1,
+      const auto m = model.find(a.name);
+      const std::string vs_model =
+          m == model.end() ? "" : m->second ? ", equal to the CPU model" : ", NOT equal to the CPU model";
+      std::printf("graph-check run digest %zu/%zu %s (%s run): %016llx, salted %s%s; %s; kinds %s\n", i + 1,
                   u.runs.size(), a.name.c_str(), a.coverage ? "coverage" : "acceptance",
-                  (unsigned long long)a.digest, b.digest == a.digest ? "equal" : "DIFFERS",
+                  (unsigned long long)a.digest, b.digest == a.digest ? "equal" : "DIFFERS", vs_model.c_str(),
                   a.hardware ? "hardware rounding (the target's own pack)" : "no hardware-rounding kind",
                   kinds.c_str());
     }
