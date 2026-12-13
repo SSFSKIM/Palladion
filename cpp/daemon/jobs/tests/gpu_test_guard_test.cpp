@@ -227,7 +227,8 @@ struct SelfRun {
   std::string out, xml;
 };
 
-// This binary again, running one ExitChild test with XML output; stdout and stderr captured (a pipe:
+// This binary again, running one ExitChild test with XML output under fixed GoogleTest settings, whatever
+// the parent's (no colour, one repeat, no shuffle, no sharding); stdout and stderr captured (a pipe:
 // fully buffered, so an unflushed line would be lost).
 SelfRun run_self(const std::string& test) {
   const std::string xml = testing::TempDir() + "pld_guard_exit_" + std::to_string(::getpid()) + ".xml";
@@ -241,8 +242,13 @@ SelfRun run_self(const std::string& test) {
     ::dup2(fds[1], 2);
     ::close(fds[0]);
     ::close(fds[1]);
+    for (const char* v : {"GTEST_SHARD_INDEX", "GTEST_TOTAL_SHARDS", "GTEST_SHARD_STATUS_FILE", "GTEST_FILTER",
+                          "GTEST_OUTPUT", "GTEST_REPEAT", "GTEST_SHUFFLE", "GTEST_RANDOM_SEED", "GTEST_COLOR",
+                          "GTEST_BRIEF", "GTEST_FAIL_FAST", "GTEST_ALSO_RUN_DISABLED_TESTS"})
+      ::unsetenv(v);
     ::execl("/proc/self/exe", "pld_daemon_gpu_test_guard_test", filter.c_str(), "--gtest_also_run_disabled_tests",
-            output.c_str(), static_cast<char*>(nullptr));
+            output.c_str(), "--gtest_color=no", "--gtest_repeat=1", "--gtest_shuffle=0", "--gtest_brief=0",
+            static_cast<char*>(nullptr));
     std::_Exit(127);
   }
   ::close(fds[1]);
@@ -294,6 +300,20 @@ TEST(ExitAfterTests, AFailingRunKeepsItsExitCodeAndItsResults) {
   EXPECT_NE(r.xml.find("deliberate"), std::string::npos) << r.xml;
   ASSERT_GE(r.xml.size(), 14u) << r.xml;
   EXPECT_EQ(r.xml.substr(r.xml.size() - 14), "</testsuites>\n") << r.xml;
+}
+
+// The parent's GoogleTest environment (ctest or a gate job may set sharding, colour, repeats) does not
+// reach the child run.
+TEST(ExitAfterTests, TheChildRunIgnoresTheParentsGoogleTestEnvironment) {
+  SKIP_UNLESS_ACTIVE();
+  ::setenv("GTEST_TOTAL_SHARDS", "7", 1);
+  ::setenv("GTEST_SHARD_INDEX", "6", 1);
+  ::setenv("GTEST_COLOR", "yes", 1);
+  ::setenv("GTEST_REPEAT", "2", 1);
+  const SelfRun r = run_self("DISABLED_RegistersAnExitHandlerAndPasses");
+  for (const char* v : {"GTEST_TOTAL_SHARDS", "GTEST_SHARD_INDEX", "GTEST_COLOR", "GTEST_REPEAT"}) ::unsetenv(v);
+  expect_passing_run(r);
+  EXPECT_EQ(r.out.find("\033["), std::string::npos) << "colour codes: " << r.out;
 }
 
 }  // namespace
