@@ -10,12 +10,7 @@
   "refused": "ModelStopped"
  },
  "gen0012": {
-  "causes": [
-   "Manim draws: another entry",
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 2
+  "refused": "SilentRemover"
  },
  "gen0013": {
   "rejected": true
@@ -357,11 +352,7 @@
   "presence": 2
  },
  "gen0247": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "gen0254": {
   "causes": [
@@ -403,12 +394,7 @@
   "presence": 0
  },
  "gen0276": {
-  "causes": [
-   "Manim draws: own entry",
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "gen0279": {
   "refused": "ModelStopped"
@@ -420,7 +406,7 @@
   "refused": "ModelStopped"
  },
  "gen0287": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0292": {
   "causes": [
@@ -710,6 +696,9 @@
   "order": 2,
   "presence": 0
  },
+ "gen0460": {
+  "refused": "SilentRemover"
+ },
  "gen0462": {
   "causes": [
    "Manim draws: own entry",
@@ -737,7 +726,7 @@
   "rejected": true
  },
  "gen0484": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0487": {
   "refused": "ModelStopped"
@@ -851,11 +840,7 @@
   "presence": 1
  },
  "gen0563": {
-  "causes": [
-   "order: held several"
-  ],
-  "order": 2,
-  "presence": 0
+  "refused": "SilentRemover"
  },
  "gen0566": {
   "causes": [
@@ -866,11 +851,7 @@
   "presence": 2
  },
  "gen0572": {
-  "causes": [
-   "order: held once"
-  ],
-  "order": 2,
-  "presence": 0
+  "refused": "SilentRemover"
  },
  "gen0575": {
   "refused": "NotImplementedError"
@@ -900,7 +881,7 @@
   "presence": 0
  },
  "gen0593": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "gen0595": {
   "causes": [
@@ -1695,11 +1676,7 @@
   "refused": "NotImplementedError"
  },
  "own0343": {
-  "causes": [
-   "order: held several"
-  ],
-  "order": 1,
-  "presence": 0
+  "refused": "SilentRemover"
  },
  "own0344": {
   "refused": "NotImplementedError"
@@ -1910,11 +1887,7 @@
   "refused": "NotImplementedError"
  },
  "own0444": {
-  "causes": [
-   "Manim draws: another entry"
-  ],
-  "order": 0,
-  "presence": 3
+  "refused": "SilentRemover"
  },
  "own0445": {
   "refused": "NotImplementedError"
@@ -2004,11 +1977,7 @@
   "presence": 1
  },
  "own0487": {
-  "causes": [
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 0
+  "refused": "SilentRemover"
  },
  "own0490": {
   "causes": [
@@ -2113,11 +2082,7 @@
   "refused": "ModelStopped"
  },
  "own0538": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "own0539": {
   "causes": [
@@ -2149,12 +2114,7 @@
   "presence": 0
  },
  "own0552": {
-  "causes": [
-   "Manim draws: own entry",
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "own0553": {
   "causes": [
@@ -2230,11 +2190,7 @@
   "presence": 3
  },
  "own0576": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 3
+  "refused": "SilentRemover"
  },
  "own0581": {
   "refused": "TypeError"
@@ -2388,11 +2344,7 @@
   "refused": "ModelStopped"
  },
  "own0654": {
-  "causes": [
-   "Manim draws: own entry"
-  ],
-  "order": 0,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "own0656": {
   "refused": "NotImplementedError"
@@ -2419,12 +2371,7 @@
   "refused": "NotImplementedError"
  },
  "own0663": {
-  "causes": [
-   "Manim draws: another entry",
-   "order: held once"
-  ],
-  "order": 1,
-  "presence": 1
+  "refused": "SilentRemover"
  },
  "own0666": {
   "refused": "NotImplementedError"
@@ -2560,7 +2507,7 @@
   "rejected": true
  },
  "own0731": {
-  "refused": "ValueError"
+  "refused": "SilentRemover"
  },
  "own0735": {
   "refused": "NotImplementedError"
@@ -2581,6 +2528,9 @@
  },
  "own0743": {
   "refused": "NotImplementedError"
+ },
+ "own0746": {
+  "refused": "SilentRemover"
  },
  "own0747": {
   "causes": [
