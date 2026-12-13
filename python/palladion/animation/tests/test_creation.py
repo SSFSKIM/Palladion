@@ -291,3 +291,60 @@ def test_remover_takes_the_subject_off_screen_at_its_end(pld_ir, tmp_path) -> No
 
 def test_name_is_kept_and_draws_nothing() -> None:
     assert Write(Square(), name="hello").name == "hello" and Create(Square()).name is None
+
+
+# -- a traced plot's reveal and a warp (C3 V7): its trim is a position on its parameter range,
+# which the engine does not yet keep through a warp (PLOT_TRIM_UNDER_WARP).
+
+def _plot_wire(*steps, samples=None):
+    """The wire of a plot of x^2 put through `steps` in sequence (each made from the plot)."""
+    from palladion.plot import Axes
+
+    ax = Axes()
+    g = ax.plot(lambda x: x * x, x_range=(-2, 2), samples=samples)
+    s = Scene(fps=30)
+    s.add(g)
+    s.timeline = Sequential(*(step(g) for step in steps))
+    return s.to_wire()
+
+
+SHEAR = [[1.0, 0.5], [0.0, 1.0]]
+
+
+def test_a_reveal_of_a_traced_plot_after_or_beside_a_warp_is_refused_with_the_remedy() -> None:
+    from palladion.animation import ApplyMatrix, ShowPassingFlash, Uncreate
+
+    remedy = (r"a plot is revealed by its parameter range, which is not yet kept through a warp; reveal it before "
+              r"the warp, or warp and reveal a VMobject made of the plot's points")
+    for reveal in (lambda g: Uncreate(g, rate_func=R.linear), lambda g: ShowPassingFlash(g, time_width=0.4),
+                   lambda g: Create(g)):
+        with pytest.raises(NotImplementedError, match=r"after ApplyMatrix: " + remedy):
+            _plot_wire(lambda g: ApplyMatrix(SHEAR, g), reveal)
+    with pytest.raises(NotImplementedError, match=r"beside ApplyMatrix: " + remedy):
+        from palladion.plot import Axes
+
+        ax = Axes()
+        g = ax.plot(lambda x: x * x, x_range=(-2, 2))
+        s = Scene(fps=30)
+        s.add(g)
+        s.timeline = AnimationGroup(ApplyMatrix(SHEAR, g), Create(g))
+        s.to_wire()
+
+
+def test_a_warp_after_a_reveal_is_refused_only_where_it_starts_on_a_part() -> None:
+    """Create then ApplyMatrix builds: the plot is whole when the warp starts. A Create held at
+    half by its rate, or an Uncreate, leaves a part: refused."""
+    from palladion.animation import ApplyMatrix, Uncreate
+
+    _plot_wire(lambda g: Create(g), lambda g: ApplyMatrix(SHEAR, g))
+    for reveal in (lambda g: Create(g, rate_func=lambda t: 0.5 * t), lambda g: Uncreate(g)):
+        with pytest.raises(NotImplementedError, match=r"ApplyMatrix after it, which starts while the plot is partly "
+                                                      r"revealed"):
+            _plot_wire(reveal, lambda g: ApplyMatrix(SHEAR, g))
+
+
+def test_a_sampled_plot_under_a_warp_is_not_this_checks() -> None:
+    """A sampled plot's trim counts its segments, which a warp keeps one for one."""
+    from palladion.animation import ApplyMatrix, Uncreate
+
+    _plot_wire(lambda g: ApplyMatrix(SHEAR, g), lambda g: Uncreate(g), samples=40)

@@ -130,6 +130,7 @@ class ShowPartial(_Prepared):
         super()._check(compiler)
         _check_whole(self, compiler)
         _check_dashes(self, compiler)
+        _check_warps(self, compiler)
 
 
 # How far short of its side a range end may fall and still cover the path: the roundoff of
@@ -152,15 +153,11 @@ def _check_whole(anim, compiler) -> None:
     what = type(anim).__name__
     start, end = (lambda v: v <= _ROUNDOFF), (lambda v: v >= 1.0 - _ROUNDOFF)
     trim = (("trim_start", 0, "trim_start", start), ("trim_end", 0, "trim_end", end))
-    # A plot's reveal (V7) moves a tracker of its own whose two components are its range's ends; that
-    # tracker is the Change's node, and its `visible_range` is the curve node it reveals.
-    ranged = (("value", 0, "range's start", start), ("value", 1, "range's end", end))
     seen = set()
     for _, made in anim._ready():
         for c in made:
             node = c.node
-            ends = trim if c.prop in ("trim_start", "trim_end") else ranged if (
-                c.prop == "value" and getattr(node, "visible_range", False)) else None
+            ends = trim if c.prop in ("trim_start", "trim_end") else None
             if id(node) in seen or ends is None:
                 continue
             seen.add(id(node))
@@ -178,9 +175,8 @@ def _check_whole(anim, compiler) -> None:
                            "before it")
                 else:
                     continue  # the author's value
-                shown = node if ends is trim else node.visible_range  # a plot's: the curve it reveals
                 raise NotImplementedError(
-                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {shown.type_name} {shown.key or ''}".rstrip()
+                    f"{what} at {anim.site[0]}:{anim.site[1]} reveals {node.type_name} {node.key or ''}".rstrip()
                     + f" whose visible range is not all of it ({why}): Manim reveals the part of the path as it "
                     "stands when the reveal starts, and here the reveal is of the whole path. Reveal a fresh path, "
                     "or a copy of this one taken before the earlier animation (`path.copy()`), whose range is whole")
@@ -227,6 +223,44 @@ def _check_dashes(anim, compiler) -> None:
                 "pieces it cut, where the engine lays them on the path as it is. Change the dash offset or the "
                 "points after the Create, move the shape by its own transform (shift, rotate, scale), or Create "
                 "a shape made as it will be drawn")
+
+
+def _check_warps(anim, compiler) -> None:
+    """Refuses a reveal of a traced plot that a warp would hold partly revealed. A traced plot's
+    trim is a position on its parameter range (package.fbs TrimMode), which the engine does not
+    yet keep through a warp's capture: it refuses such a frame by name (PLOT_TRIM_UNDER_WARP),
+    and this says so at build, with the remedy. Refused: a warp of the plot's node before the
+    reveal or beside it; and a warp after it where the trim the reveal leaves when the warp starts
+    is known and not whole. A warp after a reveal that leaves the plot whole (`Create`, then
+    `ApplyMatrix`) is not refused; one whose trim is not known at compile builds, and the engine
+    refuses what it draws."""
+    from palladion.core import ParametricCurve as TracedCurve
+    from palladion.ir import schema_fb as fb
+
+    what = type(anim).__name__
+    seen = set()
+    for _, made in anim._ready():
+        for c in made:
+            node = c.node
+            if (c.prop not in ("trim_start", "trim_end") or not isinstance(node, TracedCurve) or id(node) in seen
+                    or node.trim_mode != fb.TrimMode.Proportion):
+                continue
+            seen.add(id(node))
+            for w in compiler.writers(node, "geometry"):
+                if w is anim:
+                    continue
+                if compiler.before(anim, w):
+                    held = [compiler.held(node, prop, at=w) for prop in ("trim_start", "trim_end")]
+                    if None in held or (held[0][0] <= _ROUNDOFF and held[1][0] >= 1.0 - _ROUNDOFF):
+                        continue  # whole when the warp starts, or not known at compile (the engine's)
+                    order = f"{type(w).__name__} after it, which starts while the plot is partly revealed"
+                else:
+                    order = f"after {type(w).__name__}" if compiler.before(w, anim) else f"beside {type(w).__name__}"
+                raise NotImplementedError(
+                    f"{what} at {anim.site[0]}:{anim.site[1]} of {node.type_name} {node.key or ''}".rstrip()
+                    + f" {order}: a plot is revealed by its parameter range, which is not yet kept through a warp; "
+                    "reveal it before the warp, or warp and reveal a VMobject made of the plot's points, whose "
+                    "curves are Manim's")
 
 
 def _keeps_cut(w, equal_lengths: bool) -> str | None:
@@ -358,6 +392,7 @@ class DrawBorderThenFill(_Prepared):
     def _check(self, compiler) -> None:
         super()._check(compiler)
         _check_whole(self, compiler)
+        _check_warps(self, compiler)
 
     def _paint(self, node, source) -> list[Change]:
         """The member's paint on `node`, at the member's progress `a`: the outline's (no
