@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <cstdlib>
+#include <thread>
 
 namespace palladion::gpu::battery {
 namespace {
@@ -440,6 +441,51 @@ TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
     }
     line("done", frames, passed);
     EXPECT_GT(testkit::framePool(*d).textureFreed, 0u) << "the reclaim step freed no heap: the case has no power on M3";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The residency hold's bound (item G): what the reclaim step removes from Metal's residency set is kept alive past the
+// removal's commit only while a submission is outstanding, so a device that goes quiet after a large job holds none of
+// it. Three frames of memory past the frame pool's floor, each completed and released, then the reclaim step on the
+// idle device: the backend holds nothing removed. Then one more frame and its completion: still nothing. Metal only (no
+// other backend has the hold).
+TEST(Release, NothingRemovedFromTheResidencySetStaysHeldOnAnIdleDevice) {
+    if (testkit::executor() != "metal") GTEST_SKIP() << "Metal's residency hold";
+    PLD_GPU_OPEN(d, testkit::options());
+    constexpr uint64_t MiB = uint64_t(1) << 20;
+    const auto frame = [&](uint64_t bytes) {
+        Builder b;
+        const uint32_t S = b.scratch(bytes);
+        b.fill(S);
+        const PassGraph g = b.build();
+        auto f = testkit::admit(*d, g);
+        if (!f) return false;
+        auto r = d->record(f, g);
+        const Serial s = recordAndSubmit(*d, r, g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+            return l.fill(p, 0, bytes, 0x01020304u);
+        });
+        if (s == 0 || outcomeOf(*d, s) != Outcome::Completed) return false;
+        f->release();
+        return true;
+    };
+    // A completion is delivered before the completion thread counts its submission done, so the check allows that
+    // thread a bounded moment (2 s) to get there; the old hold keeps them until a later submission, never this soon.
+    const auto heldWhenQuiet = [&] {
+        const auto t0 = std::chrono::steady_clock::now();
+        uint64_t n = testkit::residency(*d).holding;
+        while (n && std::chrono::steady_clock::now() - t0 < std::chrono::seconds(2)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+            n = testkit::residency(*d).holding;
+        }
+        return n;
+    };
+    for (uint64_t mb : {40, 56, 72}) ASSERT_TRUE(frame(mb * MiB)) << mb << " MiB";
+    d->reclaim();  // the idle step: the chunks past the floor removed, and the removals committed
+    ASSERT_GT(testkit::residency(*d).removed, 0u) << "the reclaim step removed nothing: the case has no power";
+    EXPECT_EQ(heldWhenQuiet(), 0u) << "removed objects are held on an idle device";
+    ASSERT_TRUE(frame(24 * MiB));
+    d->reclaim();
+    EXPECT_EQ(heldWhenQuiet(), 0u) << "removed objects are held after the next frame completed";
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

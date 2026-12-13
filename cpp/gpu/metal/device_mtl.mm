@@ -350,7 +350,9 @@ public:
     }
     ResidencyStats residencyStats() const override {
         std::lock_guard<std::mutex> rl(resM);
-        return resStats;
+        ResidencyStats s = resStats;
+        s.holding = removing.size() + holding();
+        return s;
     }
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) on compute encoder `ce`.
@@ -466,19 +468,44 @@ private:
     // The lifetime rule (binding): an object named by a residency-set removal that is not yet committed stays alive
     // until that commit has returned. The SDK headers state neither that a residency set retains its allocations nor
     // how long a removed one must live, so the backend holds the reference itself. It keeps it longer than the rule
-    // asks, through the completion of the next submission committed after the removal, so that no queue commit (nor
-    // Apple's GPU validation, which walks the heaps at a commit) meets an object released while a set named it. A
-    // defensive order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
+    // asks, but bounded: once the removal's commit has returned, while a submission is outstanding, through the
+    // completion of the next submission committed after the removal (so that no queue commit, nor Apple's GPU
+    // validation walking the heaps at one, meets an object released while a set named it); and released as soon as
+    // no submission is outstanding, so a device that goes quiet after a large job holds nothing removed. A defensive
+    // order (item G of the plan's M3), not a claimed fix of the crash another lane saw.
     // `removing` under resM (its removal not yet committed); `removed` and `parked` under parkM (committed; then
-    // claimed by the next submission, whose completion releases them). The close releases what is left.
+    // claimed by the next submission, whose completion releases them, or released when none is outstanding).
+    // `outstanding`: submissions begun (submit's entry, before it claims) and not yet completed. The close releases
+    // what is left.
     std::vector<id> removing;
-    std::mutex parkM;
+    mutable std::mutex parkM;
     std::vector<id> removed;
     std::vector<std::pair<Serial, std::vector<id>>> parked;
+    std::atomic<uint64_t> outstanding{0};
     // A submission about to be committed claims every removal committed before it (under parkM).
     void claimRemoved(Serial serial) {
         std::lock_guard<std::mutex> pl(parkM);
         if (!removed.empty()) parked.emplace_back(serial, std::move(removed)), removed.clear();
+    }
+    // With no submission outstanding, what no submission claimed goes now (outside parkM). A submission begun after
+    // this check claims nothing of it: its removal's commit had returned and nothing outstanding could meet it.
+    void releaseIfIdle() {
+        std::vector<id> go;
+        {
+            std::lock_guard<std::mutex> pl(parkM);
+            if (outstanding.load(std::memory_order_seq_cst) == 0) go.swap(removed);
+        }
+        if (!go.empty()) {
+            Pool pool;
+            go.clear();
+        }
+    }
+    // What the backend still holds of removed objects (testing: none on an idle device).
+    uint64_t holding() const {
+        std::lock_guard<std::mutex> pl(parkM);
+        uint64_t n = removed.size();
+        for (const auto& [s, v] : parked) n += v.size();
+        return n;
     }
     // A completed submission releases what it claimed, outside every lock (their deallocation may take a while).
     void releaseParked(Serial done) {
@@ -514,10 +541,13 @@ private:
         resAdded = resRemoved = 0;
         residencyDirty = false;
         if (!removing.empty()) {
-            std::lock_guard<std::mutex> pl(parkM);
-            removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
-                           std::make_move_iterator(removing.end()));
-            removing.clear();
+            {
+                std::lock_guard<std::mutex> pl(parkM);
+                removed.insert(removed.end(), std::make_move_iterator(removing.begin()),
+                               std::make_move_iterator(removing.end()));
+                removing.clear();
+            }
+            releaseIfIdle();  // the commit has returned
         }
     }
     id<MTLSharedEvent> event;
@@ -1662,6 +1692,7 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
 
 void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     Pool pool;
+    outstanding.fetch_add(1, std::memory_order_seq_cst);  // one flight completes it, the lost path's included
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
@@ -1753,7 +1784,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     }
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
-    claimRemoved(serial);  // what free() removed stays alive until this submission completes
+    claimRemoved(serial);  // what free() removed stays alive until this submission completes (counted outstanding above)
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
@@ -1873,6 +1904,8 @@ void MtlBackend::complete() {
                 doneSerial = serial;
             }
             retire(std::move(done));
+            outstanding.fetch_sub(1, std::memory_order_seq_cst);
+            releaseIfIdle();
             cv.notify_all();
             continue;
         }
@@ -1992,6 +2025,8 @@ void MtlBackend::complete() {
         }
         retire(std::move(done));
         releaseParked(serial);
+        outstanding.fetch_sub(1, std::memory_order_seq_cst);
+        releaseIfIdle();
         cv.notify_all();
     }
 }

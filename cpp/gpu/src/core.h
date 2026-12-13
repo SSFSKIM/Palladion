@@ -173,6 +173,7 @@ struct FeedbackHold {
 // removed. Zero elsewhere.
 struct ResidencyStats {
     uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
+    uint64_t holding = 0;  // removed objects the backend still keeps alive (its hold), now
 };
 
 // ---------------------------------------------------------------------------------------------------------------------

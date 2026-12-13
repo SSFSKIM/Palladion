@@ -244,6 +244,7 @@ FeedbackHold feedbackHold(Device&);
 // Metal's residency set: its commits, timed (wall clock), and the allocations they added and removed. Zero elsewhere.
 struct Residency {
     uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
+    uint64_t holding = 0;  // Metal: removed objects its backend still keeps alive, now (none on an idle device)
 };
 Residency residency(Device&);
 // The CPU's view of a frame-local, product or surface slot of a recording while it binds it (mapped memory; empty

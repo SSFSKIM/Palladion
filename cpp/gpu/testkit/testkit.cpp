@@ -404,7 +404,7 @@ FeedbackHold feedbackHold(Device& d) {
 
 Residency residency(Device& d) {
     const detail::ResidencyStats s = detail::backendOf(d).residencyStats();
-    return {s.commits, s.ns, s.maxNs, s.added, s.removed};
+    return {s.commits, s.ns, s.maxNs, s.added, s.removed, s.holding};
 }
 
 FramePool framePool(Device& d) {
