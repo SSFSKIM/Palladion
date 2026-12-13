@@ -8,6 +8,7 @@
 // whose shutter interval holds uses one scene whatever the preset's step count; a package in
 // which nothing varies gives a worker no copy at all.
 #include <bit>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
@@ -211,8 +212,11 @@ struct Worker::State {
   std::int64_t frame = 0;  // the frame being described, for a defect's message
   std::uint32_t steps = 0;
 
+  bool time_steps = false;
+
   State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
-      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o) {
+      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o),
+        time_steps(options.time_steps) {
     memos.geometry.bound(options.memo_entries, options.memo_bytes);
     memos.narrow.bound(options.memo_entries, options.memo_bytes);
     memos.lattice.bound(options.memo_entries, options.memo_bytes);
@@ -334,7 +338,24 @@ struct Worker::State {
       std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
       sc.in_frame.clear();
       ++ss.kept.advance;
-      for (std::uint32_t s : *run_list) run(ss, s, t);
+      using Clock = std::chrono::steady_clock;
+      const auto t0 = Clock::now();
+      for (std::uint32_t s : *run_list) {
+        const eval::EvalStep& step = o.e->order[s];
+        const bool under = o.e->nodes[step.node].in_view;
+        const int c = under && step.kind == eval::EvalStep::Kind::Transform ? 0
+                      : under && step.kind == eval::EvalStep::Kind::Paint   ? 1
+                                                                            : 2;
+        ++counts.steps_by_class[c];
+        if (!time_steps) {
+          run(ss, s, t);
+          continue;
+        }
+        const auto a = Clock::now();
+        run(ss, s, t);
+        counts.steps_ns_by_class[c] += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - a).count());
+      }
+      counts.advance_ns += std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - t0).count());
       counts.steps_run += run_list->size();
     }
     return &ss;

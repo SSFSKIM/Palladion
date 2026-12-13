@@ -156,6 +156,9 @@ class OpenedScene {
 struct WorkerOptions {
   std::size_t memo_entries = std::size_t(1) << 14;
   std::size_t memo_bytes = std::size_t(64) << 20;
+  /// For measurement only (pld-scene cost): every evaluation step timed by its class (a transform
+  /// or paint step of a node under the view group, or any other), at a steady-clock read per step.
+  bool time_steps = false;
 };
 
 /// What a worker did, counted since it was made.
@@ -185,6 +188,12 @@ struct WorkerCounts {
   std::uint64_t movers_placed = 0;
   std::uint64_t overlay_steps_settled = 0;
   std::uint64_t mover_comparisons = 0;  // key comparisons placing movers and ordering them at one position
+  /// The evaluation steps run, by class: [0] a transform step and [1] a paint step of a node under
+  /// the view group (which a draw in view's record does not read once written), [2] any other;
+  /// and, with WorkerOptions::time_steps, their steady-clock time (each including one clock read).
+  std::uint64_t steps_by_class[3] = {};
+  std::uint64_t steps_ns_by_class[3] = {};
+  std::uint64_t advance_ns = 0;  // every scene advance's steps, timed as a whole (untimed figures)
   MemoCounts geometry;  // a geometry step's whole effect (D7's first-level memo)
   MemoCounts narrow;    // the narrowing to float32, with the cut to the view
   MemoCounts lattice;   // a lattice's lines for a view
