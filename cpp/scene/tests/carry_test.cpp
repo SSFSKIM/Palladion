@@ -672,6 +672,33 @@ TEST(SceneCarry, AMoverInsideARunLeavesTheRunsExceptionsAsTheyWere) {
   EXPECT_TRUE(own) << "the large square is never written re-based (node " << big << ")";
 }
 
+/// A stroke past the switch whose reach alone decides its cull (W2's stroke_reach): a stroke-only
+/// square 1,100 units out (magnitude 1,101), its bounds outside the view, while the group's
+/// StrokeScale grows from 1 to 3,000 (a camera frame: the group's paint step), so its stroke reaches
+/// the view only late in the run. Culled, then drawn own from its exact world, as production does.
+TEST(SceneCarry, AStrokePastTheSwitchIsDrawnWhereOnlyItsReachMeetsTheView) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::StrokeScale, span(0, 12), constant({1}), constant({3000}));
+  const auto ring = s.path(view, unit_square());
+  styled(s, ring, 1, 0);  // stroke only
+  s.base(ring, P::Translation, constant({1100, 0, 0}));
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("reach-past-switch", *built);
+  for (std::uint32_t steps : {1u, 8u}) {
+    const auto v = run(*built, steps, frames(12));
+    ASSERT_EQ(v.size(), 12u);
+    ASSERT_FALSE(v.front().places.empty() || v.back().places.empty());
+    EXPECT_TRUE(v.front().places[0].empty()) << steps;  // culled: its reach is short of the view
+    EXPECT_EQ(v.back().places[0], std::vector<Place>{Place::Own}) << steps;
+    EXPECT_GT(sum(v).exact_written, 0u) << steps;
+  }
+}
+
 /// A group A between the view group and a static path B: A moves (frames 0 to 3), then the camera
 /// alone moves B past the switch (frames 4 to 8), then B's colour alone changes (frames 9 to 12). Read
 /// in order and in reverse on one worker with the self-check on, each frame against the oracle.
