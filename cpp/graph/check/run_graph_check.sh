@@ -26,8 +26,9 @@
 #    - On macOS, before the battery: the offline libraries of graph-cost's salted class on SaltedCopyUnderValidation's
 #      fixed salt (f0c0ffee), one set per setting, written and compiled as cost mode's offline arm does (all modules at
 #      once), their directory handed to the battery's processes (PALLADION_GRAPH_CHECK_METALLIB_DIR) for that case's
-#      validated load from data. A setting the compiler refuses is printed by name and fails nothing, but `none` must
-#      compile. Where the tools check finds no Metal compiler, one line says what is missing and nothing is built.
+#      validated load from data. A setting the compiler refuses (an empty kernel does not compile under it) is printed
+#      by name and fails nothing; any other failure to build fails the run. Where the tools check finds no Metal
+#      compiler, one line says what is missing and nothing is built.
 #    - What it prints and writes (<out>/graph-check.log) is the battery's output filtered: each executor's header
 #      becomes its name and its validation mode, and no absolute path and no NAME=value assignment passes. The
 #      unfiltered stream exists only in a private temporary file, read for the counts and deleted.
@@ -53,8 +54,9 @@
 #      each module apart, timed serially and with every module at once; then the libraries loaded from data in a
 #      process of their own (GraphCostOffline.*), and that time set beside the text-to-library step's. The compiler's
 #      version line is printed once. The tools check (xcrun finds metal and metallib, and metal runs) gates the arm:
-#      where it fails, one line says what is missing and nothing of the arm runs or fails. A refused setting other than
-#      `none` is printed by name and fails nothing. PLD_XCRUN, the script test's stand-in for xcrun, is honoured only
+#      where it fails, one line says what is missing and nothing of the arm runs or fails. A refused setting (an empty
+#      kernel does not compile under it) is printed by name and fails nothing; any other failure to build fails the
+#      run. PLD_XCRUN, the script test's stand-in for xcrun, is honoured only
 #      inside the run's TMPDIR, as PLD_GETCONF is.
 #   Every warming launch dispatches each pipeline it made and prints the digest of what they wrote, which must be one
 #   across the launches (a salt changes no result), or the run fails by name.
@@ -88,7 +90,8 @@ metal_settings=("$@")
 [ "$mode" = check ] || [ "${#metal_settings[@]}" = 1 ] || usage
 seen_settings=" "
 for v in "${metal_settings[@]}"; do
-  [[ "$v" =~ ^[a-z][a-z0-9.-]*$ && "$seen_settings" != *" $v "* ]] || usage
+  # salt, settings and compiler name the offline-library directory's own files, beside a directory per setting.
+  [[ "$v" =~ ^[a-z][a-z0-9.-]*$ && "$seen_settings" != *" $v "* && ! "$v" =~ ^(salt|settings|compiler)$ ]] || usage
   seen_settings+="$v "
 done
 [ -x "$bin" ] || { echo "run_graph_check.sh: no graph-check binary (build it first)" >&2; exit 2; }
@@ -181,14 +184,14 @@ offline_tools() {
   offline_version="$(filter <<<"$offline_version")"
 }
 # offline_write <salt> <dir>: the binary's writer (GraphCostMsl.*) writes the twelve salted modules' Metal text for the
-# salt into the emptied directory, one <stem>.metal each. True when its one test passed and the twelve files are there;
-# otherwise its output is printed, filtered.
+# salt into the emptied directory, one <stem>.metal each. True when the process exited 0, its one test passed and the
+# twelve files are there; otherwise its output is printed, filtered.
 offline_write() {
-  local wenv=(PALLADION_GRAPH_COST_MSL_DIR="$2" PALLADION_GRAPH_COST_SALT="$1")
+  local wenv=(PALLADION_GRAPH_COST_MSL_DIR="$2" PALLADION_GRAPH_COST_SALT="$1") wrc=0
   rm -rf "$2"; mkdir -p "$2"
   ( env -u GTEST_FILTER "${wenv[@]}" "$bin" --gtest_filter='GraphCostMsl.*' || exit "$?" ) >"$private/writer-raw" 2>&1 \
-    || true
-  if grep -q '^\[       OK \] GraphCostMsl\.' "$private/writer-raw" &&
+    || wrc=$?
+  if [ "$wrc" = 0 ] && grep -q '^\[       OK \] GraphCostMsl\.' "$private/writer-raw" &&
      [ "$(find "$2" -name '*.metal' | wc -l | tr -d ' ')" = 12 ]; then return 0; fi
   filter < "$private/writer-raw" >&2
   echo "run_graph_check.sh: the binary's writer did not write the twelve modules' Metal text" >&2
@@ -200,16 +203,16 @@ now() {
   else perl -MTime::HiRes=time -e 'printf "%.6f\n", time'; fi
 }
 # One module: metal -c to <stem>.air, then metallib to <stem>.metallib, in <lib dir>; a failure leaves <stem>.failed
-# naming the step, the tool's stderr in <stem>.err.
+# naming the step. Each tool's stdout and stderr go to <stem>.err, never to the output unfiltered.
 compile_one() {
   local src="$1" dst="$2" setting="$3" stem std=()
   stem="$(basename "$src" .metal)"
   [ "$setting" = none ] || std=("-std=$setting")
   if ! ( "$xcrun" -sdk macosx metal -c "${offline_flags[@]}" ${std[@]+"${std[@]}"} "$src" -o "$dst/$stem.air" ||
-         exit "$?" ) 2>"$dst/$stem.err"; then
+         exit "$?" ) >"$dst/$stem.err" 2>&1; then
     echo "metal -c" > "$dst/$stem.failed"; return 1
   fi
-  ( "$xcrun" -sdk macosx metallib "$dst/$stem.air" -o "$dst/$stem.metallib" || exit "$?" ) 2>"$dst/$stem.err" ||
+  ( "$xcrun" -sdk macosx metallib "$dst/$stem.air" -o "$dst/$stem.metallib" || exit "$?" ) >"$dst/$stem.err" 2>&1 ||
     { echo metallib > "$dst/$stem.failed"; return 1; }
 }
 # offline_compile <msl dir> <lib dir> <setting> serial|parallel: every module of the Metal text directory compiled into
@@ -238,6 +241,22 @@ offline_compile() {
   n_src="$(find "$src" -name '*.metal' | wc -l | tr -d ' ')"
   n_lib="$(find "$dst" -name '*.metallib' | wc -l | tr -d ' ')"
   [ "$n_lib" = "$n_src" ] || offline_error="$n_lib libraries from $n_src modules"
+}
+# std_probe <setting>: whether metal accepts the setting at all, by one empty kernel compiled under the arm's flags and
+# -std=<setting> (`none` needs no probe). Sets probe_error to the compiler's first error line (filtered) when it does
+# not. Only a setting refused here is a refusal, printed by name and failing nothing; once a setting is accepted, any
+# failure to build its libraries fails the run.
+std_probe() {
+  probe_error=""
+  [ "$1" != none ] || return 0
+  rm -rf "$private/probe"; mkdir -p "$private/probe"
+  echo 'kernel void pld_offline_probe() {}' > "$private/probe/probe.metal"
+  if ! ( "$xcrun" -sdk macosx metal -c "${offline_flags[@]}" "-std=$1" "$private/probe/probe.metal" \
+           -o "$private/probe/probe.air" || exit "$?" ) >"$private/probe/err" 2>&1; then
+    probe_error="$( { grep -m 1 'error' "$private/probe/err" || head -n 1 "$private/probe/err"; } | filter |
+                    sed 's/^ *//' | tr -d '\n')"
+    return 1
+  fi
 }
 # The settings, as the compile line says them.
 std_words() { [ "$1" = none ] && echo "no -std" || echo "-std=$1"; }
@@ -285,15 +304,21 @@ if [ "$mode" = check ]; then
         echo "graph-check offline libraries: $offline_version; the salted class on salt 0xf0c0ffee, metal -c" \
              "${offline_flags[*]} then metallib, each module apart" | tee -a "$out/graph-check.log"
         for v in "${metal_settings[@]}"; do
+          if ! std_probe "$v"; then
+            mkdir -p "$lib_root/$v"
+            echo "$probe_error" > "$lib_root/$v/refused"
+            echo "$v" >> "$lib_root/settings"
+            echo "graph-check offline libraries, setting $v ($(std_words "$v")): refused by the compiler (an empty" \
+                 "kernel under it): $probe_error" | tee -a "$out/graph-check.log"
+            continue
+          fi
           offline_compile "$private/msl" "$lib_root/$v" "$v" parallel
-          echo "$v" >> "$lib_root/settings"
           if [ -n "$offline_error" ]; then
-            echo "$offline_error" > "$lib_root/$v/refused"
-            echo "graph-check offline libraries, setting $v ($(std_words "$v")): refused by the compiler:" \
-                 "$offline_error" | tee -a "$out/graph-check.log"
-            [ "$v" != none ] || { echo "run_graph_check.sh: the offline libraries' default setting (no -std) does not" \
-                                       "compile" >&2; rc=1; }
+            echo "run_graph_check.sh: the offline libraries of setting $v ($(std_words "$v")) did not build:" \
+                 "$offline_error" | tee -a "$out/graph-check.log" >&2
+            rc=1
           else
+            echo "$v" >> "$lib_root/settings"
             echo "graph-check offline libraries, setting $v ($(std_words "$v")): 12 metallibs" |
               tee -a "$out/graph-check.log"
           fi
@@ -932,16 +957,18 @@ if [ "$executor" = metal ]; then
     echo "graph-cost $executor offline arm not run: this host lacks $offline_missing" | tee -a "$out/graph-cost.log"
   else
     offline="$(salt)"; drawn+="$offline "
-    if offline_write "$offline" "$private/msl"; then
+    if ! std_probe "$setting"; then
+      echo "graph-cost $executor offline arm, setting $setting ($(std_words "$setting")): refused by the compiler (an" \
+           "empty kernel under it): $probe_error; nothing compiled or loaded" | tee -a "$out/graph-cost.log"
+    elif offline_write "$offline" "$private/msl"; then
       offline_compile "$private/msl" "$private/offline-serial" "$setting" serial
       serial_ms="$offline_ms" serial_error="$offline_error"
       offline_compile "$private/msl" "$private/offline-parallel" "$setting" parallel
       parallel_ms="$offline_ms"
       if [ -n "$serial_error$offline_error" ]; then
-        echo "graph-cost $executor offline arm, setting $setting ($(std_words "$setting")): refused by the compiler:" \
-             "${serial_error:-$offline_error}; nothing loaded" | tee -a "$out/graph-cost.log"
-        [ "$setting" != none ] || { echo "run_graph_check.sh: the offline arm's default setting (no -std) does not" \
-                                          "compile" >&2; rc=1; }
+        echo "run_graph_check.sh: the offline arm's libraries, setting $setting ($(std_words "$setting")), did not" \
+             "build: ${serial_error:-$offline_error}; nothing loaded" | tee -a "$out/graph-cost.log" >&2
+        rc=1
       else
         echo "graph-cost $executor offline compile: $offline_version; metal -c ${offline_flags[*]}" \
              "$(std_words "$setting"), then metallib, each module apart: the twelve salted modules' Metal text to 12" \

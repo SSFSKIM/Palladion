@@ -111,7 +111,8 @@ while read -r t; do
         k=12; [ "${STUB_WRITER-}" = short ] && k=11
         for i in $(seq "$k"); do echo "msl $i salt ${PALLADION_GRAPH_COST_SALT-unset}" > "$PALLADION_GRAPH_COST_MSL_DIR/m$i.metal"; done
       fi
-      [ "${STUB_WRITER-}" = fail ] && r="  FAILED  " ;;
+      [ "${STUB_WRITER-}" = fail ] && r="  FAILED  "
+      [ "${STUB_WRITER-}" = exit ] && STUB_RC=1 ;;
     GraphCostOffline.L)
       od="${PALLADION_GRAPH_COST_METALLIB_DIR-}"
       echo "offline dir=$(name "$od") libs=$([ -n "$od" ] && find "$od" -name '*.metallib' | wc -l | tr -d ' ' || echo -) salt=${PALLADION_GRAPH_COST_SALT-unset}"
@@ -165,8 +166,9 @@ cp "$tmp/bin" "$tmp/graph-cost-coldcache"  # the archive arm's binary, beside th
 # xcrun's stand-in (PLD_XCRUN, honoured inside the run's TMPDIR): -sdk macosx and then --find <tool> (a path, or a
 # failure for each tool STUB_XCRUN_LACKS names), metal --version (its version line and a line with a path; a failure
 # under STUB_METAL_RUNS=no), metal -c <flags> <src> -o <air> (refusing STUB_REFUSE_STD's -std, or every module under
-# STUB_REFUSE_ALL=1, with an error naming the source's path), metallib <air> -o <lib>. Each call's arguments are added
-# to $TMPDIR/xcrun-calls.
+# STUB_REFUSE_ALL=1, with an error naming the source's path), metallib <air> -o <lib> (failing under
+# STUB_METALLIB_FAIL=1). Under STUB_XCRUN_STDOUT=1 both tools print a path and an assignment on stdout. Each call's
+# arguments are added to $TMPDIR/xcrun-calls.
 cat > "$tmp/xcrun" <<'R'
 #!/usr/bin/env bash
 [ "$1" = -sdk ] && [ "$2" = macosx ] || { echo "xcrun stand-in: no -sdk macosx: $*" >&2; exit 64; }
@@ -186,6 +188,7 @@ case "$1" in
     while [ "$#" -gt 0 ]; do
       case "$1" in -o) out="$2"; shift 2 ;; -std=*) std="${1#-std=}"; shift ;; -*) shift ;; *) src="$1"; shift ;; esac
     done
+    [ "${STUB_XCRUN_STDOUT-}" = 1 ] && echo "metal says HOME=/SENTINEL-PATH/user-name of $src"
     if [ "${STUB_REFUSE_ALL-}" = 1 ] || { [ -n "$std" ] && [ "$std" = "${STUB_REFUSE_STD-}" ]; }; then
       echo "$src:1:10: error: invalid value '$std' in '-std=$std'" >&2; exit 1
     fi
@@ -194,6 +197,8 @@ case "$1" in
     shift
     out="" in=""
     while [ "$#" -gt 0 ]; do case "$1" in -o) out="$2"; shift 2 ;; *) in="$1"; shift ;; esac; done
+    [ "${STUB_XCRUN_STDOUT-}" = 1 ] && echo "metallib says HOME=/SENTINEL-PATH/user-name of $in"
+    [ "${STUB_METALLIB_FAIL-}" = 1 ] && { echo "$in: error: not an AIR file" >&2; exit 1; }
     cat "$in" > "$out" ;;
   *) echo "xcrun stand-in: unknown $*" >&2; exit 64 ;;
 esac
@@ -295,7 +300,7 @@ if o="$("${clean[@]}" bash "$script" "$tmp/bin" "$tmp/out" 2>&1)"; then fail "no
 if o="$("${clean[@]}" bash "$script" timed "$tmp/bin" "$tmp/out" 2>&1)"; then fail "an unknown mode passed: $o"; fi
 [[ "$o" == "usage: run_graph_check.sh check|cost <graph-check binary> <out> [<metal setting>...]" ]] || fail "the usage line: $o"; pass
 #    The Metal settings are arguments too: each `none` or a -std value, no repeat, and cost mode takes one.
-for bad in "check -std=metal4.0" "check Metal4.0" "check none none" "cost none metal4.0"; do
+for bad in "check -std=metal4.0" "check Metal4.0" "check none none" "cost none metal4.0" "check settings" "check salt"; do
   read -r m a <<<"$bad"
   if o="$("${clean[@]}" bash "$script" "$m" "$tmp/bin" "$tmp/out" $a 2>&1)"; then fail "settings '$bad' passed: $o"; fi
   [[ "$o" == "usage: "* ]] || fail "settings '$bad': $o"
@@ -759,13 +764,22 @@ if [ "$(uname -s)" = Darwin ]; then
   o="$(SETTINGS="none metal4.1 metal4.0" STUB_REFUSE_STD=metal4.1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check \
        PALLADION_GATE_HOST=mac)" || fail "a refused setting failed the run: $o"
   [[ "$o" == *"settings=none,metal4.1,metal4.0, libs=none:12,metal4.1:refused,metal4.0:12,"* ]] || fail "three settings: $o"
-  [[ "$o" == *"setting metal4.1 (-std=metal4.1): refused by the compiler: module m"*" metal -c failed: <path>"*"error: invalid value 'metal4.1'"* ]] \
+  [[ "$o" == *"setting metal4.1 (-std=metal4.1): refused by the compiler (an empty kernel under it): <path>"*"error: invalid value 'metal4.1'"* ]] \
     || fail "the refusal's line: $o"
-  [ "$(grep -c -- "^metal -c $flags -std=metal4.0 " "$tmp/xcrun-calls")" = 12 ] || fail "-std=metal4.0: $(cat "$tmp/xcrun-calls")"
+  [ "$(grep -c -- "^metal -c $flags -std=metal4.0 .*/m[0-9]*\.metal " "$tmp/xcrun-calls")" = 12 ] || fail "-std=metal4.0: $(cat "$tmp/xcrun-calls")"
   [[ "$o" != *"$tmp"* ]] || fail "a path in a refusal: $o"
   if o="$(STUB_REFUSE_ALL=1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)"; then
     fail "a refused default setting passed: $o"; fi
-  [[ "$o" == *"the offline libraries' default setting (no -std) does not compile"* ]] || fail "a refused default: $o"
+  [[ "$o" == *"the offline libraries of setting none (no -std) did not build: module m"*"metal -c failed"* && "$o" != *"$tmp"* ]] \
+    || fail "a refused default: $o"
+  #  A setting the compiler accepts whose libraries do not build (here the link) fails the run; no tool's stdout reaches
+  #  the output.
+  if o="$(SETTINGS="none metal4.0" STUB_METALLIB_FAIL=1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)"; then
+    fail "a failed link passed: $o"; fi
+  [[ "$o" == *"setting metal4.0 (-std=metal4.0) did not build: module m"*"metallib failed"* && "$o" == *"settings= libs="* ]] \
+    || fail "a failed link: $o"
+  o="$(STUB_XCRUN_STDOUT=1 STUB_SECTIONS="metal:9:9 kosmickrisp:9:9" check PALLADION_GATE_HOST=mac)" || fail "tools' stdout: $o"
+  [[ "$o$(cat "$tmp/out/graph-check.log")" != *SENTINEL* ]] || fail "a tool's stdout reached the output: $o"
   pass
   for lack in "STUB_XCRUN_LACKS=metallib:lacks metallib" "STUB_XCRUN_LACKS=metal metallib:lacks metal and metallib" \
               "STUB_METAL_RUNS=no:lacks a metal that runs (its --version said: error: cannot execute tool 'metal'"; do
@@ -793,7 +807,7 @@ if [ "$(uname -s)" = Darwin ]; then
     || fail "the compile's line: $o"
   [[ "$o" == *"offline against text: the load from data 4.5 ms where the text-to-library step took 90 ms in this run"* ]] \
     || fail "the comparison line: $o"
-  [ "$(grep -c "^metal -c $flags -std=metal4.0 " "$tmp/xcrun-calls")" = 24 ] || fail "serial and parallel: $(cat "$tmp/xcrun-calls")"
+  [ "$(grep -c "^metal -c $flags -std=metal4.0 .*/m[0-9]*\.metal " "$tmp/xcrun-calls")" = 24 ] || fail "serial and parallel: $(cat "$tmp/xcrun-calls")"
   [ "$(grep -o " salt=$os " <<<"$o" | wc -l | tr -d ' ')" = 1 ] || fail "the offline salt shared with another launch: $o"
   [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"$tmp"* ]] || fail "a path in the offline arm: $o"
   pass
@@ -801,10 +815,17 @@ if [ "$(uname -s)" = Darwin ]; then
   [[ "$o" == *"graph-cost metal offline arm not run: this host lacks metal"* && "$o" != *"library from data"* ]] \
     || fail "the offline arm without metal: $o"
   o="$(SETTINGS=metal4.1 STUB_REFUSE_STD=metal4.1 cost)" || fail "a refused -std failed the cost run: $o"
-  [[ "$o" == *"offline arm, setting metal4.1 (-std=metal4.1): refused by the compiler"*"nothing loaded"* && \
+  [[ "$o" == *"offline arm, setting metal4.1 (-std=metal4.1): refused by the compiler (an empty kernel under it)"*"nothing compiled or loaded"* && \
      "$o" != *"graph-cost launch: library from data"* ]] || fail "a refused -std in cost mode: $o"
   if o="$(STUB_REFUSE_ALL=1 cost)"; then fail "a refused default in cost mode passed: $o"; fi
-  [[ "$o" == *"the offline arm's default setting (no -std) does not compile"* ]] || fail "a refused default in cost mode: $o"
+  [[ "$o" == *"the offline arm's libraries, setting none (no -std), did not build: module m"* ]] || fail "a refused default in cost mode: $o"
+  if o="$(SETTINGS=metal4.0 STUB_METALLIB_FAIL=1 cost)"; then fail "a failed link in cost mode passed: $o"; fi
+  [[ "$o" == *"the offline arm's libraries, setting metal4.0 (-std=metal4.0), did not build"*"metallib failed"* ]] \
+    || fail "a failed link in cost mode: $o"
+  o="$(STUB_XCRUN_STDOUT=1 cost)" || fail "tools' stdout in cost mode: $o"
+  [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* ]] || fail "a tool's stdout reached the cost output: $o"
+  if o="$(STUB_WRITER=exit cost)"; then fail "a writer exiting non-zero passed: $o"; fi
+  [[ "$o" == *"the binary's writer did not write the twelve modules' Metal text"* ]] || fail "a writer exiting non-zero: $o"
   if o="$(STUB_WRITER=short cost)"; then fail "a short writer passed: $o"; fi
   [[ "$o" == *"the binary's writer did not write the twelve modules' Metal text"* && "$o" != *"$tmp"* ]] || fail "a short writer: $o"
   pass

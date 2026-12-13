@@ -13,8 +13,9 @@
 # write the salted class's Metal text (GraphCostMsl.*) and compiles it with Apple's tools as the cost job's offline arm
 # does (below; all twelve at once), one set per Metal setting the job's line names after <out> (`none`, no -std, when it
 # names none), printing the compiler's version line once, and the case loads each set's twelve libraries from data on
-# a device of its own under validation, with no error and every entry present; a setting the compiler refuses is
-# printed by name and fails nothing, but `none` must compile; where the tools check finds no metal or metallib, or a
+# a device of its own under validation, with no error and every entry present; a setting the compiler refuses (an
+# empty kernel does not compile under it) is printed by name and fails nothing, any other failure to build fails the
+# run; where the tools check finds no metal or metallib, or a
 # metal that does not run, one line says what is missing and nothing of it runs or fails; the salted case prints
 # each run's digest, salted against shipped, with its kinds, whether a hardware-rounding
 # kind ran and, for a pointwise run, whether it equals the CPU's model, so two executors' logs compare run by run;
@@ -113,9 +114,10 @@ timeout = 30
 # printed once; then the libraries loaded with newLibraryWithData: on a device of the binary's own, in a process of
 # their own (GraphCostOffline.*: nothing of the layer's used, no pipeline made), and that time set beside the
 # text-to-library step's from this run. The tools check gates it: where xcrun finds no metal or metallib, or metal does
-# not run, one line says what is missing and nothing of the arm runs or fails. A refused setting is printed by name and
-# fails nothing; the default must compile. (PLD_XCRUN, the script test's stand-in for xcrun, is honoured only inside the
-# run's TMPDIR.) Then the kernels (Sizes/GraphCost.*, at 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
+# not run, one line says what is missing and nothing of the arm runs or fails. A refused setting (an empty kernel does
+# not compile under it) is printed by name and fails nothing; any other failure to build fails the run. (PLD_XCRUN, the
+# script test's stand-in for xcrun, is honoured only inside the run's TMPDIR.) Then the kernels (Sizes/GraphCost.*, at
+# 1920x1080, 2560x1440 and 3840x2160: the contraction pin,
 # rounding in the kernel against the store's conversion and the target's own pack, the 80-byte parameter block, a
 # separate package kernel against its specialised form), on the shipped modules only: a salted module fails a kernel
 # case, and each case prints the modules it used. Every warming line gives modules, pipelines, the time, its salt and
