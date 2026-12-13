@@ -98,6 +98,69 @@ def _flattened(compiler) -> tuple[list, dict]:
     return kids, spans
 
 
+def finish_resumed(child) -> list:
+    """The author's objects Manim resumes when a child of the root `Sequential` (as played)
+    finishes or hands a member on: the family of each suspending animation's object
+    (`Animation.finish`'s recursive `resume_updating`) and of each suspending group's group
+    (`AnimationGroup.finish`), whether or not the author suspended them before; a `Wait`
+    resumes nothing that carries updaters. Families as authored (a group Manim makes, by its
+    members): a resume of an object that is not suspended does nothing, so a family the play
+    edits is read wide, never short, for the objects it held at the start."""
+    from palladion.timeline.animation import Parallel, Sequential, Wait, played
+
+    SL = _Model().SL
+    out: list = []
+
+    def walk(model) -> None:
+        if isinstance(model, SL.ChangeSpeed):
+            walk(model.animations[0])
+        elif isinstance(model, SL.AnimationGroup) and not isinstance(model, SL.TransformMatchingShapes):
+            for m in model.animations:
+                walk(m)
+            if _suspends(model.item, None) and model.group is not None:
+                out.append(model.group)
+        elif _suspends(model.item, LC.TABLE.get(LC.manim_name(model.item), LC.Row(True, ()))) and \
+                model.mobject is not None:
+            out.append(model.mobject)
+
+    def leaves(c) -> None:
+        c = played(c)
+        if isinstance(c, Sequential):
+            for x in c.items:
+                leaves(x)
+        elif not isinstance(c, Wait):
+            for x in (c.items if isinstance(c, Parallel) else [c]):
+                walk(SL.animation_of(played(x)))
+
+    leaves(child)
+    family: dict = {}
+
+    def spread(obj) -> None:
+        if id(obj) in family:
+            return
+        if isinstance(obj, SL.Made):
+            family[id(obj)] = None
+            for m in obj.members:
+                spread(m)
+            return
+        for f in obj.get_family():
+            family.setdefault(id(f), f)
+
+    for obj in out:
+        spread(obj)
+    return [f for f in family.values() if f is not None]
+
+
+def _suspends(item, row) -> bool:
+    """Whether an animation suspends its object's updating while it plays (and resumes it at
+    its finish): the author's `suspend_mobject_updating` where set, else its class's (`row`,
+    or a group's True)."""
+    given = getattr(item, "suspend_mobject_updating", None) if item is not None else None
+    if given is not None:
+        return bool(given)
+    return True if row is None else row.suspends
+
+
 def produce_frame(schedule, frame: int) -> list:
     """Every `(run, call)` Manim makes at `frame` under its frame clock (`schedule.Call`), in
     `seq` order: the calls before the frame's picture is written, a play's end's and the body's
@@ -112,6 +175,45 @@ def run_frames(schedule, run) -> tuple[int, int]:
     t = _trace(schedule)
     a, b = t.covers(run)
     return t.boundary_frame(a), t.boundary_frame(b)
+
+
+# -- V3's scene-list model, read here alone --------------------------------------------------------
+
+class _Model:
+    """Every read of V3's scene-list model's own names (`listpresence`, `scenelist`), in one
+    place: what the producer drives the lists with until V3 gives a public seam for them. Its
+    public names (`Play`, `Wait`, `SceneAdd`, `SceneRemove`, `animation_of`, the model's
+    animation classes and its two raises) are read through it as well."""
+
+    def __init__(self):
+        from palladion.timeline import listpresence as LP, scenelist as SL
+
+        self.LP, self.SL = LP, SL
+
+    def lists(self, scene):
+        """The lists before the timeline, as the model's own run starts from them, set up as its
+        run sets them up (guards on, no order check)."""
+        sl = self.LP._lists(scene)
+        sl._guarded = True
+        sl._open = set()
+        sl._pads, sl._reversed = {}, {}
+        sl._fg_start = [(f, sl.family(f)) for f in sl.foreground_mobjects]
+        sl._marks = None
+        return sl
+
+    def apply(self, kind: str, play, data, sl, plans: dict, fps: float) -> None:
+        """One event of a play on the lists (`scenelist._apply`): "begin" (the add pass, the
+        set-ups and begins), "frame" (a `Succession`'s hand-off, `data` its `(frame, order,
+        succession, k)`) or "end" (the finishes and clean-ups)."""
+        self.SL._apply(self.SL._Event(kind, play, play, data), sl, plans, fps)
+
+    def between(self, item) -> bool:
+        """An `Add` of no length between plays: Manim's `Scene.add`."""
+        return self.SL._between(item)
+
+    def scene_remove(self, item) -> bool:
+        """V5's `Remove` between plays: Manim's `Scene.remove`."""
+        return self.SL._scene_remove(item, True)
 
 
 # -- the trace: one per schedule ----------------------------------------------------------------
@@ -222,10 +324,13 @@ class _Leaf:
     """A top-level or member animation that is not a group: its SDK item, the model's
     animation (`scenelist`), its row of the table and its copies once made."""
 
-    def __init__(self, model, item, row, suspends, subject):
+    def __init__(self, model, item, row, suspends, subject, member=None, strip=0):
         self.model, self.item, self.row, self.suspends, self.subject = model, item, row, suspends, subject
         self.copies: dict = {}  # attribute -> _Copy (or None: a copy that carries no updater)
         self.run_time = float(model.run_time)
+        # what a call on a copy is bound to (`CopyRef.member`), and the path's prefix to drop: a
+        # copy of `FadeTransform`'s group is bound to the object whose family is its first member
+        self.member, self.strip = subject if member is None else member, strip
 
 
 class _Group:
@@ -243,8 +348,7 @@ class _Group:
 
 class _Loop:
     def __init__(self, compiler, schedule, kids):
-        from palladion.timeline import listpresence as LP
-
+        self.model = _Model()
         self.c, self.schedule, self.kids = compiler, schedule, kids
         self.T = 1.0 / float(compiler.s.frame_rate)  # Manim's 1 / fps over its float frame rate
         self.records: list = []
@@ -256,40 +360,51 @@ class _Loop:
         self.ups: dict = {}  # id(object) -> its updaters in Manim's list order
         self.susp: dict = {}  # id(object) -> Manim's `updating_suspended`
         self.keep: dict = {}
-        handles = {id(r.handle): r.handle for r in schedule.runs()}
-        for h in handles.values():
-            self._start(h)
-        self.with_updaters = set(self.ups)
-        self.sl = LP._lists(compiler.s)  # the lists before the timeline, as the model starts from them
-        self.sl._guarded = True
-        self.sl._open = set()
-        self.sl._pads, self.sl._reversed = {}, {}
-        self.sl._fg_start = [(f, self.sl.family(f)) for f in self.sl.foreground_mobjects]
-        self.sl._marks = None
+        self.handles = {id(r.handle): r.handle for r in schedule.runs()}
+        self.sl = self.model.lists(compiler.s)
         self.lists_stopped = False
+        self.ever_on: set = set(self.sl.get_mobject_family_members())  # every object listed so far, by id
         self.plans: dict = {}
 
     # -- updaters and suspension, on objects and copies ----------------------------------
-    def _start(self, h) -> None:
-        """`h`'s updaters and suspended flag before the first play, from its calls."""
+    def start(self) -> None:
+        """Before the first play: every handle's calls, in the script's order across handles
+        (`_Event.n`), each applied as Manim's method applies it, with the calls Manim makes there
+        (`add_updater(..., call_updater=True)`, `resume_updating()`) at frame 0, before the body.
+        The traced emitter applies those two as base edits at the line instead
+        (`updaters._call_now`), and skips them here (`updaters._made_at_the_line`)."""
         from .updaters import _events
 
-        fns: list = []
-        susp = False
-        for e in _events(h):
+        evs = sorted(((e.n, k, h, e) for h in self.handles.values() for k, e in enumerate(_events(h))),
+                     key=lambda x: (x[0], x[1]))
+        for h in self.handles.values():
+            self.ups[id(h)], self.keep[id(h)] = [], h
+        self.phase, self.side = None, "before"
+        resumed: set = set()
+        for n, _, h, e in evs:
+            fns = self.ups[id(h)]
             if e.kind == "add":
                 fns.append(e.fn) if e.index is None else fns.insert(e.index, e.fn)
+                if e.call:
+                    self.phase = "call_updater"
+                    self.call(h, e.fn, h, 0.0, "original")
             elif e.kind == "remove":
-                fns = [f for f in fns if not f == e.fn]
+                self.ups[id(h)] = [f for f in fns if not f == e.fn]
             elif e.kind == "clear":
-                fns = []
+                self.ups[id(h)] = []
             elif e.kind == "suspend":
-                susp = True
-            elif e.kind == "resume":
-                susp = False
-        self.ups[id(h)], self.keep[id(h)] = fns, h
-        if susp:
-            self.susp[id(h)] = True
+                self.susp[id(h)] = True
+            elif e.kind == "resume" and n not in resumed:  # one call of Manim's recursive method
+                resumed.add(n)
+                self.phase = "body_resume"
+                top = e.top if e.top is not None else h
+                self.keep[id(top)] = top
+                if e.recursive:
+                    self.resume(top)
+                else:
+                    self.susp.pop(id(top), None)
+                    self.update(top, 0.0)
+        self.phase, self.side = None, None
 
     def members(self, obj) -> tuple:
         return tuple(self.sl.submobjects(obj))
@@ -343,11 +458,12 @@ class _Loop:
         if not self.carries(obj):
             return None
         name = LC.manim_name(leaf.item)
-        role = f"{name}.{attribute}" + (" member" if path else "")
+        own = path[leaf.strip:]
+        role = f"{name}.{attribute}" + (" member" if own else "")
         kids = [k for k in (self.copy(leaf, m, kind, attribute, path + (i,)) for i, m in enumerate(self.members(obj)))
                 if k is not None]
         return _Copy(obj, list(self.ups.get(id(obj), ())), bool(self.susp.get(id(obj))), kids,
-                     CopyRef(leaf.item, leaf.subject, kind, path or None), role)
+                     CopyRef(leaf.item, leaf.member, kind, own or None), role)
 
     def recopy(self, leaf: _Leaf, cp: _Copy | None, kind: str, attribute: str, path=()):
         """A copy of a copy (Manim's `target_copy`, `target_mobject.copy()`): the same updaters and
@@ -359,7 +475,7 @@ class _Loop:
         role = f"{LC.manim_name(leaf.item)}.{attribute}" + (" member" if path else "")
         kids = [self.recopy(leaf, k, kind, attribute, path + k.bound.path[len(path):len(path) + 1])
                 for k in cp.kids]
-        return _Copy(cp.source, list(cp.fns), cp.suspended, kids, CopyRef(leaf.item, leaf.subject, kind, path or None),
+        return _Copy(cp.source, list(cp.fns), cp.suspended, kids, CopyRef(leaf.item, leaf.member, kind, path or None),
                      role)
 
     # -- the scene's pass ------------------------------------------------------------------
@@ -371,35 +487,44 @@ class _Loop:
     def build(self, model):
         """The executed form of a model animation: a `_Group` for a group, a `_Leaf` otherwise,
         refused where an updater reaches what it copies and the table does not bind it."""
-        from palladion.timeline import scenelist as SL
-
+        SL = self.model.SL
         item = model.item
         if isinstance(model, SL.ChangeSpeed):
-            self._unbound(model, "ChangeSpeed", "rescales the time it hands what it holds")
+            self._unbound(model, "ChangeSpeed", "rescales the time it hands what it holds",
+                          [model.mobject, self._target(model)])
             return self.build(model.animations[0])
         if isinstance(model, SL.AnimationGroup) and not isinstance(model, SL.TransformMatchingShapes):
             members = [self.build(m) for m in model.animations]
-            suspends = bool(getattr(item, "suspend_mobject_updating", True)) if item is not None else True
-            return _Group(model, item, members, isinstance(model, SL.Succession), suspends)
+            return _Group(model, item, members, isinstance(model, SL.Succession), _suspends(item, None))
         name = LC.manim_name(item) if item is not None else "Wait"
         row = LC.TABLE.get(name)
         subject = model.mobject
         if row is None:
             what = LC.UNBOUND.get(name, "copies of its object this build has no record of")
-            self._unbound(model, name, f"makes {what}")
+            self._unbound(model, name, f"makes {what}", [model.mobject, self._target(model)])
             row = LC.Row(True, ())
-        suspends = getattr(item, "suspend_mobject_updating", None) if item is not None else None
-        return _Leaf(model, item, row, row.suspends if suspends is None else bool(suspends), subject)
+        elif row.group or any(made == "given" for _, _, made in row.copies):
+            self._unbound(model, name, "runs its target's own updaters, or a copy of them, each frame",
+                          [self._target(model)])
+        suspends = _suspends(item, row)
+        if row.group:
+            from palladion.timeline.animation import played
 
-    def _unbound(self, model, name: str, what: str) -> None:
-        """Refused where an updater is attached in the family of what `model` animates."""
+            return _Leaf(model, item, row, suspends, subject, member=played(item).mobject, strip=1)
+        return _Leaf(model, item, row, suspends, subject)
+
+    @staticmethod
+    def _target(model):
         from palladion.timeline.animation import played
 
+        return getattr(played(model.item), "target_mobject", None) if model.item is not None else None
+
+    def _unbound(self, model, name: str, what: str, objs=None) -> None:
+        """Refused where an updater is attached in the family of one of `objs` (what `model`
+        animates, by default)."""
         from .updaters import UpdaterRefused, _play, _where
 
-        objs = [model.mobject, getattr(played(model.item), "target_mobject", None) if model.item is not None
-                else None]
-        for obj in objs:
+        for obj in [model.mobject] if objs is None else objs:
             if obj is None or not self.carries(obj):
                 continue
             item = model.item
@@ -429,7 +554,7 @@ class _Loop:
                 self.begin(m)
             return
         for attribute, kind, made in a.row.copies:
-            if made != "begin":
+            if made != "begin":  # "given": the author's target, which carries no updater (`build`)
                 continue
             if kind == "target_copy" and "target_mobject" in a.copies:  # Manim's `target_mobject.copy()`
                 a.copies[attribute] = self.recopy(a, a.copies["target_mobject"], kind, attribute)
@@ -528,20 +653,57 @@ class _Loop:
     def lists(self, kind: str, data=None) -> None:
         """One of the play's events on the lists, by the scene-list model (`scenelist._apply`),
         unless the model stopped before it; a raise of the model stops the lists there."""
-        from palladion.timeline import scenelist as SL
-
+        SL = self.model.SL
         if self.lists_stopped:
             return
         try:
-            SL._apply(SL._Event(kind, self.play, self.play, data), self.sl, self.plans, 1.0 / self.T)
+            self.model.apply(kind, self.play, data, self.sl, self.plans, 1.0 / self.T)
         except (SL.ManimRaises, SL.Unmodelled):
-            self.lists_stopped = True
+            self.stop()
+            return
+        self.ever_on |= self.sl.get_mobject_family_members()
+
+    def stop(self) -> None:
+        """The scene-list model stops here (the frame-clock plan's section 10, "Membership past a
+        stop of the scene-list model"): an object listed at the stop stays listed, no exit past it
+        seen; one listed before and gone at the stop stays off; a handle never listed before the
+        stop whose updaters run past it is refused (`_refuse_unlisted`)."""
+        self.lists_stopped = True
+        on = self.sl.get_mobject_family_members()
+        for run in self.schedule.runs():
+            h = run.handle
+            if id(h) in on or id(h) in self.ever_on:
+                continue
+            if self._ends_after(run):
+                self._refuse_unlisted(h, run)
+
+    def _ends_after(self, run) -> bool:
+        from palladion.timeline.animation import played
+
+        if run.end.item is None:
+            return run.end.which == "end"
+        _, spans = _flattened(self.c)
+        return spans.get(id(played(run.end.item)), (0, 0))[1] > self.at
+
+    def _refuse_unlisted(self, h, run) -> None:
+        from .updaters import UpdaterRefused, _updater_name, _where
+
+        fn, site = run.entries[0][1], run.entries[0][2]
+        stop = self.c.on_lists(h).stop
+        fact = getattr(stop, "fact", None) or "it plays a class or a step it does not port"
+        raise UpdaterRefused(
+            f"{_updater_name(fn)}, attached to {h!r} at {_where(site)}, runs while {h!r} is on Manim's scene list, "
+            f"and the scene-list model stops before {h!r} is first listed ({fact}), so under Manim's frame clock "
+            "(frame_clock='manim') this build cannot place Manim's calls of it. Build the scene without "
+            "frame_clock='manim'.")
 
     # -- the scene ---------------------------------------------------------------------------
     def run(self) -> None:
-        from palladion.timeline import scenelist as SL
         from palladion.timeline.animation import Parallel, Wait, played
 
+        SL = self.model.SL
+        self.at = self._next_positive(-1)
+        self.start()
         n_item = 0
         for i, child in enumerate(self.kids):
             if self._zero(child):
@@ -553,7 +715,7 @@ class _Loop:
             self.child_frames[i] = self.frame
             n = self.c.frames(child)
             if not self.lists_stopped and not self._reached(child):
-                self.lists_stopped = True
+                self.stop()
             if isinstance(child, Wait):
                 self.play = SL.Play(SL.Wait(float(child.run_time), item=child), item=child)
                 self.lists("begin")
@@ -605,10 +767,9 @@ class _Loop:
     def body(self, item) -> None:
         """A child of zero length between two plays: an updater item, or `Add` and `Remove` of
         no length on the lists."""
-        from palladion.timeline import scenelist as SL
-
         from .updaters import _family, _UpdaterItem
 
+        SL = self.model.SL
         self.phase, self.side = None, None
         if isinstance(item, _UpdaterItem):
             h, fn = item.mobject, item.update_function
@@ -636,9 +797,9 @@ class _Loop:
                     self.susp.pop(id(h), None)
                     self.update(h, 0.0)
             return
-        if SL._between(item):
+        if self.model.between(item):
             self.play = SL.Play(SL.SceneAdd(item.mobject, item=item), item=item)
-        elif SL._scene_remove(item, True):
+        elif self.model.scene_remove(item):
             self.play = SL.Play(SL.SceneRemove(item.mobject, item=item), item=item)
         else:
             return

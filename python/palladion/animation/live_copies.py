@@ -24,13 +24,17 @@ A row is `Row(suspends, copies)`:
   and `target_copy`, then `Animation.begin` the starting copy, then suspends), so at top
   level live and in an `AnimationGroup`, which suspends its group first, born suspended;
   "construction", when the play's arguments are evaluated (`.animate`'s and
-  `MoveToTarget`'s target, `generate_target`), before anything of the play begins.
+  `MoveToTarget`'s target, `generate_target`), before anything of the play begins; "given",
+  the author's target (`Transform`'s `target_mobject` is the target itself, whose own updaters
+  its `update_mobjects` runs, and `target_copy` its copy), which the producer plays only where
+  the target's family carries no updater.
+- `group`: the animation's object is `Group(mobject, target.copy())` (`FadeTransform`), so its
+  copies are copies of that group, the object's family first.
 
-A class whose copies a call cannot be bound to by `schedule.CopyRef` (`Write`'s outline,
-`FadeTransform`'s group members), or whose target is an author's object rather than a copy
-(`Transform` to a given target, whose `target_mobject.update` runs that object's own
-updaters), is in `UNBOUND` with what it makes: the producer refuses it where an updater
-reaches what it copies, and plays it where none does.
+A class recorded whose calls the producer does not place (`TransformFromCopy`, which runs its
+target's own updaters a second time each frame; `ShowPassingFlash`, which plays a copy the
+scene holds) is in `UNBOUND` with what it makes: the producer refuses it where an updater
+reaches it, and plays it where none does.
 """
 
 from __future__ import annotations
@@ -41,12 +45,15 @@ from typing import NamedTuple
 class Row(NamedTuple):
     suspends: bool
     copies: tuple  # (attribute, kind, made)
+    group: bool = False  # its object is `Group(mobject, target.copy())` (`FadeTransform`)
 
 
 _START = ("starting_mobject", "start", "begin")
 _TARGET_AT_BEGIN = ("target_mobject", "target", "begin")
 _TARGET_AT_CONSTRUCTION = ("target_mobject", "target", "construction")
 _TARGET_COPY = ("target_copy", "target_copy", "begin")
+_TARGET_GIVEN = ("target_mobject", "target", "given")
+_TARGET_COPY_GIVEN = ("target_copy", "target_copy", "given")
 
 # Manim's class name -> its row. Each row is pinned by `live_copies.json`'s rows of that class.
 TABLE: dict[str, Row] = {
@@ -60,11 +67,20 @@ TABLE: dict[str, Row] = {
     "MoveToTarget": Row(True, (_START, _TARGET_AT_CONSTRUCTION, _TARGET_COPY)),
     # `ShowPartial`: the starting copy alone
     "Create": Row(True, (_START,)),
+    # `DrawBorderThenFill.begin` makes its outline before `Animation.begin`
+    "Write": Row(True, (_START, ("outline", "outline", "begin"))),
     # `Transform` subclasses whose target is the object itself (left out), its copy made at begin
     "GrowFromCenter": Row(True, (_START, _TARGET_COPY)),
     "GrowFromEdge": Row(True, (_START, _TARGET_COPY)),
     "GrowFromPoint": Row(True, (_START, _TARGET_COPY)),
     "GrowArrow": Row(True, (_START, _TARGET_COPY)),
+    # a target the author gives: `target_mobject` is that object itself (its own updaters run each
+    # frame) and `target_copy` its copy ("given": played only where the target's family carries none)
+    "Transform": Row(True, (_START, _TARGET_GIVEN, _TARGET_COPY_GIVEN)),
+    "ReplacementTransform": Row(True, (_START, _TARGET_GIVEN, _TARGET_COPY_GIVEN)),
+    # its object is `Group(mobject, target.copy())` (`group`): copies of that group, whose first
+    # member is the object's ("given" target copy: played only where the target carries none)
+    "FadeTransform": Row(True, (_START, ("ending_mobject", "ending", "begin")), group=True),
     # its object is a Dot of its own, which no author's updater reaches
     "FocusOn": Row(True, ()),
     "UpdateFromFunc": Row(False, (_START,)),
@@ -72,14 +88,10 @@ TABLE: dict[str, Row] = {
     "Wait": Row(False, ()),
 }
 
-# Recorded, and not bound by a `CopyRef` (the module's docstring): what each makes.
+# Recorded, and not played here: what each makes.
 UNBOUND: dict[str, str] = {
-    "Write": "a starting copy and an outline copy of its object",
-    "FadeTransform": "copies of its object's and its target's families as members of a group of its own",
     "TransformFromCopy": "a copy of its source and runs its target's own updaters a second time each frame",
     "ShowPassingFlash": "a starting copy of its object, and plays a copy the scene holds",
-    "Transform": "a starting copy of its object, and runs its target's own updaters each frame",
-    "ReplacementTransform": "a starting copy of its object, and runs its target's own updaters each frame",
 }
 
 # The SDK classes Manim names otherwise (as played): `mob.animate` is the SDK's AnimationBuilder.

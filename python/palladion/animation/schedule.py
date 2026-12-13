@@ -540,14 +540,17 @@ CALL_UPDATER = "call_updater"  # a body item's `add_updater(call_updater=True)`
 FIRST_FRAME = "first_frame"  # the call at a run's first frame, at dt 0 (`update_to_time(0)`; a bake's j = 0)
 PHASES = (FRAME, FINISH_RESUME, AFTER_LOOP, WAIT_ENTRY, BODY_RESUME, CALL_UPDATER, FIRST_FRAME)
 
-# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`).
-COPY_KINDS = ("start", "target", "target_copy")
+# The copies a play makes of a member, which a call can be bound to (`CopyRef.kind`): Manim's
+# `starting_mobject`, `target_mobject` and `target_copy`; `Write`'s `outline` (`DrawBorderThenFill`);
+# `FadeTransform`'s `ending_mobject`.
+COPY_KINDS = ("start", "target", "target_copy", "outline", "ending")
 
 
 @dataclass(frozen=True, eq=False)
 class CopyRef:
     """A live copy a call is bound to: `play`'s copy of kind `kind` (its starting copy, its
-    target, or its target's copy) of `member`'s family; `path` the member inside that copy
+    target, its target's copy, `Write`'s outline or `FadeTransform`'s ending copy) of
+    `member`'s family; `path` the member inside that copy
     (indices down its members), or None for the copy itself."""
 
     play: object
@@ -613,7 +616,7 @@ class Schedule:
         self.clock = _Clock(compiler)
         for it in items:
             _placed(self.clock, it)
-        self.timed = _timed(self.clock, handles)
+        self.timed = _timed(self.clock, handles, compiler.frame_clock == "manim")
         self.planned: list = []
         self.ranks: dict = {}  # id(handle) -> its place
         self.made: list = []  # the runs produced so far, in order
@@ -766,13 +769,19 @@ def _placed(clock: _Clock, it) -> None:
                          "scene's root Sequential.")
 
 
-def _timed(clock: _Clock, handles) -> dict:
+def _timed(clock: _Clock, handles, manim: bool = False) -> dict:
     """`id(handle)` -> `(event, point)` for every attachment, removal and suspension of the
     handle's updaters, in order: its own calls at the scene's start, in the script's order,
-    then the timeline's items in the root `Sequential`'s order, an `AddUpdater` at the
-    start of the next child of positive length, a removal at the end of the previous one."""
+    then the timeline's items in the root `Sequential`'s order, an `AddUpdater` or a
+    `ResumeUpdating` at the start of the next child of positive length, a removal or a
+    `SuspendUpdating` at the end of the previous one (the last three on the family where
+    `recursive`). Under Manim's frame clock (`manim`), a child of positive length also resumes
+    the family of each object its suspending animations resume as they finish
+    (`calls.finish_resumed`), placed at the child's start: the play holds that family
+    suspended until then, so no call of it falls between."""
     from palladion.timeline.animation import Sequential
 
+    from . import calls
     from .updaters import _Event, _UpdaterItem, _events, _family
 
     out: dict = {}
@@ -782,15 +791,19 @@ def _timed(clock: _Clock, handles) -> dict:
     kids = clock._children(clock.root) if isinstance(clock.root, Sequential) else []
     for i, k in enumerate(kids):
         if not isinstance(k, _UpdaterItem):
+            if manim and clock.length(k) != 0:
+                event = _Event("resume", item=True)
+                for h in calls.finish_resumed(k):
+                    out.setdefault(id(h), []).append((event, _Pt(k, "start")))
             continue
-        if k.kind == "add":
+        if k.kind in ("add", "resume"):
             y = next((y for y in kids[i + 1:] if clock.length(y) != 0), None)
             at = END if y is None else _Pt(y, "start")
         else:
             y = next((y for y in reversed(kids[:i]) if clock.length(y) != 0), None)
             at = START if y is None else _Pt(y, "end")
         event = _Event(k.kind, k.update_function, k.index, k.site, item=True)
-        for h in _family(k.mobject, k.recursive) if k.kind == "clear" else [k.mobject]:
+        for h in _family(k.mobject, k.recursive) if k.kind in ("clear", "suspend", "resume") else [k.mobject]:
             out.setdefault(id(h), []).append((event, at))
     return out
 

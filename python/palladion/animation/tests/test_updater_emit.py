@@ -1010,9 +1010,11 @@ def test_call_updater_during_the_scene_is_refused_at_the_items_line_and_the_reme
     f = mover()
     with pytest.raises(UpdaterRefused, match=r"^AddUpdater\(.*, move, call_updater=True\) at "
                                              r"test_updater_emit\.py:\d+: Manim calls the updater move once when it "
-                                             r"is attached, which this build does not write between two plays yet\. "
-                                             r"Write AddUpdater\(.*, move\) without call_updater=True\.$"):
-        AddUpdater(d, f, call_updater=True)
+                                             r"is attached, a zero step between two plays, which the default clock "
+                                             r"does not make\. Write AddUpdater\(.*, move\) without "
+                                             r"call_updater=True\.$"):
+        scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f, call_updater=True), Wait(0.5))).to_wire()
+    d = dot("d")
     scene(d, timeline=Sequential(Wait(0.5), AddUpdater(d, f), Wait(0.5))).to_wire()
     assert len(on(steps, d.node)) == 1
 

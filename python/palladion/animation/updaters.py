@@ -16,8 +16,9 @@ it. Where it is attached on the timeline (C3's ruling):
   leaves of length 0 that write no clip, put nothing on or off the screen and suspend
   nothing. They stand only between children of the scene's root `Sequential`. An
   `AddUpdater` starts its span at the next child of positive length, a removal ends it at
-  the previous one. Suspending and resuming during the scene (`SuspendUpdating`,
-  `ResumeUpdating`) are a later head's.
+  the previous one. `SuspendUpdating(mob, recursive=True)` and `ResumeUpdating(mob,
+  recursive=True)` (`LATER_ITEMS`) suspend and resume the same way, a suspension from the end of
+  the previous child, a resumption from the start of the next.
 
 **The admission** (C3's ruling (a), binding). An updater builds only where every clause of
 `CLAUSES` holds; any other is refused (`Inadmissible`), facts only, naming the first clause
@@ -189,8 +190,9 @@ updater reaches here (clause 5), and only through its first parameter (clause 1)
   compile places no hold over them (`_refuse_unplaced_hold`); an updater that writes what an
   animation writes while nothing holds its own updaters (`_check_writers`). Refused with its
   facts: pieces the tree does not order (`_refuse_unordered`).
-- `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
-  between two plays, which this head does not write. On the handle it is a base edit.
+- `call_updater=True` on an `AddUpdater` is refused on the default clock: Manim's call at the
+  attachment is a zero step between two plays, which only Manim's frame clock writes. On the
+  handle it is a base edit.
 
 **Named differences** (stated where an author meets them):
 
@@ -418,6 +420,9 @@ def _node_name(node) -> str:
 _LOG = "_updaters"
 
 
+_CALLS = itertools.count()  # the order of the script's calls on handles, across handles
+
+
 @dataclass(frozen=True, eq=False)
 class _Event:
     kind: str  # "add" | "remove" | "clear" | "suspend" | "resume"
@@ -425,6 +430,10 @@ class _Event:
     index: int | None = None
     site: tuple = ("<unknown>", 0)
     item: bool = False  # a timeline item's (`AddUpdater`, ...), not a call on the handle
+    n: int = -1  # the call's place in the script's order of calls on handles (one per call, its family's events too)
+    call: bool = False  # `add_updater(..., call_updater=True)`: Manim calls it once at the line
+    top: object = None  # a `resume_updating` call's own handle (its family's events name it), else None
+    recursive: bool = True  # a `resume_updating` call's `recursive`
 
 
 def _record(handle, event: _Event) -> None:
@@ -437,7 +446,8 @@ def _events(handle) -> list:
     out = []
     for e, own in handle.__dict__.get(_LOG, ()):
         if own is not None and e.fn.__self__ is not own:
-            e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site)
+            e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site, e.item, e.n, e.call, e.top,
+                       e.recursive)
         out.append(e)
     return out
 
@@ -519,7 +529,7 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     once now, with a zero step, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
-    _record(handle, _Event("add", update_function, index, call_site()))
+    _record(handle, _Event("add", update_function, index, call_site(), n=next(_CALLS), call=bool(call_updater)))
     if call_updater:
         _call_now(handle, update_function)
     return handle
@@ -530,7 +540,7 @@ def remove_updater(handle, update_function):
     `update_function` made on the handle before it in the script (one made during the
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
     _refuse_in_step(handle, "remove_updater")
-    _record(handle, _Event("remove", update_function, None, call_site()))
+    _record(handle, _Event("remove", update_function, None, call_site(), n=next(_CALLS)))
     return handle
 
 
@@ -539,9 +549,9 @@ def clear_updaters(handle, recursive=True):
     before it in the script, and with `recursive` on its members (as they stand now), is
     taken off. Returns `handle`."""
     _refuse_in_step(handle, "clear_updaters")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     for h in _family(handle, recursive):
-        _record(h, _Event("clear", None, None, site))
+        _record(h, _Event("clear", None, None, site, n=n))
     return handle
 
 
@@ -550,9 +560,9 @@ def suspend_updating(handle, recursive=True):
     `recursive`, its members' too) do not run from the scene's start, unless a
     `resume_updating` follows it in the script. Returns `handle`."""
     _refuse_in_step(handle, "suspend_updating")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     for h in _family(handle, recursive):
-        _record(h, _Event("suspend", None, None, site))
+        _record(h, _Event("suspend", None, None, site, n=n))
     return handle
 
 
@@ -561,10 +571,10 @@ def resume_updating(handle, recursive=True):
     `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
     now, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "resume_updating")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     family = _family(handle, recursive)
     for h in family:
-        _record(h, _Event("resume", None, None, site))
+        _record(h, _Event("resume", None, None, site, n=n, top=handle, recursive=bool(recursive)))
     for h in family:
         for fn in _attached_now(h):
             _call_now(h, fn)
@@ -598,9 +608,12 @@ def _attached_now(handle) -> list:
 
 # C3's names for the items: Manim's method in capitals, the handle first, then Manim's own
 # arguments with its defaults. Every message and export reads them here, so a rename is
-# one edit. The later head's two are named, not built.
+# one edit. `LATER_ITEMS`' two are built (head 2's C7) and importable from this module; they
+# join the package's exports (`ITEMS`) with V3's ratchet rows for them
+# (`timeline/tests/test_frame_clock.py`'s `_RECEIVERS`).
 ITEMS = {"add": "AddUpdater", "remove": "RemoveUpdater", "clear": "ClearUpdaters"}
 LATER_ITEMS = {"suspend": "SuspendUpdating", "resume": "ResumeUpdating"}
+NAMES = {**ITEMS, **LATER_ITEMS}
 
 
 def _code_name(fn) -> str:
@@ -635,9 +648,9 @@ class _UpdaterItem(ManimAnimation):
 class _AddUpdater(_UpdaterItem):
     """Manim's `add_updater` during the scene: `update_function` runs on `mobject` every
     frame from the next child of positive length of the scene's root `Sequential` until a
-    removal (`RemoveUpdater`, `ClearUpdaters`) or the scene's end. Manim's call at the
-    attachment (`call_updater=True`) falls between two plays, which this head does not
-    write: refused."""
+    removal (`RemoveUpdater`, `ClearUpdaters`) or the scene's end. With `call_updater=True`
+    Manim calls it once at the item's instant, with a zero step, which Manim's frame clock
+    writes (`calls`) and the default clock refuses (`_refuse_call_updater`)."""
 
     kind = "add"
     _no_play = True  # V3's scene-list model plays no updater item: it changes no list
@@ -645,11 +658,7 @@ class _AddUpdater(_UpdaterItem):
     def __init__(self, mobject, update_function, index=None, call_updater=False):
         index = _checked(update_function, index, ITEMS["add"])
         super().__init__(mobject, update_function, index=index)
-        if call_updater:
-            raise UpdaterRefused(
-                f"{self._text()[:-1]}, call_updater=True) at {_where(self.site)}: Manim calls "
-                f"{_updater_name(update_function)} once when it is attached, which this build does not write "
-                f"between two plays yet. Write {self._text()} without call_updater=True.")
+        self.call_updater = bool(call_updater)
 
 
 class _RemoveUpdater(_UpdaterItem):
@@ -677,8 +686,36 @@ class _ClearUpdaters(_UpdaterItem):
         super().__init__(mobject, recursive=bool(recursive))
 
 
-for _cls in (_AddUpdater, _RemoveUpdater, _ClearUpdaters):
-    _cls.__name__ = _cls.__qualname__ = ITEMS[_cls.kind]
+class _SuspendUpdating(_UpdaterItem):
+    """Manim's `suspend_updating` during the scene: from the end of the previous child of
+    positive length of the scene's root `Sequential`, Manim calls none of `mobject`'s
+    updaters (with `recursive`, its members' as they stand at the compile), through plays and
+    waits alike, until a `ResumeUpdating` or the finish of a play that animates it. It ends and
+    splits no span the frame clock declares: Manim's static test ignores suspension."""
+
+    kind = "suspend"
+    _no_play = True  # V3's scene-list model plays no updater item: it changes no list
+
+    def __init__(self, mobject, recursive=True):
+        super().__init__(mobject, recursive=bool(recursive))
+
+
+class _ResumeUpdating(_UpdaterItem):
+    """Manim's `resume_updating` during the scene: `mobject`'s updaters (with `recursive`, its
+    members') run again from the next child of positive length of the scene's root
+    `Sequential`, and Manim calls them at the item's instant as its method does: each member
+    resumes and updates its own family first, then `mobject` updates its whole family, each at
+    a zero step (`calls`; the default clock makes no zero-step call)."""
+
+    kind = "resume"
+    _no_play = True  # V3's scene-list model plays no updater item: it changes no list
+
+    def __init__(self, mobject, recursive=True):
+        super().__init__(mobject, recursive=bool(recursive))
+
+
+for _cls in (_AddUpdater, _RemoveUpdater, _ClearUpdaters, _SuspendUpdating, _ResumeUpdating):
+    _cls.__name__ = _cls.__qualname__ = NAMES[_cls.kind]
     globals()[_cls.__name__] = _cls
 del _cls
 
@@ -2947,6 +2984,8 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
     classed into it (`_plan_segment`)."""
     from palladion.core import timing as T
 
+    if compiler.frame_clock != "manim":
+        _refuse_call_updater(items)
     if compiler.frame_clock == "manim":
         _refuse_frame_clock(compiler, items, handles)
     out = Schedule(compiler, items, handles, admission)
@@ -2955,6 +2994,18 @@ def _plan(compiler, handles, items: list, admission) -> Schedule:
         _plan_segment(compiler, out.clock, run.handle, out.place(run), run.start, run.end, run.entries, dt,
                       run.lists, out.planned, admission)
     return out
+
+
+def _refuse_call_updater(items: list) -> None:
+    """On the default clock, an `AddUpdater(..., call_updater=True)`: Manim's call at the
+    item's instant is a zero step between two plays, which the default clock does not make
+    (only Manim's frame clock writes its calls, `calls`)."""
+    for it in items:
+        if it.kind == "add" and getattr(it, "call_updater", False):
+            raise UpdaterRefused(
+                f"{it._text()[:-1]}, call_updater=True) at {_where(it.site)}: Manim calls "
+                f"{_updater_name(it.update_function)} once when it is attached, a zero step between two plays, which "
+                f"the default clock does not make. Write {it._text()} without call_updater=True.")
 
 
 def emit(compiler, handles) -> None:
@@ -3490,7 +3541,7 @@ def _install() -> None:
 
 _install()
 
-__all__ = ["CLAUSES", "ITEMS", "LATER_ITEMS", "WAITING", "Inadmissible", "Trace", "UpdaterRefused", "WaitsForV3",
+__all__ = ["CLAUSES", "ITEMS", "LATER_ITEMS", "NAMES", "WAITING", "Inadmissible", "Trace", "UpdaterRefused", "WaitsForV3",
            "Write", "add_updater",
            "clear_updaters", "emit", "plan", "remove_updater", "resume_updating", "suspend_updating",
-           "suspenders", "suspension_spans", "trace", *ITEMS.values()]
+           "suspenders", "suspension_spans", "trace", *NAMES.values()]

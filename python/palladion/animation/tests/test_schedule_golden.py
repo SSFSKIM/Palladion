@@ -59,7 +59,11 @@ def produced(monkeypatch):
         items = [it for it in compiler.items if isinstance(it, updaters._UpdaterItem)]
         sched = schedule.Schedule(compiler, items, handles)
         list(sched.produce(handles))
-        trace = CL._trace(sched)
+        try:
+            trace = CL._trace(sched)
+        except Exception as e:
+            got["refused"] = e
+            raise
         starts = [f for i, f in sorted(trace.child_frames.items())]
         got["total"] = trace.total
         out = []
@@ -68,7 +72,7 @@ def produced(monkeypatch):
                 fn = next(fn for k, fn, _ in run.entries if k == call.key)
                 assert [c.seq for _, c in sched.frame_calls(f)] == list(range(len(sched.frame_calls(f))))
                 out.append((f, _item(call.phase, f, starts, trace.total), PLACE[call.phase], fn.__name__,
-                            _role(call.bound), call.dt))
+                            _role(call.bound), call.dt, call.side))
             for run in sched.runs():  # `calls` is `frame_calls` filtered to the run
                 assert [c for _, c in [(r, c) for r, c in sched.frame_calls(f) if r is run]] == sched.calls(run, f)
         got["calls"] = out
@@ -239,14 +243,14 @@ def row7(variant):
     p, c = holder()
     s = P.Square(0.5).shift(3 * C.LEFT)
     sc = scene(p, s)
-    kids = [shift(s, 0.1, C.UP), P.SuspendUpdating(p)]
+    kids = [shift(s, 0.1, C.UP), updaters.SuspendUpdating(p)]
     if variant in ("waits", "a wait and an .animate"):
         kids.append(Wait(0.1))
     if variant in (".animates", "a wait and an .animate"):
         kids.append(shift(s, 0.1, C.DOWN))
     if variant == "the holder animated while suspended":
         kids.append(shift(p, 0.1, C.UP))
-    kids.append(P.ResumeUpdating(p))
+    kids.append(updaters.ResumeUpdating(p))
     if variant in ("waits", "a wait and an .animate", "the holder animated while suspended"):
         kids.append(Wait(0.1))
     if variant in (".animates", "a wait and an .animate"):
@@ -352,8 +356,6 @@ ROW10 = ["a single .animate on P; P and its child C each have a dt updater (two 
          "a non-dt updater listed before a dt updater on one mobject P (no child)",
          "a non-dt updater listed before a dt updater on a holder P, whose child C has a dt updater; a single "
          ".animate on P"]
-# The cut that lifts each case's strict expected failure: the attach surface's rest (C7).
-C7 = "SuspendUpdating, ResumeUpdating and AddUpdater(call_updater=True) are cut C7's"
 BUILDS = (
     [("dt-off-scene: the only dt updater on an object off the scene; a 0.52 s wait", lambda: row1("dt-off-scene"), None),
      ("control: the dt updater on the scene's object; a 0.52 s wait", lambda: row1("control"), None),
@@ -367,9 +369,9 @@ BUILDS = (
                  "between plays, then a static wait")]
     + [(f"attach set_x where the ending play shifts x: {v}", (lambda v=v: row6(v == "dt")), None)
        for v in ("dt", "no dt")]
-    + [(f"suspend and resume a two-level holder between plays: {v}", (lambda v=v: row7(v)), C7)
+    + [(f"suspend and resume a two-level holder between plays: {v}", (lambda v=v: row7(v)), None)
        for v in ("waits", ".animates", "a wait and an .animate", "the holder animated while suspended")]
-    + [(f"call_updater=True between plays: {b} boundary, then a {n}", (lambda a=(b, n): row8(*a)), C7)
+    + [(f"call_updater=True between plays: {b} boundary, then a {n}", (lambda a=(b, n): row8(*a)), None)
        for b in ("static", "non-static") for n in ("wait", "FadeIn")]
     + [(f"follower: {v}", (lambda v=v: row9(v)), None)
        for v in ("a counter and its follower", "three handles", "the follower listed first")]
@@ -408,3 +410,108 @@ def test_a_runs_frames_are_its_first_childs_first_frame_and_the_frame_its_end_fa
     _build(sc)
     got = {id(h): f for h, f in produced["frames"]}
     assert (got[id(d)], got[id(e)], got[id(s)]) == ((6, 12), (0, 12), (0, 6))
+
+
+# -- the producer beyond the golden ----------------------------------------------------------------
+
+def test_the_scripts_calls_before_the_first_play_fall_at_frame_0_before_its_picture(produced):
+    """`resume_updating()` and `add_updater(..., call_updater=True)` on handles before the first
+    play: Manim calls them at the line, in the script's order across handles, before the
+    first play's frame 0 (side "before"), with their own phases."""
+    d, s = P.Dot(), P.Square()
+    f, g = counting("f"), counting("g")
+    s.add_updater(g)
+    s.suspend_updating()
+    s.resume_updating()
+    d.add_updater(f, call_updater=True)
+    sc = scene(d, s)
+    sc.timeline = Sequential(shift(d, 0.1, C.UP))
+    _build(sc)
+    first = [c for c in produced["calls"] if c[0] == 0]
+    assert [(c[2], c[3], c[5], c[6]) for c in first[:2]] == [("resume_updating", "g", 0.0, "before"),
+                                                              ("add_updater", "f", 0.0, "before")]
+    assert all(c[2] == "update_to_time" and c[6] == "after" for c in first[2:]) and first[2:]
+
+
+def pinned(name):
+    def pin(m):
+        m.set_x(1.0)
+
+    pin.__name__ = pin.__qualname__ = name
+    return pin
+
+
+def test_a_handle_first_listed_past_where_the_lists_stop_is_refused(produced):
+    """The scene-list model stops at a class it does not play; an updater of an object it
+    never listed before then would run where no list says, and is refused by name."""
+    a, b = P.Dot(), P.Square()
+    b.add_updater(pinned("B"))
+    sc = scene(a)
+    sc.timeline = Sequential(Wait(0.1), P.SpinInFromNothing(b, run_time=0.1))
+    _build(sc)
+    refused = produced.get("refused")
+    assert isinstance(refused, updaters.UpdaterRefused), refused
+    assert "the scene-list model stops before" in str(refused) and str(refused).endswith(
+        "Build the scene without frame_clock='manim'.")
+
+
+def test_the_stop_refusals_remedy_builds():
+    a, b = P.Dot(), P.Square()
+    b.add_updater(pinned("B"))
+    sc = Scene(fps=FPS)
+    sc.add(a)
+    sc.timeline = Sequential(Wait(0.1), P.SpinInFromNothing(b, run_time=0.1))
+    sc.to_wire()
+
+
+def test_call_updater_on_the_default_clock_is_refused_and_its_remedy_builds():
+    def build(call_updater):
+        d, s = P.Dot(), P.Square().shift(C.DOWN)
+        sc = Scene(fps=FPS)
+        sc.add(d, s)
+        f = counting("f")
+        add = P.AddUpdater(d, f, call_updater=True) if call_updater else P.AddUpdater(d, f)
+        sc.timeline = Sequential(shift(s, 0.1, C.RIGHT), add, shift(s, 0.1, C.UP))
+        return sc
+
+    with pytest.raises(updaters.UpdaterRefused, match=r"call_updater=True\) at .*Write AddUpdater\(.*\) without "
+                                                      r"call_updater=True\.$"):
+        build(True).to_wire()
+    build(False).to_wire()
+
+
+def _spied(monkeypatch) -> dict:
+    ran = {"admission": 0, "guard": 0}
+    admit, guard = updaters._admit, CM.Compiler._guard
+
+    def spy_admit(compiler, handles):
+        ran["admission"] += 1
+        return admit(compiler, handles)
+
+    def spy_guard(self):
+        ran["guard"] += 1
+        return guard(self)
+
+    monkeypatch.setattr(updaters, "_admit", spy_admit)
+    monkeypatch.setattr(CM.Compiler, "_guard", spy_guard)
+    return ran
+
+
+def test_a_real_compile_of_a_golden_case_runs_the_admission(monkeypatch):
+    """The `produced` fixture leaves out the admission, the guard and part 1's co-write
+    check, to read the calls of every golden case; a real compile runs them, and refuses
+    where they refuse (here the admission's clause 5, the updater stateful under a play that
+    suspends it)."""
+    ran = _spied(monkeypatch)
+    build = next(b for n, b, _ in BUILDS if n == "forked number: n += dt under FadeOut")
+    with pytest.raises(updaters.Inadmissible, match="clause 5"):
+        build().to_wire()
+    assert ran["admission"] == 1
+
+
+@pytest.mark.xfail(strict=True, reason="the plan refuses every updater under the option until the clips land (C2)")
+def test_a_real_compile_of_a_golden_case_runs_the_guard(monkeypatch):
+    ran = _spied(monkeypatch)
+    build = next(b for n, b, _ in BUILDS if n.startswith("control:"))
+    build().to_wire()
+    assert ran == {"admission": 1, "guard": 1}
