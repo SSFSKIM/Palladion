@@ -1196,6 +1196,31 @@ std::string carriedOverwriteBeforeItsReader(Harness& h) {
     return r2->refusal().empty() ? r1->refusal() : r2->refusal();
 }
 
+// The pipelined shape of the same pair: graph A's segment 0 writes the kept slot and is in flight, and A is abandoned
+// by the release of its last handle before its reader (segment 1) is submitted, as a frame loop cancels a frame; graph
+// B, the frame's next, overwrites the carried slot. A's reader never runs, so B's overwrite is accepted at once.
+std::string carriedOverwriteAfterAnAbandonedReader(Harness& h) {
+    Builder a;
+    const uint32_t k = a.scratch(256, 7), rb = a.readback(256);
+    a.slot(k).kept = true;
+    a.fill(k);
+    a.copy(k, rb);
+    a.lists({1}).segments({1});
+    Builder b;
+    const uint32_t c = b.scratch(256, 7);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    auto f = h.admit();
+    auto r1 = h.record(f, a.build());
+    auto r2 = h.record(f, b.build());
+    EXPECT_NE(h.d().submit(std::vector<SegmentRef>{{r1, 0}}), 0u);
+    r1.reset();  // its last handle: A is dropped, its segment 0 still in flight
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{r2, 0}});
+    const std::string why = s != 0 ? std::string() : r2->refusal();
+    h.completeAll();
+    return why;
+}
+
 // A producer fills its product and reads it in compute in segment 0, and fills it again in segment 1. Segment 0 is
 // submitted, the recording dropped before segment 1, and a retry of the same graph produces the same allocation at once,
 // while segment 0's read is still running.
@@ -1273,6 +1298,9 @@ void ordered(Schedule schedule, const char* refusal = nullptr) {
 
 TEST(SymCheckSchedule, ACarriedSlotIsNotOverwrittenBeforeTheEarlierGraphsReaderIsSubmitted) {
     ordered(carriedOverwriteBeforeItsReader, "carried slot");
+}
+TEST(SymCheckSchedule, AnOverwriteAfterAnAbandonedGraphsReaderIsAcceptedWhileItsWriterIsInFlight) {
+    ordered(carriedOverwriteAfterAnAbandonedReader);
 }
 TEST(SymCheckSchedule, ARetryOfAProducerIsOrderedAfterTheDroppedProducersOwnRead) { ordered(producerReadThenRetry); }
 TEST(SymCheckSchedule, ARetryIsOrderedAfterAnAbandonedProducersWriteThroughADroppedRetry) {

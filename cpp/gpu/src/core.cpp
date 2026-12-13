@@ -962,6 +962,9 @@ public:
     std::span<const std::byte> readback(uint32_t slot) const override;
     std::optional<uint64_t> timestamp(uint32_t pass) const override;
     void drop() override;
+    // The caller's last handle released (recordOnce's CallerHandle): dropped at once if not over. Its lists go with the
+    // handle, as with the recording's own end (~RecordingImpl).
+    void callerReleased();
 
     // A recording thread reads these without the device's lock (NX3: recording takes no lock that a submit, an
     // admission or a completion holds): the state is atomic, and what a pass reads of the recording (its graph,
@@ -2208,6 +2211,18 @@ RecordingImpl::~RecordingImpl() {
         else maybeDone(d);
         releaseHeld(d);
         --dev->recordingsAlive_;
+    }
+    dev->m_.settle(d);
+}
+
+void RecordingImpl::callerReleased() {
+    if (!dev) return;
+    Deferred d;
+    {
+        DeviceLock l(dev->m_);
+        listsRecording.store(0, std::memory_order_seq_cst);  // no list of it is recorded any more
+        if (live()) stop(RecordingState::Dropped, "its last handle was released before it was over", d);
+        releaseHeld(d);
     }
     dev->m_.settle(d);
 }
@@ -3670,7 +3685,17 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
         if (!r->live() && r->state_ != RecordingState::Done) forgetLive(*r);
     }
     runAll(d);
-    return r;
+    // The caller's handle: its last release drops the recording at once (gpu.h, Recording::drop), whatever else holds
+    // the recording meanwhile (a submission in flight holds it until delivery, by its own reference).
+    struct CallerHandle {
+        std::shared_ptr<RecordingImpl> impl;
+        ~CallerHandle() {
+            if (impl) impl->callerReleased();
+        }
+    };
+    auto handle = std::make_shared<CallerHandle>();
+    handle->impl = r;
+    return std::shared_ptr<Recording>(handle, r.get());
 }
 
 SubmissionState& DeviceImpl::newSubmission(std::shared_ptr<SubmissionRec> rec) {
@@ -3741,7 +3766,10 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
             return !w || w.serial() != 0 || earlier.count({w.ledger.get(), w.seg});
         };
         for (const SegmentRef& ref : refs) {
-            auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
+            // The recording's own, not the caller's handle (callerReleased): what the submission holds never keeps
+            // the caller's handle alive.
+            auto r = ref.recording ? static_cast<RecordingImpl*>(ref.recording.get())->shared_from_this()
+                                   : std::shared_ptr<RecordingImpl>();
             if (!r || r->dev != this) {  // another device's recording: its state is under that device's lock
                 refused = true;
                 break;
@@ -3829,7 +3857,7 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
                 waitedTransfer_ = lastTransfer_;
             }
             for (const SegmentRef& ref : refs) {
-                auto r = std::static_pointer_cast<RecordingImpl>(ref.recording);
+                auto r = static_cast<RecordingImpl*>(ref.recording.get())->shared_from_this();
                 const PassGraph& g = *r->graph;
                 const uint32_t seg = ref.segment;
                 SegState& st = r->segs[seg];
