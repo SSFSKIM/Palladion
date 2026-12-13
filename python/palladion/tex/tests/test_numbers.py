@@ -598,19 +598,17 @@ def test_a_value_set_after_the_timeline_took_the_number_is_refused_by_what_is_bu
 
 
 def test_a_value_set_through_a_view(fake) -> None:
-    """`.animate.set_value` is a change of the value on the timeline: the number becomes a
-    following one, showing its value until the change starts (test_changing.py); `.live`
-    and `at_start` record no edit and refuse it, the number as it was."""
+    """A change of the value on the timeline is ChangeDecimalToValue: a value set through
+    a view (`.animate`, whose Manim form morphs glyph shapes, `.live`, `at_start`) is
+    refused naming it, and the number is as it was."""
     d = Integer(12)
-    with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through `\.live` or `at_start` "
-                                                  "records no edit"):
-        d.live.set_value(34)
+    for view in (d.animate, d.live):
+        with pytest.raises(NotImplementedError, match=r"Integer showing 12: `set_value` through a view.*"
+                                                      r"ChangeDecimalToValue"):
+            view.set_value(34)
+    with pytest.raises(NotImplementedError, match="ChangeDecimalToValue"):
+        d.animate.increment_value(1)
     assert d.get_value() == 12 and d.value_tracker is None
-    d.animate.set_value(34)
-    assert d.value_tracker is not None and d.value_tracker.node.base("value")[0] == 12.0
-    boxed = Integer(1, include_background_rectangle=True)
-    with pytest.raises(NotImplementedError, match="include_background_rectangle"):
-        boxed.animate.set_value(2)
 
 
 def test_a_number_whose_value_was_set_goes_on_the_timeline(fake) -> None:

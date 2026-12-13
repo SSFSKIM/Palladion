@@ -207,3 +207,66 @@ def test_background_rectangle_is_refused(fake) -> None:
     d = DecimalNumber(2.0, include_background_rectangle=True)
     with pytest.raises(NotImplementedError, match="include_background_rectangle"):
         d.set_value(time())
+
+
+def test_more_refusals_and_rollbacks(fake) -> None:
+    import pickle
+
+    from palladion.theme.constants import PI
+    from palladion.tex import MathTex
+    from palladion.tex.structure import Item, RecordedStructure, Structure
+
+    with pytest.raises(NotImplementedError, match="height="):
+        DecimalNumber(time(), height=1)
+    d = DecimalNumber(time())
+    with pytest.raises(NotImplementedError, match="move the whole number"):
+        d[2].shift(RIGHT)
+    with pytest.raises(TypeError, match="not saved"):
+        pickle.dumps(d)
+    d.rotate(PI / 4)
+    with pytest.raises(Exception, match="turn"):
+        d.get_width() if hasattr(d, "get_width") else d.width
+    i = Variable(2.5, "x", var_type=Integer).value
+    i.increment_value(1)
+    assert i.value_tracker.node.base("value")[0] == 3.0  # 2.5 rounds to 2 (ties to even), then 3
+
+
+def test_an_inkless_unit_item_is_named_and_never_drawn(fakes) -> None:
+    """A provider may give a spacing unit an item with no ink: it is named, draws nothing,
+    and takes no place (the review's finding on `encode`)."""
+    import dataclasses
+
+    from palladion.mobject import using_measure_provider
+    from palladion.tex.structure import Structure
+
+    class InklessUnit(fakes):
+        def _get(self, request):
+            st = super()._get(request)
+            src = request.source.encode()
+            items = tuple(dataclasses.replace(it, ink=None) if it.source and src[it.source[0]:it.source[1]] == b"\\,"
+                          else it for it in st.items)
+            return Structure(items, st.syntax)
+
+    tracker = ValueTracker(12.5)
+    with using_measure_provider(InklessUnit()):
+        d = DecimalNumber(tracker.get_value(), unit=r"\,")
+        same(drawn(d), drawn(DecimalNumber(12.5)))
+        unit = [g for g in d._glyphs if g.slot.role == "unit"]
+        assert unit and all(resolve(g.node.base("choice")) == -1.0 for g in unit)
+
+
+def test_variable_leaves_the_label_when_its_value_fails(fakes) -> None:
+    from palladion.mobject import using_measure_provider
+    from palladion.tex import MathTex
+
+    class RefusesComposed(fakes):
+        def structure(self, request):
+            if request.source.startswith("{0}{1}"):
+                raise RuntimeError("no")
+            return super().structure(request)
+
+    with using_measure_provider(RefusesComposed()):
+        label = MathTex("x")
+        with pytest.raises(Exception, match="no"):
+            Variable(1, label)
+        assert len(label.submobjects) == 1

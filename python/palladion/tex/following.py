@@ -229,7 +229,10 @@ class ChoiceEncoding:
 
         out = []
         for n in nodes:
-            p = placed[n.role, n.slot]
+            p = placed.get((n.role, n.slot))
+            if p is None:  # a unit whose items have no ink takes no place (`layout_format`): named, never drawn
+                out.append((n, -1.0, (0.0, 0.0)))
+                continue
             if n.role in ("dots", "unit"):
                 x0, y0 = corner(found[n.role,])  # the ellipsis and the unit move as one box
                 choice = None if p.shown is True else ops.sel(p.shown, 0.0, -1.0)

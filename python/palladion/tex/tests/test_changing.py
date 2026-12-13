@@ -83,15 +83,130 @@ def test_widened_to_the_target(fake) -> None:
     s.to_wire()
 
 
-def test_animate_set_value(fake) -> None:
+def test_animate_set_value_names_the_animation(fake) -> None:
     d = DecimalNumber(2.0)
-    s = Scene(fps=30)
-    s.timeline = Sequential(d.animate.set_value(7.5), d.animate.increment_value(1), Wait(0.2))
-    wire = s.to_wire()
-    assert [b for _, b in tracker_tracks(wire)] == [(2.0, 0.0)]
+    for view in (d.animate, d.live):
+        with pytest.raises(NotImplementedError, match="ChangeDecimalToValue"):
+            view.set_value(7.5)
+    assert d.value_tracker is None
+
+
+def slot_tracks(wire: bytes) -> list:
+    """`(type, property)` of every track on a glyph node (a child of the number's node)."""
     m = Model(wire)
-    (track,) = [c for (n, _), c in m.tracks.items() if m.types[n] == "Tracker"]
-    assert len(track) == 2
+    return [(m.types[n], prop) for n, prop in m.tracks if m.parents[n] >= 0 and m.types[m.parents[n]] == "Integer"]
+
+
+@pytest.mark.parametrize("wrap", ["group", "beside Indicate", "lagged"])
+def test_slots_keep_following_inside_any_group(fake, wrap) -> None:
+    """No suspension holds a slot's Choice or Translation while the value changes: they
+    are how the number shows its value, not an updater (the review's first finding)."""
+    import palladion
+    from palladion.timeline import AnimationGroup, LaggedStart
+
+    d = Integer(1)
+    s = Scene(fps=30)
+    s.add(d)
+    change = ChangeDecimalToValue(d, 5)
+    s.timeline = Sequential({"group": lambda: AnimationGroup(change),
+                             "beside Indicate": lambda: AnimationGroup(change, palladion.Indicate(d)),
+                             "lagged": lambda: LaggedStart(change, Wait(0.2))}[wrap]())
+    held = [t for t in slot_tracks(s.to_wire()) if t[1] in (30, 0)]  # Choice, Translation
+    assert not held, held
+
+
+def test_a_number_that_follows_an_expression_refuses_a_change(fake) -> None:
+    from palladion.expr import time
+
+    d = Integer(time())
+    with pytest.raises(NotImplementedError, match="follows an expression"):
+        ChangeDecimalToValue(d, 5)
+    with pytest.raises(NotImplementedError, match="follows an expression"):
+        ChangingDecimal(d, lambda a: 5 * a)
+
+
+def test_a_live_selection_is_refused_before_the_conversion(fake) -> None:
+    from palladion.expr import time
+
+    for convert in (lambda d: d.set_value(time()), lambda d: ChangeDecimalToValue(d, 7)):
+        d = Integer(1)
+        sel = d.select_tex("1")
+        with pytest.raises(NotImplementedError, match="selects characters"):
+            convert(d)
+        assert d.value_tracker is None and len(sel) == 1
+
+
+def test_the_value_tracker_is_taken_with_the_number(fake) -> None:
+    from palladion.ir.diagnostics import DiagnosticError
+
+    d = DecimalNumber(1.0)
+    Sequential(ChangeDecimalToValue(d, 9))
+    with pytest.raises((DiagnosticError, NotImplementedError)):
+        d.value_tracker.set_value(4)
+    e = DecimalNumber(1.0)
+    ChangeDecimalToValue(e, 2.0)  # following, its tracker's base 1.0
+    Sequential(e.value_tracker.animate.set_value(4))
+    with pytest.raises(NotImplementedError, match="value tracker"):
+        e.set_value(123456789)
+    assert e._follow.fmt.int_slots == 6
+
+
+def test_a_copy_or_a_pickle_of_a_constant_still_converts(fake) -> None:
+    import pickle
+
+    ChangeDecimalToValue(Integer(3).copy(), 7)
+    ChangeDecimalToValue(pickle.loads(pickle.dumps(Integer(3))), 7)
+
+
+def test_a_glyph_painted_alone_is_refused(fake) -> None:
+    d = Integer(1)
+    d[0].set_color("#ff0000")
+    with pytest.raises(NotImplementedError, match="painted apart"):
+        ChangeDecimalToValue(d, 7)
+
+
+def test_whole_number_paint_after_a_change_builds(fake) -> None:
+    d = Integer(1)
+    s = Scene(fps=30)
+    s.add(d)
+    s.timeline = Sequential(ChangeDecimalToValue(d, 2), d.animate.set_color("#ff0000"))
+    s.to_wire()
+
+
+def test_a_reveal_at_a_value_showing_the_same_slots_builds(fake) -> None:
+    import palladion
+
+    d = Integer(1)
+    s = Scene(fps=30)
+    s.timeline = Sequential(ChangeDecimalToValue(d, 2), palladion.FadeOut(d), palladion.Write(d))
+    s.to_wire()
+
+
+def test_the_function_is_traced_once(fake) -> None:
+    calls = []
+
+    def f(a):
+        calls.append(a)
+        return 5 * a
+
+    d = Integer(0)
+    s = Scene(fps=30)
+    s.timeline = Sequential(ChangingDecimal(d, f))
+    s.to_wire()
+    assert len(calls) == 1
+
+
+def test_constant_expression_ends_widen_and_nonfinite_ends_are_refused(fake) -> None:
+    from palladion.expr import const
+
+    d = Integer(2)
+    ChangeDecimalToValue(d, const(12345678.0))
+    assert d._follow.fmt.int_slots == 8
+    e = Integer(2)
+    ChangingDecimal(e, lambda a: const(1e7) * a)
+    assert e._follow.fmt.int_slots == 8
+    with pytest.raises(ValueError, match="finite"):
+        ChangeDecimalToValue(Integer(1), float("nan"))
 
 
 def test_a_glyph_named_before_is_refused_at_the_hand_over(fake) -> None:
@@ -107,7 +222,8 @@ def test_a_glyph_named_before_is_refused_at_the_hand_over(fake) -> None:
 
 @pytest.mark.parametrize("edit,match", [
     (lambda d: d[1].shift(RIGHT), "moved, turned or scaled on its own"),
-    (lambda d: d[0].set_color("#ff0000"), "painted apart"),
+    (lambda d: (d[0].set_color("#ff0000"), d[1].set_color("#ff0000"), d[2].set_color("#ff0000"),
+                d[3].set_color("#ff0000")), "painted apart"),
     (lambda d: d.add(Circle()), "drops what was added"),
 ], ids=["moved", "painted", "added"])
 def test_what_would_show_before_the_change_is_refused(fake, edit, match) -> None:
@@ -157,10 +273,21 @@ def test_a_per_glyph_reveal_after_a_change_is_refused(fake) -> None:
     d = DecimalNumber(3.25)
     s = Scene(fps=30)
     s.timeline = Sequential(ChangeDecimalToValue(d, 1234.5), palladion.FadeOut(d), palladion.Write(d))
-    with pytest.raises(NotImplementedError, match="slot's own animation"):
+    with pytest.raises(NotImplementedError, match="reveals .* other slots than its base value"):
         s.to_wire()
     e = DecimalNumber(3.25)  # back at the base value when it plays: built
     s = Scene(fps=30)
     s.timeline = Sequential(ChangeDecimalToValue(e, 1234.5), ChangeDecimalToValue(e, 3.25), palladion.FadeOut(e),
                             palladion.Write(e))
     s.to_wire()
+
+
+def test_a_reveal_of_a_number_following_an_expression_is_refused(fake) -> None:
+    import palladion
+    from palladion.expr import time
+
+    d = DecimalNumber(time())
+    s = Scene(fps=30)
+    s.timeline = Sequential(palladion.Write(d))
+    with pytest.raises(NotImplementedError, match="per-glyph reveal"):
+        s.to_wire()

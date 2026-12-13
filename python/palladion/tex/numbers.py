@@ -122,6 +122,16 @@ def _text(p) -> str:
     return TEXT[p.role]
 
 
+def _arranged(glyphs) -> dict:
+    """What each glyph's node states, its paint aside, by its index: an animation of the
+    value refuses a glyph edited on its own since (`_animated`)."""
+    return {g.index: repr({k: v for k, v in g.node.stated_properties().items() if k not in _PAINT_KEYS})
+            for g in glyphs}
+
+
+_PAINTS = ("get_fill_color", "get_fill_opacity", "get_stroke_color", "get_stroke_width", "get_stroke_opacity")
+
+
 class _Follow:
     """The following form's state (`following.py`): its format and composed source,
     the value tracker its first register reads, the anchor its layout keeps (None:
@@ -134,6 +144,7 @@ class _Follow:
         self.registers: list = []
         self.layout = None
         self.nodes: list = []
+        self.read = False  # whether its box was read (a widening would leave the read behind)
 
 
 def _base_shown(follow: _Follow, node) -> bool:
@@ -182,8 +193,22 @@ class _SlotGlyph(TexGlyph):
         raise NotImplementedError(f"{self!r}: a slot's turn or scale is about the item it chooses, which changes with "
                                   "the value: scale or turn the whole number")
 
+    def _shift_own(self, v) -> None:
+        raise NotImplementedError(f"{self!r}: a slot moved on its own leaves the number's box, which follows the "
+                                  "value, where the slot was: move the whole number")
+
     def _has_own_points(self) -> bool:
         return self.item.ink is not None and _base_shown(self._equation._follow, self.slot)
+
+    def _reveal(self, start, end) -> list:
+        """A per-glyph reveal trims the slots the base value shows: refused where that value
+        is an expression, whose slots shown change from frame to frame."""
+        base = self._equation._follow.value.node.base("value")[0]
+        if not isinstance(base, float):
+            raise NotImplementedError(
+                f"{self!r}: a per-glyph reveal of a number whose value follows {base!r} would stagger over slots "
+                "that show and hide as the value changes: reveal it with FadeIn, or reveal a constant number")
+        return super()._reveal(start, end)
 
     def _drawn_keys(self, memo: dict | None = None) -> list:
         return [self._equation._glyph_key(self.index)] if self._has_own_points() else []
@@ -227,6 +252,11 @@ class DecimalNumber(SingleStringMathTex):
                     f"{type(self).__name__} of an expression with include_background_rectangle: a rectangle that "
                     "follows the number's box is not built yet; give the number a constant value, or put a "
                     "BackgroundRectangle of the widest value behind it")
+            sized = next((k for k in ("width", "height") if kwargs.get(k) is not None), None)
+            if sized is not None:
+                raise NotImplementedError(
+                    f"{type(self).__name__} of an expression with {sized}=: its {sized} changes with the value; give "
+                    f"font_size=, or scale it after it is made")
             follow = _Follow(self._following_format(), ValueTracker(number), None, (-1.0, 0.0, 0.0))
             self._PARTS = False  # its members are its glyph nodes, one per slot
             self._setup([follow.composition.source], "", None, font_size=font_size, stroke_width=stroke_width,
@@ -334,12 +364,26 @@ class DecimalNumber(SingleStringMathTex):
                 if choice is not None:
                     g.node.choice = choice
                 frame_of(g).edit(np.identity(3), None, [tx, ty, 0.0])
-            take_with(self, *glyphs)
+            take_with(self, *glyphs, follow.value)
         except BaseException:
             self._structure, self._glyphs = None, None
             raise
         follow.registers, follow.layout, follow.nodes = regs.trackers, layout, [n for n, _, _ in encoded]
         self._settle_own_paint()
+        self._arranged = _arranged(glyphs)
+
+    def _taken_with(self) -> list:
+        """A following number's value tracker is the timeline's with it: a base edit of the
+        value after the timeline took the number would show from the first frame."""
+        follow = self.__dict__.get("_follow")
+        return [*super()._taken_with(), *(() if follow is None else (follow.value,))]
+
+    def __getstate__(self):
+        if self.__dict__.get("_follow") is not None:
+            raise TypeError(f"{type(self).__name__} following {self._describe()}: a number that follows a value is "
+                            "not saved: its slots read registers and a value tracker the scene shares; save the scene "
+                            "script, or a constant DecimalNumber")
+        return super().__getstate__()
 
     def _display_order(self, structure) -> tuple[int, ...]:
         if self.__dict__.get("_follow") is not None:
@@ -393,10 +437,13 @@ class DecimalNumber(SingleStringMathTex):
         if self.__dict__.get("_follow") is None:
             return super()._point_groups(anchors)
         l, r, b, t = self._following_box()
-        corners = [(np.zeros((1, 3)), tuple(None if isinstance(c, float) else c for c in (x, y)) + (None,))
-                   for x, y in ((l, b), (r, t))]
-        for (a, off), (x, y) in zip(corners, ((l, b), (r, t))):
+        self._follow.read = True  # its box was read: a later widening would leave that read behind
+        corners = []
+        for x, y in ((l, b), (r, b), (r, t), (l, t)):
+            a = np.zeros((1, 3))
             a[0, 0], a[0, 1] = (x if isinstance(x, float) else 0.0), (y if isinstance(y, float) else 0.0)
+            corners.append((a, (None if isinstance(x, float) else x, None if isinstance(y, float) else y, None)))
+        self._refuse_turned(self._typeset_frame().M)  # a turned box is not the box of the turned glyphs
         groups = self._typeset_frame().map_groups(corners)
         for h in self._foreign():
             if (h._owns_members() and not h.RIGID) or h._carries():
@@ -445,8 +492,7 @@ class DecimalNumber(SingleStringMathTex):
                 frame_of(g).edit(np.identity(3), None, offset)
         # What each glyph's node states once arranged, its paint aside: an animation of the
         # value refuses a glyph edited on its own since (`_animated`).
-        self._arranged = {id(g): repr({k: v for k, v in g.node.stated_properties().items() if k not in _PAINT_KEYS})
-                          for g in self._glyphs}
+        self._arranged = _arranged(self._glyphs)
         self.unit_sign = self._parts[-1] if self.unit is not None else None
         _, _, b, t = self._own_box()
         self._initial_height = t - b  # Manim's `initial_height`, taken when the characters are arranged
@@ -529,14 +575,12 @@ class DecimalNumber(SingleStringMathTex):
         new parts while they are detached; the change of the tree is then made at once.
         Only that change can still refuse (an owner above it, or the conversion of what
         was added as it leaves), and then the number is put back as it was."""
-        if is_view(self):  # `.animate.set_value`: a change of the value tracker, from its value at the start
-            if self._vs.builder is None:
-                raise NotImplementedError(f"{type(self._real).__name__} showing {self._real._describe()}: `set_value` "
-                                          "through `.live` or `at_start` records no edit")
-            _, value = self._real._value_of(number)
-            tracker = self._real._animated("`.animate.set_value`", () if value is None else (value,))
-            self._vs.view(tracker).set_value(number)
-            return self
+        if is_view(self):
+            raise NotImplementedError(
+                f"{type(self._real).__name__} showing {self._real._describe()}: `set_value` through a view (`.animate`, "
+                "`.live`, `at_start`): a change of the value on the timeline is ChangeDecimalToValue(number, v) (or "
+                "ChangingDecimal); Manim's `.animate.set_value` morphs the old glyphs' shapes into the new ones, which "
+                "is not built")
         # Once the timeline has taken the number, or a part, glyph or selection of it, a
         # new base value would show from the first frame.
         taken = next((h for h in (self, *self._companions(), *(self._glyphs or ())) if is_taken(h)), None)
@@ -547,6 +591,11 @@ class DecimalNumber(SingleStringMathTex):
                 "change it on the timeline (ChangeDecimalToValue(number, v), number.animate.set_value(v), "
                 "ChangingDecimal), or set its value before the timeline names it")
         if self.__dict__.get("_follow") is not None:  # the value tracker's base
+            if is_taken(self._follow.value):
+                raise NotImplementedError(
+                    f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took its "
+                    "value tracker, which would show the new value from the first frame: change it on the timeline "
+                    "(ChangeDecimalToValue(number, v)), or set it before the timeline names the tracker")
             number, value = self._value_of(number)
             if value is not None and not self._covers((value,)):
                 self._become_following(None, (value,))
@@ -609,22 +658,41 @@ class DecimalNumber(SingleStringMathTex):
         self._select_again()
         return self
 
-    def _become_following(self, tracker: ValueTracker | None, cover) -> None:
+    def _become_following(self, tracker: ValueTracker | None, cover, *, what: str | None = None) -> None:
         """Rebuilds the number in the following form, its value `tracker`'s (None: the
         tracker it has, or a new one holding the constant it shows), with slots for
         `value_range` and every constant of `cover`. A constant number keeps the critical
         point of `edge_to_fix` where it is, as `set_value` does; a following one keeps its
-        anchor. What was added is dropped; the slots take the number's paint. Everything
-        that can fail is checked before the one change of the tree, and a refusal of
-        that change puts the number back as it was."""
+        anchor. Everything that can fail is checked before the one change of the tree, and
+        a refusal of that change puts the number back as it was. With `what` (an animation
+        of the value, at its line) the rebuild must not change what shows before then
+        (`_refuse_visible_change`)."""
         follow = self.__dict__.get("_follow")
         if self.include_background_rectangle:
             raise NotImplementedError(f"{type(self).__name__} with include_background_rectangle: a rectangle that "
                                       "follows the number's box is not built yet; make the number without it and put "
                                       "a BackgroundRectangle of the widest value behind it")
+        if what is not None or follow is not None:
+            self._refuse_visible_change(what or "a value outside its slots")
         self._refuse_other_holders()
+        live = [sel for sel in self._companions() if not any(sel is p for p in self._parts)]
+        if live:
+            raise NotImplementedError(
+                f"{type(self).__name__} showing {self._describe()}: {live[0]!r} selects characters of it, and a "
+                "number that follows a value has slots, not characters: drop the selection (select from a constant "
+                "DecimalNumber of the value)")
         self._check_source()
         if follow is not None:
+            if follow.read:
+                raise NotImplementedError(
+                    f"{type(self).__name__} following {self._describe()}: {list(cover)} needs more slots than its "
+                    "range, and its box was read already (a placement next to it would keep the narrower box): give "
+                    "value_range= covering every value when making it")
+            if is_taken(follow.value):
+                raise NotImplementedError(
+                    f"{type(self).__name__} following {self._describe()}: {list(cover)} needs more slots than its "
+                    "range, and the timeline took its value tracker: give value_range= covering every value when "
+                    "making it")
             anchor, edge = follow.anchor, follow.edge
             tracker = follow.value if tracker is None else tracker
             cover = (*cover, *(c for c in (follow.value.node.base("value")[0],) if isinstance(c, float)))
@@ -658,27 +726,19 @@ class DecimalNumber(SingleStringMathTex):
         except BaseException:
             _restore(saved)
             self._fresh_revision(old, old + 2)
-            self._select_again()
+            if self.__dict__.get("_follow") is None:
+                self._select_again()
             raise
         for part in replaced:
             part.__dict__["_lazy"] = True
-        self._select_again()
 
-    def _animated(self, what: str, cover=()) -> ValueTracker:
-        """The value tracker an animation of the value writes (`what`, at the author's
-        line), the number made a following one first if it is a constant. That is allowed
-        after the timeline took the number, since it shows the same value until the
-        animation starts: refused only where the rebuild would change what shows before
-        then (Manim rebuilds the characters when the animation starts), which is a
-        character edited on its own, something added to the number, or a background
-        rectangle. An item that named an old glyph or part is refused at the hand-over."""
-        follow = self.__dict__.get("_follow")
-        if follow is not None:
-            if not self._covers(cover):
-                self._become_following(None, cover)
-            return self._follow.value
-        where = f"{type(self).__name__} showing {self._describe()}: {what} rebuilds its characters when it starts, " \
-                "as Manim's set_value does, "
+    def _refuse_visible_change(self, what: str) -> None:
+        """Refuses a rebuild that would change what shows before `what` (an animation of
+        the value, or a value outside the slots) plays: something added to the number, a
+        character or slot moved, turned, scaled or painted on its own (the new glyphs take
+        the number's paint and place)."""
+        where = f"{type(self).__name__} showing {self._describe()}: {what} rebuilds its glyphs, as Manim's set_value " \
+                "does, "
         if self.include_background_rectangle:
             raise NotImplementedError(where + "and a rectangle that follows the number's box is not built yet "
                                       "(include_background_rectangle): make the number without it and put a "
@@ -687,17 +747,39 @@ class DecimalNumber(SingleStringMathTex):
             raise NotImplementedError(where + f"which drops what was added to it ({self._foreign()[0]!r}): keep that "
                                       "beside the number in a VGroup")
         arranged = self.__dict__.get("_arranged", {})
-        paints = set()
+        own = [getattr(self, k)() for k in _PAINTS]
         for g in self._glyphs or ():
             props = g.node.stated_properties()
-            if repr({k: v for k, v in props.items() if k not in _PAINT_KEYS}) != arranged.get(id(g)):
+            if repr({k: v for k, v in props.items() if k not in _PAINT_KEYS}) != arranged.get(g.index):
                 raise NotImplementedError(where + f"and {g!r} was moved, turned or scaled on its own after it was "
-                                          "made: edit the whole number, or the character after the animation")
-            paints.add(repr(sorted((k, repr(v)) for k, v in props.items() if k in _PAINT_KEYS)))
-        if len(paints) > 1:
-            raise NotImplementedError(where + "and its characters were painted apart: the new characters take the "
-                                      "number's paint; paint the whole number, or the characters after the animation")
-        self._become_following(None, cover)
+                                          "made: edit the whole number, or the glyph after the animation")
+            if [repr(getattr(g, k)()) for k in _PAINTS] != [repr(v) for v in own]:
+                raise NotImplementedError(where + f"and {g!r} is painted apart from the number: the new glyphs take "
+                                          "the number's paint; paint the whole number, or the glyph after the "
+                                          "animation")
+
+    def _animated(self, what: str, cover=()) -> ValueTracker:
+        """The value tracker an animation of the value writes (`what`, at the author's
+        line), the number made a following one first if it is a constant. That is allowed
+        after the timeline took the number, since it shows the same value until the
+        animation starts: refused where the rebuild would change what shows before then
+        (Manim rebuilds the characters when the animation starts). An item that named an
+        old glyph or part is refused at the hand-over. Refused, too, on a number whose
+        value follows a live expression, which would hold that value over the animation's."""
+        from palladion.timeline.composition import _reads_live
+
+        follow = self.__dict__.get("_follow")
+        if follow is not None:
+            base = follow.value.node.base("value")[0]
+            if isinstance(base, Expr) and (_reads_live([base]) or base.has_runtime_input):
+                raise NotImplementedError(
+                    f"{type(self).__name__} following {base!r}: {what} would change a value that follows an "
+                    "expression at every frame, which holds over it: animate the tracker the expression reads, or "
+                    "make the number of a ValueTracker's value and animate that")
+            if not self._covers(cover):
+                self._become_following(None, cover, what=what)
+            return self._follow.value
+        self._become_following(None, cover, what=what)
         return self._follow.value
 
     def _select_again(self) -> None:
@@ -744,15 +826,17 @@ class DecimalNumber(SingleStringMathTex):
         return (self._vs.view(follow.value) if is_view(self) else follow.value).get_value()
 
     def increment_value(self, delta_t: float = 1) -> None:
-        real = self._real if is_view(self) else self
-        if real.__dict__.get("_follow") is None and not is_view(self):
+        """Manim's `set_value(get_value() + delta_t)`; of a following number, from its
+        value tracker's base (rounded as `get_value` rounds it), never from a read of
+        itself."""
+        follow = self.__dict__.get("_follow")
+        if follow is None or is_view(self):
             self.set_value(self.get_value() + delta_t)
             return
-        if is_view(self):  # from the value when the animation starts
-            self.set_value(self.get_value() + delta_t)
-            return
-        base = real._follow.value.node.base("value")[0]
-        self.set_value(base + delta_t)  # from its base, never from a read of itself
+        base = follow.value.node.base("value")[0]
+        if isinstance(self, Integer):
+            base = self._rounded(base)
+        self.set_value(base + delta_t)
 
     def _get_num_string(self, number) -> str:
         _, value = self._value_of(number)
@@ -769,7 +853,10 @@ class Integer(DecimalNumber):
     def get_value(self) -> int:
         """Manim's `int(np.round(value))`; of a following number, the same rounding of
         its value tracker's read, as an expression."""
-        v = super().get_value()
+        return self._rounded(super().get_value())
+
+    @staticmethod
+    def _rounded(v):
         if isinstance(v, Expr):
             n, minus = rounded(EXPRESSIONS, v, 0)
             return EXPRESSIONS.sel(minus, -n, n)
@@ -805,7 +892,11 @@ class Variable(VGroup):
         self.value.next_to(self.label, RIGHT)
         # Manim's `value.add_updater(lambda v: v.set_value(tracker.get_value()))`: the left
         # edge where the constructor put it, the value the tracker's.
-        self.value._become_following(self.tracker, ())
+        try:
+            self.value._become_following(self.tracker, ())
+        except BaseException:
+            self.label.remove(equals)  # the caller's label as it was
+            raise
         self.value.number = self.tracker.get_value()
         self.add(self.label, self.value)
 

@@ -120,9 +120,32 @@ def test_change_starts_from_the_value_at_its_start(tmp_path, built) -> None:
         later = ChangeDecimalToValue(d, 50.0, run_time=1.0, rate_func=lambda p: X.maximum(0.0, 2.0 * p - 1.0))
         s = Scene(fps=FPS)
         s.add(d)
-        s.timeline = Sequential(d.animate(run_time=1 / FPS).set_value(3.0), Wait(HOLD), later, Wait(HOLD))
+        s.timeline = Sequential(ChangeDecimalToValue(d, 3.0, run_time=1 / FPS, rate_func=linear), Wait(HOLD), later,
+                                Wait(HOLD))
         quarter = SEGMENT + FPS // 4  # a quarter into the change
         got = _draws(pld_ir, s, tmp_path / "pin", "pin", [quarter, SEGMENT + FPS + FPS // 4])
         _same(got[quarter], _draws(pld_ir, _still(make, 3.0), tmp_path / "s3", "s3", [0])[0], "from 3.00")
         _same(got[SEGMENT + FPS + FPS // 4], _draws(pld_ir, _still(make, 50.0), tmp_path / "s50", "s50", [0])[0],
               "at 50.00")
+
+
+def test_inside_a_group_the_digits_change_while_it_plays(tmp_path, built) -> None:
+    """Inside an AnimationGroup (which suspends the number, as Manim's does), the slots
+    still follow the value while the change plays: a quarter in, under a rate that steps
+    at the half, the start shows; three quarters in, the target."""
+    from palladion.timeline import AnimationGroup
+
+    pld_ir, tool = built
+    with using_measure_provider(TypesetToolProvider(tool)):
+        make = lambda: DecimalNumber(12.5)  # noqa: E731
+        d = make()
+        s = Scene(fps=FPS)
+        s.add(d)
+        step = lambda p: X.where(p < 0.5, 0.0, 1.0)  # noqa: E731
+        s.timeline = Sequential(Wait(HOLD), AnimationGroup(ChangeDecimalToValue(d, -987.25, run_time=2.0,
+                                                                                rate_func=step)), Wait(HOLD))
+        start = round(HOLD * FPS)
+        q1, q3 = start + FPS // 2, start + 3 * FPS // 2
+        got = _draws(pld_ir, s, tmp_path / "grp", "grp", [q1, q3])
+        _same(got[q1], _draws(pld_ir, _still(make, 12.5), tmp_path / "g0", "g0", [0])[0], "a quarter in")
+        _same(got[q3], _draws(pld_ir, _still(make, -987.25), tmp_path / "g1", "g1", [0])[0], "three quarters in")

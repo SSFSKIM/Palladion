@@ -29,39 +29,98 @@ import math
 import numbers
 
 from palladion.animation._base import ManimAnimation
-from palladion.expr import Expr, Type, call_site, param
+import numpy as np
+
+from palladion.expr import Expr, Type, call_site, param, substitute
 from palladion.timeline.animation import Change
 
 from .numbers import DecimalNumber
 
 
 def _number(v, what: str):
-    """`v` as a value a tracker takes: a real number or an F64 expression."""
+    """`v` as a value a tracker takes: a finite number (a constant expression folded to
+    one, root I1's concrete read) or an F64 expression that varies."""
     if isinstance(v, Expr):
         if v.type != Type.F64:
             raise TypeError(f"{what} gave a boolean expression ({v!r}), not a number: give where(condition, a, b)")
-        return v
-    if isinstance(v, numbers.Real) and not isinstance(v, bool):
-        return float(v)
-    try:
-        import numpy as np
-
-        if isinstance(v, (np.floating, np.integer)):
-            return float(v)
-    except ImportError:  # pragma: no cover
-        pass
-    raise TypeError(f"{what} gave {v!r}, not a real number")
+        if v.has_time or v.has_runtime_input or v.has_param or v.has_loop:
+            return v
+        v = float(v)
+    elif isinstance(v, (numbers.Real, np.floating, np.integer)) and not isinstance(v, (bool, np.bool_)):
+        v = float(v)
+    else:
+        raise TypeError(f"{what} gave {v!r}, not a real number")
+    if not math.isfinite(v):
+        raise ValueError(f"{what} gave {v!r}: a number shows a finite value")
+    return v
 
 
 def _ends(values) -> tuple:
-    """The finite numbers among `values` (an animation's ends, for the number's slots)."""
-    return tuple(float(v) for v in values if isinstance(v, float) and math.isfinite(v))
+    """The numbers among `values` (an animation's ends, for the number's slots)."""
+    return tuple(v for v in values if isinstance(v, float))
 
 
-class ChangingDecimal(ManimAnimation):
+class _ValueChange(ManimAnimation):
+    """What the two classes share: a change of the number's value tracker, and the
+    compile hooks that keep its slots following it while the change plays."""
+
+    def _plan(self, compiler) -> None:
+        """The slots' `Choice` and `Translation` are how the number shows its value, not an
+        author's updater: no animation that may play while the value changes holds them
+        (Manim's suspension freezes updaters, and its `set_value` here is no updater)."""
+        super()._plan(compiler)
+        number = self.mobjects[0]
+        for g in number._glyphs or ():
+            for prop in ("choice", "translation"):
+                compiler.live(g.node, prop, self)
+                for x, _ in compiler.suspenders(g.node, prop):
+                    if x is not self and not (compiler.before(x, self) or compiler.before(self, x)):
+                        compiler.live(g.node, prop, x)
+
+    def _check(self, compiler) -> None:
+        """A per-glyph reveal of the number (`Write`, `Create`, ...) trims the slots its base
+        value shows: refused where the timeline does not prove the value it plays at shows
+        the same slots, that is, unless it ends before every change of the value or the
+        value it starts at is a number showing them (at the change's line)."""
+        super()._check(compiler)
+        number = self.mobjects[0]
+        tracker = number.value_tracker
+        follow = number._follow
+        slots = {id(g.node): g for g in number._glyphs or ()}
+        changes = compiler.writers(tracker.node, "value")
+        shown = _shown_slots(follow, tracker.node.base("value")[0])
+        for (nid, prop), authors in compiler.authors.items():
+            if nid not in slots or prop not in ("trim_start", "trim_end"):
+                continue
+            for w in dict.fromkeys(authors):
+                if w in changes or all(compiler.before(w, c) for c in changes):
+                    continue
+                held = compiler.held(tracker.node, "value", at=w)
+                if held is not None and shown is not None and _shown_slots(follow, held[0]) == shown:
+                    continue
+                file, line = self.site
+                raise NotImplementedError(
+                    f"{file}:{line}: {type(w).__name__} reveals {slots[nid]!r} while the number's value may show "
+                    "other slots than its base value, which a per-glyph reveal is laid out for: reveal the number "
+                    "before its value changes, or animate the whole number (FadeIn)")
+
+
+def _shown_slots(follow, value):
+    """The slots a number of `follow`'s format shows at `value`, or None for a value that
+    is not a number."""
+    if not isinstance(value, float):
+        return None
+    from .arrangement import GLYPHS, lay_out
+    from .digits import NUMBERS
+
+    layout = lay_out(NUMBERS, value, follow.fmt, dict.fromkeys(GLYPHS, (0.0, 0.0)), buff=0.0)
+    return frozenset((p.role, p.slot) for p in layout.placed if p.shown)
+
+
+class ChangingDecimal(_ValueChange):
     """Manim's `ChangingDecimal`: the number shows `number_update_func(alpha)` as the
     animation plays, `alpha` its progress under the rate function. The function is
-    traced once on the progress as an expression."""
+    traced once, on the progress as an expression, before the number changes form."""
 
     def __init__(self, decimal_mob, number_update_func, suspend_mobject_updating: bool = False, **kwargs):
         if not isinstance(decimal_mob, DecimalNumber):
@@ -71,57 +130,32 @@ class ChangingDecimal(ManimAnimation):
         file, line = self.site if self.site else call_site()
         what = f"{file}:{line}: ChangingDecimal's number_update_func"
         try:
-            traced = _number(number_update_func(self.alpha(param(0))), what)
+            self._traced = _number(number_update_func(param(0)), what)
         except (TypeError, ValueError, ArithmeticError) as e:
             raise TypeError(f"{what} is called once with the animation's progress as an expression (it is traced: "
                             f"the engine evaluates it at every frame), and it raised {type(e).__name__}: {e}. Write "
                             "it with palladion.expr's functions (sin, where, ...) in place of math's, and with no "
                             "if/else on the progress") from e
-        del traced
-        ends = []
-        for p in (0.0, 1.0):  # the ends, where they are numbers: the slots show them
-            try:
-                ends.append(_number(number_update_func(self.alpha(p)), what))
-            except (TypeError, ValueError, ArithmeticError):
-                pass
+        ends = [self._value_at(self.alpha(p), what) for p in (0.0, 1.0)]
         self.tracker = decimal_mob._animated("ChangingDecimal", _ends(ends))
 
-    def _check(self, compiler) -> None:
-        """A slot's own animation (a per-glyph reveal, a lagged group over the number's
-        members, a slot's `.animate`) acts on the slots as the number's base value shows
-        them: refused where the timeline does not prove it plays at that value, that is,
-        unless it ends before every change of the value or the value it starts at is the
-        base (at the change's line)."""
-        super()._check(compiler)
-        number = self.mobjects[0]
-        tracker = number.value_tracker
-        slots = {id(g.node): g for g in number._glyphs or ()}
-        base = tracker.node.base("value")
-        changes = [w for w in compiler.writers(tracker.node, "value")]
-        for (nid, prop), authors in compiler.authors.items():
-            if nid not in slots:
-                continue
-            for w in dict.fromkeys(authors):
-                if w in changes or all(compiler.before(w, c) for c in changes):
-                    continue
-                held = compiler.held(tracker.node, "value", at=w)
-                if held is not None and tuple(held) == tuple(base):
-                    continue
-                file, line = self.site
-                raise NotImplementedError(
-                    f"{file}:{line}: {type(w).__name__} acts on {slots[nid]!r} ({prop}) while the number's value may "
-                    f"differ from its base ({base[0]!r}), which a slot's own animation is laid out for (which slots "
-                    "show, and so what a reveal or a lag staggers over): animate the whole number there, or make a "
-                    "constant DecimalNumber of the value for a per-character animation")
-
-    def _value(self, p):
-        return _number(self.number_update_func(self.alpha(p)), "ChangingDecimal's number_update_func")
+    def _value_at(self, alpha, what: str = "ChangingDecimal's number_update_func"):
+        """The traced function at `alpha`: an expression, or its number where it folds."""
+        if not isinstance(self._traced, Expr):
+            return self._traced
+        v, = substitute([self._traced], {0: alpha})
+        try:
+            return _number(v, what)
+        except ValueError:
+            raise
+        except TypeError:
+            return v
 
     def changes(self) -> list[Change]:
-        return [Change(self.tracker.node, "value", lambda p, cur: (self._value(p), cur[1]))]
+        return [Change(self.tracker.node, "value", lambda p, cur: (self._value_at(self.alpha(p)), cur[1]))]
 
 
-class ChangeDecimalToValue(ChangingDecimal):
+class ChangeDecimalToValue(_ValueChange):
     """Manim's `ChangeDecimalToValue`: the number's value goes from what it is when the
     animation starts to `target_number`, `(1 - alpha) · start + alpha · target`."""
 
@@ -130,8 +164,8 @@ class ChangeDecimalToValue(ChangingDecimal):
             raise AttributeError(f"'{type(decimal_mob).__name__}' object has no attribute 'number'")
         target = _number(target_number, "ChangeDecimalToValue's target_number")
         self.target_number = target_number
-        ManimAnimation.__init__(self, decimal_mob, suspend_mobject_updating=kwargs.pop("suspend_mobject_updating",
-                                                                                       False), **kwargs)
+        super().__init__(decimal_mob, suspend_mobject_updating=kwargs.pop("suspend_mobject_updating", False),
+                         **kwargs)
         self.tracker = decimal_mob._animated("ChangeDecimalToValue", _ends([target]))
         self._target = target
 
