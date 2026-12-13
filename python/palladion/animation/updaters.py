@@ -412,6 +412,9 @@ def _node_name(node) -> str:
 _LOG = "_updaters"
 
 
+_CALLS = itertools.count()  # the order of the script's calls on handles, across handles
+
+
 @dataclass(frozen=True, eq=False)
 class _Event:
     kind: str  # "add" | "remove" | "clear" | "suspend" | "resume"
@@ -419,6 +422,10 @@ class _Event:
     index: int | None = None
     site: tuple = ("<unknown>", 0)
     item: bool = False  # a timeline item's (`AddUpdater`, ...), not a call on the handle
+    n: int = -1  # the call's place in the script's order of calls on handles (one per call, its family's events too)
+    call: bool = False  # `add_updater(..., call_updater=True)`: Manim calls it once at the line
+    top: object = None  # a `resume_updating` call's own handle (its family's events name it), else None
+    recursive: bool = True  # a `resume_updating` call's `recursive`
 
 
 def _record(handle, event: _Event) -> None:
@@ -431,7 +438,8 @@ def _events(handle) -> list:
     out = []
     for e, own in handle.__dict__.get(_LOG, ()):
         if own is not None and e.fn.__self__ is not own:
-            e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site)
+            e = _Event(e.kind, types.MethodType(e.fn.__func__, own), e.index, e.site, e.item, e.n, e.call, e.top,
+                       e.recursive)
         out.append(e)
     return out
 
@@ -516,7 +524,7 @@ def add_updater(handle, update_function, index=None, call_updater=False):
     once now, with a zero step, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "add_updater")
     index = _checked(update_function, index, "add_updater")
-    _record(handle, _Event("add", update_function, index, call_site()))
+    _record(handle, _Event("add", update_function, index, call_site(), n=next(_CALLS), call=bool(call_updater)))
     if call_updater:
         _call_now(handle, update_function)
     return handle
@@ -527,7 +535,7 @@ def remove_updater(handle, update_function):
     `update_function` made on the handle before it in the script (one made during the
     scene, `AddUpdater`, is ended by `RemoveUpdater`). Returns `handle`."""
     _refuse_in_step(handle, "remove_updater")
-    _record(handle, _Event("remove", update_function, None, call_site()))
+    _record(handle, _Event("remove", update_function, None, call_site(), n=next(_CALLS)))
     return handle
 
 
@@ -536,9 +544,9 @@ def clear_updaters(handle, recursive=True):
     before it in the script, and with `recursive` on its members (as they stand now), is
     taken off. Returns `handle`."""
     _refuse_in_step(handle, "clear_updaters")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     for h in _family(handle, recursive):
-        _record(h, _Event("clear", None, None, site))
+        _record(h, _Event("clear", None, None, site, n=n))
     return handle
 
 
@@ -547,9 +555,9 @@ def suspend_updating(handle, recursive=True):
     `recursive`, its members' too) do not run from the scene's start, unless a
     `resume_updating` follows it in the script. Returns `handle`."""
     _refuse_in_step(handle, "suspend_updating")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     for h in _family(handle, recursive):
-        _record(h, _Event("suspend", None, None, site))
+        _record(h, _Event("suspend", None, None, site, n=n))
     return handle
 
 
@@ -558,10 +566,10 @@ def resume_updating(handle, recursive=True):
     `recursive`, its members' too) run again, and Manim's `update(dt=0)` runs them once
     now, as a base edit. Returns `handle`."""
     _refuse_in_step(handle, "resume_updating")
-    site = call_site()
+    site, n = call_site(), next(_CALLS)
     family = _family(handle, recursive)
     for h in family:
-        _record(h, _Event("resume", None, None, site))
+        _record(h, _Event("resume", None, None, site, n=n, top=handle, recursive=bool(recursive)))
     for h in family:
         for fn in _attached_now(h):
             _call_now(h, fn)
