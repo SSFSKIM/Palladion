@@ -129,6 +129,19 @@ def test_a_sync_to_a_machine_that_does_not_answer_exits_as_ssh_does(machine, tmp
 
 
 
+def test_an_ssh_killed_by_a_signal_exits_as_a_broken_connection(machine, tmp_path):
+    """A gate run follows a node again after a connection that broke (255), whatever broke it: a
+    client killed by its pid as much as a link that dropped."""
+    checkout, home, env, on = machine
+    stub = tmp_path / "killed/ssh"
+    stub.parent.mkdir()
+    stub.write_text("#!/bin/sh\nkill -9 $$\n")
+    stub.chmod(0o755)
+    r = run_group([str(checkout / "tools/on"), "fakehost", "--no-sync", "true"], cwd=checkout,
+                  env={**env, "PATH": f"{stub.parent}:{env['PATH']}"}, timeout=60)
+    assert r.returncode == 255, r.stdout + r.stderr
+
+
 def test_a_process_is_a_runs_own_only_by_its_run_id_or_a_daemons_socket_in_its_runtime_directory():
     import sys
     sys.path.insert(0, str(REPO / "tools/lib"))

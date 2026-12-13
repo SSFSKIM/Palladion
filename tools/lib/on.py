@@ -314,7 +314,8 @@ def main(argv: list[str]) -> int:
     if spec.get("test_workers"):
         load += f"export PYTEST_XDIST_AUTO_NUM_WORKERS={int(spec['test_workers'])}; "
     remote = f"{load}cd {shlex.quote(remote_dir())} && exec tools/env bash -c {shlex.quote(line)}"
-    return subprocess.run([*SSH, target, remote]).returncode
+    rc = subprocess.run([*SSH, target, remote]).returncode
+    return SSH_LOST if rc < 0 else rc  # an ssh killed by a signal is a connection that broke
 
 
 if __name__ == "__main__":
