@@ -212,6 +212,7 @@ VKAPI_ATTR VkBool32 VKAPI_CALL onMessage(VkDebugUtilsMessageSeverityFlagBitsEXT 
 struct Instance {
     VkInstance inst = VK_NULL_HANDLE;
     bool validation = false;
+    bool unlimited = false;  // the validation layer's message limit turned off
     std::string error;
 };
 
@@ -242,6 +243,13 @@ const Instance& instance() {
         mi.messageSeverity = VK_DEBUG_UTILS_MESSAGE_SEVERITY_ERROR_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_SEVERITY_WARNING_BIT_EXT;
         mi.messageType = VK_DEBUG_UTILS_MESSAGE_TYPE_GENERAL_BIT_EXT | VK_DEBUG_UTILS_MESSAGE_TYPE_VALIDATION_BIT_EXT;
         mi.pfnUserCallback = onMessage;
+        // The layer's limit of 10 reports a message id would hide a later variant's hazard behind the by-design
+        // hazards of the no-barrier variants: turned off, through VK_EXT_layer_settings where the layer has it.
+        const VkBool32 off = VK_FALSE;
+        VkLayerSettingEXT limit{"VK_LAYER_KHRONOS_validation", "enable_message_limit", VK_LAYER_SETTING_TYPE_BOOL32_EXT, 1, &off};
+        VkLayerSettingsCreateInfoEXT ls{VK_STRUCTURE_TYPE_LAYER_SETTINGS_CREATE_INFO_EXT};
+        ls.settingCount = 1;
+        ls.pSettings = &limit;
         if (in.validation) {
             layers.push_back("VK_LAYER_KHRONOS_validation");
             if (!has(VK_EXT_DEBUG_UTILS_EXTENSION_NAME)) {
@@ -250,6 +258,16 @@ const Instance& instance() {
             }
             exts.push_back(VK_EXT_DEBUG_UTILS_EXTENSION_NAME);
             vf.pNext = &mi;
+            uint32_t ln = 0;
+            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &ln, nullptr);
+            std::vector<VkExtensionProperties> lext(ln);
+            vkEnumerateInstanceExtensionProperties("VK_LAYER_KHRONOS_validation", &ln, lext.data());
+            for (auto& x : lext)
+                if (std::strcmp(x.extensionName, VK_EXT_LAYER_SETTINGS_EXTENSION_NAME) == 0) {
+                    exts.push_back(VK_EXT_LAYER_SETTINGS_EXTENSION_NAME);
+                    mi.pNext = &ls;
+                    in.unlimited = true;
+                }
         }
         VkApplicationInfo app{VK_STRUCTURE_TYPE_APPLICATION_INFO};
         app.pApplicationName = "vk-copy-order";
@@ -936,10 +954,12 @@ void printDevice(const Device& d) {
     const char* il = std::getenv("VK_INSTANCE_LAYERS");
     const char* le = std::getenv("VK_LOADER_LAYERS_ENABLE");
     std::printf("[vk-copy-order] %s: device %s, driver %s (driver id %d, version 0x%08x), Vulkan %u.%u.%u; validation %s"
-                " (VK_INSTANCE_LAYERS=%s, VK_LOADER_LAYERS_ENABLE=%s); %d runs a variant\n",
+                " %s (VK_INSTANCE_LAYERS=%s, VK_LOADER_LAYERS_ENABLE=%s); %d runs a variant\n",
                 executor().c_str(), d.props.deviceName, d.driver.c_str(), int(d.driverId), d.props.driverVersion,
                 VK_API_VERSION_MAJOR(d.props.apiVersion), VK_API_VERSION_MINOR(d.props.apiVersion),
-                VK_API_VERSION_PATCH(d.props.apiVersion), instance().validation ? "on" : "off", il ? il : "",
+                VK_API_VERSION_PATCH(d.props.apiVersion), instance().validation ? "on" : "off",
+                instance().validation ? (instance().unlimited ? ", message limit off" : ", message limit ON (no VK_EXT_layer_settings)") : "",
+                il ? il : "",
                 le ? le : "", kRuns);
     for (uint32_t i = 0; i < d.mem.memoryTypeCount; ++i)
         std::printf("[vk-copy-order]   memory type %u: heap %u, %s\n", i, d.mem.memoryTypes[i].heapIndex,
