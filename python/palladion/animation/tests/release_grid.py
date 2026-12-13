@@ -53,7 +53,6 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-FLOOR = ("_refuse_held_state", "_raise_held")  # the floor raises through _raise_held, also from the first trace
 
 
 def grid():
@@ -142,18 +141,19 @@ def _num(v):
 
 
 def run(rp, case, pld_ir):
-    """('match', the largest gap within TOL) | ('floor', text) | ('refused', reason) | ('differs', text) |
-    ('error', text)."""
-    from palladion.animation.updaters import UpdaterRefused
+    """('match', the largest gap within TOL) | ('admission', "clause N", or "a hold no read places") | ('refused',
+    reason) | ('differs', text) | ('error', text)."""
+    from palladion.animation.updaters import Inadmissible, UpdaterRefused
     from palladion.mobject import STROKE_WIDTH_UNIT
 
     try:
         s, objs = build_scene(rp, case)
         off = {k: h.get_x() - float(h.node.base("translation")[0]) for k, h in objs.items()}
         wire = s.to_wire()
+    except Inadmissible as e:
+        return "admission", (f"clause {e.clause}" if e.clause is not None else "a hold no read places")
     except UpdaterRefused as e:
-        where = _where(e)
-        return ("floor", str(e)) if where in FLOOR else ("refused", f"UpdaterRefused at {where}")
+        return "refused", f"UpdaterRefused at {_where(e)}"
     except (NotImplementedError, ValueError) as e:  # the compiler's named refusals (a ValueError at its check)
         return "refused", f"{type(e).__name__} at {_where(e)}"
     except Exception as e:  # noqa: BLE001  any other exception is not a refusal

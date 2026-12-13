@@ -548,19 +548,31 @@ class Schedule:
     orders them, with every updater item checked to stand where it may (`_placed`) and each
     handle's attachments, removals and suspensions in order (`_timed`); the runs in Manim's
     update order (`produce`, `runs`); `planned`, each traced write's row (`_Planned`),
-    which the tracer adds as it traces each run; and `written`, the id of every node an
-    updater may write, which the tracer widens as it traces each run."""
+    which the tracer adds as it traces each run. The tracer's payload, carried from the
+    plan phase to the emit phase: `admission`, what clause 4 reads again once the clips are
+    written (`updaters._Admission`), and `refused`, a refusal the plan made, raised once the
+    admission has finished (`updaters.emit`); a refused plan is `Schedule.refusal`."""
 
-    def __init__(self, compiler, items, handles):
+    def __init__(self, compiler, items, handles, admission=None):
         self.compiler = compiler
         self.clock = _Clock(compiler)
         for it in items:
             _placed(self.clock, it)
         self.timed = _timed(self.clock, handles)
         self.planned: list = []
-        self.written: set = set()  # id of every node an updater may write (`updaters._reads_updated`)
         self.ranks: dict = {}  # id(handle) -> its place
         self.made: list = []  # the runs produced so far, in order
+        self.admission = admission
+        self.refused: Exception | None = None
+
+    @classmethod
+    def refusal(cls, admission, refused: Exception) -> Schedule:
+        """A plan that refused (`refused`): no clock and no runs, only the admission, which
+        the emit phase reads before it raises the refusal."""
+        out = cls.__new__(cls)
+        out.compiler, out.clock, out.timed, out.planned, out.ranks, out.made = None, None, {}, [], {}, []
+        out.admission, out.refused = admission, refused
+        return out
 
     def produce(self, handles):
         """Each handle's runs in Manim's update order (`handles`, as the compile hands them),
@@ -683,7 +695,7 @@ def _segments(compiler, clock: _Clock, h, timed: list) -> list:
 
 class _Lists:
     """Where `h` is on Manim's scene lists (`on_lists`, asked once, and only for a write the
-    lists can show: `_shown`), as each of its attachment windows is cut to them: one that
+    lists can show: a stateful one, clause 5), as each of its attachment windows is cut to them: one that
     meets no known span emits nothing (never on, or attached wholly while off); one that
     meets one steps over the two's intersection; one that meets two covers a return,
     refused. Where the model stops before `h` first comes on, a call on the handle is
@@ -915,7 +927,8 @@ def _runs(s0: _Pt, s1: _Pt, gaps: list, le) -> _Runs:
     """[s0, s1) less each gap (`_gaps`), as the pieces of positive length the write runs
     over, each gap taken once, by one order: `le(a, b)`, that `a` is proved no later than
     `b` (the tree's, `_Clock.le`). Only a stateless write reaches it with gaps (a stateful
-    one under a suspender is refused first, `_refuse_held_state`). A gap proved outside the segment is left out; the rest are put in
+    updater under a suspender is refused by the admission, clause 5). A gap proved outside the
+    segment is left out; the rest are put in
     order of their starts and swept once, a gap that starts no later than where the write is
     held to joining the hold (overlapping or adjacent) and one proved to start later closing
     it, with a piece between. Every order the sweep needs is proved, or the two points it
@@ -963,7 +976,7 @@ def _meets(clock: _Clock, item, a: _Pt, b: _Pt, gaps: list) -> bool:
 class Placement(NamedTuple):
     """Where a write under live plays is drawn (`classify`), each a list of `(item,
     interval)`: `through`, the plays whose copies it is drawn through; `held`, those that
-    hold it frozen; `dropped`, those whose clone's write is dropped (split over the play's
+    hold it frozen (none for a traced write, clause 1); `dropped`, those whose clone's write is dropped (split over the play's
     own interval); `splits`, the suspensions its clip is split around (the frozen plays over
     the run, then `held`)."""
 
@@ -974,19 +987,16 @@ class Placement(NamedTuple):
 
 
 def classify(w, live: list, frozen: list, animated: dict) -> Placement:
-    """The path rule (`updaters`' docstring), per live play: through the argument or a
-    bound self, the play's copy where the node is in its animated family (live) and a
-    clone whose changes are dropped elsewhere (split around the play); through a captured
-    name, the object itself, frozen where the play animates it. `w` gives the write's
-    `node` and `path`; `animated` maps `id(play)` to the ids of the nodes it suspends."""
-    through, held, dropped = [], [], []
+    """The path rule (`updaters`' docstring), per live play: through the argument, the play's
+    copy where the node is in its animated family (live) and a clone whose changes are
+    dropped elsewhere (split around the play); every frozen play splits it. A traced write
+    goes through the argument (the admission's clause 1 refuses any other path), so nothing
+    is `held`. `w` gives the write's `node`; `animated` maps `id(play)` to the ids of the
+    nodes it suspends."""
+    through, dropped = [], []
     for it, iv in live:
-        ours = id(w.node) in animated[id(it)]
-        if w.path == "argument":
-            (through if ours else dropped).append((it, iv))
-        elif ours:
-            held.append((it, iv))
-    return Placement(through, held, dropped, list(frozen) + held)
+        (through if id(w.node) in animated[id(it)] else dropped).append((it, iv))
+    return Placement(through, [], dropped, list(frozen))
 
 
 # -- one writer per property per frame --------------------------------------------------------
