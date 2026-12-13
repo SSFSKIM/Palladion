@@ -10,10 +10,8 @@ Proofs, over the recorded cases the SDK can write (`listdiff.cases`):
 - on the model's arm, a case with a stop anywhere is byte-equal to its tree-only wire (the
   fallback is per scene, the tree's code unchanged);
 - on the model's arm, every case the model decides draws the pinned Manim's record at every
-  play boundary `listdiff` reads (with the engine, every case is built: the ones its
-  provisional order writer cannot build are listed, `PROVISIONAL`).
-
-`provisional_z_rank`'s tests read as provisional: stage B replaces that writer.
+  play boundary `listdiff` reads (with the engine, every case is built: the ones the
+  model's arm cannot build are listed, `PROVISIONAL`).
 """
 
 from __future__ import annotations
@@ -716,17 +714,29 @@ def test_on_one_frame_an_end_comes_before_a_begin_or_the_model_stops(fade_out_fi
         assert (stop or "").startswith("on one frame the model takes a begin before an end")
 
 
-# -- the provisional order writer (stage A; replaced in stage B) --------------------------------
-def test_provisional_z_rank_refuses_an_expression_z_index() -> None:
+# -- the model's order writer (stage B': `paint_rank`) ----------------------------------------
+def test_the_models_writer_writes_paint_rank_and_leaves_the_authored_z_index() -> None:
+    """On the model's arm each top node's place in the model's order is its `paint_rank`
+    (`PresenceMixin.write_model_order`); `z_index` stays what the author wrote, an expression
+    included, so a re-placed scene with one builds (stage A's writer refused it)."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
     s = TL.Scene(fps=30)
-    t = P.ValueTracker(0.0)
-    a, b = P.Square(), P.Circle()
+    t = P.ValueTracker(0.0, key="t")
+    a, b = P.Square(key="a"), P.Circle(key="b")
     a.node.z_index = t.value * 0 + 1
-    s.add(t, a)
-    s.timeline = TL.Sequential(P.FadeIn(b))
-    s.to_wire()  # the default arm: one placement each, no rank written
-    with pytest.raises(NotImplementedError, match="provisional writer of the model's paint order"):
-        A.wire(s, A.MODEL)
+    s.add(t, a, b)
+    s.timeline = TL.Sequential(P.FadeOut(b), P.FadeIn(b))
+    assert _stop_of(s) is None
+    model = Model(A.wire(s, A.MODEL))
+    Z, R = fb.PropertyId.ZIndex, fb.PropertyId.PaintRank
+    ia, ib = model.node("a"), model.node("b")
+    assert not model.clips(ia, Z) and not model.clips(ib, Z)
+    assert (ib, Z) not in model.base  # b's z_index is its default, never written
+    assert model.base[(ia, R)] < model.base[(ib, R)] and [c.end[0] for c in model.clips(ib, R)] == []
+    assert a.node.base("z_index") is not None and b.z_index == 0
 
 
 def test_an_alignment_with_a_play_open_beside_it_is_guarded_as_the_run_guards_it(monkeypatch) -> None:

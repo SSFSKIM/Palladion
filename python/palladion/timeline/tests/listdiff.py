@@ -7,7 +7,7 @@ generated timelines and hand rows, and the owners differential's random timeline
 wire read back (`wiremodel.Model`). Its intervals are laid out here from the wire's own
 timing (`solve`: the earliest times its groups and constraints allow, each length on the
 frame grid), and the keyed shapes drawn at a frame are the root's children whose
-`visible` holds there, in paint order (`z_index`, stably over the root's order), as the
+`visible` holds there, in paint order (`z_index`, then `paint_rank`, stably over the root's order), as the
 engine sorts siblings.
 
 **Manim's side is the pinned Manim's record itself** wherever it holds the drawn order:
@@ -158,7 +158,8 @@ class Read:
         m = self.model
         top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
         on = [i for i in top if self.prop(i, P.Visible, frame)[0] > 0.5]
-        on.sort(key=lambda i: self.prop(i, P.ZIndex, frame)[0])  # stable over the root's order
+        # the engine's order: z_index, then paint_rank, stably over the root's order
+        on.sort(key=lambda i: (self.prop(i, P.ZIndex, frame)[0], self.prop(i, P.PaintRank, frame)[0]))
         return [m.keys[i] for i in on]
 
     def end(self) -> int:

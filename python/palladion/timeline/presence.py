@@ -632,6 +632,35 @@ class PresenceMixin:
         out.band = band
         return out
 
+    def write_model_order(self, order: ModelOrder) -> None:
+        """The model's arm's order writer (C3 AD17 stage B'; stage A's was a test's fold into
+        `z_index`): each top node's `paint_rank` is its place in the model's order, as a base
+        before the timeline and a step at each boundary where it changes (`write_ranks`, one
+        step per frame); a top node no order holds sits below every placed node of its
+        `z_index`. A node in an owner's slot (`ModelOrder.band`) takes the owner's authored
+        `z_index`, as the tree's `_band` writes it; every other `z_index` stays the author's."""
+        root = self.core.root
+        for n in root.children:
+            b = order.band.get(id(n), n)
+            if b is not n:
+                n.z_index = b.base("z_index")
+        base: dict = {}
+        for pos, n in enumerate(order.initial):
+            base[id(n)] = float(pos)
+        for _, seq in order.steps:
+            for pos, n in enumerate(seq):
+                base.setdefault(id(n), float(pos))
+        by_instant: dict = {}  # canonical instant -> [its latest step's event, {id(node): place}]
+        for s, seq in order.steps:
+            ev = _Event(0.0, self.intervals[id(s.item)], s.edge, s.item, s.index)
+            got = by_instant.setdefault(self.canonical(ev), [ev, {}])
+            got[0] = ev
+            for pos, n in enumerate(seq):
+                got[1][id(n)] = float(pos)
+        for n in root.children:
+            steps = [(ev, places[id(n)]) for ev, places in by_instant.values() if id(n) in places]
+            self.write_ranks(n, base.get(id(n), -1.0), steps, skip_equal=True)
+
     def _band(self, band_of: dict) -> None:
         """A node in an owner's slot (`slot_of`) paints in that owner's band: its
         `z_index` written as the owner's, and a foreground mobject's band if the owner is
@@ -781,12 +810,10 @@ class PresenceMixin:
         node is placed twice and none to the back, the order of the root's children says
         it (`paint_order`).
         Else each placement takes a rank in the tree's order (to the back below every rank
-        before it; a morph's target its source's), and a node's `z_index` is written as
-        `index · (placements + 1) + rank` with `index` its authored `z_index` among the
-        scene's distinct ones: the base value, then a step at each later placement. The
-        engine sorts siblings by `z_index`, stably over the root's children."""
-        from palladion import expr as X
-
+        before it; a morph's target its source's), written as the node's `paint_rank`, the
+        base value then a step at each later placement (`write_ranks`), plus `placements + 1`
+        for a foreground node (above the rest of its `z_index`). The engine sorts siblings by
+        `z_index`, then `paint_rank`, then the root's order; `z_index` stays the author's."""
         placements.sort(key=lambda p: p[0])  # stable: in the tree's order
         placed = {id(p[1]) for p in placements}  # whatever order the tree visits a morph and its source in
         backs = sum(1 for p in placements if p[2] == "back")
@@ -829,24 +856,15 @@ class PresenceMixin:
                           for r, ev, src in writes]
         if all(len(v) == 1 for v in ranks.values()) and backs == 0:  # a placement at the back is no slot's
             return
-        z = {}
-        for nid, n in nodes.items():
-            v = n.base("z_index")
-            if isinstance(v, X.Expr) and v.op != X.Op.Const:
-                raise NotImplementedError(
-                    f"{_name(n)}: its z_index is an expression, and the scene places a node again (an introduction "
-                    "after a removal, a bring to front or back): its place among nodes "
-                    "of equal z_index is written into z_index, which an expression's value would cross. Give it a "
-                    "number, or introduce each node once")
-            z[nid] = float(v.value if isinstance(v, X.Expr) else v)
         fg = self.foreground()  # above the rest of their z_index: a band of their own
-        band = {nid: (z[nid], nid in fg) for nid in z}
-        index = {v: k for k, v in enumerate(sorted(set(band.values())))}
         width = len(placements) + 1
 
         def offset(nid):
-            return index[band[nid]] * width
+            return width if nid in fg else 0
 
+        for c in self.core.root.children:  # an unplaced foreground node above every rank of its z_index
+            if id(c) in fg and id(c) not in ranks:
+                c.paint_rank = float(width)
         for nid, writes in ranks.items():
             n = nodes[nid]
             by_instant: dict = {}
@@ -855,24 +873,75 @@ class PresenceMixin:
                 by_instant.pop(key, None)
                 by_instant[key] = (r, ev, src)
             first = next(iter(by_instant.values()))[0]
-            n.z_index = float(offset(nid) + (first if first is not None else 0))
+            steps = []
             for r, ev, src in by_instant.values():  # every timed placement steps, its tree order whatever the time
                 if ev is None:
                     continue
-                self.current = ev.item
-                point = ev.interval.start if ev.which == "start" else ev.interval.end
-                step = self.core.beat(0, label="placement", site=ev.item.site)
-                self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=ev.item.site)
-                if src is not None:
-                    # a morph's target takes the rank its source has at the hand-off, which time decides
-                    shift = float(offset(nid) - offset(id(src)))
-                    n.progress("z_index", lambda p, cur, src=src, shift=shift: (src.read("z_index", 0, captured=True)
-                                                                                + shift,),
-                               during=step, site=ev.item.site)
+                if src is not None:  # a morph's target takes the rank its source has at the hand-off
+                    steps.append((ev, (src, float(offset(nid) - offset(id(src))))))
                 else:
-                    v = float(offset(nid) + r)
-                    n.tween("z_index", start=v, to=v, during=step, site=ev.item.site)
-            self.current = None
+                    steps.append((ev, float(offset(nid) + r)))
+            self.write_ranks(n, float(offset(nid) + (first if first is not None else 0)), steps)
+
+    def write_ranks(self, n: Node, base: float, steps: list, skip_equal: bool = False) -> None:
+        """Writes `n`'s `paint_rank` (C3 AD17 stage B': presence's place in Manim's list, the
+        engine's order after `z_index`): `base` before the timeline, then a step at each of
+        `steps`, `[(event, value)]` in order, at the event's edge. A value is a number, or
+        `(source, shift)`: the source's `paint_rank` at that instant plus `shift` (a morph's
+        target). Steps whose edges fall on one frame are one step, the last of them: two
+        steps of one node at one frame are two writers the engine cannot order. The frame is
+        the build's solve where the compile can read one, else the one the tree proves; a
+        step whose frame neither gives keeps its instant (`canonical`). `skip_equal` leaves
+        out a number equal to the value before it."""
+        n.paint_rank = base
+        if len({self.canonical(ev) for ev, _ in steps}) > 1:
+            frames = {}
+            for ev, _ in steps:
+                frames.setdefault(self.canonical(ev), self._rank_frame(ev))
+        else:
+            frames = {}
+        collapsed: dict = {}
+        for ev, v in steps:
+            c = self.canonical(ev)
+            f = frames.get(c)
+            key = ("frame", f) if f is not None else ("instant", c)
+            collapsed.pop(key, None)
+            collapsed[key] = (ev, v)
+        current = base
+        for ev, v in collapsed.values():
+            if skip_equal and not isinstance(v, tuple) and v == current:
+                continue
+            item = ev.item
+            self.current = item
+            point = ev.interval.start if ev.which == "start" else ev.interval.end
+            step = self.core.beat(0, label="placement", site=item.site)
+            self.core.constrain(point, step.start, lo=0, hi=0, label="placement", site=item.site)
+            if isinstance(v, tuple):
+                src, shift = v
+                n.progress("paint_rank", lambda p, cur, src=src, shift=shift: (src.read("paint_rank", 0, captured=True)
+                                                                               + shift,),
+                           during=step, site=item.site)
+                current = None
+            else:
+                n.tween("paint_rank", start=v, to=v, during=step, site=item.site)
+                current = v
+        self.current = None
+
+    def _rank_frame(self, ev) -> int | None:
+        """The frame of `ev`'s edge for `write_ranks`: the build's solve where a solver is
+        found (read now if no order asked it), else the frame the tree proves for the item's
+        own interval; None where neither answers (no solver and no proof, or Manim's frame
+        clock, which reads no solve)."""
+        from . import solve
+
+        try:
+            if self._frames(need=False) is not None:
+                return self.solved_frame(ev.interval, ev.which)
+            if self.__dict__.get("intervals", {}).get(id(ev.item)) is ev.interval:
+                return self.solved_frame(ev.item, ev.which)
+        except (solve.SolverMissing, NotImplementedError):
+            return None
+        return None
 
     def presence_target(self, node: Node, authored, present: bool) -> tuple:
         """Where `node`'s presence is written, as `(node, property, value of present,

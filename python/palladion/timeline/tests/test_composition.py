@@ -289,7 +289,7 @@ def test_a_clean_up_places_a_node_on_screen_again_at_its_end(how) -> None:
     (t0, ts), (o0, os_) = z_writes(model, target.key), z_writes(model, other.key)
     assert os_ == [] and len(ts) == 1  # one step, the target's
     assert (t0 < o0 and ts[0] > o0) if how == "front" else (t0 > o0 and ts[0] < o0)
-    (clip,) = model.clips(model.node(target.key), P.ZIndex)  # a step pinned to the clean-up's end edge
+    (clip,) = model.clips(model.node(target.key), P.PaintRank)  # a step pinned to the clean-up's end edge
     t, K = model.comp.Timing(), fb.TimeAnchorKind
     pins = {(t.Constraints(j).A().Kind(), t.Constraints(j).A().Index())
             for j in range(t.ConstraintsLength())
@@ -362,7 +362,7 @@ def test_a_clean_up_of_a_node_drawn_inside_an_owner_leaves_it_in_its_owners_plac
     s.add(w, c)
     s.timeline = TL.Sequential(TL.Wait(1), CleanUp(a, "front"), TL.Wait(1))
     model = Model(s.to_wire())
-    assert all(model.clips(model.node(k), P.ZIndex) == [] for k in ("a", "b", "c", "w"))
+    assert all(model.clips(model.node(k), P.PaintRank) == [] for k in ("a", "b", "c", "w"))
 
 
 class FadeLike(Animation):
@@ -388,7 +388,7 @@ class MatchingLike(FadeLike):
 
 
 def _no_z_clips(model) -> bool:
-    return all(not model.clips(i, P.ZIndex) for i in range(model.comp.NodesLength()))
+    return all(not model.clips(i, P.PaintRank) for i in range(model.comp.NodesLength()))
 
 
 def _fake_tex():
@@ -686,8 +686,12 @@ def paint_order(pld_ir, frame: int) -> list[str]:
 
 
 def z_writes(model, key: str) -> tuple:
+    """A node's rank as presence writes it (AD17 stage B': `paint_rank`, the engine's order
+    after `z_index`): its base value and each step's value; no rank is ever folded into
+    `z_index`."""
     i = model.node(key)
-    return model.base.get((i, P.ZIndex), (0.0,))[0], [c.end[0] for c in model.clips(i, P.ZIndex)]
+    assert not model.clips(i, P.ZIndex)
+    return model.base.get((i, P.PaintRank), (0.0,))[0], [c.end[0] for c in model.clips(i, P.PaintRank)]
 
 
 def test_a_node_placed_again_writes_its_new_rank_at_that_instant() -> None:
@@ -776,19 +780,26 @@ def test_a_scene_placed_once_writes_no_ranks() -> None:
     s.add(x)
     s.timeline = TL.Sequential(Show(y))
     model = Model(s.to_wire())
-    assert all((model.node(k), P.ZIndex) not in model.base and not model.clips(model.node(k), P.ZIndex)
+    assert all((model.node(k), P.PaintRank) not in model.base and not model.clips(model.node(k), P.PaintRank)
                for k in ("x", "y"))
 
 
-def test_placing_again_a_node_whose_z_index_is_an_expression_is_refused() -> None:
-    t = M.ValueTracker(0)
-    x, y = subject("x"), subject("y")
-    x.node.z_index = t.value
+@pytest.mark.parametrize("z", ["expression", "number"])
+def test_placing_again_a_node_whose_z_index_is_an_expression_orders_as_its_value(pld_ir, z) -> None:
+    """Ranks are written into `paint_rank` (AD17 stage B'), so an expression `z_index` is the
+    author's and is never crossed by a rank: the scene builds, and paints as the same
+    `z_index` given as a number does."""
+    from palladion.theme.colors import BLUE, GREEN, RED
+
+    t = M.ValueTracker(1.0)
+    r, g, b = painted(RED), painted(GREEN), painted(BLUE)
+    r.node.z_index = t.value if z == "expression" else 1.0
     s = TL.Scene(fps=30)
-    s.add(x, y)
-    s.timeline = TL.Sequential(TL.Wait(1), Hide(y), Show(y))
-    with pytest.raises(NotImplementedError, match="z_index"):
-        s.to_wire()
+    s.add(r, g, b, t)
+    s.timeline = TL.Sequential(TL.Wait(1), Hide(g), Show(g), TL.Wait(1))
+    p = pld_ir.build(s)
+    assert p.returncode == 0, p.stderr
+    assert {f: "".join(paint_order(pld_ir, f)) for f in (15, 75)} == {15: "gbr", 75: "bgr"}
 
 
 @pytest.mark.parametrize("case", ["again", "after removal", "z_index", "to back", "tree order", "batch to back",

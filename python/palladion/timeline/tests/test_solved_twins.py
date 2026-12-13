@@ -268,9 +268,10 @@ def test_own0789_ordered_by_the_solve_reaches_the_one_frame_stop(needs_solver) -
 # change shows here as a diff. gen0204 left the set with trunk's 544194cd0 (Scene.remove before
 # the timeline takes off by identity at the top level), which decides it on the windows route too.
 NEWLY_DECIDED = {"gen0079", "own0120", "own0348", "own0577", "own0863", "own0890"}
-# Decided cases whose model's-arm wire the provisional order writer cannot build (as
-# `PROVISIONAL`): own0120's two rank steps of one node solve to one frame.
-PROVISIONAL_SOLVED = {"own0120": "z_index"}
+# Decided cases whose model's-arm wire the engine rejects on the solved route (as
+# `PROVISIONAL`): none since stage B' writes one rank step per solved frame (own0120's two rank
+# steps of one node solve to one frame: `test_rank_steps_of_one_node_on_one_solved_frame_are_one_step`).
+PROVISIONAL_SOLVED: dict = {}
 
 
 @pytest.fixture(scope="module")
@@ -321,3 +322,27 @@ def test_every_case_the_solve_decides_builds_and_draws_manims_record(decided_by_
             continue
         wrong[n] = got
     assert wrong == {}
+
+
+@pytest.mark.parametrize("name", ["own0120", "own0643"])
+def test_rank_steps_of_one_node_on_one_solved_frame_are_one_step(name, needs_solver, pld_ir) -> None:
+    """The model's arm (AD17 stage B') writes a node's `paint_rank` steps one per solved frame:
+    in these two recorded cases a node is placed at edges the tree leaves apart and the solve
+    puts on one frame (own0120: 60 and 90; own0643: 32), which as two steps would be two
+    writers at one instant (the engine's AMBIGUOUS_PREDECESSOR). The wire builds, and no node
+    has two `paint_rank` clips that start on one frame."""
+    from palladion.ir import schema_fb as fb
+
+    from .wiremodel import Model
+
+    wire = LD.scene_of(LD.cases()[name])._to_wire(A.MODEL)
+    (pld_ir.tmp / "case.wire").write_bytes(wire)
+    p = subprocess.run([pld_ir.exe, "build", str(pld_ir.tmp / "case.wire"), "-o", str(pld_ir.tmp / "case.pldn")],
+                       capture_output=True, text=True)
+    assert p.returncode == 0, p.stderr
+    model = Model(wire)
+    spans = LD.solve(model, 30)
+    R = fb.PropertyId.PaintRank
+    for i in range(model.comp.NodesLength()):
+        starts = [spans[c.interval][0] for c in model.clips(i, R)]
+        assert len(starts) == len(set(starts)), (model.keys[i], starts)

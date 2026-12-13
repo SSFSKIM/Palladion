@@ -64,7 +64,7 @@ def _drawn(ev, frame: int) -> list:
                                       check=True).stdout)["composition"]["nodes"]
     fr = ev.frames[frame]
     top = [n for n in nodes if n["parent"] == 0 and fr[str(n["id"])]["visible"]]
-    top.sort(key=lambda n: float.fromhex(fr[str(n["id"])]["properties"]["z_index"][0]))
+    top.sort(key=lambda n: _paint_key(fr[str(n["id"])]))
     return [n.get("key") for n in top]
 
 
@@ -395,7 +395,7 @@ def _effectively_visible(ev, nid: str, frame: int) -> bool:
 
 def _painted(ev, frame: int) -> list:
     """What draws at `frame`, flattened, in paint order: every leaf node visible with every
-    node that holds it, siblings by `z_index` and then by their order (AD5), an owner's
+    node that holds it, siblings by `z_index`, `paint_rank` and then their order (AD5), an owner's
     members where the owner paints. Keys, or the type of an unkeyed node."""
     children: dict[int, list] = {}
     for i, n in enumerate(ev.nodes):
@@ -410,7 +410,7 @@ def _painted(ev, frame: int) -> list:
         kids = children.get(i, [])
         if not kids:
             out.append(n.get("key", n["type_name"]))
-        z = {k: float.fromhex(at[str(ev.nodes[k]["id"])]["properties"].get("z_index", ["0x0p+0"])[0]) for k in kids}
+        z = {k: _paint_key(at[str(ev.nodes[k]["id"])]) for k in kids}
         for k in sorted(kids, key=lambda k: (z[k], k)):
             walk(k)
 
@@ -447,7 +447,7 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
     from palladion.ir import schema_fb as fb
 
     m = _wire(_owned_play(cls_name, kind, on_screen=False))
-    vis, z = fb.PropertyId.Visible, fb.PropertyId.ZIndex
+    vis, z = fb.PropertyId.Visible, fb.PropertyId.PaintRank  # presence's rank (AD17 stage B')
     for key in ("y", "own"):
         n = m.node(key)
         clips = m.clips(n, vis)
@@ -509,3 +509,9 @@ def test_a_target_whose_shape_or_box_python_does_not_hold_is_refused(cls_name, k
         src = VGroup(a) if cls_name == "TransformMatchingShapes" else a
         scene.timeline = Sequential(getattr(palladion, cls_name)(src, target))
         scene.to_wire()
+
+def _paint_key(node_frame: dict) -> tuple:
+    """A node's place among its siblings in an evaluated frame: the engine's order, `z_index`
+    and then `paint_rank` (presence's rank, AD17 stage B'), ties in node order."""
+    props = node_frame["properties"]
+    return tuple(float.fromhex(props.get(p, ["0x0p+0"])[0]) for p in ("z_index", "paint_rank"))
