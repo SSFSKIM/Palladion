@@ -324,7 +324,7 @@ class _Clock:
             return none
         if isinstance(p, Sequential):
             before = [self.length(y) for y in kids[:i]]
-            if any(n is None for n in before):
+            if any(n is None or y._at is not None for n, y in zip(before, kids)):  # a pin's hold: not fixed
                 return none
             start = at + sum(before, Fraction(0))
         elif isinstance(p, Parallel):
@@ -400,7 +400,10 @@ class _Clock:
         """`x`'s length in seconds where the tree fixes it, as the compile lays it: a leaf's
         fixed beat (`fixed_flicks`), a `Succession`'s whole frames, and a lagged group with
         branches to the end of the last (its beat on its clock's whole frames, a member on
-        an interval of its own, a Succession at its lag)."""
+        an interval of its own, a Succession at its lag). None for a `Sequential` or
+        `Parallel` with a pinned child (`.at`): the implicit hold before the pin, which the
+        solve sizes (the compile's module docstring), can lengthen it, so no order is taken
+        as proved from it (the hold checks then ask the solved frames, or cannot tell)."""
         from palladion.core import timing as T
         from palladion.timeline.animation import Animation, Parallel, Sequential, played
         from palladion.timeline.composition import AnimationGroup, Succession
@@ -409,7 +412,10 @@ class _Clock:
         if x._until is not None:
             return None
         if isinstance(x, (Sequential, Parallel)):
-            parts = [self.length(y) for y in self._children(x)]
+            kids = self._children(x)
+            if any(y._at is not None for y in kids):  # its implicit hold, which the solve sizes, ends it
+                return None
+            parts = [self.length(y) for y in kids]
             if any(n is None for n in parts):
                 return None
             if isinstance(x, Sequential):
