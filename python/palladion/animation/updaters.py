@@ -21,9 +21,10 @@ it. Where it is attached on the timeline (C3's ruling):
 
 An attachment's window runs from the scene's start or an `AddUpdater` to a removal or the
 scene's end. Manim calls no updater of an object off its scene lists, which shows only in a
-write that membership can change: a stateful one (its step reads its own previous value,
-the frame period or state kept in Python, or it advances that state) or a foreign one (outside the
-carrier's family: another object, a value kept in Python). Each such write, per property,
+write that membership can change: a stateful one (below: an updater writing it takes `dt`,
+its step is not proved to read no value an updater writes, or it reads or advances state
+kept in Python) or a foreign one (outside the carrier's family: another object, a value
+kept in Python). Each such write, per property,
 is cut to where its object is on the lists, as V3's scene-list model gives it (`on_lists`,
 every edge taken from the read): a window that meets no span the model knows emits and
 declares nothing for it (an object never on, an attachment wholly while it is off); one
@@ -101,7 +102,13 @@ animation that plays on it, and the animation's copies may run them):
   carrier, a refusal that would offer a remedy does not fire (`_floor_first`), so a remedy
   is offered only where it builds. A stateless write split around holds on a timeline that
   carries any `.at` or `.until` (`_refuse_pinned_gaps`), and one whose pieces the tree does
-  not order (`_refuse_unordered`).
+  not order (`_refuse_unordered`). Under live copies, a stateless write reached by a route
+  the trace does not prove (neither the first parameter's family nor a closure cell or a
+  global naming the handle itself: an author's object's attribute, a container's item), on
+  which Manim's copy of the updater may reach another object (`_refuse_route`). Any write
+  of an object that an item names where V3's read finds no suspender of it, by a structural
+  walk wider than the read (every item at any depth suspends what it animates and what its
+  `group=` names, a `Succession`'s included; `_walked`): the floor asks both.
 - `call_updater=True` on an `AddUpdater` is refused: Manim's call at the attachment falls
   between two plays, which this head does not write. On the handle it is a base edit.
 - A step that calls `add_updater`, `remove_updater`, `clear_updaters`, `suspend_updating`
@@ -140,13 +147,6 @@ animation that plays on it, and the animation's copies may run them):
   (`holder_ends.out` and `holder_ends_build.out`, cases (handoff) and (handoff-end), in the
   same directory). A stateful write under it is refused, as under any suspender; a
   stateless one follows again from the frame after it.
-- A write the updater makes to another object through a closure (`w.shift(RIGHT * dt)` in
-  an updater on x) while a live play runs on x (`Indicate(x)`, `x.animate`, `FadeIn(x)`)
-  steps once a frame here. Manim calls the updater on each of the play's copies of x every
-  frame, and each call writes w: under `Indicate` and `.animate` three copies, so w moves
-  three steps a frame, under `FadeIn` two (`captured_other.out` in the same directory). Head 2
-  writes the copies' calls under `frame_clock="manim"`.
-
 **Named differences past a model stop**, in a stateful or foreign write only:
 
 - Where the scene-list model stops while the object is on (a span still open at the
@@ -156,17 +156,28 @@ animation that plays on it, and the animation's copies may run them):
   so the write does not resume on its return (returns of a `dt` holder are 0 in V10's
   population of Manim scenes).
 
+**Stateful, by structure** (`_stateful`). A write is stateless only where no updater that
+writes its property takes `dt` and its traced step is proved to read no value an updater
+writes (`_reads_updated`): each component a constant, its own previous value passed
+through, or a sum in which that value cancels exactly (`move_to`), and no read of a node
+an updater may write. A step reads every property at the previous frame, so a follower of
+a value an updater writes carries that frame's value: stateful. No numeric reading decides
+it.
+
 **Incremental**, per component of a written property: its traced step reads that
 component's previous value other than by passing it through (`_growing`), whatever
 methods made it; `move_to` sets a position outright, `shift` and `set_x(get_x() + dt)`
-advance it.
+advance it. It names the updater's increment to an animation's change; it does not
+decide statefulness.
 
 **Limits.** A stateful write builds under no suspender of its carrier or its family
 anywhere in the scene, with no exemption (four forms of the path classification failed open
 under reading): a suspender before its attachment or after its removal refuses it too, and so do plays the
 release draws as this build would (a holder spanning its play; the release runs in
 `docs/doperpowers/ledgers/2026-12-12-p1-c3-v5-head1-runs/`, which the release's own spans will
-be held to). A stateless write split around holds refuses on any timeline with an `.at` or
+be held to). Telling stateful by structure refuses more than the release needs: an absolute
+write whose updater takes `dt` and ignores it, and a follower of a value an updater writes,
+refuse under a holder. A stateless write split around holds refuses on any timeline with an `.at` or
 `.until`, until a pin's times are read from the solve. The refusal
 of an animation beside a step that advances from its own old
 value counts a rotation or a scale about the object's own centre as a step of translation,
@@ -230,9 +241,7 @@ making only meets.
 The refusals of reads of what another node draws (below) are plain, comparing no value,
 until the `Transform` cut makes the pair readable. After a `ReplacementTransform`, a read
 of the target that a refusal's remedy names follows a later move of the target, where
-Manim's source stays where the target was at the play's end. A foreign write that is
-absolute at every frame, reading the frame period and not its own previous value, shows
-the source's held value during the play, as a stateless follower does. A stateful step
+Manim's source stays where the target was at the play's end. A stateful step
 that reads an object a follower of a morph's source writes is not refused: during that
 play it folds in the follower's value, which follows the source's held value and not the
 drawn pair, until the `Transform` cut makes the pair readable.
@@ -928,6 +937,8 @@ class Write:
     origin: object = None  # the updater whose write it is, among those traced together
     reads_state: bool = False  # its step reads a value kept in Python (`trace`): stateful (`_shown`)
     reached: frozenset = frozenset()  # id of each handle the call reaches by argument or capture (`_reached`)
+    writers: tuple = ()  # every updater among those traced together whose call changed it (`_contribute`)
+    plain: bool = True  # reached through a route the trace proves under live copies (`_traced`)
 
     def step(self, s):
         if self.fn is not None:
@@ -1079,6 +1090,7 @@ def _run(fns, handle, dt, split, inject) -> tuple:
     capture = _Capture(cap_family, {k: v[0] for k, v in inject.items()})
     arg_family.capture = cap_family.capture = capture
     capture.current = fns[0]  # the handle's attributes are each updater's: the first holds them first
+    capture.arg = handle
     arg = arg_family.view(handle)
     outer = getattr(_STEPPING, "traces", ())
     _STEPPING.traces = (*outer, capture)
@@ -1093,6 +1105,7 @@ def _run(fns, handle, dt, split, inject) -> tuple:
                 else:
                     g(arg)
             _refuse_reached(handle, before, fn)
+            _contribute(arg_family, cap_family, fn, capture)
             if len(fns) > 1:
                 _credit(arg_family, cap_family, fn, capture.credits)
     except Exception as e:
@@ -1291,6 +1304,9 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
     families = ((arg_family, "argument"), (cap_family, "captured")) if split else ((arg_family, None),)
     chain = arg_family.builder
     paths = {id(fam): path for fam, path in families}
+    if split:  # the plain routes under live copies: the first parameter's family, a cell or global naming a handle
+        plain_arg = _nodes_of([capture.arg])
+        plain_cap = _nodes_of(capture.direct.values())
     log += [(paths.get(id(v.__dict__.get("_vs"))), name, line, fn) for v, name, line, fn in arg_family.log]
     for fam, path in families:
         for v, changes in _changes_of(fam, chain):
@@ -1302,6 +1318,9 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
                           origin=grower or first or next((fn for *_, fn in calls if fn is not None), None))
                 w.growing = _growing(w)
                 w.incremental = any(w.growing)
+                w.writers = tuple(capture.writers.get(key, ()))
+                if split:
+                    w.plain = id(ch.node) in (plain_arg if path == "argument" else plain_cap)
                 if key in writes:
                     both.append((ch.node, ch.prop, writes[key].lines, w.lines, w.origin or writes[key].origin))
                     continue
@@ -1312,8 +1331,9 @@ def _traced(arg_family, cap_family, capture, split) -> Trace:
 def _credit(arg_family, cap_family, fn, credits: dict) -> None:
     """After `fn`, one of several updaters traced together, has run: each property written
     so far is credited to its updater. A property two updaters write in one call is
-    credited to the first whose write makes it advance from its own old value (it carries
-    the state membership cuts it to, `_shown`), else to the first that wrote it."""
+    credited to the first whose write makes it advance from its own old value, else to the
+    first that wrote it: the updater a refusal names and whose site it gives. Whether the
+    write is stateful reads every writer (`Write.writers`, `_stateful`), not this credit."""
     chain = arg_family.builder
     for fam in {id(f): f for f in (arg_family, cap_family)}.values():
         for v, changes in _changes_of(fam, chain):
@@ -1323,6 +1343,32 @@ def _credit(arg_family, cap_family, fn, credits: dict) -> None:
                 if grower is None and any(_growing(Write(ch.node, ch.prop, v._real, ch, None, False))):
                     grower = fn
                 credits[key] = (first or fn, grower)
+
+
+def _contribute(arg_family, cap_family, fn, capture) -> None:
+    """After `fn`, one of the updaters traced together, has run: `fn` is a writer of each
+    property whose step its call changed (made, or left with another shape), so a property
+    two updaters write in one call names both (`Write.writers`)."""
+    chain = arg_family.builder
+    for fam in {id(f): f for f in (arg_family, cap_family)}.values():
+        for v, changes in _changes_of(fam, chain):
+            for ch in changes:
+                try:
+                    shape = _shape_of(Write(ch.node, ch.prop, v._real, ch, None, False))
+                except Exception:  # noqa: BLE001  a step not shaped here: taken as changed
+                    shape = object()
+                key = (id(fam), id(ch.node), ch.prop)
+                if capture.shapes.get(key, _GONE) != shape:
+                    capture.shapes[key] = shape
+                    got = capture.writers.setdefault(key[1:], [])
+                    if fn not in got:
+                        got.append(fn)
+
+
+def _nodes_of(handles) -> set:
+    """`id` of every node the handles' families stand for, and what those draw."""
+    return {id(n) for h in handles for x in h.get_family() if getattr(x, "node", None) is not None
+            for n in _subtree(x.node)}
 
 
 def _growing(w: Write) -> tuple:
@@ -1471,6 +1517,10 @@ class _Capture:
         self.held: set = set()  # (id(view), name) of the handles' attributes copied (`view_held`)
         self.checked: set = set()  # (id(view), name) of the handles' attributes checked (`attribute`)
         self.credits: dict = {}  # (id(family), id(node), prop) -> (first writer, first to make it grow) (`_credit`)
+        self.writers: dict = {}  # (id(node), prop) -> the updaters whose call changed it (`_contribute`)
+        self.shapes: dict = {}  # (id(family), id(node), prop) -> its step's shape after the last call (`_contribute`)
+        self.direct: dict = {}  # id -> each handle a closure cell or a global names itself (`_copy`)
+        self.arg = None  # the handle the updaters are attached to: the first parameter's
         self.copying: dict = {}  # id of each function whose copy is being made -> `once` at its start (`_function`)
         # edges taken once on the path being copied: a global name of a namespace (`done` in `_copy`)
         # or a container's item (`made` set before its items); a cycle through one ends at its
@@ -1694,6 +1744,7 @@ class _Capture:
                 if name in g and name not in done:
                     done.add(name)
                     orig = fn.__globals__[name]
+                    self._direct(orig)
                     at = functools.partial(_named_at, code, name)  # found only for a refusal
                     g[name] = self._put(("global", key, name), name, orig, self.value(orig, name, at),
                                         lambda g=g, name=name: g.get(name, _GONE))
@@ -1708,6 +1759,7 @@ class _Capture:
                 except ValueError:  # an empty cell (a name assigned later): as it is
                     cells.append(c)
                     continue
+                self._direct(content)
                 cell = types.CellType()
                 cell.cell_contents = self._put(("cell", id(c)), name, content,
                                                self.value(content, name, functools.partial(_named_at, code, name)),
@@ -1726,6 +1778,12 @@ class _Capture:
         out.__dict__.update(fn.__dict__)
         self.made[id(fn)] = (fn, out)
         return out
+
+    def _direct(self, v) -> None:
+        from palladion.mobject.handle import Mobject
+
+        if isinstance(v, Mobject):
+            self.direct[id(v)] = v
 
     def kept(self) -> list:
         """`(place, label, original, now, the updater)` for each place the call changed."""
@@ -2314,6 +2372,7 @@ class _Planned:
 class _Plan:
     clock: _Clock
     planned: list
+    written: set = field(default_factory=set)  # id of every node an updater may write (`_reads_updated`)
 
 
 # The plan of each compile, from `plan` to `emit` (the compile's two hooks).
@@ -2389,6 +2448,7 @@ def plan(compiler, handles) -> None:
     ranks: dict = {}
     state = _State(compiler)
     tops = _tops(compiler, handles)
+    out.written = _nodes_of([h for h in handles if timed.get(id(h))])
     for h in handles:
         events = timed.get(id(h))
         if not events:
@@ -2398,7 +2458,7 @@ def plan(compiler, handles) -> None:
         for seg_start, seg_end, entries in segments:
             ranks.setdefault(id(h), len(ranks))
             _plan_segment(compiler, clock, h, ranks[id(h)], seg_start, seg_end, entries, dt, state, tops, lists,
-                          out.planned)
+                          out.planned, out.written)
     _PLANS[compiler] = out
 
 
@@ -2417,6 +2477,8 @@ def emit(compiler, handles) -> None:
     pieces: dict = {}  # (id(node), prop) -> [_Piece]
     drawn = _drawn_elsewhere(compiler)
     written = {(id(pw.write.node), pw.write.prop) for pw in planned.planned}
+    for pw in planned.planned:  # with every write planned, a read of one planned after it is known
+        pw.stateful = pw.stateful or _reads_updated(pw.write, planned.written)
     for pw in planned.planned:
         w = pw.write
         upd = _who(w, pw.fns)
@@ -2674,13 +2736,14 @@ def _windows(clock: _Clock, timed: list) -> list:
 
 
 def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entries: list, dt: float, state,
-                  tops: set, lists: _Lists, out: list) -> None:
+                  tops: set, lists: _Lists, out: list, written: set) -> None:
     """Traces `h`'s updaters in force over [s0, s1), cuts each write the lists can show to
     them (`_shown`, `_Lists`), classes it by the animations that suspend `h` there (this
     module's docstring), declares it to the compile and adds it to `out`."""
     fns = [fn for _, fn, _ in entries]
     own = {id(n) for x in h.get_family() if x.node is not None for n in _subtree(x.node)}
-    plain = trace(fns, h, dt=dt, state=state, floor=_floor_first(compiler, clock, h, fns, entries, dt, state, tops, own))
+    plain = trace(fns, h, dt=dt, state=state, floor=_floor_first(compiler, h, fns, entries, tops, written))
+    written |= {id(w.node) for w in plain.writes.values()}
     sus = [(it, iv) for it, iv in suspenders(compiler, h.node) if not clock.disjoint(it, iv, s0, s1)]
     for it, _ in sus:
         if _is_transform(it):
@@ -2708,15 +2771,15 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
                 f"is a copy of it, as it is for each copy {_play(under)} at {_where(under.site)} makes while it "
                 f"plays on {h!r}: the two traces part at {parted}. Write the updater to do the same with a copy of "
                 f"{h!r} as its first parameter as with {h!r} itself.")
+        _refuse_route(t, fns, h, under, tops, written)
     animated = {id(it): {id(n) for n in suspended(compiler, it)} for it, _ in live}
-    timed = _timed_by_dt(fns, h, dt, state, bool(live), t, own)
     for w in t.writes.values():
         if _top(w.node) not in tops:  # never on the scene: Manim's write there is never drawn
             continue
         fn = w.origin if w.origin is not None else fns[0]
         site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
         p0, p1 = s0, s1
-        if _shown(w, own, timed) or _replaced_before(compiler, clock, h, s1):
+        if _shown(w, own, written) or _replaced_before(compiler, clock, h, s1):
             got = lists.cut(fn, s0, s1)
             if got is None:
                 continue
@@ -2740,20 +2803,21 @@ def _plan_segment(compiler, clock: _Clock, h, rank: int, s0: _Pt, s1: _Pt, entri
         if not w.incremental:  # an increment Manim adds to the play's: refused
             for it, _ in through:
                 _declare_live(compiler, it, w.node, w.prop)
-        stateful = _stateful(w, timed)
+        stateful = _stateful(w, written)
         out.append(_Planned(w, h, p0, p1, rank, fns, splits, dropped, live, stateful, site))
     for it, _ in live:  # the carrier's updaters run through live copies: no write of theirs stops there
         _declare_live(compiler, it, h.node, None)
 
 
-def _floor_first(compiler, clock: _Clock, h, fns: list, entries: list, dt: float, state, tops: set, own: set):
+def _floor_first(compiler, h, fns: list, entries: list, tops: set, written: set):
     """The floor (`_refuse_held_state`) put before every refusal of `h`'s updaters that offers
-    a remedy: where any suspender of `h`'s family is in the scene (`_holder`), the first stateful write (one that keeps state in Python, `kept`, or
-    `_stateful`) of an object on the scene is refused with the floor's facts, before a
-    refusal of kept state, a return, a copy's trace or a morph's source could offer a remedy
-    the floor would then refuse. Given to the first trace (`trace(floor=...)`); None where
-    nothing holds."""
-    s = _holder(compiler, h)
+    a remedy: where any suspender of `h`'s family is in the scene (`_holder`), the first
+    stateful write (one that keeps state in Python, `kept`, or `_stateful`) of an object on
+    the scene is refused with the floor's facts, and where only the structural walk finds
+    one, the first write of all, before a refusal of kept state, a return, a copy's trace or
+    a morph's source could offer a remedy the floor would then refuse. Given to the first
+    trace (`trace(floor=...)`); None where nothing holds."""
+    s, walked = _holder(compiler, h)
     if s is None:
         return None
 
@@ -2761,45 +2825,136 @@ def _floor_first(compiler, clock: _Clock, h, fns: list, entries: list, dt: float
         on = [w for w in t.writes.values() if _top(w.node) in tops] or (list(t.writes.values()) if kept else [])
         if not on:
             return
-        timed = set() if kept else _timed_by_dt(fns, h, dt, state, False, t, own)
-        w = next((w for w in on if kept or _stateful(w, timed)), None)
+        seen = written | {id(w.node) for w in t.writes.values()}
+        w = next((w for w in on if walked or kept or _stateful(w, seen)), None)
         if w is None:
             return
         fn = w.origin if w.origin is not None else fns[0]
         site = next((e[2] for e in entries if e[1] is fn), entries[0][2])
-        _raise_held(_who(w, fns), h, site, w, s)
+        _raise_held(_who(w, fns), h, site, w, s, walked)
 
     return floor
 
 
-def _shown(w: Write, own: set, timed: set) -> bool:
+def _shown(w: Write, own: set, written: set) -> bool:
     """Whether the lists can show write `w` (C3's membership, per write): a stateful one
     (`_stateful`), or a foreign one, outside the carrier's own family (`own`). A stateless
     write of the carrier's family, a follower, is the same whenever it is made, and is
     emitted over its whole window."""
-    return _stateful(w, timed) or id(w.node) not in own
+    return _stateful(w, written) or id(w.node) not in own
 
 
-def _stateful(w: Write, timed: set) -> bool:
-    """Whether write `w` is stateful: its step reads its own previous value (`incremental`),
-    the frame period (`timed`) or state kept in Python (`reads_state`), or advances that
-    state (`fn`). `timed` holds writes of the carrier's family only, so a foreign write that
-    reads the frame period and not its own previous value is absolute at every frame and
-    carries nothing past a play: not stateful for `_check_drawn`, and shown as foreign by
-    membership (`_shown`)."""
-    return w.incremental or w.fn is not None or w.reads_state or (id(w.node), w.prop) in timed
+def _stateful(w: Write, written: set) -> bool:
+    """Whether write `w` is stateful, told by its structure alone: stateless only where no
+    updater that writes the property (`Write.writers`) takes `dt` and the traced step is
+    proved to read no value an updater writes (`_reads_updated`, `written` the nodes they may
+    write); a step that advances state kept in Python (`fn`) or reads it (`reads_state`) is
+    stateful. An absolute write whose updater takes `dt` and ignores it is stateful."""
+    return (w.fn is not None or w.reads_state
+            or any(f is not None and _takes_dt(f) for f in (w.writers or (w.origin,)))
+            or _reads_updated(w, written))
 
 
-def _timed_by_dt(fns, h, dt: float, state, split: bool, t: Trace, own: set) -> set:
-    """`(id(node), prop)` of each write of the carrier's family, not incremental, whose
-    step reads the frame period: told by tracing again at twice the period (an updater
-    that takes `dt` and never uses it in a write is stateless for that write)."""
-    keys = [k for k, w in t.writes.items() if id(w.node) in own and not w.incremental and w.fn is None
-            and w.origin is not None and _takes_dt(w.origin)]
-    if not keys:
-        return set()
-    again = trace(fns, h, dt=2 * dt, split=split, state=state)
-    return {k for k in keys if k not in again.writes or _shape_of(again.writes[k]) != _shape_of(t.writes[k])}
+class _Unproved(Exception):
+    pass
+
+
+def _reads_updated(w: Write, written: set) -> bool:
+    """Whether `w`'s traced step is not proved to read no value an updater writes (a step
+    reads every property at the previous frame). Proved only where each component is a
+    constant, the component's own previous value passed through unchanged, or a sum in which
+    that previous value cancels exactly (`move_to`: the target less the centre, added to the
+    translation), and nothing it reads is a node of `written` (by id) other than the written
+    property itself and, for a translation, the node's own box and place, which move with
+    it. Its terms are read with their coefficients: a previous value under any operation but
+    a sum, a difference or a product or quotient by a constant (a `min`, a condition) is
+    not proved."""
+    from palladion.core.nodes import Components, StepState
+    from palladion.expr import param
+    from palladion.ir.schema_fb import ExprOp as Op
+
+    p = w.node._prop(w.prop)
+    n = p.components
+    out = w.step(StepState(Components(tuple(param(1 + j) for j in range(n))), param(n + 2), param(n + 1), param(0)))
+    memo: dict = {}
+
+    def own(t):  # the component of the previous value a read of `w.node` stands for, else None
+        if t.channel == "property" and t.property == p.pid:
+            return t.component, False
+        if w.prop == "translation" and t.channel in ("anchor_box", "points_box"):
+            return t.component % 3, True
+        if w.prop == "translation" and t.channel == "world" and 12 <= t.component < 15:
+            return t.component - 12, True
+        return None
+
+    def merge(a, b, k):
+        c = dict(a)
+        for i, x in b.items():
+            c[i] = c.get(i, 0.0) + k * x
+        return {i: x for i, x in c.items() if x != 0.0}
+
+    def lin(e):  # (coefficient of each previous component, whether anything else is added)
+        got = memo.get(id(e))
+        if got is not None:
+            return got
+        op, args = e.op, e.args
+        if op == Op.Const:
+            got = ({}, e.value != 0)
+        elif op == Op.Param:
+            got = ({e.index - 1: 1.0}, False) if 1 <= e.index <= n else ({}, True)
+        elif op == Op.Read:
+            t = e.owner
+            node = getattr(t, "node", None)
+            if node is w.node:
+                at = own(t)
+                if at is None:
+                    raise _Unproved
+                got = ({at[0]: 1.0}, at[1])
+            elif node is not None and id(node) in written:
+                raise _Unproved
+            else:
+                got = ({}, True)
+        elif not args:
+            got = ({}, True)
+        else:
+            parts = [lin(x) for x in args if isinstance(x, Expr)]
+            if op in (Op.Add, Op.Sub) and len(args) == 2:
+                (ca, ra), (cb, rb) = parts
+                got = (merge(ca, cb, 1.0 if op == Op.Add else -1.0), ra or rb)
+            elif op == Op.Neg:
+                got = ({i: -x for i, x in parts[0][0].items()}, parts[0][1])
+            elif op in (Op.Mul, Op.Div) and len(args) == 2:
+                (ca, ra), (cb, rb) = parts
+                a, b = args
+
+                def scaled(c, k):
+                    return {i: k * x for i, x in c.items() if k * x != 0.0}
+
+                if not ca and not cb:
+                    got = ({}, ra and (rb or op == Op.Div))
+                elif not cb and b.op == Op.Const and (op == Op.Mul or b.value != 0):
+                    got = (scaled(ca, b.value if op == Op.Mul else 1.0 / b.value), ra and b.value != 0)
+                elif op == Op.Mul and not ca and a.op == Op.Const:
+                    got = (scaled(cb, a.value), rb and a.value != 0)
+                else:
+                    raise _Unproved
+            elif any(c for c, _ in parts):
+                raise _Unproved
+            else:
+                got = ({}, True)
+        memo[id(e)] = got
+        return got
+
+    try:
+        for i, e in enumerate(out):
+            if not isinstance(e, Expr):
+                continue
+            c, rest = lin(e)
+            if c and not (c == {i: 1.0} and not rest):
+                return True
+    except _Unproved:
+        return True
+    return False
 
 
 def _gaps(compiler, clock: _Clock, pw: _Planned) -> list:
@@ -3263,29 +3418,102 @@ def _refuse_held_state(compiler, clock: _Clock, pw: _Planned, upd: str) -> None:
     a play's copies carry) failed open under reading. A fact for whoever lifts this: in
     Manim, `TransformMatchingShapes` is an `AnimationGroup` (frozen copies), while this SDK
     builds it as a `ManimAnimation`."""
-    if not pw.stateful:
-        return
-    s = _holder(compiler, pw.h)
-    if s is not None:
-        _raise_held(upd, pw.h, pw.site, pw.write, s)
+    s, walked = _holder(compiler, pw.h)
+    if s is not None and (pw.stateful or walked):
+        _raise_held(upd, pw.h, pw.site, pw.write, s, walked)
 
 
-def _raise_held(upd: str, h, site, w: Write, s) -> None:
-    """The floor's refusal (`_refuse_held_state`), facts only: stateful write `w` of `upd`,
-    attached to `h` at `site`, and suspender `s` that holds `h`'s updaters."""
+def _raise_held(upd: str, h, site, w: Write, s, walked: bool = False) -> None:
+    """The floor's refusal (`_refuse_held_state`), facts only: write `w` of `upd`, attached to
+    `h` at `site`, stateful, and suspender `s` that holds `h`'s updaters; or, `walked`, any
+    write, and an item that names `h` where V3's read finds no suspender (`_walked`)."""
+    if walked:
+        raise UpdaterRefused(
+            f"{upd}, attached to {h!r} at {_where(site)}, writes {w.handle!r}'s {w.prop}, and {_play(s)} at "
+            f"{_where(s.site)} names {h!r} inside a group or a Succession, where this build does not read whether "
+            f"it holds {h!r}'s updaters: this build does not place an updater's write under a play it cannot read.")
     raise UpdaterRefused(
         f"{upd}, attached to {h!r} at {_where(site)}, steps {w.handle!r}'s {w.prop} from state it carries from "
         f"frame to frame, and {_play(s)} at {_where(s.site)} holds {h!r}'s updaters: this build does not yet place "
         "an updater's suspension under a play that holds its object.")
 
 
-def _holder(compiler, h):
-    """The first suspender of any node of `h`'s family, anywhere in the scene (V3's
-    `suspenders` read alone: no window, no length), or None. Where there is one, the floor
-    refuses every stateful write of `h`'s updaters (`_refuse_held_state`), so the refusals
-    that offer a remedy defer to it (`_floor_first`): their remedy would meet it."""
+def _holder(compiler, h) -> tuple:
+    """`(item, walked)`: the first suspender of any node of `h`'s family, anywhere in the
+    scene, no window and no length, by V3's `suspenders` (`walked` False) or else by the
+    structural walk (`_walked`, `walked` True); `(None, False)` where neither finds one.
+    Where there is one, the floor refuses every stateful write of `h`'s updaters, and every
+    write where only the walk finds it (`_refuse_held_state`), so the refusals that offer a
+    remedy defer to it (`_floor_first`): their remedy would meet it."""
     nodes = [x.node for x in h.get_family() if getattr(x, "node", None) is not None] or [h.node]
-    return next((s for n in nodes for s, _ in suspenders(compiler, n)), None)
+    s = next((s for n in nodes for s, _ in suspenders(compiler, n)), None)
+    if s is not None:
+        return s, False
+    walked = _walked(compiler)
+    s = next((walked[id(n)] for n in nodes if id(n) in walked), None)
+    return s, s is not None
+
+
+def _walked(compiler) -> dict:
+    """`id(node)` -> the first item that names it, by a walk of the timeline's structure that
+    is wider than V3's read: every item, at any depth (inside a `Succession` or a nested
+    group included), suspends every node it animates and every node its `group=` names,
+    with what those draw, unless the item is written not to suspend
+    (`suspend_mobject_updating=False`); a group that suspends also suspends what every item
+    inside it animates or names. The floor asks it where V3's `suspenders` finds nothing."""
+    from palladion.timeline.animation import Animation
+
+    got = compiler.__dict__.get("_updater_walk")
+    if got is not None:
+        return got
+    got = {}
+
+    def named(it) -> list:
+        try:
+            out = list(it.subjects())
+        except Exception:  # noqa: BLE001  a subject the compile itself refuses later: nothing to name here
+            out = []
+        g = getattr(it, "group", None)
+        if g is not None and hasattr(g, "family_nodes"):
+            out += g.family_nodes()
+        return out
+
+    def inside(it) -> list:
+        out, stack = [], [*getattr(it, "animations", ()), *getattr(it, "items", ())]
+        while stack:
+            x = stack.pop()
+            out.append(x)
+            stack += [*getattr(x, "animations", ()), *getattr(x, "items", ())]
+        return out
+
+    items = [it for it in (*compiler.items, *compiler.__dict__.get("_wrappers", ()))
+             if isinstance(it, Animation) and not isinstance(it, _UpdaterItem)
+             and getattr(it, "suspend_mobject_updating", True)]
+    for wide in (False, True):  # an item that names the node itself is the one named, before a group around it
+        for it in items:
+            for top in [n for x in ((it, *inside(it)) if wide else (it,)) for n in named(x)]:
+                for n in _subtree(top):
+                    got.setdefault(id(n), it)
+    compiler.__dict__["_updater_walk"] = got
+    return got
+
+
+def _refuse_route(t: Trace, fns: list, h, under, tops: set, written: set) -> None:
+    """Under live copies (`under` a play on `h` whose copies run its updaters), a stateless
+    write reached by a route the trace does not prove (`Write.plain`: neither through the
+    first parameter's family nor through a closure cell or a global naming the handle
+    itself): refused with its facts. Manim's copy of the updater may reach another object
+    there (a copy of what an author's object or a container holds), which the trace cannot
+    tell. A stateful one there is the floor's, refused before."""
+    seen = written | {id(w.node) for w in t.writes.values()}
+    for w in t.writes.values():
+        if w.plain or _top(w.node) not in tops or _stateful(w, seen):
+            continue
+        raise UpdaterRefused(
+            f"{_who(w, fns)} writes {w.handle!r}'s {w.prop}, reached neither through its first parameter's family "
+            f"nor through a closure variable or global naming {w.handle!r} itself, while {_play(under)} at "
+            f"{_where(under.site)} plays on {h!r}: Manim runs the updater on each copy the play makes, and which "
+            "object such a write reaches on a copy is not one this build can read from the updater.")
 
 
 def _pinned(clock: _Clock) -> list:

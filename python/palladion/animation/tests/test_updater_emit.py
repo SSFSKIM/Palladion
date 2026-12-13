@@ -1556,6 +1556,14 @@ def _clock():
     return t
 
 
+def _level():
+    """A tracker no updater writes, at 2: what a stateless follower reads (a read of a value an
+    updater writes, `_clock`'s, is stateful)."""
+    t = ValueTracker(2.0)
+    t.node.key = "t"
+    return t
+
+
 def _clip(steps_, node, placed_, prop="translation"):
     """The interval of `node`'s one clip of `prop`, in seconds, from `placed`."""
     k = [i for i, s_ in enumerate(steps_) if s_[0] is node and s_[1] == prop]
@@ -1564,27 +1572,27 @@ def _clip(steps_, node, placed_, prop="translation"):
 
 
 def test_a_follower_out_and_back_past_a_stop_is_emitted_over_its_whole_window(suspending, entering, placed, steps):
-    t = _clock()
+    t = _level()
     d, root, lists = _out_and_back()
-    d.add_updater(lambda m, dt: m.set_x(t.get_value()))
+    d.add_updater(lambda m: m.set_x(t.get_value()))
     entering[d] = lists
     scene(t, d, timeline=root).to_wire()
     assert _clip(steps, d.node, placed) == (0, Fraction(7, 2))
 
 
 def test_a_follower_out_and_back_past_a_stop_is_right_on_its_return(suspending, entering, pld_ir, tmp_path):
-    t = _clock()
+    t = _level()
     d, root, lists = _out_and_back()
-    d.add_updater(lambda m, dt: m.set_x(t.get_value()))
+    d.add_updater(lambda m: m.set_x(t.get_value()))
     entering[d] = lists
     ev = golden.Evaluated(pld_ir, scene(t, d, timeline=root), tmp_path)
     for k in (20, 25, 30, 35):
-        assert x(ev, "d", k) == pytest.approx(ev.prop("t", "value", k)[0], abs=1e-12)
+        assert x(ev, "d", k) == pytest.approx(2.0, abs=1e-12)
 
 
 def test_a_follower_of_an_object_entering_after_a_stop_builds_over_its_whole_window(suspending, entering, placed,
                                                                                      steps):
-    t = _clock()
+    t = _level()
     d = dot("d")
     d.add_updater(lambda m: m.set_x(t.get_value()))
     entering[d] = updaters.OnLists((), STOP)
@@ -1601,7 +1609,7 @@ def test_a_dt_holder_that_left_before_a_stop_does_not_step_after_it(suspending, 
 
 
 def test_a_follower_writing_another_object_is_cut_to_the_lists(suspending, placed, steps):
-    t = _clock()
+    t = _level()
     d, e = dot("d"), dot("e", (0.0, 1.0, 0.0))
     d.add_updater(lambda m: e.set_x(t.get_value()))
     scene(t, d, e, timeline=Sequential(Wait(0.5), FadeOut(d), Wait(0.5))).to_wire()
@@ -1609,16 +1617,17 @@ def test_a_follower_writing_another_object_is_cut_to_the_lists(suspending, place
 
 
 def test_one_updater_gets_a_window_per_property_under_one_updater(suspending, entering, placed, steps):
-    """One updater with a stateful write (`a`'s shift) and a follower (`b`'s x): the first is
-    cut at the exit the read knows, the second runs over the whole window, two clips over two
-    intervals under one `Updater`."""
-    t = _clock()
+    """One updater with a stateful write (`a`'s shift, from its own previous value) and a
+    follower (`b`'s x): the first is cut at the exit the read knows, the second runs over the
+    whole window, two clips over two intervals under one `Updater`. (An updater that takes
+    `dt` makes every write of it stateful.)"""
+    t = _level()
     a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
     g = VGroup(a, b)
     w, fo = Wait(0.5), _off(g)
     root = Sequential(w, fo, Wait(0.5), _on(g), Wait(0.5))
     E = updaters.Edge
-    g.add_updater(lambda m, dt: (m[0].shift(C.RIGHT * dt), m[1].set_x(t.get_value())))
+    g.add_updater(lambda m: (m[0].shift(C.RIGHT * 0.1), m[1].set_x(t.get_value())))
     entering[g] = updaters.OnLists((updaters.Span(E(w, root, "begin"), E(fo, fo, "end")),), STOP)
     scene(t, g, timeline=root).to_wire()
     assert _clip(steps, a.node, placed) == (0, Fraction(3, 2)) and _clip(steps, b.node, placed) == (0, Fraction(7, 2))
@@ -1734,14 +1743,14 @@ def _fading(d, f=None):
 def test_live_copies_step_through_the_play_unsplit(suspending, steps, pld_ir, tmp_path):
     """A stateless write through the argument of the play's animated family steps on through
     the play's copies, one clip. (A stateful one there is the floor's.)"""
-    t = _clock()
+    t = _level()
     d = dot("d")
     s, _ = _fading(d, lambda m: m.set_x(t.get_value()))
     s.add(t)
     ev = golden.Evaluated(pld_ir, s, tmp_path)
     assert len(on(steps, d.node)) == 1
-    for k in range(5, 15):  # d's updater runs before t's, so it reads t's previous frame
-        assert x(ev, "d", k) == pytest.approx(ev.prop("t", "value", k - 1)[0], abs=1e-12)
+    for k in range(5, 15):
+        assert x(ev, "d", k) == pytest.approx(2.0, abs=1e-12)
     d = dot("d")
     s, _ = _fading(d)
     with pytest.raises(UpdaterRefused, match=_floor("<Dot key='d'>", "the updater move", "<Dot key='d'>", "FadeOut")):
@@ -2008,7 +2017,7 @@ def test_an_updater_on_a_replaced_source_after_its_play_emits_nothing(suspending
 
 def test_a_follower_on_a_replaced_source_after_its_play_emits_nothing(suspending, steps):
     """A stateless follower too: the read knows the source left at the replacement's end."""
-    t, d, sq = _clock(), dot("d"), Square(0.5)
+    t, d, sq = _level(), dot("d"), Square(0.5)
     scene(t, d, timeline=Sequential(ReplacementTransform(d, sq), AddUpdater(d, lambda m: m.set_x(t.get_value())),
                                     Wait(0.5))).to_wire()
     assert not any(s_[0] is d.node for s_ in steps)
@@ -2890,6 +2899,111 @@ def test_a_stateful_write_with_no_suspender_builds(suspending, steps):
     x_.add_updater(_advance)
     scene(x_, timeline=Sequential(Wait(1), Wait(1))).to_wire()
     assert len(on(steps, x_.node)) == 1
+
+
+# -- stateful by structure; the structural walk; routes under live copies --------------
+
+_HELD = r"^.*, steps .* from state it carries from frame to frame, and .* holds .*'s updaters: this build does not yet place"
+
+
+def test_a_saturating_tracker_beside_a_move_is_the_floors(suspending):
+    """`v` at -4 advanced by `dt` and clamped at 0: a numeric reading of its step may see no
+    advance (the clamp), but its updater takes `dt`, so the write is stateful, and a frozen
+    holder of `v` beside a 2 s move refuses it at the floor."""
+    v, o = ValueTracker(-4.0), dot("o", (0.0, -2.0, 0.0))
+    v.node.key = "v"
+    v.add_updater(lambda m, dt: m.set_value(np.minimum(m.get_value() + dt, 0.0)))
+    tl = Sequential(AnimationGroup(AnimationGroup(Wait(1), group=v), o.animate(run_time=2).shift(C.RIGHT)), Wait(1))
+    with pytest.raises(UpdaterRefused, match=_HELD):
+        scene(v, o, timeline=tl).to_wire()
+
+
+@pytest.mark.parametrize("form", ["one updater", "two updaters"])
+def test_a_stroke_set_outright_then_by_dt_is_the_floors(suspending, form):
+    """`set_stroke(width=1)` then `set_stroke(width=20 * dt)`: an updater that writes the
+    property takes `dt`, so the write is stateful, in one updater or composed from two (the
+    first of which does not take `dt`), and a holder of the object refuses it at the floor."""
+    d = dot("d")
+    if form == "one updater":
+        d.add_updater(lambda m, dt: m.set_stroke(width=1).set_stroke(width=20 * dt))
+    else:
+        d.add_updater(lambda m: m.set_stroke(width=1))
+        d.add_updater(lambda m, dt: m.set_stroke(width=20 * dt))
+    with pytest.raises(UpdaterRefused, match=_HELD):
+        scene(d, timeline=Sequential(AnimationGroup(Wait(1), group=d))).to_wire()
+
+
+def test_an_absolute_write_whose_updater_takes_dt_and_ignores_it_is_the_floors(suspending):
+    """The cost of telling stateful by structure: `dt` taken and never read is stateful too."""
+    d = dot("d")
+    d.add_updater(lambda m, dt: m.set_x(1.0))
+    with pytest.raises(UpdaterRefused, match=_HELD):
+        scene(d, timeline=Sequential(Wait(0.5), Indicate(d), Wait(0.5))).to_wire()
+
+
+def test_a_follower_of_a_value_an_updater_writes_is_stateful(suspending):
+    """A step reads what it reads at the previous frame, so a follower of a tracker an updater
+    advances carries that frame's value: stateful, and the floor's under a holder."""
+    t, d = _clock(), dot("d")
+    d.add_updater(lambda m: m.set_x(t.get_value()))
+    with pytest.raises(UpdaterRefused, match=_HELD):
+        scene(t, d, timeline=Sequential(Wait(0.5), Indicate(d), Wait(0.5))).to_wire()
+
+
+@pytest.mark.parametrize("write", ["stateful", "stateless"])
+def test_a_succession_naming_the_object_inside_a_group_refuses_every_write(suspending, write):
+    """`Succession(Wait(1), group=d)` inside an `AnimationGroup`: V3's read finds no suspender
+    of `d` there, the structural walk does (every item at any depth suspends what it names), so
+    any write of `d`'s updaters, stateless too, is refused with its facts."""
+    d = dot("d")
+    d.add_updater(mover() if write == "stateful" else _placing())
+    tl = Sequential(Wait(0.5), AnimationGroup(Succession(Wait(1), group=d)), Wait(0.5))
+    with pytest.raises(UpdaterRefused, match=r"^the updater move, attached to <Dot key='d'> at .*, writes <Dot "
+                                             r"key='d'>'s translation, and Succession at .* names <Dot key='d'> inside a "
+                                             r"group or a Succession, where this build does not read whether it holds"):
+        scene(d, timeline=tl).to_wire()
+
+
+class _Targets:
+    def __init__(self, targets):
+        self.targets = targets
+
+    def step(self, m):
+        self.targets[0].set_x(1.0)
+
+
+class _Other:
+    def __init__(self, other):
+        self.other = other
+
+    def step(self, m):
+        self.other.set_x(1.0)
+
+
+_ROUTE = (r"^the updater step writes <Dot key='b'>'s translation, reached neither through its first parameter's family "
+          r"nor through a closure variable or global naming <Dot key='b'> itself, while Indicate at .* plays on <Dot "
+          r"key='a'>")
+
+
+def test_a_write_through_a_held_list_under_live_copies_is_refused(suspending):
+    """A bound method writing `self.targets[0]` outright, under `Indicate` on its object: the
+    play's copies run a copy of the updater, which may reach a copy of what the list holds."""
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    a.add_updater(_Targets([b]).step)
+    with pytest.raises(UpdaterRefused, match=_ROUTE):
+        scene(a, b, timeline=Sequential(Indicate(a), Wait(0.5))).to_wire()
+
+
+def test_a_write_through_an_attribute_read_first_by_another_updater_is_refused(suspending):
+    """The author's object met first through a closure (an updater reading `driver.other`),
+    then as a bound method's `self` writing `self.other` outright: the route is the object's
+    attribute either way, not one the trace proves."""
+    a, b = dot("a"), dot("b", (0.0, 1.0, 0.0))
+    driver = _Other(b)
+    a.add_updater(lambda m: driver.other)
+    a.add_updater(driver.step)
+    with pytest.raises(UpdaterRefused, match=_ROUTE):
+        scene(a, b, timeline=Sequential(Indicate(a), Wait(0.5))).to_wire()
 
 
 @pytest.mark.parametrize("play", ["Indicate", "animate", "FadeIn"])
