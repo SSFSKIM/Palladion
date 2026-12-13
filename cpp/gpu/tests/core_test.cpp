@@ -423,6 +423,34 @@ TEST(Record, AKeptSlotsReadersRetainedAreThosePendingThroughThousandsOfCarries) 
     EXPECT_NE(f.submitAll(r), 0u) << r->refusal();
 }
 
+// A renderer abandoning a frame mid-record: the recording's last handle goes while one of its lists is still being
+// recorded. The list's native recording is discarded before anything the recording holds goes back (gpu.h, "A
+// recording's lifetime as its lists see it"), so when onDone runs no native list is alive, and the product the callback
+// lets go of is named by none.
+TEST(Record, ALastHandleReleasedWithAListOpenDiscardsTheNativeListBeforeReleasingAnything) {
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "a"}}, "p");
+    Builder b;
+    b.fill(b.product(true));
+    const PassGraph g = b.build();
+    auto frame = f.admit();
+    auto r = f.d().record(frame, g, Bindings{{{p, 0, nullptr, 0}}});
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    ASSERT_TRUE(r->list(0)->fill(0, 0, 16, 0));  // the list is left unended
+    ASSERT_GT(f.t->nativeListsAlive(), 0u) << "nothing native is held: the case is vacuous";
+    frame->release();
+    frame.reset();
+    uint64_t aliveAtDone = ~uint64_t(0);
+    r->onDone([&](const Completion&) {
+        aliveAtDone = f.t->nativeListsAlive();
+        p.reset();  // the owner's last reference: the product goes now
+    });
+    r.reset();
+    EXPECT_EQ(aliveAtDone, 0u) << "onDone ran while the abandoned list's native recording was alive";
+    EXPECT_EQ(p, nullptr) << "onDone did not run";
+    EXPECT_EQ(f.t->lifetimeViolations(), 0u) << f.t->lastLifetimeViolation();
+}
+
 TEST(Record, ACarriedKeyIsOneThePreviousRecordingKeptAtTheSameSize) {
     Fixture f;
     auto frame = f.admit();
