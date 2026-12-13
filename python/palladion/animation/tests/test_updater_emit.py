@@ -3071,8 +3071,9 @@ def test_the_manim_clock_remedy_names_each_frozen_frame_wait_and_builds_as_worde
 @pytest.mark.parametrize("frozen", [True, False, None])
 def test_the_manim_clock_remedy_says_the_updaters_step_over_a_wait_frozen_frame_true_held(emitting, frozen):
     """Dropping an explicit `frozen_frame=True` changes the scene: Manim holds the updaters over
-    that wait, and the default clock steps them. So where a Wait carries `frozen_frame=True`
-    the remedy says so, and only there (not for `False`, nor with no argument)."""
+    that wait, and the default clock steps them. So where a Wait that is a play of its own
+    carries `frozen_frame=True` the remedy says so, and only there (not for `False`, nor with no
+    argument)."""
     d, move = dot("d"), mover()
     d.add_updater(move)
     s = Scene(fps=FPS, frame_clock="manim")
@@ -3085,6 +3086,26 @@ def test_the_manim_clock_remedy_says_the_updaters_step_over_a_wait_frozen_frame_
     assert (clause in str(got.value)) is (frozen is True), str(got.value)
     if frozen is True:
         assert str(got.value).endswith("which frozen_frame=True holds them over in Manim."), str(got.value)
+
+
+@pytest.mark.parametrize("frozen", [True, False, None])
+def test_the_manim_clock_remedy_says_nothing_of_stepping_over_a_wait_inside_a_play(emitting, frozen):
+    """`frozen_frame` holds the updaters only over a wait that is itself a play: beside a
+    `FadeIn` in a `Parallel`, Manim calls the updater over the wait whatever its argument
+    (`docs/doperpowers/ledgers/2026-12-11-p1-c3-frame-clock-runs/frozen_in_group.out`, the
+    three runs "beside FadeIn"). So the remedy still drops every explicit `frozen_frame`, but
+    says the updaters step over a wait only where a `True` wait is a play of its own."""
+    d, e, move = dot("d"), dot("e", (1.0, 0.0, 0.0)), mover()
+    d.add_updater(move)
+    s = Scene(fps=FPS, frame_clock="manim")
+    s.add(d, e)
+    kw = {} if frozen is None else {"frozen_frame": frozen}
+    s.timeline = Sequential(Wait(0.5), Parallel(Wait(0.5, **kw), FadeIn(e, run_time=0.3)))
+    with pytest.raises(UpdaterRefused) as got:
+        s.to_wire()
+    text = str(got.value)
+    assert "step over" not in text, text
+    assert ("drop frozen_frame=... from the Wait at" in text) is (frozen is not None), text
 
 
 @pytest.mark.parametrize("by", ["RemoveUpdater", "ClearUpdaters"])
