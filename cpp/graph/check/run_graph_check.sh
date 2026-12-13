@@ -281,6 +281,7 @@ if [ "$mode" = check ]; then
       mkdir -p "$lib_root"
       if offline_write f0c0ffee "$private/msl"; then
         echo f0c0ffee > "$lib_root/salt"
+        echo "$offline_version" > "$lib_root/compiler"  # measurement branch: the layer's digest lines print it
         : > "$lib_root/settings"
         echo "graph-check offline libraries: $offline_version; the salted class on salt 0xf0c0ffee, metal -c" \
              "${offline_flags[*]} then metallib, each module apart" | tee -a "$out/graph-check.log"
@@ -443,7 +444,7 @@ launch() {
   cat "$private/launch-raw" >> "$raw"
   # A warming launch's one test gives exactly one digest of what its dispatches wrote; the comparison below reads these.
   case "$filt" in
-    *Warm*|*ColdCache*)
+    *Warm*|*ColdCache*|*OfflineCold*)
       local dg
       dg="$(grep -Eo 'warming, .*digest [0-9a-f]{16}' "$private/launch-raw" | grep -Eo '[0-9a-f]{16}$' || true)"
       if [ "$(grep -c . <<<"$dg" || true)" != 1 ]; then
@@ -907,19 +908,6 @@ if [ "$executor" = vulkan ]; then
   launch "warming, driver cache on, unsalted" 'GraphCostWarm.*' on
   launch "warming, driver cache on, unsalted again" 'GraphCostWarm.*' on
 fi
-# Every warming launch ran the job and the coverage runs through its own pipelines: what they wrote is the same bytes
-# whatever the salt (a salt changes no dispatch's result), so one digest across them all, or the run fails by name.
-digests="$(sort "$private/digests" | uniq -c || true)"
-if [ -z "$digests" ]; then
-  echo "run_graph_check.sh: no warming launch gave the digest of its dispatches" >&2; rc=1
-elif [ "$(wc -l <<<"$digests" | tr -d ' ')" != 1 ]; then
-  echo "run_graph_check.sh: the warming launches' dispatches differ in what they wrote (count, digest):" \
-    $(tr -s ' \n' ' ' <<<"$digests") >&2
-  rc=1
-else
-  echo "graph-cost $executor warming: every launch's dispatches wrote the same bytes (digest $(awk '{print $2}' <<<"$digests"), $(awk '{print $1}' <<<"$digests") launches)" |
-    tee -a "$out/graph-cost.log"
-fi
 if [ "$executor" = metal ]; then
   # The offline arm: the salted class's Metal text on a salt of its own, compiled as a build would (serially, which
   # compares with the text-to-library step; then every module at once, what a build pays), then loaded from data in a
@@ -957,11 +945,51 @@ if [ "$executor" = metal ]; then
              "where the text-to-library step took ${text_ms:-(no time)}${text_ms:+ ms} in this run; the compile," \
              "$serial_ms ms serially or $parallel_ms ms all at once, is paid when the libraries are built" |
           tee -a "$out/graph-cost.log"
+        # MEASUREMENT BRANCH (N2's seam): the archive arm again with these libraries handed to the layer
+        # (GraphCostOfflineCold.*, graph-cost-coldcache): Apple's folder emptied by the same checked delete before each
+        # of two processes on the offline salt, the layer's cache empty then full, the folder read back after each.
+        offline_layer="$out/graph-cost-offline-layer-cache"
+        rm -rf "$offline_layer"; mkdir -p "$offline_layer"
+        apple_active=1
+        for half in first second; do
+          if ! remove_apple_folder; then rc=1; break; fi
+          echo "graph-cost $executor offline archive arm, before its $half process: Apple's cache emptied, removed:" \
+               "$apple_emptied" | tee -a "$out/graph-cost.log"
+          rc_before="$rc"
+          launch_bin="$coldbin" launch "offline libraries, Apple's cache empty, layer cache $([ $half = first ] &&
+            echo empty || echo full), salted" 'GraphCostOfflineCold.*' off \
+            PALLADION_GRAPH_COST_PIPELINE_CACHE="$offline_layer" PALLADION_GRAPH_COST_LAUNCH="$half" \
+            PALLADION_GRAPH_COST_APPLE_IDENTIFIER="$apple_id" PALLADION_GRAPH_COST_APPLE_PARTS="${apple_parts[*]}" \
+            PALLADION_GRAPH_COST_METALLIB_DIR="$private/offline-serial" PALLADION_GRAPH_COST_SALT="$offline" \
+            PALLADION_GRAPH_COST_SALT_USE=again
+          [ "$rc" = "$rc_before" ] || break
+          apple_folder_line "the offline archive arm's $half process" record
+        done
+        if remove_apple_folder; then
+          echo "graph-cost $executor offline archive arm, after its processes: Apple's cache emptied, removed:" \
+               "$apple_emptied" | tee -a "$out/graph-cost.log"
+        else
+          rc=1
+        fi
+        apple_active=""
       fi
     else
       rc=1
     fi
   fi
+fi
+# Every warming launch ran the job and the coverage runs through its own pipelines: what they wrote is the same bytes
+# whatever the salt (a salt changes no dispatch's result), so one digest across them all, or the run fails by name.
+digests="$(sort "$private/digests" | uniq -c || true)"
+if [ -z "$digests" ]; then
+  echo "run_graph_check.sh: no warming launch gave the digest of its dispatches" >&2; rc=1
+elif [ "$(wc -l <<<"$digests" | tr -d ' ')" != 1 ]; then
+  echo "run_graph_check.sh: the warming launches' dispatches differ in what they wrote (count, digest):" \
+    $(tr -s ' \n' ' ' <<<"$digests") >&2
+  rc=1
+else
+  echo "graph-cost $executor warming: every launch's dispatches wrote the same bytes (digest $(awk '{print $2}' <<<"$digests"), $(awk '{print $1}' <<<"$digests") launches)" |
+    tee -a "$out/graph-cost.log"
 fi
 launch "the kernels" 'Sizes/GraphCost.*' off
 if [ "$(cat "$pidfile" 2>/dev/null || true)" = "$$" ]; then rm -f "$pidfile"; fi

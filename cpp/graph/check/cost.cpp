@@ -806,6 +806,80 @@ TEST(GraphCostColdCache, AppleCacheEmpty) {
 }
 #endif
 
+#ifdef PLD_GRAPH_COST_COLD
+// MEASUREMENT BRANCH (N2's seam, testkit::useMetallib): the archive arm again with the offline route's libraries.
+// graph-cost-coldcache, Apple's cache empty, two processes on one salt: the layer's cache empty, then full. Each hands
+// every salted module its metallib (run_graph_check.sh compiled them for this salt) before the first pipeline, then
+// warms the class. The layer's counters split it: the load from data (dataLoadNs), the pipeline step (the builds and
+// the archive's lookups), their sum beside both, and the warm's whole, which on the first process is the true-cold
+// total that the text path's 5,393 ms on the mini compares with (a76418aa3's archive arm, its second process 5,150 ms).
+// Required: no front end ran and every module's library loaded; the archive's hits and misses are printed, not assumed
+// (the data path's library carries no name the archive could key).
+TEST(GraphCostOfflineCold, AppleCacheEmpty) {
+  if (!wanted()) GTEST_SKIP() << "PALLADION_GRAPH_COST=1 runs the cost cases";
+  const char* dir = std::getenv("PALLADION_GRAPH_COST_PIPELINE_CACHE");
+  const char* launch = std::getenv("PALLADION_GRAPH_COST_LAUNCH");
+  const char* expect = std::getenv("PALLADION_GRAPH_COST_APPLE_IDENTIFIER");
+  const char* libs = std::getenv("PALLADION_GRAPH_COST_METALLIB_DIR");
+  const char* v = std::getenv("PALLADION_GRAPH_COST_SALT");
+  ASSERT_TRUE(dir && *dir && launch && *launch && expect && *expect && libs && *libs && v && *v)
+      << "the offline archive arm runs only as run_graph_check.sh launches it (its directories, half, identifier, salt)";
+  ASSERT_EQ(bundle_identifier(), expect) << "this process does not run under the arm's own bundle identifier";
+  ArmWorld w = arm_world();
+  ASSERT_TRUE(w.registry) << w.error;
+  std::string e;
+  const auto mods = salted_modules(std::uint32_t(std::strtoul(v, nullptr, 16)), &e);
+  ASSERT_EQ(mods.size(), 12u) << e;
+  const auto bytes = read_metallibs(libs, mods, &e);
+  ASSERT_EQ(bytes.size(), mods.size()) << e;
+  gpu::DeviceOptions o = testkit::options();
+  o.pipelineCache = dir;
+  PLD_GPU_OPEN(d, o);
+  ASSERT_TRUE(testkit::unvalidated(*d));
+  {
+    for (std::size_t i = 0; i < mods.size(); ++i) {
+      std::string why;
+      ASSERT_TRUE(testkit::useMetallib(*d, mods[i]->id, bytes[i], &why)) << why;
+    }
+    const std::vector<PipelineDecl> decls = warm_declarations(*w.registry, *d);
+    const auto t0 = std::chrono::steady_clock::now();
+    std::shared_ptr<const Pipelines> all = Pipelines::warm(*w.registry, *d, nullptr, &e);
+    const double ms = ms_since(t0);
+    ASSERT_TRUE(all) << e;
+    std::string isolated;
+    EXPECT_TRUE(apple_cache_isolated(isolated)) << "Apple's cache is not the arm's alone: " << isolated;
+    const testkit::CacheStats c = testkit::pipelineCacheStats(*d);
+    EXPECT_EQ(c.frontEnds, 0u) << "a module compiled its text";
+    EXPECT_EQ(c.dataLoads - c.dataLoadFailures, 12u) << c.dataLoadFailures << " of " << c.dataLoads << " loads failed";
+    const double load = c.dataLoadNs / 1e6;
+    const double step = (c.hitBuildNs + c.missBuildNs + c.archiveLookupNs) / 1e6;
+    const bool first = std::string(launch) == "first";
+    char line[640];
+    std::snprintf(line, sizeof line,
+                  "load from data %.1f ms (%llu loads, %llu failed; the layer's dataLoadNs); pipeline step %.1f ms "
+                  "(%llu builds found in the archive %.1f ms, %llu missing %.1f ms, %llu archive lookups %.1f ms); "
+                  "load plus pipeline step %.1f ms, the warm's whole %.1f ms; front ends %llu; %s %.0f ms",
+                  load, (unsigned long long)c.dataLoads, (unsigned long long)c.dataLoadFailures, step,
+                  (unsigned long long)c.hitBuilds, c.hitBuildNs / 1e6, (unsigned long long)c.missBuilds,
+                  c.missBuildNs / 1e6, (unsigned long long)c.archiveLookups, c.archiveLookupNs / 1e6, load + step, ms,
+                  (unsigned long long)c.frontEnds,
+                  first ? "the true-cold total, against the text path's" : "against the text path's archive-full",
+                  first ? 5393.0 : 5150.0);
+    std::printf("graph-cost metal offline archive arm, %s process: %s; %s\n", launch, line, isolated.c_str());
+    std::fflush(stdout);
+    const char* parts = std::getenv("PALLADION_GRAPH_COST_APPLE_PARTS");
+    const std::string emptied = std::string("its folder and every entry of it (") + (parts ? parts : "") +
+                                ") removed by the script before this process";
+    const std::string which = "offline libraries, Apple's cache empty, " + emptied + ", layer cache " +
+                              (first ? "empty (true cold)" : "full");
+    warming_line(which.c_str(), *d, w, distinct_modules(decls), all->created(), ms, salted_count(decls, w),
+                 "on (found " + std::to_string(c.hits) + ", missing " + std::to_string(c.misses) + ")",
+                 dispatched(*d, all, w));
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
+}
+#endif
+
 #ifdef __APPLE__
 // The text-to-library step alone (text_to_library.h), Metal only: the twelve salted modules' Metal text compiled into
 // libraries directly, in a process of its own on a salt of its own, timed alone. Beside the salted caches-off whole it

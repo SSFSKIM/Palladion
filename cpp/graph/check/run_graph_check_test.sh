@@ -29,7 +29,7 @@ cat > "$tmp/bin" <<'R'
 tests=()
 for t in A B C D; do for i in 0 1 2; do tests+=("Sizes/GraphCost.$t/$i"); done; done
 [ "${STUB_LIST-}" = nowarm ] || tests+=(GraphCostWarm.W)
-[ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A)
+[ "$(basename "$0")" = graph-cost-coldcache ] && tests+=(GraphCostColdCache.A GraphCostOfflineCold.O)
 tests+=(GraphCostText.M GraphCostWarmCache.P Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarmThreads.T/4 Threads/GraphCostWarmThreads.T/8)
 tests+=(GraphCostMsl.W GraphCostOffline.L)
 matching() {  # the tests a gtest filter selects
@@ -442,6 +442,8 @@ want_launches+='warming, caches off, unsalted again|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, the directory the previous launch filled, salted|'
 [ "$gpu" = vulkan ] && want_launches+='warming, driver cache on, unsalted|warming, driver cache on, unsalted again|'
 [ "$gpu" = metal ] && want_launches+="library from data, salted|"
+[ "$gpu" = metal ] && want_launches+="offline libraries, Apple's cache empty, layer cache empty, salted|"
+[ "$gpu" = metal ] && want_launches+="offline libraries, Apple's cache empty, layer cache full, salted|"
 want_launches+='the kernels|'
 [ "$launches" = "$want_launches" ] || fail "the launches: '$launches'"
 [[ "$o" == *"graph-cost $gpu: every launch runs with the Vulkan loader's implicit layers disabled"*"every implicit Vulkan layer off"* ]] || fail "the implicit layers' line: $o"
@@ -451,7 +453,7 @@ want_ran="GraphCostWarm.W Threads/GraphCostWarmThreads.T/1 Threads/GraphCostWarm
 want_ran+="GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarmCache.P GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = metal ] && want_ran+="GraphCostText.M GraphCostColdCache.A GraphCostColdCache.A GraphCostText.M GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
 [ "$gpu" = vulkan ] && want_ran+="GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W GraphCostWarm.W "
-[ "$gpu" = metal ] && want_ran+="GraphCostOffline.L "
+[ "$gpu" = metal ] && want_ran+="GraphCostOffline.L GraphCostOfflineCold.O GraphCostOfflineCold.O "
 for t in A B C D; do for i in 0 1 2; do want_ran+="Sizes/GraphCost.$t/$i "; done; done
 [ "$ran" = "$want_ran" ] || fail "the tests each launch ran: '$ran'"
 #    The layer's cache: the same directory, empty at the first launch, holding what the earlier one wrote at the next.
@@ -459,7 +461,7 @@ for want in "launch=first layer=graph-cost-layer-cache layerfiles=0 " "launch=se
             "launch=third layer=graph-cost-layer-cache layerfiles=1 "; do
   [[ "$o" == *"$want"* ]] || fail "the layer cache's launches, no '$want': $o"
 done
-[ "$(grep -c 'layer=unset layerfiles=-' <<<"$o")" = "$((nl - 3 - $([ "$gpu" = metal ] && echo 2 || echo 0)))" ] \
+[ "$(grep -c 'layer=unset layerfiles=-' <<<"$o")" = "$((nl - 3 - $([ "$gpu" = metal ] && echo 4 || echo 0)))" ] \
   || fail "the layer cache elsewhere: $o"
 #    A second run starts the layer's cache empty again (the directory is the run's, not left over).
 o2="$(cost)" || fail "cost again: $o2"
@@ -548,7 +550,7 @@ if [ "$gpu" = metal ]; then
   mkdir -p "$tmp/cache/com.apple.metal" "$af/com.apple.metal"; : > "$tmp/cache/com.apple.metal/othersprogram.data"
   : > "$af/com.apple.metal/stale"
   o="$(cost)" || fail "the archive arm: $o"
-  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "the arm's folder not emptied first: $o"
+  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 4 ] || fail "the arm's folder not emptied first: $o"
   [[ "$o" == *"after the archive arm's first process: <cache dir>/org.palladion.graph-cost-cold holds com.apple.metal 1 files, "*" KB; com.apple.metalfe 1 files, "*" KB; com.apple.gpuarchiver 1 files, "*" KB"* ]] \
     || fail "the arm's folder line: $o"
   [[ "$o" == *"archive arm, before its second process: Apple's cache emptied, removed: com.apple.metal (1 files), com.apple.metalfe (1 files), com.apple.gpuarchiver (1 files)"* ]] \
@@ -714,7 +716,7 @@ if [ "$gpu" = metal ]; then
   o="$(cost)" || fail "a left folder of Apple's three entries: $o"
   [[ "$o" == *"archive arm, before its first process: Apple's cache emptied, removed: com.apple.metal (2 files), com.apple.metalfe (1 files), com.apple.gpuarchiver (1 files)"* ]] \
     || fail "the remove-first of a left folder: $o"
-  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 2 ] || fail "a half found Apple's cache full: $o"
+  [ "$(grep -c '^apple org.palladion.graph-cost-cold held=0$' <<<"$o")" = 4 ] || fail "a half found Apple's cache full: $o"
   #   One path removes anything of Apple's cache: every rm or rmdir in the script that names the cache is inside
   #   remove_apple_folder.
   stray="$(awk '/^remove_apple_folder\(\) \{/ { inside = 1 } inside && /^}/ { inside = 0; next }
@@ -729,7 +731,7 @@ if [ "$gpu" = metal ]; then
   want="open: <cache dir>/org.palladion.graph-cost-cold/com.apple.metal/16777235_434/functions.data beside <path>"
   [[ "$o" == *"$want"* ]] && grep -qF "$want" "$tmp/out/graph-cost.log" || fail "the binary's open-file line: $o"
   [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"<cache dir <path>"* ]] || fail "a path leaked: $o"
-  [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 8 ] \
+  [ "$(grep -c '^apple parts com.apple.metal com.apple.metalfe com.apple.gpuarchiver$' <<<"$o")" = 10 ] \
     || fail "the cold binary's launches and the entries handed them: $o"
   pass
 fi
@@ -794,7 +796,7 @@ if [ "$(uname -s)" = Darwin ]; then
   [[ "$o" == *"offline against text: the load from data 4.5 ms where the text-to-library step took 90 ms in this run"* ]] \
     || fail "the comparison line: $o"
   [ "$(grep -c "^metal -c $flags -std=metal4.0 " "$tmp/xcrun-calls")" = 24 ] || fail "serial and parallel: $(cat "$tmp/xcrun-calls")"
-  [ "$(grep -o " salt=$os " <<<"$o" | wc -l | tr -d ' ')" = 1 ] || fail "the offline salt shared with another launch: $o"
+  [ "$(grep -o " salt=$os " <<<"$o" | wc -l | tr -d ' ')" = 3 ] || fail "the offline salt shared with another launch: $o"
   [[ "$o$(cat "$tmp/out/graph-cost.log")" != *SENTINEL* && "$o" != *"$tmp"* ]] || fail "a path in the offline arm: $o"
   pass
   o="$(STUB_XCRUN_LACKS=metal cost)" || fail "the offline arm without metal failed: $o"
