@@ -147,17 +147,22 @@ def test_an_animation_that_does_not_suspend_updating_writes_no_release() -> None
 def test_animate_takes_the_release_s_suspend_mobject_updating() -> None:
     """Manim's `_AnimationBuilder.build` sets each `.animate(...)` argument on the animation
     it builds (mobject.py:3373), so `.animate(suspend_mobject_updating=False)` suspends
-    nothing, as an animation whose class does not suspend: no release on the followed
-    property, the ordinary held clip on the other; the default still suspends."""
-    a, b = pair()
-    off = a.animate(suspend_mobject_updating=False).set_fill(opacity=0.5)
+    nothing, as an animation whose class does not suspend: the followed translation keeps
+    following (no clip), where the default holds it over the play and releases it; the
+    property the chain writes takes its ordinary clip either way."""
+    def built(anim_of):
+        a, b = pair()
+        anim = anim_of(a)
+        s = TL.Scene(fps=30)
+        s.add(a, b)
+        s.timeline = TL.Sequential(anim)
+        return anim, releases(s, a, P.Translation), releases(s, a, P.FillOpacity)
+
+    off, off_t, off_f = built(lambda a: a.animate(suspend_mobject_updating=False).set_fill(opacity=0.5))
+    on, on_t, on_f = built(lambda a: a.animate.set_fill(opacity=0.5))
     assert off.suspend_mobject_updating is False and off._suspends_nodes() == []
-    s = TL.Scene(fps=30)
-    s.add(a, b)
-    s.timeline = TL.Sequential(off)
-    assert releases(s, a, P.Translation) == [] and releases(s, a, P.Opacity) == [False]
-    a2, _ = pair()
-    assert a2.animate.set_fill(opacity=0.5).suspend_mobject_updating is True
+    assert on.suspend_mobject_updating is True
+    assert (off_t, off_f) == ([], [False]) and (on_t, on_f) == ([True], [False])
 
 
 class _Unsuspending(Animation):
