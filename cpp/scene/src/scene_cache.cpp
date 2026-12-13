@@ -1,0 +1,180 @@
+#include "palladion/scene/scene_cache.h"
+
+#include <bit>
+#include <chrono>
+#include <vector>
+
+#include "palladion/scene/encoder.h"
+
+namespace palladion::scene {
+
+namespace {
+
+/// The runtime-input values a scene is opened with: the caller's, or, when it gives none, each
+/// slot's default from the package (as SceneEvaluator::create resolves them), so an implicit and an
+/// explicit default are one key.
+std::vector<double> resolved_inputs(const ir::Container& c, const OpenOptions& options) {
+  if (!options.inputs.empty()) return options.inputs;
+  std::vector<double> out;
+  if (const auto* slots = c.package()->runtime_inputs())
+    for (flatbuffers::uoffset_t i = 0; i < slots->size(); ++i) out.push_back(slots->Get(i)->default_value());
+  return out;
+}
+
+/// The cache's key: the package hash, the resolved runtime-input values by their bits, and the
+/// options.
+ir::Hash key_of(const ir::Hash& package, const std::vector<double>& inputs, const OpenOptions& options) {
+  Encoder h("palladion.scene.opened-scene.v1");
+  h.hash(package).u8(options.every_step_varies ? 1 : 0).count(inputs);
+  for (double v : inputs) h.u64(std::bit_cast<std::uint64_t>(v));
+  return h.done();
+}
+
+}  // namespace
+
+SceneCache::SceneCache(std::size_t entries)
+    : SceneCache(entries, [](std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                             const OpenOptions& options) {
+        return OpenedScene::open_bytes(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), true, diagnostics,
+                                       options);
+      }) {}
+SceneCache::SceneCache(std::size_t entries, Opener opener) : SceneCache(entries, std::move(opener), {}) {}
+SceneCache::SceneCache(std::size_t entries, Opener opener, std::function<void()> published)
+    : bound_(entries), opener_(std::move(opener)), published_(std::move(published)) {}
+SceneCache::~SceneCache() = default;
+
+std::shared_ptr<const OpenedScene> SceneCache::open(std::span<const std::uint8_t> bytes, ir::Diagnostics& diagnostics,
+                                                    const OpenOptions& options) {
+  const auto t0 = std::chrono::steady_clock::now();
+  auto container = ir::parse_container(bytes, ir::Verify::Full, diagnostics);
+  const double verify_ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+  {
+    std::lock_guard lock(mutex_);
+    counts_.last_verify_ms = verify_ms;
+  }
+  if (!container) return nullptr;
+  if (!container->built()) {  // a wire container: no package hash to key it by
+    auto out = opener_(bytes, diagnostics, options);
+    std::lock_guard lock(mutex_);
+    ++counts_.uncached;
+    if (out) ++counts_.opened;
+    return out;
+  }
+  return lookup_or_open(container->package_hash, resolved_inputs(*container, options), bytes, diagnostics, options);
+}
+
+std::shared_ptr<const OpenedScene> SceneCache::open(const ir::Container& verified, ir::Diagnostics& diagnostics,
+                                                    const OpenOptions& options) {
+  if (verified.verified != ir::Verify::Full || !verified.built()) return open(verified.file, diagnostics, options);
+  {
+    std::lock_guard lock(mutex_);
+    counts_.last_verify_ms = 0;
+  }
+  return lookup_or_open(verified.package_hash, resolved_inputs(verified, options), verified.file, diagnostics, options);
+}
+
+std::shared_ptr<const OpenedScene> SceneCache::lookup_or_open(const ir::Hash& package,
+                                                              const std::vector<double>& inputs,
+                                                              std::span<const std::uint8_t> bytes,
+                                                              ir::Diagnostics& diagnostics,
+                                                              const OpenOptions& options) {
+  const ir::Hash key = key_of(package, inputs, options);
+  std::shared_ptr<Opening> opening;
+  {
+    std::lock_guard lock(mutex_);
+    if (auto it = entries_.find(key); it != entries_.end()) {
+      ++counts_.hits;
+      lru_.splice(lru_.begin(), lru_, it->second.at);
+      return it->second.scene;
+    }
+    if (auto it = opening_.find(key); it != opening_.end()) {
+      opening = it->second;
+      ++counts_.hits;
+    } else {
+      opening_.emplace(key, std::make_shared<Opening>());
+    }
+  }
+  if (opening) {  // another caller is opening this key: its result is this one's
+    std::unique_lock wait(opening->m);
+    opening->done_cv.wait(wait, [&] { return opening->done; });
+    if (opening->error) std::rethrow_exception(opening->error);
+    for (const ir::Diagnostic& x : opening->diagnostics.items()) diagnostics.add(*x.code, x.message);
+    return opening->scene;
+  }
+  // Opened outside the lock (it may take a second at 10^5 nodes), no other key held behind it.
+  // The scene goes into the cache, the bound evicts, and the key's opening ends in one critical
+  // section, so no clear() or eviction falls between them: a caller after a clear never joins an
+  // opening whose scene the clear dropped. Whatever happens, the opening ends before this returns
+  // or throws, and its waiters are woken outside the lock.
+  std::shared_ptr<const OpenedScene> made;
+  ir::Diagnostics own;
+  std::shared_ptr<Opening> mine;
+  try {
+    made = opener_(bytes, own, options);
+    {
+      std::lock_guard lock(mutex_);
+      if (made) {
+        lru_.push_front(key);
+        try {
+          entries_.emplace(key, Entry{made, lru_.begin()});
+        } catch (...) {
+          lru_.pop_front();
+          throw;
+        }
+        ++counts_.opened;
+        while (entries_.size() > bound_ && !lru_.empty()) {
+          entries_.erase(lru_.back());
+          lru_.pop_back();
+          ++counts_.evicted;
+        }
+      }
+      mine = end_opening(key);
+    }
+    for (const ir::Diagnostic& x : own.items()) diagnostics.add(*x.code, x.message);
+  } catch (...) {
+    if (!mine) {
+      std::lock_guard lock(mutex_);
+      mine = end_opening(key);
+    }
+    wake(*mine, nullptr, {}, std::current_exception());
+    throw;
+  }
+  if (made && published_) published_();
+  wake(*mine, made, std::move(own), nullptr);
+  return made;
+}
+
+std::shared_ptr<SceneCache::Opening> SceneCache::end_opening(const ir::Hash& key) {
+  const auto it = opening_.find(key);
+  std::shared_ptr<Opening> mine = std::move(it->second);
+  opening_.erase(it);
+  return mine;
+}
+
+void SceneCache::wake(Opening& opening, std::shared_ptr<const OpenedScene> scene, ir::Diagnostics diagnostics,
+                      std::exception_ptr error) {
+  {
+    std::lock_guard done(opening.m);
+    opening.scene = std::move(scene);
+    opening.diagnostics = std::move(diagnostics);
+    opening.error = std::move(error);
+    opening.done = true;
+  }
+  opening.done_cv.notify_all();
+}
+
+void SceneCache::clear() {
+  std::lock_guard lock(mutex_);
+  counts_.evicted += entries_.size();
+  entries_.clear();
+  lru_.clear();
+}
+
+SceneCacheCounts SceneCache::counts() const {
+  std::lock_guard lock(mutex_);
+  SceneCacheCounts c = counts_;
+  c.entries = entries_.size();
+  return c;
+}
+
+}  // namespace palladion::scene

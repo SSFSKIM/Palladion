@@ -437,6 +437,19 @@ uint32_t differingCaptures(const std::vector<testkit::Captures>& want, const std
     return differ;
 }
 
+std::vector<GenGraph> seedGraphs(uint32_t seed, const GenOptions& o, uint32_t& dropped) {
+    std::vector<GenGraph> graphs;
+    for (uint32_t k = 0; k < 6; ++k) {
+        GenGraph G = generate(seed * 8 + k, o);
+        if (G.g.passes.empty()) {
+            ++dropped;
+            continue;
+        }
+        graphs.push_back(std::move(G));
+    }
+    return graphs;
+}
+
 uint32_t envOr(const char* name, uint32_t fallback) {
     const char* v = std::getenv(name);
     return v && *v ? uint32_t(std::strtoul(v, nullptr, 10)) : fallback;

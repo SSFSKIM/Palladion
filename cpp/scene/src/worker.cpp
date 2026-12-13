@@ -1,18 +1,24 @@
-// A worker (the plan's D6): one EvaluatedScene per shutter step it has needed, copied from the
-// resident scene at first need and kept between frames. A frame runs again, in each scene, the
-// steps that can vary between that scene's previous instant and its new one (D5.4), and writes
-// its description (writer.h). A frame whose shutter interval holds uses one scene whatever the
-// preset's step count; a package in which nothing varies gives a worker no copy at all.
+// A worker (the plan's D6, D7, D17): one scene per shutter step it has needed, owning the nodes
+// with a step that can vary (copied from the resident scene at first need) and reading every other
+// node from the resident scene, kept between frames with the records of every varying node at
+// that scene's previous instant. A frame runs again, in each scene, the steps
+// that can vary between that scene's previous instant and its new one (D5.4), a geometry step
+// whose input list N1 states through the worker's memo (geometry_key below, D2c's mirror), and
+// writes its description (writer.h), again only the records of the nodes whose steps ran. A frame
+// whose shutter interval holds uses one scene whatever the preset's step count; a package in
+// which nothing varies gives a worker no copy at all.
 #include <bit>
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <unordered_set>
 
 #include "palladion/ir/self_check.h"
 #include "palladion/ir/snapshot.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/encoder.h"
 #include "palladion/scene/frame_program.h"
 #include "program.h"
 #include "writer.h"
@@ -22,11 +28,101 @@ namespace palladion::scene {
 namespace {
 
 using detail::EvaluatedScene;
+using detail::Scene;
+using P = schema::PropertyId;
 
 /// Node i of a scene a worker holds: the one accessor of a worker's scene's nodes outside the
-/// evaluator's run_step (the writer has the other, writer.h), so that a scene holding only the nodes
-/// that can vary is a change at these two places and in the steps the evaluator runs.
-const eval::EvaluatedNode& node(const EvaluatedScene& sc, std::size_t i) { return sc.nodes[i]; }
+/// evaluator's run_step, for reading and (a geometry step's effect from the memo) for writing; the
+/// writer has the other (writer.h). A worker's scene owns only the nodes with a step that can
+/// vary, and reads every other node from the resident scene (D6); writing one it does not own
+/// aborts.
+const eval::EvaluatedNode& node(const Scene& sc, std::size_t i) { return sc.node(std::uint32_t(i)); }
+eval::EvaluatedNode& node_to_write(const Scene& sc, std::size_t i) { return sc.write(std::uint32_t(i)); }
+
+std::uint64_t bits(double v) { return std::bit_cast<std::uint64_t>(v); }
+
+// -- the geometry memo's key (D7, mirror D2c: run_geometry of cpp/eval/src/scene.cpp) -------------
+
+/// The tolerance exponent run_geometry samples a curve at: its world's largest stretch, as there
+/// (a node under a box read in a frame, whose stretch is its locals', is not memoized).
+int curve_exponent(const detail::EvalImpl& e, const eval::NodePrep& p, const eval::EvaluatedNode& n) {
+  const double z = p.embedding == schema::Embedding::Screen ? 0.0 : 1.0;
+  const eval::Mat4& linear = n.world;
+  const double u[3] = {linear[0], linear[1], z * linear[2]};
+  const double v[3] = {linear[4], linear[5], z * linear[6]};
+  const double uu = u[0] * u[0] + u[1] * u[1] + u[2] * u[2], vv = v[0] * v[0] + v[1] * v[1] + v[2] * v[2];
+  const double uv = u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+  const double tr = uu + vv, det = uu * vv - uv * uv;
+  const double stretch = std::sqrt((tr + std::sqrt(std::max(0.0, tr * tr - 4 * det))) * 0.5);
+  const double local = stretch > 0 && std::isfinite(stretch) ? e.curve_tolerance / stretch : e.curve_tolerance;
+  int exponent = 0;
+  std::frexp(std::max(local, 0x1p-1000), &exponent);
+  return exponent;
+}
+
+/// Everything a memoized geometry step reads (its sources' input list, D7): the node (its
+/// constants: the curve's or ExprPath's program, the morph's bake, the path operations and their
+/// source, a glyph's items); every value its live reads took, in the step's order; the instant,
+/// where its expressions read time themselves; a glyph's Choice; a morph's progress; a trim's
+/// and dash's TrimStart, TrimEnd and DashOffset; a curve's tolerance exponent. The runtime inputs
+/// are the opened scene's and fixed for the memo's life. A warp, a box read in a frame and every
+/// other source are run as they are (D3; open.cpp sets which nodes come here).
+ir::Hash geometry_key(const OpenedScene::Impl& o, const Scene& sc, const eval::EvalStep& step,
+                      std::int64_t t) {
+  const std::uint32_t i = step.node;
+  const eval::NodePrep& p = o.e->nodes[i];
+  const eval::EvaluatedNode& n = node(sc, i);
+  Encoder h("palladion.scene.memo.geometry.v1");
+  h.u32(i).u64(step.reads.size());
+  for (std::uint32_t r : step.reads) h.u64(bits(sc.reads[r]));
+  h.u8(o.varies->geometry_time(i) ? 1 : 0);
+  if (o.varies->geometry_time(i)) h.u64(std::uint64_t(t));
+  if (p.chooses) h.u64(bits(n[P::Choice][0]));
+  if (p.morph) h.u64(bits(n[P::MorphProgress][0]));
+  if (p.ops.any) h.u64(bits(n[P::TrimStart][0])).u64(bits(n[P::TrimEnd][0])).u64(bits(n[P::DashOffset][0]));
+  if (p.curve) h.u32(std::uint32_t(curve_exponent(*o.e, p, n)));
+  return h.done();
+}
+
+/// The step's effect as run_geometry writes it, the world bounds made from the node's world.
+void apply(const detail::GeometryEffect& g, const eval::NodePrep& p, eval::EvaluatedNode& n) {
+  n.embedding = p.embedding;
+  n.domain = p.domain;
+  n.geometry = g.geometry;
+  if (g.empty_choice) {
+    n.bounds = eval::Bounds{};
+    n.local_bounds = eval::Bounds{};
+  } else {
+    n.local_bounds = g.local_bounds;
+    n.bounds = eval::world_bounds(g.local_bounds, n.world);
+  }
+}
+
+std::size_t bytes_of(const detail::GeometryEffect& g) {
+  const auto& path = g.geometry.path;
+  return sizeof g + (path ? path->verbs.size() + path->points.size() * sizeof(double) : 0);
+}
+
+/// What differs between a node with a memo's effect and the same node with the step run (empty
+/// when nothing does).
+std::string effect_difference(const eval::EvaluatedNode& a, const eval::EvaluatedNode& b) {
+  auto same = [](const auto& x, const auto& y) { return std::memcmp(&x, &y, sizeof x) == 0; };
+  if (a.embedding != b.embedding || a.domain != b.domain) return "embedding";
+  if (a.geometry.kind != b.geometry.kind || a.geometry.resource != b.geometry.resource || !a.geometry.path != !b.geometry.path)
+    return "geometry";
+  if (a.geometry.path && a.geometry.path != b.geometry.path &&
+      (a.geometry.path->verbs != b.geometry.path->verbs || a.geometry.path->complete != b.geometry.path->complete ||
+       a.geometry.path->points.size() != b.geometry.path->points.size() ||
+       std::memcmp(a.geometry.path->points.data(), b.geometry.path->points.data(),
+                   a.geometry.path->points.size() * sizeof(double)) != 0))
+    return "points";
+  if (a.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window
+      (a.geometry.first != b.geometry.first || a.geometry.last != b.geometry.last || a.geometry.head != b.geometry.head ||
+       !same(a.geometry.head_point, b.geometry.head_point) || !same(a.geometry.window_bounds, b.geometry.window_bounds)))
+    return "trail";
+  if (!same(a.local_bounds, b.local_bounds) || !same(a.bounds, b.bounds)) return "bounds";
+  return {};
+}
 
 [[noreturn]] void defect(std::int64_t frame, std::uint32_t steps, const std::string& what) {
   std::fprintf(stderr, "palladion: N1 frame %lld at %u shutter steps: %s\n", static_cast<long long>(frame), steps,
@@ -39,16 +135,16 @@ const eval::EvaluatedNode& node(const EvaluatedScene& sc, std::size_t i) { retur
 /// with every read the full evaluation took compared, taken again or not: a kernel reads them). The
 /// resident scene, which a worker of a package where nothing varies uses at every instant, holds
 /// the first instant's time.
-std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b, bool resident) {
+std::string scene_difference(const Scene& a, std::size_t count, const EvaluatedScene& b, bool resident) {
   auto bits = [](const auto& x, const auto& y) {
     return x.size() == y.size() && std::memcmp(x.data(), y.data(), sizeof(x[0]) * x.size()) == 0;
   };
   auto same = [](double x, double y) { return std::bit_cast<std::uint64_t>(x) == std::bit_cast<std::uint64_t>(y); };
   auto same_bounds = [&](const eval::Bounds& x, const eval::Bounds& y) { return bits(x.min, y.min) && bits(x.max, y.max); };
   if (a.time != b.time && !resident) return "time";  // the resident scene serves every instant
-  if (a.nodes.size() != b.nodes.size()) return "node count";
-  for (std::size_t i = 0; i < a.nodes.size(); ++i) {
-    const eval::EvaluatedNode &x = a.nodes[i], &y = b.nodes[i];
+  if (count != b.nodes.size()) return "node count";
+  for (std::size_t i = 0; i < count; ++i) {
+    const eval::EvaluatedNode &x = a.node(std::uint32_t(i)), &y = b.nodes[i];
     const std::string at = "node " + std::to_string(i) + ": ";
     for (std::size_t k = 0; k < eval::kPropertyCount; ++k)
       if (!bits(x.properties[k], y.properties[k])) return at + "property " + std::to_string(k);
@@ -60,6 +156,11 @@ std::string scene_difference(const EvaluatedScene& a, const EvaluatedScene& b, b
     if (x.geometry.kind != y.geometry.kind || x.geometry.resource != y.geometry.resource ||
         !x.geometry.path != !y.geometry.path)
       return at + "geometry";
+    if (x.geometry.kind == eval::NodeGeometry::Kind::Trail &&  // C3 V7: the range, its head and window by bits
+        (x.geometry.first != y.geometry.first || x.geometry.last != y.geometry.last ||
+         x.geometry.head != y.geometry.head || !bits(x.geometry.head_point, y.geometry.head_point) ||
+         !same_bounds(x.geometry.window_bounds, y.geometry.window_bounds)))
+      return at + "trail";
     if (x.geometry.path && x.geometry.path != y.geometry.path &&
         (x.geometry.path->verbs != y.geometry.path->verbs || !bits(x.geometry.path->points, y.geometry.path->points) ||
          x.geometry.path->complete != y.geometry.path->complete))
@@ -89,68 +190,206 @@ struct Worker::State {
   std::shared_ptr<const OpenedScene> scene;
   const OpenedScene::Impl& o;
   detail::Varies::Scratch scratch;
-  std::vector<std::unique_ptr<EvaluatedScene>> scenes;  // by shutter step index, made at first need
+  struct StepScene {  // one per shutter step index, made at first need
+    std::unique_ptr<EvaluatedScene> scene;  // its own nodes (OpenedScene::Impl::owned), reads and time
+    std::unique_ptr<Scene> view;            // over the resident scene's nodes (D6)
+    detail::Kept kept;
+  };
+  std::vector<StepScene> scenes;
+  detail::Kept none;  // a package in which nothing varies: no node to keep
   std::vector<std::uint32_t> rerun;
   WorkerCounts counts;
+  detail::Memos memos;
+  detail::ResidentView resident_view;  // the resident scene, read through a view (D6)
+  // The generation of the resident slots this worker last read: weak between frames, so emptied
+  // slots are freed once no frame or description pins them (FrameContext and the description hold
+  // the strong pin).
+  std::weak_ptr<detail::Resident> resident;
+  std::uint64_t epoch = ~std::uint64_t(0);
+  std::int64_t frame = 0;  // the frame being described, for a defect's message
+  std::uint32_t steps = 0;
 
-  explicit State(std::shared_ptr<const OpenedScene> s)
-      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()) {}
+  State(std::shared_ptr<const OpenedScene> s, const WorkerOptions& options)
+      : scene(std::move(s)), o(scene->impl()), scratch(o.varies->scratch()), resident_view(o) {
+    memos.geometry.bound(options.memo_entries, options.memo_bytes);
+    memos.narrow.bound(options.memo_entries, options.memo_bytes);
+    memos.lattice.bound(options.memo_entries, options.memo_bytes);
+  }
+
+  /// Runs step s of Impl::order at t in scene ss: a geometry step N1 has the input list of
+  /// through the memo, any other as it is; and marks what the step makes the kept records read.
+  void run(StepScene& ss, std::uint32_t s, std::int64_t t) {
+    const Scene& sc = *ss.view;
+    const eval::EvalStep& step = o.e->order[s];
+    const std::uint32_t i = step.node;
+    const std::int32_t g = o.geometry_slot[i];
+    if (step.kind == eval::EvalStep::Kind::Geometry && g >= 0) {
+      if (memos.geometry.on())
+        geometry(ss, s, t, std::size_t(g));
+      else {
+        o.e->run_step(sc, s, t, {});
+        ss.kept.identity[std::size_t(g)] = {};
+      }
+    } else {
+      o.e->run_step(sc, s, t, {});
+    }
+    if (const std::int32_t d = o.draw_slot[i]; d >= 0) ss.kept.dirty[std::size_t(d)] = 1;
+    if (step.kind == eval::EvalStep::Kind::Property) ss.kept.local_at[std::size_t(o.place[i])] = ss.kept.advance;
+    if (std::int32_t(s) == o.view_transform)
+      for (std::uint32_t slot : o.lattice_slots) ss.kept.dirty[slot] = 1;
+  }
+
+  /// A geometry step through the first-level memo (D7): its reads taken as run_step takes them,
+  /// then its whole effect from the memo, or the step run and its effect kept.
+  void geometry(StepScene& ss, std::uint32_t s, std::int64_t t, std::size_t g) {
+    const Scene& sc = *ss.view;
+    const eval::EvalStep& step = o.e->order[s];
+    const std::uint32_t i = step.node;
+    const eval::NodePrep& p = o.e->nodes[i];
+    if (!step.reads.empty()) o.e->take_reads(step, sc, {});
+    const ir::Hash key = geometry_key(o, sc, step, t);
+    ss.kept.identity[g] = key;
+    if (const detail::GeometryEffect* hit = memos.geometry.find(key)) {
+      apply(*hit, p, node_to_write(sc, i));
+      if (ir::self_check()) {  // the hit made again without the memo (D4)
+        const eval::EvaluatedNode from_memo = node(sc, i);
+        o.e->run_step(sc, s, t, {});
+        if (const std::string d = effect_difference(from_memo, node(sc, i)); !d.empty())
+          defect(frame, steps,
+                 "the geometry memo's hit for node " + std::to_string(i) + " at " + std::to_string(t) +
+                     " Flicks differs from the step run again (" + d + "): a missing input in its key");
+      }
+      return;
+    }
+    o.e->run_step(sc, s, t, {});
+    const eval::EvaluatedNode& n = node(sc, i);
+    detail::GeometryEffect effect{n.geometry, n.local_bounds, p.chooses && !p.chosen(n)};
+    const std::size_t size = bytes_of(effect);
+    memos.geometry.put(key, std::move(effect), size);
+  }
+
+  /// The one maker of a worker's scene (D6): exactly the owned nodes (OpenedScene::Impl::owned),
+  /// each the resident scene's copy, with the resident scene's time and reads, and its view over
+  /// the resident scene's nodes through the shared place index (checked at open).
+  void owned_scene(StepScene& ss) const {
+    ss.scene = std::make_unique<EvaluatedScene>();
+    ss.scene->time = o.resident.time;
+    ss.scene->reads = o.resident.reads;
+    ss.scene->has_read = o.resident.has_read;
+    ss.scene->nodes.reserve(o.owned.size());
+    for (std::uint32_t i : o.owned) ss.scene->nodes.push_back(o.resident.nodes[i]);
+    ss.view = std::make_unique<Scene>(*ss.scene, std::span<const eval::EvaluatedNode>(o.resident.nodes),
+                                      std::span<const std::int32_t>(o.place));
+  }
 
   /// Scene k at instant t: made from the resident scene with every step that can vary run, or
   /// moved from its previous instant by the steps that can vary between the two.
-  EvaluatedScene& advance(std::size_t k, std::int64_t t) {
-    // Nothing can vary: every record and the whole overlay were made at open, so nothing writes
-    // into the scene (the framed products are written only for a node that can vary; the writer
-    // aborts on a write to the shared resident scene) and it serves every frame uncopied.
-    if (o.varies->ever().empty()) return const_cast<EvaluatedScene&>(o.resident);
-    if (scenes.size() <= k) scenes.resize(k + 1);
-    std::unique_ptr<EvaluatedScene>& sc = scenes[k];
-    const std::vector<std::uint32_t>* run = &rerun;
-    if (!sc) {
-      sc = std::make_unique<EvaluatedScene>(o.resident);
+  StepScene* advance(std::size_t k, std::int64_t t) {
+    // Nothing can vary: every record and the whole overlay are resident, so nothing writes into
+    // the scene and it serves every frame uncopied.
+    if (o.varies->ever().empty()) return nullptr;
+    StepScene& ss = scenes[k];  // sized for the frame before its first advance: a pointer to one stays valid
+    const std::vector<std::uint32_t>* run_list = &rerun;
+    if (!ss.scene) {
+      owned_scene(ss);
+      ss.kept.nodes.assign(o.draw_slots, {});
+      ss.kept.dirty.assign(o.draw_slots, 1);
+      ss.kept.identity.assign(o.geometry_slots, {});
+      ss.kept.local_at.assign(o.owned.size(), 0);
       ++counts.scene_copies;
-      run = &o.varies->ever();
-    } else if (sc->time == t) {
-      return *sc;
+      run_list = &o.varies->ever();
+    } else if (ss.scene->time == t) {
+      return &ss;
     } else {
-      o.varies->steps(detail::Span::between(sc->time, t), scratch, rerun);
+      o.varies->steps(detail::Span::between(ss.scene->time, t), scratch, rerun);
     }
-    sc->time = t;
-    if (!run->empty()) {
+    EvaluatedScene& sc = *ss.scene;
+    sc.time = t;
+    if (!run_list->empty()) {
       // As evaluate_steps: each step that runs again takes its reads anew, and no framed product
       // of the previous instant is kept.
-      std::fill(sc->has_read.begin(), sc->has_read.end(), 0);
-      sc->in_frame.clear();
-      for (std::uint32_t s : *run) o.e->run_step(*sc, s, t, {});
-      counts.steps_run += run->size();
+      std::fill(sc.has_read.begin(), sc.has_read.end(), 0);
+      sc.in_frame.clear();
+      ++ss.kept.advance;
+      for (std::uint32_t s : *run_list) run(ss, s, t);
+      counts.steps_run += run_list->size();
     }
-    return *sc;
+    return &ss;
   }
 };
 
-Worker::Worker(std::shared_ptr<const OpenedScene> scene) : s_(std::make_unique<State>(std::move(scene))) {}
+Worker::Worker(std::shared_ptr<const OpenedScene> scene, const WorkerOptions& options)
+    : s_(std::make_unique<State>(std::move(scene), options)) {}
 Worker::~Worker() = default;
 Worker::Worker(Worker&&) noexcept = default;
 Worker& Worker::operator=(Worker&&) noexcept = default;
-const WorkerCounts& Worker::counts() const { return s_->counts; }
+
+WorkerCounts Worker::counts() const {
+  WorkerCounts c = s_->counts;
+  c.geometry = s_->memos.geometry.counts();
+  c.narrow = s_->memos.narrow.counts();
+  c.lattice = s_->memos.lattice.counts();
+  return c;
+}
+
+void Worker::empty_memos() {
+  s_->memos.geometry.clear();
+  s_->memos.narrow.clear();
+  s_->memos.lattice.clear();
+}
 
 std::size_t Worker::state_bytes() const {
-  std::size_t out = 0;
-  const EvaluatedScene& resident = s_->o.resident;
-  for (const auto& sc : s_->scenes) {
-    if (!sc) continue;
-    out += sizeof(EvaluatedScene) + sc->nodes.capacity() * sizeof(eval::EvaluatedNode) +
-           sc->reads.capacity() * sizeof(double) + sc->has_read.capacity() +
-           sc->in_frame.size() * (sizeof(eval::Mat4) + 32);
-    for (std::size_t i = 0; i < sc->nodes.size(); ++i) {
-      const auto& p = node(*sc, i).geometry.path;
-      if (p && p != node(resident, std::uint32_t(i)).geometry.path)
-        out += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+  // The geometry a memo holds is the memo's (counts() gives its bytes), and the resident scene's is
+  // the opened scene's; any other allocation the worker holds is counted once, wherever it is
+  // reached from (a step scene's path, a kept record's narrowed path, the same in several steps).
+  std::unordered_set<const void*> counted;
+  const detail::Memos& memos = s_->memos;
+  memos.geometry.each([&](const detail::GeometryEffect& g) { counted.insert(g.geometry.path.get()); });
+  memos.narrow.each([&](const std::optional<GeometryRef>& g) {
+    if (g) counted.insert(g->path.get());
+  });
+  memos.lattice.each([&](const std::vector<detail::LatticeLine>& lines) {
+    for (const detail::LatticeLine& l : lines)
+      if (l.geometry) counted.insert(l.geometry->path.get());
+  });
+  for (const eval::EvaluatedNode& n : s_->o.resident.nodes) counted.insert(n.geometry.path.get());
+  counted.erase(nullptr);
+  auto once = [&](const void* p) { return p && counted.insert(p).second; };
+  // The state itself, its scenes' slots, and the resident view's own tables (its time, reads and
+  // framed products, which the view keeps apart from the published scene).
+  std::size_t out = sizeof(State) + s_->scenes.capacity() * sizeof(State::StepScene);
+  const EvaluatedScene& shell = s_->resident_view.shell;
+  out += sizeof(Scene) + shell.reads.capacity() * sizeof(double) + shell.has_read.capacity() +
+         shell.in_frame.size() * (sizeof(eval::Mat4) + 32);
+  auto kept_bytes = [&](const detail::Kept& k) {
+    std::size_t b = k.nodes.capacity() * sizeof(detail::Kept::Node) + k.dirty.capacity() +
+                    k.identity.capacity() * sizeof(ir::Hash) + k.local_at.capacity() * sizeof(std::uint64_t) +
+                    k.pieces.capacity() * sizeof(std::uint64_t) + k.groups.capacity() * sizeof(ir::Hash);
+    for (const detail::Kept::Node& n : k.nodes) {
+      if (!n.block || !once(n.block.get())) continue;
+      b += sizeof(std::vector<Draw2>) + n.block->capacity() * sizeof(Draw2);
+      for (const Draw2& x : *n.block)
+        if (const Path32* p = x.geometry.path.get(); once(p))
+          b += sizeof(Path32) + p->verbs.capacity() + p->points.capacity() * sizeof(Vec2);
     }
+    return b;
+  };
+  for (const auto& ss : s_->scenes) {
+    if (!ss.scene) continue;
+    const EvaluatedScene& sc = *ss.scene;  // its own nodes only (D6)
+    out += sizeof(EvaluatedScene) + sizeof(Scene) + sc.nodes.capacity() * sizeof(eval::EvaluatedNode) +
+           sc.reads.capacity() * sizeof(double) + sc.has_read.capacity() +
+           sc.in_frame.size() * (sizeof(eval::Mat4) + 32);
+    for (const eval::EvaluatedNode& n : sc.nodes)
+      if (const eval::EvaluatedPath* p = n.geometry.path.get(); once(p))
+        out += sizeof(eval::EvaluatedPath) + p->verbs.capacity() + p->points.capacity() * sizeof(double);
+    out += kept_bytes(ss.kept);
   }
+  out += kept_bytes(s_->none);
   const detail::Varies::Scratch& x = s_->scratch;
   out += x.properties.capacity() * sizeof(std::uint32_t) + x.transform.capacity() + x.paint.capacity() +
-         x.step.capacity() + x.read.capacity() + s_->rerun.capacity() * sizeof(std::uint32_t);
+         x.step.capacity() + x.read.capacity() + x.touched_reads.capacity() * sizeof(std::uint32_t) +
+         s_->rerun.capacity() * sizeof(std::uint32_t);
   return out;
 }
 
@@ -161,8 +400,10 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
   const eval::SceneEvaluator& ev = *o.evaluator;
   ir::Diagnostics own;
   std::shared_ptr<const FrameDescription> out;
+  bool refused_past_switch = false;
   std::vector<std::int64_t> times;
-  std::vector<EvaluatedScene*> scenes;
+  std::vector<const Scene*> scenes;
+  const Scene& resident = *s.resident_view.view;
   // SceneEvaluator::snapshot's refusals before any evaluation, with its messages (D15).
   if (shutter_steps == 0) {
     own.add(ir::code("SNAPSHOT_INVALID"), "shutter_steps: 0; a preset has at least one shutter step");
@@ -171,27 +412,68 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
             "frame " + std::to_string(frame) + " is outside the Flicks range: its span does not fit in int64");
   } else {
     ++s.counts.frames;
+    s.frame = frame;
+    s.steps = shutter_steps;
+    // The resident slots' generation: loaded again when the control has emptied them (D7); the
+    // description holds the one it was made from.
+    std::shared_ptr<detail::Resident> generation;
+    if (o.resident_epoch.load(std::memory_order_acquire) == s.epoch) generation = s.resident.lock();
+    if (!generation) {
+      generation = o.generation(s.epoch);
+      s.resident = generation;
+    }
     times = ev.step_times(frame, shutter_steps);
     const bool held = times.size() == 1 || !o.varies->any(detail::Span{times.front(), times.back()}, s.scratch);
     const std::size_t m = held ? 1 : times.size();
-    for (std::size_t k = 0; k < m; ++k) scenes.push_back(&s.advance(k, times[k]));
+    std::vector<detail::Kept*> kept;
+    if (s.scenes.size() < m) s.scenes.resize(m);
+    for (std::size_t k = 0; k < m; ++k) {
+      State::StepScene* ss = s.advance(k, times[k]);
+      scenes.push_back(ss ? ss->view.get() : &resident);
+      kept.push_back(ss ? &ss->kept : &s.none);
+    }
     if (ir::self_check())
       for (std::size_t k = 0; k < m; ++k)
-        if (const std::string d = scene_difference(*scenes[k], o.e->evaluate(times[k]), scenes[k] == &o.resident);
+        if (const std::string d =
+                scene_difference(*scenes[k], o.resident.nodes.size(), o.e->evaluate(times[k]), scenes[k] == &resident);
             !d.empty())
           defect(frame, shutter_steps,
                  "the scene of shutter step " + std::to_string(k) + " differs from the full evaluation at " +
                      std::to_string(times[k]) + " Flicks: " + d);
-    detail::Writer w(o, scenes, times, true);
+    detail::FrameContext ctx;
+    ctx.frame = frame;
+    ctx.steps = shutter_steps;
+    ctx.resident = generation.get();
+    ctx.resident_pin = generation;
+    ctx.resident_view = &resident;
+    ctx.kept = kept;
+    ctx.memos = &s.memos;
+    ctx.counts = &s.counts;
+    ctx.check = ir::self_check();
+    detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
-    s.counts.records_made += w.records_made();
-    for (const auto& [node, time] : w.unresolved())
-      own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
-                                               ": its curve was not resolved within the sampling limits at t = " +
-                                               std::to_string(time) + " Flicks");
-    if (d) {
+    if (!w.past_switch().empty()) {
+      // K5.d's switch guard (D11, until M3b): an in-view draw trunk's overlay_keeps_plain sends
+      // past the switch refuses the frame by name, first and alone, on that frame's own values; no
+      // evaluator is asked. Verify and the self-check put such a frame in its own bucket, whatever
+      // production does with it (writes it, culls the draw, or refuses for its own reason). M3b's
+      // carry removes this refusal.
+      std::string nodes;
+      for (std::uint32_t i : w.past_switch()) nodes += (nodes.empty() ? "" : ", ") + std::to_string(i);
+      own.add(ir::code("SCHEMA_MEMBER_UNIMPLEMENTED"),
+              "frame " + std::to_string(frame) + ": the overlay draw of node " + nodes +
+                  " is past K5.d's switch (its magnitude above kRebaseM0): carried in M3b");
+      refused_past_switch = true;
+      ++s.counts.refused_past_switch;
+    }
+    if (!refused_past_switch)
+      for (const auto& [node, time] : w.unresolved())
+        own.add(ir::code("PLOT_UNRESOLVED"), "frame " + std::to_string(frame) + ", node " + std::to_string(node) +
+                                                 ": its curve was not resolved within the sampling limits at t = " +
+                                                 std::to_string(time) + " Flicks");
+    if (d && !refused_past_switch) {
       // Every transform finite (validate_snapshot's rule); where one is not, the snapshot's own
-      // check names it, with its message.
+      // check names it, with its message. A frame past the switch is refused by that alone.
       bool ok = true;
       for (const CameraStep& c : d->view->steps) ok = ok && finite(c.view_from_world);
       for (const Draw3& x : d->scene3->draws)
@@ -200,22 +482,17 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
         for (const Mat4& m4 : c.plane) ok = ok && finite(m4);
         for (const Draw2& x : c.content->draws) ok = ok && finite(x.transform);
       }
-      const Draw2* rb = o.resident_block && !o.resident_block->empty() ? o.resident_block->data() : nullptr;
-      const Draw2* re = rb ? rb + o.resident_block->size() : nullptr;
-      for (const auto& step : d->overlay)
-        for (const Draw2* x : step->draws)
-          if (!(rb && x >= rb && x < re && o.resident_finite))
-            ok = ok && finite(x->transform) && (!x->scene_map || finite(*x->scene_map));
+      ok = ok && w.overlay_finite();  // every overlay record's, checked where it was written
       if (!ok) {
         const std::vector<std::uint8_t> bytes = to_snapshot(*d);
         const ir::Diagnostics invalid = ir::validate_snapshot(bytes, shutter_steps, ir::producer_snapshot_checks());
         for (const ir::Diagnostic& x : invalid.items())
           own.add(*x.code, "frame " + std::to_string(frame) + ": " + x.message);
       }
-      if (!own.has_errors()) out = std::move(d);
     }
+    if (d && !own.has_errors()) out = std::move(d);
   }
-  if (ir::self_check()) {
+  if (ir::self_check() && !refused_past_switch) {  // a frame past the switch is not compared
     // The oracle (D4): the opened scene's own evaluator, its bytes and its refusal.
     ir::Diagnostics want_d;
     const auto want = ev.snapshot(frame, shutter_steps, want_d);

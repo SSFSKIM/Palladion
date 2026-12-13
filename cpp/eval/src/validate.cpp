@@ -21,6 +21,7 @@
 #include "palladion/eval/reads.h"
 #include "palladion/eval/scene.h"
 #include "palladion/eval/time.h"
+#include "palladion/eval/trail.h"
 #include "palladion/ir/schema.h"
 
 namespace palladion::eval {
@@ -1634,6 +1635,7 @@ bool validate_expressions(const schema::ScenePackage& pkg, ir::Diagnostics& diag
   members = check_property_kinds(pkg, diagnostics) && members;
   members = check_path_ops(pkg, diagnostics) && members;
   members = check_morphs(pkg, diagnostics) && members;
+  members = check_trails(pkg, diagnostics) && members;  // C3 V7 (trail.h)
   members = check_glyph_nodes(pkg, diagnostics) && members;
   if (!members) return false;
   // V8's (C3 Z6). Malformed, the package stops here, so every value the walk below reaches in a pose's set is

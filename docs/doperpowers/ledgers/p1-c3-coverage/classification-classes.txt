@@ -190,7 +190,7 @@ OpenGLVectorizedPoint | same | C3 | VectorizedPoint | the OpenGL renderer's twin
 ## animations
 # -- base and timing
 Animation | general | C3 | timeline | the base: an animation is a leaf of the timeline with a run time and a rate function. A subclass that overrides `interpolate_mobject` to mutate per frame becomes a traced expression of progress, or a bake
-Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue
+Wait | same | C3 | Wait | a hold of a stated length, one second by default; `stop_condition` is refused, since a package has no frame-by-frame state: end an elastic `Hold()` at a cue; under Manim's frame clock (`Scene(frame_clock="manim")`), a wait with a `stop_condition` that ran F frames is `Wait((F - 0.5) / fps, frozen_frame=False)`
 Add | same | C3 | Add | appears at an instant
 AnimationGroup | same | C3 | AnimationGroup | its members' start offsets and lengths are Manim's, exact in continuous time; members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins
 LaggedStart | same | C3 | LaggedStart | members that animate different objects show Manim's frames; two members on one object compose per property (a fade and a highlight both apply), where Manim's last whole-object write wins

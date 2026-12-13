@@ -1,0 +1,42 @@
+checks 204: found in read_versions.out 196; found with a candidate not yet watched 8; not found 0
+checks by scene, row, phase and status:
+   (other getter) | points 37
+   V10_1 | 1 | C | match 18
+   V10_1 | 1 | N | match 2
+   V10_1 | 1 | O | match 17
+   V10_1 | 1 | Z | match 1
+   V10_1 | 2 | O | match 1
+   V10_1 | 3 | A | match 6
+   V10_1 | 3 | F | match 1
+   V10_1 | 3 | N | match 2
+   V10_1 | 3 | O | match 13
+   V10_2 | 2 | C | match 30
+   V10_2 | 2 | F | match 1
+   V10_2 | 3 | A | match 2
+   V10_2 | 3 | F | match 1
+   V10_2 | 5 | C | match 6
+   V10_3 | 2 | C | match 21
+   V10_3 | 2 | F | match 1
+   V10_3 | 3 | A | match 1
+   V10_3 | 5 | C | match 3
+   V10_4 | 1 | N | match 2
+   V10_4 | 1 | O | match 6
+   V10_4 | 1 | Z | match 1
+   V10_4 | 3 | A | match 7
+   V10_4 | 3 | E | match 2
+   V10_4 | 3 | N | match 4
+   V10_4 | 3 | O | match 8
+   V10_5 | 1 | N | match 3
+   V10_5 | 1 | O | match 8
+   V10_5 | 1 | Z | match 1
+   V10_5 | 3 | A | match 4
+   V10_5 | 7 | A | no candidate (capture) 3
+   V10_5 | 7 | E | no candidate (capture) 3
+   V10_5 | 7 | N | match 3
+   V10_5 | 7 | O | no candidate (capture) 6
+   V10_6 | 1 | O | refused (rule 2) 4
+   V10_6 | 1 | Z | refused (rule 2) 2
+   V10_6 | 3 | A | match 2
+   V10_6 | rule 4 | A | not checked (refused, apart, or rule 6) 2
+   V10_6 | rule 4 | N | not checked (refused, apart, or rule 6) 2
+   V10_6 | rule 4 | O | not checked (refused, apart, or rule 6) 4

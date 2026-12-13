@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
 
 #include "palladion/curve/warp.h"
@@ -66,6 +67,15 @@ bool check_path_ops(const S::ScenePackage& pkg, ir::Diagnostics& d) {
   return ok;
 }
 
+/// A source's spline, and its arc lengths where the mode or the dash reads them (C3 V7's lift 1):
+/// a constant source (a path resource's points, held by the evaluator across frames: Create and
+/// Write on outlines, a dash over a resource) pays Spline::of at prepare, not at every frame its
+/// trim changes.
+struct PathOpsPrep::SourceSpline {
+  curve::Spline spline;
+  std::optional<curve::ArcLengths> lengths;
+};
+
 struct PathOpsPrep::Cache {
   std::mutex mutex;
   std::shared_ptr<const EvaluatedPath> source, result;
@@ -109,21 +119,49 @@ bool prepare_path_ops(const PathOpsSpec& spec, const S::Node& node, bool tracked
 
 namespace {
 
-std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const EvaluatedPath& source, double a, double b,
+/// Whether the operations read the source's arc lengths: an arc-length trim, a pattern, or Manim's
+/// dashes of equal lengths.
+bool needs_lengths(const PathOpsPrep& ops) {
+  return ops.mode == curve::TrimMode::ArcLength || (ops.dash && (!ops.manim || ops.manim_dash.equal_lengths));
+}
+
+using SourceSpline = PathOpsPrep::SourceSpline;
+
+std::shared_ptr<const SourceSpline> spline_of(const PathOpsPrep& ops, const EvaluatedPath& source) {
+  auto out = std::make_shared<SourceSpline>(SourceSpline{curve::Spline::of(curve::PathD{source.verbs, source.points}), {}});
+  if (out->spline.size() && needs_lengths(ops)) out->lengths.emplace(out->spline);
+  return out;
+}
+
+/// `prepared`: the source's spline, or null to make it here.
+std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const EvaluatedPath& source,
+                                            std::shared_ptr<const SourceSpline> prepared, double a, double b,
                                             double offset) {
   auto out = std::make_shared<EvaluatedPath>();
   if (std::isnan(a) || std::isnan(b) || b < a) return out;  // nothing visible, whatever the source
   const bool recount = ops.dash && ops.manim && ops.dash_length > 0;  // the count is the source's
   if (ops.dash && ops.manim && !recount && ops.manim_dash.count == 0) return out;  // no dashes: likewise
   out->complete = source.complete;
-  curve::PathD path{source.verbs, source.points};
-  if (!ops.dash) {
-    curve::PathD t = curve::trim(path, a, b, ops.mode);
+  if (!ops.dash && a <= 0 && b >= 1) {  // curve::trim's whole range: the path itself
+    out->verbs = source.verbs;
+    out->points = source.points;
+    return out;
+  }
+  if (!prepared) prepared = spline_of(ops, source);
+  const curve::Spline& spline = prepared->spline;
+  if (!ops.dash) {  // curve::trim, on the spline made once
+    if (spline.size() == 0) {
+      out->verbs = source.verbs;
+      out->points = source.points;
+      return out;
+    }
+    const auto span = curve::trim_span(spline, prepared->lengths ? &*prepared->lengths : nullptr, a, b, ops.mode);
+    curve::PathD t;
+    spline.extract(span->from, span->to, t);
     out->verbs = std::move(t.verbs);
     out->points = std::move(t.points);
     return out;
   }
-  const curve::Spline spline = curve::Spline::of(path);
   curve::ManimDash manim = ops.manim_dash;
   if (recount) {
     // Manim's DashedLine: from the chord of the path the dashes are laid on, whatever the
@@ -140,10 +178,7 @@ std::shared_ptr<const EvaluatedPath> compute(const PathOpsPrep& ops, const Evalu
     return out;
   }
   std::optional<curve::Span> span;
-  const bool need_lengths = ops.mode == curve::TrimMode::ArcLength || !ops.manim || ops.manim_dash.equal_lengths;
-  std::optional<curve::ArcLengths> lengths;
-  if (need_lengths) lengths.emplace(spline);
-  const curve::ArcLengths* l = lengths ? &*lengths : nullptr;
+  const curve::ArcLengths* l = prepared->lengths ? &*prepared->lengths : nullptr;
   if (!(a <= 0 && b >= 1)) span = curve::trim_span(spline, l, a, b, ops.mode);
   try {
     std::vector<curve::Dash> dashes;
@@ -190,7 +225,14 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
                                 c.source->complete == source.complete)))
       return c.result;
   }
-  auto result = compute(ops, source, a, b, offset);
+  // A prepared source's spline (lift 1): made at prepare, read here unlocked.
+  std::shared_ptr<const SourceSpline> spline;
+  for (const PathOpsPrep::PreparedSource& p : ops.sources)
+    if (p.source == shared) {
+      spline = p.spline;
+      break;
+    }
+  auto result = compute(ops, source, std::move(spline), a, b, offset);
   if (ops.cache) {
     std::lock_guard lock(ops.cache->mutex);
     ops.cache->source = shared;  // immutable: kept, not copied
@@ -198,6 +240,12 @@ std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
     ops.cache->a = a, ops.cache->b = b, ops.cache->offset = offset;
   }
   return result;
+}
+
+void prepare_ops_source(PathOpsPrep& ops, std::shared_ptr<const EvaluatedPath> source) {
+  if (!ops.any || !source) return;
+  auto spline = spline_of(ops, *source);
+  ops.sources.push_back({std::move(source), std::move(spline)});
 }
 
 EvaluatedPath evaluated_path(const S::PathData& data) {
