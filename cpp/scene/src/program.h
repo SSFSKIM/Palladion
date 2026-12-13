@@ -348,6 +348,13 @@ struct OpenedScene::Impl {
   /// no read node, whose transform and paint steps run only where something other than what the
   /// header carries varies. Empty: none (readers.h reads every node's).
   std::vector<char> inexact;
+  /// D19: the kept stretches of the walk's owned nodes (Node and Check items of inexact nodes that
+  /// draw and have no resident records, consecutive in the walk, at most kStretch to a stretch):
+  /// per node its stretch, or kNoStretch; stretch g is stretch_nodes[stretch_starts[g],
+  /// stretch_starts[g + 1]). A worker keeps the maximum of their `q` (Kept::node_stretches).
+  static constexpr std::uint32_t kNoStretch = ~std::uint32_t(0);
+  std::vector<std::uint32_t> node_stretch;
+  std::vector<std::uint32_t> stretch_starts, stretch_nodes;
 
   /// D6: per node, its place in a worker scene's own nodes (a node with a step that can vary), or
   /// -1, read from the resident scene; and the nodes a worker scene owns, in place order. Shared by

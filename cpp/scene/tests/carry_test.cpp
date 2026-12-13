@@ -533,8 +533,8 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
       }
       const WorkerCounts& c = w.counts();
       // Which test decided: the pan's stretches certify the plot's neighbours; a draw own by range is
-      // written from its exact world; under a varying Opacity the nodes are owned and each one's own
-      // bound certifies it.
+      // written from its exact world; under a varying Opacity the nodes are owned, and their kept
+      // records are certified by the stretches of owned nodes.
       switch (row) {
         case Row::CutAndLattice:
           EXPECT_GT(c.stretches_certified, 0u) << name;
@@ -546,7 +546,8 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
           EXPECT_EQ(c.exact_written, c.own_by_range) << name;
           break;
         case Row::OpacityAbove:
-          EXPECT_GT(c.node_bound_certified, 0u) << name;
+          EXPECT_GT(c.stretches_certified, 0u) << name;
+          EXPECT_EQ(c.node_bound_tests, 0u) << name;
           EXPECT_EQ(c.exact_written, 0u) << name;
           break;
       }
@@ -696,6 +697,50 @@ TEST(SceneCarry, AStrokePastTheSwitchIsDrawnWhereOnlyItsReachMeetsTheView) {
     EXPECT_TRUE(v.front().places[0].empty()) << steps;  // culled: its reach is short of the view
     EXPECT_EQ(v.back().places[0], std::vector<Place>{Place::Own}) << steps;
     EXPECT_GT(sum(v).exact_written, 0u) << steps;
+  }
+}
+
+/// A large subtree under the view group that moved early (its group's Translation over frames 0 to 2)
+/// and then settles under a pan that goes on: its nodes are owned for the whole run, and once their
+/// records are kept the switch is decided per kept stretch of them, not node by node (property 4);
+/// with the stretch bound off, each node is tested on its own bound.
+TEST(SceneCarry, ASettledOwnedSubtreeIsDecidedByItsStretchUnderAPan) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({0.8, -0.4, 0}));
+  const auto moved = s.group(view);
+  s.tween(moved, P::Translation, span(0, 2), constant({0, 0, 0}), constant({0.3, 0.2, 0}));
+  constexpr std::uint32_t kSquares = 200;
+  for (std::uint32_t k = 0; k < kSquares; ++k) {
+    const auto q = s.path(moved, unit_square());
+    styled(s, q, 0.01);
+    s.base(q, P::Scale, constant({0.02, 0.02, 1}));
+    s.base(q, P::Translation, constant({0.05 * (k % 20) - 0.5, 0.05 * (k / 20) - 0.25, 0}));
+  }
+  span.finish(12);
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  expect_same("settled-subtree", *built);
+  for (const bool bound : {true, false}) {
+    WorkerOptions wo;
+    wo.stretch_bound = bound;
+    for (std::uint32_t steps : {1u, 8u}) {
+      const auto v = run(*built, steps, frames(12), {}, wo);
+      for (std::size_t f = 4; f < v.size(); ++f) {  // settled: the records kept, the camera moving
+        const WorkerCounts& d = v[f].d;
+        EXPECT_EQ(d.records_made, 0u) << bound << " " << steps << " frame " << f;
+        EXPECT_EQ(d.exact_tests, 0u) << bound << " " << steps << " frame " << f;
+        if (bound) {
+          EXPECT_EQ(d.node_bound_tests, 0u) << steps << " frame " << f;
+          EXPECT_EQ(d.stretches_certified, steps) << steps << " frame " << f;  // one stretch a step
+        } else {
+          EXPECT_EQ(d.node_bound_tests, std::uint64_t(kSquares) * steps) << steps << " frame " << f;
+          EXPECT_EQ(d.stretches_certified, 0u) << steps << " frame " << f;
+        }
+      }
+    }
   }
 }
 

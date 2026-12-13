@@ -11,6 +11,7 @@
 // (D17, the list in `Kept`); and the generators (the narrowing to float32 with the cut to the
 // view, a lattice's lines) go through the worker's memos (D7).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <memory>
 #include <optional>
@@ -91,6 +92,16 @@ struct Kept {
     eval::Mat4 map{};
   };
   std::vector<Node> nodes;          // by OpenedScene::Impl::draw_slot
+  /// D19, by OpenedScene::Impl's stretch of owned nodes: the maximum of its members' `q` over the
+  /// plain forms now kept (made again once a member's is written again), and its bound's answer at
+  /// the advance it was last taken.
+  struct NodeStretch {
+    std::array<double, 4> q{};
+    bool valid = false;
+    bool certified = false;
+    std::uint64_t tested_at = ~std::uint64_t(0);
+  };
+  std::vector<NodeStretch> node_stretches;
   std::vector<char> dirty;          // by draw_slot
   /// By draw_slot: a draw in view whose transform or paint step ran (Impl::moves_only), its
   /// records kept unless what they read changed since made_at (Writer::still_holds).

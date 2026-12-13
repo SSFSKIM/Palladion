@@ -346,6 +346,28 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
       flush(run_at);
       sg.walk_end = std::uint32_t(o.walk.size());
     }
+    // D19: the walk's owned nodes that are not exact, in stretches of consecutive items, so a
+    // worker decides K5.d's switch for their kept records by one bound per stretch.
+    if (!o.inexact.empty()) {
+      o.node_stretch.assign(count, Impl::kNoStretch);
+      o.stretch_starts.push_back(0);
+      auto close = [&] {
+        if (o.stretch_nodes.size() > o.stretch_starts.back()) o.stretch_starts.push_back(std::uint32_t(o.stretch_nodes.size()));
+      };
+      for (const Impl::Walk& w : o.walk) {
+        const eval::NodePrep& p = e.nodes[w.index];
+        const bool member = w.kind != Impl::Walk::Kind::Run && o.inexact[w.index] && !o.record_resident[w.index] &&
+                            p.draws_2d() && p.embedding == schema::Embedding::Screen;
+        if (!member) {
+          close();
+          continue;
+        }
+        if (o.stretch_nodes.size() - o.stretch_starts.back() == detail::kStretch) close();
+        o.node_stretch[w.index] = std::uint32_t(o.stretch_starts.size() - 1);
+        o.stretch_nodes.push_back(w.index);
+      }
+      close();
+    }
   }
   // D6: a worker scene owns the nodes a step that can vary writes, and reads every other node
   // from the resident scene.
