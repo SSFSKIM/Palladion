@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <numbers>
 #include <set>
 #include <string_view>
@@ -520,6 +521,27 @@ TEST(SceneCorpus, AStepTrailInViewUnderAPanningCamera) {
       for (const auto& [start, stop] : clips) overlaps = overlaps || (start <= f && f <= stop);
       EXPECT_EQ(w.counts().records_made > made, overlaps) << "frame " << f << " at " << steps;
     }
+  }
+}
+
+/// The trail fixtures as packages, for `pld-scene verify` on a build host: keep 3 and keep 0, past
+/// the switch, and in view under a pan. PLD_TRAIL_WRITE names the directory.
+TEST(SceneCorpus, DISABLED_WriteTrailPackages) {
+  const char* dir = std::getenv("PLD_TRAIL_WRITE");
+  ASSERT_TRUE(dir) << "PLD_TRAIL_WRITE names the directory the packages are written to";
+  const std::pair<const char*, std::unique_ptr<Built>> made[] = {
+      {"step_trail_keep3", trailed(3)},
+      {"step_trail_keep0", trailed(0)},
+      {"step_trail_past_switch", trailed(3, nullptr, true)},
+      {"step_trail_pan", trailed(3, nullptr, false, true)}};
+  for (const auto& [name, b] : made) {
+    ASSERT_TRUE(b) << name;
+    const std::string path = std::string(dir) + "/" + name + ".pldn";
+    std::FILE* f = std::fopen(path.c_str(), "wb");
+    ASSERT_TRUE(f) << path;
+    ASSERT_EQ(std::fwrite(b->file.data(), 1, b->file.size(), f), b->file.size());
+    std::fclose(f);
+    std::printf("%s: %zu bytes\n", path.c_str(), b->file.size());
   }
 }
 
