@@ -457,9 +457,10 @@ TEST(SceneCarry, TheReadersUnderTheSDKsCamera) {
 /// The list's rows the other fixtures leave out, each under a view group that pans (sparse_test, the
 /// readers fixture above, generators_test's lattice under a zoom and corpus_test's unresolved plot
 /// under a pan cover the rest): a clipped plot whose cut follows the pan beside a lattice; a draw
-/// own by range from its record (stroke scales of 1e-200 below the group) under an in-range header;
-/// the same under a header out of range (the group's StrokeScale reaching 0); and a group's Opacity
-/// animated above the view group, which owns every node under it.
+/// own by range from its record (scales of 2^460 and 2^-460 below the group, past the record's
+/// budget of 2^448, its world ordinary) under an in-range header; draws own by range under a header
+/// out of range (the group's StrokeScale reaching 0); and a group's Opacity animated above the view
+/// group, which owns every node under it.
 TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
   enum class Row { CutAndLattice, RecordRange, HeaderRange, OpacityAbove };
   for (Row row : {Row::CutAndLattice, Row::RecordRange, Row::HeaderRange, Row::OpacityAbove}) {
@@ -478,7 +479,6 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
       s.tween(view, P::StrokeScale, span(3, 2), constant({1}), constant({0}));
       s.tween(view, P::StrokeScale, span(8, 2), constant({0}), constant({1}));
     }
-    if (row == Row::RecordRange) s.base(view, P::StrokeScale, constant({1e200}));
     if (row == Row::CutAndLattice) {
       const E x = s.b.param(0);
       styled(s, s.curve(s.group(view), x * 5000.0, sin(x * 9.0), -1, 1), 0.04, 0);  // stroked only: cut to the view
@@ -502,10 +502,10 @@ TEST(SceneCarry, TheListsOtherRowsUnderAPanningViewGroup) {
       s.base(lattice, P::StrokeOpacity, constant({0.8}));
     }
     const auto mid = s.group(view);
-    if (row == Row::RecordRange) s.base(mid, P::StrokeScale, constant({1e-200}));
+    if (row == Row::RecordRange) s.base(mid, P::Scale, constant({0x1p460, 0x1p460, 1}));
     const auto sq = s.path(mid, unit_square());
-    styled(s, sq, row == Row::RecordRange ? 1e200 : 0.05);
-    if (row == Row::RecordRange) s.base(sq, P::StrokeScale, constant({1e-200}));
+    styled(s, sq, 0.05);
+    if (row == Row::RecordRange) s.base(sq, P::Scale, constant({0x1p-460, 0x1p-460, 1}));
     styled(s, s.path(view, unit_square()), 0.03);
     span.finish(12);
     auto built = build(s);
