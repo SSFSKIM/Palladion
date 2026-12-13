@@ -1,0 +1,8 @@
+load 9.56
+{"arm": "sampled", "frames": 60, "middle_frame_points": [402], "middle_points_sha": [5569445522820811805]}
+{"arm": "resource_lines", "frames": 60, "middle_frame_points": [402], "middle_points_sha": [-6389017536476798626]}
+{"arm": "sampled", "steps": 1, "frames": 59, "per_frame_ms": 0.0383, "per_run_ms": [0.0395, 0.0386, 0.0383, 0.0391, 0.0381, 0.0379, 0.0376, 0.0372, 0.0418], "loadavg": 9.56005859375}
+{"arm": "resource_lines", "steps": 1, "frames": 59, "per_frame_ms": 0.0256, "per_run_ms": [0.0261, 0.026, 0.0241, 0.0251, 0.0251, 0.0252, 0.0226, 0.0262, 0.0274], "loadavg": 9.56005859375}
+{"arm": "sampled", "steps": 8, "frames": 59, "per_frame_ms": 0.2046, "per_run_ms": [0.204, 0.2006, 0.2034, 0.2051, 0.2059, 0.2061, 0.205, 0.2028, 0.2026], "loadavg": 9.56005859375}
+{"arm": "resource_lines", "steps": 8, "frames": 59, "per_frame_ms": 0.12, "per_run_ms": [0.1153, 0.1238, 0.1191, 0.1234, 0.1144, 0.1206, 0.1191, 0.1281, 0.1271], "loadavg": 9.56005859375}
+{"lock": "<measure lock>", "loadavg": [9.56005859375, 8.2490234375, 13.42578125]}
