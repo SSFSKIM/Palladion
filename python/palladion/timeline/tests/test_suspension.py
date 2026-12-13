@@ -571,8 +571,8 @@ def test_stepped_after_the_freeze_has_planned_is_an_internal_error(monkeypatch) 
 
 
 # -- a nested group's explicit `group=`, as the release builds an AnimationGroup's group --------
-# The release's runs: ~/.local/share/palladion-c3/v3/scratch/unsequenced/release1v.py and release2.py
-# (Manim CE 0.20.1, 10 fps, the updater's calls on the object itself). An AnimationGroup with no
+# The release's runs: docs/doperpowers/ledgers/2026-12-12-p1-c3-v3-nested-group-runs/ (nested_succession.out,
+# nested_group.out: Manim CE 0.20.1, 10 fps, the updater's calls on the object itself). An AnimationGroup with no
 # `group=` suspends Group(member.mobject for each non-introducing member), and a nested group's
 # `mobject` is its own group, `group=` included; a Succession's `begin` suspends nothing itself.
 def _nested_play(inner, **outer):
@@ -607,7 +607,7 @@ def _held(monkeypatch, s, node) -> tuple[list, list]:
 
 
 def test_a_nested_successions_group_is_suspended_over_the_outer_groups_play(monkeypatch, needs_solver) -> None:
-    """release1v.py "plain": `d`'s updater runs with a nonzero step on frames 1-4 and 16-19 only,
+    """nested_succession.out "plain": `d`'s updater runs with a nonzero step on frames 1-4 and 16-19 only,
     with zero steps at 0, 5, 15 and 20: the outer group suspends `d`, the Succession's group,
     over frames 5 to 15. The freeze holds each followed property of `d` over one span whose
     frames are 5 and 15, and `suspenders` names the outer group."""
@@ -624,7 +624,7 @@ def test_a_nested_successions_group_is_suspended_over_the_outer_groups_play(monk
 
 def test_a_nested_animation_groups_group_replaces_its_members_in_the_outer_groups_family(monkeypatch,
                                                                                       needs_solver) -> None:
-    """release2.py "plain": with `AnimationGroup(AnimationGroup(MoveAlongPath(x, path), group=y))`,
+    """nested_group.out "plain": with `AnimationGroup(AnimationGroup(MoveAlongPath(x, path), group=y))`,
     `y`'s updater runs on frames 1-4 and 16-19 only (suspended over 5 to 15) and `x`'s on every
     frame 1-19 (MoveAlongPath does not suspend, and `x` is not in the outer group's group, which
     is Group(y)). The freeze holds `y` over frames 5 to 15 and holds nothing of `x`."""
@@ -665,7 +665,7 @@ def _KwSuccession(*a, **k):
 @pytest.mark.parametrize(("inner_on", "outer_on", "held"), [
     (True, True, True), (False, True, True), (True, False, False), (False, False, False)])
 def test_a_nested_successions_group_follows_the_outer_groups_suspension_alone(inner_on, outer_on, held) -> None:
-    """release1v.py: `d` is suspended over 5 to 15 in "plain" and "inner_off", and runs on every
+    """nested_succession.out: `d` is suspended over 5 to 15 in "plain" and "inner_off", and runs on every
     frame in "outer_off" and "both_off" (Succession.begin suspends nothing of its own)."""
     d = square()
     inner = _KwSuccession(TL.Wait(1), group=d, suspend_mobject_updating=inner_on)
@@ -681,7 +681,7 @@ def test_a_nested_successions_group_follows_the_outer_groups_suspension_alone(in
     (False, False, False, False, False)])  # "inner_outer_off"
 def test_a_nested_animation_groups_group_against_the_releases_suspension_flags(leaf_on, inner_on, outer_on,
                                                                               x_held, y_held) -> None:
-    """release2.py's five variants: which of `x` and `y` the outer group's play suspends."""
+    """nested_group.out's five variants: which of `x` and `y` the outer group's play suspends."""
     from palladion.animation.movement import MoveAlongPath
 
     x, y, path = square(), square(at=(2.0, 0.0)), square(at=(0.0, 2.0))
