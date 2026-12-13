@@ -3,6 +3,7 @@
 // lost completion signal, which the watchdog ends by aborting its own process, in a child); timestamps bracket the work
 // between them; the pipeline cache reloads across processes.
 #include "battery.h"
+#include "reload_cache.h"
 
 #include <chrono>
 #include <csignal>
@@ -468,43 +469,15 @@ TEST(Timestamps, ACommandBufferNeverCommittedIsNotReused) {
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
-// The pipeline cache across processes: a child makes the battery's pipelines with a cache directory and reports its
-// hits and misses and what making them cost (testkit::CacheStats); the second child finds them all, and the third as
-// many as the second (a hit survives the second's rewrite of the cache). A fourth, run after the first, makes the same
-// pipelines with the cache off (PALLADION_GPU_CACHE_DIR empty): beside the first, what the cache costs a process that
-// misses, in its creations and in its close (where the cache is written). On Metal only under API validation (shader
-// validation instruments pipelines, and an archive of instrumented ones does not load again: the script runs this
-// case so).
-TEST(Child, MakePipelines) {
-    const char* v = std::getenv("PALLADION_GPU_CHILD");
-    if (!v || std::string(v) != "cache") GTEST_SKIP() << "run by PipelineCache.ReloadsAcrossProcesses";
-    DeviceOptions o = testkit::options();
-    const char* dir = std::getenv("PALLADION_GPU_CACHE_DIR");
-    o.pipelineCache = dir ? dir : "";
-    std::chrono::steady_clock::time_point closing;
-    {
-        PLD_GPU_OPEN(d, o);
-        const auto t0 = std::chrono::steady_clock::now();
-        Kernels k(*d);
-        for (const char* e : {"csWrite", "csScaleAdd"}) ASSERT_TRUE(k.compute(shaders::basics(), e));
-        for (const char* e : {"csPointers", "csBump"}) ASSERT_TRUE(k.compute(shaders::forms(), e));
-        ASSERT_TRUE(k.render(shaders::basics(), "vsFull", "fsValue", Format::R32Uint));
-        const double wallMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
-        const auto s = testkit::pipelineCacheStats(*d);
-        std::printf("pipeline-cache hits %llu misses %llu; wall %.2f ms; front ends %llu, %.2f ms; builds hit %llu, "
-                    "%.2f ms, missed %llu, %.2f ms; archive lookups %llu, %.2f ms; driver %.2f ms\n",
-                    (unsigned long long)s.hits, (unsigned long long)s.misses, wallMs, (unsigned long long)s.frontEnds,
-                    s.frontEndNs / 1e6, (unsigned long long)s.hitBuilds, s.hitBuildNs / 1e6,
-                    (unsigned long long)s.missBuilds, s.missBuildNs / 1e6, (unsigned long long)s.archiveLookups,
-                    s.archiveLookupNs / 1e6, s.driverNs / 1e6);
-        EXPECT_EQ(s.hitBuilds + s.missBuilds, 5u) << "one pipeline-state creation per pipeline";
-        EXPECT_TRUE(testkit::noErrors(*d));
-        closing = std::chrono::steady_clock::now();
-    }  // the cache is written as the device closes
-    std::printf("pipeline-cache close %.2f ms\n",
-                std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - closing).count());
-}
-
+// The pipeline cache across processes: a child (reload_child.cpp) makes the battery's pipelines with a cache directory
+// and reports its hits and misses and what making them cost (testkit::CacheStats); the second child finds them all, and
+// the third as many as the second (a hit survives the second's rewrite of the cache). A fourth, run after the first,
+// makes the same pipelines with the cache off (PALLADION_GPU_CACHE_DIR empty): beside the first, what the cache costs a
+// process that misses, in its creations and in its close (where the cache is written). On Metal the child runs under a
+// bundle identifier of its own, whose folder of Apple's caches is emptied before the first process (reload_cache.h's
+// checked removal; how many entries it held is printed), so the first and fourth start from a known cold state; and
+// only under API validation (shader validation instruments pipelines, and an archive of instrumented ones does not load
+// again: the script runs this case so).
 TEST(PipelineCache, ReloadsAcrossProcesses) {
     if (std::getenv("PALLADION_GPU_CHILD")) GTEST_SKIP() << "in a child";
     if (testkit::executor() == "metal" && std::getenv("MTL_SHADER_VALIDATION") &&
@@ -518,14 +491,23 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     const std::string dir = scratchDir() + "/pipeline-cache";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir);
+    const std::filesystem::path child =
+        std::filesystem::path(::testing::internal::GetArgvs()[0]).parent_path() / "pld-gpu-reload-child";
+    ASSERT_TRUE(std::filesystem::exists(child)) << "the reload child is built beside this binary";
+    std::string folder = "not Metal's: no folder of Apple's emptied";
+    if (testkit::executor() == "metal") {
+        const battery::FolderEmptied e = battery::emptyCacheFolder(battery::userCacheRoot(), battery::kReloadChildIdentifier);
+        ASSERT_TRUE(e.ok) << "the reload child's cache folder: " << e.refusal;
+        folder = e.existed ? "held " + std::to_string(e.entries) + " entries, emptied" : "absent";
+    }
     // Runs 0 to 2 with the cache, in order; run 3, the cache off, comes after run 0 (so it finds what run 0 left in
     // the system's own caches, as runs 1 and 2 do).
     uint64_t hits[4] = {}, misses[4] = {};
     std::string lines[4];
     for (int run : {0, 3, 1, 2}) {
         const std::string log = scratchDir() + "/pipeline-cache-" + std::to_string(run) + ".log";
-        const int status = runChild("Child.MakePipelines", "cache", log, std::chrono::seconds(120),
-                                    {"PALLADION_GPU_CACHE_DIR=" + (run == 3 ? std::string() : dir)});
+        const int status = runProgram({child.string()}, log, std::chrono::seconds(120),
+                                      {"PALLADION_GPU_CACHE_DIR=" + (run == 3 ? std::string() : dir)});
         const std::string out = slurp(log);
         ASSERT_TRUE(status >= 0 && WIFEXITED(status) && WEXITSTATUS(status) == 0) << out;
         unsigned long long h = 0, m = 0;
@@ -537,6 +519,8 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
         if (const size_t c = out.find("pipeline-cache close"); c != std::string::npos)
             lines[run] += "; " + out.substr(c + 15, out.find('\n', c) - c - 15);
     }
+    std::printf("[gpu-battery] %s: the reload child's own cache folder of Apple's, before process 1: %s\n",
+                testkit::executor().c_str(), folder.c_str());
     for (int run = 0; run < 3; ++run) {
         std::printf("[gpu-battery] %s: pipeline cache, process %d: %s\n", testkit::executor().c_str(), run + 1,
                     lines[run].c_str());

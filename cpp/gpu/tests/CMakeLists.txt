@@ -34,7 +34,8 @@ set(_pld_gpu_battery_m3 battery/products_test.cpp battery/frames_test.cpp batter
   battery/refusal_test.cpp battery/errors_test.cpp battery/encoder_cost_test.cpp)
 add_executable(pld_gpu_battery
   battery/basics_test.cpp battery/differential.cpp battery/differential_test.cpp battery/mutations_test.cpp battery/assumptions_test.cpp
-  battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/hang_test.cpp battery/sched_test.cpp
+  battery/hang_rule_test.cpp battery/validation_test.cpp battery/submission_test.cpp battery/reload_cache.cpp
+  battery/hang_test.cpp battery/sched_test.cpp
   ${_pld_gpu_battery_m3} "${_classic_h}")
 target_include_directories(pld_gpu_battery PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/battery/include")
 # Vulkan structures are initialised as {sType} with the rest zeroed.
@@ -72,6 +73,39 @@ if(APPLE)
     VERBATIM)
   add_dependencies(pld_gpu_battery pld-gpu-archive-child)
 endif()
+
+# The reload child: PipelineCache.ReloadsAcrossProcesses's processes. On macOS under a bundle identifier of its own
+# (reload_cache.h's kReloadChildIdentifier, used by nothing else), whose folder of Apple's caches the case empties
+# before its first process by the checked removal, so the cold figure starts from a known state. Beside the battery.
+add_executable(pld-gpu-reload-child battery/reload_child.cpp)
+target_compile_options(pld-gpu-reload-child PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
+target_link_libraries(pld-gpu-reload-child PRIVATE pld_gpu_testkit pld_gpu_battery_shaders)
+if(APPLE)
+  set(_pld_reload_plist "${CMAKE_CURRENT_BINARY_DIR}/pld-gpu-reload-child.plist")
+  file(WRITE "${_pld_reload_plist}" [=[<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleIdentifier</key>
+  <string>org.palladion.gpu-reload-child</string>
+  <key>CFBundleName</key>
+  <string>pld-gpu-reload-child</string>
+  <key>CFBundleInfoDictionaryVersion</key>
+  <string>6.0</string>
+</dict>
+</plist>
+]=])
+  target_link_options(pld-gpu-reload-child PRIVATE "LINKER:-sectcreate,__TEXT,__info_plist,${_pld_reload_plist}")
+  set_target_properties(pld-gpu-reload-child PROPERTIES LINK_DEPENDS "${_pld_reload_plist}")
+  add_custom_command(TARGET pld-gpu-reload-child POST_BUILD
+    COMMAND codesign --force --sign - --identifier org.palladion.gpu-reload-child "$<TARGET_FILE:pld-gpu-reload-child>"
+    VERBATIM)
+endif()
+add_dependencies(pld_gpu_battery pld-gpu-reload-child)
+
+# The reload child's checked removal on a stand-in cache root (no device, no Apple cache).
+pld_test(pld_gpu_reload_cache_test SOURCES battery/reload_cache_test.cpp battery/reload_cache.cpp DEPS pld_gpu)
+target_compile_options(pld_gpu_reload_cache_test PRIVATE ${_pld_gpu_prefix_map})
 
 # run_battery.sh's executor selection, with a stand-in binary (no GPU).
 add_test(NAME pld_gpu_run_battery_test COMMAND bash "${_t}/../testkit/run_battery_test.sh")
