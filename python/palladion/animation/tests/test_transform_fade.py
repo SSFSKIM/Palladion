@@ -455,9 +455,16 @@ def test_an_equation_part_off_screen_is_introduced_alone_at_the_clean_up(cls_nam
         assert _at_end(m, clips[0].interval), key
     x = m.node("x")
     assert m.base[(x, vis)] == (0.0,) and not m.clips(x, vis)
+    # above the triangle once on: a rank step where the play ends, or none where its rank before
+    # the timeline already puts it above (the model's order writer, C3 AD17 stage C)
     placed = m.clips(m.node("own"), z)
-    assert len(placed) == 1 and _at_end(m, placed[0].interval)
-    assert placed[0].end[0] > m.base[(m.node("o"), z)][0]
+    assert len(placed) <= 1 and all(_at_end(m, c.interval) for c in placed)
+
+    def last(key):  # the rank written last: the latest boundary's
+        clips = m.clips(m.node(key), z)
+        return (clips[-1].end if clips else m.base[(m.node(key), z)])[0]
+
+    assert last("own") > last("o")
 
 
 @pytest.mark.parametrize("cls_name, kind", TYPESET, ids=[f"{c}-{k}" for c, k in TYPESET])
