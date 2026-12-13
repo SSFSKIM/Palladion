@@ -524,6 +524,47 @@ TEST(ExternalStep, AnUndeclaredReadIsHeldToRefusal1) {
       << messages(r.d);
 }
 
+TEST(ExternalStep, AFramedBoxQueryAgreesWithTheDeclaredReadUnderATranslationOutOfRange) {
+  // reads_test's curve under a translation that leaves the range after frame 0 (its world's
+  // linear columns not finite), scaled 64 by the view: its box in the view's coordinates follows
+  // the stretch a box read in a frame gives (in_framed_box), declared or queried.
+  auto run = [](bool declare) {
+    CutScene s;
+    auto& p = s.f.s;
+    const auto top = p.group();
+    p.base(top, P::Translation, expr({(p.b.time() * 1e308 * 1e308).id, p.b.constant(0).id, p.b.constant(0).id}));
+    const auto view = p.group(top);
+    p.base(view, P::Scale, constant({64, 64, 1}));
+    const E t = p.b.param(0);
+    const auto plot = p.curve(view, t, sin(t * 37.0), 0, 2);
+    std::vector<ReadKey> keys;
+    for (std::uint32_t c = 0; c < 6; ++c) keys.push_back({plot, S::ReadChannel::PointsBox, P::Translation, c, view});
+    if (declare)
+      for (const ReadKey& k : keys) s.f.declare(k);
+    std::vector<double> got;
+    Fake fake;
+    fake.answer = [&](const StepRequest& r, StepQuery& q) -> std::optional<StepReply> {
+      if (r.frame != 3) return std::nullopt;
+      // Its world box first, which runs its geometry in that state before the framed read
+      // marks it: the framed read's value is then taken from the geometry run again.
+      q.query({plot, S::ReadChannel::PointsBox, P::Translation, 0, 0xFFFFFFFFu}, ReadState::Shown);
+      for (const ReadKey& k : keys) got.push_back(q.query(k, ReadState::Shown).value_or(-1));
+      return std::nullopt;
+    };
+    Stage r;
+    r.go(s.f, Marks(s.hb), fake);
+    EXPECT_EQ(r.o.kind, ExternalOutcome::Kind::Baked) << messages(r.d);
+    // The flag itself, as the declared read sets it (its stretch is the value's, above).
+    EXPECT_TRUE(impl_of(*r.e).framed_box(plot));
+    EXPECT_EQ(impl_of(*r.e).nodes[plot].in_framed_box, declare);
+    return got;
+  };
+  const std::vector<double> declared = run(true), queried = run(false);
+  ASSERT_EQ(declared.size(), 6u);
+  ASSERT_EQ(queried.size(), 6u);
+  for (std::size_t i = 0; i < 6; ++i) EXPECT_TRUE(same_bits(declared[i], queried[i])) << i;
+}
+
 TEST(ExternalStep, AQueryIsHeldToTheRulesADeclaredReadIs) {
   // validate_expressions' rules (read_rule): a Choice only of a Glyph (how 0); under the view
   // group, a World read of a node under it unframed (1), a box of a node holding it (2); the same

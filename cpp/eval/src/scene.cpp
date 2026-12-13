@@ -612,13 +612,9 @@ bool Preparer::run(std::span<const double> inputs) {
       if (box || (e.channel() == S::ReadChannel::World && e.frame() != kWorldFrame))
         e_.read_groups[{e.node(), e.channel(), e.frame()}].push_back(r);
       if (box && e.frame() != kWorldFrame)
-        for (std::vector<std::uint32_t> stack{e.node()}; !stack.empty();) {
-          const std::uint32_t m = stack.back();
-          stack.pop_back();
-          if (e_.nodes[m].in_framed_box) continue;  // its subtree is marked
-          e_.nodes[m].in_framed_box = true;
-          stack.insert(stack.end(), e_.children[m].begin(), e_.children[m].end());
-        }
+        mark_framed_subtree(
+            e.node(), e_.children, [&](std::uint32_t m) { return e_.nodes[m].in_framed_box; },
+            [&](std::uint32_t m) { e_.nodes[m].in_framed_box = true; });
     }
 
   bool three_d = false;
@@ -1665,6 +1661,13 @@ std::array<double, 6> SceneEvaluator::Impl::read_box(const ReadEntry& e, const S
           : [&](std::uint32_t m) -> const Mat4& { return relative(scene, m, e.frame, activation); });
 }
 
+bool SceneEvaluator::Impl::mark_query_framed_box(std::uint32_t node) const {
+  if (query_framed_box.empty()) query_framed_box.assign(nodes.size(), 0);
+  return mark_framed_subtree(
+      node, children, [&](std::uint32_t m) { return framed_box(m); },
+      [&](std::uint32_t m) { query_framed_box[m] = 1; });
+}
+
 double SceneEvaluator::Impl::read_value(const ReadEntry& e, const StepScene& scene,
                                         const Activation& activation) const {
   switch (e.channel) {
@@ -1807,7 +1810,7 @@ void SceneEvaluator::Impl::run_geometry(const StepScene& scene, std::uint32_t i,
     // world x, y and z (a card turned about X stretches the curve along Z).
     const double z = p.embedding == S::Embedding::Screen ? 0.0 : 1.0;
     Mat4 linear = n.world;
-    if (p.in_framed_box &&
+    if (framed_box(i) &&
         (!std::isfinite(linear[0]) || !std::isfinite(linear[1]) || !std::isfinite(linear[2]) ||
          !std::isfinite(linear[4]) || !std::isfinite(linear[5]) || !std::isfinite(linear[6]))) {
       // A translation that is not finite makes the world product's translation * 0 NaN

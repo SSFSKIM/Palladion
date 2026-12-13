@@ -103,6 +103,7 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
     return out;
   }
   const ClipGraph& graph = *e.clip_graph;
+  e.query_framed_box.clear();  // this stage's queries mark it afresh
   const std::int64_t F = e.grid.frame_start(1);
   std::uint64_t steps_run = 0;
   auto internal = [&](const StepClipPlan& p, std::string why) {
@@ -551,6 +552,11 @@ ExternalOutcome run_external_steps(const SceneEvaluator& evaluator, std::span<co
               a.positions.push_back(graph.steps().position[dep]);
             std::sort(a.positions.begin(), a.positions.end());
             a.positions.erase(std::unique(a.positions.begin(), a.positions.end()), a.positions.end());
+            // A box read in a frame marks its subtree as a declared one does (in_framed_box): what
+            // the states computed before it is computed again under the marks.
+            const bool box = key.channel == S::ReadChannel::AnchorBox || key.channel == S::ReadChannel::PointsBox;
+            if (box && key.frame != kWorldFrame && e.mark_query_framed_box(key.node))
+              for (StateScene& sc : scenes) sc.frame = std::numeric_limits<std::int64_t>::min();
             r = declared_reads + std::uint32_t(adhoc.size());
             adhoc.push_back(std::move(a));
             adhoc_of.emplace(tag, std::uint32_t(r));
