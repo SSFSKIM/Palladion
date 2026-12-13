@@ -300,7 +300,9 @@ std::string summary(const VerifyResult& r) {
          "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
          std::to_string(r.narrow.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
          std::to_string(r.lattice.misses) + ", composed values " + std::to_string(r.composed_values) +
-         " (largest " + std::to_string(r.largest_composed_ratio) + " of the bound), largest worker state " + std::to_string(r.max_state_bytes) + " bytes)";
+         " (largest " + std::to_string(r.largest_composed_ratio) + " of the bound" +
+         (r.largest_composed_at.empty() ? std::string() : ", at " + r.largest_composed_at) + "), largest worker state " +
+         std::to_string(r.max_state_bytes) + " bytes)";
 }
 
 std::optional<SheetResult> contact_sheet(std::span<const std::uint8_t> package, std::uint32_t frames,
