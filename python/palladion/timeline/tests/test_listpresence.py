@@ -62,6 +62,20 @@ def _verdicts(case) -> LP.Verdicts:
 @pytest.fixture(scope="module")
 def built():
     """Every case's wire on each arm (None where the SDK refuses it), and the model's verdicts."""
+    return _built()
+
+
+@pytest.fixture(scope="module")
+def built_windows():
+    """`built` on the windows route (the solver hidden: the model orders by the tree's windows)."""
+    from palladion.timeline import solve
+
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setattr(solve, "tool", lambda: None)
+        return _built()
+
+
+def _built() -> dict:
     out = {}
     for name, case in LD.cases().items():
         try:
@@ -93,7 +107,9 @@ def test_every_case_the_model_decides_draws_manims_record_at_every_boundary(buil
     assert wrong == {}
 
 
-def test_every_case_the_model_decides_builds_and_draws_manims_record(built, pld_ir) -> None:
+def test_every_case_the_model_decides_builds_and_draws_manims_record(built_windows, pld_ir) -> None:
+    """On the windows route (its solved twin is `test_solved_twins`')."""
+    built = built_windows
     tmp = pld_ir.tmp
 
     def build(wire: bytes) -> bool:
@@ -228,7 +244,7 @@ def test_every_class_on_the_table_is_played_by_a_recorded_case_with_manims_lists
     assert left == set(), f"rows no recorded case plays with Manim's lists: {sorted(f'{c.__name__} as {m.__name__}' for c, m in left)}"
 
 
-def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch) -> None:
+def test_an_add_of_no_length_beside_a_longer_animation_is_a_stop(tmp_path, monkeypatch, windows_route) -> None:
     """`rows.json`'s `zero`: Manim plays an `Add` at its default run time of 0 beside a
     longer animation as one play, whose adds come before the `Add`'s set-up; the SDK's
     `Parallel` makes the `Add` a play of its own beside the other's, with no proven order
@@ -615,12 +631,14 @@ def test_a_layout_call_is_a_stop() -> None:
 
 
 @pytest.mark.parametrize("name, stop", [("own0483", "the model stops: "), ("own0789", "two edits with no proven order")])
-def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop) -> None:
+def test_where_manim_raises_or_two_edits_have_no_proven_order_the_model_stops(name, stop, request) -> None:
+    if name == "own0789":  # the windows route's: the solve orders it (`test_solved_twins`)
+        request.getfixturevalue("windows_route")
     v = _verdicts(LD.cases()[name])
     assert v.stop is not None and v.stop.startswith(stop), v.stop
 
 
-def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach() -> None:
+def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach(windows_route) -> None:
     """A native shape: a long Wait beside a Sequential of fades and an anchored Indicate of
     another shape. Nothing proves where the Indicate falls among the fades (an anchor makes
     the Parallel's times the solve's), and either order gives other lists (the Indicate's
@@ -634,7 +652,7 @@ def test_edits_with_no_proven_order_are_a_stop_whatever_they_reach() -> None:
     assert (_stop_of(s) or "").startswith("two edits with no proven order")
 
 
-def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop() -> None:
+def test_two_introductions_of_one_shape_with_no_proven_order_are_a_stop(windows_route) -> None:
     """`FadeIn(a).at(5)` beside `FadeIn(a).at(1)`: authored order is no stand-in for time."""
     s = TL.Scene(fps=30)
     a = P.Square()
@@ -651,7 +669,7 @@ def test_a_wait_needs_no_order_against_edits() -> None:
     assert _stop_of(s) is None
 
 
-def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground() -> None:
+def test_a_wait_beside_edits_is_an_edit_where_the_scene_has_a_foreground(windows_route) -> None:
     """Manim's `Scene.add`, which a Wait's play runs on its empty mobject, takes the
     foreground families out and appends them again, splitting an entry whose family holds
     a foreground mobject: with `f` foreground and `g = VGroup(p, f)`, the Wait's add then
