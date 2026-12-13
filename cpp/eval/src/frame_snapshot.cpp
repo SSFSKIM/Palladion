@@ -669,6 +669,7 @@ class Realizer {
   /// step what it drew at step 0: the same objects (FrameObjects::borrow), the same curves
   /// unresolved at that step's time, and the same K5.d counts, as draws() would give again.
   void overlay(FrameObjects& frame) const {
+    frame.release();  // a section already in `frame` gives its borrowed slots back before it goes
     frame.tree().overlay = std::make_unique<S::OverlaySectionT>();
     S::OverlaySectionT* const o = frame.tree().overlay.get();
     std::vector<std::vector<std::uint8_t>> encodings;
