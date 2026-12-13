@@ -1,0 +1,23 @@
+{
+ "gen0271": {
+  "refused": "ModelStopped"
+ },
+ "own0164": {
+  "refused": "ModelStopped"
+ },
+ "own0257": {
+  "refused": "ModelStopped"
+ },
+ "own0503": {
+  "refused": "ModelStopped"
+ },
+ "own0581": {
+  "refused": "ModelStopped"
+ },
+ "own0833": {
+  "refused": "OrderRefused"
+ },
+ "own0843": {
+  "refused": "OrderRefused"
+ }
+}

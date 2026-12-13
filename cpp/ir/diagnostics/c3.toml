@@ -131,3 +131,10 @@ fix = "Give the plane x_range and y_range."
 severity = "error"
 summary = "A step clip's value is not finite at a frame the build stepped it to (its recurrence overflowed, or divided by zero), or, on a property mixed between frames component by component, its change from the frame before overflows. The message names the clip, the frame (the step of how many), the component, its value and the value before it."
 fix = "Bound the recurrence so that every step stays finite (clamp the value, guard a division, or shorten the clip); the message names the clip and its first frame that is not."
+
+# -- V7, the trail (StepTrail): a step track's history drawn as one polyline.
+
+[TRAIL_SAMPLE_UNREPRESENTABLE]
+severity = "error"
+summary = "A trail's sample lies beyond what float32 holds (a coordinate of magnitude 0x1.ffffffp127 or more, about 3.4e38 units, rounds to infinity when the frame is written), so the trail could not be drawn whole. The message names the trail, its step clip, the frame (the sample of how many) and the component."
+fix = "Keep the traced point within float32's range, about 3.4e38 units in magnitude, at every frame of the trail; the message names the first sample that is not."

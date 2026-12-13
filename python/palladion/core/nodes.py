@@ -771,6 +771,37 @@ class Morph(_Path2D):
         self.rule = {"manim": fb.MorphRule.Manim, "topology": fb.MorphRule.Topology}[rule]
 
 
+class StepTrail(_Path2D):
+    """The path a stepped property has taken (C3 V7; package.fbs StepTrail): components 0 and 1
+    of the samples `holder`'s `prop` takes over its step clips (`Node.step`), one segment a frame,
+    in this node's local units, joined across the clips (a gap between them is one straight
+    segment). The build writes them as one polyline; a frame draws its segments up to the frame's
+    time. `keep` above 0 draws only the last `keep` segments (a dissipating trail); 0 draws all.
+    `resolver`, when given, is called with the scene's frame rate (a Fraction) as the scene is
+    written and gives `keep` in its place: a count in frames from a duration in seconds.
+
+    The holder's `prop` has 2 or more components and only step clips; the holder may be a child
+    of the trail (a hidden Tracker, as `palladion.plot.trail` makes). Not built for a trail yet,
+    and refused at build: a trim, a dash or a warp of it, a morph from or to it, and a step or
+    spring that reads its geometry or box."""
+
+    def __init__(self, holder: Node, *children: Node, prop: str = "value", keep: int = 0,
+                 resolver: Callable | None = None, **kw):
+        super().__init__(*children, **kw)
+        if not isinstance(holder, Node):
+            raise TypeError(f"a trail's holder is a node, not {type(holder).__name__}")
+        p = holder._prop(prop)
+        if p.components < 2:
+            raise ValueError(f"{type(holder).__name__}.{prop} has {p.components} component(s); a trail draws "
+                             "components 0 and 1 of its samples")
+        if isinstance(keep, bool) or not isinstance(keep, (int, np.integer)) or not 0 <= keep < 2**32:
+            raise ValueError(f"keep is a whole number of segments from 0 (all) to 2**32 - 1, not {keep!r}")
+        if resolver is not None and not callable(resolver):
+            raise TypeError("resolver is a function of the scene's frame rate, or None")
+        self.holder, self.prop = holder, prop  # by name: its Prop is the holder's class's
+        self.keep, self.resolver = int(keep), resolver
+
+
 class ParametricCurve(_Path2D):
     """A curve traced to ExprIR: `fn(t) -> (x, y)` or `(x, y, z)` over `t_range`."""
 

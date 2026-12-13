@@ -1065,6 +1065,86 @@ def _windows(node, t, frame: int) -> list:
     return out
 
 
+def _solved_windows(node, t, solved: dict):
+    """A `Par`'s events with their solved frames (the solve page's B6), absolute:
+    `(event, lo, hi)` in authored order, or None where an event under it has no frame.
+    `solved` maps the id of each SDK item (as played) to its interval's solved `(start,
+    end)`. A play's begin is its first leaf's solved start and its end the latest solved
+    end among its leaves; a `Succession` member's set-up is the member's own solved start,
+    or, where the member has no interval, the window of Manim's frame for it from its
+    play's begin; a `Succession`'s finish is its last member's solved end. Each event's
+    window is narrowed by the play's own order of its events; where none is left (the
+    solve contradicts the play's order), the `Contradicted` that names it, so the `Par`
+    is ordered by the tree's windows and presence stops by that name (`_Order`)."""
+    out: list = []
+    contradicted: list = []
+
+    def walk(n, tn) -> bool:
+        if isinstance(n, Play):
+            spans = [solved.get(id(getattr(a, "item", None))) for a in n.animations]
+            if any(x is None for x in spans):
+                return False
+            b, e = spans[0][0], max(x[1] for x in spans)
+            mine = []
+            for ev in tn:
+                if ev.kind == "begin":
+                    mine.append((ev, b, b))
+                elif ev.kind == "end":
+                    mine.append((ev, e, e))
+                else:
+                    j, _, succession, k = ev.data
+                    members = succession.animations
+                    if k < len(members):  # a member's set-up: its own solved start
+                        got = solved.get(id(getattr(members[k], "item", None)))
+                        got = None if got is None else got[0]
+                    else:  # the Succession's finish: its last member's solved end
+                        got = solved.get(id(getattr(members[-1], "item", None))) if members else None
+                        got = None if got is None else got[1]
+                    mine.append((ev, got, got) if got is not None else (ev, b + max(j - 1, 0), min(b + j + 1, e)))
+            given = list(mine)
+            # the play gives its events in this order: each window narrowed by its neighbours'
+            for i in range(1, len(mine)):
+                ev, lo, hi = mine[i]
+                mine[i] = (ev, max(lo, mine[i - 1][1]), hi)
+            for i in range(len(mine) - 2, -1, -1):
+                ev, lo, hi = mine[i]
+                mine[i] = (ev, lo, min(hi, mine[i + 1][2]))
+            bad = next((x for x in mine if x[1] < b or x[2] > e or x[1] > x[2]), None)
+            if bad is not None:
+                contradicted.append(Contradicted(n, given, (b, e)))
+                return False
+            out.extend(mine)
+            return True
+        return all(walk(c, tc) for c, tc in zip(n.children, tn, strict=True))
+
+    if walk(node, t):
+        return out
+    return contradicted[0] if contradicted else None
+
+
+class Contradicted:
+    """A play whose events the build's solve places out of the play's own order (an
+    off-grid Succession's finishes, rounded apart): `play`, its events with their solved
+    frames in the play's order (`events`: `(event, lo, hi)`), and the play's frames
+    (`span`). `text` states it as a fact."""
+
+    def __init__(self, play, events: list, span: tuple):
+        self.play, self.events, self.span = play, events, span
+
+        def frames(lo, hi) -> str:
+            return f"{lo}" if lo == hi else f"{lo}-{hi}"
+
+        def what(ev) -> str:
+            if ev.kind in ("begin", "end"):
+                return ev.kind
+            _, _, succession, k = ev.data
+            return f"member {k + 1}'s set-up" if k < len(succession.animations) else "a Succession's finish"
+
+        listed = ", ".join(f"{what(ev)} {frames(lo, hi)}" for ev, lo, hi in events)
+        self.text = (f"the build's solve places the events of the play of {_label(play)} out of the play's own order "
+                     f"(in that order, on frames: {listed})")
+
+
 def _flatten(t):
     for x in t:
         if isinstance(x, list):
@@ -1177,7 +1257,13 @@ def _events(node, fps, parents: dict, parent=None):
 class _Order:
     """The events in canonical order and the order the tree gives them (ancestor bitsets)."""
 
-    def __init__(self, root, fps):
+    def __init__(self, root, fps, solved: dict | None = None):
+        self.solved = solved  # id(SDK item) -> its solved (start, end) in frames, or None: no solve to read
+        self.par_windows: dict[int, list] = {}  # id(Par) -> its events' windows, for every Par ordered by them
+        self.solved_pars: set[int] = set()  # the Pars ordered by solved frames (`_solved_windows`)
+        # the plays the solve places out of their own order (`Contradicted`): each Par above
+        # one is ordered by the tree's windows, and presence stops by its name
+        self.contradicted: list[Contradicted] = []
         self.parents: dict = {}
         self.events: list[_Event] = []
         self.anc: list[int] = []
@@ -1196,12 +1282,28 @@ class _Order:
             """A timed Par's events with their windows (`_windows`), in authored order."""
             got = timed.get(id(node))
             if got is None:
-                got = timed[id(node)] = _windows(node, t, node.timed)
-                for ev, lo, hi in got:
-                    self.windows.setdefault(id(ev), (node, lo, hi))  # the first timed Par to order it, from its start
+                got = timed[id(node)] = solved_of[id(node)] if id(node) in solved_of else _windows(node, t, node.timed)
+                self.par_windows[id(node)] = got
+                if id(node) not in solved_of:
+                    for ev, lo, hi in got:
+                        self.windows.setdefault(id(ev), (node, lo, hi))  # the first timed Par to order it, from its start
             return got
 
+        solved_of: dict[int, list] = {}  # id(Par) -> its solved windows, where every event under it has a frame
+
         def is_timed(node, t):
+            if isinstance(node, Par) and self.solved is not None:
+                if id(node) not in solved_of:
+                    got = _solved_windows(node, t, self.solved)
+                    if isinstance(got, Contradicted):
+                        if all(c.play is not got.play for c in self.contradicted):
+                            self.contradicted.append(got)
+                        got = None
+                    if got is not None:
+                        solved_of[id(node)] = got
+                        self.solved_pars.add(id(node))
+                if id(node) in solved_of:
+                    return True
             return isinstance(node, Par) and bool(node.timed) and sum(1 for _ in _flatten(t)) <= _TIMED_EVENTS
 
         def sources(node, t):
@@ -1251,6 +1353,14 @@ class _Order:
                 for c, tc in zip(node.children, t, strict=True):
                     relate(c, tc)
                 src = sources(node, t)
+                evs = flat(node, t)
+                by_solve = id(node) in solved_of
+                if by_solve:  # a source is an event at the Par's own solved start (none, where every
+                    # branch starts later: then the solved frames alone order them)
+                    at = {id(e): lo for e, lo, hi in evs if lo == hi}
+                    own = self.solved.get(id(node.item)) if node.item is not None else None
+                    first = own[0] if own is not None else min((lo for _, lo, _ in evs), default=0)
+                    src = [e for e in src if at.get(id(e)) == first]
                 for a, b in zip(src, src[1:]):
                     edge(a, b)
                 ids = {id(e) for e in src}
@@ -1258,7 +1368,11 @@ class _Order:
                     for e in linear(node, t):
                         if id(e) not in ids:
                             edge(src[-1], e)
-                evs = flat(node, t)
+                if by_solve:
+                    _solved_edges(evs, preds, edge)
+                    if sum(1 for c, tc in zip(node.children, t, strict=True) if linear(c, tc)) > 1:
+                        self.concurrent = True
+                    return
                 for a, _, hi_a in evs:  # apart for certain: the earlier window first
                     for b, lo_b, _ in evs:
                         if hi_a < lo_b:
@@ -1321,6 +1435,29 @@ class _Order:
             if id(e.play) not in seen:
                 seen.add(id(e.play))
                 self.plays.append(e.play)
+
+
+def _solved_edges(evs: list, preds: dict, edge) -> None:
+    """The order solved frames give a `Par`'s events (`evs`, `(event, lo, hi)`): an event on
+    one frame for certain before every event on a later one, and events on one frame for
+    certain in authored order as far as the edges so far allow (a play's begin before its
+    end, a group's first set-ups first); an event with a window of frames (a set-up with
+    no interval of its own) before or after another only where their windows are apart.
+    The events on one frame for certain form one chain, so its edges are linear in their
+    number."""
+    ranked = {id(e): k for k, e in enumerate(_topological([e for e, _, _ in evs], preds))}
+    exact = sorted(((lo, ranked[id(e)], e) for e, lo, hi in evs if lo == hi), key=lambda x: x[:2])
+    for (_, _, a), (_, _, b) in zip(exact, exact[1:]):
+        edge(a, b)
+    wide = [(e, lo, hi) for e, lo, hi in evs if lo != hi]
+    for w, lo_w, hi_w in wide:
+        for e, lo, hi in evs:
+            if e is w:
+                continue
+            if hi < lo_w:
+                edge(e, w)
+            elif hi_w < lo:
+                edge(w, e)
 
 
 def _topological(events: list, preds: dict) -> list:
@@ -1574,7 +1711,7 @@ def _label(x) -> str:
 
 
 def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True,
-        marks: dict | None = None, name=None, guard: bool = False) -> list[PlayResult]:
+        marks: dict | None = None, name=None, guard: bool = False, solved: dict | None = None) -> list[PlayResult]:
     """Plays `timeline` (a `Play`, `Seq` or `Par`, or None) on `scene` and returns one
     `PlayResult` per play, in the order applied. Raises `ManimRaises` where Manim would,
     `Unmodelled` where the play reaches what the model does not port, and `OrderRefused`
@@ -1589,8 +1726,11 @@ def run(scene: SceneList, timeline, *, fps: float = 60, check_order: bool = True
     `scene.applied` the events and the tree's order of them (`_Order`: `anc`, `desc`).
     `name(h)`, given, is the text an `OrderRefused` names a handle by. `guard`: a play of
     a kind the model does not port raises `Unported` at its begin (`_guard`; the compile's
-    table runs so, the differential replay of Manim's record without)."""
-    order = _Order(timeline, fps)
+    table runs so, the differential replay of Manim's record without). `solved`, given, is
+    the build's solved frames by SDK item (`_Order`): a `Par` every event under which has
+    a frame is ordered by them."""
+    order = _Order(timeline, fps, solved)
+    scene.contradicted = list(order.contradicted)  # the Pars ordered by the tree's windows (`Contradicted`)
     scene._guarded = guard
     # `_guard`'s and `ReversedWrite`'s: kept on the scene, so plays run one `run` at a time
     # (a replay) see what earlier ones marked
@@ -2301,7 +2441,7 @@ def _scene_remove(item, root: bool) -> bool:
 
 
 def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None,
-                  scene_adds: bool = False, _root: bool = True):
+                  scene_adds: bool = False, _root: bool = True, solved: dict | None = None):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
@@ -2315,7 +2455,10 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     the root `Sequential`, with no anchor, is Manim's `Scene.remove` between plays
     (`SceneRemove`); anywhere else the verdicts stop at it (`listpresence._verdicts`). Off (the owners' table on the default
     path, as the base had it), every `Add` is Manim's `Add`, and a `Remove` is played as
-    `animation_of` gives it."""
+    `animation_of` gives it. `solved`, given (the build's solved frames by SDK item,
+    `_Order`'s), merges a `Parallel`'s leaves into one play only where their solved
+    frames coincide too (the solve page's B6): leaves with unequal solved ends are plays
+    of their own."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2334,7 +2477,7 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                 if scene_adds and _between(c) else
                 Play(SceneRemove(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
                 if scene_adds and _scene_remove(c, _root) else
-                from_timeline(c, frame, path and ok, _targets, classify, scene_adds, False)
+                from_timeline(c, frame, path and ok, _targets, classify, scene_adds, False, solved)
                 for c, ok in zip(item.items, reversed(clear), strict=True)]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
@@ -2346,13 +2489,14 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
             if _no_play(c):
                 continue
             if isinstance(c, SdkAnimation) and c._at is None and c._until is None and c.length[0] == "fixed":
-                got = together.get(c.length[1])
+                key = c.length[1] if solved is None else (c.length[1], solved.get(id(c)))
+                got = together.get(key)
                 if got is None:
-                    got = together[c.length[1]] = []
+                    got = together[key] = []
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False)
+                kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False, solved)
                 if kid is not None:
                     out.append(kid)
         kids = [Play(*(animation_of(a, classify=classify) for a in k), item=k[0] if len(k) == 1 else None)

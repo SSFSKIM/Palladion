@@ -1,0 +1,130 @@
+"""The path a point has traced, Manim's `TracedPath` in the native form (C3 V7). Not exported:
+Manim's own `TracedPath` is lifted onto this with head 1's emitter, which places the traced
+point's step clips as the release calls its updater.
+
+The point is stepped once a frame onto a hidden holder (a `Tracker`, the trail's child), and the
+trail is a `StepTrail` of the holder's value: the build bakes the samples and joins them into one
+polyline, and a frame draws its segments up to the frame's time, so no frame depends on the
+frames before it.
+
+`dissipation_keep` is the dissipation rule of `TracedPath.update_path` in
+`manim/animation/changing.py` of Manim CE 0.20.1 (MIT: the licences of 3Blue1Brown and of the
+Manim Community developers, MANIM-LICENSE.txt and MANIM-LICENSE.community.txt beside this file;
+NOTICE.md), as a count of segments."""
+
+from __future__ import annotations
+
+import functools
+import math
+from collections.abc import Callable, Sequence
+from fractions import Fraction
+
+from palladion.core import nodes as N
+
+
+def dissipation_keep(dissipating_time: float | None, frame_rate: Fraction | float) -> int:
+    """How many segments a trail dissipating over `dissipating_time` seconds keeps at
+    `frame_rate` (StepTrail's `keep`; 0 keeps all), by the release's float rule.
+    `TracedPath.update_path` adds one curve per call and, once dissipating, counts
+    `time` from 1.0, adding each call's `dt` in binary64, and drops one curve per call once
+    `time - 1 > dissipating_time`.
+
+    The `dt` is what one play or wait of the release gives it. It is not 1 / fps: it is the
+    differences of `np.arange(0, run_time, 1 / fps)`, whose k-th value is `k * (1 / fps)`.
+    Where `dissipating_time * fps` is whole, the comparison is decided by those bits. At
+    1.0 s and 30 fps, for example, the release keeps 30, and a constant `dt` would give 29.
+
+    The calls counted are the ones made once a frame. The release's zero-step calls (at a
+    play's first frame, and three at a play-to-wait boundary) each add a curve before the
+    first drop and none after it. So a release trail keeps this count plus the number of
+    zero-step calls made before its first drop. Those calls are head 1's named difference,
+    which head 2 restores.
+
+    A `dissipating_time` that is None, 0, NaN or infinite does not dissipate (Manim tests it
+    for truth, and `time - 1` never exceeds NaN or infinity), so this returns 0. One that
+    keeps no segment is refused: below one frame, or negative. Manim's trail would then draw
+    nothing at every frame."""
+    if dissipating_time is None:
+        return 0
+    d = float(dissipating_time)
+    if d == 0 or math.isnan(d) or d == math.inf:
+        return 0
+    step = 1 / float(frame_rate)  # Manim's 1 / config.frame_rate
+    if d / step > 2**24:  # longer than any scene's frames (77 hours at 60 fps): keeping all is the same
+        return 0
+    time, last, calls = 1.0, 0.0, 0
+    while True:
+        calls += 1
+        t = calls * step  # np.arange's value: start (0) + k * step
+        time += t - last
+        last = t
+        if time - 1 > d:
+            break
+    if calls == 1:
+        raise ValueError(f"dissipating_time {dissipating_time!r} keeps no segment at {float(frame_rate):g} fps "
+                         "(the release drops each curve as it adds it and draws nothing): make it at least "
+                         "one frame, or drop the trail")
+    return calls - 1
+
+
+def _point_of(point) -> Callable[[], tuple]:
+    """The traced point as a function of nothing that gives (x, y), traced in a step: a node's
+    world origin, or the function's first two components."""
+    if isinstance(point, N.Node):
+        return lambda: (point.read_world(12), point.read_world(13))
+    if not callable(point):
+        raise TypeError(f"a trail traces a node or a function of nothing that gives a point, not "
+                        f"{type(point).__name__}")
+
+    def xy() -> tuple:
+        p = point()
+        if len(p) < 2:
+            raise ValueError(f"a traced point has 2 or 3 components, got {len(p)}")
+        return p[0], p[1]
+
+    return xy
+
+
+def trail(point, *, during, keep: int | None = None, dissipating_time: float | None = None,
+          updater: N.Updater | None = None, key: str | None = None,
+          stroke_color=(1.0, 1.0, 1.0), stroke_width: float = 0.02, stroke_opacity: float = 1.0) -> N.StepTrail:
+    """A trail of `point` over `during`, an interval or a sequence of intervals in time order.
+    The trail draws nothing outside them and holds what it drew. The gap between two
+    intervals is one straight segment.
+
+    `point` is either:
+    - a node, traced at its world origin (its world transform's translation), or
+    - a function of nothing that gives (x, y) or (x, y, z), traced, as Manim's
+      `traced_point_func` is. Reads in it (`node.read(...)`, `node.read_world(...)`) are the
+      scene's at each frame.
+
+    The samples are drawn in the trail's local units. Add the trail where its local frame
+    is the world (the scene's root, untransformed) for the samples to land where the point
+    was.
+
+    `keep` (segments) and `dissipating_time` (seconds, Manim's rule: `dissipation_keep`, at
+    the scene's frame rate as the scene is written) are each optional and exclusive. With
+    neither, every segment is kept.
+
+    `updater` orders the point's step clips among the frame's (`Updater`). `key` is the
+    trail's node key. The stroke is in engine units: Manim's default `stroke_width=2` is 0.02.
+    The trail's first sample is drawn twice, as Manim's first update draws a degenerate curve."""
+    if keep is not None and dissipating_time is not None:
+        raise TypeError("a trail takes keep= (segments) or dissipating_time= (seconds), not both")
+    spans: Sequence = tuple(during) if isinstance(during, (list, tuple)) else (during,)
+    if not spans:
+        raise ValueError("a trail traces its point during at least one interval")
+    if updater is not None and not isinstance(updater, N.Updater):
+        raise TypeError(f"updater is an Updater or None, not {type(updater).__name__}")
+    xy = _point_of(point)
+    holder = N.Tracker(type_name="TracedPoint")
+    one = updater if updater is not None else N.Updater()
+    for span in spans:
+        holder.step("value", lambda s: xy(), during=span, updater=one)
+    resolver = None if dissipating_time is None else functools.partial(dissipation_keep, dissipating_time)
+    out = N.StepTrail(holder, holder, keep=0 if keep is None else keep, resolver=resolver, key=key,
+                      type_name="TracedPath")
+    out.stroke_color = stroke_color
+    out.stroke_width = stroke_width
+    out.stroke_opacity = stroke_opacity
+    return out

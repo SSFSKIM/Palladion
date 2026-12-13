@@ -5,6 +5,7 @@ import os
 import shutil
 import stat
 import subprocess
+import threading
 import time
 from pathlib import Path
 
@@ -213,17 +214,25 @@ def test_concurrent_lands_serialize_on_the_lock(world):
     world.green(head)
     lock = world.main / ".git" / "palladion-land.lock"
     tool = ["lockf", "-k", str(lock)] if shutil.which("lockf") else ["flock", str(lock)]
-    holder = subprocess.Popen([*tool, "sleep", "4"])
+    # The holder says when it has the lock and keeps it until the test lets go, so a loaded
+    # machine (slow to start the holder or the dry run) cannot reorder the two.
+    held, release = world.tmp / "lock-held", world.tmp / "lock-release"
+    holder = subprocess.Popen([*tool, "sh", "-c", f'touch "{held}"; while [ ! -e "{release}" ]; do sleep 0.05; done'])
     try:
-        time.sleep(0.5)
+        deadline = time.time() + 60
+        while not held.exists():
+            assert holder.poll() is None and time.time() < deadline, "the holder never took the lock"
+            time.sleep(0.05)
         env = {**world.env, "PALLADION_LAND_LOCK_TIMEOUT": "1"}
         r = subprocess.run([str(wt / "tools/land"), "a", "--dry-run"], cwd=wt, capture_output=True, text=True, env=env)
         assert r.returncode != 0  # could not take the lock within a second
+        threading.Timer(2.0, release.touch).start()
         t0 = time.time()
         r = world.land(wt, "a")  # waits for the holder, then lands
         assert r.returncode == 0, r.stderr
         assert time.time() - t0 > 1.5
     finally:
+        release.touch()
         holder.wait()
 
 
