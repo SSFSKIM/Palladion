@@ -85,7 +85,7 @@ run() {
   local vars=()
   while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do vars+=("$1"); shift; done
   [ "$#" -gt 0 ] && shift
-  echo "== $executor ${vars[*]:-}"
+  echo "== $executor ${vars[*]:-} PALLADION_GPU_RULE_CANDIDATE=${PALLADION_GPU_RULE_CANDIDATE:-(unset: head)}"
   runs=$((runs + 1))
   # Every executor here runs kernels: a case skipped as on a device that runs none (testkit::kRunsNoKernels, gtest's
   # report of the run) is a hardware-only case that did not run, and fails the run.

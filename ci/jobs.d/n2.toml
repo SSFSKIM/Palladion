@@ -116,6 +116,33 @@ run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRE
 timeout = 600
 
 [[job]]
+# SCRATCH (c12/n2-rule-candidates, never landed): gpu-fuzz-fresh under the rule candidate today+wide-src (derive.h,
+# RuleCandidate), set in the line (the gate carries no environment); the [gpu-fuzz] header names the candidate.
+name = "gpu-fuzz-fresh-wide-src"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export PALLADION_GPU_RULE_CANDIDATE=today+wide-src GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
+# SCRATCH (c12/n2-rule-candidates, never landed): gpu-fuzz-fresh under the rule candidate release (derive.h,
+# RuleCandidate), set in the line (the gate carries no environment); the [gpu-fuzz] header names the candidate.
+name = "gpu-fuzz-fresh-release"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export PALLADION_GPU_RULE_CANDIDATE=release GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
+# SCRATCH (c12/n2-rule-candidates, never landed): gpu-fuzz-fresh under the rule candidate today+compute-src (derive.h,
+# RuleCandidate), set in the line (the gate carries no environment); the [gpu-fuzz] header names the candidate.
+name = "gpu-fuzz-fresh-compute-src"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export PALLADION_GPU_RULE_CANDIDATE=today+compute-src GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
 # On demand: the fresh-memory mode over seeds 1..16 in one chunk, for its cost a graph on the host before a whole window.
 name = "gpu-fuzz-fresh-probe"
 hosts = ["mac", "l4"]

@@ -76,8 +76,9 @@ void differential(bool threads) {
         const std::vector<uint32_t> w = seeds();
         if (!w.empty())
             std::printf("[gpu-battery] %s: seeds %u..%u, mode warmed (a seed's graphs in packs on one device per seed, "
-                        "memory recycled between them), %s\n",
-                        testkit::executor().c_str(), w.front(), w.back(), threads ? "many threads" : "one thread");
+                        "memory recycled between them), %s, rule candidate %s\n",
+                        testkit::executor().c_str(), w.front(), w.back(), threads ? "many threads" : "one thread",
+                        detail::ruleCandidateName(detail::ruleCandidate()));
     }
     Dropped dropped;
     for (uint32_t seed : seeds()) {
@@ -249,8 +250,9 @@ TEST(Differential, FreshMemory) {
     const uint32_t chunk = std::max(1u, envOr("PALLADION_DIFFERENTIAL_CHUNK", 64));
     if (window.empty()) FAIL() << "an empty window";
     std::printf("[gpu-fuzz] %s: seeds %u..%u, mode fresh-memory (each graph alone, the first on a Derived device of its "
-                "own; Oracle on a device per chunk), chunks of %u seeds, %s\n",
-                testkit::executor().c_str(), window.front(), window.back(), chunk, tag.c_str());
+                "own; Oracle on a device per chunk), chunks of %u seeds, %s, rule candidate %s\n",
+                testkit::executor().c_str(), window.front(), window.back(), chunk, tag.c_str(),
+                detail::ruleCandidateName(detail::ruleCandidate()));
     std::fflush(stdout);
     using Clock = std::chrono::steady_clock;
     const auto start = Clock::now();

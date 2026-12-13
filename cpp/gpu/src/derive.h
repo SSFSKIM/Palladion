@@ -101,8 +101,12 @@ enum class Encoder : uint8_t { None, Compute, Render };
 //   today+wide-dst, today+wide-src   today, each barrier's destination (source) side ALL_COMMANDS, MEMORY_READ|WRITE
 //   today+iw-src, head+iw-src   a barrier whose source is the copy stage alone, with an image-to-buffer copy before
 //                  it in its list, has its source side ALL_COMMANDS, MEMORY_READ|WRITE
+//   today+compute-src   today, and a barrier whose source is the copy stage alone also names the compute stage and
+//                  its shader writes
+// An unknown value stops the process, naming it and the accepted values.
 enum class RuleCandidate : uint8_t {
-    Today, Head, Release, ReleaseLast, TodayIw, HeadIw, TodayWideDst, TodayWideSrc, TodayIwSrc, HeadIwSrc
+    Today, Head, Release, ReleaseLast, TodayIw, HeadIw, TodayWideDst, TodayWideSrc, TodayIwSrc, HeadIwSrc,
+    TodayComputeSrc
 };
 RuleCandidate ruleCandidate();
 const char* ruleCandidateName(RuleCandidate);
@@ -208,6 +212,7 @@ struct Barrier {
     bool full = false;
     // SCRATCH (today+wide-src / -dst): bit 0 the source side, bit 1 the destination side, recorded by Vulkan as
     // ALL_COMMANDS with MEMORY_READ|MEMORY_WRITE (the dependency's side is kStagesAll / kAccDevice for the checkers).
+    // Bit 2 (today+compute-src): the source gained the compute stage, recorded from the dependency's bits as any other.
     uint8_t wide = 0;
     friend bool operator==(const Barrier&, const Barrier&) = default;
 };

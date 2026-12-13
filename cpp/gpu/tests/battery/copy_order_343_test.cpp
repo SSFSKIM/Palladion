@@ -80,7 +80,8 @@ bool listHeadsFirst() {
 void tableLine(const std::string& name, uint32_t wrong, uint32_t runs, bool wrongWithoutTheFixOnTheL4) {
     const bool l4 = testkit::executor() == "vulkan", fixed = listHeadsFirst();
     const bool expectWrong = l4 && !fixed && wrongWithoutTheFixOnTheL4;
-    std::printf("[copy-order-343] %s: %-44s %s %u/%u, expected %s (%s, %s): %s\n", testkit::executor().c_str(),
+    std::printf("[copy-order-343] %s, rule candidate %s: %-44s %s %u/%u, expected %s (%s, %s): %s\n",
+                testkit::executor().c_str(), detail::ruleCandidateName(detail::ruleCandidate()),
                 name.c_str(), wrong ? "wrong" : "right", wrong, runs, expectWrong ? "wrong" : "right",
                 fixed ? "the lowering with the fix" : "the lowering without the fix",
                 l4 ? "registered for the L4" : "right on every executor but the L4", (wrong != 0) == expectWrong ? "match" : "MISS");

@@ -130,5 +130,27 @@ else
     fail=1
   fi
 fi
+# SCRATCH (c12/n2-rule-candidates): each rule candidate's fresh job hands the binary its candidate and the fresh mode.
+printf '#!/bin/sh\necho "candidate $PALLADION_GPU_RULE_CANDIDATE fresh $PALLADION_DIFFERENTIAL_FRESH filter $GTEST_FILTER on $PALLADION_GPU_EXECUTOR"\n' > "$tmp/fake-cand"
+chmod +x "$tmp/fake-cand"
+for jc in wide-src:today+wide-src release:release compute-src:today+compute-src; do
+  job="gpu-fuzz-fresh-${jc%%:*}" cand="${jc#*:}"
+  if ! line="$(python3 -c 'import sys, tomllib
+print(next(j["run"] for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["name"] == sys.argv[2]))' \
+    "$root/ci/jobs.d/n2.toml" "$job")"; then
+    echo "FAIL: no job $job in ci/jobs.d/n2.toml" >&2; fail=1; continue
+  fi
+  if [ "$(uname -s)" = Darwin ]; then hwExec=metal; else hwExec=vulkan; fi
+  line="${line//cpp\/gpu\/testkit\/run_battery.sh/$here/run_battery.sh}"
+  line="${line//build\/release\/cpp\/gpu\/tests\/pld_gpu_battery/$tmp/fake-cand}"
+  out="$(env -u PALLADION_GPU_RULE_CANDIDATE -u PALLADION_DIFFERENTIAL_FRESH -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS \
+    -u PALLADION_LAVAPIPE_ICD PALLADION_BATTERY_EXECUTORS=$hwExec PALLADION_ARTIFACTS="$tmp/out" TMPDIR="$tmp" bash -c "$line" 2>&1)"
+  if [ "$?" != 0 ] || ! grep -qF "candidate $cand fresh 1 filter Differential.FreshMemory on $hwExec" <<<"$out" ||
+     ! grep -qF "PALLADION_GPU_RULE_CANDIDATE=$cand" <<<"$out"; then
+    echo "FAIL: $job's line does not hand the binary PALLADION_GPU_RULE_CANDIDATE=$cand and the fresh mode; output:" >&2
+    sed 's/^/  /' <<<"$out" >&2
+    fail=1
+  fi
+done
 expect 2 'selects no executor' PALLADION_BATTERY_EXECUTORS=,
 exit "$fail"

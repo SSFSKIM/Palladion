@@ -299,10 +299,14 @@ RuleCandidate ruleCandidate() {
     static const RuleCandidate c = [] {
         const char* v = std::getenv("PALLADION_GPU_RULE_CANDIDATE");
         if (!v || !*v) return RuleCandidate::Head;
-        for (int i = 0; i <= int(RuleCandidate::HeadIwSrc); ++i)
+        constexpr int kCount = int(RuleCandidate::TodayComputeSrc) + 1;
+        for (int i = 0; i < kCount; ++i)
             if (std::strcmp(v, ruleCandidateName(RuleCandidate(i))) == 0) return RuleCandidate(i);
-        std::fprintf(stderr, "palladion gpu: PALLADION_GPU_RULE_CANDIDATE=%s names no rule candidate\n", v);
-        std::abort();
+        std::fprintf(stderr, "palladion gpu: PALLADION_GPU_RULE_CANDIDATE='%s' is not a rule candidate; accepted:", v);
+        for (int i = 0; i < kCount; ++i) std::fprintf(stderr, " %s", ruleCandidateName(RuleCandidate(i)));
+        std::fprintf(stderr, " (unset: head)\n");
+        std::fflush(stderr);
+        std::_Exit(2);
     }();
     return c;
 }
@@ -319,6 +323,7 @@ const char* ruleCandidateName(RuleCandidate c) {
         case RuleCandidate::TodayWideSrc: return "today+wide-src";
         case RuleCandidate::TodayIwSrc: return "today+iw-src";
         case RuleCandidate::HeadIwSrc: return "head+iw-src";
+        case RuleCandidate::TodayComputeSrc: return "today+compute-src";
     }
     return "?";
 }
@@ -340,6 +345,10 @@ Command vkBarrier(const Dep& dep, bool afterImageCopy) {
     if (rc == RuleCandidate::TodayWideSrc || (iwSrcForm(rc) && afterImageCopy && dep.srcStages == kStageCopy)) {
         c.barrier.dep.srcStages = kStagesAll, c.barrier.dep.srcAccess = kAccDevice;
         c.barrier.wide |= 1;
+    }
+    if (rc == RuleCandidate::TodayComputeSrc && dep.srcStages == kStageCopy) {
+        c.barrier.dep.srcStages |= kStageCompute, c.barrier.dep.srcAccess |= kAccShaderWrite;
+        c.barrier.wide |= 4;  // counted as widened; recorded from the dependency's own bits
     }
     if (rc == RuleCandidate::TodayWideDst) {
         c.barrier.dep.dstStages = kStagesAll, c.barrier.dep.dstAccess = kAccDevice;
