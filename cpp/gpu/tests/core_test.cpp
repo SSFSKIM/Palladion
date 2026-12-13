@@ -1548,6 +1548,39 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
 }
 
+// Under Oracle a submit waits for its submission, a submission of empty segments alone included: with a staged copy's
+// submission still on the device ahead of it, the submit drives that one to its end and returns with both delivered.
+TEST(Submit, UnderOracleAnAllEmptySubmissionBehindOutstandingWorkIsDeliveredBySubmit) {
+    DeviceOptions o;
+    o.sync = SyncMode::Oracle;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto frame = f.admit();
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    auto writer = f.record(frame, w.build());
+    Builder rd;
+    const uint32_t c = rd.scratch(256, 9);
+    rd.slot(c).carried = true;
+    rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+    auto reader = f.record(frame, rd.build());
+    ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+    writer->drop();
+    auto range = f.d().allocate(f.d().residentBudget(), 1 * KiB, "lut");
+    f.d().stage(range)->commit();
+    const Serial copy = f.d().flushUploads();
+    ASSERT_EQ(f.t->pending(), std::vector<Serial>{copy}) << "the copy's submission is outstanding";
+    int events = 0;
+    reader->onSegment([&](SegmentEvent&) { ++events; });
+    const Serial s = f.submitAll(reader);
+    ASSERT_NE(s, 0u) << reader->refusal();
+    EXPECT_EQ(events, 1) << "submit returned before its submission was delivered";
+    EXPECT_GE(f.d().finished(), s);
+    EXPECT_TRUE(f.t->pending().empty());
+    EXPECT_EQ(range->state(), RangeState::Published);
+}
+
 // gpu.h, the Delivering role and Device::submit: a submit whose segments all run nothing, with nothing outstanding
 // before it, runs their hooks on the caller's thread before it returns, under Derived and under Oracle alike.
 TEST(Submit, AnAllEmptySubmissionWithNothingBeforeItIsDeliveredBeforeSubmitReturns) {
