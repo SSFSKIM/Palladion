@@ -714,7 +714,9 @@ private:
         const GraphT& t = w_.graphs[m.graph];
         if (t.producedProduct >= 0) {
             MProduct& p = mp_[t.producedProduct];
-            if (p.producer == r && p.st == PS::Producing && t.lastProdSeg >= m.next) p.st = PS::Unknown;
+            // gpu.h, ProductState::Failed: "or its producer stopped before submitting the segment holding its last
+            // write".
+            if (p.producer == r && p.st == PS::Producing && t.lastProdSeg >= m.next) p.st = PS::Failed;
         }
         if (w_.frames == Frames::Shared) {
             MKept& k = mf_[m.frame].kept;
@@ -956,8 +958,8 @@ private:
             }
             if (w_.fine)
                 for (size_t l = 0; l < t.g.lists.size(); ++l)
-                    if (t.listSeg[l] == s && !m.ended[l]) {
-                        pr.verdict = Verdict::Unstated, pr.unstated = "submit of a segment with a list not ended";
+                    if (t.listSeg[l] == s && !m.ended[l]) {  // gpu.h, Device::submit: "with a list not ended"
+                        refuse(ref.rec);
                         return pr;
                     }
             // gpu.h, Device::submit: "reading a product or carried slot whose last writing segment has not been
@@ -1237,15 +1239,7 @@ private:
         if (live) {
             m.stop = Stop::Dropped;
             stopped(r);
-        } else if (!release && before == RecordingState::Submitted) {
-            unstated(std::string("drop of a recording every segment of which is submitted and not all complete [the core "
-                                 "leaves it ") + rsName(recs_[r]->state()) + "]");
-            m.stateAdopted = true;
-        } else if (!release && m.failed && m.stop == Stop::None) {
-            unstated(std::string("drop of a recording a segment of which failed [the core leaves it ") +
-                     rsName(recs_[r]->state()) + "]");
-            m.stateAdopted = true;
-        }
+        }  // gpu.h, Recording::drop: "A drop once its last segment is submitted changes nothing."
         if (h_->d().errorCount() != errs) {
             unstated("a drop or a last handle's release counted an error");
             errors_ = h_->d().errorCount();
@@ -1258,11 +1252,9 @@ private:
         const PS st = mp_[p].st;
         // gpu.h, Product::resize: "Failed (or Empty): a component's new size ... New memory at once"; false only for
         // want of room, the device's refusal, or zero bytes.
-        if (st == PS::Failed || st == PS::Empty) {
-            if (!ok) disagree(std::string("resize of a ") + psName(st) + " product returned false");
-        } else {
-            unstated(std::string("resize of a product that is ") + psName(st) + (ok ? " [the core grants it]" : " [the core refuses it]"));
-        }
+        // and "false, changing nothing, while the product is Producing or Complete".
+        if (ok != (st == PS::Failed || st == PS::Empty))
+            disagree(std::string("resize of a ") + psName(st) + " product returned " + (ok ? "true" : "false"));
     }
 
     // ---- native lists at the hooks ----

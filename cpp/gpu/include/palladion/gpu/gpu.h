@@ -315,7 +315,8 @@ enum class ProductState : uint8_t {
     Empty,      // nothing has produced it
     Producing,  // a recording binds it `produced`; complete when the segment holding its last write settles
     Complete,   // readable: immutable from then on
-    Failed,     // its producing segment failed, was rejected or invalidated; a later recording may produce it again
+    Failed,     // its producing segment failed, was rejected or invalidated, or its producer stopped before submitting the
+                // segment holding its last write; a later recording may produce it again
     Refused,    // its budget refused its memory
 };
 // A reader and a product that failed: a reader recorded while the product was Producing names that producer, so
@@ -349,8 +350,8 @@ public:
     // Failed (or Empty): a component's new size, for the next producer (an owner that sizes its retry). New memory at
     // once; the old memory goes when no recording binding it holds it any more (Recording), without waiting here, and
     // stays charged to the product's budget until then. So while a recording holds the old memory the new needs room
-    // of its own, else the difference; false, changing nothing, when the budget has no such room, the device refuses,
-    // or `bytes` is zero.
+    // of its own, else the difference; false, changing nothing, while the product is Producing or Complete, when the
+    // budget has no such room, the device refuses, or `bytes` is zero.
     virtual bool resize(size_t component, uint64_t bytes) = 0;
 };
 
@@ -934,7 +935,8 @@ public:
     // Abandons the recording before its last segment is submitted: nothing more of it is submitted, and what it had not
     // submitted never had a serial. Its pins, slots and surfaces, and its hold on the frame's stream regions, are
     // released when its last submitted segment completes, since that segment still reads and writes them, and at once
-    // only when it had submitted none. A recording whose last handle is released before it is over is dropped.
+    // only when it had submitted none. A recording whose last handle is released before it is over is dropped. A drop
+    // once its last segment is submitted changes nothing.
     virtual void drop() = 0;
 };
 
@@ -984,11 +986,11 @@ public:
     // cannot be submitted. Of a recording that has stopped (Refused or Dropped), no error is counted and nothing changes:
     // its stop said why, and a cancel may race a submit. Otherwise an error is counted against the offending recording
     // and its refusal() names the rule; one still Recording is Refused, and a Submitted or Done one keeps its state. A
-    // segment cannot be submitted out of order, already submitted, reading a product or carried slot whose last writing
-    // segment has not been submitted, or writing a carried Readback slot before the onSegment hook of the segment
-    // holding its last earlier write has returned: the CPU reads that slot there, between graphs. That refusal names
-    // the slot, the refused segment and the earlier writer's segment; Recording::settled says when it would pass, and
-    // a submit from inside that hook is refused.
+    // segment cannot be submitted out of order, already submitted, with a list not ended, reading a product or carried
+    // slot whose last writing segment has not been submitted, or writing a carried Readback slot before the onSegment
+    // hook of the segment holding its last earlier write has returned: the CPU reads that slot there, between graphs.
+    // That refusal names the slot, the refused segment and the earlier writer's segment; Recording::settled says when
+    // it would pass, and a submit from inside that hook is refused.
     virtual Serial submit(std::span<const SegmentRef>) = 0;
 
     // `fn` is called once, on the completion thread, in serial order, after `serial` and every earlier one have
