@@ -652,7 +652,12 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
 MtlBackend::~MtlBackend() {
     shutdown();
     @autoreleasepool {
-        if (serializer && !cachePath.empty()) {
+        // Serialised only when this device built a pipeline the archive it loaded lacked (with none loaded, every build
+        // is a miss): each serialisation leaves a staging folder in Apple's cache that nothing reclaims (one a process,
+        // the mini's PipelineCache.ASerialiseInAPrivateCacheFolderIsCounted), so an all-hit process writes nothing
+        // and the archive it loaded stays. Every pipeline goes through the serializer, hits included, so a process
+        // with both writes both; what the old archive held and this process did not build is not kept, as before.
+        if (serializer && !cachePath.empty() && cacheMisses.load() > 0) {
             // Written beside, then moved over the old archive: a reader never sees half of one. Only an error's code is
             // printed: its description can name the file.
             NSString* tmp = [NSString stringWithFormat:@"%s.%d.tmp", cachePath.c_str(), getpid()];

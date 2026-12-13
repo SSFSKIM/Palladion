@@ -538,13 +538,13 @@ TEST(PipelineCache, ReloadsAcrossProcesses) {
     std::filesystem::remove_all(dir);
 }
 
-// What one archive serialisation leaves in Apple's cache (the writer's question after N3's cost run, which found a
-// gpuarchiver-<hex> folder per serialisation in a private identifier's cache folder). The archive child
-// (archive_child.cpp, a bundle identifier of its own) serialises at its device's close; its folder of Apple's
-// com.apple.gpuarchiver is counted before it runs, after a first process (no archive: a miss) and after a second (the
-// archive loaded: a hit, serialised again all the same). Counts only, printed and recorded: nothing there is removed,
-// and no path is printed. Metal only, and not under shader validation (the cache is off there; the script runs the
-// PipelineCache cases under the debug layer alone).
+// What archive serialisation leaves in Apple's cache. Each serialisation leaves a gpuarchiver-<hex> staging folder that
+// nothing reclaims (the mini, run 20261213-003422: one per process, the all-hit one included), so the device serialises
+// only after a miss. The archive child (archive_child.cpp, a bundle identifier of its own) closes its device after one
+// pipeline; its folder of Apple's com.apple.gpuarchiver is counted before it runs, after a first process (no archive: a
+// miss, serialised) and after a second (the archive loaded: a hit, nothing serialised, so no new folder). Counts only,
+// printed and recorded: nothing there is removed, and no path is printed. Metal only, and not under shader validation
+// (the cache is off there; the script runs the PipelineCache cases under the debug layer alone).
 TEST(PipelineCache, ASerialiseInAPrivateCacheFolderIsCounted) {
 #if !defined(__APPLE__)
     GTEST_SKIP() << "Metal's archive";
@@ -586,7 +586,9 @@ TEST(PipelineCache, ASerialiseInAPrivateCacheFolderIsCounted) {
                 "%llu after a first process (%s), %llu after a second (%s)\n",
                 testkit::executor().c_str(), (unsigned long long)counts[0], (unsigned long long)counts[1],
                 lines[0].c_str(), (unsigned long long)counts[2], lines[1].c_str());
-    RecordProperty("gpuarchiver_folders_added_by_two_serialisations", int(counts[2] - counts[0]));
+    RecordProperty("gpuarchiver_folders_added_by_two_processes", int(counts[2] - counts[0]));
+    EXPECT_EQ(counts[2], counts[1]) << "the all-hit process serialised its archive";
+    EXPECT_NE(lines[1].find("misses 0"), std::string::npos) << "the second process missed: " << lines[1];
     std::filesystem::remove_all(dir);
 #endif
 }
