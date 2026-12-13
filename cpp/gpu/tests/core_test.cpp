@@ -423,6 +423,62 @@ TEST(Record, AKeptSlotsReadersRetainedAreThosePendingThroughThousandsOfCarries) 
     EXPECT_NE(f.submitAll(r), 0u) << r->refusal();
 }
 
+// What a kept slot's overwrite waits for, passed on through a graph that carries the slot read-only: the last reading
+// segment of each earlier graph that left it unwritten. R reads the slot in both its segments, P carries it read-only,
+// O overwrites it. O submitted after R's first segment and P, before R's second: refused by that segment's name; after
+// R's second, or with R dropped at its first: accepted.
+TEST(Record, AnOverwriteWaitsForTheLastReadingSegmentOfAReaderPassedOnThroughAReadOnlyCarry) {
+    Builder w;
+    const uint32_t k = w.scratch(256, 9);
+    w.slot(k).kept = true;
+    w.compute({{k, W, kStageCompute}});
+    const PassGraph writer = w.build();
+    Builder rb;
+    const uint32_t rk = rb.scratch(256, 9);
+    rb.slot(rk).carried = true, rb.slot(rk).kept = true;
+    rb.compute({{rk, R, kStageCompute}, {rb.scratch(256, 1), W, kStageCompute}});
+    rb.compute({{rk, R, kStageCompute}, {rb.scratch(256, 2), W, kStageCompute}});
+    const PassGraph reader = rb.lists({1}).segments({1}).build();
+    Builder pb;
+    const uint32_t pk = pb.scratch(256, 9);
+    pb.slot(pk).carried = true, pb.slot(pk).kept = true;
+    pb.compute({{pk, R, kStageCompute}, {pb.scratch(256, 3), W, kStageCompute}});
+    const PassGraph passOn = pb.build();
+    Builder ob;
+    const uint32_t ok = ob.scratch(256, 9);
+    ob.slot(ok).carried = true;
+    ob.compute({{ok, W, kStageCompute}});
+    const PassGraph overwrite = ob.build();
+    enum class After { ReadersFirstSegment, ReadersSecondSegment, ReaderDropped };
+    for (After after : {After::ReadersFirstSegment, After::ReadersSecondSegment, After::ReaderDropped}) {
+        SCOPED_TRACE(int(after));
+        Fixture f;
+        auto frame = f.admit();
+        auto wr = f.record(frame, writer);
+        ASSERT_NE(f.submitAll(wr), 0u) << wr->refusal();
+        f.t->completeAll();
+        auto r = f.record(frame, reader);
+        auto p = f.record(frame, passOn);
+        auto o = f.record(frame, overwrite);
+        ASSERT_EQ(r->segments(), 2u);
+        for (auto* x : {&r, &p, &o}) ASSERT_EQ((*x)->state(), RecordingState::Recording) << (*x)->refusal();
+        ASSERT_NE(f.submit(r, 0), 0u) << r->refusal();
+        ASSERT_NE(f.submit(p, 0), 0u) << p->refusal();
+        if (after == After::ReadersSecondSegment) ASSERT_NE(f.submit(r, 1), 0u) << r->refusal();
+        if (after == After::ReaderDropped) r->drop();
+        const Serial s = f.submit(o, 0);
+        if (after == After::ReadersFirstSegment) {
+            EXPECT_EQ(s, 0u) << "the overwrite went before the reader's second segment";
+            EXPECT_EQ(o->state(), RecordingState::Refused);
+            const std::string want = "segment 0 writes carried slot 0 before segment 1 of recording " +
+                                     std::to_string(r->id()) + ", which reads what the slot holds, is submitted";
+            EXPECT_NE(o->refusal().find(want), std::string::npos) << "[" << o->refusal() << "]";
+        } else {
+            EXPECT_NE(s, 0u) << o->refusal();
+        }
+    }
+}
+
 // A renderer abandoning a frame mid-record: the recording's last handle goes while one of its lists is still being
 // recorded. The list's native recording is discarded before anything the recording holds goes back (gpu.h, "A
 // recording's lifetime as its lists see it"), so when onDone runs no native list is alive, and the product the callback
