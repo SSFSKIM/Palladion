@@ -53,7 +53,7 @@ import traceback
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
-FLOOR = "_refuse_held_state"
+FLOOR = ("_refuse_held_state", "_raise_held")  # the floor raises through _raise_held, also from the first trace
 
 
 def grid():
@@ -153,7 +153,7 @@ def run(rp, case, pld_ir):
         wire = s.to_wire()
     except UpdaterRefused as e:
         where = _where(e)
-        return ("floor", str(e)) if where == FLOOR else ("refused", f"UpdaterRefused at {where}")
+        return ("floor", str(e)) if where in FLOOR else ("refused", f"UpdaterRefused at {where}")
     except (NotImplementedError, ValueError) as e:  # the compiler's named refusals (a ValueError at its check)
         return "refused", f"{type(e).__name__} at {_where(e)}"
     except Exception as e:  # noqa: BLE001  any other exception is not a refusal

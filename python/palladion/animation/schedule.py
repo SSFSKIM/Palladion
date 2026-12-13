@@ -547,8 +547,9 @@ class Schedule:
     """One compile's schedule (head 1's plan): `clock`, the timeline's points as the tree
     orders them, with every updater item checked to stand where it may (`_placed`) and each
     handle's attachments, removals and suspensions in order (`_timed`); the runs in Manim's
-    update order (`produce`, `runs`); and `planned`, each traced write's row (`_Planned`),
-    which the tracer adds as it traces each run."""
+    update order (`produce`, `runs`); `planned`, each traced write's row (`_Planned`),
+    which the tracer adds as it traces each run; and `written`, the id of every node an
+    updater may write, which the tracer widens as it traces each run."""
 
     def __init__(self, compiler, items, handles):
         self.compiler = compiler
@@ -557,6 +558,7 @@ class Schedule:
             _placed(self.clock, it)
         self.timed = _timed(self.clock, handles)
         self.planned: list = []
+        self.written: set = set()  # id of every node an updater may write (`updaters._reads_updated`)
         self.ranks: dict = {}  # id(handle) -> its place
         self.made: list = []  # the runs produced so far, in order
 
