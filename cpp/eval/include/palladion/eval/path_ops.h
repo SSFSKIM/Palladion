@@ -72,10 +72,10 @@ bool draws_as_source(const PathOpsPrep& ops, const EvaluatedNode& node);
 /// Undashed, on a source with a curve, that is a degenerate curve there, which a reader of its
 /// points or box reads as that point; under a dash it is what equal ends give (nothing in a gap).
 /// A Manim count above 2^20 is refused at build. With a dash length the count is the source's
-/// (its chord before the trim, so a reveal does not recount), and one above 2^20 draws no dash: empty verbs, as complete as the
-/// source, so the frame is drawn; that holds for a path with no curve too, whose moves are
-/// otherwise left as they are. A general pattern that would make more than 2^20 dashes on
-/// the frame's path gives a path marked incomplete, which no snapshot draws.
+/// (its chord before the trim, so a reveal does not recount), and one above 2^20 draws no dash:
+/// empty verbs, as complete as the source, so the frame is drawn; that holds for a path with no
+/// curve too, whose moves are otherwise left as they are. A general pattern that would make more
+/// than 2^20 dashes on the frame's path gives a path marked incomplete, which no snapshot draws.
 /// `source` is the path the evaluator holds shared: the cache keeps it rather than a copy and
 /// recognizes it by identity on the next step. Where draws_as_source holds, `source` itself.
 std::shared_ptr<const EvaluatedPath> apply_path_ops(const PathOpsPrep& ops,
