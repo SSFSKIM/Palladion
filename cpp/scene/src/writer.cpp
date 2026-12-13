@@ -27,6 +27,7 @@
 #include "palladion/eval/trail.h"
 #include "palladion/scene/encoder.h"
 #include "palladion/scene/hashes.h"
+#include "compare.h"
 
 namespace palladion::scene::detail {
 
@@ -526,7 +527,19 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
                    std::vector<Draw2>& out, const Scene* scene, std::size_t k) {
   if (!eval::opacity_shows(n.opacity)) return;
   if (prep(i).lattice) return lattice(n, i, out, scene, k);
-  const Place place = placement_of(i, scene);
+  Place place = placement_of(i, scene);
+  // A draw in view at exceptional values (compare.h's range) is written own: production's width,
+  // transform and scene map. Decided on the frame's values: the header's (once a step) and the
+  // record's own factors below the group.
+  bool by_range = false, stroke_by_range = false;  // the whole draw own, or its stroke
+  if (place == Place::InView) {
+    const detail::HeaderRange h = header_in_range(*scene), r = record_in_range(i, *scene);
+    by_range = !(h.transform && r.transform);
+    stroke_by_range = by_range || !(h.scale && r.scale);
+  }
+  if (by_range) place = Place::Own;
+  if (stroke_by_range) ++ctx_.counts->own_by_range;
+  drew_by_range_ = stroke_by_range;
   const float opacity = f32(clamp01(n.opacity));
   const bool fills = eval::fill_shows(n[P::FillOpacity][0]);
   const double alpha = n[P::StrokeOpacity][0];
@@ -534,15 +547,10 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // width is neither zero nor NaN. Composing it with the header's stroke scale, every consumer
   // skips it where trunk's stroke_shows on the composed width does (compose.h).
   double below = 0;
-  bool strokes = false, own_stroke = false;
-  if (place == Place::InView) {
+  bool strokes = false;
+  if (place == Place::InView && !stroke_by_range) {
     below = width_below_group(n, i, *scene);
-    // Past float64's range the factored product can disagree with production's root-down one on
-    // whether the stroke shows: then the stroke is production's, written own (presence_differs).
-    own_stroke = presence_differs(n, below, alpha, *scene);
-    strokes = own_stroke ? eval::stroke_shows(eval::stroke_width(n), alpha)
-                         : eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
-    if (own_stroke) ++ctx_.counts->own_by_presence;
+    strokes = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below);
   } else {
     strokes = eval::stroke_shows(eval::stroke_width(n), alpha);
   }
@@ -571,16 +579,20 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   // step's header. Otherwise its transform, narrowed once.
   Affine2d placement{};
   Affine2 m{};
-  if (place == Place::InView)
+  std::optional<Affine2> scene_map;
+  if (place == Place::InView) {
     placement = eval::affine2(view_map(*scene, i, k));
-  else
+  } else {
     m = affine2f(eval::affine2(transform));
+    if (by_range) scene_map = affine2f(eval::affine2(view_map(*scene, i, k)));  // production's, narrowed once
+  }
   auto make = [&](P color, float a) {
     Draw2 d;
     d.entity = prep(i).entity;
     d.geometry = *geom;
     d.place = place;
     d.transform = m;
+    d.scene_map = scene_map;
     d.placement = placement;
     const auto& c = n[color];
     d.paint = PaintKind::Solid;
@@ -596,10 +608,10 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   if (strokes) {
     Draw2 d = make(P::StrokeColor, stroke);
     d.fill_rule = S::FillRule::NonZero;  // a stroke is filled non-zero (snapshot.fbs)
-    const bool in_view = place == Place::InView && !own_stroke;
+    const bool in_view = place == Place::InView && !stroke_by_range;
     d.stroke = Stroke{in_view ? 0.0f : width, prep(i).join, prep(i).cap, miter_of(prep(i))};
     if (in_view) d.width_in_view = below;
-    if (own_stroke) {  // production's record: its transform and scene map, each narrowed once
+    if (stroke_by_range && !by_range) {  // production's record: its transform and scene map, each narrowed once
       d.place = Place::Own;
       d.transform = affine2f(eval::affine2(transform));
       d.scene_map = affine2f(placement);
@@ -609,13 +621,53 @@ void Writer::draws(const EvaluatedNode& n, std::uint32_t i, std::int64_t time, c
   }
 }
 
-bool Writer::presence_differs(const EvaluatedNode& n, double below, double alpha, const Scene& sc) const {
-  // What every consumer shows of the record in view: its width below the group, composed with the
-  // header's stroke scale (compose.h composed_shows); against production's gate on the width the
-  // world composes. Values only: the node's inherited stroke scale is its paint step's result.
-  const bool factored = eval::stroke_shows(1.0, alpha) && below != 0 && !std::isnan(below) &&
-                        eval::stroke_shows(node(sc, e_.view_group).stroke_scale * below, 1.0);
-  return factored != eval::stroke_shows(eval::stroke_width(n), alpha);
+detail::HeaderRange Writer::header_in_range(const Scene& sc) {
+  // Once a step: the scenes a frame writes from, and the resident one, each tested on first use.
+  for (const auto& [at, ok] : header_range_)
+    if (at == &sc) return ok;
+  ++ctx_.counts->range_header_tests;
+  const auto t0 = ctx_.time ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  const EvaluatedNode& g = node(sc, e_.view_group);
+  const detail::HeaderRange ok = detail::header_in_range(g.world, g.stroke_scale);
+  header_range_.emplace_back(&sc, ok);
+  if (ctx_.time)
+    ctx_.counts->range_ns +=
+        std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  return ok;
+}
+
+detail::HeaderRange Writer::record_in_range(std::uint32_t i, const Scene& sc) const {
+  // The record's own factors below the group (compare.h): each local's linear entries and
+  // translation, and for its width the scales below the group and StrokeWidth.
+  ++ctx_.counts->range_record_tests;
+  const auto t0 = ctx_.time ? std::chrono::steady_clock::now() : std::chrono::steady_clock::time_point{};
+  RangeCost linear, translation, width;
+  std::uint32_t depth = 0;
+  for (std::int32_t m = std::int32_t(i); m >= 0 && std::uint32_t(m) != e_.view_group; m = prep(std::uint32_t(m)).parent) {
+    const EvaluatedNode& x = node(sc, std::uint32_t(m));
+    const eval::Mat4& l = x.local;
+    const double lin[9] = {l[0], l[1], l[2], l[4], l[5], l[6], l[8], l[9], l[10]};
+    const double t[3] = {l[12], l[13], l[14]};
+    linear.add_largest(lin);
+    RangeCost one;
+    one.add_largest(t);
+    translation.finite = translation.finite && one.finite;
+    translation.up = std::max(translation.up, one.up);
+    translation.down = std::max(translation.down, one.down);
+    width.add(x[P::StrokeScale][0]);
+    ++depth;
+  }
+  width.add(node(sc, i)[P::StrokeWidth][0]);
+  RangeCost transform = linear;
+  transform.finite = transform.finite && translation.finite;
+  transform.up += translation.up;
+  transform.down += translation.down;
+  const detail::HeaderRange ok{depth <= detail::kRecordDepth && transform.within(detail::kRecordUp, detail::kRecordDown),
+                               width.within(detail::kWidthUp, detail::kWidthDown)};
+  if (ctx_.time)
+    ctx_.counts->range_ns +=
+        std::uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count());
+  return ok;
 }
 
 Place Writer::placement_of(std::uint32_t i, const Scene* scene) const {
@@ -644,10 +696,10 @@ bool Writer::still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn
   // An unresolved curve in view: whether it is refused reads the stroke width the group's scale
   // composes, which a moved step can change (Writer::draws).
   if (kn.by_width) return false;
+  // Written own at exceptional values: its transform and width are production's, from the world:
+  // per step, as a re-based record. And a header outside its budget writes every draw in view own.
+  if (kn.by_range || !step_header_ok_) return false;
   const EvaluatedNode& n = node(sc, i);
-  // Whether its stroke is written own reads the group's and the node's inherited stroke scales,
-  // which a moved paint step changes.
-  if (kn.presence && presence_differs(n, kn.below, n[P::StrokeOpacity][0], sc) != kn.own_by_presence) return false;
   return keeps_plain(n, i, n.world);
 }
 
@@ -831,6 +883,12 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
   const Scene& sc = *scenes_[k];
   Kept& kept = *ctx_.kept[k];
   WorkerCounts& counts = *ctx_.counts;
+  // compare.h's range, the header's half: one test of the step's header (a camera frame's only
+  // range work); outside its budget every draw in view of the step is written own.
+  if (e_.view_group != eval::kWorldFrame) {
+    const detail::HeaderRange h = header_in_range(sc);
+    step_header_ok_ = h.transform && h.scale;
+  }
   std::vector<const Draw2*> list;
   std::vector<std::shared_ptr<const void>> blocks;
   bool resident = false;
@@ -875,13 +933,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       // record read the world, so it is written again at the next step (still_holds).
       kn.rebased = !keeps_plain(node(sc, i), i, node(sc, i).world);
       kn.by_width = prep(i).in_view && node(sc, i).geometry.path && !node(sc, i).geometry.path->complete;
-      // A stroke in view's presence test, read again by still_holds while the record is moved (its
-      // width below the group holds while it is kept: a scale below the group is a property step).
-      kn.presence = placement_of(i, &sc) == Place::InView;
-      if (kn.presence) {
-        kn.below = width_below_group(node(sc, i), i, sc);
-        kn.own_by_presence = presence_differs(node(sc, i), kn.below, node(sc, i)[P::StrokeOpacity][0], sc);
-      }
+      kn.by_range = drew_by_range_;
       kn.finite = finite_draws(*block);
       kn.in_view = std::any_of(block->begin(), block->end(), [](const Draw2& d) { return d.place == Place::InView; });
       kn.inline_ = cut;

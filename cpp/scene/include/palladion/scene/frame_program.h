@@ -188,9 +188,13 @@ struct WorkerCounts {
   std::uint64_t movers_placed = 0;
   std::uint64_t overlay_steps_settled = 0;
   std::uint64_t mover_comparisons = 0;  // key comparisons placing movers and ordering them at one position
-  /// Strokes in view written own (D18) because the width below the group and production's root-down
-  /// width disagree on whether they show (past float64's range); 0 on the corpus.
-  std::uint64_t own_by_presence = 0;
+  /// Draws in view written own at exceptional values (D18; compare.h's range: a factor of the header
+  /// or of the record below the group outside the budgets), counted per node written; 0 on the corpus.
+  std::uint64_t own_by_range = 0;
+  /// compare.h's range tests: the header's, once per step scene (and the resident scene's), and a
+  /// record's, once per draw in view written; with WorkerOptions::time_steps, their steady-clock time.
+  std::uint64_t range_header_tests = 0, range_record_tests = 0;
+  std::uint64_t range_ns = 0;
   /// Reads made deciding whether overlay steps carry a header (a draw's place, or a resident node's
   /// or run's presence made with its records): what the walk visits, not one per resident draw.
   std::uint64_t presence_reads = 0;

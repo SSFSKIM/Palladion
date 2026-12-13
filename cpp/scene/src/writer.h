@@ -19,6 +19,7 @@
 #include <utility>
 #include <vector>
 
+#include "compare.h"
 #include "memo.h"
 #include "palladion/scene/leaf4.h"
 #include "program.h"
@@ -78,9 +79,7 @@ struct Kept {
     bool rebased = false;     // written where K5.d's plain test failed (its form read the world): per step
     bool by_width = false;    // an unresolved curve in view, refused by the composed stroke width: per step
     bool in_view = false;          // a draw of its block is in view (Writer::header_of)
-    bool presence = false;         // a draw in view: `below` and `own_by_presence` hold (Writer::presence_differs)
-    bool own_by_presence = false;  // its stroke written own, the two widths disagreeing on presence
-    double below = 0;              // its width below the view group when written
+    bool by_range = false;  // written own at exceptional values (compare.h's range): per step
     std::uint64_t made_at = 0;  // the advance in which its records were written
     bool has_map = false;     // `map` holds the scene map made at advance `map_at`
     std::uint64_t map_at = 0;
@@ -140,6 +139,7 @@ struct FrameContext {
   /// The description's oracle (D4, D18): every record written from the frame's full evaluations,
   /// in the sort-everything paint order, with nothing kept, no memo and no resident record.
   bool oracle = false;
+  bool time = false;  // WorkerOptions::time_steps: the range tests timed too
 };
 
 class Writer {
@@ -231,10 +231,11 @@ class Writer {
   /// StrokeWidth times the StrokeScale of node i and its ancestors below the view group, root-down:
   /// a stroke in view's width without the group's factor.
   double width_below_group(const EvaluatedNode& n, std::uint32_t i, const Scene& sc) const;
-  /// Whether a stroke in view whose width below the group is `below` shows after composing with
-  /// the header (compose.h) where production's root-down width does not, or the reverse: possible
-  /// only past float64's range, where the stroke is written own with production's width.
-  bool presence_differs(const EvaluatedNode& n, double below, double alpha, const Scene& sc) const;
+  /// compare.h's range: the header's budget, tested once per scene (a step's, or the resident one),
+  /// and a record's, on its own factors below the group, tested when it is written.
+  detail::HeaderRange header_in_range(const Scene& sc);
+  /// The record's halves: its transform's factors, and its width's.
+  detail::HeaderRange record_in_range(std::uint32_t i, const Scene& sc) const;
   /// Scene k's overlay header (D18) for a step holding `draws`: the view group's world transform
   /// as a 2D affine and its inherited stroke scale; none without a view group, and none when no
   /// draw is in view, so a step the camera cannot change (HUD only, or everything culled) keys
@@ -271,6 +272,9 @@ class Writer {
     eval::Bounds bounds;  // the cut's (clip_curve's), which K5.d's decision reads
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
+  std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene
+  bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
+  bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget
   // K5.d's form, read once a frame as Realizer reads it (the tests alone change it).
   const eval::RebaseForm form_ = e_.rebase.form.load(std::memory_order_relaxed);
 };

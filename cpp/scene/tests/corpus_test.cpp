@@ -138,49 +138,76 @@ TEST(SceneCorpus, UnderAZoomingViewGroup) {
 /// culled). And a square that moves out to 2,000 frame units under a still group, and a still
 /// square under a camera that pans 2,000 frame units away, each culled past the switch. Every frame
 /// of every mode equals production.
-/// D18's width below the group multiplies the stroke scales below it before the width; production
-/// multiplies root-down, the group's scale first. Past float64's range the two can disagree on
-/// whether the stroke shows: such a stroke is written own, with production's width and transform,
-/// and counted. Kept by production and dropped by the factored product (group 1e200, 1e-200 and
-/// 1e-200 below, width 1e200); dropped by production and kept by it (1e-200, 1e-200 and 1e200,
-/// width 1e200); and the first again with the group's scale stepping to 1e200 under a still camera,
-/// whose steps move the stroke's record rather than writing it.
-TEST(SceneCorpus, AStrokeWhosePresenceTheFactoredWidthGetsWrongIsWrittenOwn) {
-  for (int variant = 0; variant < 3; ++variant) {
+/// A draw in view at exceptional values (compare.h's range): a factor of its placement or width
+/// below the group, or of the header, outside the exponent range in which the registered bound's
+/// derivation holds. Such a draw is written own, with production's width, transform and scene map,
+/// at every step it is met again, and counted (own_by_range); every frame of every mode equals
+/// production, so no key is split or merged. The cases, each a square under a group under the view
+/// group (scales g at the group, a and b below it, width w):
+/// - kept by production, dropped by the factored product (g 1e200, a and b 1e-200, w 1e200);
+/// - dropped by production, kept by it (1e-200, 1e-200, 1e200, w 1e200);
+/// - the first with g stepping to 1e200 under a still camera;
+/// - two consecutive exceptional values of g (1e200, then 2e200: production's width 1, then 2), then
+///   a pan, on one worker in order (in-order-s1), so a record kept from the first is caught;
+/// - both widths showing, the reassociated product far off (g 2^1000, a 2^-600, b 3 x 2^-476,
+///   w 2^74: production 0.75, the factored product 1);
+/// - a stroke production never draws while g steps between 1e-200 and 0, whose frames production
+///   keys alike.
+TEST(SceneCorpus, ADrawInViewAtExceptionalValuesIsWrittenOwn) {
+  struct Case {
+    const char* name;
+    double g, a, b, w;
+    std::vector<std::pair<std::int64_t, double>> steps;  // (frame, g from then on)
+    bool pan = false;
+    bool own_records = true;  // production draws a record of it that is written own
+  };
+  const std::vector<Case> cases = {
+      {"range-kept-by-production", 1e200, 1e-200, 1e-200, 1e200, {}},
+      {"range-dropped-by-production", 1e-200, 1e-200, 1e200, 1e200, {}, false, false},
+      {"range-stepped", 1, 1e-200, 1e-200, 1e200, {{4, 1e200}}},
+      {"range-two-values-then-a-pan", 1e200, 1e-200, 1e-200, 1e200, {{3, 2e200}}, true},
+      {"range-both-show", std::ldexp(1.0, 1000), std::ldexp(1.0, -600), 3 * std::ldexp(1.0, -476), std::ldexp(1.0, 74), {}},
+      {"range-never-drawn", 1e-200, 1e-200, 1e200, 1e200, {{3, 0}, {6, 1e-200}}, false, false},
+  };
+  for (const Case& c : cases) {
     Package s;
     Spans span{s, {}};
     const auto view = s.group();
     s.pkg->composition->view_group = view;
-    const bool dropped = variant == 1, stepped = variant == 2;
-    const double g = dropped ? 1e-200 : 1e200, a = dropped ? 1e-200 : 1e-200, b = dropped ? 1e200 : 1e-200;
-    if (stepped)
-      s.tween(view, P::StrokeScale, span(4, 1), constant({1}), constant({g}));
-    else
-      s.base(view, P::StrokeScale, constant({g}));
+    s.base(view, P::StrokeScale, constant({c.g}));  // before the first step too
+    if (!c.steps.empty()) {
+      double from = c.g;
+      for (const auto& [frame, to] : c.steps) {
+        s.tween(view, P::StrokeScale, span(frame, 1), constant({from}), constant({to}));
+        from = to;
+      }
+    }
+    if (c.pan) s.tween(view, P::Translation, span(5, 3), constant({0, 0, 0}), constant({0.5, -0.25, 0}));
     const auto mid = s.group(view);
-    s.base(mid, P::StrokeScale, constant({a}));
+    s.base(mid, P::StrokeScale, constant({c.a}));
     const auto sq = s.path(mid, unit_square());
-    styled(s, sq, 1e200);
-    s.base(sq, P::StrokeScale, constant({b}));
-    styled(s, s.path(view, unit_square()));  // a plain draw in view beside it
-    span.finish(8);
+    styled(s, sq, c.w);
+    s.base(sq, P::StrokeScale, constant({c.b}));
+    styled(s, s.path(view, unit_square()));  // an ordinary draw in view beside it
+    span.finish(10);
     auto built = build(s);
-    ASSERT_TRUE(built);
-    const char* name = dropped ? "presence-dropped-by-production" : stepped ? "presence-stepped" : "presence-kept-by-production";
-    expect_same(name, *built);
+    ASSERT_TRUE(built) << c.name;
+    expect_same(c.name, *built);
     ir::Diagnostics d;
     const auto o = OpenedScene::open(built->file, d);
     ASSERT_TRUE(o) << messages(d);
     Worker w(o);
     std::size_t own = 0;
-    for (std::int64_t f = 0; f < 8; ++f) {
+    for (std::int64_t f = 0; f < 10; ++f) {
       ir::Diagnostics x;
       const auto desc = w.describe(f, 1, x);
       ASSERT_TRUE(desc) << messages(x);
-      for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own && r->stroke;
+      for (const Draw2* r : desc->overlay[0]->draws) own += r->place == Place::Own;
     }
-    EXPECT_EQ(own, dropped ? 0u : stepped ? 3u : 8u) << name;  // a stroke written own where production draws it
-    EXPECT_GT(w.counts().own_by_presence, 0u) << name;
+    // Where production draws no stroke of it, its stroke is written own and so left out, and its fill,
+    // which reads no stroke scale, stays in view.
+    EXPECT_EQ(own > 0, c.own_records) << c.name;
+    EXPECT_GT(w.counts().own_by_range, 0u) << c.name;
   }
 }
 

@@ -16,6 +16,54 @@
 
 namespace palladion::scene::detail {
 
+ExponentCost exponent_cost(double x) {
+  ExponentCost c;
+  if (!std::isfinite(x)) {
+    c.finite = false;
+    return c;
+  }
+  if (x == 0) return c;
+  int f = 0;
+  const double m = std::frexp(x, &f);  // |m| in [1/2, 1): 2^(f-1) <= |x| < 2^f (exact)
+  const int e = f - 1;
+  const int up = std::fabs(m) == 0.5 ? e : f;
+  c.up = std::max(0, up);
+  c.down = std::max(0, -e);
+  return c;
+}
+
+void RangeCost::add(double x) {
+  const ExponentCost c = exponent_cost(x);
+  finite = finite && c.finite;
+  up += c.up;
+  down += c.down;
+}
+
+void RangeCost::add_largest(std::span<const double> xs) {
+  int u = 0, d = 0;
+  for (double x : xs) {
+    const ExponentCost c = exponent_cost(x);
+    finite = finite && c.finite;
+    u = std::max(u, c.up);
+    d = std::max(d, c.down);
+  }
+  up += u;
+  down += d;
+}
+
+HeaderRange header_in_range(std::span<const double, 16> w, double stroke_scale) {
+  // Column-major: the linear part's entries 0-2, 4-6, 8-10; the translation 12-14.
+  const double linear[9] = {w[0], w[1], w[2], w[4], w[5], w[6], w[8], w[9], w[10]};
+  const double translation[3] = {w[12], w[13], w[14]};
+  RangeCost m;
+  m.add_largest(linear);
+  m.add_largest(translation);
+  RangeCost s;
+  s.add(stroke_scale);
+  return {m.within(kHeaderUp, kHeaderDown), stroke_scale != 0 && s.within(kScaleUp, kScaleDown)};
+}
+
+
 namespace {
 
 namespace S = palladion::schema;

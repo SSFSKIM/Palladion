@@ -62,7 +62,7 @@ struct VerifyResult {
   std::uint64_t shortcut = 0;  // frames given by the repeat-frame shortcut
   std::uint64_t scene_copies = 0, steps_run = 0;  // over every worker
   std::uint64_t records_made = 0, records_kept = 0;
-  std::uint64_t own_by_presence = 0;  // strokes written own on presence (WorkerCounts::own_by_presence)
+  std::uint64_t own_by_range = 0;  // draws in view written own at exceptional values (WorkerCounts::own_by_range)
   MemoCounts geometry, narrow, cut, lattice;  // over every worker
   std::size_t max_state_bytes = 0;       // the largest worker's
   std::vector<std::string> examples;  // the first few differences, for the reader

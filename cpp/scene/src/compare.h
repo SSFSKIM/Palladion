@@ -21,6 +21,44 @@
 // s_g), so 2 gamma_(n+1) relative: T = |s_g x the width below the group| with 2 gamma_(n+1). No
 // safety factor is taken. n is any depth (gamma_k is finite for k u < 1); the deepest chain below
 // a view group in the corpus and the fixtures is the report's.
+//
+// The range (registered with the bound: the row holds for draws whose factors are within it; a
+// draw outside it is written own and compared byte for byte). The rounding model above,
+// fl(x op y) = (x op y)(1 + d) with |d| <= u, holds only while no result overflows and no product
+// leaves the normal range: under gradual underflow a product carries an absolute error of up to
+// 2^-1075 besides (a sum of normal numbers that rounds into the subnormal range is exact, so sums
+// need no care). So the bound holds while every nonzero product term of every partial product, in
+// production's order and in N1's, is a normal binary64 number and every partial sum is finite;
+// and a stroke's presence (trunk's stroke_shows: its width narrowed to float32 above zero) is the
+// same both ways while the width's products stay inside float32's normal range, where narrowing
+// neither rounds to zero nor overflows (the sign of a product is exact either way).
+//
+// For a finite x != 0, up(x) = ceil(log2 |x|) and dn(x) = -floor(log2 |x|), so 2^-dn <= |x| <= 2^up;
+// 0 costs nothing (a product with it is exactly 0 either way); a value that is not finite is outside.
+// Each term of a component of W_g L_1 ... L_n (either order) is one linear entry from each matrix
+// of a prefix times at most one translation entry, so it lies in [2^-(D), 2^U] with
+//   U = up_g + Σ up_m + max(t_up), D = dn_g + Σ dn_m + max(t_dn),
+// up_m (dn_m) the largest up (dn) over matrix m's nonzero linear entries (3 x 3), floored at 0, and
+// t_up (t_dn) the same over the translation entries. Two fixed budgets split U and D, so that a record
+// is tested once, when written, on its own factors, and a camera frame tests only the header, once a
+// step (a header whose world is outside its budget writes every draw in view of the step own; one
+// whose stroke scale is outside, or 0, every stroke in view; a record outside its transform budget is
+// written own, and one outside its width budget has its stroke written own):
+//   header (W_g):         up_g + t_up(g) <= kHeaderUp,  dn_g + t_dn(g) <= kHeaderDown;
+//   record (L_1 .. L_n):  Σ up_m + max t_up <= kRecordUp,  Σ dn_m + max t_dn <= kRecordDown,  n <= kRecordDepth.
+// Then every term is at least 2^-(256 + 766) = 2^-1022 (normal) and at most 2^(256 + 448), and a
+// component sums at most 4^(n+1) terms, so every partial sum is below 2^(704 + 2 x 65) = 2^834.
+// The width's terms are products alone: s_g, the n scales below the group and StrokeWidth:
+//   header (s_g):  up <= kScaleUp, dn <= kScaleDown;
+//   record (the n scales and StrokeWidth):  Σ up <= kWidthUp, Σ dn <= kWidthDown,
+// so every partial product lies in [2^-(48 + 78), 2^(48 + 79)] = [2^-126, 2^127], float32's normal
+// range with its top binade kept free (rounding within gamma cannot carry it to infinity).
+// What they admit: a header whose linear entries and translations together stay within 2^256 (a zoom
+// of 2^100 with translations of 2^150, say) and above 2^-256, and a stroke scale within 2^±48; a record
+// at most 64 deep whose locals' scales and translations stay within 2^448 together (identity levels
+// cost nothing; a level's entries of 6e-17 from a turn of 90 degrees cost 54 of the 766 below), and a
+// width whose StrokeWidth and scales below the group stay within 2^79 above and 2^-78 below together
+// (a StrokeWidth of 1e-6 with scales of 1e-12 below it, say).
 #pragma once
 #include <cstdint>
 #include <span>
@@ -29,6 +67,40 @@
 #include "palladion/scene/description.h"
 
 namespace palladion::scene::detail {
+
+/// compare.h's range, its budgets in binary exponents (the derivation above).
+inline constexpr int kHeaderUp = 256, kHeaderDown = 256;
+inline constexpr int kRecordUp = 448, kRecordDown = 766, kRecordDepth = 64;
+inline constexpr int kScaleUp = 48, kScaleDown = 48;
+inline constexpr int kWidthUp = 79, kWidthDown = 78;
+
+/// The exponent costs of factors (the derivation's up and dn), summed; `finite` false once a factor
+/// is not finite.
+struct RangeCost {
+  int up = 0, down = 0;
+  bool finite = true;
+  /// Adds one factor's costs.
+  void add(double x);
+  /// Adds the largest costs over `xs` (one matrix's linear entries, or its translation's).
+  void add_largest(std::span<const double> xs);
+  bool within(int up_budget, int down_budget) const { return finite && up <= up_budget && down <= down_budget; }
+};
+/// One factor's costs, without summing: (up, dn), each floored at 0; nullopt when it is not finite.
+struct ExponentCost {
+  int up = 0, down = 0;
+  bool finite = true;
+};
+ExponentCost exponent_cost(double x);
+
+/// The header's budgets, each half on its own: the view group's world `w` (a column-major Mat4), which
+/// every draw in view's transform reads, and its inherited stroke scale, which only strokes read. A
+/// stroke scale of 0 is outside: production's width is then 0 for every stroke in view, which a
+/// record in view would carry latent (composing drops it) and an own one leaves out, so writing them
+/// own keeps one form on both sides of the budget's edge (no production key split by list content).
+struct HeaderRange {
+  bool transform = true, scale = true;
+};
+HeaderRange header_in_range(std::span<const double, 16> w, double stroke_scale);
 
 struct Comparison {
   std::string difference;    // empty: the same

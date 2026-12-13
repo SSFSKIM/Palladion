@@ -250,7 +250,7 @@ std::optional<VerifyResult> verify(std::span<const std::uint8_t> package, const 
     r.steps_run += l.counts.steps_run;
     r.records_made += l.counts.records_made;
     r.records_kept += l.counts.records_kept;
-    r.own_by_presence += l.counts.own_by_presence;
+    r.own_by_range += l.counts.own_by_range;
     add(r.geometry, l.counts.geometry);
     add(r.narrow, l.counts.narrow);
     add(r.cut, l.counts.cut);
@@ -298,7 +298,7 @@ std::string summary(const VerifyResult& r) {
          " (refused by both " + std::to_string(r.refused_both) +
          ", by the shortcut " + std::to_string(r.shortcut) + ", scene copies " + std::to_string(r.scene_copies) +
          ", steps run " + std::to_string(r.steps_run) + ", records made " + std::to_string(r.records_made) +
-         ", kept " + std::to_string(r.records_kept) + ", own by presence " + std::to_string(r.own_by_presence) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
+         ", kept " + std::to_string(r.records_kept) + ", own by range " + std::to_string(r.own_by_range) + ", memo hits/misses geometry " + std::to_string(r.geometry.hits) +
          "/" + std::to_string(r.geometry.misses) + " narrowing " + std::to_string(r.narrow.hits) + "/" +
          std::to_string(r.narrow.misses) + " cut " + std::to_string(r.cut.hits) + "/" + std::to_string(r.cut.misses) + " lattice " + std::to_string(r.lattice.hits) + "/" +
          std::to_string(r.lattice.misses) + ", composed values " + std::to_string(r.composed_values) +

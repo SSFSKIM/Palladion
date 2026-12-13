@@ -527,6 +527,7 @@ std::shared_ptr<const FrameDescription> Worker::describe(std::int64_t frame, std
     ctx.counts = &s.counts;
     ctx.leaves = &s.leaves;
     ctx.check = ir::self_check();
+    ctx.time = s.time_steps;
     detail::Writer w(o, scenes, times, ctx);
     auto d = w.run(s.scene);
     for (const auto& [node, time] : w.unresolved())

@@ -674,11 +674,11 @@ TEST(SceneGenerators, TheSecondFigureCountsEachDrawInViewBothWays) {
 /// Presence (D18): the description decides a stroke in view on its width below the group, and a
 /// stroke that does not show after composing is dropped by trunk's stroke_shows on the composed
 /// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale
-/// reaches 0 at frame 8 and stays there (every stroke in view written, none composed), and below
-/// the group an infinite StrokeWidth and an infinite StrokeScale (an infinite width below the group,
-/// which composes to NaN under a stroke scale of 0, and to an infinity otherwise), and a StrokeWidth
-/// that reads NaN on frames 4 to 7 (0/0 there): a NaN width below the group writes no stroke, as
-/// production's NaN width shows none.
+/// reaches 0 at frame 8 and stays there (outside the header's scale budget, compare.h: every stroke
+/// in view written own, and production's width of 0 shows none), and below the group an infinite
+/// StrokeWidth and an infinite StrokeScale (outside the record's width budget: written own, its
+/// infinite width shown), and a StrokeWidth that reads NaN on frames 4 to 7 (0/0 there): a NaN
+/// width writes no stroke, as production's NaN width shows none.
 TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw) {
   Package s;
   Spans span{s, {}};
@@ -732,11 +732,11 @@ TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw)
       EXPECT_EQ(a->Get(j)->entity(), c->Get(j)->entity()) << "frame " << f << ", draw " << j;
       EXPECT_EQ(!a->Get(j)->stroke(), !c->Get(j)->stroke()) << "frame " << f << ", draw " << j;
     }
-    // Every stroke in view is in the description, whether it shows after composing or not, but
-    // the one whose width below the group is NaN.
+    // Every stroke in view is in the description while the group's scale is not 0 (in view, or own
+    // where a factor is infinite), but the one whose width is NaN; none once the scale is 0.
     std::size_t strokes = 0;
     for (const Draw2* r : desc->overlay[0]->draws) strokes += r->stroke.has_value();
-    EXPECT_EQ(strokes, f >= 4 && f < 8 ? 6u : 7u) << "frame " << f;
+    EXPECT_EQ(strokes, f >= 8 ? 0u : f >= 4 ? 6u : 7u) << "frame " << f;
   }
   EXPECT_GT(frames, 0u);
   expect_same("presence", *b);
