@@ -500,10 +500,12 @@ def test_a_real_compile_of_a_golden_case_runs_the_admission(monkeypatch):
     """The `produced` fixture leaves out the admission, the guard and part 1's co-write
     check, to read the calls of every golden case; a real compile runs them, and refuses
     where they refuse (here the admission's clause 5, the updater stateful under a play that
-    suspends it)."""
+    suspends it, read with the stepped bake withheld, which would otherwise take the scene)."""
+    from palladion.animation import bake
+
     ran = _spied(monkeypatch)
     build = next(b for n, b, _ in BUILDS if n == "forked number: n += dt under FadeOut")
-    with pytest.raises(updaters.Inadmissible, match="clause 5"):
+    with bake._withheld(), pytest.raises(updaters.Inadmissible, match="clause 5"):  # the admission's verdict alone
         build().to_wire()
     assert ran["admission"] == 1
 
