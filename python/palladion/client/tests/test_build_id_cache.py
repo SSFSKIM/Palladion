@@ -291,3 +291,28 @@ def test_a_runtime_directory_that_cannot_hold_entries_only_costs_a_hash(rt, monk
     monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(rt / "palladiond"))  # a file, not a directory
     assert build_id_of(fake.path) == ID_A and build_id_of(fake.path) == ID_A
     assert fake.runs == 2
+
+
+def test_a_failed_close_of_the_entry_costs_the_entry_not_the_id(rt, monkeypatch):
+    # A delayed write error surfaces at close, which has released the descriptor anyway: the id
+    # still returns, the descriptor is closed once, and no temporary stays.
+    import errno
+    import sys
+
+    fake = Fake(rt)
+    fake.settle()
+    real_close = os.close
+    closed: list[int] = []
+
+    def failing_close(fd):
+        if sys._getframe(1).f_code.co_name in ("publish", "discard"):
+            closed.append(fd)
+            real_close(fd)
+            raise OSError(errno.EIO, "delayed write error")
+        real_close(fd)
+
+    monkeypatch.setattr(c.os, "close", failing_close)
+    assert build_id_of(fake.path) == ID_A
+    monkeypatch.setattr(c.os, "close", real_close)
+    assert len(closed) == 1
+    assert not list(fake.entry.parent.glob("*.tmp.*"))

@@ -337,10 +337,11 @@ class EntryWrite {
     if (::mkdir(directory.c_str(), 0700) != 0 && errno != EEXIST) return;
     if (!private_dir(directory)) return;
     entry_ = build_id_entry(resolved, directory);
-    tmp_ = entry_.string() + ".tmp." + std::to_string(getpid()) + "." +
-           std::to_string(Clock::now().time_since_epoch().count());
-    fd_ = ::open(tmp_.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
-    if (fd_ < 0) return;
+    const fs::path tmp = entry_.string() + ".tmp." + std::to_string(getpid()) + "." +
+                         std::to_string(Clock::now().time_since_epoch().count());
+    fd_ = ::open(tmp.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC, 0600);
+    if (fd_ < 0) return;  // not ours to remove
+    tmp_ = tmp;
     struct stat st {};
     if (::fstat(fd_, &st) != 0) {
       discard();

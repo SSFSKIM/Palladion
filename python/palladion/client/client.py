@@ -199,12 +199,13 @@ def build_id_of(daemon: Path) -> str:
 # systems from its one real-time clock, so the comparison is sound for a binary on a local file
 # system. A clock stepped backwards gives a later change of the binary a different key unless
 # that change lands in the very tick of its previous stamp; and an entry written after such a
-# step is stamped early, so it is distrusted until the margin passes again. A same-size rewrite
+# step is stamped early, so it stays a miss (both stamps it compares are fixed) until a miss
+# rewrites it. A same-size rewrite
 # in place, in the exact tick of the binary's previous change, after the clock was stepped back
 # into that tick, is the one ordering the key cannot see: an accepted limit (linkers write a new
 # file and rename it, which changes the inode). Two limits of the same kind:
 #   - a binary on a network file system is stamped by its server's clock, so the margin also
-#     bounds the skew it tolerates, and a client caching the server's attributes may see the
+#     bounds the skew it tolerates (with the server's timestamp granularity), and a client caching the server's attributes may see the
 #     old key for a binary another host rebuilt until its attribute cache expires;
 #   - on a case-insensitive volume a path spelled in another case than on disk resolves here to
 #     the caller's spelling (Path.resolve) and in the native client to the disk's (realpath):
@@ -295,8 +296,7 @@ class _EntryWrite:
         try:
             started_ns = os.fstat(fd).st_mtime_ns
         except OSError:
-            os.close(fd)
-            os.unlink(tmp)
+            cls(resolved, entry, tmp, fd, 0).discard()
             return None
         return cls(resolved, entry, tmp, fd, started_ns)
 
@@ -309,8 +309,8 @@ class _EntryWrite:
             view = memoryview(line)
             while view:
                 view = view[os.write(self.fd, view):]
-            os.close(self.fd)
-            self.fd = -1
+            fd, self.fd = self.fd, -1  # detached first: a close that fails is never retried
+            os.close(fd)
             os.replace(self.tmp, self.entry)
             self.tmp = None
         except OSError:
@@ -318,8 +318,11 @@ class _EntryWrite:
 
     def discard(self) -> None:
         if self.fd >= 0:
-            os.close(self.fd)
-            self.fd = -1
+            fd, self.fd = self.fd, -1
+            try:
+                os.close(fd)
+            except OSError:
+                pass
         if self.tmp is not None:
             try:
                 os.unlink(self.tmp)
