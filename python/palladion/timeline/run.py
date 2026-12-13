@@ -4,8 +4,10 @@ The compile runs the pinned release's play loop once over the timeline's root ch
 the build's solve gives them (`AD18` B3), and records what the release does to each object's suspension flag and to
 the animations' starting copies: begins, finishes, suspends, resumes, copies made and copies called. Its first
 output is `Compiler.release_spans` (the release-spans page, `docs/doperpowers/plans/2026-12-13-p1-c3-v3-release-
-spans.md`): the frames on which the release's flag holds a node at the scene's update pass. Stage 1 of `AD18` adds
-the list half to the same run.
+spans.md`): the frames on which the release's flag holds a node at the scene's update pass. `Compiler.release_calls`
+joins the flag with where the scene's list holds the object (`Compiler.on_lists`, `AD17`'s model) and with the
+copies' call frames; `Compiler.release_parity` sets the flag against `suspension_spans`. Stage 1 of `AD18` adds the
+list half to the same run.
 
 The control flow is a port of the release's methods, executed on concrete numbers (`AD18` B2): `Scene.begin_animations`,
 `play_internal`'s loop and its finish pass, `Scene.update_to_time`; `Animation.begin`, `finish` and `update_mobjects`;
@@ -24,13 +26,15 @@ before it ends, or after its `Parallel` starts, waits the solved difference firs
 
 What the run cannot answer is `Unknown`, with its reason (the page's item 5): a frame the windows route does not
 prove, `frame_clock="manim"`, a class whose phases no record pins (`ADMITTED`; `AD18` B7), and a play whose solved
-frame count differs from the release's for the same run time. An `Unknown` belongs to the nodes it can reach: every
-node in the family of an animation of the play it is found in.
+frame count differs from the release's for the same run time; for `release_calls`' calls on the object, where the
+scene-list model stops. An `Unknown` belongs to the nodes it can reach: every node in the family of an animation of
+the play it is found in, over the whole scene.
 
 Not modelled here, and not part of the flag: the zero-step calls of a resume (each level calls its subtree again,
-`AD18` §3.1 step 3) and of a play's first update, copies other than the starting copy a begin makes, the scene's list
-(presence: `AD17`'s model), and the updaters' own calls. A run of a membership edit (a morph's alignment, a
-replacement) is not admitted (`ADMITTED`)."""
+`AD18` §3.1 step 3) and the after-loop and wait-entry rounds (a play's first update is: its frame is in `firsts`),
+how many copies an animation calls (a `Transform` calls three; the run records the frames, from the starting copy),
+and the updaters' own calls. A run of a membership edit (a morph's alignment, a replacement) is not admitted
+(`ADMITTED`)."""
 
 from __future__ import annotations
 
