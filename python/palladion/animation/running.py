@@ -55,6 +55,7 @@ class ConcreteReads:
         self.source = source
         self._read: dict = {}
         self._locals: dict = {}
+        self._boxes: dict = {}  # (id(node), anchors, id(frame)) -> its box: this call's only (read finding 3)
 
     def prop(self, node, prop: str):
         key = (id(node), prop)
@@ -97,6 +98,12 @@ class ConcreteReads:
         world coordinates or `frame`'s, as the engine's `box_of` takes it; None where a
         transform it needs is not a number. A node whose geometry Python does not hold is
         refused (`BoxUnavailable`)."""
+        key = (id(node), anchors, id(frame))
+        if key not in self._boxes:  # a refusal is not kept: it is raised again at each read
+            self._boxes[key] = self._box(node, anchors, frame)
+        return self._boxes[key]
+
+    def _box(self, node, anchors: bool, frame):
         from palladion.core import nodes as N
 
         lo, hi = [math.inf] * 3, [-math.inf] * 3
