@@ -37,6 +37,7 @@ cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 #!/usr/bin/env bash
 set -eu
 [[ -z ${GTEST_REPEAT-}${GTEST_SHUFFLE-}${PALLADION_GPU_PIPELINED_RATE-}${PALLADION_GPU_FRAME_CHURN-}${VK_DRIVER_FILES-} ]]
+[[ -z ${PLD_OVERLAY2D_FAIL_REFERENCE+set} ]]
 [[ $PLD_OVERLAY2D_STEPS == 1,8 && -n $PLD_OVERLAY2D_SCENES ]]
 case $PLD_OVERLAY2D_FRAMES in
   cover) [[ -z ${PALLADION_GPU_NO_VALIDATION-} ]] ;;
@@ -74,7 +75,7 @@ expect 0 mac ok
 [[ $(calls) == "metal cover skipped=|metal all skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: mac runs: $(calls)"; exit 1; }
 expect 0 mac ok GTEST_REPEAT=0 GTEST_SHUFFLE=1 PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_FRAME_CHURN=1 \
-  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x
+  PALLADION_GPU_NO_VALIDATION=1 VK_DRIVER_FILES=/x PLD_OVERLAY2D_FAIL_REFERENCE=0
 expect 1 mac dropcase
 [[ $(calls) == "metal cover skipped=|kosmickrisp cover skipped=|kosmickrisp all skipped=" ]] ||
   { echo "FAIL: a failed covering battery must keep its executor's identity arms from running: $(calls)"; exit 1; }

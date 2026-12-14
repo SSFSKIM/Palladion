@@ -520,7 +520,8 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
       } else {
         // Test-only: PLD_OVERLAY2D_FAIL_REFERENCE=1 fails each reference run's submission (where the backend has the
         // hook), to show a failed reference leaves the frame out.
-        if (std::getenv("PLD_OVERLAY2D_FAIL_REFERENCE")) tk::armNext(dev, tk::Hook::FailSubmission);
+        if (const char* v = std::getenv("PLD_OVERLAY2D_FAIL_REFERENCE"); v && std::string(v) == "1")
+          tk::armNext(dev, tk::Hook::FailSubmission);
         want = run_node(dev, production, d, e.resources, e.steps, e.width, e.height, why, production_warmed);
         if (!why.empty()) {  // the frame failed: reported, and left out of the comparison and its totals
           ADD_FAILURE() << e.name << " frame " << i << ": the reference run: " << why;
