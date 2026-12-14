@@ -1297,7 +1297,8 @@ public:
     // frame's chunk goes idle. Only the reclaim step frees an idle chunk.
     static constexpr int kGrowthRetries = 8;  // then a call makes its chunk under the lock (another took them each time)
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need = nullptr);
-    bool makeChunk(const Growth& g);
+    // `woke`: set when its refusal called the waiters told to wait beside it (the epoch moved once for them).
+    bool makeChunk(const Growth& g, bool* woke = nullptr);
     Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need);
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
@@ -3012,7 +3013,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     return false;
 }
 
-bool DeviceImpl::makeChunk(const Growth& g) {
+bool DeviceImpl::makeChunk(const Growth& g, bool* woke) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);
@@ -3024,7 +3025,10 @@ bool DeviceImpl::makeChunk(const Growth& g) {
         notePressure();
         // An admission told to wait beside this growth (canComeBack): the room it reserved came back. A growth made
         // needs no call: its chunk is the grower's, and comes back as that frame goes.
-        if (std::exchange(p.waitedOnGrowth, false)) g.root->roomCameBack();
+        if (std::exchange(p.waitedOnGrowth, false)) {
+            g.root->roomCameBack();
+            if (woke) *woke = true;
+        }
         return false;
     }
     // Made: an admission told to wait beside it waits for the grower's frame, whose going calls it. With no growth left
@@ -3422,12 +3426,15 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         Growth need;
         Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr);
         if (!need) return counted(out);
-        if (!makeChunk(need)) {
+        bool woke = false;
+        if (!makeChunk(need, &woke)) {
             DeviceLock l(m_);
             // What was made for it stays idle, and the reclaim step frees it under the pressure the refusal marked.
             // The wait keeps admitOnce's epoch: room that came back while the chunk was asked for outside the lock is
             // not missed (whenRoom calls at once), and it is no reason to answer never.
-            const uint64_t since = out.roomEpoch;
+            // The call its own refusal made for the admissions beside it is not room come back for this one: the
+            // epoch it waits from is one past it (a return by anyone else meanwhile moved it further, and calls at once).
+            const uint64_t since = out.roomEpoch + (woke ? 1 : 0);
             out = {};
             out.roomEpoch = since;
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
