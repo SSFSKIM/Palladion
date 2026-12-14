@@ -23,6 +23,7 @@ import re
 import select
 import signal
 import socket
+import stat
 import struct
 import subprocess
 import sys
@@ -212,22 +213,209 @@ def idle_limit(seconds: bytes | None, source: bytes | None) -> str:
 
 
 def build_id_of(daemon: Path) -> str:
-    """The engine build id of a palladiond binary: BLAKE3-256 of its image, computed by
-    the binary itself on every call, so it always names the bytes beside the client."""
+    """The engine build id of a palladiond binary: BLAKE3-256 of its image, computed by the
+    binary itself (`--print-build-id`), or the id remembered for those same bytes.
+
+    Hashing a release binary takes tens of milliseconds, and a build asks for the id more than
+    once, so the id is remembered in the runtime directory (see below): an entry per binary,
+    named by its resolved path, trusted only while the binary is provably the file that was
+    hashed. A stale id would pick the socket of a daemon still running the old bytes, whose
+    hello matches, so every doubt is a miss that hashes again."""
     if not daemon.exists():
         raise DaemonError(f"no palladiond at {daemon}: build it (cmake --build --preset release) "
                           "or name one with $PALLADION_DAEMON")
-    out = subprocess.run([str(daemon), "--print-build-id"], capture_output=True, text=True, check=False)
-    build_id = out.stdout.strip()
-    if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
-        if out.returncode < 0:
-            names = {s.value: s.name for s in signal.Signals}
-            how = f"killed by signal {-out.returncode} ({names.get(-out.returncode, 'unnamed')})"
-        else:
-            how = f"exit status {out.returncode}" + ("" if out.returncode else ", no build id")
-        said = out.stderr.strip() or out.stdout.strip()
-        raise DaemonError(f"{daemon} --print-build-id failed ({how})" + (f": {said}" if said else ""))
+    # An accepted limit: on a case-insensitive volume, Path.resolve keeps a spelling the disk does
+    # not hold, where the native client's realpath gives the disk's; such a path gets one entry
+    # from each client, each correct, and only their sharing is lost.
+    resolved = daemon.resolve()
+    directory = runtime_dir()
+    remembered = _remembered_id(resolved, directory)
+    if remembered is not None:
+        return remembered
+    entry = _EntryWrite.begin(resolved, directory)  # before the hash: its stamp dates the hash's start
+    try:
+        before = _binary_key(resolved)
+        # the resolved path, whose key is the one recorded: a symbolic link switched meanwhile
+        # cannot make another binary's id stand for this one
+        out = subprocess.run([str(resolved), "--print-build-id"], capture_output=True, text=True, check=False)
+        build_id = out.stdout.strip()
+        if out.returncode != 0 or not re.fullmatch(r"[0-9a-f]{64}", build_id):
+            if out.returncode < 0:
+                names = {s.value: s.name for s in signal.Signals}
+                how = f"killed by signal {-out.returncode} ({names.get(-out.returncode, 'unnamed')})"
+            else:
+                how = f"exit status {out.returncode}" + ("" if out.returncode else ", no build id")
+            said = out.stderr.strip() or out.stdout.strip()
+            raise DaemonError(f"{daemon} --print-build-id failed ({how})" + (f": {said}" if said else ""))
+        if entry is not None:
+            entry.publish(before, _binary_key(resolved), build_id)
+    finally:
+        if entry is not None:
+            entry.discard()
     return build_id
+
+
+# The remembered build id (shared with the native client, cpp/daemon/cli/src/client.cpp, which
+# reads and writes the same entries by the same rule). One entry per binary in the runtime
+# directory, `build-id-<FNV-1a 64 of the binary's resolved path, 16 hex>`, holding one line:
+#
+#     palladion-build-id 1 <st_dev> <st_ino> <st_size> <st_mtime_ns> <st_ctime_ns> <id> <resolved path>
+#
+# An entry is written (an exclusive temporary, renamed over the entry) only when the binary's
+# five-field key read the same before and after the hash, and the binary's mtime and ctime were
+# both older by RACY_MARGIN_NS than the temporary's creation, which happens before the hash
+# starts. It is trusted only when all of these hold, and anything else is a miss that hashes
+# again:
+#   - the runtime directory is this user's and mode 700, and the entry a regular file of this
+#     user's (an entry another user could write would pick the socket);
+#   - the line parses, its path is the binary's resolved path (two checkouts never share one,
+#     whatever their names hash to) and its id is 64 lowercase hex;
+#   - the binary's key now is the one recorded;
+#   - the binary's mtime and ctime are both older than the entry's own mtime by the margin.
+#
+# The margin is git's racy-timestamp rule. A write to the binary within the timestamp tick of
+# its last change leaves the key unchanged (Linux stamps from a clock of 1 to 4 ms ticks; some
+# file systems keep 1 or 2 s), so an unchanged key proves nothing about a binary changed within
+# a tick of the hash. Requiring the change to be older than the margin when the hash starts
+# means any later write falls in a later tick and changes the key; checking it again on read
+# keeps that true of an entry this code did not write.
+#
+# Both sides of each comparison are file-system stamps: the kernel's, set when it created the
+# temporary or wrote the entry, never a clock this process reads. A kernel stamps its local file
+# systems from its one real-time clock, so the comparison is sound for a binary on a local file
+# system. A clock stepped backwards gives a later change of the binary a different key unless
+# that change lands in the very tick of its previous stamp; an entry written after such a step is
+# stamped early, so it stays a miss (both stamps it compares are fixed) until a miss rewrites it.
+# The limits this rule accepts are each stated where the code meets them: _binary_key (a network
+# file system), _remembered_id's margin check (a clock stepped back into the same tick), and
+# build_id_of's resolution (case on a case-insensitive volume).
+RACY_MARGIN_NS = 2_000_000_000
+_ENTRY_MAGIC = b"palladion-build-id 1"
+
+
+def _binary_key(path: Path) -> tuple[int, int, int, int, int] | None:
+    """The binary's key as this kernel reports it. An accepted limit: on a network file system the
+    key is the server's stamps, at its clock and granularity (the margin bounds the skew it
+    tolerates), and a client caching the server's attributes may report the old key for a binary
+    another host rebuilt until that cache expires; build trees and runtime directories are local
+    to each host."""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return st.st_dev, st.st_ino, st.st_size, st.st_mtime_ns, st.st_ctime_ns
+
+
+def _entry_path(resolved: Path, directory: Path) -> Path:
+    h = 0xCBF29CE484222325
+    for b in os.fsencode(resolved):
+        h = ((h ^ b) * 0x100000001B3) & 0xFFFFFFFFFFFFFFFF
+    return directory / f"build-id-{h:016x}"
+
+
+def _private(directory: Path) -> bool:
+    try:
+        st = os.stat(directory)
+    except OSError:
+        return False
+    return stat.S_ISDIR(st.st_mode) and st.st_uid == os.getuid() and not st.st_mode & 0o077
+
+
+def _remembered_id(resolved: Path, directory: Path) -> str | None:
+    if not _private(directory):
+        return None
+    entry = _entry_path(resolved, directory)
+    try:
+        # O_NONBLOCK: a FIFO planted at the name must not block the open
+        fd = os.open(entry, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0))
+    except OSError:
+        return None
+    try:
+        st = os.fstat(fd)
+        if not stat.S_ISREG(st.st_mode) or st.st_uid != os.getuid() or st.st_size > 8192:
+            return None
+        data = os.read(fd, 8193)
+    except OSError:
+        return None
+    finally:
+        os.close(fd)
+    if not data.endswith(b"\n"):
+        return None
+    fields = data[:-1].split(b" ", 8)  # the path, last, may hold spaces
+    if len(fields) != 9 or b" ".join(fields[:2]) != _ENTRY_MAGIC or fields[8] != os.fsencode(resolved):
+        return None
+    if not re.fullmatch(rb"[0-9a-f]{64}", fields[7]):
+        return None
+    now = _binary_key(resolved)  # compared as the decimal text both clients write, so they agree
+    if now is None or fields[2:7] != [str(v).encode() for v in now]:
+        return None
+    # The one ordering this cannot see, an accepted limit: the clock stepped back into the exact
+    # tick of the binary's last change, then a same-size rewrite in place within that tick, which
+    # leaves all five fields as recorded (linkers write a new file and rename it: a new inode).
+    if max(now[3], now[4]) + RACY_MARGIN_NS > st.st_mtime_ns:
+        return None
+    return fields[7].decode("ascii")
+
+
+class _EntryWrite:
+    """An entry being written: its temporary, created before the hash, whose creation stamp
+    dates the hash's start; published by a rename, or discarded."""
+
+    def __init__(self, resolved: Path, entry: Path, tmp: Path, fd: int, started_ns: int):
+        self.resolved, self.entry, self.tmp, self.fd, self.started_ns = resolved, entry, tmp, fd, started_ns
+
+    @classmethod
+    def begin(cls, resolved: Path, directory: Path) -> _EntryWrite | None:
+        """None when the runtime directory is not ours or cannot be written: the id is then
+        simply hashed next time too."""
+        try:
+            directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+        except OSError:
+            return None
+        if not _private(directory):
+            return None
+        entry = _entry_path(resolved, directory)
+        tmp = entry.with_name(f"{entry.name}.tmp.{os.getpid()}.{time.monotonic_ns()}")
+        try:
+            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_CLOEXEC", 0), 0o600)
+        except OSError:
+            return None
+        try:
+            started_ns = os.fstat(fd).st_mtime_ns
+        except OSError:
+            cls(resolved, entry, tmp, fd, 0).discard()
+            return None
+        return cls(resolved, entry, tmp, fd, started_ns)
+
+    def publish(self, before, after, build_id: str) -> None:
+        if before is None or after != before or max(before[3], before[4]) + RACY_MARGIN_NS > self.started_ns:
+            return
+        line = b" ".join([_ENTRY_MAGIC, *(str(v).encode() for v in before), build_id.encode(),
+                          os.fsencode(self.resolved)]) + b"\n"
+        try:
+            view = memoryview(line)
+            while view:
+                view = view[os.write(self.fd, view):]
+            fd, self.fd = self.fd, -1  # detached first: a close that fails is never retried
+            os.close(fd)
+            os.replace(self.tmp, self.entry)
+            self.tmp = None
+        except OSError:
+            pass
+
+    def discard(self) -> None:
+        if self.fd >= 0:
+            fd, self.fd = self.fd, -1
+            try:
+                os.close(fd)
+            except OSError:
+                pass
+        if self.tmp is not None:
+            try:
+                os.unlink(self.tmp)
+            except OSError:
+                pass
+            self.tmp = None
 
 
 def runtime_dir() -> Path:
