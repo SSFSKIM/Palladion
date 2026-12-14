@@ -14,6 +14,7 @@
 #include "closedform_render.h"
 #include "palladion/gpu/testkit.h"
 #include "palladion/gpu/trace.h"
+#include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -244,7 +245,7 @@ enum class Arithmetic { Pinned, Default };
 
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
-               const ResourceFn& resources, MeshCache& meshes, ShapeCache& shapes, const Overlay& y,
+               const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned) {
   const auto& desc = *source;
   Registry r;
@@ -378,7 +379,7 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_TRUE(desc);
   ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
   ASSERT_EQ(std::ranges::count_if(desc->scene3->draws, [](auto& draw) { return draw.model.size() == steps; }), 4);
-  MeshCache cache(d);
+  TestStore cache(d);
   ShapeCache shapes;
   Result whole, swept;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole));
@@ -452,7 +453,7 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto settings = frame::testing::resolve(workload.preset(width, height, "AgX"), dev->caps(), "abuf_px_cs");
-  MeshCache cache(*d);
+  TestStore cache(*d);
   ShapeCache shapes;
   for (bool with_overlay : {false, true}) {
     SCOPED_TRACE(with_overlay ? "moving bar" : "no overlay");
@@ -516,7 +517,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
-    MeshCache cache(d);
+    TestStore cache(d);
     ShapeCache shapes;
     Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, y, result));

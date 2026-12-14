@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "palladion/gpu/trace.h"
+#include "store.h"
 #include "palladion/graph/forms.h"
 #include "palladion/graph/instance.h"
 #include "palladion/graph/today.h"
@@ -218,7 +219,7 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   settings.shutter_steps = 3;
   settings.samples_3d = 4;
   auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
-  MeshCache cache(trace->device());
+  TestStore cache(trace->device());
   ShapeCache shapes;
   for (bool smooth : {false, true}) {
     SCOPED_TRACE(smooth);
@@ -308,7 +309,7 @@ void check_replay(bool edges_only) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
     auto& d = trace->device();
-    MeshCache cache(d);
+    TestStore cache(d);
     ShapeCache shapes;
     regions::ProducerCounts counts;
     regions::CounterScope scope(&counts);

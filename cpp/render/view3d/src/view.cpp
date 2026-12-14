@@ -16,7 +16,7 @@
 namespace palladion::render::view3d {
 
 FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const schema::PresetSettingsT& s,
-                     const ResourceFn& resources, MeshCache& cache)
+                     const ResourceFn& resources, loop::ResidentStore& store)
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
@@ -37,7 +37,7 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
         return prepare_view(*source, s, resources);
       }()) {
   meshes_.reserve(view3d.meshes.size());
-  for (const auto& hash : view3d.meshes) meshes_.push_back(cache.get(hash, resources));
+  for (const auto& hash : view3d.meshes) meshes_.push_back(acquire_mesh(store, hash, resources));
 }
 
 regions::Footprint footprint(std::shared_ptr<const FrameData> data) {
@@ -245,7 +245,7 @@ void record(RecordContext& c) {
   }
   for (U draw : build ? v.translucent : v.opaque) {
     const auto& mesh = f.mesh(draw);
-    const auto pin = c.pin(mesh.data);
+    const auto pin = mesh.entry->pin(c);
     if (!pin.ok()) return;
     push.vertices = pin.address;
     push.indices = pin.address + mesh.index_offset;
