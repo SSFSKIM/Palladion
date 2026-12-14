@@ -1707,6 +1707,15 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         }
         if (use.access == gpu::Access::Read) continue;
         if (part.rows) {
+          // A product's row is written once (L8); own scratch is written, then read, by each rectangle's rows.
+          if (u.slots[use.slot].role == SlotSite::Role::Product)
+            for (const auto& [lo, hi] : x.rows)
+              if (lo < part.row1 && part.row0 < hi)
+                return "L5.parts: " + pass_name(u, p) + " writes rows [" + std::to_string(part.row0) + ", " +
+                       std::to_string(part.row1) + ") of " + slot_name(u, use.slot) + ", and " + x.written() +
+                       " were written before it: rows [" + std::to_string(std::max(lo, part.row0)) + ", " +
+                       std::to_string(std::min(hi, part.row1)) +
+                       ") again: a product's row is written once by a run";
           x.add(part.row0, part.row1);
           x.complete |= x.covers(0, part.rows);
           continue;

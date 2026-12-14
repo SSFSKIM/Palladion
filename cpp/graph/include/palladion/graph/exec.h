@@ -388,7 +388,10 @@ struct Executable {
   /// The lowering may then run a chain of consecutive regional nodes rectangle by rectangle (plan.h, Runs), handing
   /// each pass its rectangle (RecordContext::region), and the bytes are those of the whole-extent lowering. Each of
   /// its fragments is checked when it is lowered: every pass Compute, on no axis, no judged point, no use a part or an
-  /// accumulator; one that breaks it is refused by name. A fused form declares it of its fused kernel.
+  /// accumulator, and one writer per product component: no two passes of the fragment write the same component of its
+  /// main or ids output (an in-place ReadWrite after the Write included), so each row of a product is written once; own
+  /// slots may be written by several passes. One that breaks it is refused by name. A fused form declares it of its
+  /// fused kernel.
   bool regional = false;
   /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
   /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).

@@ -119,6 +119,12 @@ void register_run_kinds(Registry& r) {
     f.judged = {{"fits", {0}}};
     return f;
   });
+  bad("t.rbad.twice", [] {
+    Fragment f;
+    f.passes = {pass("first", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::output(), W, kC)}),
+                pass("again", gpu::PassKind::Compute, {use(SlotRef::output(), gpu::Access::ReadWrite, kC)})};
+    return f;
+  });
   bad("t.rbad.render", [] {
     Fragment f;
     f.passes = {pass("main", gpu::PassKind::Render,
@@ -346,7 +352,9 @@ TEST(Runs, AFusedFormIsOneStageWhereItIsRegionalAndCutsTheRunWhereItIsNot) {
 TEST(Runs, AnImplementationDeclaredRegionalWhoseFragmentIsNotIsRefusedByName) {
   for (const auto& [kind, why] : std::vector<std::pair<std::string, std::string>>{
            {"t.rbad.axis", "repeats per band"}, {"t.rbad.judged", "has judged point 'fits'"},
-           {"t.rbad.render", "is a render pass"}}) {
+           {"t.rbad.render", "is a render pass"},
+           {"t.rbad.twice", "passes 0 'first' and 1 'again' both write out: a regional fragment has one writer per "
+                            "product component"}}) {
     Runs w;
     const Graph g = chain(*w.snapshot(), {{"t.blur", radius(1)}, {kind, reach(0)}});
     const Planned p = plan_of(g, w.preset(), w.r);
@@ -618,6 +626,45 @@ TEST(Runs, L5RefusesAReadByRowsBeforeItsRowsAreWritten) {
   const std::string e = check_unit(u, w.cls);
   EXPECT_NE(e.find("L5.parts: "), std::string::npos) << e;
   EXPECT_NE(e.find("a read by rows follows writes covering those rows"), std::string::npos) << e;
+}
+
+TEST(Runs, L5RefusesARowOfAProductWrittenTwice) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.blur", radius(1)}, {"t.blur", radius(1)}}), {{"band_bytes", 4096}});
+  ASSERT_TRUE(m->in.instance);
+  Unit u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u);
+  // The first blur's product: its second band's write made to start where its first band's did.
+  std::int64_t first = -1;
+  bool tampered = false;
+  for (std::uint32_t p = 0; p < u.graph.passes.size() && !tampered; ++p)
+    for (std::uint32_t k = 0; k < u.graph.passes[p].useCount; ++k) {
+      const std::uint32_t ui = u.graph.passes[p].firstUse + k;
+      UsePart& part = u.parts[ui];
+      if (u.passes[p].work != u.runs[0].works[0] || u.graph.uses[ui].access == gpu::Access::Read || !part.rows ||
+          u.slots[u.graph.uses[ui].slot].role != SlotSite::Role::Product)
+        continue;
+      if (first < 0) {
+        first = part.row0;
+      } else {
+        part.row0 = std::uint32_t(first);
+        tampered = true;
+      }
+    }
+  ASSERT_TRUE(tampered);
+  const std::string e = check_unit(u, w.cls);
+  EXPECT_NE(e.find("L5.parts: "), std::string::npos) << e;
+  EXPECT_NE(e.find("again: a product's row is written once"), std::string::npos) << e;
+}
+
+TEST(Runs, OwnScratchWrittenAndReadByTwoPassesIsStillARun) {
+  Runs w;
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rscratch", reach(0)}, {"t.rscratch", reach(2)}}), {{"band_bytes", 3000}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << "two passes, one writer of the output: a run";
+  EXPECT_EQ(check_unit(u, w.cls), "");
+  EXPECT_EQ(rows_hold(u), "");
 }
 
 // ---- The memo and the keys ---------------------------------------------------------------------------------------
