@@ -194,7 +194,7 @@ struct Direct {
   rhi::Buffer *tiles=nullptr, *ow=nullptr, *s=nullptr;
 };
 struct Limits {
-  bool direct=false;
+  bool direct=false, deep=false, census=false;
   std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)
@@ -222,6 +222,7 @@ using PreparedPtr = std::unique_ptr<Prepared, PreparedDeleter>;
 
 // What a recorded frame asked of the pools, read once its submission completed.
 struct Usage {
+  uint64_t deep_pixels=0;
   std::uint64_t nodes = 0;            // the most nodes one band of one step asked for
   std::uint64_t unresolved = 0;       // the most unresolved pixels of one step
   std::uint32_t max_layers = 0;       // the most layers composited at one sample

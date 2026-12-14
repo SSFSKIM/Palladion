@@ -189,6 +189,7 @@ struct PassTime {
 };
 
 struct FrameStats {
+  std::uint64_t deep_pixels=0;
   int threads=0;
   uint32_t composites = 0, views = 0, compact = 0;
   bool tier1 = false;              // the 3D pass ran (the Tier-1 section has content)

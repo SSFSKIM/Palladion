@@ -539,7 +539,7 @@ std::array<float, 3> Tier1Pass::background_linear(const S::ViewSection& v) {
 }
 
 struct Tier1Pass::Impl {
-  bool direct = false;
+  bool direct = false, deep=false, census=false;
   Direct accum;
   Device& dev;
   uint32_t width, height, slots;
@@ -666,7 +666,7 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
-    direct=lim.direct;
+    direct=lim.direct; deep=lim.deep; census=lim.census;
     dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
@@ -737,7 +737,7 @@ struct Tier1Pass::Impl {
       c.bindGroupLayouts = tile_depth_layouts;
       c.label = "tier1.tile.depth";
       if (!(tile_depth = dev.createComputePipeline(c))) throw std::runtime_error("Tier1Pass: tile depth pipeline");
-      if (!(tile_pass = detail::make_tile_pass(dev, width, height, direct))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
+      if (!(tile_pass = detail::make_tile_pass(dev, width, height, direct, deep))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
       return;
     }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);

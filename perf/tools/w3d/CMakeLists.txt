@@ -28,3 +28,7 @@ endif()
 add_executable(pld-motion tools/motion.cpp)
 target_link_libraries(pld-motion PRIVATE pld_perf_w3d pld_render_frame_testing)
 set_target_properties(pld-motion PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+add_executable(pld-depth tools/depth.cpp)
+target_link_libraries(pld-depth PRIVATE pld_perf_w3d pld_render_frame_testing pld_reference)
+set_target_properties(pld-depth PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

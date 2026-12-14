@@ -774,6 +774,7 @@ FrameOutput FrameRenderer::finish(Ticket t) {
         }
         s.stats.nodes = u.nodes;
         s.stats.unresolved = u.unresolved;
+        s.stats.deep_pixels=u.deep_pixels;
         s.stats.max_layers = u.max_layers;
         if (!u.overflow) break;
         ++s.stats.renders;
