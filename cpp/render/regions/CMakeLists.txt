@@ -16,3 +16,6 @@ add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 
 add_executable(pld-mesh-work tools/mesh_work.cpp)
 target_link_libraries(pld-mesh-work PRIVATE pld_regions pld_motion_composite pld_perf_w3d)
+add_executable(pld-mesh-time tools/mesh_time.cpp)
+target_link_libraries(pld-mesh-time PRIVATE pld_regions pld_perf_w3d pld_mesh_work_shader pld_gpu_testkit pld_gpu_test_guard)
+set_target_properties(pld-mesh-time PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
