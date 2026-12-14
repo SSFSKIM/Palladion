@@ -608,9 +608,19 @@ private:
     std::string lostWhat;  // under m, with `lost`
     bool dropGives = false;  // under m: set by the close when a lost device's work outlived the bound (reap)
     bool lost = false;     // under m: set as the completion thread learns of it; what is submitted after fails
-    // A submit threw (submitThrew): the completion thread runs the loss routine (lose) with this text as it next looks.
+    // A submit threw (submitThrew): the loss is marked there, and the completion thread runs the loss routine (lose) as
+    // it next looks. `thrown`: what the throwing submit held, under m.
     std::atomic<bool> loseAsked{false};
-    std::string loseAskedWhat;  // under m
+    Flight thrown;
+    void submitInto(const std::shared_ptr<const SubmissionRec>&, Flight&);  // submit's body
+    // Under m: the loss is published (`lost`, the pipelines' yard): from here nothing native is released (giveBack and the
+    // yard park) and what is submitted is not committed. The first one's text stays.
+    void markLost(const std::string& what) {
+        if (!lost) lostWhat = what;
+        lost = true;
+        std::lock_guard<std::mutex> yl(yard->m);
+        yard->lost = true;
+    }
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
@@ -1724,10 +1734,22 @@ void MtlBackend::recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const 
 }
 
 void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
-    Pool pool;
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
+    try {
+        submitInto(rec, f);
+    } catch (...) {
+        // What it holds may be on the queue already (a commit made before the throw): kept for submitThrew, so no last
+        // reference to an allocator or command buffer the GPU may still run is dropped on the way out.
+        std::lock_guard<std::mutex> l(m);
+        thrown = std::move(f);
+        throw;
+    }
+}
+
+void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Flight& f) {
+    Pool pool;
     {
         // Nothing is committed to a lost device: the completion thread fails it. Whether Metal would fail a commit
         // after a revocation is not observed; the layer makes it so by not committing.
@@ -1875,16 +1897,21 @@ void MtlBackend::submitThrew(const std::shared_ptr<const SubmissionRec>& rec, co
     {
         std::lock_guard<std::mutex> l(m);
         const bool present = std::any_of(flights.begin(), flights.end(), [&](const Flight& x) { return x.serial == rec->serial; });
+        Flight f = std::move(thrown);  // what the throwing submit held: its allocator and command buffers, kept
+        thrown = Flight{};
         if (!present) {
-            Flight f;
             f.serial = rec->serial;
             f.rec = rec;
             f.committed = true;
             if (lastSubmitted.load(std::memory_order_relaxed) < rec->serial)
                 lastSubmitted.store(rec->serial, std::memory_order_relaxed);
             flights.push_back(std::move(f));
+        } else {  // taken already (the push threw after it): what it held is parked until the close
+            if (f.headAllocator) lostParked.push_back(f.headAllocator);
+            for (Piece& p : f.head) lostParked.push_back(p.cmd);
         }
-        if (!lost && !loseAsked.load()) loseAskedWhat = what, loseAsked = true;
+        if (!lost) loseAsked = true;  // a loss already published has run, or will run, its routine
+        markLost(what);
     }
     cv.notify_all();
 }
@@ -1942,7 +1969,7 @@ void MtlBackend::complete() {
             if (flights.empty()) return;
             f = &flights.front();
             isLost = lost, why = lostWhat;
-            if (loseAsked.exchange(false) && !lost) runLoss = true, why = loseAskedWhat;
+            if (loseAsked.exchange(false)) runLoss = true, why = lostWhat;
         }
         if (runLoss) {  // a submit threw (submitThrew): the loss routine, here
             lose(why);
@@ -2161,12 +2188,8 @@ void MtlBackend::lose(const std::string& what) {
     std::deque<Flight> gone;
     {
         std::lock_guard<std::mutex> l(m);
-        lost = true, lostWhat = what;
+        markLost(what);
         doneSerial = lastSubmitted.load(std::memory_order_relaxed);
-        {
-            std::lock_guard<std::mutex> yl(yard->m);
-            yard->lost = true;
-        }
         gone.swap(flights);
         for (const Flight& x : gone) abandon(x.serial);
     }

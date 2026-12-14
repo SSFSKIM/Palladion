@@ -3295,8 +3295,10 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
 }
 
 // An exception out of the backend's submit is a lost device (gpu.h, wait): nothing escapes submit, which returns the
-// serial. A submission that completed before keeps its outcome; the one outstanding, the thrown one and the one made
-// after are delivered Failed, in serial order, the thrown one naming the throw; a mark made after returns.
+// serial, and the loss is published at the throw, so an admission made before any completion answers never. A
+// submission that completed before keeps its outcome; the one outstanding and the thrown one are delivered Failed, in
+// serial order, the thrown one naming the throw; a wait on the thrown serial ends with its failure, and a mark made
+// after returns.
 TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
     Fixture f;
     Builder b;
@@ -3305,27 +3307,29 @@ TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
     const Serial done = f.submitAll(f.record(f.admit(), g));
     f.t->completeAll();
     const Serial outstanding = f.submitAll(f.record(f.admit(), g));
+    auto r = f.record(f.admit(), g);
     ASSERT_TRUE(detail::backendOf(f.d()).armNext(detail::BackendImpl::Hook::ThrowSubmission));
     Serial thrown = 0;
-    ASSERT_NO_THROW(thrown = f.submitAll(f.record(f.admit(), g)));
+    ASSERT_NO_THROW(thrown = f.submitAll(r));
     ASSERT_EQ(thrown, outstanding + 1);
     EXPECT_EQ(f.t->pending(), (std::vector<Serial>{outstanding, thrown}));
-    const Serial after = f.submitAll(f.record(f.admit(), g));
+    const Admission late = f.d().admit(f.d().frameBudget(), f.d().need(g));
+    EXPECT_TRUE(late.never && !late.frame) << "an admission after the throw: " << late.what;
+    EXPECT_EQ(late.what, "the device was lost");
     std::vector<std::pair<Serial, Outcome>> got;
     std::string what;
-    for (Serial x : {done, outstanding, thrown, after})
+    for (Serial x : {done, outstanding, thrown})
         f.d().onComplete(x, [&](const Completion& c) {
             got.push_back({c.serial, c.outcome});
             if (c.serial == thrown) what = c.what;
         });
     f.t->completeAll();
-    EXPECT_EQ(got, (std::vector<std::pair<Serial, Outcome>>{{done, Outcome::Completed},
-                                                            {outstanding, Outcome::Failed},
-                                                            {thrown, Outcome::Failed},
-                                                            {after, Outcome::Failed}}));
+    EXPECT_EQ(got, (std::vector<std::pair<Serial, Outcome>>{
+                       {done, Outcome::Completed}, {outstanding, Outcome::Failed}, {thrown, Outcome::Failed}}));
     EXPECT_NE(what.find("submit threw (the trace device's submit threw (testing: ThrowSubmission))"), std::string::npos)
         << what;
     EXPECT_EQ(f.d().errorCount(), 2u) << "the throw, counted against its submission, and the loss";
+    EXPECT_THROW(f.d().wait(thrown), SubmissionFailed);
     EXPECT_NO_THROW(f.d().wait(f.d().mark()));
 }
 

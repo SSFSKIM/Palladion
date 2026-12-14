@@ -4662,6 +4662,9 @@ Serial DeviceImpl::flushUploads() {
 
 void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
     tlSubmitting = rec->serial;
+    struct Submitting {  // the thread's submitting mark goes however this ends
+        ~Submitting() { tlSubmitting = 0; }
+    } submitting_;
     parkAt(ParkPoint::Submission);
     const uint64_t t0 = nowNs();
     try {
@@ -4680,6 +4683,13 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
         }
         const std::string what = std::string("the ") + backendName(backend_->facts().backend) +
                                  " backend's submit threw (" + why + "): the device is lost";
+        // Lost from the throw: what is let go from here is parked and what would be lent or started answers lost, as
+        // after backendLost, which the backend's loss routine calls on its completion path, outside the submitters'
+        // lock, and which delivers this serial and every outstanding one Failed.
+        {
+            DeviceLock l(m_);
+            lost_.store(true);
+        }
         raise(what);
         backend_->submitThrew(rec, what);
     }
@@ -4693,7 +4703,6 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
                            (unsigned long long)took);
     }
     inst.backendSubmitNs.fetch_add(nowNs() - t0, std::memory_order_relaxed);
-    tlSubmitting = 0;
 }
 
 // Reserved under the lock, made with no lock held, published under it (the threading model); nothing sees the product
