@@ -80,7 +80,7 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     }
     return s;
   };
-  impl.exec.record = [what](RecordContext& c) {
+  impl.exec.record = [what, linear = std::string_view(entry) == "csLinear"](RecordContext& c) {
     auto* e = c.open();
     if (!e) return;
     auto emit = [&](auto p) { e->dispatch(c.pipelines[0], &p, sizeof p, (width + 7) / 8, (height + 7) / 8); };
@@ -90,7 +90,8 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
     if (what == Capture) {
       const auto& a = c.region;
       const CapturePush p{e->address(c.uses[1][0]), a.width, a.height, a.x, a.y, width, 0, e->handle(u[0])};
-      e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
+      if (linear) e->dispatch(c.pipelines[0], &p, sizeof p, (a.width+255)/256, a.height);
+      else e->dispatch(c.pipelines[0], &p, sizeof p, (a.width + 7) / 8, (a.height + 7) / 8);
     } else if (what == View) {
       const auto& draw = d.scene3->draws[0];
       const U x = U(draw.model[c.nodes[0]->params[2].u][12]);
@@ -115,14 +116,60 @@ void fixture(Registry& r, Producer what, std::string kind, PortForms forms, cons
 struct Output {
   std::vector<std::array<float, 4>> picture;
   std::vector<U> ids;
-  double ms = 0, record = 0, instance = 0;
+  double ms = 0, through = 0, record = 0, instance = 0;
   U bands = 0;
 };
+
+void via_scratch(Registry& r, const char* entry) {
+  NodeKind n;
+  n.id = "control.local";
+  n.inputs = r.kind("engine.encode")->inputs;
+  n.output = as_port(0);
+  ASSERT_TRUE(r.add_kind(n));
+  Component c;
+  c.name = "local";
+  c.kind = gpu::SlotKind::Bytes;
+  c.memory = gpu::Memory::Scratch;
+  c.record_bytes = 16;
+  ASSERT_TRUE(r.add_form({"control.scratch", {c}, "exact"}));
+  fixture(r, Capture, n.id, {"control.scratch", "", {{kPicture}}}, entry);
+  Implementation i;
+  i.kind = "engine.encode";
+  i.id = "control.copy";
+  i.classes = {gpu::DeviceClass::VulkanCore, gpu::DeviceClass::AppleTile};
+  i.forms = {"check.out", "", {{"control.scratch"}}};
+  i.exec.plan = [](std::span<const NodeShape>,const PlanContext&) {
+    Fragment f;
+    f.passes = {{"download",gpu::PassKind::Copy,0,Axis::None,
+      {{SlotRef::input(0),gpu::Access::Read,gpu::kStageCopy},
+       {SlotRef::output(),gpu::Access::Write,gpu::kStageCopy}}}};
+    return f;
+  };
+  i.exec.record = [](RecordContext& c) { c.list.copy(c.pass,0,0,A(c.width)*c.height*16); };
+  std::string error;
+  ASSERT_TRUE(r.add_implementation(i,&error)) << error;
+  for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind,cls,{i.id},&error)) << error;
+}
+
+BuildResult copied(const scene::FrameDescription& d, const RegistrySnapshot& r) {
+  auto src = build_today(d, r, {.encode = {}, .cache_write=true, .ids=true});
+  if (!src.graph) return src;
+  GraphBuilder b(r);
+  for (const auto& node : src.graph->nodes()) b.add(node.kind->id,node.params,node.inputs);
+  const NodeRef comp{src.graph->picture_index()};
+  b.root(RootKind::Ids,comp);
+  auto local = b.add("control.local",{},{{Input::of(comp)}});
+  b.picture(local);
+  auto end = b.add("engine.encode",{Value::enumeration(U(SinkKind::Readback))},{{Input::of(local)}});
+  b.root(RootKind::Output,end);
+  return b.build();
+}
 
 struct Runner {
   gpu::Device& device;
   std::shared_ptr<const RegistrySnapshot> registry;
   std::shared_ptr<const Pipelines> pipelines;
+  bool staged=false;
 
   void run(const scene::FrameDescription& d, U steps, std::string view, bool local, bool shrink, bool ids, Output& result,
            U rows = 0) {
@@ -149,7 +196,7 @@ struct Runner {
     std::string why;
     const auto preset = resolve_preset(*p, *registry, device.deviceClass(), device.facts(), &why);
     ASSERT_TRUE(preset) << why;
-    const auto built = build_today(d, *registry, {SinkKind::Readback, false, ids});
+    const auto built = staged ? copied(d,*registry) : build_today(d, *registry, {SinkKind::Readback, false, ids});
     ASSERT_TRUE(built.graph) << built.errors.at(0).to_string();
     const auto canon = canonical(*built.graph);
     const auto plan = graph::lower(canon.shape, *preset, *registry);
@@ -218,14 +265,16 @@ struct Runner {
         const auto& at = unit.passes[i];
         if (at.kind != PassSite::Kind::Timestamp) continue;
         auto& work = inst.instance->works[at.work];
-        if (work.implementation != "motion.composite" && work.implementation != "check.engine.encode") continue;
+        if (work.implementation != "motion.composite" && work.implementation != "check.engine.encode" &&
+            work.implementation != "check.control.local" && work.implementation != "control.copy") continue;
         auto t = rec->timestamp(i);
         ASSERT_TRUE(t && *t != gpu::kTimestampNotYet);
         stamps.push_back(*t);
       }
-      ASSERT_EQ(stamps.size(), 2u);
+      ASSERT_EQ(stamps.size(), staged ? 4u : 2u);
       ASSERT_GT(stamps.back(), stamps.front());
-      result.ms = double(stamps.back()-stamps.front()) * 1e-6;
+      result.ms = double(stamps[1]-stamps.front()) * 1e-6;
+      result.through = double(stamps.back()-stamps.front()) * 1e-6;
     }
     a.frame->release();
     ASSERT_EQ(captured, ids ? 3u : 1u);
@@ -362,6 +411,8 @@ TEST(BandCost, Matrix) {
     ASSERT_TRUE(d->validationState().api);
     if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
   }
+  std::vector<Runner> runners;
+  for (U layout=0; layout<4; ++layout) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -375,47 +426,48 @@ TEST(BandCost, Matrix) {
   ASSERT_TRUE(r.add_form({"check.out", {sink}, "exact"}));
   fixture(r, View, "engine.view3d", {kY10, kIds, {}}, "csView");
   fixture(r, Overlay, "engine.overlay2d", {kOverlay, kIds, {}}, "csOverlay");
-  fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, "csCapture");
-  Runner runner{*d, r.freeze(), {}};
+  const char* entry = (layout & 1) ? "csLinear" : "csCapture";
+  if (layout >= 2) { ASSERT_NO_FATAL_FAILURE(via_scratch(r, entry)); }
+  else fixture(r, Capture, "engine.encode", {"check.out", "", {{kPicture}}}, entry);
+  runners.push_back({*d,r.freeze(),{},layout>=2});
+  auto& runner=runners.back();
   std::string why;
   runner.pipelines = Pipelines::warm(*runner.registry, *d, nullptr, &why);
   ASSERT_TRUE(runner.pipelines) << why;
+  }
   bench = true;
-  for (U w : {1920u, 3840u}) for (U mode : {0u, 1u, 2u}) {
-    width = w;
-    height = 9 * width / 16;
-    const U n = mode ? 8 : 1;
+  width=3840; height=2160;
+  for (U n : {1u,8u}) {
     const auto desc = scene_for(n, true, false, 42);
-    const U row = width * 36u;
-    const U rows[] = {height, (16u<<20)/row, (4u<<20)/row, (1u<<20)/row};
-    struct Arm { std::vector<double> gpu, cpu, build; Output out; };
-    Arm arms[4];
-    for (U j = 0; j < (timing ? 20u : 1u); ++j) {
-      for (U k = 0; k < 4; ++k) {
-        U id = (j + (j < 12 ? k : 3 - k)) % 4;
-        Arm& a = arms[id];
-        ASSERT_NO_FATAL_FAILURE(runner.run(*desc, n, "AgX", mode == 2, false, true, a.out, rows[id]));
-        if (j >= 4 || !timing) {
-          a.gpu.push_back(a.out.ms);
-          a.cpu.push_back(a.out.record);
-          a.build.push_back(a.out.instance);
+    const U rows[] = {height,121,7};
+    struct Arm { std::vector<double> gpu, through, cpu, build; Output out; };
+    for (U band : rows) {
+      Arm arms[4];
+      for (U j = 0; j < (timing ? 20u : 1u); ++j) {
+        for (U k = 0; k < 4; ++k) {
+          U id = (j + (j < 12 ? k : 3 - k)) % 4;
+          Arm& a = arms[id];
+          ASSERT_NO_FATAL_FAILURE(runners[id].run(*desc,n,"AgX",false,false,true,a.out,band));
+          if (j>=4 || !timing) {
+            a.gpu.push_back(a.out.ms);
+            a.through.push_back(a.out.through);
+            a.cpu.push_back(a.out.record);
+            a.build.push_back(a.out.instance);
+          }
+        }
+        ASSERT_EQ(arms[0].out.ids[10*width+3],42u);
+        ASSERT_EQ(arms[0].out.ids[10*width+4],43u);
+        for (U k=1;k<4;++k) {
+          ASSERT_EQ(arms[k].out.ids,arms[0].out.ids);
+          ASSERT_EQ(std::memcmp(arms[0].out.picture.data(),arms[k].out.picture.data(),width*height*16),0);
         }
       }
-      ASSERT_EQ(arms[0].out.ids[10*width+3], 42u);
-      ASSERT_EQ(arms[0].out.ids[10*width+4], 43u);
-      for (U k = 1; k < 4; ++k) {
-        ASSERT_EQ(arms[k].out.ids, arms[0].out.ids);
-        ASSERT_EQ(std::memcmp(arms[0].out.picture.data(), arms[k].out.picture.data(), width*height*16), 0);
+      auto median = [](auto t) { std::sort(t.begin(),t.end()); return (t[(t.size()-1)/2]+t[t.size()/2])/2; };
+      for(U k=0;k<4;++k) {
+        auto& a=arms[k];
+        std::printf("ROUTE n=%u rows=%u layout=%u gpu=%.5f through=%.5f record=%.5f instance=%.5f exact\n",
+                    n,band,k,median(a.gpu),median(a.through),median(a.cpu),median(a.build));
       }
-    }
-    auto median = [](auto t) {
-      std::sort(t.begin(), t.end());
-      return (t[(t.size()-1)/2]+t[t.size()/2])/2;
-    };
-    for (U k = 0; k < 4; ++k) {
-      auto& a = arms[k];
-      std::printf("BAND w=%u mode=%u rows=%u bands=%u gpu=%.5f record=%.5f instance=%.5f exact\n",
-                  width,mode,rows[k],a.out.bands,median(a.gpu),median(a.cpu),median(a.build));
     }
   }
   EXPECT_TRUE(tk::noErrors(*d));

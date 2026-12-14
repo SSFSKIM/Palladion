@@ -90,3 +90,10 @@ void csCapture(uint3 t : SV_DispatchThreadID) {
     uint2 p = c.origin + t.xy;
     c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
 }
+[shader("compute")]
+[numthreads(256, 1, 1)]
+void csLinear(uint3 t : SV_DispatchThreadID) {
+    if (any(t.xy >= c.extent)) return;
+    uint2 p = c.origin + t.xy;
+    c.pixels[p.y * c.pitch + p.x] = c.picture.Load(int3(p, 0));
+}
