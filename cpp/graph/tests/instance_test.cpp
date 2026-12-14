@@ -766,6 +766,7 @@ TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
   ASSERT_TRUE(fresh.instance) << fresh.error;
   EXPECT_EQ(slot_bytes(fresh.instance->units[0]), slot_bytes(f.first.instance->units[0]));
   EXPECT_EQ(fresh.instance->capacities, f.first.instance->capacities);
+  EXPECT_TRUE(fresh.instance->demands.empty());  // nothing for the caller to learn from it
 }
 
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
