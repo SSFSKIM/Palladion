@@ -2,15 +2,17 @@
 # D19's (C12 N1 M3c) measured line. Usage, from the checkout inside tools/env, detached:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
 # The levers' retake (its own rows, below): cpu-retake|mini-retake, the packages read from M3C_PK
-# (default: this checkout's .m3c/pk, as chain.sh's retake-prep checks and hashes them; on palladion-cpu
-# the chain's .m3c/pk-head, every package built at the lever head, C3's five by c3-packages). Its baseline
-# is <base-checkout>'s pld-scene at b7a578a14 (M3b as it landed, main e88fc4d1e with C3 V7's static
-# draws, and C3's stroke view, which the levers merge and their readers build), which reads the same
-# schema-31 files; chain.sh's retake-prep checks the base's head and builds it. The retake builds both binaries first (incremental) and prints each with
+# (required, no default: a checkout's .m3c/pk may hold an older schema's; the directory chain.sh's
+# retake-prep checks and hashes, on palladion-cpu the chain's .m3c/pk-head, every package built at the
+# lever head, C3's five by c3-packages). Its baseline
+# is <base-checkout>'s pld-scene at chain.sh's BASE_HEAD (C3's stroke view and A2, which the levers
+# merge and their readers build, without the levers), which reads the same schema-31 files; chain.sh's retake-prep checks the base's head and builds it. The retake builds both binaries first (incremental) and prints each with
 # its checkout's head and its build time, before its rows and after them; a failed build stops it (exit
 # 2), and a row that fails makes it exit 1. Each floor row's production alone is `cost --production-only`
-# of the binary under test in its own process; the baseline's pld-scene has no such mode, so a baseline
-# row carries its interleaved production only.
+# of the binary under test in its own process, in the same sitting as its pair and mirrored around it by
+# round (design 17: a before-and-after figure is an interleaved pair of one sitting). The baseline's
+# pld-scene has no such mode, so a baseline row carries its interleaved production only; production's
+# source is the same in both binaries (every cpp/ file they differ in is under cpp/scene/).
 # The measured line (cpu|mini, M3c's, before the levers) compared M3c with M3b's pld-scene at 09983751b,
 # <base-checkout> then; that baseline is retired, and its figures are not compared with the retake's.
 # One cost process at a time, each under tools/measure behind its own gate (palladion-cpu: one-minute
@@ -25,6 +27,9 @@ OUT=$ROOT/.m3c/line-$HOST; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 export PALLADION_SELF_CHECK=0
 PK=${M3C_PK:-$ROOT/.m3c/pk}
+# The retake reads only packages named for it (built at the head; a checkout's .m3c/pk may hold an
+# older schema's): no default.
+case $HOST in cpu-retake|mini-retake) [ -n "${M3C_PK:-}" ] || { echo "line: $HOST needs M3C_PK" >&2; exit 2; } ;; esac
 M3C=$ROOT/build/release/bin/pld-scene; M3B=$BASE/build/release/bin/pld-scene
 LIMIT=16; case $HOST in mini|mini-retake) LIMIT=4 ;; esac
 load() { if [ -r /proc/loadavg ]; then cut -d' ' -f1 /proc/loadavg; else sysctl -n vm.loadavg | awk '{print $2}'; fi; }
@@ -63,6 +68,9 @@ row() {  # row <name> <binary> <package> <steps> [flags]
   [ $rc = 0 ] || FAILED=1
 }
 alone() {  # alone <name> <package> <steps>: production alone, in its own process of the lever binary
+  # M3C_RETAKE_ALONE_ROUNDS: the rounds production alone runs in, the first N (default every round;
+  # 1 measures it in round 1 only, a reference beside the paired rows, which keep every round).
+  [ "$r" -le "${M3C_RETAKE_ALONE_ROUNDS:-$ROUNDS}" ] || return 0
   local name=$1 pkg=$2 steps=$3
   gate
   echo "[$(date -u +%H:%M:%SZ)] START $name load $(load)"
@@ -83,16 +91,20 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   stamp "$M3C" "$ROOT"; stamp "$M3B" "$BASE"
   for r in $(seq 1 "$ROUNDS"); do
     if [ $((r % 2)) = 1 ]; then order="lev base"; else order="base lev"; fi
+    # Production alone mirrors its pair (design 17: one sitting, interleaved): before it in odd rounds,
+    # after it in even ones, so it sits beside the lever row either way.
+    early() { [ $((r % 2)) = 1 ] && alone "$@"; true; }; late() { [ $((r % 2)) = 0 ] && alone "$@"; true; }
     if [ "$HOST" = cpu-retake ]; then
       for t in vzoom_cross_715 vzoom_cross_7143 vzoom_deep_715 vzoom_deep_7143; do for s in 1 8; do
-        alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
+        early "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
         for b in $order; do bin=$M3C; [ $b = base ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+        late "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
       done; done
       for p in glyph_tiling_vpan_715 glyph_tiling_vpan_7143 glyph_tiling_vzoom_715 glyph_tiling_vzoom_7143 \
                glyph_tiling_root_rank_715 glyph_tiling_root_rank_7143 cost_plotscut_pan cost_plotsxcut_pan \
                create_plot_sampled w_math; do
         for s in 1 8; do
-          alone "r$r-alone-$p-s$s" $p $s
+          early "r$r-alone-$p-s$s" $p $s
           case $p in
             glyph_tiling_vpan_*|glyph_tiling_vzoom_*|cost_plotscut_pan)
               if [ $p != cost_plotscut_pan ] || [ $s = 8 ]; then
@@ -102,6 +114,7 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
               fi ;;
             *) row "r$r-lev-$p-s$s" "$M3C" $p $s ;;
           esac
+          late "r$r-alone-$p-s$s" $p $s
         done
       done
       for t in vpan_7143 vzoom_7143 vzoom_cross_7143 vzoom_deep_7143; do
@@ -109,8 +122,9 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
       done
     else
       for t in vpan_7143 vzoom_7143; do for s in 1 8; do
-        alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
+        early "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
         for b in $order; do bin=$M3C; [ $b = base ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
+        late "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
       done; done
     fi
   done

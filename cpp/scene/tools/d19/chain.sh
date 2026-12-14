@@ -5,8 +5,8 @@
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
 #   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
-# Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, at BASE_HEAD, b7a578a14: M3b as it landed
-# with C3's stroke view, the view the levers' readers build), release,
+# Steps: base (the retake's baseline pld-scene in ../c12-n1-m3c-base, at BASE_HEAD: main once the
+# twenty-ninth landing carries C3's stroke view and A2, else a8019fb94, b7a578a14 with A2), release,
 # packages (N1's set rebuilt at this head into $PK), c3-packages (C3's four cut plots by C3's generator,
 # read only from $C3_CUT_PLOTS, and create_plot_sampled, into $PK), regimes, open, cost, allmodes,
 # sanitize, tsan;
@@ -20,6 +20,9 @@ ROOT=$PWD
 OUT=${M3C_OUT:-$ROOT/.m3c/out}; case $OUT in /*) ;; *) OUT=$ROOT/$OUT ;; esac; mkdir -p "$OUT"
 export PALLADION_RUNTIME_DIR=$ROOT/.m3c/runtime; mkdir -p "$PALLADION_RUNTIME_DIR"; chmod 700 "$PALLADION_RUNTIME_DIR"
 PK=${M3C_PK:-$ROOT/.m3c/pk}  # the packages: the packages step writes them, the rest read them
+# Absolute, as OUT: a package built through palladion's Runner (path_reveal) is written relative to
+# the Runner's project directory (the package directory itself), not this checkout.
+case $PK in /*) ;; *) PK=$ROOT/$PK ;; esac
 # A package directory named by M3C_PK must exist (a step reading it never falls back to another),
 # unless the chain's packages step makes it.
 case " $* " in
@@ -60,9 +63,10 @@ build() {
   local rc=$?; echo "  rc $rc"; grep -c "warning:" "$OUT/$out" | sed 's/^/  warning lines: /'
   [ $rc = 0 ] || { grep -E "error:|FAILED" "$OUT/$out" | head -30; return 2; }
 }
-# The retake's baseline: ../c12-n1-m3c-base at this commit (M3b as it landed, main e88fc4d1e, with C3's
-# c3/v1-stroke-view merged into the levers), its head checked by retake-prep.
-BASE_HEAD=${M3C_BASE_HEAD:-b7a578a14}
+# The retake's baseline: ../c12-n1-m3c-base at this commit (C3's stroke view and A2 without the levers,
+# both merged into the levers; main's head after the twenty-ninth landing is given as M3C_BASE_HEAD, its
+# first twelve hex digits), its head checked by retake-prep.
+BASE_HEAD=${M3C_BASE_HEAD:-a8019fb94}
 FAILED=0
 gate() {  # waits up to 30 minutes for a one-minute load below LIMIT and 40 GB free; else exits with 3
   for i in $(seq 1 60); do
@@ -105,7 +109,7 @@ step() {
       return 0 ;;
     retake-prep)  # before the retake, untimed: every package the retake reads present in its directory
       # and hashed (compared by hand with the build hosts' and the MacBook's). The retake builds its binaries.
-      local pk=${M3C_PK:-$ROOT/.m3c/pk} missing=0 n
+      local pk=$PK missing=0 n
       log "retake-prep: packages in $pk"
       [ -d "$pk" ] || { log "retake-prep: no directory $pk"; return 1; }
       for n in glyph_tiling_vzoom_cross_715 glyph_tiling_vzoom_cross_7143 glyph_tiling_vzoom_deep_715 glyph_tiling_vzoom_deep_7143 \
