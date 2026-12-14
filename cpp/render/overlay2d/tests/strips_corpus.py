@@ -53,7 +53,10 @@ def main() -> int:
     tool = build / "bin" / "pld-overlay2d-strips"
     pld_ir = build / "cpp" / "ir" / "pld-ir"  # the build's timing solve (python/palladion/timeline/solve.py)
     # The build's own daemon (a sanitize build's under unit-sanitize), unless PALLADION_DAEMON names one.
+    # A relative override is resolved against ROOT, where the scene subprocesses run, and passed to them absolute.
     daemon = Path(os.environ.get("PALLADION_DAEMON") or build / "bin" / "palladiond")
+    if not daemon.is_absolute():
+        daemon = (ROOT / daemon).resolve()
     for exe in (tool, pld_ir, daemon):
         if not exe.is_file():
             print(f"strips_corpus: no {exe.name} in {build}: build it first", file=sys.stderr)
