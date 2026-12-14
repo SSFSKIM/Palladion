@@ -192,7 +192,7 @@ struct Resolved3D {
 };
 
 struct Limits {
-  bool ramp = false, reuse = false;
+  bool ramp = false, reuse = false, shrink_control = false;
   double* area = nullptr;
   std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
@@ -279,6 +279,7 @@ class Tier1Pass {
   // The number of distinct 3D steps: 1 when every per-step vector of the view and the Tier-1
   // section has length 1 (the 3D result is the same at every step), else the shutter steps.
   static std::uint32_t steps_3d(const Prepared&);
+  static std::array<std::uint32_t, 4> sweep(const Prepared&);
 
   // Records the pre-pass of the frame's KernelGeometry draws into `encoder` (nothing without one)
   // and points their draws at its streams, which are drawn as given (FD11: a non-finite position's

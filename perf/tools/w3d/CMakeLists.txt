@@ -28,3 +28,7 @@ endif()
 add_executable(pld-upstream tools/upstream.cpp)
 target_link_libraries(pld-upstream PRIVATE pld_perf_w3d pld_render_frame_testing pld_reference)
 set_target_properties(pld-upstream PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Experiment only: build the CPU planner here until the N4 cut assigns the directory.
+add_subdirectory("${CMAKE_SOURCE_DIR}/cpp/render/regions" "${CMAKE_BINARY_DIR}/cpp/render/regions")
+target_link_libraries(pld_render_tier1 PRIVATE pld_regions)

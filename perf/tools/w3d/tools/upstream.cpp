@@ -118,32 +118,33 @@ struct Score {
     area.push_back(fraction);
     mb.push_back(s.tier1_bytes/1048576.);
   }
-  void report(unsigned w,const char* name,bool reuse){
+  void report(unsigned w,const char* name,int arm){
     printf("TIME %s %u %s %s n=%zu gpu=%.4f wall=%.4f cpu=%.4f prep=%.4f area=%.4f poolMiB=%.1f",
-      variant,w,name,reuse?"reuse":"full",wall.size(),med(gpu),med(wall),med(submit),med(prepare),med(area),med(mb));
+      variant,w,name,arm==2?"fold":arm?"reuse":"full",wall.size(),med(gpu),med(wall),med(submit),med(prepare),med(area),med(mb));
     for(size_t i=0;i<pass.size();i++)if(!pass[i].empty())
       printf(" %s=%.4f",std::string(fr::pass_name(fr::Pass(i))).c_str(),med(pass[i]));
     puts("");
   }
 };
-void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool ambient,bool validation,bool compare){
+void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool validation){
   auto resolved=fr::testing::resolve(scene.preset(w,w*9/16),d.caps(),variant);
   std::vector<Bytes> frames;
-  for(unsigned f:{0,17,34,51,68,85,102,119})frames.push_back(input(scene,f,mode,-1,ambient));
-  const int arms=compare?2:1;
-  Score scores[2];
-  const char* name=ambient?"ambient":names[mode];
+  for(unsigned f:{0,17,34,51,68,85,102,119})frames.push_back(input(scene,f,mode));
+  constexpr int arms=3;
+  Score scores[arms];
+  const char* name=names[mode];
   for(bool brackets:{false,true}){
     if(validation && brackets)break;
-    double area[2]={1.,1.};
-    std::unique_ptr<fr::FrameRenderer> rr[2];
+    double area[arms]={1.,1.,1.};
+    std::unique_ptr<fr::FrameRenderer> rr[arms];
     for(int a=0;a<arms;a++){
       fr::FrameOptions o;
       o.slots=1;
       o.profile=!validation;
       o.passes=brackets?fr::kAllPasses:0;
       o.limits.ramp=mode==Light;
-      o.limits.reuse=a==1;
+      o.limits.reuse=a!=0;
+      o.local_composite=a==2;
       o.limits.area=&area[a];
       if(validation && a)o.limits.initial_nodes=1024;
       rr[a]=std::make_unique<fr::FrameRenderer>(d,resolved,o);
@@ -152,9 +153,10 @@ void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool amb
     // Warm the entire sequence before timing: no capacity growth inside measured pairs.
     for(int j=validation?0:-8;j<(validation||brackets?8:16);j++){
       auto in=source(scene,frames[(j+8)%8]);
-      fr::CpuFrame bytes[2];
+      fr::CpuFrame bytes[arms];
+      // Rotate starting arm; reverse order for the second observation of each frame.
       for(int k=0;k<arms;k++){
-        int a=(j+10+j/8+k)%arms;
+        int a=validation?k:((j+24)%8 + (j>=8 ? arms+2-k : k))%arms;
         if(validation)in.capture=[&](auto& e,const auto& c){(a?candidate:base).capture(e,c);};
         auto start=Clock::now();
         auto out=rr[a]->render(in);
@@ -162,17 +164,31 @@ void run(rhi::Device& d,const w3d::Workload& scene,unsigned w,Case mode,bool amb
         auto& s=out.stats;
         check(s.steps_3d==(mode==Held?1:8) && s.overlay_steps==1,"step count");
         if(validation && a && !j)check(s.renders>1,"no forced retry");
+        check(s.local_composite==(a==2 && (mode==Objects||mode==Torus)),"unexpected local dispatch");
         if(a && (mode==Objects||mode==Torus))check(area[a]>0 && area[a]<1,"no spatial reuse");
         if(j>=0 && !validation)scores[a].add(s,ms,area[a],brackets);
-        if(compare)bytes[a]=rr[a]->read(out);
+        bytes[a]=rr[a]->read(out);
+        if(validation && a)base.compare(candidate,w*w*9/16);
         check(!d.errorCount(),"device error");
       }
-      if(validation && compare)base.compare(candidate,w*w*9/16);
-      if(compare)check(bytes[0].rgba8==bytes[1].rgba8 && bytes[0].entity==bytes[1].entity,"different colour or ID");
+      for(int a=1;a<arms;a++)
+        check(bytes[0].rgba8==bytes[a].rgba8 && bytes[0].entity==bytes[a].entity,"different colour or ID");
+      if(validation && j==0 && mode==Objects){
+        fr::FrameOptions mutant;
+        mutant.slots=1;
+        mutant.local_composite=true;
+        mutant.limits.reuse=true;
+        mutant.limits.shrink_control=true;
+        fr::FrameRenderer bad(d,resolved,mutant);
+        in.capture={};
+        auto wrong=bad.read(bad.render(in));
+        check(bytes[0].rgba8!=wrong.rgba8 && !d.errorCount(),"undersized sweep escaped detection");
+        puts("CONTROL undersized region changed colour as required");
+      }
     }
   }
   if(validation)printf("OK %s %s arms=%d\n",variant,name,arms);
-  else for(int i=0;i<arms;i++)scores[i].report(w,name,i!=0);
+  else for(int i=0;i<arms;i++)scores[i].report(w,name,i);
 }
 int main(int argc,char** argv) try {
   std::setvbuf(stdout,nullptr,_IOLBF,0);
@@ -186,7 +202,8 @@ int main(int argc,char** argv) try {
   check(dev && dev->caps().validation==validation,"device/validation");
   w3d::Workload scene;
   for(unsigned w:validation?std::vector<unsigned>{640}:std::vector<unsigned>{1920,3840}){
-    for(Case mode:{Objects,Torus})run(*dev,scene,w,mode,false,validation,true);
+    if(validation)run(*dev,scene,w,Camera,true);
+    for(Case mode:{Objects,Torus})run(*dev,scene,w,mode,validation);
   }
   return 0;
 } catch(const std::exception&e){fprintf(stderr,"FAIL %s\n",e.what());return 1;}

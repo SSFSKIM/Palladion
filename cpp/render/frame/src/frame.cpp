@@ -269,6 +269,7 @@ struct FrameRenderer::Impl {
     FrameStats stats;
     std::array<float, 3> background{};
     uint32_t view_id = 0;
+    std::array<uint32_t, 4> sweep{};
     Stamps stamps;  // the last recording's timestamps
   };
   std::vector<Slot> slot;
@@ -537,7 +538,10 @@ struct FrameRenderer::Impl {
     c->setPipeline(comp.pipeline);
     c->setBindGroup(0, g0);
     if (three_d) c->setBindGroup(1, g1);
-    c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
+    if (s.stats.local_composite && k && k+1 < steps)
+      c->dispatch((s.sweep[2]+7)/8, (s.sweep[3]+7)/8, 1);
+    else
+      c->dispatch((width + 7) / 8, (height + 7) / 8, 1);
     c->end();
     close(enc, s.stamps, bracket);
   }
@@ -557,6 +561,11 @@ struct FrameRenderer::Impl {
       u.overlay[3] = (ov == steps && steps > 1 ? kFlagRuns : 0u) | (s.y5.entity ? kFlagOverlayEntity : 0u);
       for (int c = 0; c < 3; ++c) u.background[c] = s.background[size_t(c)];
       u.view[0] = s.view_id;
+      if (s.stats.local_composite) {
+        u.view[1] = s.sweep[0] | (s.sweep[1] << 16);
+        u.view[2] = s.sweep[2] | (s.sweep[3] << 16);
+        u.view[3] = 1;
+      }
       std::memcpy(&bytes[k * kUniformStride], &u, sizeof u);
     }
     dev.writeBuffer(s.uniforms, 0, bytes.data(), bytes.size());
@@ -689,6 +698,10 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
     s.view_id = view_id;
     s.y5 = y5;
     stats.overlay_steps = y5.steps;
+    if (I.opt.local_composite && s.prepared && y5.steps <= 1 && I.steps > 1) {
+      s.sweep = tier1::Tier1Pass::sweep(*s.prepared);
+      stats.local_composite = s.sweep[2] != 0;
+    }
     s.stats = stats;
     I.write_uniforms(s);
     I.record_frame(*enc, index, s);

@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "palladion/render/expr/prepass.h"
+#include "palladion/render/regions/regions.h"
 #include "palladion/render/tier1/tier1.h"
 
 namespace palladion::render::tier1::detail {
@@ -159,7 +160,7 @@ static_assert(sizeof(CardGlyph) == 112);
 // A cached mesh, shared by the cache and every Prepared that draws it (a pin): its buffers go when
 // the last holder lets go (released by the device once the submissions that read them completed).
 struct Mesh {
-  struct Box { float lo[3],hi[3]; };
+  using Box = regions::Box;
   std::vector<Box> boxes;
   rhi::Device& dev;
   rhi::Buffer* vertices = nullptr;  // position, normal: 24 bytes a vertex

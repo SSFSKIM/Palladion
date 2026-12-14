@@ -14,6 +14,7 @@
 #include <string>
 
 #include "internal.h"
+#include "palladion/scene/bridge.h"
 #include "slug.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/rhi/shader.h"
@@ -531,6 +532,11 @@ bool Tier1Pass::reads_view_transform(const S::FrameSnapshot& s) {
 }
 
 std::uint32_t Tier1Pass::steps_3d(const Prepared& p) { return p.steps3d; }
+std::array<std::uint32_t, 4> Tier1Pass::sweep(const Prepared& p) {
+  if (!p.reuse) return {};
+  const auto r = p.dirty;
+  return {r.x, r.y, r.w, r.h};
+}
 
 std::array<float, 3> Tier1Pass::background_linear(const S::ViewSection& v) {
   const S::Vec3f& b = *v.background();
@@ -557,7 +563,7 @@ struct Tier1Pass::Impl {
   RenderPipeline* build[detail::kLightForms][3] = {};
   bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
   Buffer* first_store_end = nullptr;
-  bool reuse = false;
+  bool reuse = false, shrink_control = false;
   double* area = nullptr;
   bool ramp = false;
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
@@ -669,6 +675,7 @@ struct Tier1Pass::Impl {
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
     reuse = lim.reuse;
+    shrink_control = lim.shrink_control;
     area = lim.area;
     ramp = lim.ramp;
     dynamic_lights = lim.test_dynamic_lights;
@@ -1321,35 +1328,33 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       std::memcpy(r.normal, m[2].data(), sizeof r.normal);
     }
   }
-  // Experimental eligibility: no changing camera, cards, lights, deformed meshes or indirect
-  // illumination in this workload. A changing primary surface has only local image effects.
-  if(I.reuse && !I.ramp && per_step && view.steps()->size()==1 && p->kernels.empty()){
-    if(I.width>=65536) throw std::logic_error("spike requires a 16-bit viewport");
-    bool eligible=true;
-    for(uint32_t i=0;i<ncards;i++)eligible &= t1.cards()->Get(i)->plane()->size()==1;
-    double x0=I.width, y0=I.height, x1=0,y1=0;
-    for(uint32_t i=0;i<ndraws;i++){
-      if(t1.draws()->Get(i)->model()->size()==1)continue;
-      for(uint32_t k=0;k<p->steps3d;k++){
-        const auto* m=p->records[k*p->record_count+i].mvp;
-        for(auto& box:p->meshes[i]->boxes)for(unsigned corner=0;corner<8;corner++){
-          const double x=(corner&1?box.hi:box.lo)[0];
-          const double y=(corner&2?box.hi:box.lo)[1];
-          const double z=(corner&4?box.hi:box.lo)[2];
-          auto row=[&](int r){return x*m[r]+y*m[4+r]+z*m[8+r]+m[12+r];};
-          const double w=row(3);
-          if(!(w>0.1)){eligible=false;continue;}
-          const double u=(.5+.5*row(0)/w)*I.width,v=(.5-.5*row(1)/w)*I.height;
-          x0=std::min(x0,u); x1=std::max(x1,u);
-          y0=std::min(y0,v); y1=std::max(y1,v);
-        }
-      }
+  // The bridge is timed here. N4 already receives the description. The mesh vector is
+  // draw-indexed only for a scene with no kernel draws; otherwise keep full execution.
+  if (I.width >= 65536 || I.height >= 65536) throw std::logic_error("spike requires 16-bit viewport");
+  if (I.reuse && !I.ramp && per_step && p->kernels.empty()) {
+    ir::Diagnostics diag;
+    auto desc = scene::describe_snapshot(snap, diag);
+    if (!desc) throw std::logic_error("snapshot bridge");
+    S::PresetSettingsT settings;
+    settings.output_width = I.width;
+    settings.output_height = I.height;
+    settings.shutter_steps = shutter_steps;
+    auto coverage = regions::changes(*desc, settings, [&](size_t i, uint32_t k) {
+      scene::Mat4 clip;
+      std::copy_n(p->records[k*p->record_count+i].mvp, 16, clip.begin());
+      return regions::project(p->meshes[i]->boxes, clip, I.width, I.height);
+    });
+    // The old raster API gives us one scissor. Enclose spans rather than redrawing
+    // triangles per span. Future passes can consume the disjoint spans directly.
+    auto spans = regions::lower(coverage.backdrop, I.width,I.height,0,I.height,16,16);
+    uint32_t x0=I.width, y0=I.height, x1=0, y1=0;
+    for(auto r:spans){
+      x0=std::min(x0,r.x0); x1=std::max(x1,r.x1);
+      y0=std::min(y0,r.y0); y1=std::max(y1,r.y1);
     }
-    // Pad for the fixed W-3d scene's raster/float error and align to full 16x16 tiles.
-    auto lo=[](double a){return uint32_t(std::max(0.,a-2)) & ~15u;};
-    auto hi=[](double a,uint32_t n){return std::min(n,(uint32_t(std::min(double(n),a+2))+16)&~15u);};
-    if(eligible && x0<x1 && y0<y1){
-      p->dirty={lo(x0),lo(y0),hi(x1,I.width)-lo(x0),hi(y1,I.height)-lo(y0)};
+    if(x0<x1 && y0<y1 && (x1-x0<I.width || y1-y0<I.height)){
+      p->dirty={x0,y0,x1-x0,y1-y0};
+      if(I.shrink_control)p->dirty={0,0,16,16};
       p->reuse=true;
     }
   }

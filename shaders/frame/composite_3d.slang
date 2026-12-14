@@ -19,6 +19,20 @@ ParameterBlock<BackdropParams> gB;
 [shader("compute")]
 [numthreads(8, 8, 1)]
 void csComposite3D(uint3 t : SV_DispatchThreadID) {
+    bool localFold = false;
+    if (gC.u.view.w != 0u) {
+        uint2 origin = uint2(gC.u.view.y & 65535u, gC.u.view.y >> 16);
+        uint2 extent = uint2(gC.u.view.z & 65535u, gC.u.view.z >> 16);
+#if COMPOSITE_STEP == COMPOSITE_RUN
+        // The full first dispatch initializes IDs and all run storage.
+        if (gC.u.size.z != 0u) {
+            if (any(t.xy >= extent)) return;
+            t.xy += origin;
+        }
+#elif COMPOSITE_STEP == COMPOSITE_LAST
+        localFold = any(t.xy < origin) || any(t.xy >= origin + extent);
+#endif
+    }
     if (t.x >= gC.u.size.x || t.y >= gC.u.size.y) return;
     int2 p = int2(t.xy);
     uint pix = t.y * gC.u.size.x + t.x;
@@ -46,5 +60,18 @@ void csComposite3D(uint3 t : SV_DispatchThreadID) {
             s += q[j] * float3(s01, sb.x);
         }
     }
+#if COMPOSITE_STEP == COMPOSITE_LAST
+    if (localFold) {
+        // No overlay split or change of the backdrop. Repeat the same ordered adds, not
+        // a multiplication or a single-step tone map: the last rounding can cross a code.
+        float4 sumOW = ow, sumS = float4(s, 1.0);
+        for (uint j = 1u; j < gC.u.size.w; ++j) {
+            sumOW += ow;
+            sumS += float4(s, 1.0);
+        }
+        writeFinal(p, (sumS.w / float(gC.u.size.w)) * closeRun(sumOW, sumS, ov));
+        return;
+    }
+#endif
     accumulate(p, pix, ow, s, ov);
 }
