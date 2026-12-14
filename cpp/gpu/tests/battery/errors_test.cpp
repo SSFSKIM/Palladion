@@ -7,6 +7,7 @@
 #include "../../src/core.h"  // detail::backendOf: the backend's validation errors, apart from a loss's counted ones
 
 #include <atomic>
+#include <condition_variable>
 #include <csignal>
 #include <chrono>
 #include <future>
@@ -47,20 +48,6 @@ RecordFn writeAll(Pipeline& write, uint32_t salt, uint32_t pushBytes = sizeof(Wr
         e->end();
         return true;
     };
-}
-
-// The iterations that make a busy submission (1 << 16 threads) run at least `seconds` alone on this device: long enough
-// for a case to show it still running when it acts (0 if one could not be made).
-uint32_t busyIters(Device& d, Pipeline& write, double seconds) {
-    using Clock = std::chrono::steady_clock;
-    uint32_t iters = 2000;
-    for (; iters < (1u << 22); iters *= 2) {
-        const auto t0 = Clock::now();
-        const Busy b = submitBusy(d, write, 1u << 16, iters);
-        if (!b.serial || outcomeOf(d, b.serial) != Outcome::Completed) return 0;
-        if (std::chrono::duration<double>(Clock::now() - t0).count() >= seconds) break;
-    }
-    return iters;
 }
 
 // A rule of the interface broken while recording a list: the recording is refused, and the counted error, which no
@@ -572,18 +559,46 @@ uint64_t releasedOf(testkit::DriverClass c) {
     for (size_t r = 0; r < testkit::kRoles; ++r) n += k.releasedOf[size_t(c)][r];
     return n;
 }
-// What a release during a reclaim that began under `flight` was, by the flight's state after it.
-const char* underWhich(Device& d, Serial flight) {
-    return d.finished() < flight
-               ? "under a flight that initialises it, still pending after the reclaim"
-               : "in a reclaim that began under a flight that initialises it, which had ended by its return (a "
-                 "destroy that waited for the queue, or the flight ending inside the reclaim)";
-}
+// A flight kept pending whatever the GPU's speed: a first, short submission whose onSegment hook holds the delivering
+// thread until open(), as Budget.MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled does. Deliveries
+// and the backends' ends are in serial order on that thread (Vulkan unpins a submission's initialised images, and
+// Metal stores its ended serial, on it, before the core is told), so a submission made after the hook runs stays
+// unended to the backend and to the core until open(). Its destructor opens, so a case that returns early still drains.
+struct DeliveryHold {
+    struct State {
+        std::mutex m;
+        std::condition_variable cv;
+        bool in = false, let = false;
+    };
+    std::shared_ptr<State> s = std::make_shared<State>();
+    Busy first;
+    ~DeliveryHold() { open(); }
+    void open() {
+        std::lock_guard<std::mutex> l(s->m);
+        s->let = true;
+        s->cv.notify_all();
+    }
+    // Submits the first submission and returns once its hook holds the delivering thread; else why not, by name.
+    std::string hold(Device& d, Pipeline& write) {
+        first = submitBusy(d, write, 1u << 12, 10, [st = s](SegmentEvent&) {
+            std::unique_lock<std::mutex> l(st->m);
+            st->in = true;
+            st->cv.notify_all();
+            st->cv.wait(l, [&] { return st->let; });
+        });
+        if (!first.serial) return "the holding submission was not submitted";
+        std::unique_lock<std::mutex> l(s->m);
+        if (!s->cv.wait_for(l, std::chrono::seconds(10), [&] { return s->in; }))
+            return "the holding submission's hook did not run within 10 s";
+        return {};
+    }
+};
 
 // A new image is moved to the general layout at the head of the next submission, whoever's that submission is: the
 // image is the layer's, not that submission's, and its flight names the image and its memory without holding them.
 // A product made and dropped before its first use (a cancelled frame), with an owner's reclaim forced while that
-// flight is shown pending, must not destroy the image or its memory under it (validation's destroy-in-use).
+// flight is pending (held so by a DeliveryHold), must not destroy the image or its memory under it (validation's
+// destroy-in-use); once the flight ends, the next reclaim frees them.
 TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionInitialisingIt) {
     DeviceOptions o = testkit::options();
     o.reclaimThread = false;  // the owner's reclaim decides when the step runs
@@ -592,29 +607,29 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    const uint32_t iters = busyIters(*d, *write, 0.5);
-    ASSERT_NE(iters, 0u);
     testkit::Drained drainedFirst(d);
+    DeliveryHold held;  // after drainedFirst: opened before the drain
+    if (const std::string why = held.hold(*d, *write); !why.empty()) FAIL() << why;
     const ComponentDesc tex{SlotKind::Texture, 0, {Format::RGBA8Unorm, 1024, 1024, 1, 1, 1, kTexSampled | kTexStorage},
                             "t"};
     auto p = d->product(d->derivedBudget(), {tex}, "made and dropped");
     ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
-    const Busy busy = submitBusy(*d, *write, 1u << 16, iters);  // unrelated; its head initialises the product's image
+    const Busy busy = submitBusy(*d, *write, 1u << 12, 10);  // unrelated; its head initialises the product's image
     ASSERT_NE(busy.serial, 0u);
     p.reset();  // dropped before its first use
     const uint64_t textures = releasedOf(testkit::DriverClass::Texture);
     const uint64_t memory = releasedOf(testkit::DriverClass::Memory);
-    ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
-    // An owner's reclaim while that flight is pending (shown so as it starts): nothing of the image is released by it.
-    // A free under the flight may itself wait in the driver until the queue's work ends (lavapipe's does), so the
-    // count, not the flight's state after the reclaim, is what shows it.
+    ASSERT_LT(d->finished(), busy.serial) << "the flight initialising the image ended before the reclaim, held";
+    // An owner's reclaim while that flight is pending: nothing of the image is released by it.
     ASSERT_TRUE(d->reclaim());
-    const char* how = underWhich(*d, busy.serial);
+    const char* how = "under the flight initialising it, held pending";
     EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures) << "the image was freed " << how;
     // The image's memory, where it has its own (Vulkan: the image's VkDeviceMemory). A Metal private texture is one
     // object with no separate allocation, so its release is the Texture count's alone.
     const bool ownMemory = d->facts().backend != Backend::Metal;
     if (ownMemory) EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
+    held.open();
+    EXPECT_EQ(outcomeSaying(*d, held.first.serial, "the holding submission (product dropped)"), Outcome::Completed);
     EXPECT_EQ(outcomeSaying(*d, busy.serial, "the busy submission (product dropped)"), Outcome::Completed);
     ASSERT_TRUE(d->reclaim());  // and after it: freed now (the check above is not vacuous)
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the image was never freed";
@@ -628,9 +643,9 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
 // The same for a texture placed in an arena, freed by the reclaim step under the pool's pressure: a frame's recording
 // places it and is dropped unsubmitted (a cancelled frame), an unrelated submission's head initialises it, and the
 // frame's chunk goes idle with the image kept in it. An admission of another shape at the pool's bound waits and marks
-// pressure, and the owner's reclaim frees idle chunks while that submission runs. The image and its arena stay until
-// the submission ends: no room comes back before, the waiting admission is a wait (never false), and it is admitted
-// once the flight has retired and the step has run again.
+// pressure, and the owner's reclaim frees idle chunks while that submission is pending (held so by a DeliveryHold). The
+// image and its arena stay until the submission ends: no room comes back before, the waiting admission is a wait
+// (never false), and it is admitted once the flight has retired and the step has run again.
 TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmissionInitialisingIt) {
     DeviceOptions o = testkit::options();
     o.budgets.frame = 8ull << 20;
@@ -640,9 +655,9 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    const uint32_t iters = busyIters(*d, *write, 0.5);
-    ASSERT_NE(iters, 0u);
     testkit::Drained drainedFirst(d);
+    DeliveryHold held;  // after drainedFirst: opened before the drain
+    if (const std::string why = held.hold(*d, *write); !why.empty()) FAIL() << why;
     Builder tb;
     const uint32_t T = tb.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 1024, 1024);
     tb.compute({{T, W, kStageCompute}});
@@ -651,7 +666,7 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     ASSERT_TRUE(fa);
     auto ra = d->record(fa, tg);  // places the image
     ASSERT_EQ(ra->state(), RecordingState::Recording) << ra->refusal();
-    const Busy busy = submitBusy(*d, *write, 1u << 16, iters);  // its head initialises the placed image
+    const Busy busy = submitBusy(*d, *write, 1u << 12, 10);  // its head initialises the placed image
     ASSERT_NE(busy.serial, 0u);
     ra->drop();
     ra.reset();
@@ -664,18 +679,18 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     EXPECT_FALSE(b.never) << b.what;
     // The image only: the pressure step frees other idle chunks' memory under the flight, rightly.
     const uint64_t textures = releasedOf(testkit::DriverClass::Texture);
-    ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
+    ASSERT_LT(d->finished(), busy.serial) << "the flight initialising the image ended before the reclaim, held";
     const uint64_t epoch = d->frameBudget().roomEpoch();
     ASSERT_TRUE(d->reclaim());  // under pressure: the idle chunk, the image kept in it first
     EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures)
-        << "the placed image was freed " << underWhich(*d, busy.serial);
-    if (d->finished() < busy.serial) {
-        EXPECT_EQ(d->frameBudget().roomEpoch(), epoch) << "room came back while the image's initialisation was queued";
-        b = d->admit(d->frameBudget(), want);
-        EXPECT_FALSE(b.frame) << "admitted while the image's initialisation was queued";
-        EXPECT_FALSE(b.never) << b.what;
-        if (b.frame) b.frame->release();
-    }
+        << "the placed image was freed under the flight initialising it, held pending";
+    EXPECT_EQ(d->frameBudget().roomEpoch(), epoch) << "room came back while the image's initialisation was queued";
+    b = d->admit(d->frameBudget(), want);
+    EXPECT_FALSE(b.frame) << "admitted while the image's initialisation was queued";
+    EXPECT_FALSE(b.never) << b.what;
+    if (b.frame) b.frame->release();
+    held.open();
+    EXPECT_EQ(outcomeSaying(*d, held.first.serial, "the holding submission (placed texture)"), Outcome::Completed);
     EXPECT_EQ(outcomeSaying(*d, busy.serial, "the busy submission (placed texture)"), Outcome::Completed);
     EXPECT_NO_THROW(d->wait(d->mark()));
     ASSERT_TRUE(d->reclaim());
