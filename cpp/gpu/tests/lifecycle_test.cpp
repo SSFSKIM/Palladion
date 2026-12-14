@@ -3271,6 +3271,41 @@ TEST(Pressure, D11AChunkItsMakerLeftUnusedAnswersAnotherWaiter) {
     c.frame->release();
 }
 
+// D12's correction: another admission's rollback on the retire list is room that can come back. B (16 KiB of scratch,
+// 32 KiB of readback) is held after its scratch chunk is made, the device capped, and B's readback refused: its scratch
+// is rolled back, retired. C's 8 KiB, refused by the device beside it, waits for that memory: not never.
+TEST(Pressure, D12AnothersRollbackIsRoomThatCanComeBack) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.frame = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    detail::Core& core = detail::coreOf(d);
+    Reservation rb;
+    rb.scratch = 16 * KiB, rb.readback = 32 * KiB;
+    core.armPark(detail::Core::ParkPoint::Made);
+    Admission b;
+    std::thread th([&] { b = d.admit(d.frameBudget(), rb); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Made, 5000);
+    t->capMemory(t->liveBytes());
+    core.releasePark(detail::Core::ParkPoint::Made);
+    th.join();
+    ASSERT_TRUE(parked);
+    ASSERT_FALSE(b.frame);
+    Reservation rc;
+    rc.scratch = 8 * KiB;
+    const Admission c = d.admit(d.frameBudget(), rc);
+    EXPECT_FALSE(c.frame);
+    EXPECT_FALSE(c.never) << "answered never beside B's rolled-back chunk, which the reclaim step frees: " << c.what;
+    std::atomic<int> calls{0};
+    if (!c.frame && !c.never) d.frameBudget().whenRoom(c.roomEpoch, [&] { ++calls; });
+    ASSERT_TRUE(d.reclaim());
+    EXPECT_EQ(calls.load(), 1);
+    const Admission retry = d.admit(d.frameBudget(), rc);
+    EXPECT_TRUE(retry.frame) << retry.what;
+    if (retry.frame) retry.frame->release();
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);
