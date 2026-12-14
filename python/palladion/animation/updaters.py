@@ -49,7 +49,9 @@ written to evade the watch, not an authoring idiom (root I1: residue, below).
    not proved immutable, an author's object and a library's object among them, a builtin
    method by its receiver, which the trace binds to its copy of a container, a container of
    handles the author set on a handle, whatever the attribute's spelling; read in the trace
-   alone and in the trace the plan emits, `_emitted`), a callable
+   alone and in the trace the plan emits, `_emitted`), a handle outside the object's family
+   that an author's private attribute holds as it is, where every other path gives its view, so
+   an identity test against it would not hold (`_refuse_unviewed`), a callable
    read from a handle's attribute that is not palladion's own method, met as a captured value
    (`_Capture.view_callable`), a draw or a
    read of the clock (`_c_unshown`: a call into `random`, `numpy.random`, the system's
@@ -127,8 +129,10 @@ Residue (#2), each needing code written to evade the watch, not an authoring idi
 - The clock or a draw reached through C code calling C code (`map(operator.call,
   [time.time])`, a callable taken during the step and handed inside data): Python's call
   events report calls made from Python code only. So too `type`, `isinstance`, `id` or `hash`
-  fetched by name during the step (`getattr(builtins, "type")`) and handed on other than as a
-  C callable's first argument.
+  fetched by name during the step (`getattr(builtins, "type")`) or returned by a helper of the
+  author's that names it only to return it (`def key(): return type`), and handed on other
+  than as a C callable's first argument: only code that makes a call the watch sees is read
+  for these names.
 - A node taken from palladion's private module state and handed to palladion's own code,
   which reads or writes it unwatched (the watch sees nodes touched by the author's code
   itself; palladion's code touches nodes for every view).
@@ -935,8 +939,9 @@ def _logged_class(cls):
                     _typed(self, f"{object.__getattribute__(self, '__dict__')['_real']!r}.__class__",
                            (f.f_code.co_filename, f.f_lineno))
                 return val
-            if name[:1] == "_" and (name in VIEW_BOOKKEEPING or len(name) > 4 and name[:2] == name[-2:] == "__"):
-                return val  # the view's own, and Python's special names (`__xs` is the author's: checked)
+            if name[:1] == "_" and (name in VIEW_BOOKKEEPING or len(name) > 4 and name[:2] == name[-2:] == "__" and
+                                    name not in object.__getattribute__(self, "__dict__")["_real"].__dict__):
+                return val  # the view's own, and Python's special names (`__xs`, and one set on the handle: checked)
             f = sys._getframe(1)
             if not _internal(f.f_code.co_filename):
                 fam = object.__getattribute__(self, "__dict__").get("_vs")
@@ -948,9 +953,11 @@ def _logged_class(cls):
                     fam.log.append((self, name, site, fam.current))
                 if cap is not None and callable(val) and not _sdk_method(val, self):
                     return cap.view_callable(self, name, val, site)
-                if cap is not None and _held(val) and not (name[:1] == "_" and _sdk_attribute(
-                        object.__getattribute__(self, "__dict__")["_real"], name)):
+                real = object.__getattribute__(self, "__dict__")["_real"]
+                if cap is not None and _held(val) and not (name[:1] == "_" and _sdk_attribute(real, name)):
                     return cap.view_held(self, name, val, fam)  # held state whatever its spelling
+                if cap is not None and name[:1] == "_" and not _sdk_attribute(real, name):
+                    _refuse_unviewed(cap, real, name, val, site)
             return val
 
         def __setattr__(self, name, value):
@@ -963,6 +970,34 @@ def _logged_class(cls):
         got = _LOGGED[cls] = type(cls.__name__, (cls,), {"__getattribute__": __getattribute__,
                                                          "__setattr__": __setattr__, "__module__": cls.__module__})
     return got
+
+
+def _refuse_unviewed(cap, real, name: str, val, site) -> None:
+    """A handle's private attribute of the author's holds the handles outside the object's
+    family as they are (`_Views._bind`), where every other path the trace reads gives their
+    views: a test of identity (`is`, `in`, `id`) between the two never holds there and does in
+    Manim. Refused where the attribute's value holds such a handle (clause 3: the trace does
+    not stand in for what it holds)."""
+    from palladion.mobject.handle import Mobject
+
+    seen: set = set()
+
+    def found(v):
+        if isinstance(v, Mobject):
+            return v if _view_of_trace(v) is None else None
+        if id(v) in seen or isinstance(v, (str, bytes)) or not isinstance(v, (tuple, list, set, frozenset, dict)):
+            return None
+        seen.add(id(v))
+        return next((h for h in map(found, v.values() if isinstance(v, dict) else v) if h is not None), None)
+
+    h = found(val)
+    if h is not None:
+        fn = cap.current
+        what = f"{h!r} itself" if val is h else f"a {type(val).__name__} holding {h!r}"
+        raise _inadmissible(3, _updater_name(fn) if fn is not None else "An updater",
+                            f"it holds {real!r}.{name}, {what}, at {_where(site)}, "
+                            f"which the trace holds as it is, beside its view of {h!r} everywhere else, so a test of "
+                            "its identity there does not read what Manim's does")
 
 
 def _family_views():
