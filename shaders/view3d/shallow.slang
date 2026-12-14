@@ -16,7 +16,7 @@ bool deferred(int2 p, uint s) {
         if (work == 5) gRes.report->truncated.max(1u);
         else {
             BumpCounter* queues = (BumpCounter*)((uint*)gRes.report + 6);
-            tailEnqueue(queues, gRes.heads + max(2u * pixels, 5u * 4096u), work - 1, pixel, head);
+            tailEnqueue(queues, gRes.heads + 2 * pixels, work - 1, pixel, head);
         }
         gRes.outOW.Store(p, float4(0));
         gRes.outS.Store(p, float4(0));

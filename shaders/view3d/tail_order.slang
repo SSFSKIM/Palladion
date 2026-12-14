@@ -1,5 +1,6 @@
-// Gather once into the group's permutation. After gathering the
-// permutation holds depth-key offsets plus one (zero pads and sorts last).
+// A group owns one pixel's list. Only its indices live in group memory:
+// at most 4096 uints. Zero pads to a power of two and sorts last. No
+// links change until one lane has checked termination at the class bound.
 uint tailGather(uint head, uint limit) {
     uint cur = head;
     for (uint i = 0; i < limit; ++i) {
@@ -17,24 +18,22 @@ uint tailExtent(uint n) {
     return width;
 }
 
-// Keep the node pool read-only so N3 can recycle it across views.
-// Materialize depth once per sample, before comparing pairs (issue #2).
-void tailDepths(uint i, uint start) {
-    uint node = groupWords[i];
+// After gathering, words next/centre/dx/dy are dead. Materialize depth
+// exactly once per sample before comparing any pair (tier1.h, issue #2).
+// The group must synchronize device memory before the first sort.
+void tailDepths(uint node) {
+    if (node == 0) return;
     uint b = (node - 1) * 8;
-    uint key = start + 5 * i;
     float z = asfloat(gRes.nodes[b + 1]);
     float2 slope = float2(asfloat(gRes.nodes[b + 2]), asfloat(gRes.nodes[b + 3]));
-    tailKeys[key] = node;
     for (uint s = 0; s < 4; ++s)
-        tailKeys[key + 1 + s] = asuint(sampleDepthAt(z, slope, s));
-    groupWords[i] = key + 1;
+        gRes.nodes[b + s] = asuint(sampleDepthAt(z, slope, s));
 }
 
-Frag tailFrag(uint n, uint s) {
-    uint b = (tailKeys[n - 1] - 1) * 8;
+Frag tailFrag(uint node, uint s) {
+    uint b = (node - 1) * 8;
     Frag f;
-    f.z = asfloat(tailKeys[n + s]);
+    f.z = asfloat(gRes.nodes[b + s]);
     f.id = gRes.nodes[b + 4];
     f.rg = gRes.nodes[b + 5];
     f.ba = gRes.nodes[b + 6];
@@ -69,7 +68,7 @@ uint tailFold(uint s, uint limit, TAIL_ACC acc) {
     for (uint i = 0; i < limit; ++i) {
         uint n = groupWords[i];
         if (n == 0) break;
-        if ((gRes.nodes[(tailKeys[n - 1] - 1) * 8 + 7] & (1u << s)) == 0) continue;
+        if ((gRes.nodes[(n - 1) * 8 + 7] & (1u << s)) == 0) continue;
         Frag f = tailFrag(n, s);
         if (!sameKey(prev, f)) {
             under(acc, f);
