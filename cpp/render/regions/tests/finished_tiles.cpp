@@ -57,12 +57,40 @@ Box footprint(const Draw& d, const DisplayList& l) {
           (std::clamp(int(std::ceil(bb.x1))+2,0,l.width)+W-1)/W,
           (std::clamp(int(std::ceil(bb.y1))+2,0,l.height)+H-1)/H};
 }
+// Exact axis-aligned solid rectangle after transformation. A tile strictly
+// inside has no edge contribution to the 4x4 mask decision and the same
+// full-coverage paint and sample ownership even if the boundary moved.
+Box solid(const Draw& d, const DisplayList& layer) {
+  using V=curve::Verb;
+  static const std::vector<V> rect{V::Move,V::Line,V::Line,V::Line,V::Close};
+  if(d.path->verbs()!=rect) return {};
+  curve::Point p[4];
+  for(int i=0;i<4;++i) {
+    p[i]=d.transform.apply(d.path->points()[i]);
+    if(!(std::abs(p[i].x)<65536 && std::abs(p[i].y)<65536)) return {};
+  }
+  auto [a,b,c,e]=p;
+  if(!((a.x==b.x && b.y==c.y && c.x==e.x && e.y==a.y) ||
+       (a.y==b.y && b.x==c.x && c.y==e.y && e.x==a.x))) return {};
+  auto begin=[](float x,int n){return std::max(0,(int(std::floor(x))+1+n-1)/n);};
+  auto end=[](float x,int n,int limit){int hi=int(std::ceil(x))-1; return hi>=limit ? (limit+n-1)/n : hi/n;};
+  return {begin(std::min(a.x,c.x),W),begin(std::min(a.y,c.y),H),
+          end(std::max(a.x,c.x),W,layer.width),end(std::max(a.y,c.y),H,layer.height)};
+}
+Box common(Box a, Box b) {
+  return {std::max(a.l,b.l),std::max(a.t,b.t),std::min(a.r,b.r),std::min(a.b,b.b)};
+}
 struct Damage {
   int cols;
   std::vector<unsigned char> mask;
   explicit Damage(const DisplayList& l) : cols((l.width+W-1)/W), mask(tile_count(l)) {}
-  void mark(Box b) {
-    for(int y=b.t;y<b.b;++y) std::fill(mask.begin()+y*cols+b.l,mask.begin()+y*cols+b.r,1);
+  // Exclude only the interior proven identical for this particular draw.
+  // Never unmark a change from another draw above or below it.
+  void mark(Box b,Box keep) {
+    for(int y=b.t;y<b.b;++y) for(int x=b.l;x<b.r;++x) {
+      if (x>=keep.l && x<keep.r && y>=keep.t && y<keep.b) continue;
+      mask[y*cols+x]=1;
+    }
   }
   bool intersects(Box b) const {
     for(int y=b.t;y<b.b;++y) {
@@ -98,13 +126,20 @@ Result reuse(const Reference& ref, const DisplayList& next, Influence influence)
       continue;
     }
     ++out.changed;
-    if(i<a.size()) dirty.mark(ref.bounds[i]);
-    if(i<b.size()) dirty.mark(boxes[i]=footprint(b[i],next));
+    Box keep{};
+    if(i<a.size() && i<b.size() && a[i].color==b[i].color && a[i].rule==b[i].rule)
+      keep=common(solid(a[i],next),solid(b[i],next));
+    if(i<a.size()) dirty.mark(ref.bounds[i],keep);
+    if(i<b.size()) dirty.mark(boxes[i]=footprint(b[i],next),keep);
   }
   std::vector<size_t> tiles;
   for(size_t t=0;t<dirty.mask.size();++t) if(dirty.mask[t]) tiles.push_back(t);
   out.tiles=tiles.size();
-  if(out.tiles==dirty.mask.size()) return full(next);
+  if(out.tiles==dirty.mask.size()) {
+    auto r=full(next);
+    r.changed=out.changed;
+    return r;
+  }
   out.pixels=ref.saved.pixels; // one-hop independent result, not a chain
   if(!tiles.empty()) {
     DisplayList layer{next.width,next.height,{}};
@@ -200,6 +235,7 @@ void controls() {
 int main(int argc, char** argv) try {
   controls();
   for (int i=1; i<argc; ++i) {
+    std::cout << argv[i] << std::endl;
     const auto src=perf::pdl::read(argv[i]);
     for (float scale : {1.f,2.f}) {
       auto a=perf::pdl::frame(src,0,scale);
