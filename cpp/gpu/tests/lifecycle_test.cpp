@@ -37,6 +37,7 @@
 #include <optional>
 #include <thread>
 #include <tuple>
+#include <utility>
 
 namespace palladion::gpu {
 namespace {
@@ -2101,6 +2102,7 @@ public:
             s.heldRange.reset();
             s.product.reset();
             s.surface.reset();
+            s.heldAnswer = {};  // a held admission joined above answered here: its frame must go before the device
         }
         surfaces_.clear();
         t_.reset();  // waiters still registered are discarded by the close, uncalled
@@ -2412,7 +2414,7 @@ private:
         if (!parked) {
             core.releasePark(detail::Core::ParkPoint::Growth);
             s.th.join();
-            return answer(i, s.heldAnswer, op_);
+            return answer(i, std::exchange(s.heldAnswer, {}), op_);
         }
         s.held = true, s.heldOp = op_, s.heldAt = detail::Core::ParkPoint::Growth;
         reached("an admission's growth held outside the lock");
@@ -2437,7 +2439,7 @@ private:
         }
         // Its answer was decided at the attempt that asked for the held growth when that growth was refused (the epoch
         // admitOnce sampled, kept), else at a retry in this operation.
-        answer(i, s.heldAnswer, heldMade ? op_ : s.heldOp);
+        answer(i, std::exchange(s.heldAnswer, {}), heldMade ? op_ : s.heldOp);
     }
 
     void grow(int i) {
