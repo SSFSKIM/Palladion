@@ -344,6 +344,7 @@ TEST(Errors, APlacedTextureWhoseViewIsRefusedIsUndoneOutsideTheLock) {
     f->release();
     EXPECT_NO_THROW(d->wait(d->mark()));
     EXPECT_TRUE(testkit::noErrors(*d));
+    f.reset();  // the frame let go before the device closes (gpu.h, Device), as every object it made
     d.reset();  // the close undoes what was kept
     const testkit::DriverCounts end = testkit::driverCounts();
     uint64_t made = 0, released = 0;
