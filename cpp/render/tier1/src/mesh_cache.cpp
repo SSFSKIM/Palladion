@@ -84,6 +84,28 @@ std::shared_ptr<const Mesh> MeshCache::get(const ir::Hash& h, const ResourceFn& 
     }
   }
   auto m = std::make_shared<Mesh>(dev_);
+  // Only cold uploads. Split the local AABB into 4^3 bins; tight bounds per occupied bin.
+  // The final screen rectangle contains the projected union's convex hull, not just each bin.
+  auto empty=[] {return Mesh::Box{{INFINITY,INFINITY,INFINITY},{-INFINITY,-INFINITY,-INFINITY}};};
+  auto include=[](Mesh::Box& box,const float* v){
+    for(int i=0;i<3;i++){
+      box.lo[i]=std::min(box.lo[i],v[i]);
+      box.hi[i]=std::max(box.hi[i],v[i]);
+    }
+  };
+  auto box=empty();
+  for(size_t i=0;i<vb.size();i+=6)include(box,&vb[i]);
+  std::array<Mesh::Box,64> cells;
+  cells.fill(empty());
+  for(size_t i=0;i<vb.size();i+=6){
+    unsigned cell=0;
+    for(int j=0;j<3;j++){
+      double width=double(box.hi[j])-box.lo[j];
+      cell=cell*4+(width>0 ? std::min(3u,unsigned(4*(double(vb[i+j])-box.lo[j])/width)) : 0u);
+    }
+    include(cells[cell],&vb[i]);
+  }
+  for(auto b:cells)if(b.lo[0]<=b.hi[0])m->boxes.push_back(b);
   m->vertices = upload_buffer(dev_, vb.size() * 4, kBufVertex | kBufCopyDst, "tier1.mesh.vertices");
   m->indices = upload_buffer(dev_, ib.size() * 4, kBufIndex | kBufCopyDst, "tier1.mesh.indices");
   dev_.writeBuffer(m->vertices, 0, vb.data(), vb.size() * 4);

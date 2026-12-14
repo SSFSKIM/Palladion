@@ -189,6 +189,7 @@ struct PassTime {
 };
 
 struct FrameStats {
+  std::uint64_t prepare_ns = 0;
   bool tier1 = false;              // the 3D pass ran (the Tier-1 section has content)
   std::uint32_t steps = 1;         // shutter steps composited (the preset's n)
   std::uint32_t steps_3d = 0;      // 3D steps rendered: 0, 1 or n

@@ -626,7 +626,9 @@ Ticket FrameRenderer::submit(const FrameInput& in) {
       const expr::Evaluator ev = I.settings.expr_evaluator == S::ExprEvaluator::Kernel ? expr::Evaluator::Kernel : expr::Evaluator::Tape;
       I.tier1 = std::make_unique<tier1::Tier1Pass>(I.dev, I.width, I.height, uint32_t(I.slot.size()), lim, I.variant, ev);
     }
+    const auto prep = std::chrono::steady_clock::now();
     prepared = I.tier1->prepare(snap, I.steps, in.resources);
+    stats.prepare_ns = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now()-prep).count();
     stats.steps_3d = tier1::Tier1Pass::steps_3d(*prepared);
   }
 

@@ -159,6 +159,8 @@ static_assert(sizeof(CardGlyph) == 112);
 // A cached mesh, shared by the cache and every Prepared that draws it (a pin): its buffers go when
 // the last holder lets go (released by the device once the submissions that read them completed).
 struct Mesh {
+  struct Box { float lo[3],hi[3]; };
+  std::vector<Box> boxes;
   rhi::Device& dev;
   rhi::Buffer* vertices = nullptr;  // position, normal: 24 bytes a vertex
   rhi::Buffer* indices = nullptr;   // uint32
@@ -211,6 +213,14 @@ struct DrawGeometry {
 namespace palladion::render::tier1 {
 
 struct Prepared {
+  // Full first step. Later steps rewrite the same (union) rectangle including old footprints.
+  struct Rect { uint32_t x, y, w, h; };
+  Rect dirty{};
+  bool reuse = false;
+  Rect rect(uint32_t k) const {
+    if(k && reuse)return dirty;
+    return {0,0,steps[0].size[0],steps[0].size[1]};
+  }
   std::uint32_t draw_count = 0, steps3d = 1;
   std::uint32_t lights = 0;                         // directional lights, the same at every step
   std::vector<detail::StepUniforms> steps;          // per 3D step, band fields filled at begin

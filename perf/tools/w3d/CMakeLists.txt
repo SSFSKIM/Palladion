@@ -24,3 +24,7 @@ if(NOT APPLE)
     COMMAND ${CMAKE_COMMAND} -DBIN=$<TARGET_FILE:pld_perf_w3d_gpu_test> "-DFILTER=W3dGpu.*"
             "-DEXPECT=no vulkan device (rhi::createDevice" -P ${CMAKE_SOURCE_DIR}/cpp/render/frame/tests/no_device.cmake)
 endif()
+
+add_executable(pld-upstream tools/upstream.cpp)
+target_link_libraries(pld-upstream PRIVATE pld_perf_w3d pld_render_frame_testing pld_reference)
+set_target_properties(pld-upstream PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

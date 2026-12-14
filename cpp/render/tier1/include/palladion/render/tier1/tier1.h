@@ -87,9 +87,10 @@
 // sample's depth adds its offset times the slopes cut to 22 bits: up to 2^-22 of the slope times 3/8 of
 // a pixel more, and a rounding (Tier1CardDepth's tests hold both bounds).
 // The layers' tie at a sample rests on their sample depths coming from one compiled site with equal
-// inputs (the resolve's readNode, whose two callers never compare with each other; the tile pass's
-// tileSampleDepth), not on the arithmetic: sampleDepthAt's additions are not `precise` and Vulkan may
-// group them differently at two sites (issue #2), so a card's layers are never given two.
+// inputs (the resolve's readNode, the tile pass's tileSampleDepth). The A-buffer compares the
+// last depth of a page with depths recomputed on the next walk: keep the same evaluation site on
+// every page. sampleDepthAt's additions are not `precise` and Vulkan may group them differently
+// at two sites (issue #2).
 // Per-card data reaches a card fragment by variant: abuf_px_cs's build reads the card's records in the
 // fragment (tier1_card.slang's cardDepth: the plane record the card's meta.w names); tile takes the
 // plane flat from vsTileCard, which reads that record once a vertex (tier1_tile.slang). Both evaluate
@@ -191,6 +192,8 @@ struct Resolved3D {
 };
 
 struct Limits {
+  bool ramp = false, reuse = false;
+  double* area = nullptr;
   std::uint64_t binding_limit = 0;   // bytes one storage binding may hold, below the device's (0: the device's)
   std::uint64_t initial_nodes = 0;   // A-buffer nodes to start with (0: one per pixel)
   std::uint64_t initial_store = 0;   // unresolved-sample store, in pixels, to start with (0: 1/16 of the pixels)

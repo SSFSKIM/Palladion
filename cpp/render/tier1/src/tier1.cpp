@@ -556,6 +556,10 @@ struct Tier1Pass::Impl {
   RenderPipeline* opaque[detail::kLightForms][3] = {};
   RenderPipeline* build[detail::kLightForms][3] = {};
   bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
+  Buffer* first_store_end = nullptr;
+  bool reuse = false;
+  double* area = nullptr;
+  bool ramp = false;
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
   ComputePipeline* resolve = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
@@ -664,6 +668,9 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
+    reuse = lim.reuse;
+    area = lim.area;
+    ramp = lim.ramp;
     dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
@@ -824,6 +831,7 @@ struct Tier1Pass::Impl {
     y10.depth = texture(Format::R32Float, 1, y10u, "y10.depth");
     y10.width = width;
     y10.height = height;
+    if(reuse)first_store_end = buffer(16,kBufCopySrc|kBufCopyDst,"first.end");
     resolve_counters = buffer(16, kBufStorage | kBufCopyDst | kBufCopySrc, "tier1.resolve.counters");
     nodes = buffer(node_cap * node_bytes, kBufStorage, "tier1.nodes");
     store = buffer(store_cap * kStoreBytesPerPixel, kBufStorage | kBufCopySrc, "y10.store");
@@ -847,6 +855,7 @@ struct Tier1Pass::Impl {
     tile_pass.reset();
     for (Texture* t : {opaque_color, opaque_draw, depth, y10.ow, y10.s, y10.edge, y10.entity, y10.depth, tile_resolved_depth})
       if (t) dev.destroy(t);
+    if(first_store_end)dev.destroy(first_store_end);
     for (Buffer* b : {heads, build_counter, resolve_counters, nodes, store, stripes, seed_words})
       if (b) dev.destroy(b);
     if (tile_depth) dev.destroy(tile_depth);
@@ -1039,6 +1048,7 @@ template <class SceneGroup>
 void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& p, uint32_t step, uint32_t form, SceneGroup& scene_group,
                                   PassTimer* timer) {
   enc.clearBuffer(resolve_counters, 0, 16);
+  if(step && p.reuse)enc.copyBufferToBuffer(first_store_end,0,resolve_counters,0,4);
   BindGroup* depth_group = nullptr;
   {
     const BindGroupEntry e[2] = {{0, nullptr, 0, 0, tile_resolved_depth}, {1, nullptr, 0, 0, y10.depth}};
@@ -1055,7 +1065,8 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
   }
   const uint64_t stripe_bytes = detail::kTileStripes * detail::kTileStripeStride;
   for (uint32_t b = 0; b < S.bands; ++b) {
-    const uint32_t y0 = uint32_t(uint64_t(height) * b / S.bands), y1 = uint32_t(uint64_t(height) * (b + 1) / S.bands);
+    const auto clip=p.rect(step);
+    const uint32_t y0=clip.y, y1=clip.y+clip.h;
     if (S.seeded)
       enc.copyBufferToBuffer(seed_words, 0, stripes, 0, stripe_bytes);
     else
@@ -1099,6 +1110,7 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     c->end();
     if (timer) timer->end(enc, Phase::TileDepth);
   }
+  if(!step && p.reuse)enc.copyBufferToBuffer(resolve_counters,0,first_store_end,0,4);
   enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Readback::Unresolved);
   S.rb.words.push_back(Readback::Layers);
@@ -1156,7 +1168,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
     if (const S::KernelGeometry* k = d->geometry_as_KernelGeometry())
       per_step = per_step || (k->params() && k->params()->size() > k->leaf_count());
   }
-  p->steps3d = per_step ? shutter_steps : 1;
+  p->steps3d = (per_step || I.ramp) ? shutter_steps : 1;
   p->lights = nlights;
 
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100())));
@@ -1234,7 +1246,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
       for (int c = 0; c < 3; ++c) {
         u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
-        u.lightE[l][c] = float(col[c] * double(L->illuminance()) * exposure);
+        u.lightE[l][c] = float(col[c] * double(L->illuminance() + (I.ramp ? .125f*k : 0.f)) * exposure);
       }
     }
     for (int c = 0; c < 3; ++c) u.background[c] = bg[c];
@@ -1309,6 +1321,39 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       std::memcpy(r.normal, m[2].data(), sizeof r.normal);
     }
   }
+  // Experimental eligibility: no changing camera, cards, lights, deformed meshes or indirect
+  // illumination in this workload. A changing primary surface has only local image effects.
+  if(I.reuse && !I.ramp && per_step && view.steps()->size()==1 && p->kernels.empty()){
+    if(I.width>=65536) throw std::logic_error("spike requires a 16-bit viewport");
+    bool eligible=true;
+    for(uint32_t i=0;i<ncards;i++)eligible &= t1.cards()->Get(i)->plane()->size()==1;
+    double x0=I.width, y0=I.height, x1=0,y1=0;
+    for(uint32_t i=0;i<ndraws;i++){
+      if(t1.draws()->Get(i)->model()->size()==1)continue;
+      for(uint32_t k=0;k<p->steps3d;k++){
+        const auto* m=p->records[k*p->record_count+i].mvp;
+        for(auto& box:p->meshes[i]->boxes)for(unsigned corner=0;corner<8;corner++){
+          const double x=(corner&1?box.hi:box.lo)[0];
+          const double y=(corner&2?box.hi:box.lo)[1];
+          const double z=(corner&4?box.hi:box.lo)[2];
+          auto row=[&](int r){return x*m[r]+y*m[4+r]+z*m[8+r]+m[12+r];};
+          const double w=row(3);
+          if(!(w>0.1)){eligible=false;continue;}
+          const double u=(.5+.5*row(0)/w)*I.width,v=(.5-.5*row(1)/w)*I.height;
+          x0=std::min(x0,u); x1=std::max(x1,u);
+          y0=std::min(y0,v); y1=std::max(y1,v);
+        }
+      }
+    }
+    // Pad for the fixed W-3d scene's raster/float error and align to full 16x16 tiles.
+    auto lo=[](double a){return uint32_t(std::max(0.,a-2)) & ~15u;};
+    auto hi=[](double a,uint32_t n){return std::min(n,(uint32_t(std::min(double(n),a+2))+16)&~15u);};
+    if(eligible && x0<x1 && y0<y1){
+      p->dirty={lo(x0),lo(y0),hi(x1,I.width)-lo(x0),hi(y1,I.height)-lo(y0)};
+      p->reuse=true;
+    }
+  }
+  if(I.area)*I.area=double(p->rect(1).w)*p->rect(1).h/(double(I.width)*I.height);
   I.meshes.evict();
   I.slugs.evict();
   I.evict_kernels();
@@ -1353,10 +1398,13 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
   for (uint32_t k = 0; k < p.steps3d; ++k)
     for (uint32_t b = 0; b < I.bands; ++b) {
       StepUniforms x = p.steps[k];
+      if(I.bands!=1)throw std::logic_error("single-band experiment only");
+      auto clip=p.rect(k);
+      x.band[3]=clip.x|((clip.x+clip.w)<<16);
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
       x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
-      x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
-      x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
+      x.band[0]=clip.y;
+      x.band[2]=clip.y+clip.h;
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
     }
   I.dev.writeBuffer(S.uniforms, 0, u.data(), u.size());
@@ -1417,6 +1465,8 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     if (timer) timer->begin(enc, Phase::Opaque);
     RenderPass* pass = enc.beginRenderPass(rp);
     if (!pass) throw std::runtime_error("Tier1Pass: the opaque pass was refused");
+    const auto clip=p.rect(step);
+    pass->setScissor(clip.x,clip.y,clip.w,clip.h);
     detail::draw_list(*pass, p, step, p.opaque, I.opaque[form], groups);
     pass->end();
     if (timer) timer->end(enc, Phase::Opaque);
@@ -1424,6 +1474,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
 
   enc.clearBuffer(I.heads, 0, uint64_t(I.width) * I.height * 4);
   enc.clearBuffer(I.resolve_counters, 0, 16);
+  if(step && p.reuse)enc.copyBufferToBuffer(I.first_store_end,0,I.resolve_counters,0,4);
   BindGroup* build_group = nullptr;
   {
     const BindGroupEntry e[5] = {{0, nullptr, 0, 0, I.depth}, {1, nullptr, 0, 0, I.opaque_draw}, {2, I.heads}, {3, I.build_counter}, {4, I.nodes}};
@@ -1453,7 +1504,8 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     S.groups.push_back(card_group);
   }
   for (uint32_t b = 0; b < bands; ++b) {
-    const uint32_t y0 = uint32_t(uint64_t(I.height) * b / bands), y1 = uint32_t(uint64_t(I.height) * (b + 1) / bands);
+    const auto clip=p.rect(step);
+    const uint32_t y0=clip.y, y1=clip.y+clip.h;
     if (!p.translucent.empty() || !p.cards.empty()) {
       BindGroup* scene = scene_group(b, I.build_layouts[0]);
       BindGroup* card_scene = p.cards.empty() ? nullptr : scene_group(b, I.card_layouts[0]);
@@ -1474,7 +1526,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
       if (timer) timer->begin(enc, Phase::Build);
       RenderPass* pass = enc.beginRenderPass(rp);
       if (!pass) throw std::runtime_error("Tier1Pass: the build pass was refused");
-      pass->setScissor(0, y0, I.width, y1 - y0);
+      pass->setScissor(clip.x, y0, clip.w, y1-y0);
       detail::draw_list(*pass, p, step, p.translucent, I.build[form], std::span<BindGroup* const>(groups, 2));
       if (!p.cards.empty()) {
         // The cards' glyph quads, six vertices each, after the translucent meshes (FD10).
@@ -1501,6 +1553,7 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->end();
     if (timer) timer->end(enc, Phase::Resolve);
   }
+  if(!step && p.reuse)enc.copyBufferToBuffer(I.resolve_counters,0,I.first_store_end,0,4);
   enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
   S.rb.words.push_back(Impl::Readback::Unresolved);
   S.rb.words.push_back(Impl::Readback::Layers);

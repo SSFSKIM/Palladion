@@ -64,9 +64,8 @@ const char* kMsl = R"msl(
 #define TILE_STRIPES 64u
 #define TILE_NODE_WORDS 5u
 #define TILE_MAX_WALK 4096u
-// A list of up to TILE_LOCAL fragments sorts in a thread-local array; a longer one by repeated
-// selection, which walks the list again per layer. 16, S3's `tiler`: K6.d measured it free at 4 and 8
-// layers and 35% faster at 12 than 8 (pixels identical), where 8 had been carried over from the resolve.
+// Sort short lists locally. Keep this size for long lists too: larger thread-local arrays
+// can penalize every pixel even when almost none overflow.
 #define TILE_LOCAL 16
 #define TILE_NO_DRAW 0xFFFFFFFFu
 
@@ -211,47 +210,126 @@ struct TileCardVaryings {
     return tileAppend(fb, zs, t.x >> 16, t.xyz, stripes, nodes, pos.xy, &kc);
 }
 
+// Each reachable overflow node belongs to just this sample. The tile kernel runs after its
+// fragments and is the last reader, so it can splice sorted runs by changing only their links.
+static uint tileMergeRuns(uint a, uint b, device uint* nodes) {
+    if (a == 0u) return b;
+    if (b == 0u) return a;
+    TileFrag fa = tileNode(nodes, a), fb = tileNode(nodes, b);
+    uint first = 0u, tail = 0u;
+    for (uint i = 0u; i < TILE_MAX_WALK; ++i) {
+        const bool takeA = tileInFront(fa, fb);
+        const uint cur = takeA ? a : b;
+        if (tail != 0u) nodes[tail * TILE_NODE_WORDS] = cur;
+        else first = cur;
+        tail = cur;
+        const uint next = nodes[cur * TILE_NODE_WORDS];
+        if (next == 0u) {
+            nodes[cur * TILE_NODE_WORDS] = takeA ? b : a;
+            break;
+        }
+        if (takeA) { a = next; fa = tileNode(nodes, a); }
+        else { b = next; fb = tileNode(nodes, b); }
+    }
+    return first;
+}
+
+struct TileLink { float z; uint key; uint node; };
+static inline bool tileLinkInFront(TileLink a, TileLink b, const device uint* nodes) {
+    if (a.z != b.z) return a.z > b.z;
+    if (a.key != b.key) return a.key > b.key;
+    return tileInFront(tileNode(nodes, a.node), tileNode(nodes, b.node));
+}
+
+// Leave the slot and the last TILE_LOCAL-1 nodes for the ordinary local sort. Form runs of
+// TILE_LOCAL from the excess, merging equal-size runs like carries in a binary counter. A refused
+// allocation counts in n but has no node: stop at null even if the requested prefix is longer.
+static uint tileSortedPrefix(uint extra, thread uint& head, device uint* nodes) {
+#if TILE_MAX_WALK > 256 * TILE_LOCAL
+#error Increase the number of run heads
+#endif
+    uint runs[8];  // at most 255 runs after reserving the local suffix
+    uint count = 0u;
+    while (extra != 0u && head != 0u) {
+        TileLink order[TILE_LOCAL];
+        int m = 0;
+        while (m < TILE_LOCAL && extra != 0u && head != 0u) {
+            const TileFrag f = tileNode(nodes, head);
+            const TileLink link = {f.z, f.key, head};
+            int j = m;
+            while (j > 0 && tileLinkInFront(link, order[j - 1], nodes)) { order[j] = order[j - 1]; --j; }
+            order[j] = link;
+            ++m;
+            --extra;
+            head = nodes[head * TILE_NODE_WORDS];
+        }
+        // Drop duplicates as soon as the winning colour is known. Otherwise even thousands
+        // of identical triangles traverse every merge level and the final compositor.
+        uint tail = order[0].node;
+        for (int k = 1; k < m; ++k) {
+            if (order[k].z == order[k - 1].z && order[k].key == order[k - 1].key) continue;
+            nodes[tail * TILE_NODE_WORDS] = order[k].node;
+            tail = order[k].node;
+        }
+        nodes[tail * TILE_NODE_WORDS] = 0u;
+        uint run = order[0].node;
+        uint level = 0u;
+        for (uint bits = count; (bits & 1u) != 0u; bits >>= 1u) {
+            run = tileMergeRuns(runs[level], run, nodes);
+            ++level;
+        }
+        runs[level] = run;
+        ++count;
+    }
+    uint sorted = 0u;
+    for (uint level = 0u; count != 0u; ++level, count >>= 1u)
+        if ((count & 1u) != 0u) sorted = tileMergeRuns(runs[level], sorted, nodes);
+    return sorted;
+}
+
 // One sample's list, sorted front to back by tileInFront, coinciding fragments of one key once,
-// composited under one another (tier1_resolve.slang's compositeList's order: up to TILE_LOCAL in a
-// local array, longer lists by repeated selection). Returns the layers composited.
-static uint tileComposite(uint4 slot, uint n, uint head, const device uint* nodes, thread float4& ow, thread float4& st, thread uint& front,
+// composited under one another (tier1_resolve.slang's compositeList's order). Returns the layers composited.
+static uint tileComposite(uint4 slot, uint n, uint head, device uint* nodes, thread float4& ow, thread float4& st, thread uint& front,
                           KernelContext_0 thread* kc) {
     if (n == 0u) return 0u;
     uint layers = 0u;
-    if (n <= uint(TILE_LOCAL)) {
-        TileFrag local[TILE_LOCAL];
-        int m = 0;
-        TileFrag f = tileSlot(slot);
-        local[m++] = f;
-        for (uint cur = head; cur != 0u && m < TILE_LOCAL; cur = nodes[cur * TILE_NODE_WORDS]) {
-            f = tileNode(nodes, cur);
-            int j = m;
-            while (j > 0 && tileInFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
-            local[j] = f;
-            ++m;
-        }
-        for (int k = 0; k < m; ++k) {
-            if (k > 0 && tileSameKey(local[k], local[k - 1])) continue;
-            tileUnder_0(local[k].key, local[k].rg, local[k].ba, &ow, &st, &front, kc);
+    uint prefix = 0u;
+    if (n > uint(TILE_LOCAL)) prefix = tileSortedPrefix(n - uint(TILE_LOCAL), head, nodes);
+    TileFrag local[TILE_LOCAL];
+    int m = 0;
+    TileFrag f = tileSlot(slot);
+    local[m++] = f;
+    for (uint cur = head; cur != 0u && m < TILE_LOCAL; cur = nodes[cur * TILE_NODE_WORDS]) {
+        f = tileNode(nodes, cur);
+        int j = m;
+        while (j > 0 && tileInFront(f, local[j - 1])) { local[j] = local[j - 1]; --j; }
+        local[j] = f;
+        ++m;
+    }
+    // Merge directly into the compositor. Equal depth and key can straddle the two runs;
+    // comparing colour first ensures that the larger colour wins exactly once.
+    if (prefix != 0u) {
+        TileFrag next = tileNode(nodes, prefix);
+        TileFrag last = next;
+        int k = 0;
+        for (uint i = 0u; i < n && (k < m || prefix != 0u); ++i) {
+            if (k < m && (prefix == 0u || tileInFront(local[k], next))) f = local[k++];
+            else {
+                f = next;
+                prefix = nodes[prefix * TILE_NODE_WORDS];
+                if (prefix != 0u) next = tileNode(nodes, prefix);
+            }
+            if (layers != 0u && tileSameKey(f, last)) continue;
+            tileUnder_0(f.key, f.rg, f.ba, &ow, &st, &front, kc);
             ++layers;
+            last = f;
         }
         return layers;
     }
-    TileFrag last; last.z = 2.0f; last.key = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
-    for (uint layer = 0u; layer < TILE_MAX_WALK; ++layer) {
-        TileFrag best = last;
-        bool found = false;
-        TileFrag f = tileSlot(slot);
-        if (tileInFront(last, f) && !(layer > 0u && tileSameKey(f, last))) { best = f; found = true; }
-        for (uint cur = head; cur != 0u; cur = nodes[cur * TILE_NODE_WORDS]) {
-            f = tileNode(nodes, cur);
-            if (!tileInFront(last, f) || (layer > 0u && tileSameKey(f, last))) continue;
-            if (!found || tileInFront(f, best)) { best = f; found = true; }
-        }
-        if (!found) break;
-        tileUnder_0(best.key, best.rg, best.ba, &ow, &st, &front, kc);
+    for (int k = 0; k < m; ++k) {
+        if (k > 0 && tileSameKey(local[k], local[k - 1])) continue;
+        tileUnder_0(local[k].key, local[k].rg, local[k].ba, &ow, &st, &front, kc);
         ++layers;
-        last = best;
     }
     return layers;
 }
@@ -260,13 +338,14 @@ static uint tileComposite(uint4 slot, uint n, uint head, const device uint* node
 // resolve of its list over the opaque surface or the background; over the four samples Y10.
 kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, ushort2 lid [[thread_position_in_threadgroup]],
                           ushort2 gid [[thread_position_in_grid]], SceneParams_default_0 constant* gScene [[buffer(0)]],
-                          const device uint* nodes [[buffer(3)]], device atomic_uint* counters [[buffer(4)]], device uint* store [[buffer(5)]],
+                          device uint* nodes [[buffer(3)]], device atomic_uint* counters [[buffer(4)]], device uint* store [[buffer(5)]],
                           const device uint* entities [[buffer(6)]],
                           texture2d<float, access::write> outOW [[texture(0)]], texture2d<float, access::write> outS [[texture(1)]],
                           texture2d<uint, access::write> outEdge [[texture(2)]], texture2d<uint, access::write> outEntity [[texture(3)]]) {
     thread KernelContext_0 kc; kc.gScene_0 = gScene;
     const uint4 size = tileSize_0(&kc), band = tileBand_0(&kc);
     if (uint(gid.x) >= size.x || uint(gid.y) < band.x || uint(gid.y) >= band.z) return;
+    if (uint(gid.x) < (band.w & 65535u) || uint(gid.x) >= (band.w >> 16)) return;
     uint4 w[4];
     uint front0 = TILE_NO_DRAW, most = 0u;
     bool cut = false;
@@ -502,7 +581,8 @@ class MtlTilePass final : public TilePass {
       [table_ setTexture:metal::texture(b.y10->entity).gpuResourceID atIndex:kTexEntity];
       [re setArgumentTable:table_ atStages:MTLRenderStageVertex | MTLRenderStageFragment | MTLRenderStageTile];
       [re setFrontFacingWinding:MTLWindingCounterClockwise];
-      [re setScissorRect:(MTLScissorRect){0, b.y0, width_, b.y1 - b.y0}];
+      const auto clip = p.rect(step);
+      [re setScissorRect:(MTLScissorRect){clip.x, b.y0, clip.w, b.y1 - b.y0}];
       [re setRenderPipelineState:opaque_[b.light_form]];
       [re setDepthStencilState:ds_opaque_];
       draw(re, p, step, p.opaque);

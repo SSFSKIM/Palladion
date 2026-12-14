@@ -25,7 +25,7 @@ ParameterBlock<ResolveParams> gRes;
 
 // ---- the fused resolve ------------------------------------------------------------------------
 
-static const int kReg = 8;         // lists up to this length sort in registers; longer ones by repeated selection
+static const int kReg = 8;  // one page of fragments, indexed statically after unrolling
 
 bool readNode(uint n, uint s, out Frag f, out uint next) {
     uint b = n * 8;
@@ -39,60 +39,39 @@ bool readNode(uint n, uint s, out Frag f, out uint next) {
     return ((gRes.nodes[b + 7] >> s) & 1u) != 0;
 }
 
-// Composites sample s of the list at `head` front to back into acc; returns the layers composited.
-// Sorted in registers (every index constant after unrolling) up to kReg fragments, else by repeated
-// selection of the frontmost fragment behind the last one, exact for any length up to kMaxWalk
-// (S3 abuffer_sort.slang). `cut`: the list is longer than kMaxWalk (acc is then not the sample's).
+// Select the nearest remaining page in one walk. Most samples need just that walk. Unlike
+// the Metal tile lists these links belong to all four samples; sorting cannot relink them.
+// A page boundary can bisect a group of coincident fragments. Its largest colour words have
+// already won, so skip the entire depth/key on the next walk, not just the exact last fragment.
 uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
-    uint layers = 0;
     cut = false;
     if (head == 0) return 0;
-    Frag a[kReg];
-    [ForceUnroll] for (int k = 0; k < kReg; ++k) { a[k].z = 0; a[k].id = 0; a[k].rg = 0; a[k].ba = 0; }
-    int n = 0;
-    bool overflow = false;
-    uint cur = head;
-    for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
-        Frag f;
-        uint next;
-        bool mine = readNode(cur, s, f, next);
-        cur = next;
-        if (!mine) continue;
-        if (n == kReg) { overflow = true; break; }
-        int pos = 0;
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
-        [ForceUnroll] for (int j = kReg - 1; j > 0; --j) if (j > pos && j <= n) a[j] = a[j - 1];
-        [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f;
-        ++n;
-    }
-    if (!overflow) {
-        if (cur != 0) { cut = true; return 0; }
-        [ForceUnroll] for (int k = 0; k < kReg; ++k) {
-            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
-        }
-        return layers;
-    }
+    uint layers = 0;
     Frag last;
     last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
-    for (int layer = 0; layer < kMaxWalk; ++layer) {
-        Frag best;
-        best.z = 0; best.id = 0; best.rg = 0; best.ba = 0;
-        bool found = false;
-        cur = head;
+    for (int page = 0; page < (kMaxWalk + kReg - 1) / kReg; ++page) {
+        Frag a[kReg];
+        [ForceUnroll] for (int k = 0; k < kReg; ++k) a[k] = last;
+        int n = 0;
+        uint cur = head;
         for (int guard = 0; guard < kMaxWalk && cur != 0; ++guard) {
             Frag f;
             uint next;
             bool mine = readNode(cur, s, f, next);
             cur = next;
-            if (!mine) continue;
-            if (!inFront(last, f) || (layer > 0 && sameKey(f, last))) continue;
-            if (!found || inFront(f, best)) { best = f; found = true; }
+            if (!mine || (page > 0 && (!inFront(last, f) || sameKey(f, last)))) continue;
+            int pos = 0;
+            [ForceUnroll] for (int k = 0; k < kReg; ++k) if (k < n && inFront(a[k], f)) ++pos;
+            [ForceUnroll] for (int j = kReg - 1; j > 0; --j) if (j > pos && j <= n) a[j] = a[j - 1];
+            [ForceUnroll] for (int j = 0; j < kReg; ++j) if (j == pos) a[j] = f;
+            ++n;  // count all candidates, even those that sorted beyond this page
         }
-        if (cur != 0) { cut = true; return layers; }
-        if (!found) break;
-        under(acc, best);
-        ++layers;
-        last = best;
+        if (cur != 0) { cut = true; return 0; }
+        [ForceUnroll] for (int k = 0; k < kReg; ++k) {
+            if (k < n && (k == 0 || !sameKey(a[k], a[k - 1]))) { under(acc, a[k]); ++layers; }
+        }
+        if (n <= kReg) break;
+        last = a[kReg - 1];
     }
     return layers;
 }
@@ -108,6 +87,8 @@ void csResolve(uint3 gid : SV_GroupID) {
     int2 p = int2(gid.x * 8 + (lane >> 2), gid.y + gScene.step.band.x);
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
+    uint bounds = gScene.step.band.w;
+    if (uint(p.x) < (bounds & 65535u) || uint(p.x) >= (bounds >> 16)) return;
     Acc acc = emptyAcc();
     bool cut;
     uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
