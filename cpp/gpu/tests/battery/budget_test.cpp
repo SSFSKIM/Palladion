@@ -8,7 +8,9 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <condition_variable>
 #include <deque>
+#include <mutex>
 #include <thread>
 
 namespace palladion::gpu::battery {
@@ -322,6 +324,70 @@ TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
     ASSERT_TRUE(d->reclaim());
     EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "held after the submission in flight at its removal completed";
     std::printf("[gpu-battery] %s: memory dropped was released with no later submission\n", testkit::executor().c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Memory dropped while work is in flight is answered held through the core's protocol (BackendImpl::free's serial),
+// not freed at once: the core counts it freed, and calls whoever waits for room, only once that work has ended and the
+// memory is released (Metal: its residency removal is parked until then, item G). The order is fixed whatever the
+// GPU's speed: a first submission's hook holds the delivering thread, so a second one stays unended to the backend
+// while the product is dropped and the reclaim step runs.
+TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's reclaim calls are the steps
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    struct Hold {
+        std::mutex m;
+        std::condition_variable cv;
+        bool in = false, let = false;
+        void open() {
+            std::lock_guard<std::mutex> l(m);
+            let = true;
+            cv.notify_all();
+        }
+    };
+    auto hold = std::make_shared<Hold>();
+    struct Let {  // a failed assertion returns early: the hold goes then too, so the device can drain
+        std::shared_ptr<Hold> h;
+        ~Let() { h->open(); }
+    } let{hold};
+    const ComponentDesc bytes{SlotKind::Bytes, 16ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "under work in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
+        std::unique_lock<std::mutex> l(hold->m);
+        hold->in = true;
+        hold->cv.notify_all();
+        hold->cv.wait(l, [&] { return hold->let; });
+    });
+    ASSERT_NE(first.serial, 0u);
+    {
+        std::unique_lock<std::mutex> l(hold->m);
+        ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; })) << "the hook never ran";
+    }
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);  // unended to the backend while the first is held
+    ASSERT_NE(second.serial, 0u);
+    const uint64_t retired0 = testkit::reclaim(*d).retired;
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
+    EXPECT_GT(testkit::removalsHeld(*d), 0u);
+    std::atomic<bool> called{false};
+    d->derivedBudget().whenRoom(d->derivedBudget().roomEpoch(), [&called] { called = true; });
+    EXPECT_FALSE(called.load()) << "a waiter was called while the memory was still held";
+    hold->open();
+    d->wait(second.serial);
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_LE(testkit::reclaim(*d).retired, retired0) << "held after the work in flight at its drop ended";
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u);
+    EXPECT_TRUE(called.load()) << "the waiter for the dropped bytes was not called once they were freed";
+    std::printf("[gpu-battery] %s: memory dropped under work in flight was held until it ended, then a waiter was "
+                "called\n", testkit::executor().c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 
