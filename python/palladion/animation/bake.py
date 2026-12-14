@@ -1095,10 +1095,12 @@ def _prop_name(node, pid: int) -> str:
 
 @contextlib.contextmanager
 def _animated_reads(who):
-    """While the author's code runs in a baked call: a concrete use (`float()`, `bool()`, an
-    `if`) by the author's own line of a value that varies with time is `BAKE_ANIMATED_READ`,
-    naming the updater, its line, the value and what it reads. SDK code's own concrete uses
-    keep root I1's refusal, which it may read."""
+    """While the author's code runs in a baked call or a `Do`: a concrete use (`float()`,
+    `bool()`, an `if`) by the author's own line of a value that varies with time is
+    `BAKE_ANIMATED_READ`, naming the updater, its line, the value and what it reads. SDK
+    code's own concrete uses keep root I1's refusal, which it may catch; one that escapes the
+    step uncaught becomes `BAKE_ANIMATED_READ` at the step's boundary, chained from it
+    (`_escaped`), so the author always meets the bake's code."""
     from palladion.expr import Expr
 
     real = Expr.__dict__["_concrete"]
@@ -1114,13 +1116,45 @@ def _animated_reads(who):
                                   f"{who()} at {_where(site)} uses {self._shown()} as a number ({what}) while it "
                                   f"steps, which reads {_reads_text(self)}, a value another clip animates before or "
                                   "within the bake's window; the bake records numbers each frame.", site)
+            _ESCAPING.expr = self  # SDK code's own use: root I1's refusal, which may escape the step
         return real(self, what, hint)
 
     Expr._concrete = concrete
+    _ESCAPING.expr = None
     try:
         yield
+    except _diagnostic_error() as e:
+        if e.code != "TIME_VARYING_READ":
+            raise
+        raise _escaped(e, who) from e
     finally:
         Expr._concrete = real
+        _ESCAPING.expr = None
+
+
+_ESCAPING = threading.local()  # .expr: the value whose concrete use SDK code refused last in a step
+
+
+def _diagnostic_error():
+    from palladion.ir.diagnostics import DiagnosticError
+
+    return DiagnosticError
+
+
+def _escaped(e, who):
+    """Root I1's refusal escaping a baked call or a `Do` uncaught (a concrete use inside SDK
+    code the step called): the bake's `BAKE_ANIMATED_READ`, naming the updater, the author's
+    line, the value and what it reads."""
+    x = getattr(_ESCAPING, "expr", None)
+    site = (e.file, e.line) if e.file is not None else None
+    at = _where(site) if site is not None else "an unknown line"
+    if x is not None:
+        what = f"uses {x._shown()} as a number, in SDK code it calls, while it steps, which reads {_reads_text(x)}"
+    else:
+        what = f"uses a value that varies with time as a number, in SDK code it calls, while it steps ({e})"
+    return _diagnostic("BAKE_ANIMATED_READ",
+                       f"{who()} at {at} {what}, a value another clip animates before or within the bake's window; "
+                       "the bake records numbers each frame.", site)
 
 
 def _guard_files() -> frozenset:

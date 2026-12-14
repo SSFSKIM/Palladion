@@ -188,6 +188,26 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
     assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
 
 
+def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusal():
+    """Root I1's refusal raised inside SDK code the step calls (a colour's interpolate takes
+    float() of its alpha) escapes the step: at the step's boundary it is the bake's refusal,
+    chained from root I1's."""
+    from palladion.theme.colors import ManimColor
+
+    d = dot("d")
+    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+
+    def tint(m):
+        m.set_fill(red.interpolate(blue, m.get_x()))
+
+    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
+    msg = str(e.value)
+    assert "the updater tint at test_bake.py:" in msg and ", in SDK code it calls, while it steps, which reads " in msg
+    assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
+    assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
+
+
 def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_name():
     d, e = dot("d"), dot("e", 0.0, 1.0)
 
