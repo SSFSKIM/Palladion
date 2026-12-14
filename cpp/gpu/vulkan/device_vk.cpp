@@ -547,6 +547,7 @@ public:
     double tsPeriod = 1.0;
     bool validation = false;
     bool submissionTiming = false;           // DeviceOptions::submissionTiming
+    bool poison = false;                     // DeviceOptions::poison: GPU-only buffers keep a host view (makeBuffer)
     std::atomic<uint64_t> timingWork{0};     // submissions recorded with timing work of their own
     ValidationState validationRead;
 
@@ -713,6 +714,7 @@ bool VkBackend::init(const DeviceOptions& opt, std::string* error) {
     if (opt.validation && !haveValidation) return fail("validation asked for, and VK_LAYER_KHRONOS_validation is not found");
     validation = opt.validation;
     submissionTiming = opt.submissionTiming;
+    poison = opt.poison;
     vkEnumerateInstanceExtensionProperties(nullptr, &n, nullptr);
     std::vector<VkExtensionProperties> iexts(n);
     vkEnumerateInstanceExtensionProperties(nullptr, &n, iexts.data());
@@ -1254,7 +1256,16 @@ bool VkBackend::makeBuffer(MemKind kind, uint64_t bytes, VkBuf& out) {
         case MemKind::Readback: type = memoryType(req.memoryTypeBits, {V | C | H, V | C}); break;
         case MemKind::Staging: type = memoryType(req.memoryTypeBits, {V | C}); break;
         case MemKind::Stream: type = memoryType(req.memoryTypeBits, {L | V | C, V | C}); break;
-        default: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        // What the host writes (Resident: ResidentRange::cpu, a staged copy's target) keeps the host-visible
+        // device-local type. What only the GPU touches (scratch, products, surfaces) takes plain device-local memory:
+        // the driver gives the host-visible device-local type about 10.5 GB of a 24.15 GB heap on the L4 (driver
+        // 615.71.10), reported by neither the heap size nor the budget extension, so a frame budget of half the heap
+        // was refused inside it. Under poison they keep a host view, which the binding's fill writes. On unified
+        // memory (lavapipe, KosmicKrisp) every device-local type is host-visible, so nothing changes there.
+        case MemKind::Resident: type = memoryType(req.memoryTypeBits, {L | V | C, L}); break;
+        default:
+            type = poison ? memoryType(req.memoryTypeBits, {L | V | C, L}) : memoryType(req.memoryTypeBits, {L});
+            break;
     }
     if (type == ~0u) {
         vkDestroyBuffer(dev, out.buffer, nullptr);
