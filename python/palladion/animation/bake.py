@@ -271,18 +271,47 @@ def _call_shape(code, offset: int):
 # text fixes is switched off (`sys.monitoring.DISABLE`) once seen, and holds off for the
 # process, since a later call there calls the same function. A site whose callee can vary
 # stays watched however often it ran (the bake speed page's binding line on W): a local or a
-# closure variable (a parameter: what a library is given, an updater the loop calls), an
-# attribute of an object that is not its class's method (`item.fn`, a `Do`'s callable), a
-# call's result, an expression, a call that spreads its arguments, a `functools.partial`, a
-# generator's own constructor (seeded at one call, maybe not at the next), and every site in
-# the author's own files. What is left is root `I1`'s: an author who rebinds a library's
-# module attribute, or gives a class a generator's constructor as a method, is not followed.
+# closure variable (a parameter: what a library is given, an updater the loop calls), a
+# method of a receiver the text does not fix (`rng.seed(...)`, where `rng` may be a private
+# generator once and the `random` module the next), an attribute of an object that is not
+# its class's method (`item.fn`, a `Do`'s callable), a call's result, an expression, a call
+# that spreads its arguments, a `functools.partial`, a generator's own constructor (seeded at
+# one call, maybe not at the next), and every site in the author's own files. A receiver the
+# text fixes is a module or class it names, an object a global names, the method's own
+# `self`, or `super()`. What is left is root `I1`'s: an author who rebinds a library's
+# global or module attribute, or gives a class a generator's constructor as a method, is not
+# followed.
 
-_TOOL: list = []  # the watch's tool id, held for the process: its switched-off sites are its own
+_TOOL: list = []  # the watch's tool id, held for the process: its switched-off sites are its own;
+# one call uses it at a time (`_TOOL_USER`), and a call in another thread meanwhile takes its own
 _TOOL_NAME = "palladion: unseeded generators and refusals in a baked step"
 _CALLBACKS = [0]  # the watch's CALL callbacks made in this process (what the bake speed row counts)
 _SITES: dict = {}  # (id(code), offset) -> (code, how the call there names its callee (`_callee_text`) or None)
 _CODES: dict = {}  # code -> (its instructions, offset -> index), for `_callee_text`
+
+
+_TOOL_LOCK = threading.Lock()
+_TOOL_USER: list = [None]  # the thread whose call watches on the held tool, if one does
+
+
+def _own_tool() -> int:
+    """A tool id of its own for a call that overlaps another thread's (taken free, freed at its
+    end): every tool's switched-off sites are switched back on first, since a freed id carries
+    those of its last holder (`restart_events`: the others' cost calls, not what they see)."""
+    mon = sys.monitoring
+    tool = next((i for i in (5, 4, 3, 2, 1, 0) if mon.get_tool(i) is None), None)
+    if tool is None:
+        _no_tool()
+    mon.use_tool_id(tool, "palladion: unseeded generators and refusals in an overlapping baked step")
+    mon.restart_events()
+    return tool
+
+
+def _no_tool():
+    mon = sys.monitoring
+    held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
+    raise RuntimeError(f"the bake watches a step's calls for unseeded generators through sys.monitoring, and all "
+                       f"six of its tool ids are held by other tools ({held}). Run the build without them.")
 
 
 def _watch_tool() -> int:
@@ -295,9 +324,7 @@ def _watch_tool() -> int:
         return _TOOL[0]
     tool = next((i for i in (5, 4, 3, 2, 1, 0) if mon.get_tool(i) is None), None)
     if tool is None:
-        held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
-        raise RuntimeError(f"the bake watches a step's calls for unseeded generators through sys.monitoring, and all "
-                           f"six of its tool ids are held by other tools ({held}). Run the build without them.")
+        _no_tool()
     mon.use_tool_id(tool, _TOOL_NAME)
     mon.restart_events()
     _TOOL[:] = [tool]
@@ -371,9 +398,10 @@ def _callee_text(code, offset):
         return "after_super", (x.argval,)
     if x.opname == "MAKE_FUNCTION" and not attrs:  # a lambda or generator expression the text makes
         return "made", ()
-    if attrs and x.opname in ("LOAD_FAST", "LOAD_DEREF", "LOAD_FAST_CHECK", "LOAD_FAST_AND_CLEAR"):
-        return "attr", tuple(attrs)
-    return None
+    if len(attrs) == 1 and x.opname == "LOAD_FAST" and x.argval == "self" and code.co_argcount \
+            and code.co_varnames[0] == "self":  # a method of the method's own object
+        return "self", tuple(attrs)
+    return None  # any other receiver may differ from call to call (the comment above `_TOOL`)
 
 
 def _bound(callee, first):
@@ -409,17 +437,21 @@ def _held(classes, name: str, receiver, fn, bound: bool) -> bool:
     return False
 
 
-def _on_type(first, name: str, callee) -> bool:
-    """Whether `callee` is what its object's class gives as `name`: a method call
-    (`x.name(...)`), whose callee varies only with the object's class."""
+def _on_type(first, name: str, callee, expected) -> bool:
+    """Whether `callee` is what `expected`'s class gives as `name`, called on `expected`, the
+    receiver the call's text fixes: a method call (`x.name(...)`), whose callee then varies
+    only with that object's class."""
     receiver, fn, bound = _bound(callee, first)
-    return _held(type(receiver).__mro__, name, receiver, fn, bound)
+    return receiver is expected and _held(type(receiver).__mro__, name, receiver, fn, bound)
 
 
 def _from_super(first, name: str, callee, frame) -> bool:
     """`_on_type` for `super().name(...)`: the class after the method's own (`__class__`) in
     its object's order."""
     receiver, fn, bound = _bound(callee, first)
+    own = frame.f_code.co_varnames[0] if frame.f_code.co_argcount else None
+    if own is None or receiver is not frame.f_locals.get(own, _MISSING):  # the method's own object only
+        return False
     cls = frame.f_locals.get("__class__")
     order = type(receiver).__mro__
     if not isinstance(cls, type) or cls not in order:
@@ -450,7 +482,7 @@ def _fixed_site(code, offset, callee, first, frame) -> bool:
         obj = frame.f_globals.get(names[0], _MISSING)
         if obj is _MISSING:
             obj = frame.f_builtins.get(names[0], _MISSING)
-        for n in names[1:]:
+        for j, n in enumerate(names[1:], 1):
             if isinstance(obj, types.ModuleType):
                 obj = obj.__dict__.get(n, _MISSING)
             elif isinstance(obj, type):
@@ -461,10 +493,14 @@ def _fixed_site(code, offset, callee, first, frame) -> bool:
                 elif isinstance(obj, classmethod):  # bound to the class the text names
                     return isinstance(callee, types.MethodType) and callee.__self__ is cls \
                         and callee.__func__ is obj.__func__ and n == names[-1]
-            else:
-                return _on_type(first, names[-1], callee)
+            elif j == len(names) - 1:  # a method of the object a global names
+                return _on_type(first, n, callee, obj)
+            else:  # an attribute of an object: it may hold another value at the next call
+                return False
         return obj is callee
-    return _on_type(first, names[-1], callee)
+    if kind == "self":
+        return _on_type(first, names[-1], callee, frame.f_locals.get("self", _MISSING))
+    return False
 
 
 @contextlib.contextmanager
@@ -474,9 +510,21 @@ def _watching(who):
     as the call it makes. A site whose callee its text fixes is switched off once seen
     (`_fixed_site`); one whose callee can vary is watched at every call."""
     mon = sys.monitoring
-    tool = _watch_tool()
     thread = threading.get_ident()
-    disable = mon.DISABLE
+    with _TOOL_LOCK:  # the held tool is one call's at a time, whatever thread makes it
+        shared = _TOOL_USER[0] is None
+        if shared:
+            _TOOL_USER[0] = thread
+    try:
+        tool = _watch_tool() if shared else _own_tool()
+    except BaseException:
+        if shared:
+            _TOOL_USER[0] = None
+        raise
+    # a call that overlaps another thread's watches as before the held tool: every site, on a
+    # tool of its own, switching none off (a site it switched off would stay off for whoever
+    # takes that tool next)
+    disable = mon.DISABLE if shared else None
 
     def on_call(code, offset, callee, first):
         _CALLBACKS[0] += 1
@@ -484,7 +532,8 @@ def _watching(who):
             return None
         got = _generator_made(callee, first, lambda: _call_shape(code, offset))
         if got is None:
-            return disable if _fixed_site(code, offset, callee, first, sys._getframe(1)) else None
+            return disable if disable is not None and _fixed_site(code, offset, callee, first,
+                                                                  sys._getframe(1)) else None
         if got[1]:
             return None
         name = got[0]
@@ -528,6 +577,10 @@ def _watching(who):
         mon.set_events(tool, 0)
         mon.register_callback(tool, mon.events.CALL, None)
         mon.register_callback(tool, handled, None)
+        if shared:
+            _TOOL_USER[0] = None
+        else:
+            mon.free_tool_id(tool)
 
 
 _SYMBOLIC: frozenset | None = None

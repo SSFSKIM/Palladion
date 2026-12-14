@@ -118,6 +118,9 @@ def closed(f):
         return f()
     return call()
 
+def reset(rng, seed):
+    rng.seed(seed)
+
 def chosen(f):
     return (f if f is not None else len)()
 
@@ -146,6 +149,18 @@ def test_a_library_site_that_calls_what_it_is_given_stays_watched(site, entropy)
             b.run_do(Do(through(fn)))
     with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
         b.run_do(Do(through(entropy())))
+
+
+def test_a_library_site_that_seeds_what_it_is_given_stays_watched_when_given_the_module():
+    """The high read's case: a helper's `rng.seed(seed)` warmed on a private generator (whose
+    class gives `seed`), then given the `random` module, whose `seed` reseeds the build's."""
+    b = bake.Builder(bake._Working(None))
+    for _ in range(3):
+        b.run_do(Do(lambda: _DISPATCH["reset"](random.Random(1), 7)))
+    state = random.getstate()
+    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        b.run_do(Do(lambda: _DISPATCH["reset"](random, None)))
+    assert random.getstate() == state
 
 
 def test_a_library_site_that_makes_a_seeded_generator_stays_watched_for_an_unseeded_one():
@@ -206,4 +221,36 @@ def test_a_warm_call_makes_few_callbacks():
         b.call(sq, [(drift, 1 / 60)], k)
     before = bake._CALLBACKS[0]
     b.call(sq, [(drift, 1 / 60)], 3)
-    assert bake._CALLBACKS[0] - before < 200
+    assert bake._CALLBACKS[0] - before < 500  # 2,643 before the watch kept fixed sites off
+
+
+def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
+    """Two threads bake at once (each builds, as before the watch kept a tool id): A pauses in
+    its step, B makes a call and returns, then A reseeds, which is still refused."""
+    import threading
+
+    a_in, b_done = threading.Event(), threading.Event()
+    got = {}
+    sa, sb = Square(side_length=0.3), Square(side_length=0.3)
+
+    def step_a(m):
+        a_in.set()
+        b_done.wait(20)
+        random.seed()
+
+    def run_a():
+        try:
+            bake.Builder(bake._Working(None)).call(sa, [(step_a, None)], 0)
+            got["a"] = None
+        except BaseException as e:  # noqa: BLE001 - handed to the test's thread
+            got["a"] = e
+
+    t = threading.Thread(target=run_a)
+    t.start()
+    assert a_in.wait(20)
+    try:
+        bake.Builder(bake._Working(None)).call(sb, [(lambda m: m.shift(C.RIGHT), None)], 0)  # B builds
+    finally:
+        b_done.set()
+        t.join(30)
+    assert isinstance(got["a"], DiagnosticError) and "BAKE_UNSEEDED_GENERATOR" in str(got["a"])
