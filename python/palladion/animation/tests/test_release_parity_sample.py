@@ -1,5 +1,6 @@
 """A fixed sample of the release-parity grid, one case per wrapper and form, so a break shows on a plain unit run:
-each refuses as pinned (`release_grid`). No case of the grid builds: every one's updater takes dt under a suspender
+each refuses as pinned (`release_grid`), with the Python stepped bake withheld (the conftest), and with it on
+each scene the bake takes builds the release's frames or is refused by name (`bake_on`, needing pld-ir). No case of the grid builds: every one's updater takes dt under a suspender
 of its carrier (clause 5 of the admission), or writes another object through its argument (clause 1). The whole grid, with its
 pinned counts, is `tests/parity/test_release_parity_grid.py` in the c3-sdk job. The grid lands ahead of head 1;
 until then this skips, saying so (or reads a copy from `PALLADION_RELEASE_PARITY`)."""
@@ -56,6 +57,16 @@ def _case(name):
 def test_a_sampled_case_refuses_as_pinned(name):
     kind, why = G.run(RP, _case(name), pld_ir="")
     assert kind in ("admission", "refused") and why == REFUSED[name], (kind, why)
+
+
+@needs_grid
+@pytest.mark.parametrize("name", list(REFUSED))
+def test_a_sampled_case_the_bake_takes_draws_the_releases_frames_or_is_refused_by_name(name, pld_ir, bake_on):
+    """The same scenes with the bake on: each one the admission refuses is the bake's (every updater of
+    the grid takes dt, which clause 5 refuses under a suspender), and builds frame for frame as the
+    pinned release draws it, by the alignment below, or is refused by name."""
+    kind, why = G.run(RP, _case(name), pld_ir=pld_ir, baked=True)
+    assert kind in ("match", "refused", "admission"), (kind, why)
 
 
 def test_the_alignment_holds_y_at_every_frame_it_compares():

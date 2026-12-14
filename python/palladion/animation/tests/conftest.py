@@ -5,7 +5,8 @@ unless PALLADION_REQUIRE_PLD_IR=1 (C3's job).
 The updater tracer's and admission's modules (`test_updater*.py`, `test_updaters.py`, and the
 release-parity sample's pinned refusals, `test_release_parity_sample.py`) run
 with the Python stepped bake withheld: they assert the admission's verdict, which a one-run
-compile otherwise meets as the bake's `BAKE_NEEDS_RUNNER`, its facts carried there."""
+compile otherwise meets as the bake's `BAKE_NEEDS_RUNNER`, its facts carried there. A test there
+that asks for `bake_on` runs with the bake as every scene has it."""
 
 from __future__ import annotations
 
@@ -30,10 +31,16 @@ def pld_ir() -> str:
 @pytest.fixture(autouse=True)
 def _admission_alone(request):
     name = request.node.module.__name__.rpartition(".")[2] if request.node.module else ""
-    if not (name.startswith("test_updater") or name in ("test_updaters", "test_release_parity_sample")):
+    if not (name.startswith("test_updater") or name in ("test_updaters", "test_release_parity_sample")) \
+            or "bake_on" in request.fixturenames:
         yield
         return
     from palladion.animation import bake
 
     with bake._withheld():
         yield
+
+
+@pytest.fixture
+def bake_on():
+    """The Python stepped bake as every scene has it, in a module that otherwise withholds it."""
