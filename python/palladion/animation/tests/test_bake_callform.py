@@ -1171,3 +1171,35 @@ def test_a_change_the_call_did_not_reach_outlasts_the_carrys_swap_of_a_record():
         b.call(d, [(lambda m: t.scale(2.0, about_point=C.ORIGIN), None)], 2)
         b.settle(2)
     assert (t.h_buff, t.v_buff) == buffs
+
+
+@pytest.mark.parametrize("about, builds", [(None, True), (C.ORIGIN, False)], ids=["own-centre", "origin"])
+def test_a_flat_members_scale_on_a_card_an_earlier_call_moved_is_checked_on_the_cards_plane(about, builds):
+    """A member drawn flat on an in-world card is checked against the plane the frame's card
+    stands on: after an earlier call lifted the card to z = 1, a scale about the member's own
+    centre keeps it on that plane, and one about the scene's origin takes it off (the bases'
+    plane, at z = 0, said the reverse)."""
+    from palladion import Square
+    from palladion.mobject.embed import InWorld
+
+    sq = Square(key="sq")
+    card = InWorld(sq, key="card")
+    w = bake._Working(None)
+    b = bake.Builder(w)
+    w.frame = 1
+    got = b.call(card, [(lambda m: m.shift(C.OUT), None)], 1)
+    w.write(card.node, "translation", value(got, card), 1)
+    w.frame = 2
+
+    def grow(m):
+        m.scale(2.0, **({} if about is None else {"about_point": about}))
+
+    if builds:
+        got = b.call(sq, [(grow, None)], 2)
+        assert value(got, sq, "scale")[:2] == pytest.approx((2.0, 2.0))
+    else:
+        with pytest.raises(UpdaterRefused) as e:
+            b.call(sq, [(grow, None)], 2)
+        assert str(e.value) == (f"the updater grow moves {sq!r}, drawn on the in-world plane of InWorld card, off "
+                                "that plane (a depth of 1 in its coordinates): a plane draws what it holds flat "
+                                "(each node by its x and y), so that depth would not be drawn.")

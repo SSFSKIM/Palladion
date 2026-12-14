@@ -252,7 +252,7 @@ def _member_changes(v, node, r_of) -> list[Change]:
     A, b, theta, centre, k = _composed(v)
     stretches = centre is None and (_differs(A[0, 0], A[1, 1]) or _differs(A[0, 0], A[2, 2]))
     W, frame_t = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None,
-                              stretches=stretches, depth=(A, b))
+                              stretches=stretches, depth=(A, b), call=_baked_call(v))
     v_ = list(b)
     if any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3)):
         tf = frame_t()
@@ -267,7 +267,7 @@ def _member_changes(v, node, r_of) -> list[Change]:
 
 
 def member_frame(node, captured: bool, what: str, subject, *, turns: bool = False, sizes: bool = False,
-                 stretches: bool = False, depth=None):
+                 stretches: bool = False, depth=None, call=None):
     """The coordinates `node` is drawn in, where a map of the scene is written on the
     node's own transform (`.animate`'s lowering, and any animation that writes such a map
     on a member): None at the scene's root; else `(W, t)`, `W` the linear part of its
@@ -283,7 +283,8 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     under a turned one (a shear in its coordinates); an owner collapsed by its base; a
     depth off the card's plane; a turn of a node whose own `rotation` is turned (its
     `angle` is then not about the scene's OUT). The bases are read; what a clip does
-    before or beside the map is the compile's to refuse."""
+    before or beside the map is the compile's to refuse. In a bake's `call`, the card's plane
+    is the frame's (the call's served transform, as `W` is), and its refusal the bake's."""
     from .membership import _is_root
 
     if node.parent is None or _is_root(node.parent):
@@ -318,7 +319,7 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
                     "node cannot hold; animate the owner, or stretch the member before the timeline")
     _uncollapsed(what, subject, chain)
     if depth is not None:
-        _on_plane(what, subject, node, *depth)
+        _on_plane(what, subject, node, *depth, call=call, captured=captured)
     if turns:
         _unturned_by_itself(node, what, subject)
     W = _world_linear(node.parent, captured)
@@ -335,12 +336,13 @@ def member_frame(node, captured: bool, what: str, subject, *, turns: bool = Fals
     return W, frame_t
 
 
-def _on_plane(what, subject, node, A, b) -> None:
+def _on_plane(what, subject, node, A, b, *, call=None, captured: bool = True) -> None:
     """A member drawn flat on an in-world card (`embed`) is drawn by the x and y of its
     node alone: refused where the map moves it off the card's plane, a depth the plane
     would not draw, as a base edit's depth is (`embed.refuse_off_plane`). The plane is the
-    one the bases place (what a clip reaches is its own to say); a depth that depends on a
-    value read at the start cannot be proved 0, and is refused too."""
+    one the bases place (what a clip reaches is its own to say), or in a bake's `call` the
+    one the frame places (`_served_frame`); a depth that depends on a value read at the start
+    cannot be proved 0, and is refused too."""
     from .embed import _card_above, _draws_flat
 
     card = _card_above(node)
@@ -349,12 +351,18 @@ def _on_plane(what, subject, node, A, b) -> None:
     where = f"{card.type_name} {card.key or ''}".rstrip()
 
     def refuse(why):
+        if call is not None:
+            from palladion.animation.updaters import UpdaterRefused
+
+            raise UpdaterRefused(f"{call.who()} moves {subject!r}, drawn on the in-world plane of {where}, {why}: a "
+                                 "plane draws what it holds flat (each node by its x and y), so that depth would not "
+                                 "be drawn.")
         raise NotImplementedError(f"{what} moves {subject!r}, drawn on the in-world plane of {where}, {why}: a "
                                   "plane draws what it holds flat (each node by its x and y), so that depth would not "
                                   "be drawn; move, scale and turn it along the plane by vectors and about points "
                                   "given as numbers, or animate the card")
 
-    W, t = _base_frame(node.parent)
+    W, t = _served_frame(node.parent, captured) if call is not None else _base_frame(node.parent)
     if W is None:
         refuse("by a map whose depth there cannot be proved to keep it on that plane (the plane is turned or "
                "scaled by values that are not numbers)")
@@ -377,6 +385,15 @@ def _on_plane(what, subject, node, A, b) -> None:
         depth += n[i] * vi
     if abs(depth) > 1e-9:
         refuse(f"off that plane (a depth of {depth:g} in its coordinates)")
+
+
+def _served_frame(node, captured: bool):
+    """`(W, t)` as `_base_frame` gives them, read through the call's served transform (the
+    frame's, an earlier call's edits included), each None where it is not a number."""
+    cols = [[fold(x) for x in col] for col in _world_linear(node, captured)]
+    W = np.array(cols, dtype=float).T if all(isinstance(x, (int, float)) for c in cols for x in c) else None
+    t = [fold(node.read_world(12 + i, captured=captured)) for i in range(3)]
+    return W, (np.array(t, dtype=float) if all(isinstance(x, (int, float)) for x in t) else None)
 
 
 def _base_frame(node):
@@ -508,7 +525,7 @@ def _item_move(v, node, r_of) -> list[Change]:
     A, b, theta, centre, _ = _composed(v)
     sizes = any(_not_one(A[i, i]) or (i != j and _nonzero(A[i, j])) for i in range(3) for j in range(3))
     W, _ = member_frame(node, v._vs.captured, "`.animate`", v._real, turns=centre is not None, sizes=sizes,
-                        depth=(A, b))
+                        depth=(A, b), call=_baked_call(v))
     local = _solve(W, b)
     return [Change(node, "translation", _translation_lines(np.ones(3), local, r_of), chain=v._vs.builder)]
 
