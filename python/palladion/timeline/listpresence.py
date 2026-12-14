@@ -29,7 +29,8 @@ to the tree's arm. The proved shapes (`_unproved` decides, here and nowhere else
   table (`table`) plays it.
 
 A group nested in a `Parallel` at any depth (a `Sequential` or a `Parallel` as a child of a
-`Parallel`) is not proved: the release writes it as Manim's structural group
+`Parallel` beside another child that plays; a narration plays nothing, so a narration beside
+one `Sequential` leaves that `Sequential` in the Parallel's place) is not proved: the release writes it as Manim's structural group
 (`AnimationGroup(group=Group())`, `Succession(group=Group())`), whose set-up order among its
 siblings', member additions and between-play calls the model does not port, so it stops there
 before playing anything.
@@ -433,15 +434,20 @@ def _unproved(root) -> tuple[str, str] | None:
     """The fail-closed rule (the module's docstring): for the first group nested in a
     `Parallel` in the timeline's order, the model's stop and its fact; None where every group
     shape is one the model proves."""
-    from .animation import Parallel, Sequential, played
+    from .animation import Animation as SdkAnimation, Parallel, Sequential, played
+
+    def plays(c) -> bool:  # a narration, or a call between plays, plays nothing on the lists
+        return isinstance(c, (Sequential, Parallel, SdkAnimation)) and not SL._no_play(c)
 
     def first(item):
         item = played(item)
         if not isinstance(item, (Sequential, Parallel)):
             return None
-        for c in item.items:
-            c = played(c)
-            if isinstance(item, Parallel) and isinstance(c, (Sequential, Parallel)):
+        kids = [played(c) for c in item.items]
+        # a Parallel with one child that plays (a narration beside a Sequential) is that child in place
+        nested = isinstance(item, Parallel) and sum(plays(c) for c in kids) > 1
+        for c in kids:
+            if nested and isinstance(c, (Sequential, Parallel)):
                 return c
             got = first(c)
             if got is not None:
