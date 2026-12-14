@@ -2235,7 +2235,7 @@ public:
                             "(1) a growth left waiting");
             if (s.wait == Wait::Room && admits(i))
                 return fail(w_.agents[i].name + "'s admission still waits for room with nothing outstanding but what " +
-                                "other waiters hold",
+                                "other waiters hold" + surfaceStates(),
                             "(1) an admission left waiting");
         }
         for (int i = 0; i < int(st_.size()); ++i) {
@@ -2257,6 +2257,11 @@ public:
         }
     }
 
+    std::string surfaceStates() const {
+        std::string out;
+        for (const auto& sf : surfaces_) out += std::string(out.empty() ? " (surfaces:" : "") + " " + std::to_string(int(sf->state()));
+        return out.empty() ? out : out + ")";
+    }
     // Whether the agent the named operation acts for is waiting, uncalled.
     bool waiting(const std::string& opName) const {
         for (int i = 0; i < int(st_.size()); ++i)
@@ -2981,6 +2986,7 @@ const Named kNamed[] = {
     {"StaleFlag", poolWorld, {"admit-held(A)", "admit(B)", "resume(A)", "cap", "admit(C)"}, true},
     {"C2", poolWorld, {"admit(A)", "release(A)", "admit(B)"}, false},
     {"C3", surfaceWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
+    {"C3ReleasedFirst", surfaceWorld, {"admit(X)", "submit(X)", "release(X)", "admit(Y)", "complete"}, false},
     {"C3Delivered", surfaceWorld, {"admit(X)", "submit(X)", "admit(Y)", "release(X)", "complete"}, false},
     {"C8", growthWorld, {"grow(A)", "submit(C)", "release(C)", "grow(B)", "complete"}, false},
     {"I2", residentWorld, {"cap", "range(R1)", "range(R1)"}, false},
