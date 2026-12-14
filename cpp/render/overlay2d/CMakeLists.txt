@@ -3,17 +3,10 @@
 # context and Tier 0's CPU targets, and never cpp/rhi (checked below at configure time); only the identity harness
 # links the oracle's recording half and cpp/rhi.
 
-# STAND-IN for the advisor's pld_render_context (#393) until it is on main: the same headers' names, in this lane's
-# paths (standin/). Switching: delete standin/ and this target, and link pld_render_context in its place.
-add_library(pld_overlay2d_context_standin INTERFACE)
-target_include_directories(pld_overlay2d_context_standin INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/standin/include"
-                                                                   "${CMAKE_SOURCE_DIR}/cpp/render/regions/include")
-target_link_libraries(pld_overlay2d_context_standin INTERFACE pld_scene)
-
 pld_library(pld_overlay2d
   SOURCES src/adapter.cpp src/cost.cpp src/frame_data.cpp src/node.cpp
   DEPS pld_overlay2d_shaders
-  PUBLIC_DEPS pld_graph pld_gpu pld_render_tier0 pld_scene pld_overlay2d_context_standin)
+  PUBLIC_DEPS pld_graph pld_gpu pld_render_tier0 pld_scene pld_render_context)
 
 # The production link closure (the plan's Constraints, "No dependency on the old interface in production"): at the end
 # of the configure, when every target exists, each production target's link libraries are walked and the configure
