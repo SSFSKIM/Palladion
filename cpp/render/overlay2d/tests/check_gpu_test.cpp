@@ -176,20 +176,21 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
   Differences total;
   for (const Entry& e : corpus(store)) {
     Differences r;
-    std::uint64_t expected_frames = e.frames.size(), expected_steps = 0;
+    std::uint64_t expected_frames = e.frames.size(), expected_steps = 0, frames_run = 0;
     for (const auto& d : e.frames) {
       std::string error;
       const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, error);
       EXPECT_TRUE(error.empty()) << e.name << ": " << error;
       if (!error.empty()) continue;
+      ++frames_run;  // recorded, submitted, completed and captured, compared or not
       expected_steps += e.steps;
       if (!oracle) continue;
       compare(node, oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64), r);
     }
-    std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"frames\": %llu, \"frames_expected\": %llu, \"steps\": %llu, "
+    std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"frames_run\": %llu, \"frames\": %llu, \"frames_expected\": %llu, \"steps\": %llu, "
                 "\"steps_expected\": %llu, \"pixels\": %llu, \"pixels_expected\": %llu, \"id_planes\": %llu, "
                 "\"colour_words_differing\": %llu, \"bs_words_differing\": %llu, \"ids_differing\": %llu}\n",
-                arm, e.name.c_str(), (unsigned long long)r.frames, (unsigned long long)expected_frames,
+                arm, e.name.c_str(), (unsigned long long)frames_run, (unsigned long long)r.frames, (unsigned long long)expected_frames,
                 (unsigned long long)r.steps, (unsigned long long)(oracle ? expected_steps : 0),
                 (unsigned long long)r.pixels,
                 (unsigned long long)(oracle ? expected_steps * std::uint64_t(e.width) * e.height : 0),
