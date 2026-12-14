@@ -370,7 +370,7 @@ class Build {
   SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::span<const CapacityId> caps) {
     l.clear();
     for (const CapacityId& id : caps) l.push_back(learned(id));
-    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame};
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame, bound_ps_};
   }
 
   /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never

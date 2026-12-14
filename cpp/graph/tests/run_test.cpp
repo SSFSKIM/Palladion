@@ -1407,6 +1407,132 @@ TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
   EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
 }
 
+// A node sizes its own work quanta from the bound the cut holds it to (SizeContext::dispatch_bound_ps), never from a
+// tuning value of its own: apple_tile with dispatch_ns given (the default's value, and another), apple_tile with no
+// tuning registered (the class default), and vulkan_core, which holds none by default.
+TEST(DispatchBound, SizesSeesTheBoundTheCutUses) {
+  struct Case {
+    DeviceClass cls;
+    bool tuning;
+    std::vector<std::pair<std::string, std::uint64_t>> given;
+    std::uint64_t bound_ps;
+  };
+  for (const Case& c : std::vector<Case>{{DeviceClass::AppleTile, true, {{"dispatch_ns", 8'000'000}}, us(8'000)},
+                                         {DeviceClass::AppleTile, true, {{"dispatch_ns", 3'000'000}}, us(3'000)},
+                                         {DeviceClass::AppleTile, false, {}, us(8'000)},
+                                         {DeviceClass::VulkanCore, true, {}, 0}}) {
+    auto seen = std::make_shared<std::vector<std::uint64_t>>();
+    ExecOptions o;
+    o.tuning = c.tuning;
+    o.wrap = [seen](const std::string& id, Executable& e) {
+      if (id != "t.blur") return;
+      e.sizes = [seen, sizes = e.sizes](const SizeContext& x) {
+        seen->push_back(x.dispatch_bound_ps);
+        return sizes ? sizes(x) : Sizes{};
+      };
+    };
+    World w(false, c.cls, o);
+    const auto m = make(w, chain(*w.snapshot(), {{"t.blur", radius(1)}}), c.given);
+    ASSERT_TRUE(m->in.instance);
+    const std::string where = std::string(c.cls == DeviceClass::AppleTile ? "apple_tile" : "vulkan_core") +
+                              (c.tuning ? "" : ", no tuning registered") +
+                              (c.given.empty() ? "" : ", dispatch_ns " + std::to_string(c.given[0].second));
+    ASSERT_EQ(*seen, std::vector<std::uint64_t>{c.bound_ps}) << where << ": sized once, handed the cut's bound";
+    // The cut holds the same bound: one row of t.rcost at 1 + 1 + 10,000 us is above it on apple_tile, and its
+    // refusal names the bound.
+    register_run_kinds(w.r);
+    const Graph over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
+    const ResolvedPreset pr = w.preset(c.given);
+    const Planned p = plan_of(over, pr, w.r);
+    ASSERT_TRUE(p.plan) << where << ": " << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    if (!c.bound_ps) {
+      EXPECT_TRUE(in.instance) << where << ": " << in.error;
+      continue;
+    }
+    ASSERT_TRUE(in.refusal) << where << ": " << in.error;
+    EXPECT_EQ(in.refusal->bound_ps, c.bound_ps) << where;
+  }
+}
+
+// A node that cuts its own work along Axis::Band, each band an indirect dispatch whose groups an earlier pass of the
+// unit writes (engine.view3d's resolve tail, as the advisor sizes it): its `sizes` counts the work one band may hold at
+// most (the largest page, which the argument writer clamps to), and the lowering estimates each band's dispatch from
+// that declared count: once per repetition, never summed over the bands, never at 0, with no margin (the pass has no
+// axis of its own, so the count's total is the one dispatch's work). It is neither cut by rows nor cut again; above the
+// bound on apple_tile it is refused, typed DispatchBound.
+TEST(DispatchBound, AnIndirectDispatchPerBandIsEstimatedOncePerBandAtItsDeclaredMaximum) {
+  const auto add_paged = [](Registry& r) {
+    NodeKind k = reaching("t.paged");
+    k.params = {u32("bands"), u32("page")};
+    k.reach = nullptr;
+    r.add_kind(k);
+    Implementation i = impl("t.paged", "t.paged", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("args")};
+      f.passes = {pass("args", gpu::PassKind::Compute, {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), W, kC)}),
+                  pass("resolve", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), R, gpu::kStageIndirect), use(SlotRef::input(0), R, kC),
+                        use(SlotRef::output(), W, kC, 0, true)},
+                       Axis::Band)};
+      f.passes[0].cost = Cost{1'000'000, 0, {}};
+      f.passes[1].cost = Cost{2'000'000, 0, {{"page", 10'000}}};  // 2 us, and 10 ns a texel of its band's page
+      return f;
+    });
+    i.exec.record = capture();
+    i.exec.sizes = [](const SizeContext& c) {
+      Sizes z;
+      z.bands = c.nodes[0]->params[0].u;
+      // The largest page any band may hold (the argument writer's clamp), not the pages' sum.
+      z.counts = {{"page", c.nodes[0]->params[1].u, std::nullopt}};
+      return z;
+    };
+    add(r, std::move(i));
+    line(r, "t.paged", {"t.paged"});
+  };
+  const auto paged = [](std::uint32_t bands, std::uint32_t page) { return Params{Value::u32(bands), Value::u32(page)}; };
+  for (const DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    Runs w(cls);
+    add_paged(w.r);
+    // Five bands of at most 100,000 texels: 2 us + 1,000 us a band, within a bound of 2 ms.
+    const auto m = make(w, chain(*w.snapshot(), {{"t.paged", paged(5, 100'000)}}), {{"dispatch_ns", 2'000'000}});
+    ASSERT_TRUE(m->in.instance);
+    const Unit& u = frame_unit(*m);
+    EXPECT_TRUE(u.runs.empty()) << "no rows cut";
+    EXPECT_TRUE(m->instance().reports.empty()) << m->instance().reports[0];
+    const auto bands = sites_of(u, "t.paged", 1);
+    ASSERT_EQ(bands.size(), 5u) << "one dispatch per band, none cut again\n" << m->instance().print();
+    for (std::size_t k = 0; k < bands.size(); ++k) {
+      EXPECT_EQ(bands[k]->repetition, k);
+      EXPECT_EQ(bands[k]->count, 5u);
+      EXPECT_EQ(bands[k]->chunk.count, 1u);
+      EXPECT_TRUE(bands[k]->estimated);
+      EXPECT_EQ(bands[k]->estimate_ps, us(2) + us(1'000)) << "band " << k;
+    }
+    for (const PassCut& c : m->instance().works[bands[0]->work].cuts) EXPECT_EQ(c.axis, PassCut::Axis::None);
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    // A band above the bound: refused on apple_tile, typed, with the band's estimate; reported elsewhere.
+    const Graph over = chain(*w.snapshot(), {{"t.paged", paged(5, 300'000)}});
+    const ResolvedPreset pr = w.preset({{"dispatch_ns", 2'000'000}});
+    const Planned p = plan_of(over, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+    if (cls == DeviceClass::VulkanCore) {
+      ASSERT_TRUE(in.instance) << in.error;
+      EXPECT_EQ(in.instance->reports.size(), 1u);
+      continue;
+    }
+    ASSERT_FALSE(in.instance);
+    ASSERT_TRUE(in.refusal) << in.error;
+    EXPECT_EQ(in.refusal->kind, Refusal::Kind::DispatchBound);
+    EXPECT_EQ(in.refusal->pass, 1u);
+    EXPECT_EQ(in.refusal->estimate_ps, us(2) + us(3'000));
+    EXPECT_EQ(in.refusal->bound_ps, us(2'000));
+  }
+}
+
 // The frame loop routes a refusal by its type, never by its text: a dispatch above the bound at its finest chunk on
 // apple_tile is DispatchBound, naming its node and pass template with its estimate at that chunk and the bound; so is a
 // regional work in parts that the time rule would cut (its finest chunk is the whole raster).
