@@ -10,14 +10,14 @@ namespace palladion::render::view3d {
 // The recording borrows no worker scratch, device address or cache entry.
 struct FrameData final {
   FrameData(std::shared_ptr<const scene::FrameDescription>, const schema::PresetSettingsT&,
-            const ResourceFn&, MeshCache&);
+            const ResourceFn&, loop::ResidentStore&);
   const std::shared_ptr<const scene::FrameDescription> source;
   const std::uint32_t width, height, steps;
   const PreparedView view3d;
-  const ResidentMesh& mesh(std::size_t i) const { return *meshes_.at(i); }
+  const ResidentMesh& mesh(std::size_t i) const { return meshes_.at(i); }
 
  private:
-  std::vector<std::shared_ptr<const ResidentMesh>> meshes_;
+  std::vector<ResidentMesh> meshes_;
 };
 
 // Optional bounds for restricted composition. Same draws, every shutter step.

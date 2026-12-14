@@ -1,5 +1,10 @@
 # CPU preparation, device residency and recording are separate ownership boundaries.
-pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_gpu pld_ir pld_regions DEPS pld_eval)
+# Local trial until the loop owns this interface.
+add_library(pld_loop_residency INTERFACE)
+target_include_directories(pld_loop_residency INTERFACE "${CMAKE_CURRENT_SOURCE_DIR}/standin/include")
+target_link_libraries(pld_loop_residency INTERFACE pld_gpu pld_graph pld_ir)
+
+pld_library(pld_view3d_mesh SOURCES src/mesh.cpp PUBLIC_DEPS pld_loop_residency pld_regions DEPS pld_eval)
 pld_test(pld_view3d_mesh_test SOURCES tests/mesh_test.cpp DEPS pld_view3d_mesh pld_gpu_trace)
 
 pld_library(pld_view3d_prepare SOURCES src/prepare.cpp src/card.cpp ../tier1/src/slug.cpp PUBLIC_DEPS pld_scene)
