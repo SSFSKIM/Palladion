@@ -1203,3 +1203,25 @@ def test_a_flat_members_scale_on_a_card_an_earlier_call_moved_is_checked_on_the_
         assert str(e.value) == (f"the updater grow moves {sq!r}, drawn on the in-world plane of InWorld card, off "
                                 "that plane (a depth of 1 in its coordinates): a plane draws what it holds flat "
                                 "(each node by its x and y), so that depth would not be drawn.")
+
+
+def test_with_no_call_active_an_expression_factor_and_the_cameras_frame_read_only_the_count(monkeypatch):
+    """The idle path's cost: with no bake call active (`stepping.ANY` 0), an expression-valued
+    scale or rotate does not enter the call's refusal hook, and `set_frame` binds the stepping
+    module once (no import per call)."""
+    from palladion import expr as X
+    from palladion import VMobject
+    from palladion.mobject import placement, stepping
+    from palladion.timeline import view
+
+    def entered(v):
+        raise AssertionError("the call's hook ran with no call active")
+
+    monkeypatch.setattr(placement, "_refuse_animated", entered)
+    assert stepping.ANY == 0
+    p = VMobject(expression_points=True)
+    p.set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    p.scale(X.cos(X.time()) * 0.0 + 1.0)
+    with pytest.raises(TypeError, match="rotate by an expression"):
+        p.rotate(X.time())
+    assert view._stepping is stepping

@@ -70,6 +70,7 @@ from palladion import expr as X
 from palladion import rate as _rate
 from palladion.core import Group, Node
 from palladion.ir.schema_fb import ExprOp, PropertyId
+from palladion.mobject import stepping as _stepping  # a leaf: it imports nothing from palladion
 
 VIEW_TYPE = "View"
 
@@ -364,11 +365,9 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     value (an expression) is coupled to the magnification in effect, the group's scale
     read live, `-zoom · center`, so a zoom keeps it centred during the zoom and after it.
     One of the camera's calls: what it stores is marked as the camera's."""
-    from palladion.mobject import stepping as _stepping
-    from palladion.mobject.stepping import CALL
     from palladion.mobject.values import fold
 
-    if _stepping.ANY and (call := CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
+    if _stepping.ANY and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
         call.refuse_camera()
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
