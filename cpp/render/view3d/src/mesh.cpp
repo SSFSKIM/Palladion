@@ -13,6 +13,7 @@
 #include <string>
 
 #include "palladion/eval/resources.h"
+#include "palladion/render/regions/counters.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -120,6 +121,9 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
       std::memcpy(index_dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
+  // Charge the writer even if publication fails, never a waiter on the entry.
+  if (auto* counts = regions::CounterScope::current())
+    counts->mesh_upload_bytes += index_offset + indices.size() * sizeof(uint32_t);
   auto result = std::make_shared<ResidentMesh>(packed.range, index_offset, indices.size(), bounds);
   packed.finish();
   return result;

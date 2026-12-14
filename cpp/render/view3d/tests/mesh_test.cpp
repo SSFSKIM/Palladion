@@ -10,6 +10,7 @@
 #include <vector>
 
 #include "palladion/gpu/trace.h"
+#include "palladion/render/regions/counters.h"
 
 namespace palladion::render::view3d {
 namespace {
@@ -65,10 +66,13 @@ TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStreamAndTheCacheOwnsItBetweenFram
   const auto bytes = mesh({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 2, 2, 3, 0},
                           {1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0});
   const auto hash = ir::blake3(bytes);
+  regions::ProducerCounts counts;
+  regions::CounterScope writing(&counts);
   std::weak_ptr<const ResidentMesh> first = cache.get(hash, resource(bytes));
   const auto made = trace->allocationsMade();
   auto held = cache.get(hash, {});  // The next frame need not even supply the bytes.
   EXPECT_EQ(held, first.lock());
+  EXPECT_EQ(counts.mesh_upload_bytes, held->data->bytes());  // exactly one write across both requests
   EXPECT_EQ(trace->allocationsMade(), made);
   EXPECT_TRUE(trace->submitted().empty());
   cache.clear();

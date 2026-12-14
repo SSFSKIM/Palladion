@@ -2,11 +2,13 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstring>
 #include <stdexcept>
 
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/abi.h"
 #include "palladion/shaders/pld_view3d_shaders.h"
@@ -18,6 +20,18 @@ FrameData::FrameData(std::shared_ptr<const scene::FrameDescription> d, const sch
     : source(std::move(d)), width(s.output_width), height(s.output_height), steps(s.shutter_steps),
       view3d([&] {
         if (!source || !source->view || !source->scene3) throw std::invalid_argument("view3d: missing frame");
+        // Count CPU record preparation, even on failure. Resident writes
+        // have a separate counter, and the clock is opt-in.
+        using Clock = std::chrono::steady_clock;
+        struct Charge {
+          regions::ProducerCounts* counts = regions::CounterScope::current();
+          Clock::time_point start = counts ? Clock::now() : Clock::time_point{};
+          ~Charge() {
+            if (!counts) return;
+            ++counts->view_prepares;
+            counts->view_prepare_ns += std::chrono::duration_cast<std::chrono::nanoseconds>(Clock::now() - start).count();
+          }
+        } charge;
         regions::WorkerLease lease;
         if (auto* shapes = lease.shapes()) return prepare_view(*source, s, resources, *shapes);
         return prepare_view(*source, s, resources);
@@ -158,8 +172,11 @@ void prepare_step(const CpuContext& c) {
   const auto& v = frame(c.frame).view3d;
   const U k = c.nodes.front()->params[2].u;
   const Report report{{0, U(c.sizes.slots[Nodes] / 4)}, {0, U(c.sizes.outputs[0][4] / 4)}, 0, 0};
+  std::uint64_t written = 0;
   auto put = [&](Slot slot, auto data) {
-    if (!data.empty() && !c.stream[slot].empty()) std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
+    if (data.empty() || c.stream[slot].empty()) return;
+    std::memcpy(c.stream[slot].data(), data.data(), data.size_bytes());
+    written += data.size_bytes();
   };
   put(Initial, std::span(&report, 1));
   put(Step, std::span(&v.steps[k], 1));
@@ -168,6 +185,7 @@ void prepare_step(const CpuContext& c) {
   put(Curves, std::span(v.curves));
   put(Words, std::span(v.words));
   put(Entities, std::span(v.entities));
+  if (auto* counts = regions::CounterScope::current()) counts->view_stream_bytes += written;
 }
 
 Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {

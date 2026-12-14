@@ -10,6 +10,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/view3d/view.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/scene/bridge.h"
 
@@ -295,12 +296,16 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     auto& d = trace->device();
     MeshCache cache(d);
     ShapeCache shapes;
+    regions::ProducerCounts counts;
+    regions::CounterScope scope(&counts);
     auto frame = [&] {
       regions::WorkerScope scope(nullptr, &shapes);
       regions::Producers data;
       data.view = std::make_shared<const FrameData>(desc, s, resources, cache);
       return std::make_shared<const regions::FrameContext>(desc, s, resources, std::move(data));
     }();
+    EXPECT_EQ(counts.view_prepares, 1u);
+    EXPECT_GT(counts.mesh_upload_bytes, 0u);
     ASSERT_EQ(frame->producers.view->view3d.cards.size(), 9u);
     ASSERT_EQ(frame->producers.view->view3d.steps3d, 8u);
     std::string why;
@@ -359,7 +364,19 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
           ASSERT_EQ(a.frame->grow(gpu::kWholeFrame, more, nullptr), gpu::Grow::Granted);
         }
       }
+      regions::ProducerCounts attempt;
+      regions::CounterScope charging(&attempt);
       ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
+      const auto& view = frame->producers.view->view3d;
+      // The retry regenerates five steps, not the full eight. It doesn't
+      // upload the opening step's entity table or repeat the CPU view.
+      const auto each = sizeof(StepUniforms) + sizeof(DrawRecord) * view.record_count +
+                        sizeof(CardGlyph) * view.glyphs.size() + sizeof(float) * view.curves.size() +
+                        sizeof(U) * view.words.size() + 10 * sizeof(U);  // two guarded counters and diagnostics
+      EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay ? 0 : sizeof(U) * view.entities.size()));
+      EXPECT_EQ(attempt.view_prepares, 0u);
+      EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
+      EXPECT_GT(attempt.composite_stream_bytes, 0u);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
