@@ -411,6 +411,7 @@ public:
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
     Serial free(const Allocation&) override;
+    bool countsReleases() const override { return true; }  // its free releases at once (vkFreeMemory, vkDestroy*)
     void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
@@ -1303,6 +1304,7 @@ Serial VkBackend::free(const Allocation& a) {
             std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
         destroyTexture(*t);
+        released.fetch_add(a.bytes, std::memory_order_release);
         return 0;
     }
     VkBuf b;
@@ -1321,6 +1323,7 @@ Serial VkBackend::free(const Allocation& a) {
         buffers.erase(it);
     }
     destroyBuffer(b);
+    released.fetch_add(a.bytes, std::memory_order_release);
     return 0;
 }
 

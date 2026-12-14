@@ -2015,10 +2015,9 @@ TEST(Budget, ARefusedReservationCallsWhomItsBytesRefused) {
     const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
     bool called = false;
     if (parked) {
-        const uint64_t since = f.d().residentBudget().roomEpoch();
         auto second = f.d().allocate(f.d().residentBudget(), 8 * KiB, "second");
         EXPECT_EQ(second->state(), RangeState::Refused) << "the budget held the first one's bytes";
-        f.d().residentBudget().whenRoom(since, [&] { called = true; });
+        f.d().residentBudget().whenRoom(second->roomEpoch(), [&] { called = true; });
         EXPECT_FALSE(called);
     }
     core.releasePark(detail::Core::ParkPoint::Create);
@@ -2041,16 +2040,14 @@ TEST(Budget, ARollbackCallsOnlyTheCallsRefusedWhileItWasInFlight) {
     const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
     int r3Calls = 0, r2Calls = 0;
     if (parked) {
-        const uint64_t since3 = f.d().residentBudget().roomEpoch();
         auto r3 = f.d().allocate(f.d().residentBudget(), 48 * KiB, "R3");
         EXPECT_EQ(r3->state(), RangeState::Refused) << "the budget held R1's bytes";
-        f.d().residentBudget().whenRoom(since3, [&] { ++r3Calls; });
+        f.d().residentBudget().whenRoom(r3->roomEpoch(), [&] { ++r3Calls; });
         f.t->capMemory(f.t->liveBytes());  // the device refuses what is made from here
         for (int i = 0; i < 2; ++i) {
-            const uint64_t since2 = f.d().residentBudget().roomEpoch();
             auto r2 = f.d().allocate(f.d().residentBudget(), 32 * KiB, "R2");
             EXPECT_EQ(r2->state(), RangeState::Refused);
-            f.d().residentBudget().whenRoom(since2, [&] { ++r2Calls; });
+            f.d().residentBudget().whenRoom(r2->roomEpoch(), [&] { ++r2Calls; });
         }
         EXPECT_EQ(r3Calls, 0) << "R2's rollback, begun after R3 was refused, called R3";
         EXPECT_EQ(r2Calls, 0) << "R2's rollback called its own owner";

@@ -2043,7 +2043,8 @@ struct Return {
     int op;
     Root root;
     int heldSince = -1;      // a growth refused outside the lock: the operation it began in
-    uint64_t liveAfter = 0;  // a reclaim's: the device's live bytes after it
+    uint64_t liveAfter = 0;  // device memory freed (a reclaim's, a release's): the device's live bytes after it
+    bool device = false;     // returned only below the waiter's live bytes when it sampled (any root)
 };
 
 struct PShared {
@@ -2166,11 +2167,13 @@ public:
             case P::ReleaseProduct:
                 st_[o.a].product.reset();
                 returns_.push_back({op_, Root::Derived});
+                deviceFreed();
                 break;
             case P::MakeSurface: makeSurface(o.a); break;
             case P::ReleaseSurface:
                 st_[o.a].surface.reset();
                 returns_.push_back({op_, Root::Surface});
+                deviceFreed();
                 break;
         }
         settle();
@@ -2194,10 +2197,12 @@ public:
                     case P::ReleaseProduct:
                         st_[o.a].product.reset();
                         returns_.push_back({op_, Root::Derived});
+                        deviceFreed();
                         break;
                     case P::ReleaseSurface:
                         st_[o.a].surface.reset();
                         returns_.push_back({op_, Root::Surface});
+                        deviceFreed();
                         break;
                     default: break;
                 }
@@ -2481,7 +2486,7 @@ private:
         const uint64_t before = t_->liveBytes();
         d().reclaim();
         if (t_->liveBytes() >= before) return false;
-        returns_.push_back({op_, Root::All, -1, t_->liveBytes()});
+        returns_.push_back({op_, Root::All, -1, t_->liveBytes(), true});
         reached("the reclaim step freed memory");
         return true;
     }
@@ -2529,7 +2534,8 @@ private:
         reached(byDevice ? "a range refused by the device" : "a range refused by its budget");
         s.wait = Wait::Room;
         sampled(i, since);
-        d().residentBudget().whenRoom(epoch, [this, i] { logCall(i, Call::Room); });
+        (void)epoch;  // the refusal's ticket, not the epoch read before (Budget::whenRoom)
+        d().residentBudget().whenRoom(r->roomEpoch(), [this, i] { logCall(i, Call::Room); });
     }
 
     void product(int i) {
@@ -2546,7 +2552,8 @@ private:
                                                                   : "a product refused by its budget");
         s.wait = Wait::Room;
         sampled(i, op_);
-        d().derivedBudget().whenRoom(epoch, [this, i] { logCall(i, Call::Room); });
+        (void)epoch;
+        d().derivedBudget().whenRoom(p->roomEpoch(), [this, i] { logCall(i, Call::Room); });
     }
 
     void makeSurface(int i) {
@@ -2554,7 +2561,8 @@ private:
         const uint64_t epoch = d().surfaceBudget().roomEpoch();
         PlaneDesc pl;
         pl.kind = SlotKind::Bytes, pl.bytes = w_.agents[i].planes;
-        auto sf = t_->surface({pl, pl}, w_.agents[i].name);
+        uint64_t ticket = 0;
+        auto sf = t_->surface({pl, pl}, w_.agents[i].name, &ticket);
         if (sf) {
             s.surface = sf;
             return;
@@ -2562,13 +2570,18 @@ private:
         reached("a surface refused");
         s.wait = Wait::Room;
         sampled(i, op_);
-        d().surfaceBudget().whenRoom(epoch, [this, i] { logCall(i, Call::Room); });
+        (void)epoch;
+        d().surfaceBudget().whenRoom(ticket, [this, i] { logCall(i, Call::Room); });
     }
 
     void releaseRange(int i) {
         st_[i].range.reset();
         returns_.push_back({op_, Root::Resident});
+        deviceFreed();
     }
+    // A release that freed device memory there and then (at an idle point): a return to a waiter on any root that the
+    // device refused, when it takes the device below what it held as that waiter sampled.
+    void deviceFreed() { returns_.push_back({op_, Root::All, -1, t_->liveBytes(), true}); }
 
     // The calls made during the operation, judged by invariant (2).
     void settle() {
@@ -2587,7 +2600,7 @@ private:
                 auto returned = [&](int after) {  // a return to it at an operation past `after`
                     for (const Return& r : returns_)
                         if ((r.root == root || r.root == Root::All) && r.op > after &&
-                            (r.heldSince < 0 || r.heldSince < s.since) && (!r.liveAfter || r.liveAfter < s.liveAtSince))
+                            (r.heldSince < 0 || r.heldSince < s.since) && (!r.device || r.liveAfter < s.liveAtSince))
                             return true;
                     return false;
                 };
@@ -2606,6 +2619,38 @@ private:
             }
             if (c == Call::Refused) reached("a waiting growth refused");
             s.wait = Wait::None;
+        }
+        circles();
+    }
+
+    // Invariant (1) for growths, after every operation (gpu.h, Frame::grow): on a budget that blocks a waiting growth,
+    // when every frame holding memory on it (its own and its children's) waits to grow and is not released, the
+    // youngest's growth must have been refused. A frame on an ancestor or a sibling gives that budget no room.
+    void circles() {
+        if (failed()) return;
+        for (int i = 0; i < int(st_.size()); ++i) {
+            if (st_[i].wait != Wait::Growth) continue;
+            const int c = w_.agents[i].budget;
+            std::vector<int> chain;  // -1: the frame root
+            if (c >= 0) chain.push_back(c);
+            chain.push_back(-1);
+            for (int b : chain) {
+                Budget& bud = b < 0 ? d().frameBudget() : *children_[b];
+                if (bud.used() + w_.agents[i].grow <= bud.limit()) continue;
+                bool all = true, any = false;
+                for (int j = 0; j < int(st_.size()); ++j) {
+                    const AgentSpec& a = w_.agents[j];
+                    if (!st_[j].frame || st_[j].finished || a.scratch + a.readback == 0) continue;
+                    if (b >= 0 && a.budget != b) continue;  // not on this child budget
+                    if (b < 0 && a.root != 0) continue;     // not under the frame root
+                    any = true;
+                    all &= st_[j].wait == Wait::Growth && !st_[j].released;
+                }
+                if (any && all)
+                    return fail("every frame holding memory on budget " + std::string(b < 0 ? "frame" : "j" + std::to_string(b)) +
+                                    " waits to grow, and none was refused",
+                                "(1) a growth circle left unbroken");
+            }
         }
     }
 
@@ -2880,7 +2925,25 @@ PWorld surfaceRootsWorld() {
     w.depth = 4;
     return w;
 }
+// R5's budgets: two frames on a child budget that both ask to grow past it, a sibling child's long-lived frame, and a
+// frame directly on the root released while its submission is in flight.
+PWorld childCircleWorld() {
+    PWorld w;
+    w.name = "pressure-child-circle";
+    w.frameRoot = 128 * KiB;
+    w.children = {64 * KiB, 64 * KiB};
+    AgentSpec a{"A", 30 * KiB}, b{"B", 30 * KiB}, sib{"S", 30 * KiB}, r{"R", 4 * KiB};
+    a.budget = b.budget = 0, sib.budget = 1;
+    a.grow = b.grow = 8 * KiB;
+    a.admitted = b.admitted = sib.admitted = r.admitted = true;
+    w.agents = {a, b, sib, r};
+    w.alphabet = {P::Grow, P::Submit, P::Release, P::Complete, P::Reclaim};
+    w.depth = 5;
+    w.mustReach = {"a growth told to wait", "a waiting growth refused"};
+    return w;
+}
 TEST(Pressure, CreationsUnderACappedDevice) { explore(creationWorld()); }
+TEST(Pressure, AGrowthCircleUnderAChildBudget) { explore(childCircleWorld()); }
 TEST(Pressure, AdmissionsOnTheResidentRootBesideHeldRanges) { explore(residentAdmitWorld()); }
 TEST(Pressure, AChunkLentAtTheBound) { explore(lentWorld()); }
 TEST(Pressure, ASurfaceWaitedForOnTwoRoots) { explore(surfaceRootsWorld()); }
@@ -2915,6 +2978,7 @@ const Named kNamed[] = {
      {"admit(Y)", "admit(Z)", "admit(W)", "release(Y)", "admit(X)", "release(W)", "admit(B)", "reclaim", "admit(B)",
       "reclaim"},
      false},
+    {"R5", childCircleWorld, {"submit(R)", "release(R)", "grow(A)", "grow(B)", "complete"}, false},
     {"R6", surfaceRootsWorld, {"admit(X)", "admit(Y)", "release(X)"}, false},
 };
 void PrintTo(const Named& n, std::ostream* os) { *os << n.name; }

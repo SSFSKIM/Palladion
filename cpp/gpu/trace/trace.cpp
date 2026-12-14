@@ -298,10 +298,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             return 0;
         }
         liveBytes -= it->second.size;
+        released.fetch_add(a.bytes, std::memory_order_release);
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
         return 0;
     }
+    bool countsReleases() const override { return true; }
 
     uint64_t fullBarriers() const override {
         std::lock_guard<std::mutex> l(m);
@@ -589,8 +591,8 @@ std::vector<std::shared_ptr<Surface>> TraceDevice::surfaces(Format format, uint3
     return out;
 }
 
-std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label) {
-    return backend_->core->makeSurface(std::move(planes), std::move(label));
+std::shared_ptr<Surface> TraceDevice::surface(std::vector<PlaneDesc> planes, std::string label, uint64_t* ticket) {
+    return backend_->core->makeSurface(std::move(planes), std::move(label), ticket);
 }
 
 std::vector<Serial> TraceDevice::submitted() const {

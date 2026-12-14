@@ -293,14 +293,18 @@ public:
     virtual uint64_t used() const = 0;
     // A child whose use also counts against this budget, of at most `limit` bytes.
     virtual Budget* child(std::string name, uint64_t limit) = 0;
-    // How many times room has come back under this budget's root: memory returned to it or to any budget under the
-    // same root (a sibling's release may free the device memory a refusal waited for), or a surface its consumer
-    // released. It only grows.
+    // Counts the real returns under this budget's root: memory returned to it or to any budget under the same root,
+    // device memory the backend released, a surface freed. A rollback of a caller's own reservation is none. It only
+    // grows. Opaque: a caller only passes it back to whenRoom.
     virtual uint64_t roomEpoch() const = 0;
-    // Waiting after a refusal. `since` is the epoch the refusal was decided at: Admission::roomEpoch, or roomEpoch()
-    // read before the attempt (a resident range's, a product's). `fn` is called once: before this call returns, on the
-    // calling thread, when room has come back since then (so a release between the refusal and this call is never
-    // missed); else on the thread whose call next makes room (the completer's, or an owner's whose list end, drop,
+    // Waiting after a refusal. `since` is the refusal's ticket: Admission::roomEpoch, or the refused range's, product's
+    // or staged copy's roomEpoch(), or the surface creation's ticket. With it, `fn` is called once, when what refused
+    // the call has changed so that its retry gets further (its budget has room, its surface is free, the pool or the
+    // device has the memory its parts need), or when nothing outstanding can change its answer (an admission's retry
+    // then answers never); not on a rollback, the caller's own refusal or another root's change. A bare roomEpoch()
+    // read before the attempt is called on any real return under the root since it was read. Either way: before this
+    // call returns, on the calling thread, when that is so already (so a release between the refusal and this call is
+    // never missed); else on the thread whose call made it so (the completer's, or an owner's whose list end, drop,
     // resize or release gave it back), before that call returns. Never under the layer's lock, so never under a mutex
     // some other thread's caller holds. It is short and does not block; it may call back into the layer. The caller
     // retries, and waits again if there is still no room. A closing device calls no waiter. A waiter, like every hook
@@ -327,6 +331,7 @@ public:
     virtual const std::string& label() const = 0;
     virtual uint64_t bytes() const = 0;
     virtual std::string refusal() const = 0;  // Refused: the budget that refused it, by name
+    virtual uint64_t roomEpoch() const = 0;     // Refused: what its owner passes to the budget's whenRoom
     // Mapped resident memory: the CPU's pointer, for a write in place (null when the range is not mapped or has none).
     virtual std::byte* cpu() = 0;
     virtual Location location() const = 0;
@@ -347,6 +352,7 @@ public:
     // submit, or go at once to the transfer queue where the device has one and the option is on, so a reader that
     // pinned an Uploading range is always behind its copy. False when there is nothing to commit.
     virtual bool commit() = 0;
+    virtual uint64_t roomEpoch() const = 0;  // empty bytes(): what its owner passes to the resident budget's whenRoom
 };
 
 enum class ProductState : uint8_t {
@@ -384,6 +390,7 @@ public:
     // Refused: why (the budget that refused it, by name; the device; or a component of no bytes, by its label: a
     // device allocates at least 256 bytes, which a budget charging nothing could not count).
     virtual std::string refusal() const = 0;
+    virtual uint64_t roomEpoch() const = 0;  // Refused: what its owner passes to the budget's whenRoom
     virtual const std::string& label() const = 0;
     virtual size_t components() const = 0;
     virtual const ComponentDesc& component(size_t) const = 0;
@@ -520,7 +527,7 @@ struct Admission {
     std::shared_ptr<Frame> frame;
     bool never = false;
     std::string what;
-    uint64_t roomEpoch = 0;  // the budget's roomEpoch() when it was decided: what a wait passes to whenRoom
+    uint64_t roomEpoch = 0;  // a wait's ticket: what it passes to whenRoom
 };
 
 // The reservation one graph needs where it is the whole frame: each slot as a frame places it, rounded up to 256 bytes
