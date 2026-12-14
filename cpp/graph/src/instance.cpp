@@ -178,8 +178,10 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // checked to be a whole Write, `whole` included, before); `cut_group` lifts it
 // for a cut whole Write's chunks, whose first chunk's use must show a whole Write
 // in `whole` (per use: a coalesced template use wrote the whole slot, which a
-// use's cleared part does not prove). `slot_of`, when given,
-// receives per slot of the unit as it was the physical slot it became.
+// use's cleared part does not prove). `declared` 2 marks a recycled product's
+// slot (Fragment::recyclable): declared as above, and a candidate beside the own
+// temporaries, sharing only with slots of its descriptor and its component.
+// `slot_of`, when given, receives per slot of the unit as it was the physical slot it became.
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
                    const std::vector<std::uint32_t>& cut_group, const std::vector<std::uint8_t>& whole,
                    std::vector<std::uint32_t>* slot_of = nullptr,
@@ -192,7 +194,7 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
-    return u.slots[s].role == SlotSite::Role::Own && d.own == gpu::Ownership::FrameLocal &&
+    return (u.slots[s].role == SlotSite::Role::Own || declared[s] == 2) && d.own == gpu::Ownership::FrameLocal &&
            !d.kept && !d.carried && d.memory == gpu::Memory::Scratch && !(d.texture.usage & gpu::kTexTransient);
   };
   unsigned count = 0;
@@ -203,7 +205,8 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   const auto descriptor = [&](Id s) {
     const auto& d = g.slots[s];
     const auto& t = d.texture;
-    return std::tuple(d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
+    const std::uint32_t component = declared[s] == 2 ? u.slots[s].component : kNone;  // a recycled product's
+    return std::tuple(component, d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
   };
   std::map<decltype(descriptor(0)), std::vector<Id>> free;
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
@@ -1658,6 +1661,120 @@ class Build {
     return out;
   }
 
+  // ---- Recycling (Fragment::recyclable; Unit::recycling).
+  struct Recycle {
+    struct Group {
+      std::uint32_t reader = kNone, port = 0;  // the work reading the group, and its list port
+      std::vector<std::uint32_t> elements;    // per product: its element in the port
+      std::vector<std::uint32_t> products;    // in element order
+      std::vector<std::uint32_t> producers;   // per product: its work
+      std::vector<std::string> declined;      // non-empty: not recycled, each product's reason
+    };
+    std::vector<Group> groups;
+    std::set<std::uint32_t> transposed;  // readers in a run of one, emitted a step at a time
+  };
+
+  /// The run of the unit a work is a stage of, or null.
+  static const RunSite* run_of(const Unit& u, std::uint32_t w) {
+    for (const RunSite& x : u.runs)
+      if (std::find(x.works.begin(), x.works.end(), w) != x.works.end()) return &x;
+    return nullptr;
+  }
+
+  /// The groups of the products the unit's works declare recyclable, and why each one that cannot be recycled is not,
+  /// from what is known before the passes are emitted (the runs settled): the conditions on the products, their reader
+  /// and the runs. The passes are checked once emitted (recycle_passes). `timed` with a declared product is refused.
+  std::string recycle_groups(const Unit& u, Recycle& rc) {
+    const Plan& P = *ctx_.plan;
+    std::vector<std::pair<std::uint32_t, std::uint32_t>> declared;  // (product, its work)
+    for (std::uint32_t w : u.works) {
+      const Work& W = I_.works[w];
+      if (W.shadow) continue;
+      for (std::uint32_t v : W.links)
+        if (P.products[*P.nodes[v].main].recyclable) declared.push_back({*P.nodes[v].main, w});
+    }
+    if (declared.empty()) return {};
+    if (timed_) {
+      const std::uint32_t q = declared.front().first;
+      return refuse(Refusal::Kind::Defect, P.products[q].node,
+                    "recycle: product " + std::to_string(q) + " of " + who(P.products[q].node) +
+                        " is declared recyclable (Fragment::recyclable), and tuning `timed` orders the unit by program "
+                        "order, which no recycled group may take (L4): refused, never staged in its place");
+    }
+    std::map<std::pair<std::uint32_t, std::uint32_t>, std::size_t> at;  // (reader, port) -> group
+    for (const auto& [q, w] : declared) {
+      const PlanProduct& pp = P.products[q];
+      const Work& W = I_.works[w];
+      const ProductAnswer& ans = I_.answers[q];
+      // Its readers: (node, port, element). A product read twice is in the group of each reader here, declining each.
+      std::vector<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>> readers;
+      for (std::uint32_t r = 0; r < P.nodes.size(); ++r)
+        for (std::uint32_t p = 0; p < P.nodes[r].wiring.size(); ++p)
+          for (std::uint32_t e = 0; e < P.nodes[r].wiring[p].size(); ++e)
+            if (const std::optional<std::uint32_t> from = producer(P.nodes[r].wiring[p][e]); from && *from == pp.node)
+              readers.emplace_back(r, p, e);
+      const std::uint32_t found = std::uint32_t(readers.size());
+      const std::uint32_t wr = found ? work_of_[std::get<0>(readers.front())] : kNone;
+      const bool here = wr != kNone && std::find(u.works.begin(), u.works.end(), wr) != u.works.end();
+      const RunSite* wrun = run_of(u, w);
+      const RunSite* rrun = here ? run_of(u, wr) : nullptr;
+      std::string why;
+      if (W.chain >= 0) why = "it is in fused form '" + P.chains[std::size_t(W.chain)].id + "'";
+      else if (!W.fragment->recyclable) why = "the member picked for it, '" + W.implementation + "', does not declare it";
+      else if (pp.reads != 1 || found != 1) why = "it has " + std::to_string(pp.reads) + " readers, not one";
+      else if (pp.root) why = "it is a root";
+      else if (pp.offset_read || pp.place_read) why = "it is read at an offset, by other frames";
+      else if (ans.asked && ans.answer != Answer::Keep) why = std::string("it is stored shared (") + name(ans.answer) + ")";
+      else if (carried_anywhere(q)) why = "a retry carries it";
+      else if (!whole_pieces(q)) why = "it is in parts";
+      else if (!ctx_.reuse_scratch) why = "reuse is off (InstanceContext::reuse_scratch), so no storage would be shared";
+      else if (!here) why = "its reader is in another unit";
+      else if (I_.works[wr].chain >= 0) why = "its reader is in fused form '" + P.chains[std::size_t(I_.works[wr].chain)].id + "'";
+      else if (!I_.works[wr].fragment->judged.empty())
+        why = "its reader, implementation '" + I_.works[wr].implementation + "', is judged";
+      else if (wrun && wrun->works.size() > 1)
+        why = "it is written by a stage of a run of " + std::to_string(wrun->works.size()) + " stages";
+      else if (rrun && rrun->works.size() > 1)
+        why = "its reader is a stage of a run of " + std::to_string(rrun->works.size()) +
+              " stages, whose bands interleave its steps, so it cannot be emitted a step at a time";
+      std::vector<std::tuple<std::pair<std::uint32_t, std::uint32_t>, std::uint32_t, std::uint32_t>> keys;  // key, port, element
+      for (const auto& [r, p, e] : readers) {
+        const std::uint32_t x = work_of_[r];
+        if (x != kNone && std::find(u.works.begin(), u.works.end(), x) != u.works.end()) keys.push_back({{x, p}, p, e});
+      }
+      if (keys.empty()) keys.push_back({{kNone, q}, 0, 0});
+      for (const auto& [key, port, element] : keys) {
+        auto it = at.find(key);
+        if (it == at.end()) {
+          it = at.emplace(key, rc.groups.size()).first;
+          rc.groups.emplace_back();
+          rc.groups.back().reader = key.first;
+          rc.groups.back().port = port;
+        }
+        Recycle::Group& g = rc.groups[it->second];
+        g.elements.push_back(element);
+        g.products.push_back(q);
+        g.producers.push_back(w);
+        if (!why.empty()) g.declined.push_back("product " + std::to_string(q) + " of " + who(pp.node) + ": " + why);
+      }
+    }
+    for (Recycle::Group& g : rc.groups) {
+      std::vector<std::size_t> idx(g.products.size());
+      for (std::size_t k = 0; k < idx.size(); ++k) idx[k] = k;
+      std::sort(idx.begin(), idx.end(), [&](std::size_t a, std::size_t b) { return g.elements[a] < g.elements[b]; });
+      Recycle::Group sorted = g;
+      for (std::size_t k = 0; k < idx.size(); ++k) {
+        sorted.elements[k] = g.elements[idx[k]];
+        sorted.products[k] = g.products[idx[k]];
+        sorted.producers[k] = g.producers[idx[k]];
+      }
+      g = std::move(sorted);
+      if (!g.declined.empty()) continue;
+      if (const RunSite* x = run_of(u, g.reader); x && x->works.size() == 1) rc.transposed.insert(g.reader);
+    }
+    return {};
+  }
+
   std::string assemble(Unit& u, std::uint32_t unit_id) {
     const Plan& P = *ctx_.plan;
     Asm a;
@@ -1665,6 +1782,7 @@ class Build {
     a.id = unit_id;
     std::vector<Pending> prog;
     std::vector<std::uint32_t> work_of_pass;
+    Recycle rc;  // the recycled groups (recycle_groups), decided once the runs are settled
     /// One pass of a work's template at a repetition, computing `region`; inside a run, `rows` gives each use's rows.
     const auto emit = [&](std::uint32_t w, std::size_t t, std::uint32_t rep, std::uint32_t count, const Region& region,
                           std::int32_t run, std::uint32_t band, const std::function<UsePart(const UseTemplate&)>& rows,
@@ -1788,6 +1906,7 @@ class Build {
     // what an earlier stage wrote, within its rows grown by its reach; its own slots by its rows (a Stream slot whole).
     const auto emit_run = [&](std::size_t r) {
       const RunSite& x = u.runs[r];
+      const std::size_t from = prog.size();
       const std::uint32_t H = x.height;
       std::set<std::uint32_t> by_rows;  // nodes whose products an earlier stage writes by rows
       for (std::uint32_t band = 0; band < x.bands; ++band) {
@@ -1833,6 +1952,13 @@ class Build {
           by_rows.insert(work.links.begin(), work.links.end());  // a fused stage's links' ids too
         }
       }
+      // A recycled group's reader in a run of one, a step at a time: each template's bands before the next template's.
+      // A single regional work reads its own rows only (its inputs whole), so any order of its rectangles that keeps
+      // each template's after the earlier templates' of the same rows is a valid one; this one keeps L4's recycling
+      // rule from meeting the band order (step 0's last band would otherwise follow step 1's first).
+      if (x.works.size() == 1 && rc.transposed.count(x.works.front()))
+        std::stable_sort(prog.begin() + std::ptrdiff_t(from), prog.end(),
+                         [](const Pending& p, const Pending& q) { return p.site.tmpl < q.site.tmpl; });
     };
     std::optional<std::vector<std::int64_t>> order_of_works;
     while (!u.runs.empty() && !(order_of_works = blocks(u))) u.runs.pop_back();  // a run that cannot be one block lowers whole
@@ -1842,6 +1968,7 @@ class Build {
     if (std::string e = take_alone(u); !e.empty()) return e;
     if (u.runs.size() != taken && !(order_of_works = blocks(u)))
       return refuse(Refusal::Kind::Defect, Refusal::kUnknown, "the runs of one node could not be ordered");
+    if (std::string e = recycle_groups(u, rc); !e.empty()) return e;
     if (order_of_works) {
       for (std::int64_t item : *order_of_works) {
         if (item < 0) emit_run(std::size_t(-item - 1));
@@ -1860,6 +1987,64 @@ class Build {
         if (P.products[q].root && !elided_[q] && carried_in(unit_id, q))
           for (std::uint32_t k = 0; k < layout_[q].size(); ++k) slot_product(a, q, k);
     if (!a.error.empty()) return assembly_error(a);
+
+    // Recycling, on the emitted passes (recycle_groups decided the rest): each product of a group begins with a whole
+    // Write by its own work, and is used otherwise only by the group's reader, which only reads it; its slots are
+    // frame-local scratch. `member`: per slot of a product of a group still recycled, (group, its place in the group).
+    std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> member;
+    {
+      const auto product_name = [&](std::uint32_t q) {
+        return "product " + std::to_string(q) + " of " + who(P.products[q].node) + ": ";
+      };
+      std::map<std::uint32_t, std::pair<std::size_t, std::size_t>> all;
+      for (std::size_t gi = 0; gi < rc.groups.size(); ++gi) {
+        Recycle::Group& gr = rc.groups[gi];
+        if (!gr.declined.empty()) continue;
+        for (std::size_t k = 0; k < gr.products.size(); ++k)
+          for (const auto& [key, slot] : a.product) {
+            if (std::get<0>(key) != gr.products[k]) continue;
+            const gpu::SlotDecl& d = a.slots[slot];
+            if (std::get<2>(key)) {
+              gr.declined.push_back(product_name(gr.products[k]) + "a shadow production reads it");
+            } else if (d.own != gpu::Ownership::FrameLocal || d.carried ||
+                       (d.kind == gpu::SlotKind::Bytes && d.memory != gpu::Memory::Scratch) ||
+                       (d.texture.usage & gpu::kTexTransient)) {
+              gr.declined.push_back(product_name(gr.products[k]) + "its component " +
+                                    std::to_string(a.sites[slot].component) + " is not frame-local scratch");
+            } else {
+              all[slot] = {gi, k};
+            }
+          }
+      }
+      std::set<std::uint32_t> seen;
+      for (std::size_t i = 0; i < prog.size(); ++i) {
+        const Pending& pd = prog[i];
+        for (std::size_t j = 0; j < pd.uses.size(); ++j) {
+          const auto m = all.find(pd.uses[j].slot);
+          if (m == all.end()) continue;
+          Recycle::Group& gr = rc.groups[m->second.first];
+          const std::size_t k = m->second.second;
+          const std::string what = product_name(gr.products[k]) + "its component " +
+                                   std::to_string(a.sites[pd.uses[j].slot].component) + ", ";
+          const std::uint32_t wo = work_of_pass[i];
+          const gpu::Access acc = pd.uses[j].access;
+          if (wo == gr.producers[k]) {
+            if (!seen.insert(pd.uses[j].slot).second) continue;
+            const UsePart& part = pd.parts[j];
+            if (acc != gpu::Access::Write || part.parts || part.rows || !pd.whole[j])
+              gr.declined.push_back(what + "its first use, by " + pd.label + ", is not a whole Write");
+            else if (pd.site.chunk.count > 1 && I_.works[wo].fragment->passes[pd.site.tmpl].cut)
+              gr.declined.push_back(what + "its first Write, by " + pd.label + ", is cut by the time rule");
+          } else if (wo != gr.reader) {
+            gr.declined.push_back(what + "pass " + pd.label + " of another work uses it");
+          } else if (writes(acc)) {
+            gr.declined.push_back(what + "its reader writes it, by " + pd.label);
+          }
+        }
+      }
+      for (const auto& [slot, place] : all)
+        if (rc.groups[place.first].declined.empty()) member[slot] = place;
+    }
 
     // L4's order.
     const std::size_t n = prog.size();
@@ -1932,43 +2117,89 @@ class Build {
           if (writes_readback[i]) ++readback_writes[w];
         }
       }
-      std::int64_t open = -1;
-      const auto eligible = [&](std::size_t i) { return open < 0 || judged_work[i] < 0 || judged_work[i] == open; };
-      std::set<std::pair<std::uint8_t, std::size_t>> ready[2];
-      const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
-        for (const auto& x : ready[k])
-          if (eligible(x.second)) return x;
-        return std::nullopt;
+      // L4's recycling rule (Recycling): a pass of a recycled product's work is taken only once every use of the group's
+      // previous product has been (`gate`, that product; `touches`, per pass the recycled products it uses).
+      std::vector<std::int64_t> gate(n, -1);
+      std::vector<std::vector<std::uint32_t>> touches(n);
+      std::vector<std::uint32_t> left;  // per recycled product (by `place`): its passes
+      std::map<std::pair<std::size_t, std::size_t>, std::uint32_t> place;
+      for (const auto& [slot, at] : member) place.emplace(at, std::uint32_t(place.size()));
+      left.assign(place.size(), 0);
+      for (std::size_t i = 0; i < n; ++i) {
+        for (const gpu::UseDecl& use : prog[i].uses)
+          if (auto m = member.find(use.slot); m != member.end()) {
+            const std::uint32_t t = place.at(m->second);
+            if (std::find(touches[i].begin(), touches[i].end(), t) == touches[i].end()) touches[i].push_back(t), ++left[t];
+          }
+        for (const auto& [at, t] : place)
+          if (at.second > 0 && rc.groups[at.first].producers[at.second] == work_of_pass[i])
+            gate[i] = place.at({at.first, at.second - 1});
+      }
+      const std::vector<std::uint32_t> indeg0 = indeg;
+      const auto take = [&](bool gated) {
+        order.clear();
+        indeg = indeg0;
+        std::vector<std::uint32_t> pending = left;
+        std::int64_t open = -1;
+        const auto allowed = [&](std::size_t i) { return !gated || gate[i] < 0 || !pending[std::size_t(gate[i])]; };
+        const auto eligible = [&](std::size_t i) {
+          return allowed(i) && (open < 0 || judged_work[i] < 0 || judged_work[i] == open);
+        };
+        std::set<std::pair<std::uint8_t, std::size_t>> ready[2];
+        const auto head = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
+          for (const auto& x : ready[k])
+            if (eligible(x.second)) return x;
+          return std::nullopt;
+        };
+        const auto first = [&](int k) -> std::optional<std::pair<std::uint8_t, std::size_t>> {
+          for (const auto& x : ready[k])
+            if (allowed(x.second)) return x;
+          return std::nullopt;
+        };
+        for (std::size_t i = 0; i < n; ++i)
+          if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], i});
+        int last_enc = -1;
+        while (order.size() < n) {
+          std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
+          if (!h0 && !h1) {  // nothing eligible: take the first ready the recycling rule allows (no judged work can wait
+                             // on another here)
+            h0 = first(0);
+            h1 = apple ? first(1) : std::nullopt;
+            if (!h0 && !h1) return false;  // the recycling rule cannot be kept
+          }
+          int pick = 0;
+          if (h0 && h1) {
+            if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
+            else if (last_enc >= 0) pick = last_enc;
+            else pick = h0->second < h1->second ? 0 : 1;
+          } else {
+            pick = h0 ? 0 : 1;
+          }
+          const auto chosen = pick == 0 ? *h0 : *h1;
+          const std::size_t i = chosen.second;
+          ready[pick].erase(chosen);
+          order.push_back(i);
+          last_enc = apple ? encoder(i) : 0;
+          if (judged_work[i] >= 0) {
+            const std::uint32_t w = std::uint32_t(judged_work[i]);
+            if (open < 0 && readback_writes[w]) open = w;
+            if (writes_readback[i] && --readback_writes[w] == 0 && open == std::int64_t(w)) open = -1;
+          }
+          for (std::uint32_t t : touches[i]) --pending[t];
+          for (std::size_t s : succ[i])
+            if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], s});
+        }
+        return true;
       };
-      for (std::size_t i = 0; i < n; ++i)
-        if (!indeg[i]) ready[apple ? encoder(i) : 0].insert({late[i], i});
-      int last_enc = -1;
-      while (order.size() < n) {
-        std::optional<std::pair<std::uint8_t, std::size_t>> h0 = head(0), h1 = apple ? head(1) : std::nullopt;
-        if (!h0 && !h1) {  // nothing eligible: take the first ready (no judged work can wait on another here)
-          h0 = ready[0].empty() ? std::nullopt : std::optional(*ready[0].begin());
-          h1 = !apple || ready[1].empty() ? std::nullopt : std::optional(*ready[1].begin());
-        }
-        int pick = 0;
-        if (h0 && h1) {
-          if (h0->first != h1->first) pick = h0->first < h1->first ? 0 : 1;
-          else if (last_enc >= 0) pick = last_enc;
-          else pick = h0->second < h1->second ? 0 : 1;
-        } else {
-          pick = h0 ? 0 : 1;
-        }
-        const auto chosen = pick == 0 ? *h0 : *h1;
-        const std::size_t i = chosen.second;
-        ready[pick].erase(chosen);
-        order.push_back(i);
-        last_enc = apple ? encoder(i) : 0;
-        if (judged_work[i] >= 0) {
-          const std::uint32_t w = std::uint32_t(judged_work[i]);
-          if (open < 0 && readback_writes[w]) open = w;
-          if (writes_readback[i] && --readback_writes[w] == 0 && open == std::int64_t(w)) open = -1;
-        }
-        for (std::size_t s : succ[i])
-          if (!--indeg[s]) ready[apple ? encoder(s) : 0].insert({late[s], s});
+      if (!take(!member.empty())) {
+        // No order keeps the rule (a reader that needs a later product before it is done with an earlier one): every
+        // group declines by name, and the unit is ordered without the rule.
+        std::set<std::size_t> held;
+        for (const auto& [slot, at] : member) held.insert(at.first);
+        for (std::size_t gi : held)
+          rc.groups[gi].declined.push_back("no order of the unit takes every use of a view before the next view's work");
+        member.clear();
+        take(false);
       }
     }
 
@@ -2216,6 +2447,31 @@ class Build {
         const Fragment& f = *I_.works[u.slots[s].index].fragment;
         declared[s] = u.slots[s].component < f.slots.size() && f.slots[u.slots[s].component].lifetime_local;
       }
+    // A recycled product's slots (Recycling): declared, 2, which reuse takes as candidates and the checks below as
+    // declared ones (their first use a whole Write, checked on the passes already; no bump header).
+    for (const auto& [slot, at] : member) declared[slot] = 2;
+    {
+      std::set<std::size_t> applied;
+      for (const auto& [slot, at] : member) applied.insert(at.first);
+      std::string declined;
+      for (std::size_t gi = 0; gi < rc.groups.size(); ++gi) {
+        const Recycle::Group& gr = rc.groups[gi];
+        if (applied.count(gi)) {
+          u.recycling.views += std::uint32_t(gr.products.size());
+          ++u.recycling.groups;
+          continue;
+        }
+        std::string reasons;
+        std::set<std::string> once;
+        for (const std::string& r : gr.declined)
+          if (once.insert(r).second) reasons += (reasons.empty() ? "" : "; ") + r;
+        if (reasons.empty()) reasons = "nothing here holds its products";
+        const std::string reader = gr.reader == kNone ? std::string("no one reader here") : who(I_.works[gr.reader].node);
+        declined += (declined.empty() ? "" : " | ") + std::string("a group of ") + std::to_string(gr.products.size()) +
+                    " read by " + reader + ": " + reasons;
+      }
+      u.recycling.declined = std::move(declined);
+    }
     if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
       std::vector<std::uint8_t> seen(g.slots.size());
       for (std::uint32_t p = 0; p < g.passes.size(); ++p)
@@ -2948,6 +3204,9 @@ std::string Instance::print() const {
     o += "\n  reservation scratch " + std::to_string(u.reservation.scratch) + " stream " +
          std::to_string(u.reservation.stream) + " readback " + std::to_string(u.reservation.readback) + " textures " +
          std::to_string(u.reservation.textures) + " surfaces " + std::to_string(u.reservation.surfaces.size()) + "\n";
+    if (u.recycling.views)
+      o += "  recycle " + std::to_string(u.recycling.views) + " views in " + std::to_string(u.recycling.groups) + " groups\n";
+    if (!u.recycling.declined.empty()) o += "  recycle declined: " + u.recycling.declined + "\n";
     for (std::size_t s = 0; s < g.slots.size(); ++s) {
       const gpu::SlotDecl& d = g.slots[s];
       o += "  slot " + std::to_string(s) + " " + u.labels.slots[s] + " " + own_name(d.own) + " ";
