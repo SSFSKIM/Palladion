@@ -1055,12 +1055,9 @@ struct ConvertsToNode {
 static_assert(!std::is_constructible_v<StrokeValues, const DerivedNode&>);
 static_assert(!std::is_constructible_v<StrokeValues, const ConvertsToNode&>);
 static_assert(!std::is_convertible_v<const DerivedNode&, StrokeValues>);
-
-TEST(SceneEvaluation, ABracedPairIsTheTwoValueView) {
-  const StrokeValues v{{0.3, 1.5}};  // the copy of StrokeValues(0.3, 1.5), its one meaning
-  EXPECT_EQ(v.width, 0.3);
-  EXPECT_EQ(v.scale, 1.5);
-}
+// StrokeValues{{w, s}} is left unchecked: the standard makes it ill-formed (over.best.ics.general
+// 4.5: no user-defined conversion to the copy's own class from a nested list), compilers have
+// differed on it, and the only conversion one could take is the two-value constructor.
 
 TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
   // Every stroke value off its default: StrokeWidth, a StrokeScale on the node and on its
