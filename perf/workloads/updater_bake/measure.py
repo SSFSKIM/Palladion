@@ -64,6 +64,7 @@ def load(names: list[str]) -> list:
         if (m.CLASS in ("b-served", "b-refused")) != bool(m.Y_ROWS):
             raise SystemExit(f"{p.name}: Y_ROWS names the stage rows a b-scene's reads land on (or, for "
                              f"b-refused, the read off the table), and is empty otherwise")
+        m.CAUSES = list(getattr(m, "CAUSES", []))  # optional: named causes priced across classes
         m.STEM = p.stem
         m.DECLARED = [declared(p.name, d) for d in m.NAMED_DIFFERENCES]
         mods.append(m)
@@ -218,7 +219,8 @@ def parity(pld_ir: str, tp: Path, bp: Path, declared: list) -> dict:
 
 def check(pld_ir: str, mod, out: Path) -> dict:
     """One scene once: its two packages, or why it has none, and their parity."""
-    row = {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "source": mod.SOURCE}
+    row = {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "causes": mod.CAUSES,
+           "source": mod.SOURCE}
     tp, bp = out / f"{mod.STEM}.traced.pldn", out / f"{mod.STEM}.baked.pldn"
     try:
         wire, _ = traced(mod)
@@ -248,7 +250,8 @@ def guarded(pld_ir: str, mod, out: Path) -> dict:
     try:
         return check(pld_ir, mod, out)
     except Exception as e:  # noqa: BLE001: one scene's fault is its row, not the run's end
-        return {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "status": "error",
+        return {"scene": mod.STEM, "class": mod.CLASS, "y_rows": list(mod.Y_ROWS), "causes": mod.CAUSES,
+                "status": "error",
                 "error": "".join(traceback.format_exception_only(type(e), e)).strip(),
                 "trace": traceback.format_exc().splitlines()[-6:]}
 
@@ -267,6 +270,10 @@ def summary(results: list, rows: list | None) -> dict:
         "b_served_rows": [{"scene": r["scene"], "rows": r["y_rows"]} for r in by["b-served"]],
         # (b-refused): a read off the stage's table; the loss that goes to the owner if not empty.
         "b_refused_off_table": [{"scene": r["scene"], "read": r["y_rows"]} for r in by["b-refused"]],
+        # A named cause (e.g. "author override via super()") counted within each class it falls in.
+        "by_cause": {c: {k: [r["scene"] for r in results if c in r.get("causes", []) and r["class"] == k]
+                         for k in CLASSES}
+                     for c in sorted({c for r in results for c in r.get("causes", [])})},
         "already_bake": [r["scene"] for r in results if r["status"] == "already_bake"],
         "parity_failures": [r["scene"] for r in results if r["status"] == "parity_failed"],
         "other_failures": [{"scene": r["scene"], "status": r["status"]} for r in results

@@ -38,7 +38,10 @@ that draws something else would compare two different scenes.
 - `scenes/<name>.py` is one scene as data: `make()` returns a fresh `palladion.timeline.Scene`;
   `CLASS` is its class (`"a"`, `"b-served"`, `"b-refused"` or `"c"`, above); `Y_ROWS` names, for a
   (b) scene, the table rows its reads land on (row, state, phase, class) or the read off the table,
-  and is empty otherwise; `SOURCE` is free text provenance; `NAMED_DIFFERENCES` lists the traced-against-baked differences allowed, each
+  and is empty otherwise; `CAUSES` (optional) lists named causes priced across classes, such as `"author override via
+  super()"` (an author's override reaching a library method through `super()`, which the bake
+  refuses today), counted in the summary's `by_cause` within each class; `SOURCE` is free text
+  provenance; `NAMED_DIFFERENCES` lists the traced-against-baked differences allowed, each
   `{"key": <node key>, "property": <schema name, or world/visible/opacity/geometry>, "frames":
   [k, ...] or "a:b", "named": <the documented named difference: document and section>}`, empty
   unless a documented one applies.
