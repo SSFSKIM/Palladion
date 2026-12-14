@@ -74,3 +74,13 @@ name = "gpu-mtl-heap-repro"
 hosts = ["mac"]
 run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl_heap_validation_repro.mm -framework Metal -framework Foundation -o build/repro/mtl_heap_validation_repro && build/repro/mtl_heap_validation_repro "$PALLADION_ARTIFACTS" KLMNOPQRSTU'
 timeout = 20
+
+[[job]]
+# On demand, on the coordinator's line only, on the mini (no group: `tools/gate run gpu-mtl-vendor-repro --host mac`):
+# the cut program for the vendor report (battery/mtl4_reused_command_buffer_heap.mm, in no CMake target; Metal and
+# Foundation only), its six cases K, A, L, M, N and O, each in its own process with a 60 s watchdog. A faulting child's
+# crash report is copied into the artifacts, not printed. The driver exits 1 when a case faults: by design.
+name = "gpu-mtl-vendor-repro"
+hosts = ["mac"]
+run = 'mkdir -p build/repro && /usr/bin/clang++ -std=c++17 -fobjc-arc -O1 cpp/gpu/tests/battery/mtl4_reused_command_buffer_heap.mm -framework Metal -framework Foundation -o build/repro/mtl4_reused_command_buffer_heap && build/repro/mtl4_reused_command_buffer_heap "$PALLADION_ARTIFACTS"'
+timeout = 10
