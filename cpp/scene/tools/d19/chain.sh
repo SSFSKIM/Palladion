@@ -235,18 +235,34 @@ step() {
         [ $found = 1 ] || { log "all-modes: no packages in $d"; return 1; }
       done
       log "all-modes over ${dirs[*]}: ${#list[@]} packages"
+      # M3C_ALLMODES_PAR packages at a time (default 4), each in a job of this shell whose status is kept
+      # in its own file; every one is waited for, and a missing status is a failure.
+      local par=${M3C_ALLMODES_PAR:-4} running
+      local -a pids=()
+      rm -f "$OUT"/allmodes-*.rc
       for p in "${list[@]}"; do
         b=$(basename "$p" .pldn); n=$((n + 1))
+        while :; do  # this step's verifies still running
+          running=0
+          for j in "${pids[@]}"; do kill -0 "$j" 2>/dev/null && running=$((running + 1)); done
+          [ $running -lt "$par" ] && break; sleep 5
+        done
         gate; st=$(d19_state "$p") || bad=1; log "all-modes $b: $st"
-        if [ "$b" = w_math ]; then
-          $TS env PALLADION_SELF_CHECK=1 $P verify "$p" --all-modes --frames 0:240 > "$OUT/allmodes-$b-sc.txt" 2>&1
-          rc=$?; echo "  rc $rc (frames 0-239, self-check on)"; [ $rc = 0 ] || bad=1
-          $TS env PALLADION_SELF_CHECK=0 $P verify "$p" --all-modes > "$OUT/allmodes-$b.txt" 2>&1
-          rc=$?; echo "  rc $rc (every frame, self-check off)"; [ $rc = 0 ] || bad=1
-        else
-          $TS env PALLADION_SELF_CHECK=1 $P verify "$p" --all-modes > "$OUT/allmodes-$b.txt" 2>&1
-          rc=$?; echo "  rc $rc"; [ $rc = 0 ] || bad=1
-        fi
+        ( if [ "$b" = w_math ]; then
+            $TS env PALLADION_SELF_CHECK=1 $P verify "$p" --all-modes --frames 0:240 > "$OUT/allmodes-$b-sc.txt" 2>&1; r1=$?
+            $TS env PALLADION_SELF_CHECK=0 $P verify "$p" --all-modes > "$OUT/allmodes-$b.txt" 2>&1; r2=$?
+            log "  $b: rc $r1 (frames 0-239, self-check on), rc $r2 (every frame, self-check off)"
+            [ $r1 = 0 ] && [ $r2 = 0 ]; echo $? > "$OUT/allmodes-$b.rc"
+          else
+            $TS env PALLADION_SELF_CHECK=1 $P verify "$p" --all-modes > "$OUT/allmodes-$b.txt" 2>&1; r1=$?
+            log "  $b: rc $r1"; echo $r1 > "$OUT/allmodes-$b.rc"
+          fi ) &
+        pids+=($!)
+      done
+      wait "${pids[@]}"
+      for p in "${list[@]}"; do
+        b=$(basename "$p" .pldn)
+        [ "$(cat "$OUT/allmodes-$b.rc" 2>/dev/null)" = 0 ] || { log "all-modes $b: failed or no status"; bad=1; }
       done
       log "all-modes: $n packages"; stamp $P
       [ $n -gt 0 ] || return 1
@@ -285,7 +301,15 @@ cancel_watch() {
   [ -n "$WATCH" ] && wait "$WATCH" 2>/dev/null
   WATCH=
 }
-trap cancel_watch EXIT
+# At exit, every job of this shell still running (the watcher; all-modes' verifies after a gate's exit 3)
+# is cancelled and waited for; none is signalled once it has ended.
+cancel_jobs() {
+  local j
+  for j in $(jobs -pr); do kill "$j" 2>/dev/null; done
+  wait 2>/dev/null
+  WATCH=
+}
+trap cancel_jobs EXIT
 ( trap 'for j in $(jobs -pr); do kill "$j" 2>/dev/null; done; exit 0' TERM
   sleep "${M3C_WATCH_SECONDS:-900}" & wait $!
   log "chain: still running $(( ${M3C_WATCH_SECONDS:-900} / 60 )) minutes in: $*" ) &
