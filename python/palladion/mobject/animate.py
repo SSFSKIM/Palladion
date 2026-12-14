@@ -59,6 +59,7 @@ from palladion.theme.colors import color as _color
 from palladion.timeline.animation import Animation, Change, _length
 
 from .frame import add, affine_vector
+from . import constant_points as CP
 from . import manim_math as mm
 from .lowering import _check_move, _composed, _from_current, _placement_changes, _toward
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
@@ -607,6 +608,7 @@ class _Views:
         self.views: dict[int, object] = {}
         self.turning: list = []  # the signed angle of a rotate being recorded
         self.reading_ends = False  # a line's ends being read for `put_start_and_end_on` (`_View._captured_ends`)
+        self.reading_points = None  # a live read of constant geometry in progress (`constant_points.serve`)
         self.adopted_by: dict[int, list] = {}  # id(member view) -> container views a pose of the chain adds it to
 
     def view(self, handle):
@@ -843,6 +845,8 @@ class _View:
 
     @property
     def _points(self):
+        if CP.servable(self):  # a live read of constant geometry: its own points, which `_world` carries
+            return CP.local(self)
         return self._view()
 
     @_points.setter
@@ -859,6 +863,18 @@ class _View:
 
     def _clear_transform(self) -> None:
         self._refuse_points()
+
+    def _world(self, a):
+        """A live read of constant geometry: the path's own points (`_points`) under its
+        node's world transform at each instant; any other read keeps its refusal."""
+        if CP.servable(self):
+            return CP.mapped_rows(CP.world(self), a)
+        return super()._world(a)
+
+    def _world_point(self, p):
+        if CP.servable(self):
+            return CP.mapped_rows(CP.world(self), [p])[0]
+        return super()._world_point(p)
 
     def _box(self, which: str) -> tuple[list, list]:
         """The box (`"anchor"` or `"points"`) of this carrier's node and descendants as the
@@ -972,6 +988,9 @@ class _View:
         (`_point_groups`)."""
         local = getattr(self._real, "_local_points", None)
         if local is None or not self._vs.reading_ends:
+            if CP.servable(self):  # a live read of constant geometry (`constant_points`)
+                return [(CP.mapped_rows(CP.world(self), CP.local(self, anchors)), (None, None, None))] \
+                    if self._real.get_num_points() else []
             return self._point_groups(anchors)
         builder = self._vs.builder
         if builder is not None and self._real.node is not None:  # every node whose points the ends read (a tip)
@@ -1561,6 +1580,71 @@ def _toward_changes(builder: AnimationBuilder, index: int, count: int, node, tar
             tween = (_from_current(), target if len(target) > 1 else target[0], builder.rate_func)
         out.append(Change(node, prop, _toward(target, r_of), tween=tween))
     return out
+
+
+# The reads of a path's points a live view serves where its geometry is constant
+# (`constant_points`): each runs the handle's class's own method on the view while the
+# family's views serve their points; a read it reaches that is not served keeps its refusal.
+CONSTANT_READS = ("get_start", "get_end", "get_anchors", "get_start_anchors", "get_end_anchors",
+                  "get_anchors_and_handles", "get_vertices", "get_last_point", "get_nth_curve_points",
+                  "get_first_handle", "get_last_handle", "get_center_of_mass")
+
+
+class _ConstantRead:
+    """A read of `CONSTANT_READS` on a view: the real handle's class's own method, run on
+    the view while its family serves points; absent where that class has none (so Manim's
+    idiom, `__getattr__`, answers as before)."""
+
+    def __init__(self, name: str):
+        self.name = name
+
+    def __get__(self, view, cls=None):
+        if view is None:
+            return self
+        name, own = self.name, getattr(type(view._real), self.name, None)
+        if own is None:
+            raise AttributeError(name)
+
+        def read(*args, **kwargs):
+            return CP.serve(view, name, lambda: own(view, *args, **kwargs))
+
+        read.__code__ = read.__code__.replace(co_name=name)  # the method the author called, as refusals name it
+        return read
+
+
+for _name in CONSTANT_READS:
+    setattr(_View, _name, _ConstantRead(_name))
+
+
+def _points_read(self):
+    prop = getattr(type(self._real), "points", None)
+    if not isinstance(prop, property) or prop.fget is None:
+        raise AttributeError("points")  # the class's own: Manim's idiom (`__getattr__`)
+    return CP.serve(self, "points", lambda: prop.fget(self))
+
+
+def _points_write(self, value) -> None:
+    type(self._real).points.__set__(self, value)
+
+
+_points_read.__code__ = _points_read.__code__.replace(co_name="points")
+_View.points = property(_points_read, _points_write)
+
+
+def _point_from_proportion(self, alpha):
+    from .vmobject import VMobject
+
+    own = getattr(type(self._real), "point_from_proportion")
+    def read():
+        if own is VMobject.point_from_proportion and CP.servable(self):
+            return CP.point_from_proportion(self, alpha)
+        return own(self, alpha)
+
+    return CP.serve(self, "point_from_proportion", read)
+
+
+_point_from_proportion.__code__ = _point_from_proportion.__code__.replace(co_name="point_from_proportion")
+_View.point_from_proportion = _point_from_proportion
 
 
 class _LiveView(_View):

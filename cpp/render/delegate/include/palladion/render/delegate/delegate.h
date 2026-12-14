@@ -23,6 +23,7 @@
 // and reuses a frame whose frame key equals the one rendered before it (FD6: a static
 // interval is a run of equal frame keys, rendered once).
 #pragma once
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <functional>
@@ -65,6 +66,20 @@ std::optional<rhi::ResolvedPreset> resolve_builtin(std::string_view name, const 
                                                    std::uint32_t width = 0, std::uint32_t height = 0,
                                                    std::string* error = nullptr);
 
+/// The output size resolve_builtin gives preset `name` (the preset's own, or `width` x `height`
+/// when both are non-zero), without a device; nothing for an unknown name. Whether a device can
+/// allocate it is resolve_builtin's to say.
+std::optional<std::array<std::uint32_t, 2>> builtin_output_size(std::string_view name, std::uint32_t width,
+                                                                std::uint32_t height);
+
+/// Whether an output of `width` x `height` pixels shows the frame `frame_size` (its width and
+/// height in units) at the frame's own aspect, to within a pixel of rounding on each side
+/// (#360: both renderers scale both axes by output width over frame width, so an output of
+/// another aspect would show more or less than the frame). The reason, naming both aspects, in
+/// `error` when not. A frame without a positive, finite size has no aspect to keep: true.
+bool output_matches_frame(const std::array<double, 2>& frame_size, std::uint32_t width, std::uint32_t height,
+                          std::string* error = nullptr);
+
 /// The shader pack hash of FD6's render epoch. The shaders are compiled into the rendering
 /// executable's image (tools/shaders' pld_shader_library emits them as C++), so the engine
 /// build id already names their bytes; until a shader pack exists apart from the image this
@@ -91,6 +106,8 @@ class PackageFrames {
   const eval::SceneEvaluator& evaluator() const { return *evaluator_; }
   /// The scene's frames, 0 to frame_count() - 1.
   std::int64_t frame_count() const;
+  /// The 2D frame's width and height in units (Composition.frame_size); 0 x 0 when unset.
+  std::array<double, 2> frame_size() const;
 
   /// The serialized FrameSnapshot of `frame` under `shutter_steps` (SceneEvaluator::snapshot).
   std::optional<std::vector<std::uint8_t>> snapshot(std::int64_t frame, std::uint32_t shutter_steps,
@@ -205,7 +222,8 @@ struct RenderOptions {
 /// must also be equal, since the frame key leaves entity ids out). Each rendered frame's entry is
 /// written by background writers under staged names and published in frame order as each is
 /// known good (EntryWriter, RenderOptions::may_store); the writers are joined before this
-/// returns. A call that throws publishes nothing more: its staged entries are unlinked. Throws std::runtime_error naming
+/// returns. A call that throws publishes nothing more: its staged entries are unlinked. Throws std::runtime_error, before
+/// any frame, when the delegate's output size does not match the package's frame (output_matches_frame), and naming
 /// the frame, with the evaluator's or the renderer's diagnostics, when a frame cannot be made;
 /// frame::Refused, and whatever `deliver` throws, pass through. Every frame in flight is finished
 /// and every queued entry written (and discarded) before anything is thrown, so the delegate

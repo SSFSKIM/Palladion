@@ -17,6 +17,19 @@ run = 'cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_batter
 timeout = 30
 
 [[job]]
+# On demand, timed (no group: `tools/gate run gpu-pipelined-rate`): the pipelined-rate row (battery/rate_test.cpp, the
+# plan's M3) alone, on each executor of the host but lavapipe (Vulkan on the L4; Metal and KosmicKrisp on the mini).
+# First one pass of PipelinedRate.* under the executor's validation; then, only if it passed, the timed run of them
+# without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), five repetitions, as run_battery.sh's cost
+# run makes its own. The job's output is the rows in the log. Run alone in a GPU-only window: nothing else on the GPU.
+name = "gpu-pipelined-rate"
+hosts = ["l4", "mac"]
+needs = ["build"]
+timed = true
+run = 'PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RATE_REPEATS=5 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 60
+
+[[job]]
 # On demand (no group: `tools/gate run gpu-fuzz`): the differential generator beyond its fixed seeds, Derived against
 # Oracle on every capture, on every executor of the host under its validation, as gpu-battery runs them. Seeds
 # 25..1024 by default; another window by PALLADION_DIFFERENTIAL_FIRST_SEED and PALLADION_DIFFERENTIAL_SEEDS on the
@@ -25,6 +38,17 @@ name = "gpu-fuzz"
 hosts = ["mac", "l4"]
 needs = ["build"]
 run = 'export GTEST_FILTER="Differential.*" PALLADION_DIFFERENTIAL_FIRST_SEED="${PALLADION_DIFFERENTIAL_FIRST_SEED:-25}" PALLADION_DIFFERENTIAL_SEEDS="${PALLADION_DIFFERENTIAL_SEEDS:-1000}" && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 90
+
+[[job]]
+# On demand (no group: `tools/gate run unit-thread-sanitize`; request 7): the layer's CPU tests, and N1's scene tests
+# (pld_scene), which share the preset, under ThreadSanitizer, without the gpu label. A lock taken apart is where a
+# data race enters (NX3: nothing a recording thread does waits on another thread's submission, admission or
+# completion), and the address sanitizer does not see one. It builds only the targets it runs. A report fails its
+# test (ThreadSanitizer's exit status). Premerge membership is proposed once its time per host is known.
+name = "unit-thread-sanitize"
+hosts = ["mac", "linux"]
+run = "cmake --preset thread-sanitize && cmake --build --preset thread-sanitize --target pld_gpu_pass_graph_test pld_gpu_derive_test pld_gpu_core_test pld_gpu_symcheck_test pld_gpu_battery_graphs_test pld_gpu_battery_flow pld_scene_test pld_scene_key_contract_test pld_scene_corpus_test ${PALLADION_BUILD_LOAD:+-- -l $PALLADION_BUILD_LOAD} && ctest --preset thread-sanitize -R '^pld_gpu_|pld_scene' -LE gpu"
 timeout = 90
 
 [[job]]
@@ -40,6 +64,32 @@ name = "gpu-hang"
 hosts = ["mac"]
 needs = ["build"]
 run = 'PALLADION_GPU_HANG_TESTS=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 10
+
+[[job]]
+# On demand, on the coordinator's word only (no group: `tools/gate run gpu-frame-churn --host mac`; never in
+# gpu-battery): the FrameChurn case alone (battery/frames_test.cpp; the plan's M3 item G), Metal under the battery's
+# validated pass's switches (the debug layer, shader validation, errors as assertions), one device through 5 GiB of
+# frame memory of a new size every frame. Another lane's validated run crashed inside Apple's GPU validation at a queue
+# commit in such a life. The case fails past 180 s between frames, the layer's watchdog aborts a frame that stops
+# making progress, and the job's timeout bounds the rest; its flushed lines and the process's exit status (printed by
+# run_battery.sh) are in the log. Two arms (run_battery.sh): validated, on fresh command buffers; then unvalidated, on
+# the pooled ones, with NSZombieEnabled=YES from this line (the validated arm runs with zombies off).
+name = "gpu-frame-churn"
+hosts = ["mac"]
+needs = ["build"]
+run = 'NSZombieEnabled=YES PALLADION_GPU_FRAME_CHURN=1 cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 10
+
+[[job]]
+# On demand (no group: `tools/gate run gpu-heap-churn --host mac`): HeapChurn (basics_test.cpp), Metal's command buffers
+# across heaps the backend releases, about 3.5 GiB of frames on one device. The validated arm runs on fresh command
+# buffers (Metal's validation layer faults on a reused one after a heap it used was released); the unvalidated arm runs
+# the pooled path with zombies on, so a message to a released object would fault by name.
+name = "gpu-heap-churn"
+hosts = ["mac"]
+needs = ["build"]
+run = 'export PALLADION_GPU_HEAP_CHURN=1 PALLADION_REQUIRE_GPU=1 PALLADION_GPU_EXECUTOR=metal PALLADION_GPU_ARTIFACTS="$PALLADION_ARTIFACTS" && MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*" && env -u MTL_DEBUG_LAYER -u MTL_SHADER_VALIDATION -u MTL_DEBUG_LAYER_ERROR_MODE PALLADION_GPU_NO_VALIDATION=1 NSZombieEnabled=YES build/release/cpp/gpu/tests/pld_gpu_battery --gtest_filter="HeapChurn.*"'
 timeout = 10
 
 [[job]]
@@ -61,3 +111,136 @@ hosts = ["linux"]
 needs = ["build"]
 run = 'tools/bootstrap --require-extra cpu-vulkan && PALLADION_MUTATION_VALIDATION=1 PALLADION_BATTERY_EXECUTORS=lavapipe cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
 timeout = 30
+
+[[job]]
+# On demand (no group: `tools/gate run build gpu-driver-cases --host l4`; issue #343): a copy read too early on the
+# L4's driver, in bare Vulkan (cpp/gpu/tests/battery/vk_copy_order_test.cpp, the VkCopyOrder cases: no part of the
+# layer), the base and its one-change variants, each on a device of its own, without validation. Every Vulkan executor
+# of the host runs them (Metal skips them): the L4's GPU, and KosmicKrisp on the mini. The line sets the variable and
+# the filter itself (the gate carries no environment). A wrong variant fails the job by design; the log's table (each
+# variant's words read, its verdict and the verdict registered as expected on the L4's driver) is the result.
+name = "gpu-driver-cases"
+hosts = ["l4", "mac"]
+needs = ["build"]
+run = 'PALLADION_GPU_DRIVER_CASES=1 GTEST_FILTER="VkCopyOrder.*" cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 15
+
+[[job]]
+# On demand (no group): the differential generator in its fresh-memory mode (cpp/gpu/tests/battery/differential_test.cpp,
+# Differential.FreshMemory; issue #343): every graph of the window alone, first on a Derived device opened for it, so that
+# every buffer is new, against Oracle; on every executor of the host under its validation. The window is the fixed 1024
+# seeds, in chunks of 64 that each print their seconds a graph and the window's projected time; a failing graph prints
+# one line at once and the run goes on, so the log's last line counts and lists every failing graph. The window and the
+# chunk are in the line (the gate carries no environment): the entries below are the same run over other windows. With
+# the warmed gpu-fuzz, what a head that changes the derivation, a lowering or the generator runs on both hosts before it
+# is proposed for landing (the plan's #343 item).
+name = "gpu-fuzz-fresh"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=1024 PALLADION_DIFFERENTIAL_CHUNK=64 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 600
+
+[[job]]
+# On demand: the fresh-memory mode over seeds 1..16 in one chunk, for its cost a graph on the host before a whole window.
+name = "gpu-fuzz-fresh-probe"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1 PALLADION_DIFFERENTIAL_SEEDS=16 PALLADION_DIFFERENTIAL_CHUNK=16 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 60
+
+# On demand, never what a landing runs: the fresh-memory mode over the 10,000 seeds beyond the fixed window (1025..11024),
+# in five windows of 2000, each pre-checked on the CPU first.
+[[job]]
+name = "gpu-fuzz-fresh-new-1"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=1025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-2"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=3025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-3"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=5025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-4"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=7025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+[[job]]
+name = "gpu-fuzz-fresh-new-5"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.FreshMemory" PALLADION_DIFFERENTIAL_FRESH=1 PALLADION_DIFFERENTIAL_FIRST_SEED=9025 PALLADION_DIFFERENTIAL_SEEDS=2000 PALLADION_DIFFERENTIAL_CHUNK=100 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 900
+
+# The fresh-memory mode in parallel (cpp/gpu/testkit/run_fuzz_parallel.sh): the window cut into disjoint ranges, one
+# process each (the host's cores less one), each with its own devices; each range's lines carry its prefix, and the job
+# fails if any range does. Untimed: the processes share the GPU, and nothing timed may run beside them. The bound
+# (PALLADION_FUZZ_BOUND_S, in the line) stops every range still running by its own pid and fails the job.
+[[job]]
+name = "gpu-fuzz-fresh-par"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=2400 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 1 1024 16'
+timeout = 45
+
+[[job]]
+# On demand, never what a landing runs: seeds 1025..3024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-1"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 1025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 3025..5024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-2"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 3025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 5025..7024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-3"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 5025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 7025..9024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-4"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 7025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: seeds 9025..11024 of the 10,000 beyond the fixed window, in parallel.
+name = "gpu-fuzz-fresh-new-par-5"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'PALLADION_FUZZ_BOUND_S=3000 cpp/gpu/testkit/run_fuzz_parallel.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS" 9025 2000 25'
+timeout = 55
+
+[[job]]
+# On demand, never what a landing runs: the warmed differential (both arms, one thread and many) over the 2,000 seeds
+# beyond the fixed window that the landing condition names (1025..3024), as gpu-fuzz runs its window.
+name = "gpu-fuzz-new-1"
+hosts = ["mac", "l4"]
+needs = ["build"]
+run = 'export GTEST_FILTER="Differential.DerivedEqualsOracle*" PALLADION_DIFFERENTIAL_FIRST_SEED=1025 PALLADION_DIFFERENTIAL_SEEDS=2000 && cpp/gpu/testkit/run_battery.sh build/release/cpp/gpu/tests/pld_gpu_battery "$PALLADION_ARTIFACTS"'
+timeout = 60

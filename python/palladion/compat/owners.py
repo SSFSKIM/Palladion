@@ -209,6 +209,22 @@ KEPT = {
     ("hooks", "scene-construct", "scene.finish"): ("V3", "ordinary script code"),
     ("scenes", "ZoomedScene: body", None): ("V3", "set-up code is ordinary script code"),
     ("scenes", "LinearTransformationScene: body", None): ("V7", "the plane node's set-up"),
+    ("methods", "updaters", "add_updater"): (
+        "V5", "V5's emitter (`animation/updaters.py`) builds the updater as step clips on what it writes, one step a "
+              "frame from the scene's start while its object is on the scene; during the scene, `AddUpdater(mob, fn)`; a form it does not build it "
+              "refuses when the scene is compiled, naming the updater"),
+    ("methods", "updaters", "remove_updater"): (
+        "V5", "the updater's step clips end at the scene's start; during the scene, `RemoveUpdater(mob, fn)`: "
+              "V5's emitter"),
+    ("methods", "updaters", "clear_updaters"): (
+        "V5", "the step clips of the handle's updaters, and with `recursive` its members', end at the scene's start; "
+              "during the scene, `ClearUpdaters(mob)`: V5's emitter"),
+    ("methods", "updaters", "suspend_updating"): (
+        "V5", "the handle's updaters take no step from the scene's start, unless `resume_updating` follows it: V5's "
+              "emitter"),
+    ("methods", "updaters", "resume_updating"): (
+        "V5", "the handle's updaters step again from the scene's start, run once now with a zero step: V5's "
+              "emitter"),
 }
 
 # -- forms ---------------------------------------------------------------------------------
@@ -238,6 +254,9 @@ EXAMPLES = {
         "`offset = dot.get_center() - sq.get_center(); dot.always.move_to(sq.live.get_center() + offset)` "
         "keeps `dot` at its offset from `sq` from the line it is written, for the rest of the scene (Manim's "
         "stops with the animation)"),
+    ("methods", "updaters"): (
+        "an updater is attached with `mob.add_updater(fn)` (at the scene's start) or `AddUpdater(mob, fn)` (during "
+        "the scene); what is attached is not read back or stepped by hand"),
 }
 
 # A raising class row's counterpart where the classification's names a mechanism that is

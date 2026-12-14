@@ -1,0 +1,483 @@
+// Budget, admission, growth and the frame pool on a GPU (the plan's M3, "Budget"; gpu.h, "Budget, admission and growth"
+// and "Release"): the frame budget filled by 4K-sized frames in flight, every admitted frame completing and none failing
+// at submission, at the default budget; a frame beyond it waiting and admitted when memory returns; a steady loop making
+// and freeing no memory after its warm-up; the pool's held memory falling to its bound after the loop; two frames that
+// fill a budget and both ask to grow.
+#include "flow.h"
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <mutex>
+#include <thread>
+
+namespace palladion::gpu::battery {
+namespace {
+
+namespace shaders = palladion::gpu::battery;
+
+// A 4K-sized frame: an RGBA8 3840x2160 target's bytes of scratch, written whole, and its first 4 KiB copied out.
+constexpr uint64_t k4KWords = 3840ull * 2160ull;
+constexpr uint32_t kOutWords = 1024;
+
+struct Frame4K {
+    PassGraph g;
+    uint32_t S = 0, RB = 0;
+    Frame4K() {
+        Builder b;
+        S = b.scratch(k4KWords * 4);
+        RB = b.readback(kOutWords * 4);
+        b.compute({{S, W, kStageCompute}});
+        b.copy(S, RB);
+        g = b.build();
+    }
+};
+
+// Records and submits one 4K frame on an admitted frame, its output copied in its hook; its serial.
+struct Submitted {
+    std::shared_ptr<Recording> rec;
+    std::shared_ptr<Captured> cap;
+    Serial serial = 0;
+};
+Submitted submit4K(Device& d, Pipeline& write, const Frame4K& F, const std::shared_ptr<Frame>& f, uint32_t salt) {
+    Submitted out;
+    out.rec = d.record(f, F.g);
+    if (out.rec->state() != RecordingState::Recording) {
+        ADD_FAILURE() << out.rec->refusal();
+        return out;
+    }
+    out.cap = Captured::on(out.rec, {F.RB});
+    out.serial = recordAndSubmit(d, out.rec, F.g, 0, *f, [&](List& l, uint32_t p, Frame&) {
+        if (p == 1) return l.copy(p, 0, 0, kOutWords * 4);
+        PassEncoder* e = l.compute(p);
+        if (!e) return false;
+        // Written whole, in dispatches of at most 2^15 groups (Vulkan's floor for maxComputeWorkGroupCount is 65535):
+        // the readback copies the first part's words.
+        constexpr uint64_t kPart = uint64_t(1) << 21;  // words a dispatch writes: 2^15 groups of 64
+        for (uint64_t at = 0; at < k4KWords; at += kPart) {
+            WritePush w;
+            w.dst = e->address(0) + at * 4, w.n = uint32_t(std::min(kPart, k4KWords - at)), w.salt = salt;
+            e->dispatch(&write, &w, sizeof w, (w.n + 63) / 64);
+        }
+        e->end();
+        return true;
+    });
+    EXPECT_NE(out.serial, 0u) << out.rec->refusal();
+    f->release();
+    return out;
+}
+
+// The default budget on a GPU; on a trace device (the CPU's run of this case's flow) a small one, since its memory is
+// the host's.
+DeviceOptions budgetOptions() {
+    DeviceOptions o = testkit::options();
+    const std::string e = testkit::executor();
+    if (e.rfind("trace-", 0) == 0) o.budgets.frame = 256ull << 20;
+    return o;
+}
+
+// A CPU executor's device memory is the host's: half of it (the default frame budget) held some 30,000 of these frames
+// on lavapipe, each written whole on the CPU. There the case fills a child of the frame budget of this size, which
+// still holds many frames in flight; a GPU executor fills the device's default budget, unchanged.
+constexpr uint64_t kCpuFrameBudget = 512ull << 20;
+
+TEST(Budget, FramesOf4KFillTheBudgetEveryAdmittedFrameCompletesAndAWaitingOneIsAdmittedWhenMemoryReturns) {
+    PLD_GPU_OPEN(d, budgetOptions());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Frame4K F;
+    const Reservation need = d->need(F.g);
+    Budget& budget = d->facts().executor == Executor::Cpu ? *d->frameBudget().child("cpu executor", kCpuFrameBudget)
+                                                          : d->frameBudget();
+    // Delivery is held while frames are admitted, so the budget fills on any GPU: a fast one completes each frame as
+    // it is submitted, and a frame's memory returns when its recording is delivered (the L4 admitted 100,000 frames
+    // with none waiting). A small submission ahead of every frame holds the delivering thread in its hook until the
+    // budget says wait; delivery is in serial order, so every frame after it stays undelivered, its memory held.
+    std::atomic<bool> filled{false}, holding{false};
+    struct Let {  // a failed assertion below returns early: the hold goes then too, so the device can drain
+        std::atomic<bool>& f;
+        ~Let() { f = true; }
+    } let{filled};
+    {
+        Builder h;
+        h.fill(h.scratch(256));
+        const PassGraph hg = h.build();
+        Admission ha = d->admit(d->frameBudget(), d->need(hg));
+        ASSERT_TRUE(ha.frame) << ha.what;
+        auto hr = d->record(ha.frame, hg);
+        hr->onSegment([&](SegmentEvent&) {
+            holding = true;
+            while (!filled.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        });
+        ASSERT_NE(recordAndSubmit(*d, hr, hg, 0, *ha.frame, [](List& l, uint32_t p, Frame&) { return l.fill(p, 0, 256, 0); }),
+                  0u);
+        ha.frame->release();
+    }
+    while (!holding.load()) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    // Admit and submit until the budget says wait; none is waited for meanwhile.
+    std::vector<Submitted> inFlight;
+    std::vector<Outcome> outcomes;
+    std::mutex m;
+    uint64_t refusedAt = 0;  // the refusal's epoch, for whenRoom
+    for (uint32_t i = 0;; ++i) {
+        Admission a = d->admit(budget, need);
+        if (!a.frame) {
+            ASSERT_FALSE(a.never) << a.what;
+            ASSERT_TRUE(a.what.empty()) << "the device refused memory the budget had room for: " << a.what;
+            refusedAt = a.roomEpoch;
+            break;
+        }
+        if (i + 1 == 100000u) filled = true;  // never filled: the hold goes before the assertion below fails
+        inFlight.push_back(submit4K(*d, *write, F, a.frame, i));
+        ASSERT_NE(inFlight.back().serial, 0u);
+        d->onComplete(inFlight.back().serial, [&](const Completion& c) {
+            std::lock_guard<std::mutex> l(m);
+            outcomes.push_back(c.outcome);
+        });
+        ASSERT_LT(i, 100000u);
+    }
+    const uint64_t admitted = inFlight.size();
+    const uint64_t used = budget.used(), limit = budget.limit();
+    filled = true;  // delivery goes on: the frames' memory returns
+    // One more waits, and is admitted when memory returns.
+    std::atomic<bool> room{false};
+    budget.whenRoom(refusedAt, [&] { room = true; });
+    for (const Submitted& s : inFlight) d->wait(s.serial);  // throws on a frame that failed
+    EXPECT_TRUE(room.load());
+    Admission late = d->admit(budget, need);
+    ASSERT_TRUE(late.frame) << late.what;
+    const Submitted last = submit4K(*d, *write, F, late.frame, 999);
+    EXPECT_EQ(outcomeOf(*d, last.serial), Outcome::Completed);
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(outcomes.size(), admitted);
+        for (Outcome o : outcomes) EXPECT_EQ(o, Outcome::Completed) << "an admitted frame failed at submission";
+    }
+    if (testkit::runsKernels(*d))
+        for (size_t i = 0; i < inFlight.size(); ++i)
+            ASSERT_EQ(words(inFlight[i].cap->get()[0]), written(kOutWords, uint32_t(i))) << "frame " << i;
+    const auto pool = testkit::framePool(*d);
+    std::printf("[gpu-battery] %s: %llu frames of %.1f MB in flight filled %.2f of %.2f GB of the frame budget; the pool "
+                "holds %.2f GB in %llu chunks\n",
+                testkit::executor().c_str(), (unsigned long long)admitted, double(need.total()) / 1e6, double(used) / 1e9,
+                double(limit) / 1e9, double(pool.bytes) / 1e9, (unsigned long long)pool.chunks);
+    EXPECT_GE(admitted, 2u) << "the budget held fewer than two 4K frames";
+    EXPECT_LE(pool.bytes, pool.limit);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+TEST(Budget, ASteadyLoopMakesNoMemoryAndThePoolFallsToItsBoundAtTheIdlePoint) {
+    DeviceOptions o = budgetOptions();
+    o.reclaimIdleMs = 300;
+    PLD_GPU_OPEN(d, o);
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Frame4K F;
+    const Reservation need = d->need(F.g);
+    // The loop's bound, declared: three frames in flight and a fourth admitted. Held at once before the loop, so the
+    // pool holds that many frames' chunks whatever the device's speed (a fast GPU may never have more than three out
+    // by any given frame), and the loop, which never exceeds it, makes none.
+    constexpr uint32_t kDepth = 3;
+    {
+        std::vector<std::shared_ptr<Frame>> held;
+        for (uint32_t i = 0; i <= kDepth; ++i) {
+            Admission a = d->admit(d->frameBudget(), need);
+            ASSERT_TRUE(a.frame) << a.what;
+            held.push_back(a.frame);
+        }
+        for (auto& f : held) f->release();
+    }
+    const testkit::FramePool warm = testkit::framePool(*d);
+    std::deque<Serial> inFlight;
+    for (uint32_t i = 0; i < 240; ++i) {
+        Admission a = d->admit(d->frameBudget(), need);
+        ASSERT_TRUE(a.frame) << a.what;
+        inFlight.push_back(submit4K(*d, *write, F, a.frame, i).serial);
+        while (inFlight.size() > kDepth) {
+            d->wait(inFlight.front());
+            inFlight.pop_front();
+        }
+        const auto p = testkit::framePool(*d);
+        ASSERT_LE(p.bytes, p.limit) << "frame " << i;
+    }
+    while (!inFlight.empty()) {
+        d->wait(inFlight.front());
+        inFlight.pop_front();
+    }
+    const auto after = testkit::framePool(*d);
+    EXPECT_EQ(after.made, warm.made) << "the steady loop made frame memory after its warm-up";
+    EXPECT_EQ(after.freed, warm.freed) << "the steady loop freed frame memory after its warm-up";
+    // After the loop, the idle point: once no frame has been in flight for the device's reclaimIdleMs, the reclaim step
+    // trims the pool to its floor (16 MiB of idle chunks); never by a count of submissions. A frame's chunks come back
+    // when its recording is delivered, which may trail the waits above (the delivering thread runs its hooks first), so
+    // the case waits for every chunk to be idle and the floor reached, not only for the idle bytes to be under it: lent
+    // chunks are not idle, and a pool still lending all but one small chunk is already under the floor.
+    const auto t0 = std::chrono::steady_clock::now(), until = t0 + std::chrono::seconds(10);
+    const auto settled = [](const testkit::FramePool& p) { return p.bytes == p.idleBytes && p.idleBytes <= (16ull << 20); };
+    while (!settled(testkit::framePool(*d)) && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+    const double settledMs = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    const auto end = testkit::framePool(*d);
+    const testkit::Reclaim rc = testkit::reclaim(*d);
+    std::printf("[gpu-battery] %s: the loop's pool held %.1f MB in %llu chunks (%.1f MB of them idle as its last wait "
+                "returned; %llu made, %llu freed by the provision); after the idle point (%.0f ms later; reclaim steps %llu, "
+                "idle frees %llu), %.1f MB in %llu chunks, %.1f MB idle\n",
+                testkit::executor().c_str(), double(after.bytes) / 1e6, (unsigned long long)after.chunks,
+                double(after.idleBytes) / 1e6, (unsigned long long)warm.made, (unsigned long long)warm.freed, settledMs,
+                (unsigned long long)rc.runs, (unsigned long long)rc.idleFrees, double(end.bytes) / 1e6,
+                (unsigned long long)end.chunks, double(end.idleBytes) / 1e6);
+    EXPECT_LE(end.idleBytes, 16ull << 20) << "the floor";
+    EXPECT_EQ(end.bytes, end.idleBytes) << "no frame is held";
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Two frames fill a budget between them and both ask to grow: neither can release, so the younger's growth is refused
+// by name; once its owner drops it, the elder's is granted, and the elder renders through the memory it grew into.
+TEST(Budget, TwoFramesThatFillABudgetAndBothGrowTheYoungerIsRefusedAndTheElderGranted) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto scaleAdd = k.compute(shaders::basics(), "csScaleAdd");
+    ASSERT_TRUE(scaleAdd);
+    constexpr uint64_t MiB = 1ull << 20;
+    Budget* job = d->frameBudget().child("job", 64 * MiB);
+    Reservation r;
+    r.scratch = 30 * MiB;
+    Admission older = d->admit(*job, r), younger = d->admit(*job, r);
+    ASSERT_TRUE(older.frame && younger.frame) << older.what << younger.what;
+    constexpr uint32_t kKey = 40, n = 2u << 20;  // a stream region of 8 MiB
+    std::vector<std::string> events;
+    std::mutex m;
+    EXPECT_EQ(older.frame->grow(kKey, n * 4, [&](bool ok, const std::string& why) {
+        std::lock_guard<std::mutex> l(m);
+        events.push_back(ok ? "older granted" : "older refused: " + why);
+    }), Grow::Waiting);
+    EXPECT_EQ(younger.frame->grow(kKey, n * 4, [&](bool ok, const std::string& why) {
+        std::lock_guard<std::mutex> l(m);
+        events.push_back(ok ? "younger granted" : "younger refused: " + why);
+    }), Grow::Waiting);
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(events.size(), 1u);
+        EXPECT_EQ(events[0].rfind("younger refused: ", 0), 0u) << events[0];
+        EXPECT_NE(events[0].find("waits to grow"), std::string::npos) << events[0];
+    }
+    younger.frame->release();
+    younger.frame.reset();
+    d->finished();  // a device call: deferred callbacks run
+    {
+        std::lock_guard<std::mutex> l(m);
+        ASSERT_EQ(events.size(), 2u);
+        EXPECT_EQ(events[1], "older granted");
+    }
+    // The elder uses what it grew into: its stream region of the key, read by a kernel.
+    auto s = older.frame->stream(kKey, n * 4);
+    ASSERT_EQ(s.size(), n * 4u);
+    for (uint32_t i = 0; i < n; ++i) reinterpret_cast<uint32_t*>(s.data())[i] = i ^ 0x5555u;
+    Builder b;
+    const uint32_t ST = b.stream(n * 4, kKey), O = b.readback(4096);
+    b.compute({{ST, R, kStageCompute}, {O, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto rec = d->record(older.frame, g);
+    ASSERT_EQ(rec->state(), RecordingState::Recording) << rec->refusal();
+    auto cap = Captured::on(rec, {O});
+    const Serial serial = recordAndSubmit(*d, rec, g, 0, *older.frame, [&](List& l, uint32_t p, Frame&) {
+        PassEncoder* e = l.compute(p);
+        if (!e) return false;
+        WritePush w;
+        w.src = e->address(0), w.dst = e->address(1), w.n = 1024, w.scale = 5, w.salt = 1;
+        e->dispatch(scaleAdd.get(), &w, sizeof w, 1024 / 64);
+        e->end();
+        return true;
+    });
+    EXPECT_EQ(outcomeOf(*d, serial), Outcome::Completed);
+    if (testkit::runsKernels(*d))
+        for (uint32_t i = 0; i < 1024; ++i) ASSERT_EQ(words(cap->get()[0])[i], (i ^ 0x5555u) * 5 + 1) << i;
+    older.frame->release();
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Memory an owner drops is released by the reclaim step that frees it, not held for a submission that may never come
+// (Metal: what leaves the residency set, item G). With nothing in flight, the step that commits the removal releases
+// it; with a submission in flight, that submission's completion does. No later submission is made in either.
+TEST(Budget, MemoryDroppedIsReleasedWithoutALaterSubmission) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Busy warm = submitBusy(*d, *write, 1u << 12, 10);  // a serial on the queue before any removal
+    ASSERT_NE(warm.serial, 0u);
+    d->wait(warm.serial);
+    const ComponentDesc bytes{SlotKind::Bytes, 4ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "nothing in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "dropped with nothing in flight, and held after the reclaim step";
+    auto again = d->product(d->derivedBudget(), {bytes}, "again");
+    EXPECT_EQ(again->state(), ProductState::Empty) << again->refusal();
+    again.reset();
+    // A submission in flight as it is dropped: held until it completes, then released with no submission after.
+    auto q = d->product(d->derivedBudget(), {bytes}, "in flight");
+    ASSERT_EQ(q->state(), ProductState::Empty) << q->refusal();
+    const Busy busy = submitBusy(*d, *write, 1u << 16, 2000);
+    ASSERT_NE(busy.serial, 0u);
+    q.reset();
+    ASSERT_TRUE(d->reclaim());
+    d->wait(busy.serial);
+    const auto until = std::chrono::steady_clock::now() + std::chrono::seconds(2);
+    while (testkit::removalsHeld(*d) && std::chrono::steady_clock::now() < until)
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "held after the submission in flight at its removal completed";
+    std::printf("[gpu-battery] %s: memory dropped was released with no later submission\n", testkit::executor().c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// Memory dropped while work is in flight is answered held through the core's protocol (BackendImpl::free's serial),
+// not freed at once: the core counts it freed, and calls whoever waits for room, only once that work has ended and the
+// memory is released (Metal: its residency removal is parked until then, item G). The order is fixed whatever the
+// GPU's speed: a first submission's hook holds the delivering thread, so a second one stays unended to the backend
+// while the product is dropped and the reclaim step runs.
+TEST(Budget, MemoryDroppedUnderWorkInFlightIsHeldUntilItEndsThenAWaiterIsCalled) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's reclaim calls are the steps
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    struct Hold {
+        std::mutex m;
+        std::condition_variable cv;
+        bool in = false, let = false;
+        void open() {
+            std::lock_guard<std::mutex> l(m);
+            let = true;
+            cv.notify_all();
+        }
+    };
+    auto hold = std::make_shared<Hold>();
+    struct Let {  // a failed assertion returns early: the hold goes then too, so the device can drain
+        std::shared_ptr<Hold> h;
+        ~Let() { h->open(); }
+    } let{hold};
+    const ComponentDesc bytes{SlotKind::Bytes, 16ull << 20, {}, "dropped"};
+    auto p = d->product(d->derivedBudget(), {bytes}, "under work in flight");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
+        std::unique_lock<std::mutex> l(hold->m);
+        hold->in = true;
+        hold->cv.notify_all();
+        hold->cv.wait(l, [&] { return hold->let; });
+    });
+    ASSERT_NE(first.serial, 0u);
+    {
+        std::unique_lock<std::mutex> l(hold->m);
+        ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; })) << "the hook never ran";
+    }
+    const Busy second = submitBusy(*d, *write, 1u << 12, 10);  // unended to the backend while the first is held
+    ASSERT_NE(second.serial, 0u);
+    const uint64_t retired0 = testkit::reclaim(*d).retired;
+    p.reset();
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_GT(testkit::reclaim(*d).retired, retired0) << "dropped under work in flight, and counted freed at once";
+    EXPECT_GT(testkit::removalsHeld(*d), 0u);
+    std::atomic<bool> called{false};
+    d->derivedBudget().whenRoom(d->derivedBudget().roomEpoch(), [&called] { called = true; });
+    EXPECT_FALSE(called.load()) << "a waiter was called while the memory was still held";
+    hold->open();
+    d->wait(second.serial);
+    ASSERT_TRUE(d->reclaim());
+    EXPECT_LE(testkit::reclaim(*d).retired, retired0) << "held after the work in flight at its drop ended";
+    EXPECT_EQ(testkit::removalsHeld(*d), 0u);
+    EXPECT_TRUE(called.load()) << "the waiter for the dropped bytes was not called once they were freed";
+    std::printf("[gpu-battery] %s: memory dropped under work in flight was held until it ended, then a waiter was "
+                "called\n", testkit::executor().c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A held texture's free is known by its allocation, not by the C++ wrapper its first free destroys (D7): a texture made
+// after that free may get the same wrapper address, and its own free must remove it, not be taken for the first one's
+// answer. Each round: texture A dropped under work in flight (held), that work ended, then texture B of another size
+// made and dropped at the idle point before the step that asks A again. B's free must release B there and then (its
+// driver release counted), and once A is asked again nothing stays held. Red only in a round where the allocator gives
+// B A's old wrapper address, which reuse of a just-freed block of the same size makes likely within the rounds.
+TEST(Budget, AHeldTexturesFreeIsNotTakenForALaterTextureMadeAtItsWrappersAddress) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the case's reclaim calls are the steps
+    PLD_GPU_OPEN(d, o);
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << "Metal's residency removals (item G): the Metal backend only, not the trace device of its class";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    TextureDesc ta, tb;
+    ta.format = tb.format = Format::RGBA8Unorm, ta.usage = tb.usage = kTexSampled;
+    ta.width = ta.height = 64, tb.width = tb.height = 32;
+    constexpr uint32_t kRounds = 24;
+    for (uint32_t round = 0; round < kRounds; ++round) {
+        auto a = d->allocateTexture(d->residentBudget(), ta, "A");
+        ASSERT_EQ(a->state(), RangeState::Allocated) << a->refusal();
+        {
+            struct Hold {
+                std::mutex m;
+                std::condition_variable cv;
+                bool in = false, let = false;
+                void open() {
+                    std::lock_guard<std::mutex> l(m);
+                    let = true;
+                    cv.notify_all();
+                }
+            };
+            auto hold = std::make_shared<Hold>();
+            struct Let {
+                std::shared_ptr<Hold> h;
+                ~Let() { h->open(); }
+            } let{hold};
+            const Busy first = submitBusy(*d, *write, 1u << 12, 10, [hold](SegmentEvent&) {
+                std::unique_lock<std::mutex> l(hold->m);
+                hold->in = true;
+                hold->cv.notify_all();
+                hold->cv.wait(l, [&] { return hold->let; });
+            });
+            ASSERT_NE(first.serial, 0u);
+            {
+                std::unique_lock<std::mutex> l(hold->m);
+                ASSERT_TRUE(hold->cv.wait_for(l, std::chrono::seconds(10), [&] { return hold->in; }));
+            }
+            const Busy second = submitBusy(*d, *write, 1u << 12, 10);
+            ASSERT_NE(second.serial, 0u);
+            a.reset();
+            ASSERT_TRUE(d->reclaim());
+            ASSERT_GT(testkit::removalsHeld(*d), 0u) << "round " << round << ": A was not held";
+            hold->open();
+            d->wait(second.serial);
+        }
+        ASSERT_EQ(testkit::reclaim(*d).framesInFlight, 0u) << "round " << round << ": not at an idle point";
+        testkit::resetDriverCounts();
+        auto b = d->allocateTexture(d->residentBudget(), tb, "B");
+        ASSERT_EQ(b->state(), RangeState::Allocated) << b->refusal();
+        b.reset();  // at an idle point: freed at once
+        const testkit::DriverCounts c = testkit::driverCounts();
+        uint64_t releasedTextures = 0;
+        for (size_t r = 0; r < testkit::kRoles; ++r)
+            releasedTextures += c.releasedOf[size_t(testkit::DriverClass::Texture)][r];
+        EXPECT_GE(releasedTextures, 1u) << "round " << round << ": B's free was answered as A's, and B not released";
+        ASSERT_TRUE(d->reclaim());  // A asked again
+        EXPECT_EQ(testkit::removalsHeld(*d), 0u) << "round " << round;
+        if (::testing::Test::HasFailure()) break;
+    }
+    std::printf("[gpu-battery] %s: %u rounds of a held texture's free beside a later texture's\n",
+                testkit::executor().c_str(), kRounds);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+}  // namespace
+}  // namespace palladion::gpu::battery

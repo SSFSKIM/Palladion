@@ -5,8 +5,11 @@
 #pragma once
 
 #include "derive.h"
+#include "watchdog.h"
 
+#include <atomic>
 #include <condition_variable>
+#include <functional>
 #include <optional>
 #include <span>
 #include <deque>
@@ -21,6 +24,157 @@ namespace palladion::gpu::detail {
 // Every piece of memory a slot, a stream region, a staging copy or a product component takes is rounded up to this.
 constexpr uint64_t kAlign = 256;
 inline uint64_t alignUp(uint64_t x) { return (x + kAlign - 1) & ~(kAlign - 1); }
+
+// The frame pool (gpu.h, "Release"): the memory frames take is made in chunks, one per kind a reservation names and one
+// per growth that needs a new one, and a finished frame's chunks go back to the pool of its budget's root, not to the
+// device. Only the reclaim step frees them (core.cpp).
+namespace framepool {
+// A chunk of at most this size is made at its exact size (256-byte aligned); a larger one is rounded up to one of
+// kSizesPerDoubling sizes per doubling, at most 12.5% over, so that frames whose estimates differ slightly take the
+// same chunks and a steady loop makes none.
+inline constexpr uint64_t kExactUpTo = uint64_t(1) << 20;
+inline constexpr uint64_t kSizesPerDoubling = 8;
+// At an idle point the reclaim step trims each pool (a root's idle chunks; idle staging and kept ranges) to this many
+// bytes, the most recently used staying.
+inline constexpr uint64_t kFloorBytes = uint64_t(16) << 20;
+// The size of the chunk a part of `bytes` takes.
+inline uint64_t chunkSize(uint64_t bytes) {
+    const uint64_t b = alignUp(bytes);
+    if (b <= kExactUpTo) return b;
+    uint64_t top = uint64_t(1) << 63;
+    while (!(b & top)) top >>= 1;
+    const uint64_t step = top / kSizesPerDoubling;
+    return (b + step - 1) / step * step;
+}
+}  // namespace framepool
+
+// What the frame pool holds, for tests (trace.h, testkit.h): every chunk it made and has not freed, lent to frames or
+// idle. The pool never holds more than its budget's root limit.
+struct FramePoolStats {
+    uint64_t chunks = 0, bytes = 0;          // held: lent to frames, and idle
+    uint64_t idleChunks = 0, idleBytes = 0;  // held by no frame
+    uint64_t made = 0, freed = 0;            // chunks the backend was asked for, and given back, since the device opened
+    uint64_t reused = 0;                     // chunks a frame took from the idle ones
+    uint64_t limit = 0;                      // the root budget's limit
+    uint64_t textureMade = 0, textureFreed = 0;  // of made and freed, the chunks of texture memory (heaps on Metal)
+};
+
+// Delivered completions (gpu.h, Device::wait): the whole Completion of the last kWindow serials, in a ring made once,
+// and the failures (Failed or Invalidated) among the last kFailures of them, in another; an older serial that is no
+// retained failure completed, unless it is at or below the newest failure the second ring dropped.
+namespace completions {
+inline constexpr uint64_t kWindow = 4096;
+inline constexpr uint64_t kFailures = 4096;
+}  // namespace completions
+
+struct CompletionStats {
+    uint64_t held = 0;          // whole completions held (at most kWindow)
+    uint64_t capacity = 0;      // the window's slots, made once
+    uint64_t failuresHeld = 0;  // failures retained (at most kFailures)
+    Serial forgotten = 0;       // a serial at or below it, and past the window, is SerialForgotten
+};
+
+// ---------------------------------------------------------------------------------------------------------------------
+// Thread roles and driver calls (the plan's NX3 Budget, "A steady frame frees nothing and creates nothing")
+// ---------------------------------------------------------------------------------------------------------------------
+
+// What a thread is doing when it calls the backend: set by the device's entry points for the call's length (nested
+// calls take the inner role), Other outside them. Recording, Committing, Submitting and Delivering are a frame's path:
+// no thread in one of them frees device memory or destroys a driver object while a frame is in flight, and in a steady
+// loop none of them (nor Admitting) makes one.
+enum class Role : uint8_t { Other, Admitting, Recording, Committing, Submitting, Delivering, Reclaiming };
+inline constexpr size_t kRoles = 7;
+Role role();
+class RoleScope {
+public:
+    explicit RoleScope(Role r);
+    ~RoleScope();
+    RoleScope(const RoleScope&) = delete;
+    RoleScope& operator=(const RoleScope&) = delete;
+
+private:
+    Role prev_;
+};
+inline bool framePath(Role r) {
+    return r == Role::Recording || r == Role::Committing || r == Role::Submitting || r == Role::Delivering;
+}
+
+// Every backend call that makes a driver object or allocates device memory (Made), destroys one or frees memory
+// (Released), or changes or commits Metal's residency set (Residency), counted by the calling thread's role,
+// process-wide (the trace device counts the core's calls into it: it has no driver).
+// Each call names the class of what it makes or releases (testkit.h, DriverClass: the same values); a residency call
+// is ResidencySet's. countEncoder: Metal's encoders begun, by role (the validation layer's tables are one an encoder).
+enum class DriverOp : uint8_t { Made, Released, Residency };
+enum class DriverClass : uint8_t {
+    Memory, Buffer, Texture, TextureView, CommandBuffer, CommandPool, ArgumentTable, ValidationArgumentTable, PushChunk,
+    QueryPool, ResidencySet, ValidationCommandBuffer,
+};
+inline constexpr size_t kDriverClasses = 12;
+static_assert(size_t(DriverClass::ValidationCommandBuffer) + 1 == kDriverClasses, "kDriverClasses counts every class");
+void countDriver(DriverOp, DriverClass, uint64_t n = 1);
+void countEncoder();
+struct DriverCounts {
+    uint64_t made[kRoles] = {}, released[kRoles] = {}, residency[kRoles] = {};
+    uint64_t madeOf[kDriverClasses][kRoles] = {}, releasedOf[kDriverClasses][kRoles] = {};
+    uint64_t encoders[kRoles] = {};
+};
+DriverCounts driverCounts();
+// The layer's own locks this thread holds now (the device's, a recording's pins and bump state, the submitters'): zero
+// inside every callback the layer runs and every target it destroys (tests).
+uint32_t layerLocksHeld();
+void resetDriverCounts();
+const char* roleName(Role);
+
+// The reclaim step's account (core.cpp, reclaim): its runs, the frees it made to relieve pressure (zero in a steady
+// loop), what waits for it, and the staging pool.
+struct ReclaimStats {
+    uint64_t runs = 0, pressureFrees = 0, idleFrees = 0;
+    uint64_t retired = 0;                                 // objects on the retire list
+    uint64_t keptImages = 0;                              // images kept placed in idle or lent chunks
+    uint64_t stagingBytes = 0, stagingIdleBytes = 0;      // the staging pool: held, and held by no copy
+    uint64_t stagingMade = 0, stagingReused = 0;
+    uint32_t framesInFlight = 0;
+};
+
+// What the pipelined-rate row prints beside the fps (P3), process-wide since the last reset (resetInstruments):
+//  - the CPU time inside Device::submit, and inside the backend's queue submission alone;
+//  - waits for a device lock (the device's, a recording's pins) by the waiting thread's role, and their time;
+//  - the delivering thread's account: from a submission's end reaching the core (Core::backendFinished) to its
+//    delivery, the delay serial order adds (an earlier submission's hook still running), and the hooks' own time;
+//  - admissions, and those that said "wait".
+struct Instruments {
+    uint64_t submits = 0, submitNs = 0, submitMaxNs = 0, backendSubmitNs = 0;
+    uint64_t lockWaits[kRoles] = {}, lockWaitNs[kRoles] = {};
+    uint64_t endedOnHost = 0;  // deliveries whose backend reported the host time the device ended them
+    uint64_t delivered = 0, finishToDeliveryNs = 0, finishToDeliveryMaxNs = 0;
+    uint64_t delayedBehindEarlier = 0;  // delivered later than its end because an earlier one was still delivering
+    uint64_t heldBehindEarlierNs = 0, heldBehindEarlierMaxNs = 0;  // how long, summed and at most
+    uint64_t hooks = 0, hookNs = 0, hookMaxNs = 0;
+    uint64_t admissions = 0, admissionsWaited = 0;
+    // Entries of the device's lists walked over under its lock (waiting frames, a frame's recordings, budgets woken):
+    // what a hold's work grows with, beyond what its call touches.
+    uint64_t walkVisits = 0;
+    uint64_t recordLockWaits = 0, recordLockWaitNs = 0;  // the device's lock, waited for inside Device::record
+    uint64_t submitLockWaits = 0, submitLockWaitNs = 0;  // the submitters' lock, waited for
+    uint64_t lockHoldMaxNs = 0;                          // the longest single hold of the device's lock (timed arm)
+    bool holdsTimed = false;                             // whether holds are being timed now (timeLockHolds)
+};
+Instruments instruments();
+void resetInstruments();
+// The instrumented arm: each outermost hold of a device's lock is timed (Instruments::lockHoldMaxNs). Off by default,
+// and off on a timed arm: the clock is read only while it is on.
+void timeLockHolds(bool on);
+// Metal: how long the completion thread's wait for a submission's commit feedback held it (and so the frame's memory)
+// after its shared event had signalled. Zero elsewhere.
+struct FeedbackHold {
+    uint64_t count = 0, ns = 0, maxNs = 0;
+};
+
+// Metal's residency set, for M3's first mini run: each commit timed (wall clock), with the allocations it added and
+// removed. Zero elsewhere.
+struct ResidencyStats {
+    uint64_t commits = 0, ns = 0, maxNs = 0, added = 0, removed = 0;
+};
 
 // ---------------------------------------------------------------------------------------------------------------------
 // What a backend provides
@@ -82,6 +236,10 @@ struct PassOpen {
     // Render (and a Native render pass): attachments and the render area (width 0: the whole target).
     std::vector<AttachmentView> attachments;
     RenderArea area;
+    // Render: the pass suspends at its end (the next list resumes it), or resumes the previous list's suspended pass
+    // (detail::continueRenderPass, a test-only hook): the backend begins it with the API's suspending or resuming
+    // option, and nothing is recorded between the two.
+    bool suspending = false, resuming = false;
     Encoder nativeEncoder = Encoder::None;  // Native: the encoder kind its uses imply
     // Copy: from `src` at srcOffset to `dst` at dstOffset, `size` bytes (texture copies: level `level`, rows of
     // `bytesPerRow`). Fill: `size` bytes of `dst` at dstOffset, of the 32-bit `value`.
@@ -96,6 +254,8 @@ struct PassOpen {
 class NativeList {
 public:
     virtual ~NativeList() = default;
+    // A pass the backend cannot open (a driver refused what it needs, not a lost device) is noted (noteRefusal) and
+    // left unbegun; the core refuses the recording.
     virtual void open(const PassOpen&) = 0;
     virtual void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) = 0;
     virtual void dispatchIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
@@ -128,6 +288,14 @@ struct SegmentRec {
     std::vector<std::shared_ptr<NativeList>> native;  // per list: its native recording (null on the trace device)
 };
 
+// A staged copy recorded into a command buffer of its own at Staged::commit, on the caller's thread (NX3): a submission
+// only attaches it, ahead of every segment. It gives its command buffer back when the last reference goes (after the
+// submission that carried it has ended, or at once if none did).
+class NativeUpload {
+public:
+    virtual ~NativeUpload() = default;
+};
+
 struct SubmissionRec {
     Serial serial = 0;
     uint32_t queue = 0;  // 0: main; 1: transfer
@@ -136,6 +304,9 @@ struct SubmissionRec {
     // into `uploads`, then the upload dependency). Transfer queue: the copies alone.
     std::vector<Command> head;
     std::vector<UploadRec> uploads;
+    // Main queue: the copies as recorded at commit (backends that record them), in order, which a backend attaches
+    // ahead of every segment in place of recording the head's copies and dependency.
+    std::vector<std::shared_ptr<NativeUpload>> nativeUploads;
     // Transfer-queue submissions this one waits for (Vulkan), each at the stages that wait (the layer's stage bits; a
     // backend records them as the wait's stage mask).
     struct Wait {
@@ -152,6 +323,11 @@ class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
     virtual DeviceFacts facts() const = 0;
+    // True only for the trace device's backend, which runs no kernel (detail::waiveIndirectHangRule).
+    virtual bool runsNoKernel() const { return false; }
+    // Whether it begins a render pass suspending or resuming (PassOpen::suspending, ::resuming; detail::
+    // continueRenderPass): Vulkan's dynamic rendering and Metal 4 can; the trace device models it.
+    virtual bool suspendsRenderPasses() const { return false; }
     // False when the device refuses the memory (a refusal after admission: the caller reports it by name). An arena
     // of MemKind::Textures is memory that textures are placed in (placeTexture).
     virtual bool allocate(MemKind, uint64_t bytes, Allocation& out) = 0;
@@ -160,7 +336,42 @@ public:
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
     }
-    virtual void free(const Allocation&) = 0;
+    // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
+    // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
+    // needs it and nothing was freed: the serial after whose delivery it may be asked again (Vulkan: an image the head
+    // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
+    // step of the backend's, so no submission can come to name it in between.
+    virtual Serial free(const Allocation&) = 0;
+    // Bytes of device memory the backend has actually released, moved where the release happens (a free answered 0
+    // that releases at once; Metal: a removal parked in the residency set, when it is released), by releasedHere. A
+    // backend that does not move it (countsReleases false) has the core count a free answered 0 as released.
+    std::atomic<uint64_t> released{0};
+    // A release, counted on the thread that made it as well: that thread publishes it to the core's waiters as it
+    // takes the core's lock next (DeviceImpl::noteReleases: the reclaim step, a retire's free, a submission's end),
+    // so a waiter it answers is called there and not on another thread that happened to take the lock first.
+    void releasedHere(uint64_t bytes) {
+        released.fetch_add(bytes, std::memory_order_release);
+        if (tlReleased.backend != this) tlReleased = TlReleased{this, 0};
+        tlReleased.bytes += bytes;
+    }
+    // This thread's releases on this backend not yet published (taken: zeroed).
+    uint64_t takeReleasedHere() {
+        if (tlReleased.backend != this) return 0;
+        const uint64_t b = tlReleased.bytes;
+        tlReleased = TlReleased{nullptr, 0};
+        return b;
+    }
+    struct TlReleased {
+        const BackendImpl* backend;
+        uint64_t bytes;
+    };
+    static inline thread_local TlReleased tlReleased{nullptr, 0};
+    virtual bool countsReleases() const { return false; }
+    // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
+    // freed buffer leaves only then). Only the reclaim step calls it.
+    virtual void reclaim() {}
+    virtual ResidencyStats residencyStats() const { return {}; }
+    virtual FeedbackHold feedbackHold() const { return {}; }
     // A texture placed in an arena of MemKind::Textures: its size and alignment there.
     virtual TextureFootprint footprint(const TextureDesc& d) { return {textureBytes(d), 1}; }
     // Makes the texture object of a texture slot placed at `offset` of `arena` (arena.id 0: a transient texture with no
@@ -168,10 +379,16 @@ public:
     virtual uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) {
         return (arena.id << 32) + offset + 1;
     }
-    virtual void unplaceTexture(uint64_t) {}
+    virtual Serial unplaceTexture(uint64_t) { return 0; }  // answers as free does
+    // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
+    // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
+    // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
+    virtual void reuseTexture(uint64_t) {}
     // The table entry of a resident texture (TableIndex: the Vulkan descriptor index; on Metal an entry of the layer's
-    // table of resource ids), released when the texture's memory is.
-    virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
+    // table of resource ids), released when the texture's memory is. Called outside the core's lock, from any thread
+    // allocating a resident texture at once with others: a backend hands each entry out once (under its own lock, or
+    // atomically). kNoTableIndex: none left (a full table), and the core refuses the texture.
+    virtual TableIndex tableEntry(const Allocation&) { return tableNext_.fetch_add(1, std::memory_order_relaxed); }
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
@@ -187,23 +404,66 @@ public:
         FailSubmission,        // the next submission is reported failed by the device (its verdict, counted)
         LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
         DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
+        LoseDevice,            // the device is lost as the next submission completes: the loss path
+        LoseDeviceUnknownResult,  // as LoseDevice, learned from a wait failing with a result not named (Vulkan only)
+        RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
+        DropSubmission,           // the trace device: the next submit returns without taking its submission (the
+                                  // core's take check; not in testkit.h, a defect no real backend has)
+        ThrowSubmission,          // the trace device, Metal and Vulkan: the next submit throws before taking its
+                                  // submission, before any commit (a submit that throws ends the process; not in
+                                  // testkit.h)
+        ThrowSubmissionAfterCommit,  // Metal: the next submit throws after its commits, before their completion signal
+        LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
+        LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
+                          // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
+        FailTextureView,  // Vulkan: the next view creation, a texture's or a render pass's attachment's, fails as a
+                          // driver out of memory would (the texture, or the recording, is refused; not in testkit.h)
     };
+    // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
+    // is refused (and warned of, -Wswitch) until a backend names it.
     virtual bool armNext(Hook) { return false; }
+    // The instrumented arm's: from now on, report the host time the device ended each submission (backendFinished's
+    // hostEndNs) from an observer that is not the delivering thread, so the time is right while a hook runs. A backend
+    // that reports it always (Metal's commit feedback, a running trace device) does nothing here.
+    virtual void observeDeviceEnds() {}
+    // Metal: the observer's stamp less the backend's own end time, per submission both timed (ns, signed; the last
+    // 65,536): how late a wait-only observer's wake is, the figure Vulkan's observer cannot measure. Empty elsewhere.
+    virtual std::vector<int64_t> observerLateness() const { return {}; }
     virtual uint64_t fullBarriers() const { return 0; }  // full dependencies recorded (Oracle's; none under Derived)
     virtual uint64_t bufferAddress(uint64_t) { return 0; }  // the API's address of a buffer object
     virtual std::string manifest() const { return "{}"; }  // the capability manifest (JSON)
     struct CacheStats {
         uint64_t hits = 0, misses = 0;
+        uint64_t frontEnds = 0, frontEndNs = 0;
+        uint64_t hitBuilds = 0, hitBuildNs = 0, missBuilds = 0, missBuildNs = 0;
+        uint64_t archiveLookups = 0, archiveLookupNs = 0;
+        uint64_t driverNs = 0;
     };
     virtual CacheStats cacheStats() const { return {}; }
     virtual const void* nativeHandles() const { return nullptr; }  // Vulkan: a VulkanHandles (testkit.h)
+    // Records a staged copy (`lowered`: the copy as Command::Upload with `pass` 0, then its dependency) into a command
+    // buffer of its own, on the calling thread (Staged::commit), concurrently with any other call. Null: the backend
+    // records the head's copies at submit (the trace device).
+    virtual std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) {
+        (void)lowered;
+        return nullptr;
+    }
     // Metal: a recent completed submission's commits, each its GPU start and end in host seconds (its feedback).
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
     // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
     virtual uint64_t submissionTimingWork() const { return 0; }
+    // Objects removed from the residency set and still held by the backend (Metal, item G; testkit.h).
+    virtual uint64_t removalsHeld() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
-    // Records and commits a submission; never blocks. Reports its end through Core::backendFinished.
+    // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
+    // pMessageIdName; empty elsewhere): the error's text stays as the driver gave it, its id a field beside it.
+    virtual std::vector<std::string> validationErrorIds() const { return {}; }
+    // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
+    // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
+    // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread). Before it
+    // returns it has taken the submission, on every path that returns: it stores the serial in
+    // lastSubmitted, on the calling thread, and the core checks that it did as submit returns.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
@@ -216,9 +476,14 @@ public:
     virtual uint64_t timestamp(Serial, uint32_t pass) = 0;
 
     Core* core = nullptr;
+    // The last serial the backend took (submit, above): written only by submit, on the submitting thread, so it only
+    // grows, and a completion, however fast, never moves it. The core reads it on the same thread as submit returns.
+    std::atomic<Serial> lastSubmitted{0};
+    // Stored by the core as it makes and delivers submissions; read by the backend's watchdog with no lock (DeliveryWatch).
+    DeliveryProgress delivery;
 
 private:
-    TableIndex tableNext_ = 0;
+    std::atomic<TableIndex> tableNext_{0};
 };
 
 // Why a device with these options is not made before any backend opens (a mutation outside the battery's script), or
@@ -239,19 +504,40 @@ public:
     virtual ~Core() = default;
     // A submission ended on the GPU: failed with the device's verdict (`what`, counted as one error), or cleanly, when
     // a non-empty `what` is still an error counted against it (a timestamp the device did not write). Its GPU start
-    // and end in nanoseconds where the device timed it (0: unknown).
+    // and end in nanoseconds where the device timed it (0: unknown). `hostEndNs`: when the device ended it, on the
+    // steady clock, where the backend knows (Metal's commit feedback; a running trace device; 0: unknown), so that the
+    // delivering thread's account (Instruments) counts from the end, not from when the completion thread got to it. One
+    // call per completion, so a completion takes the device's lock once.
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
-                                 uint64_t gpuEndNs = 0) = 0;
-    // The device is lost: every outstanding submission fails (Vulkan's lost device).
-    virtual void backendLost(const std::string& what) = 0;
+                                 uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
     // A backend or validation error: counted against the submission this thread is making, else the recording whose
     // list this thread is recording, else every outstanding submission (and the next one if none is).
     virtual void raise(const std::string& what) = 0;
     // An encoder surface of these planes in memory the backend allocates (the trace device's; M5's testing::surfaces).
-    virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label) = 0;
+    // `ticket`: set on a refusal, what its caller passes to the surface budget's whenRoom.
+    virtual std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label, uint64_t* ticket = nullptr) = 0;
     // The CPU's view of a frame-local, product or surface slot of a recording (mapped memory; the trace device's
     // memory is all mapped): where a test writes what the GPU would have.
     virtual std::span<std::byte> slotBytes(Recording&, uint32_t slot) = 0;
+    // The frame pool of the frame budget's root.
+    virtual FramePoolStats framePool() const = 0;
+    virtual CompletionStats completions() const = 0;
+    virtual ReclaimStats reclaimStats() const = 0;
+    // For tests (testkit::park): a thread that reaches an armed point stays there until the point is released. The
+    // backend's queue submission (just before BackendImpl::submit) and the device allocation of a new pool chunk; the
+    // backend's pipeline creation (just before BackendImpl::computePipeline or ::renderPipeline), where only the first
+    // thread to arrive is held: its test needs a second creation to pass the same point while the first is held. The
+    // gap in Core::backendFinished between marking a submission finished and pumping its delivery, where another
+    // deliverer (mark, another completion) may take the delivery. The other points hold every arrival.
+    // Create: before a creation's driver call; Made: after it (refused or made), before the lock is taken again.
+    // Freed: the reclaim step's frees made, before it takes the lock again. Driven: a creation's driver call returned,
+    // before the core counts what it made.
+    enum class ParkPoint : uint8_t { Submission, Growth, Delivery, PipelineCreate, Finished, Commit, Pin, Create, Made, Freed, Driven };
+    virtual void armPark(ParkPoint) = 0;
+    // Armed for `holds` arrivals past the first `skip` (each held until releasePark, which re-arms for the next).
+    virtual void armParkFor(ParkPoint, uint32_t holds, uint32_t skip) = 0;
+    virtual bool waitParked(ParkPoint, uint32_t ms) = 0;  // a thread is held there
+    virtual void releasePark(ParkPoint) = 0;              // it goes on, as does any later arrival
 };
 
 // The device's core, for its backend and for tests.
@@ -262,10 +548,58 @@ BackendImpl& backendOf(Device&);
 size_t trackedByteWrites(Recording&);
 // Testing: credits past what a budget had charged (a core bug; a build with assertions aborts at the first).
 uint64_t budgetUnderruns(Device&);
+// A backend's reason for refusing what the calling thread asked it to make (an allocation, a texture), noted on that
+// thread before it answers false; the core takes it into the refusal's text.
+void noteRefusal(std::string why);
+std::string takeRefusal();
+// Testing: the readers of carried slots a frame retains (its kept slots' and its live recordings' bindings').
+size_t retainedReaders(Frame&);
 // Testing: how many credits that made room this thread has made, on any device.
 uint64_t creditsOnThisThread();
 // Testing: whether any thread holds the device's lock (no callback of the layer runs under it), asked from another
 // thread.
 bool deviceLockHeld(Device&);
+// Testing, for the symbolic checker's witnesses alone (tests/symcheck_test.cpp): a mutated device records a use at
+// kStageIndirect of a slot a pass writes, which the hang rule refuses (gpu.h, Mutation), so that the checker can judge
+// what the mutation drops on the way to it. Only on a trace device, which runs no kernel: on any other device it ends
+// the process by name.
+void waiveIndirectHangRule(Device&);
+// Testing, for the life-cycle check's comparison run alone (tests/lifecycle_test.cpp): off, a reader bound to a product
+// generation the product's state marks Failed is no longer empty at submit unless that generation was replaced or its
+// last write is known bad, so it runs on the path a dependency found bad at completion takes.
+void setFailedGenerationEmpty(Device&, bool);
+
+// The encoder cost row's stand-in for a Native pass's own work (tests/battery/encoder_cost_test.cpp, which alone calls
+// it): the list's own dispatch of `p`, `groups` wide, recorded into the open Native pass `e`'s borrowed encoder exactly
+// as PassEncoder::dispatch records it (the pushed block bound through the list's table), and unchecked.
+void dispatchInNativePass(PassEncoder& e, Pipeline& p, const void* push, uint32_t pushBytes, uint32_t groups);
+
+// The encoder cost row's arm for a boundary inside a suspended render pass (tests/battery/encoder_cost_test.cpp; item
+// B.1 of the plan's M3, on the coordinator's four conditions): list `list`'s first pass resumes the render pass that
+// list `list - 1`'s last pass suspends, as one pass drawn from two command buffers. Called on a fresh recording,
+// before any of its lists opens a pass. Empty when accepted, else why not, by name: a device that cannot (or runs
+// Oracle, or is mutated), no list before it, the two lists in different segments, either pass not a Render pass,
+// different targets, a list resuming and suspending that is not one pass. Then the core refuses, by name, a
+// dependency that would be recorded between the two (what the instance orders itself, target writes before target
+// accesses, is dropped) when the resuming pass opens, and a resumption whose attachments or area differ from the
+// suspended pass's (the same pass: its load and clear are the instance's) at the segment's submit; nothing refused
+// reaches a driver's queue. Not part of gpu.h: the derivation and the list interface do not know it.
+std::string continueRenderPass(Recording&, uint32_t list);
+
+// testkit::hazardProof's run, which only it calls: `open` makes one device with `options` and the in-list mutation,
+// permitted without PALLADION_GPU_MUTATIONS for that one call on this thread; the run records and submits one fixed
+// graph on it (a fill of 4 KiB, then a copy of it to a Readback slot, in one list, their dependency dropped), waits,
+// and closes the device. No other graph runs on it and the device does not outlive the call.
+struct HazardRun {
+    bool opened = false;
+    std::string openError;       // !opened: why
+    Backend backend = Backend::Vulkan;  // the device's (its facts)
+    ValidationState validation;         // as the device reported it
+    uint64_t errors = 0;         // counted on the device by the run
+    std::string first;           // the first error's text (the submission's failure), if any
+    std::string firstId;         // the first validation error's message id, where the backend gives one
+};
+HazardRun runHazardProof(const DeviceOptions& options,
+                         const std::function<std::unique_ptr<Device>(const DeviceOptions&, std::string*)>& open);
 
 }  // namespace palladion::gpu::detail

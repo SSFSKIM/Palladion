@@ -9,8 +9,12 @@
 // indirect-argument stage is added; and assumption M5 is added for Metal.
 //
 // Its limits:
-// - It judges the dependencies as a backend records them (barriers, semaphore waits). Not whether a backend records
-//   what the layer emits faithfully, nor what a GPU does: that is the battery's and the differential generator's.
+// - It checks the derivation's commands as the trace device records them (barriers, semaphore waits; laid out by
+//   symcheck_test.cpp's harness). It does not check the backend's lowering of them into the driver's barrier calls
+//   (vkCmdPipelineBarrier2, Metal 4's barriers), nor what a GPU does: that is the battery's and the differential
+//   generator's.
+// - It does not check memory one pack reuses from an earlier pack: each harness starts fresh, and where one runs several
+//   packs it completes each before the next, while the battery keeps up to three submissions in flight.
 // - Assumptions, each marked where its rule is (sync_model.cpp):
 //   - V5: a submission the host has seen complete happens-before every later submission. The specifications state that
 //     for a fence; for a host query of a timeline semaphore (Vulkan) or of a shared event (Metal) they state nothing.
