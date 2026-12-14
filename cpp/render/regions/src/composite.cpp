@@ -113,9 +113,9 @@ void upload(const CpuContext& c) {
   else std::memset(c.stream[1].data(), 0, sizeof(U));
 }
 
-void record(RecordContext& c) {
-  const auto& a = c.region;
-  const Rect rect{a.x, a.y, a.x + a.width, a.y + a.height};
+// Local-only stress of the rectangle and batch paths, using the same
+// dispatch code and shaders, with the unsliced trial as a control.
+void dispatch(RecordContext& c, gpu::PassEncoder* e, Rect rect, U cap) {
   const auto& f = *static_cast<const CompositeFrame*>(c.frame);
   for (const auto& binding : c.uses)
     if (binding.size() > 1) throw std::runtime_error("motion composite received a split product");
@@ -124,12 +124,6 @@ void record(RecordContext& c) {
   // A full-width band takes a contiguous subrange of active tiles. A narrow
   // rectangle uses the inverse map, so it never visits tiles outside its box.
   const bool compact = f.local() && k && !last && rect.x0 == 0 && rect.x1 == c.width;
-  auto* e = c.open();
-  if (!e) return;
-  if (rect.empty()) {
-    e->end();
-    return;
-  }
   auto addr = [&](U use) { return c.uses[use].empty() ? 0 : e->address(c.uses[use][0]); };
   auto handle = [&](U use) { return c.uses[use].empty() ? 0 : e->handle(c.uses[use][0]); };
   Push p{};
@@ -167,7 +161,7 @@ void record(RecordContext& c) {
   if (f.local()) p.flags |= Local;
   auto* pipeline = c.pipelines[f.single_run() ? 1 : 0];
   if (compact) {
-    const U limit = c.device.facts().limits.maxDispatch[0];
+    const U limit = std::min(cap, c.device.facts().limits.maxDispatch[0]);
     const U cols = groups(c.width);
     const U count = cols * groups(c.height);
     const auto indices = f.tiles().subspan(count);
@@ -185,6 +179,29 @@ void record(RecordContext& c) {
     }
   } else {
     e->dispatch(pipeline, &p, sizeof p, groups(rect.x1) - rect.x0 / kGroup, groups(rect.y1) - rect.y0 / kGroup);
+  }
+}
+
+void record(RecordContext& c) {
+  auto* e = c.open();
+  if (!e) return;
+  const auto& a = c.region;
+  const U k = c.template_index;
+  const U bottom = a.y + a.height;
+  if (a.height == c.height) {
+    dispatch(c, e, {0, 0, a.width, a.height}, UINT32_MAX);
+  } else if (k == 2 || k == 4 || k == 6) {
+    // Dispatch one or two compact groups per batch. Step 6 is the sole
+    // contribution to the last column, at the end of the compact list.
+    dispatch(c, e, {0, a.y, a.width, bottom}, k == 4 ? 2 : 1);
+  } else {
+    // Cut inside workgroups, including through the mover; vary by step.
+    // One column on the ragged right edge is its own dispatch.
+    if (a.width != 65) throw std::logic_error("unexpected stress extent");
+    const U split = 5 + k;
+    dispatch(c, e, {64, a.y, a.width, bottom}, 1);
+    dispatch(c, e, {split, a.y, 64, bottom}, 1);
+    dispatch(c, e, {0, a.y, split, bottom}, 1);
   }
   e->end();
 }
