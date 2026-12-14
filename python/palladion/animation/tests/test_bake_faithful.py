@@ -20,6 +20,7 @@ import pytest
 from palladion import Add, AddUpdater, Dot, RemoveUpdater, ResumeUpdating, SuspendUpdating, VGroup, VMobject
 from palladion.animation import bake
 from palladion.animation.do import Do
+from palladion.animation.schedule import BODY_RESUME
 from palladion.animation.updaters import UpdaterRefused
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.theme import constants as C
@@ -887,7 +888,7 @@ def test_a_resume_after_an_instant_edit_is_not_one_call_with_the_frames_call_bef
         bake.record(s)
 
 
-def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir):
+def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_calling_items(pld_ir, trace):
     """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
     call stands at its own item, before the edit, so it reads d's x from before it (all the
     calling items' indices together straddled the edit, whose order was then not known). e reads
@@ -917,8 +918,21 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
     with bake.forced(s):
         got = baked(s)
     d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
-    assert len(calls) == 9  # the resume is the fifth: e's calls as Manim makes them
+    assert [c for c in trace if c[0] is e][4][1:] == (4, BODY_RESUME)  # the fifth call is frame 4's resume
     assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])]  # d's x before the edit
+
+
+@pytest.fixture
+def trace(monkeypatch):
+    """The bake's calls in the order it makes them: `(handle, frame, phase)` each."""
+    got, real = [], bake._Loop._calls
+
+    def _calls(self, calls, index, k, side):
+        got.extend((run.handle, k, c.phase) for run, c in calls)
+        return real(self, calls, index, k, side)
+
+    monkeypatch.setattr(bake._Loop, "_calls", _calls)
+    return got
 
 
 # -- a generator's seed: the call's own arguments over a partial's ------------------------------------
