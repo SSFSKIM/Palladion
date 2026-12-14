@@ -1018,6 +1018,33 @@ TEST(Verdict, AFailureInEachSegmentOfAThreeSegmentRecording) {
 
 // ---- Stage 7, in structure --------------------------------------------------------------------------------------
 
+// With time_each_dispatch (test-only), the surface's hand-off follows the closing stamp of its last writer's bracket, so
+// that interval holds the dispatch alone; the hand-off is still after the surface's last write.
+TEST(Stage7, UnderTimeEachDispatchTheHandOffFollowsTheLastWritersBracket) {
+  World w;
+  const ResolvedPreset pr = w.preset();
+  const Graph g = surface_graph(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
+  ctx.time_each_dispatch = true;
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  std::size_t handoffs = 0;
+  for (std::size_t k = 0; k < u.passes.size(); ++k) {
+    if (u.passes[k].kind != PassSite::Kind::HandOff) continue;
+    ++handoffs;
+    ASSERT_GE(k, 2u);
+    EXPECT_EQ(u.passes[k - 1].kind, PassSite::Kind::Timestamp) << in.instance->print();
+    EXPECT_EQ(u.passes[k - 2].kind, PassSite::Kind::Work) << in.instance->print();
+  }
+  EXPECT_EQ(handoffs, 1u);
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 TEST(Stage7, AnOverflowedFrameIsNotGivenAndItsRetryWritesTheSameSurface) {
   World w;
   const ResolvedPreset pr = w.preset();

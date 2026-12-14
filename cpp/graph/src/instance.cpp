@@ -1777,8 +1777,10 @@ class Build {
     // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write. On
     // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
     // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
-    // A run's passes are timed together: its stages' bands interleave.
+    // A run's passes are timed together: its stages' bands interleave. With time_each_dispatch (test-only), each
+    // dispatch (every pass but a Copy or a Fill) is bracketed on its own instead, so one interval is one estimate.
     std::vector<Pending> seq;
+    const bool each = ctx_.time_each_dispatch;
     const auto together = [&](std::size_t x, std::size_t y) {
       const std::int32_t rx = prog[x].site.run, ry = prog[y].site.run;
       return rx >= 0 || ry >= 0 ? rx == ry : work_of_pass[x] == work_of_pass[y];
@@ -1795,6 +1797,13 @@ class Build {
         t.label = "timestamp";
         seq.push_back(std::move(t));
       };
+      if (each) {
+        const bool dispatch = prog[i].decl.kind != gpu::PassKind::Copy && prog[i].decl.kind != gpu::PassKind::Fill;
+        if (dispatch) stamp();
+        seq.push_back(std::move(prog[i]));
+        if (dispatch) stamp();
+        continue;
+      }
       if (timed_ && first) stamp();
       seq.push_back(std::move(prog[i]));
       if (timed_ && last) stamp();
@@ -1809,6 +1818,9 @@ class Build {
           for (const gpu::UseDecl& use : seq[k].uses)
             if (writes(use.access) && std::find(planes.begin(), planes.end(), use.slot) != planes.end()) at = std::int64_t(k);
         if (at < 0) return "an encoder surface is bound and nothing writes it";
+        // A dispatch's own bracket closes before the hand-off, so its interval holds that dispatch alone.
+        const gpu::PassKind writer = seq[std::size_t(at)].decl.kind;
+        if (each && writer != gpu::PassKind::Copy && writer != gpu::PassKind::Fill) ++at;  // past its closing stamp
         Pending h;
         h.decl.kind = gpu::PassKind::HandOff;
         h.site.kind = PassSite::Kind::HandOff;

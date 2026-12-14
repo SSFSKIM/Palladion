@@ -1437,6 +1437,87 @@ TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
     if (ma->instance().answers[q].asked) EXPECT_EQ(ma->instance().answers[q].key, mb->instance().answers[q].key) << q;
 }
 
+// The brackets of a unit's Timestamp passes, as consecutive pairs: per pair, the Work passes between its two stamps.
+std::vector<std::vector<std::uint32_t>> brackets(const Unit& u) {
+  std::vector<std::vector<std::uint32_t>> out;
+  bool open = false;
+  for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+    if (u.passes[p].kind == PassSite::Kind::Timestamp) {
+      if (!open) out.emplace_back();
+      open = !open;
+    } else if (open && u.passes[p].kind == PassSite::Kind::Work) {
+      out.back().push_back(p);
+    }
+  }
+  EXPECT_FALSE(open) << "a bracket left open";
+  return out;
+}
+
+// graph-check's case (f) compares one dispatch's estimate with its measured time, so it needs a timestamp pair around
+// each dispatch: with InstanceContext::time_each_dispatch, t.list cut into four chunks gives four intervals of one
+// chunk each (and its combine one of its own); without it, `timed` brackets the node's five passes as one interval,
+// as it always has, and an instance with neither holds no timestamp.
+TEST(DispatchBound, TimeEachDispatchBracketsEveryChunkOnItsOwnAndTimedStillBracketsTheNode) {
+  Runs w;
+  const auto list_passes = [](const Made& m, const std::vector<std::uint32_t>& b) {
+    std::size_t n = 0;
+    for (std::uint32_t p : b) n += frame_unit(m).labels.passes[p].rfind("t.list#", 0) == 0;
+    return n;
+  };
+  // Off, under `timed`: today's one interval around the node.
+  const auto node = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}, {"timed", 1}});
+  ASSERT_TRUE(node->in.instance);
+  ASSERT_EQ(sites_of(frame_unit(*node), "t.list", 0).size(), 4u) << node->instance().print();
+  std::vector<std::vector<std::uint32_t>> b = brackets(frame_unit(*node));
+  std::size_t holding = 0;
+  for (const auto& x : b)
+    if (list_passes(*node, x)) {
+      ++holding;
+      EXPECT_EQ(x.size(), 5u) << "four chunks and the combine, together";
+    }
+  EXPECT_EQ(holding, 1u) << node->instance().print();
+  // Neither: no timestamp at all.
+  const auto plain = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}});
+  ASSERT_TRUE(plain->in.instance);
+  EXPECT_TRUE(brackets(frame_unit(*plain)).empty());
+  // On, with or without `timed`: one interval per dispatch, each holding that dispatch alone.
+  for (const std::uint64_t timed : {0u, 1u}) {
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}}), {{"dispatch_ns", 330'000}, {"timed", timed}});
+    m->ctx.time_each_dispatch = true;
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    b = brackets(u);
+    std::size_t chunks = 0, combines = 0, work = 0;
+    for (const auto& x : b) {
+      ASSERT_EQ(x.size(), 1u) << "timed " << timed << ": a bracket of one dispatch\n" << m->instance().print();
+      if (list_passes(*m, x)) (u.passes[x[0]].tmpl == 0 ? chunks : combines) += 1;
+    }
+    for (std::size_t p = 0; p < u.passes.size(); ++p)
+      work += u.passes[p].kind == PassSite::Kind::Work && u.graph.passes[p].kind != gpu::PassKind::Copy &&
+              u.graph.passes[p].kind != gpu::PassKind::Fill;
+    EXPECT_EQ(chunks, 4u) << "timed " << timed;
+    EXPECT_EQ(combines, 1u) << "timed " << timed;
+    EXPECT_EQ(b.size(), work) << "timed " << timed << ": every dispatch of the unit, t.fill's and t.encode's too";
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    // Recorded and completed on the trace device, each pair gives an interval.
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    EXPECT_EQ(all_completed(out), "");
+    const gpu::Recording& rec = *run.recordings.back();
+    std::size_t intervals = 0;
+    for (std::uint32_t p = 0; p + 2 < u.passes.size(); ++p)
+      if (u.passes[p].kind == PassSite::Kind::Timestamp && u.passes[p + 2].kind == PassSite::Kind::Timestamp) {
+        const std::optional<std::uint64_t> a = rec.timestamp(p), z = rec.timestamp(p + 2);
+        intervals += a && z && *z > *a;
+      }
+    EXPECT_EQ(intervals, work) << "timed " << timed;
+    run.release();
+  }
+}
+
 // ---- Acceptance: today's graphs on apple_tile at the default bound ------------------------------------------------
 
 // Today's graphs over the stand-ins, at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound (8

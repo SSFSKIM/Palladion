@@ -36,7 +36,8 @@
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
-//     With `timed`, program order, with a timestamp before and after each node's passes.
+//     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
@@ -268,6 +269,11 @@ struct InstanceContext {
   gpu::Device* device = nullptr;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
+  /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
+  /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
+  /// plan, so no production path pays for it.
+  bool time_each_dispatch = false;
 };
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
