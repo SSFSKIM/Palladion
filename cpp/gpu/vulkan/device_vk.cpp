@@ -1439,8 +1439,12 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
         const VkResult vr =
             armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &t.view);
+        // A lost device ends the process here (as at the backend's other driver calls); any other failure refuses the
+        // texture by name.
+        if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "a texture view's creation failed");
         if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
             t.view = VK_NULL_HANDLE;  // never the failed call's output
+            noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
             countDriver(DriverOp::Released, DriverClass::TextureView);
             countDriver(DriverOp::Released, DriverClass::Texture);
             countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);

@@ -308,7 +308,8 @@ TEST(Errors, ATextureWhoseViewTheDeviceRefusesIsRefusedWhole) {
     const uint64_t usedBefore = d->residentBudget().used();
     auto refused = d->allocateTexture(d->residentBudget(), desc, "refused view");
     EXPECT_EQ(refused->state(), RangeState::Refused);
-    EXPECT_NE(refused->refusal().find("refused by the device"), std::string::npos) << refused->refusal();
+    EXPECT_NE(refused->refusal().find("refused by the device: its view (vkCreateImageView returned "), std::string::npos)
+        << refused->refusal();
     EXPECT_EQ(d->residentBudget().used(), usedBefore) << "the refused texture's charge was kept";
     auto made = d->allocateTexture(d->residentBudget(), desc, "after");
     EXPECT_EQ(made->state(), RangeState::Allocated) << made->refusal();

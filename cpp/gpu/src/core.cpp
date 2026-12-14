@@ -4685,8 +4685,10 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         r->charged = size;
     }
     Allocation a;
+    (void)takeRefusal();  // none left from an earlier call on this thread
     const bool made = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
     const TableIndex index = made ? backend_->tableEntry(a) : kNoTableIndex;
+    const std::string why = made ? std::string() : takeRefusal();
     DeviceLock l(m_);
     if (made && index != kNoTableIndex) {
         b->keepTemp();
@@ -4701,8 +4703,9 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         b->rollbackTemp(size);
         r->charged = 0;
         r->state_ = RangeState::Refused;
-        r->refusal_ = made ? "texture '" + r->label_ + "' refused: the device's resource table is full"
-                           : "refused by the device";
+        r->refusal_ = made          ? "texture '" + r->label_ + "' refused: the device's resource table is full"
+                      : why.empty() ? std::string("refused by the device")
+                                    : "refused by the device: " + why;
     }
     return r;
 }
@@ -5037,6 +5040,18 @@ size_t trackedByteWrites(Recording& r) {
     size_t n = 0;
     for (const auto& [slot, w] : ri.byteWrites) n += w.size();
     return n;
+}
+
+namespace {
+thread_local std::string tlRefusal;  // noteRefusal's, until the core takes it
+}  // namespace
+
+void noteRefusal(std::string why) {
+    tlRefusal = std::move(why);
+}
+
+std::string takeRefusal() {
+    return std::exchange(tlRefusal, {});
 }
 
 uint64_t budgetUnderruns(Device& d) {
