@@ -13,13 +13,17 @@ reads it can see earlier (`check`), and hands the wire's proof its animations. T
 fails closed: what it cannot classify counts as a change, and the read is refused at
 its own line.
 
-**What is served** (`servable`), else the read keeps the refusal it had: the read's own
-handle, alone (no member's points, no tip, no family-wide read on a handle with members),
-whose class reads through the kernel's own methods (`READS`), a constant path (a core
-`Path`, the kernel's own points, no dash) of one subpath of whole cubic curves, flat in
-its own coordinates (z = 0), read live (not `.animate`'s or `at_start`'s captured reads)
-through a view made from the handle as it stands, with no edit recorded on its view or
-an owner's view in the same step.
+**What is served** (`servable`), else the read keeps the refusal it had: a read the
+author calls itself (not one a method makes and folds more of the handle's state into, as
+a number line's `n2p` does), of the read's own handle, alone (no member's points, no tip,
+no family-wide read on a handle with members), whose class reads through the SDK's own
+implementations (`READS`, by identity), a constant path (a core `Path`, the kernel's own
+points, no dash) of one subpath of whole cubic curves each starting exactly where the
+last ends, flat in its own coordinates (z = 0), read live (not `.animate`'s or
+`at_start`'s captured reads) through a view made from the handle as it stands, with no
+edit recorded on its view or an owner's view in the same step. A timeline's
+`replaces()` resolve once per compile (`compile._resolve_replaces_once`), so the morphs
+this proof excludes are the ones presence applies.
 
 **What the wire's proof requires** of each node a served read took, in the tree written:
 
@@ -58,26 +62,46 @@ KEEPS_GEOMETRY = frozenset((
     "opacity", "visible", "z_index", "paint_rank", "stroke_scale",
     "fill_color", "fill_opacity", "stroke_color", "stroke_opacity", "stroke_width"))
 
-# Each read served, by the name the author calls: the implementations (`module.qualname`)
-# whose reads go only through the path's own points.
+# Each read served, by the name the author calls: the SDK's own implementations (functions,
+# a property's getter) whose reads go only through the path's own points, matched by
+# identity (`_implementations`: resolved at first use, since geometry and plot import this).
 READS = {
-    "get_start": ("palladion.mobject.placement.Placement.get_start", "palladion.geometry.arc.TipableVMobject.get_start",
-                  "palladion.plot.number_line.NumberLine.get_start"),
-    "get_end": ("palladion.mobject.placement.Placement.get_end", "palladion.geometry.arc.TipableVMobject.get_end",
-                "palladion.plot.number_line.NumberLine.get_end"),
-    "get_anchors": ("palladion.mobject.vmobject.VMobject.get_anchors",),
-    "get_start_anchors": ("palladion.mobject.vmobject.VMobject.get_start_anchors",),
-    "get_end_anchors": ("palladion.mobject.vmobject.VMobject.get_end_anchors",),
-    "get_anchors_and_handles": ("palladion.mobject.vmobject.VMobject.get_anchors_and_handles",),
-    "get_last_point": ("palladion.mobject.vmobject.VMobject.get_last_point",),
-    "get_nth_curve_points": ("palladion.mobject.vmobject.VMobject.get_nth_curve_points",),
-    "get_vertices": ("palladion.geometry.polygram.Polygram.get_vertices",),
-    "get_first_handle": ("palladion.geometry.arc.TipableVMobject.get_first_handle",),
-    "get_last_handle": ("palladion.geometry.arc.TipableVMobject.get_last_handle",),
-    "get_center_of_mass": ("palladion.mobject.placement.Placement.get_center_of_mass",),
-    "points": ("palladion.mobject.vmobject.VMobject.points",),
-    "point_from_proportion": ("palladion.mobject.vmobject.VMobject.point_from_proportion",),
+    "get_start": ("mobject.placement:Placement.get_start", "geometry.arc:TipableVMobject.get_start",
+                  "plot.number_line:NumberLine.get_start"),
+    "get_end": ("mobject.placement:Placement.get_end", "geometry.arc:TipableVMobject.get_end",
+                "plot.number_line:NumberLine.get_end"),
+    "get_anchors": ("mobject.vmobject:VMobject.get_anchors",),
+    "get_start_anchors": ("mobject.vmobject:VMobject.get_start_anchors",),
+    "get_end_anchors": ("mobject.vmobject:VMobject.get_end_anchors",),
+    "get_anchors_and_handles": ("mobject.vmobject:VMobject.get_anchors_and_handles",),
+    "get_last_point": ("mobject.vmobject:VMobject.get_last_point",),
+    "get_nth_curve_points": ("mobject.vmobject:VMobject.get_nth_curve_points",),
+    "get_vertices": ("geometry.polygram:Polygram.get_vertices",),
+    "get_first_handle": ("geometry.arc:TipableVMobject.get_first_handle",),
+    "get_last_handle": ("geometry.arc:TipableVMobject.get_last_handle",),
+    "get_center_of_mass": ("mobject.placement:Placement.get_center_of_mass",),
+    "points": ("mobject.vmobject:VMobject.points",),
+    "point_from_proportion": ("mobject.vmobject:VMobject.point_from_proportion",),
 }
+_RESOLVED: dict = {}
+
+
+def _implementations(method: str) -> tuple:
+    """The functions `READS` names for `method`, by identity."""
+    import importlib
+
+    got = _RESOLVED.get(method)
+    if got is None:
+        out = []
+        for name in READS.get(method, ()):
+            module, path = name.split(":")
+            cls_name, attr = path.split(".")
+            f = vars(getattr(importlib.import_module(f"palladion.{module}"), cls_name))[attr]
+            out.append(f.fget if isinstance(f, property) else f)
+        got = _RESOLVED[method] = tuple(out)
+    return got
+
+
 FAMILY_WIDE = frozenset(("get_center_of_mass",))  # served only on a handle with no members
 
 # node -> [Read]: what each served read took of the node, proved where the wire is written.
@@ -104,7 +128,12 @@ class _Reading:
     the handle it was called on, and what it served so far (kept only if it returns)."""
 
     def __init__(self, method: str, root):
+        from .handle import _authored_method
+
         self.method, self.site, self.root = method, X.call_site(), root
+        # the author called the read itself (not a method that reads it and folds in more of
+        # the handle's state, as a number line's `n2p` folds its range): only that is served
+        self.direct = _authored_method() == method
         self.staged: list = []  # (node, Read)
 
 
@@ -142,11 +171,10 @@ def _same(r: Read, q: Read) -> bool:
             and np.array_equal(r.points, q.points))  # each set of points and members read is proved
 
 
-def _implementation(cls, method: str) -> str | None:
+def _implementation(cls, method: str):
+    """The function `cls` reads `method` with (a property's getter), as its class holds it."""
     f = getattr(cls, method, None)
-    if isinstance(f, property):
-        f = f.fget
-    return None if f is None else f"{getattr(f, '__module__', '')}.{getattr(f, '__qualname__', '')}"
+    return f.fget if isinstance(f, property) else f
 
 
 def servable(view) -> bool:
@@ -161,7 +189,9 @@ def servable(view) -> bool:
     if ctx is None or vs.captured:
         return False
     real = view._real
-    if real is not ctx.root or _implementation(type(real), ctx.method) not in READS.get(ctx.method, ()):
+    if real is not ctx.root or not ctx.direct:
+        return False
+    if not any(_implementation(type(real), ctx.method) is f for f in _implementations(ctx.method)):
         return False
     cls, node = type(real), real.__dict__.get("node")
     if type(node) is not Path or not isinstance(real, VMobject):
@@ -171,8 +201,8 @@ def servable(view) -> bool:
     if real._expression_path or real._pts.dtype == object or getattr(node, "dash", None) is not None:
         return False
     P = real._pts
-    if len(P) < 4 or len(P) % 4 or P[:, 2].any() or real._structure(P) != [(0, len(P))]:
-        return False  # one subpath of whole cubic curves, flat in its own coordinates
+    if len(P) < 4 or len(P) % 4 or P[:, 2].any() or not np.array_equal(P[3:-1:4], P[4::4]):
+        return False  # one subpath of whole cubic curves, each starting exactly where the last ends; flat
     members = members_now(real)
     if _tipped(real) or (ctx.method in FAMILY_WIDE and members):
         return False

@@ -46,8 +46,7 @@ def _scenes():
             "get_anchors()[2]": lambda: circle.live.get_anchors()[2]}),
         "shift a number line": (number_line, number_line.animate(rate_func=P.linear, run_time=1).shift(
             P.UP + P.RIGHT * 0.5), {
-            "n2p(1.5)": lambda: number_line.live.n2p(1.5),
-            "get_end": lambda: number_line.live.get_end()}),
+            "get_end": lambda: number_line.live.get_end()}),  # its `n2p` is not served (below)
     }
 
 
@@ -428,3 +427,69 @@ def test_a_read_made_while_a_wire_is_written_fails_the_wire() -> None:
             s.to_wire()
     finally:
         core_scene.WIRE_CHECKS.remove(late)
+
+
+# -- the bounded read's cases --------------------------------------------------------------------
+class _LateSwap(P.AnimationGroup):
+    """Declares a replacement only once presence has asked what it introduces."""
+
+    def __init__(self, *members, pair=()):
+        super().__init__(*members)
+        self._pair, self.asked = pair, 0
+
+    def introduces(self):
+        self.swap = True
+        return []
+
+    def replaces(self):
+        self.asked += 1
+        return [self._pair] if getattr(self, "swap", False) else []
+
+
+def test_a_replacement_resolves_once_for_presence_and_the_proof() -> None:
+    """The compile reads each `replaces()` once: the proof and presence see the same pairs
+    (here none, so `a` stays drawn and the read of it holds), whatever a later call says."""
+    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+    d = P.Dot().move_to(a.live.get_end())
+    swap = _LateSwap(P.Wait(1), pair=(b, a))
+    scene = Scene(fps=10)
+    scene.add(a, d)
+    scene.timeline = Sequential(swap)
+    scene.to_wire()
+    assert swap.asked == 1 and "replaces" not in vars(swap)  # one resolution, and the cache gone after
+
+
+def test_a_join_whose_anchors_differ_keeps_its_refusal() -> None:
+    """Two curves 0.8 apart far from the origin are one subpath by the drawing's tolerance,
+    which draws the second from the first's end: not served."""
+    p = P.VMobject()
+    p.set_points_as_corners([99999 * P.RIGHT, 100000 * P.RIGHT])
+    p.start_new_path(100000.8 * P.RIGHT)
+    p.add_line_to(100000.8 * P.RIGHT + P.UP)
+    with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
+        p.live.points
+
+
+def test_a_number_lines_n2p_keeps_its_refusal() -> None:
+    """`n2p` folds the range and scaling, Python state the proof does not hold, into the ends
+    it reads: not served, a change of the range after the read included."""
+    a = P.NumberLine(x_range=[-1, 1, 1], length=2, include_ticks=False)
+    with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
+        a.live.n2p(1)
+    with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
+        P.NumberLine(x_range=[-3, 3, 1], length=5).live.n2p(1.5)
+    assert a.live.get_end() is not None  # its ends, read themselves, are served
+
+
+def test_an_override_dressed_as_the_sdks_read_keeps_its_refusal() -> None:
+    import functools
+
+    class Ends(P.Line):
+        which = -1
+
+        @functools.wraps(P.Line.get_end)
+        def get_end(self):
+            return self.points[self.which]
+
+    with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
+        Ends(P.LEFT, P.RIGHT).live.get_end()
