@@ -90,15 +90,21 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
   const CompositeFrame sparse(d, p, bounds, true);
   ASSERT_TRUE(sparse.local());
   ASSERT_EQ(sparse.active(), 2u);
-  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 64);
+  EXPECT_EQ(sparse.run_bytes(), 2 * 8 * 8 * 32);
   auto words = sparse.tiles();
   ASSERT_EQ(words.size(), 47u);
   EXPECT_EQ(words[45], 0u);
   EXPECT_EQ(words[46], 44u);
   for (U i = 0; i < 45; ++i) EXPECT_EQ(words[i], i == 0 ? 1u : i == 44 ? 2u : 0u);
-  EXPECT_FALSE(CompositeFrame(d, p, {}, true).local());
+  // Every pixel may move while its overlay stays fixed: accumulate O/W and S
+  // but no closed runs or previous overlay records.
+  const CompositeFrame moving(d, p, {}, true);
+  EXPECT_FALSE(moving.local());
+  EXPECT_EQ(moving.run_bytes(), 65 * 33 * 32);
   d.overlay.resize(8);
-  EXPECT_FALSE(CompositeFrame(d, p, bounds, true).local());
+  const CompositeFrame varying(d, p, bounds, true);
+  EXPECT_FALSE(varying.local());
+  EXPECT_EQ(varying.run_bytes(), full.run_bytes());
   d.overlay.clear();
   v->steps.resize(8);
   EXPECT_FALSE(CompositeFrame(d, p, bounds, true).local());
