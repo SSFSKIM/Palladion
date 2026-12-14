@@ -231,13 +231,15 @@ void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* cap
   ASSERT_TRUE(ex.pipelines) << error;
   for (const RunChain& ch : run_chains()) {
     if (ch.stages.size() < 4) continue;
-    for (const auto& [name, budget] : {std::pair<std::string, std::uint64_t>{"whole", 0}, {"bands7", 19 * run_row_bytes(ch, 128)}}) {
+    const std::vector<std::pair<std::string, std::uint64_t>> lowerings{{"whole", 0}, {"bands7", 19 * run_row_bytes(ch, 128)}};
+    for (const auto& [name, budget] : lowerings) {
       const Run r = run_of(ch, "runs." + ch.name + ".128x128." + name, 128, 128, {{"band_bytes", budget}});
       const Outcome o = execute(ex, r);
       EXPECT_EQ(o.error, "") << r.name;
       const std::vector<std::uint8_t>* b = only_picture(o, r);
       if (!b) continue;
-      if (budget) EXPECT_EQ(run_structure(o, ch, {name, {{"band_bytes", budget}}, 19, 0}, 128, 128), "") << r.name;
+      const RunConfig cfg{name, {{"band_bytes", budget}}, 19, 7};
+      if (budget) EXPECT_EQ(run_structure(o, ch, cfg, 128, 128), "") << r.name;
       if (captures) captures->push_back(*b);
     }
   }
