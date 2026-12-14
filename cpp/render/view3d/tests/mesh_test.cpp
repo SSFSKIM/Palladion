@@ -1,0 +1,124 @@
+#include "palladion/render/view3d/mesh.h"
+
+#include <flatbuffers/flatbuffers.h>
+#include <gtest/gtest.h>
+
+#include <cstring>
+#include <limits>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+#include "palladion/gpu/trace.h"
+
+namespace palladion::render::view3d {
+namespace {
+
+using Bytes = std::vector<std::uint8_t>;
+using gpu::DeviceClass;
+using gpu::RangeState;
+using gpu::trace::TraceDevice;
+
+Bytes mesh(const std::vector<double>& positions, const std::vector<std::uint32_t>& indices,
+           const std::vector<double>& normals = {}) {
+  flatbuffers::FlatBufferBuilder b;
+  b.Finish(schema::CreateMeshDataDirect(b, &positions, normals.empty() ? nullptr : &normals, nullptr, &indices));
+  return {b.GetBufferPointer(), b.GetBufferPointer() + b.GetSize()};
+}
+
+ResourceFn resource(const Bytes& bytes) {
+  return [&bytes](const ir::Hash&) { return std::span<const std::uint8_t>(bytes); };
+}
+
+template <class T>
+void expect_words(const std::shared_ptr<gpu::ResidentRange>& range, const std::vector<T>& expected) {
+  ASSERT_EQ(range->state(), RangeState::Published);
+  ASSERT_EQ(range->bytes(), expected.size() * sizeof(T));
+  ASSERT_NE(range->cpu(), nullptr);
+  std::vector<T> actual(expected.size());
+  std::memcpy(actual.data(), range->cpu(), range->bytes());
+  EXPECT_EQ(actual, expected);
+}
+
+TEST(View3dMesh, FlatFacesUseDoublePositionsBeforePackingAndSplitSharedCorners) {
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  MeshCache cache(trace->device());
+  // A and B coincide in float. Rounding before the cross product loses the first normal.
+  constexpr float x = 16777216;
+  const auto bytes = mesh({x, 0, 0, x + 1.0, 0, 0, x, 2, 0, x, 0, 3}, {0, 1, 2, 0, 2, 3, 0, 0, 0});
+  const auto m = cache.get(ir::blake3(bytes), resource(bytes));
+  EXPECT_EQ(m->index_count, 9u);
+  expect_words<float>(m->vertices, {
+      x, 0, 0, 0, 0, 1,  x, 0, 0, 0, 0, 1,  x, 2, 0, 0, 0, 1,
+      x, 0, 0, 1, 0, 0,  x, 2, 0, 1, 0, 0,  x, 0, 3, 1, 0, 0,
+      x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0,  x, 0, 0, 0, 0, 0});
+  expect_words<std::uint32_t>(m->indices, {0, 1, 2, 3, 4, 5, 6, 7, 8});
+}
+
+TEST(View3dMesh, AuthoredNormalsKeepTheIndexedStreamAndTheCacheOwnsItBetweenFrames) {
+  auto trace = TraceDevice::create(DeviceClass::AppleTile);
+  MeshCache cache(trace->device());
+  const auto bytes = mesh({0, 0, 0, 1, 0, 0, 1, 1, 0, 0, 1, 0}, {0, 1, 2, 2, 3, 0},
+                          {1, 0, 0, 0, 1, 0, 0, 0, 1, -1, 0, 0});
+  const auto hash = ir::blake3(bytes);
+  std::weak_ptr<const ResidentMesh> first = cache.get(hash, resource(bytes));
+  const auto made = trace->allocationsMade();
+  auto held = cache.get(hash, {});  // The next frame need not even supply the bytes.
+  EXPECT_EQ(held, first.lock());
+  EXPECT_EQ(trace->allocationsMade(), made);
+  EXPECT_TRUE(trace->submitted().empty());
+  cache.clear();
+  EXPECT_EQ(held->index_count, 6u);
+  expect_words<float>(held->vertices, {0, 0, 0, 1, 0, 0,  1, 0, 0, 0, 1, 0,
+                                       1, 1, 0, 0, 0, 1,  0, 1, 0, -1, 0, 0});
+  expect_words<std::uint32_t>(held->indices, {0, 1, 2, 2, 3, 0});
+  held.reset();
+  EXPECT_TRUE(first.expired());
+  EXPECT_EQ(trace->device().residentBudget().used(), 0u);
+}
+
+void expect_refusal(MeshCache& cache, const ir::Hash& hash, const ResourceFn& resources, const std::string& why) {
+  try {
+    cache.get(hash, resources);
+    FAIL() << "accepted mesh " << hash.hex();
+  } catch (const std::runtime_error& e) {
+    const std::string message = e.what();
+    EXPECT_NE(message.find(hash.hex()), std::string::npos) << message;
+    EXPECT_NE(message.find(why), std::string::npos) << message;
+  }
+}
+
+TEST(View3dMesh, MalformedOrMissingResourceNeverReachesTheDevice) {
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  MeshCache cache(trace->device());
+  const std::vector<double> p{0, 0, 0, 1, 0, 0, 0, 1, 0};
+  const auto made = trace->allocationsMade();
+  expect_refusal(cache, {}, {}, "TIER1_RESOURCE_INVALID");
+  for (const auto& bytes : {Bytes{1, 2, 3}, mesh(p, {}), mesh(p, {0, 1}), mesh(p, {0, 1, 3}),
+                            mesh(p, {0, 1, 2}, {1, 0, 0}),
+                            mesh({0, 0, 0, 1, 0, 0, 0, 1, std::numeric_limits<double>::infinity()}, {0, 1, 2})}) {
+    expect_refusal(cache, ir::blake3(bytes), resource(bytes), "TIER1_RESOURCE_INVALID");
+  }
+  EXPECT_EQ(trace->allocationsMade(), made);
+}
+
+TEST(View3dMesh, RefusalNamesTheBudgetAndPartialAllocationDoesNotPoisonTheKey) {
+  const auto bytes = mesh({0, 0, 0, 1, 0, 0, 0, 1, 0}, {0, 1, 2});
+  const auto hash = ir::blake3(bytes);
+  gpu::DeviceOptions options;
+  options.budgets.resident = 1;
+  auto small = TraceDevice::create(DeviceClass::VulkanCore, options);
+  MeshCache limited(small->device());
+  expect_refusal(limited, hash, resource(bytes), small->device().residentBudget().name());
+
+  auto trace = TraceDevice::create(DeviceClass::VulkanCore);
+  MeshCache cache(trace->device());
+  trace->refuseAllocationsAfter(1);  // Only the vertex allocation fits.
+  expect_refusal(cache, hash, resource(bytes), "indices");
+  EXPECT_EQ(trace->device().residentBudget().used(), 0u);
+  trace->refuseAllocationsAfter(~std::uint64_t{0});
+  EXPECT_EQ(cache.get(hash, resource(bytes))->index_count, 3u);
+}
+
+}  // namespace
+}  // namespace palladion::render::view3d
