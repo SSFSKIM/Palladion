@@ -496,10 +496,10 @@ TEST(View3dRecord, ConcentratedAndHiddenStacksUseBoundedIndirectPages) {
 
 // A cut keeps one raster build, one shared pool and one verdict per step.
 // Check full-width row coverage in pass order; no 4K device allocation.
-void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
+void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bool control = false) {
   const auto& unit = instance.units.front();
   ASSERT_FALSE(unit.judged.empty());
-  ASSERT_NO_FATAL_FAILURE(testing::check_scratch(instance));
+  ASSERT_NO_FATAL_FAILURE(testing::check_scratch(instance, control));
   for (const auto& judge : unit.judged) {
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
@@ -548,7 +548,7 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
 }
 
 enum class Schedule { Default, Tight, Large };
-void check_replay(Fault fault, Schedule schedule = Schedule::Default) {
+void check_replay(Fault fault, Schedule schedule = Schedule::Default, bool control = false) {
   const bool edges_only = fault == Fault::Edge;
   const bool large = schedule == Schedule::Large;
   const bool tight = schedule == Schedule::Tight;
@@ -572,7 +572,12 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default) {
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  if (control) {
+    ASSERT_TRUE(large);
+    ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else {
+    register_view3d(r);
+  }
   regions::register_composite(r);
   const auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
@@ -656,7 +661,7 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default) {
       ASSERT_EQ(inst.instance->units.size(), 1u);
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
-      ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple));
+      ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple, control));
       std::cout << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
                 << inst.instance->units.front().reservation.total() << " bytes\n";
       continue;
@@ -754,6 +759,7 @@ TEST(View3dRecord, QueueOverflowAloneRegrowsTheTicketStoreAndKeepsThreeViews) {
 }
 
 TEST(View3dRecord, DefaultBoundCutsOnlyTheResolveAt4KOnApple) {
+  check_replay(Fault::NodeAndEdge, Schedule::Large, true);
   check_replay(Fault::NodeAndEdge, Schedule::Large);
 }
 

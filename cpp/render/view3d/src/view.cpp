@@ -139,6 +139,11 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
              // fixes the 4x raster extent without using that depth as an attachment.
              {"extent", Texture, Scratch, Depth32Float, gpu::kTexDepthTarget | gpu::kTexTransient, 4},
              {"heads"}, {"nodes"}, {"tail arguments"}};
+  // Fill clears the entire plane, including counts and tickets. Build
+  // starts a new list; only links it allocated and wrote can be reached.
+  // The guarded allocation headers live in Counters, never in either slot.
+  f.slots[Heads].lifetime_local = true;
+  f.slots[Nodes].lifetime_local = true;
   f.passes = {
     {"opaque", Render, 0, Axis::None,
       {own(Step, Read, vf), own(Draws, Read, vf), own(Color, Write, gpu::kStageColorTarget),

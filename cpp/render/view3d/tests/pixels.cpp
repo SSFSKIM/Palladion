@@ -268,13 +268,18 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
                const ResourceFn& resources, TestStore& meshes, ShapeCache& shapes, const Overlay& y,
                Result& result, Fold fold = Fold::Whole, Arithmetic arithmetic = Arithmetic::Pinned,
-               bool cut = false) {
+               bool cut = false, bool control = false) {
   const auto& desc = *source;
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
-  register_view3d(r);
+  if (control) {
+    ASSERT_NE(trace, nullptr);
+    ASSERT_NO_FATAL_FAILURE(testing::register_undeclared(r));
+  } else {
+    register_view3d(r);
+  }
   if (arithmetic == Arithmetic::Default) {
     regions::testing::default_contraction(r);
   } else {
@@ -379,7 +384,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
-  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance));
+  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control));
   auto a = d.admit(d.frameBudget(), u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
@@ -442,6 +447,12 @@ void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   ASSERT_EQ(std::ranges::count_if(desc->scene3->draws, [](auto& draw) { return draw.model.size() == steps; }), 4);
   TestStore cache(d);
   ShapeCache shapes;
+  if (trace) {
+    Result before;
+    for (auto fold : {Fold::Whole, Fold::Swept})
+      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, before,
+                                        fold, Arithmetic::Pinned, false, true));
+  }
   Result whole, swept;
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, whole));
   ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, swept, Fold::Swept));
