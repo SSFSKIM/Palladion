@@ -317,6 +317,10 @@ struct SubmissionRec {
 
 class Core;
 
+// A backend's answer to a free (BackendImpl::free, unplaceTexture): what it was asked to free is held until teardown
+// (after a lost device, with no evidence that what it names has left the queue).
+constexpr Serial kHeldUntilTeardown = ~Serial(0);
+
 class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
@@ -334,9 +338,13 @@ public:
     virtual bool allocateTexture(MemKind kind, const TextureDesc& d, Allocation& out) {
         return allocate(kind, textureBytes(d), out);
     }
-    // Called only by the core's reclaim step (or at shutdown), for memory nothing in flight uses: the backend keeps
-    // nothing back (the core's pools are the only ones).
-    virtual void free(const Allocation&) = 0;
+    // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
+    // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
+    // needs it and nothing was freed: the serial after whose delivery it may be asked again, or kHeldUntilTeardown
+    // (Vulkan: an image the head of a submission that does not hold it initialises, or memory under one; anything
+    // after a lost device, unless the timeline shows every submission it queued ended). Deciding and freeing are one
+    // step of the backend's, so no submission can come to name it in between.
+    virtual Serial free(const Allocation&) = 0;
     // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
     // freed buffer leaves only then). Only the reclaim step calls it.
     virtual void reclaim() {}
@@ -349,7 +357,7 @@ public:
     virtual uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) {
         return (arena.id << 32) + offset + 1;
     }
-    virtual void unplaceTexture(uint64_t) {}
+    virtual Serial unplaceTexture(uint64_t) { return 0; }  // answers as free does
     // A placed texture the core kept and binds again, in another frame or to another slot: its contents are dead, and
     // its first use is told so (Vulkan: a transition from UNDEFINED at the head of the next submission, as for a new
     // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
@@ -373,8 +381,10 @@ public:
         LoseCompletionSignal,  // the next submission never signals its completion (the watchdog's case)
         DropFeedback,          // Metal: the next submission's commit feedback is ignored (the feedback bound's case)
         LoseDevice,            // the device is lost as the next submission completes: the loss path
-        DropSubmission,        // the trace device: the next submit returns without taking its submission (the core's
-                               // check that a backend took each serial; not in testkit.h, a defect no real backend has)
+        LoseDeviceUnknownResult,  // as LoseDevice, learned from a wait failing with a result not named (Vulkan only)
+        RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
+        DropSubmission,           // the trace device: the next submit returns without taking its submission (the
+                                  // core's take check; not in testkit.h, a defect no real backend has)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.

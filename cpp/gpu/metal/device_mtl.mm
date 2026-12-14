@@ -337,7 +337,7 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
-    void free(const Allocation&) override;
+    Serial free(const Allocation&) override;
     void reclaim() override;
     FeedbackHold feedbackHold() const override {
         std::lock_guard<std::mutex> hl(holdM);
@@ -357,7 +357,7 @@ public:
     void recordCopies(id<MTL4ComputeCommandEncoder> ce, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
-    void unplaceTexture(uint64_t) override;
+    Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override;
     std::unique_ptr<NativeList> list(const ListContext&) override { return std::make_unique<MtlList>(*this); }
@@ -377,6 +377,8 @@ public:
             case Hook::DropFeedback: armDrop = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
+            case Hook::LoseDeviceUnknownResult:
+            case Hook::RefuseSubmission: return false;  // Vulkan's
         }
         return false;
     }
@@ -911,14 +913,14 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
     return true;
 }
 
-void MtlBackend::free(const Allocation& a) {
+Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
     if (a.texture) {
         std::unique_ptr<MtlTex> t;
         {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
-            if (it == textures.end()) return;
+            if (it == textures.end()) return 0;
             t = std::move(it->second);
             textures.erase(it);
         }
@@ -931,13 +933,13 @@ void MtlBackend::free(const Allocation& a) {
             ++resRemoved;
             residencyDirty = true;
         }
-        return;
+        return 0;
     }
     MtlMem mem;
     {
         std::lock_guard<std::mutex> l(m);
         auto it = mems.find(a.id);
-        if (it == mems.end()) return;
+        if (it == mems.end()) return 0;
         mem = it->second;
         mems.erase(it);
     }
@@ -949,6 +951,7 @@ void MtlBackend::free(const Allocation& a) {
     countDriver(DriverOp::Residency, DriverClass::ResidencySet);
     ++resRemoved;
     residencyDirty = true;
+    return 0;
 }
 
 // The end of the core's reclaim step: the removals committed (the only commit that removes). Everything removed was
@@ -991,15 +994,16 @@ uint64_t MtlBackend::placeTexture(const Allocation& arena, uint64_t offset, cons
     return id;
 }
 
-void MtlBackend::unplaceTexture(uint64_t id) {
+Serial MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
     std::unique_ptr<MtlTex> t;  // released outside the lock
     std::lock_guard<std::mutex> l(m);
     auto it = textures.find(id);
-    if (it == textures.end()) return;
+    if (it == textures.end()) return 0;
     t = std::move(it->second);
     textures.erase(it);
     countDriver(DriverOp::Released, DriverClass::Texture);
+    return 0;
 }
 
 TableIndex MtlBackend::tableEntry(const Allocation& a) {

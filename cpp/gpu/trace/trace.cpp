@@ -101,6 +101,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     uint64_t allowed = ~uint64_t(0);       // allocations still granted before the device refuses
     uint64_t cap = ~uint64_t(0);           // the device refuses an allocation that would take live bytes past it
     uint64_t liveBytes = 0;
+    Serial holdUntil = 0;  // testing (holdFrees): frees answer this serial until it has ended
+    uint64_t heldFrees = 0;
     uint64_t clock = 1000;
     // Armed failures (armNext): serials the device reports failed when they complete.
     bool failNext = false, loseNext = false, dropNext = false;
@@ -176,6 +178,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::DropSubmission: dropNext = true; return true;
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback: return false;  // Metal's
+            case Hook::LoseDeviceUnknownResult:
+            case Hook::RefuseSubmission: return false;  // Vulkan's
         }
         return false;
     }
@@ -283,9 +287,16 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         return true;
     }
 
-    void free(const detail::Allocation& a) override {
+    // Under m: the serial a free answers while TraceDevice::holdFrees holds it (0: none).
+    Serial held() {
+        if (!holdUntil || ended.load() >= holdUntil) return 0;
+        ++heldFrees;
+        return holdUntil;
+    }
+    Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
+        if (const Serial h = held()) return h;
         if (underLock) ++freedUnderLock;
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
         named(a.id, "freed allocation");
@@ -293,11 +304,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         auto it = live.find(a.id);
         if (it == live.end()) {
             ++badFrees;
-            return;
+            return 0;
         }
         liveBytes -= it->second.size;
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
+        return 0;
     }
 
     uint64_t fullBarriers() const override {
@@ -353,12 +365,14 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         placed.insert(id);
         return id;
     }
-    void unplaceTexture(uint64_t id) override {
+    Serial unplaceTexture(uint64_t id) override {
         std::lock_guard<std::mutex> l(m);
+        if (const Serial h = held()) return h;
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Texture);
         named(id, "unplaced texture");
         --texturesLive;
         placed.erase(id);
+        return 0;
     }
     void reuseTexture(uint64_t) override {
         std::lock_guard<std::mutex> l(m);
@@ -657,6 +671,16 @@ void TraceDevice::timestampChecks(bool held, bool refused) {
 void TraceDevice::refuseAllocationsAfter(uint64_t count) {
     std::lock_guard<std::mutex> l(backend_->m);
     backend_->allowed = count;
+}
+
+void TraceDevice::holdFrees(Serial until) {
+    std::lock_guard<std::mutex> l(backend_->m);
+    backend_->holdUntil = until;
+}
+
+uint64_t TraceDevice::heldFrees() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->heldFrees;
 }
 
 void TraceDevice::capMemory(uint64_t bytes) {

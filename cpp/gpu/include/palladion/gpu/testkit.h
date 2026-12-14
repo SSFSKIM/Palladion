@@ -130,8 +130,11 @@ const char* hazardProofStateName(HazardProof::State);
 
 // The backend's test hooks, for the battery (not for rendering).
 // LoseDevice: the device is lost as the next submission completes, as the backend's completion thread learns of a real
-// loss (Vulkan and the trace device; the device stays lost: a test opens its own).
-enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice };
+// loss (Vulkan and the trace device; the device stays lost: a test opens its own). LoseDeviceUnknownResult: the same,
+// learned from a wait whose result is an error other than the device's loss by name (Vulkan: VK_ERROR_UNKNOWN).
+// RefuseSubmission: the queue refuses the next submission's batch, as a driver out of memory would (Vulkan: a loss).
+enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice, LoseDeviceUnknownResult,
+                            RefuseSubmission };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
 // The instrumented arm: the device reports when each submission ended on it, in the host's clock, while a hook runs too
 // (Vulkan: a thread of its own that waits on the completion signal and stamps the clock; Metal and the trace device

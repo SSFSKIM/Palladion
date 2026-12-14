@@ -4,6 +4,8 @@
 // there; the trace device's case in core_test.cpp (Errors.AreCountedAgainstTheSubmissionTheyBelongTo) stands for it.
 #include "flow.h"
 
+#include "../../src/core.h"  // detail::backendOf: the backend's validation errors, apart from a loss's counted ones
+
 #include <atomic>
 #include <chrono>
 #include <future>
@@ -44,6 +46,27 @@ RecordFn writeAll(Pipeline& write, uint32_t salt, uint32_t pushBytes = sizeof(Wr
         e->end();
         return true;
     };
+}
+
+// The iterations that make a busy submission (1 << 16 threads) run at least `seconds` alone on this device: long enough
+// for a case to show it still running when it acts (0 if one could not be made).
+uint32_t busyIters(Device& d, Pipeline& write, double seconds) {
+    using Clock = std::chrono::steady_clock;
+    uint32_t iters = 2000;
+    for (; iters < (1u << 22); iters *= 2) {
+        const auto t0 = Clock::now();
+        const Busy b = submitBusy(d, write, 1u << 16, iters);
+        if (!b.serial || outcomeOf(d, b.serial) != Outcome::Completed) return 0;
+        if (std::chrono::duration<double>(Clock::now() - t0).count() >= seconds) break;
+    }
+    return iters;
+}
+
+// Validation's errors (the backend's own), apart from the errors a lost device counts: none, or the first one's id.
+::testing::AssertionResult noValidationErrors(Device& d) {
+    const auto ids = detail::backendOf(d).validationErrorIds();
+    if (ids.empty()) return ::testing::AssertionSuccess();
+    return ::testing::AssertionFailure() << ids.size() << " validation error(s), the first " << ids.front();
 }
 
 // A rule of the interface broken while recording a list: the recording is refused, and the counted error, which no
@@ -170,12 +193,20 @@ TEST(Errors, TheDevicesVerdictFailsItsSubmissionAndItsReadbackIsRefused) {
 // loss is reported in that submission's feedback at its commit and delivered while its own work still runs: this case
 // is the one whose lost submission is still running when the loss arrives, so its command buffers are kept until the
 // shared event shows that work ended.
-TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComesAfter) {
+// Vulkan learns it from a wait's result, VK_ERROR_DEVICE_LOST by name or any other error (LoseDeviceUnknownResult):
+// each is a loss, so each arm reads the same.
+class LossAsASubmissionCompletes : public ::testing::TestWithParam<testkit::Hook> {};
+INSTANTIATE_TEST_SUITE_P(Errors, LossAsASubmissionCompletes,
+                         ::testing::Values(testkit::Hook::LoseDevice, testkit::Hook::LoseDeviceUnknownResult),
+                         [](const auto& i) {
+                             return std::string(i.param == testkit::Hook::LoseDevice ? "NamedLoss" : "UnknownResult");
+                         });
+TEST_P(LossAsASubmissionCompletes, FailsWhatIsOutstandingAndWhatComesAfter) {
     PLD_GPU_OPEN(d, testkit::options());
     Kernels k(*d);
     auto write = k.compute(shaders::basics(), "csWrite");
     ASSERT_TRUE(write);
-    if (!testkit::armNext(*d, testkit::Hook::LoseDevice)) GTEST_SKIP() << "no injected loss on this backend";
+    if (!testkit::armNext(*d, GetParam())) GTEST_SKIP() << "no such injected loss on this backend";
     const Busy lostAt = submitBusy(*d, *write, 1u << 16, 2000);  // lost as this completes
     ASSERT_NE(lostAt.serial, 0u);
     const Written w;
@@ -206,9 +237,9 @@ TEST(Errors, ADeviceLostAsASubmissionCompletesFailsWhatIsOutstandingAndWhatComes
     EXPECT_EQ(done.outcome, Outcome::Failed);
     f->release();
     f2->release();
-    std::printf("[gpu-battery] %s: a device lost as a submission completed: it, the one behind it and one made after "
-                "all failed\n",
-                testkit::executor().c_str());
+    std::printf("[gpu-battery] %s: a device lost as a submission completed (%s): it, the one behind it and one made "
+                "after all failed\n",
+                testkit::executor().c_str(), GetParam() == testkit::Hook::LoseDevice ? "named loss" : "unknown result");
 }
 
 // Metal: a loss reported on a submission that is not the oldest outstanding (a revoked queue reports it on what comes
@@ -431,6 +462,250 @@ TEST(EmptySubmissions, CompleteInSerialOrderBetweenRealOnesAndAloneHooksOnTheCom
     std::printf("[gpu-battery] %s: %s; empty submissions %llu and %llu delivered in serial order\n",
                 testkit::executor().c_str(), testkit::validationTag(*d).c_str(), (unsigned long long)between,
                 (unsigned long long)alone);
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// A queue that refuses a batch (Vulkan: any error of vkQueueSubmit2, here injected as a driver out of memory) is a lost
+// device. What was running when it refused is failed with it, not delivered as it ends, and nothing is signalled for the
+// refused batch from the CPU: such a signal would pass the work queued before it, and what that work holds would be
+// freed under it. A submission made after fails at once. Validation stays clean.
+TEST(Errors, AQueueThatRefusesABatchIsALostDevice) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to refuse a batch";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    const Busy running = submitBusy(*d, *write, 1u << 16, iters);
+    ASSERT_NE(running.serial, 0u);
+    if (!testkit::armNext(*d, testkit::Hook::RefuseSubmission)) {
+        d->wait(running.serial);
+        GTEST_SKIP() << "no refused batch on this backend";
+    }
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    const Serial refused = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 3));
+    ASSERT_NE(refused, 0u);
+    ASSERT_LT(d->finished(), running.serial) << "the busy submission ended before the refusal (too short to show it)";
+    auto f2 = testkit::admit(*d, w.g);
+    auto r2 = d->record(f2, w.g);
+    const Serial after = recordAndSubmit(*d, r2, w.g, 0, *f2, writeAll(*write, 4));
+    ASSERT_NE(after, 0u);
+    EXPECT_EQ(outcomeOf(*d, running.serial), Outcome::Failed) << "the submission running when the queue refused a "
+                                                                  "batch behind it was delivered as it ended";
+    EXPECT_EQ(outcomeOf(*d, refused), Outcome::Failed);
+    Completion seen;
+    try {
+        seen = d->wait(after);
+    } catch (const SubmissionFailed& e) {
+        seen.outcome = e.outcome, seen.what = e.what();
+    }
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("lost"), std::string::npos) << seen.what;
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    f->release();
+    f2->release();
+    std::printf("[gpu-battery] %s: %s; a queue that refused a batch: the submission running before it, it and one made "
+                "after all failed\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    EXPECT_TRUE(noValidationErrors(*d));
+}
+
+// A batch the queue refused names nothing on the device, though it took the new images' initialisation (Vulkan's
+// pendingInit) as it was made. Once the queue's work has ended, a product whose image that batch took is freed by the
+// owner's reclaim in one step: it is not kept answering the refused batch's serial (taken again at every step, that
+// would spin the reclaim thread).
+TEST(Errors, WhatARefusedBatchTookIsFreedOnceTheQueueHasEnded) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to refuse a batch";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    using Clock = std::chrono::steady_clock;
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    testkit::Drained drainedFirst(d);
+    const auto t0 = Clock::now();
+    const Busy running = submitBusy(*d, *write, 1u << 16, iters);
+    ASSERT_NE(running.serial, 0u);
+    const ComponentDesc tex{SlotKind::Texture, 0, {Format::RGBA8Unorm, 256, 256, 1, 1, 1, kTexSampled | kTexStorage},
+                            "t"};
+    auto p = d->product(d->derivedBudget(), {tex}, "taken by the refused batch");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    if (!testkit::armNext(*d, testkit::Hook::RefuseSubmission)) {
+        d->wait(running.serial);
+        GTEST_SKIP() << "no refused batch on this backend";
+    }
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    auto r = d->record(f, w.g);
+    const Serial refused = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 5));  // takes the product's image
+    ASSERT_NE(refused, 0u);
+    EXPECT_EQ(outcomeOf(*d, refused), Outcome::Failed);
+    EXPECT_EQ(outcomeOf(*d, running.serial), Outcome::Failed);
+    f->release();
+    r.reset();
+    // The queue's work ends on its own after the loss (the refusal was injected): wait well past the busy submission's
+    // length, so the timeline shows every queued submission ended before the free is first asked.
+    std::this_thread::sleep_until(t0 + std::chrono::seconds(5));
+    p.reset();
+    for (int step = 0; step < 3; ++step) ASSERT_TRUE(d->reclaim());
+    EXPECT_EQ(detail::coreOf(*d).reclaimStats().retired, 0u)
+        << "the product the refused batch took was still held after three reclaim steps with the queue ended";
+    std::printf("[gpu-battery] %s: %s; a product a refused batch took was freed once the queue's work ended\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    EXPECT_TRUE(noValidationErrors(*d));
+}
+
+// After a loss the device frees nothing the queue may still run: what is let go waits for evidence that the queue's
+// work ended (the timeline), and without it stays until the device closes. Here the loss is injected as a short
+// submission completes while a slow one behind it, which writes a product, still runs (as a real queue may after its
+// device reports a loss). The product is dropped and the owner reclaims while that work runs: nothing is destroyed
+// under it, so validation stays clean.
+TEST(Errors, AfterALossNothingIsFreedUnderWorkTheQueueMayStillRun) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue that runs on after a loss";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    testkit::Drained drainedFirst(d);
+    if (!testkit::armNext(*d, testkit::Hook::LoseDevice)) GTEST_SKIP() << "no injected loss on this backend";
+    // Lost as this completes: long enough that the slow one is queued behind it first.
+    const Busy lostAt = submitBusy(*d, *write, 1u << 16, std::max(iters / 4, 1u));
+    ASSERT_NE(lostAt.serial, 0u);
+    auto p = d->product(d->derivedBudget(), {{SlotKind::Bytes, (1u << 16) * 4, {}, "written"}}, "written while lost");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    Builder b;
+    const uint32_t P = b.product(true, (1u << 16) * 4);
+    b.compute({{P, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    Bindings bind;
+    bind.slots.resize(g.slots.size());
+    bind.slots[P].product = p;
+    auto r = d->record(f, g, bind);
+    ASSERT_EQ(r->state(), RecordingState::Recording) << r->refusal();
+    ASSERT_TRUE(recordList(*r, g, 0, *f, [&](List& l, uint32_t pass, Frame&) {
+        PassEncoder* e = l.compute(pass);
+        if (!e) return false;
+        WritePush w;
+        w.dst = e->address(0), w.n = 1u << 16, w.iters = iters;
+        e->dispatch(write.get(), &w, sizeof w, (1u << 16) / 64);
+        e->end();
+        return true;
+    }));
+    const SegmentRef ref{r, 0};
+    const Serial running = d->submit({&ref, 1});
+    ASSERT_NE(running, 0u);
+    ASSERT_LT(d->finished(), lostAt.serial) << "the loss came before the slow submission was queued (too short)";
+    EXPECT_EQ(outcomeOf(*d, lostAt.serial), Outcome::Failed);
+    EXPECT_EQ(outcomeOf(*d, running), Outcome::Failed);
+    f->release();
+    r.reset();
+    p.reset();
+    ASSERT_TRUE(d->reclaim());  // while the slow submission may still run on the queue
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    std::printf("[gpu-battery] %s: %s; after an injected loss, a product the queue's work still wrote was dropped and "
+                "reclaimed\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    EXPECT_TRUE(noValidationErrors(*d));
+}
+
+// A new image is moved to the general layout at the head of the next submission, whoever's that submission is: the
+// image is the layer's, not that submission's, and its flight names the image and its memory without holding them.
+// A product made and dropped before its first use (a cancelled frame), with an owner's reclaim forced while that
+// flight is shown pending, must not destroy the image or its memory under it (validation's destroy-in-use).
+TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionInitialisingIt) {
+    DeviceOptions o = testkit::options();
+    o.reclaimThread = false;  // the owner's reclaim decides when the step runs
+    PLD_GPU_OPEN(d, o);
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to show a flight pending on";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    testkit::Drained drainedFirst(d);
+    const ComponentDesc tex{SlotKind::Texture, 0, {Format::RGBA8Unorm, 1024, 1024, 1, 1, 1, kTexSampled | kTexStorage},
+                            "t"};
+    auto p = d->product(d->derivedBudget(), {tex}, "made and dropped");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    const Busy busy = submitBusy(*d, *write, 1u << 16, iters);  // unrelated; its head initialises the product's image
+    ASSERT_NE(busy.serial, 0u);
+    p.reset();  // dropped before its first use
+    ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
+    ASSERT_TRUE(d->reclaim());  // an owner's reclaim while that flight is pending
+    EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
+    ASSERT_TRUE(d->reclaim());  // and after it
+    std::printf("[gpu-battery] %s: %s; a product dropped before its first use, reclaimed under the flight initialising "
+                "its image\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
+    EXPECT_TRUE(testkit::noErrors(*d));
+}
+
+// The same for a texture placed in an arena, freed by the reclaim step under the pool's pressure: a frame's recording
+// places it and is dropped unsubmitted (a cancelled frame), an unrelated submission's head initialises it, and the
+// frame's chunk goes idle with the image kept in it. An admission of another shape at the pool's bound waits and marks
+// pressure, and the owner's reclaim frees idle chunks while that submission runs. The image and its arena stay until
+// the submission ends: no room comes back before, the waiting admission is a wait (never false), and it is admitted
+// once the flight has retired and the step has run again.
+TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmissionInitialisingIt) {
+    DeviceOptions o = testkit::options();
+    o.budgets.frame = 8ull << 20;
+    o.reclaimThread = false;
+    PLD_GPU_OPEN(d, o);
+    if (!testkit::runsKernels(*d)) GTEST_SKIP() << "no queue to show a flight pending on";
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const uint32_t iters = busyIters(*d, *write, 0.5);
+    ASSERT_NE(iters, 0u);
+    testkit::Drained drainedFirst(d);
+    Builder tb;
+    const uint32_t T = tb.texture(kTexStorage | kTexSampled, Format::RGBA8Unorm, 1024, 1024);
+    tb.compute({{T, W, kStageCompute}});
+    const PassGraph tg = tb.build();
+    auto fa = testkit::admit(*d, tg);
+    ASSERT_TRUE(fa);
+    auto ra = d->record(fa, tg);  // places the image
+    ASSERT_EQ(ra->state(), RecordingState::Recording) << ra->refusal();
+    const Busy busy = submitBusy(*d, *write, 1u << 16, iters);  // its head initialises the placed image
+    ASSERT_NE(busy.serial, 0u);
+    ra->drop();
+    ra.reset();
+    fa->release();
+    fa.reset();
+    Reservation want;
+    want.scratch = 4ull << 20;
+    Admission b = d->admit(d->frameBudget(), want);
+    ASSERT_FALSE(b.frame) << "the pool's bound did not hold";
+    EXPECT_FALSE(b.never) << b.what;
+    ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
+    const uint64_t epoch = d->frameBudget().roomEpoch();
+    ASSERT_TRUE(d->reclaim());  // under pressure: the idle chunk, the image kept in it first
+    if (d->finished() < busy.serial) {
+        EXPECT_EQ(d->frameBudget().roomEpoch(), epoch) << "room came back while the image's initialisation was queued";
+        b = d->admit(d->frameBudget(), want);
+        EXPECT_FALSE(b.frame) << "admitted while the image's initialisation was queued";
+        EXPECT_FALSE(b.never) << b.what;
+        if (b.frame) b.frame->release();
+    }
+    EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    ASSERT_TRUE(d->reclaim());
+    b = d->admit(d->frameBudget(), want);
+    EXPECT_TRUE(b.frame) << "not admitted once the flight retired: " << b.what;
+    if (b.frame) b.frame->release();
+    std::printf("[gpu-battery] %s: %s; a placed texture freed under arena pressure while the flight initialising it ran\n",
+                testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

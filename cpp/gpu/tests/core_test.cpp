@@ -4307,6 +4307,51 @@ TEST(FramePool, AResidentRangeAndAProductRefusedByTheDeviceAreServedAfterTheRecl
     EXPECT_EQ(big->state(), RangeState::Refused);
 }
 
+// A free the backend answers with a serial (its own queued work still names what it was asked to free: Vulkan's image
+// initialisation at the head of a submission that does not hold the image) is no free. The memory stays on the retire
+// list, no room is reported for it, and the device's refusal meanwhile is a wait, not a refusal for good: the memory
+// can come back. Once that serial is delivered the reclaim step frees it, and the retry is served.
+TEST(FramePool, MemoryTheBackendStillHoldsIsMemoryThatCanComeBack) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 2 * MiB, {}, "component"}}, "held");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    // A submission in flight on a frame of another root: the backend's queued work that names the product's memory.
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto fr = f.admit();
+    auto r = f.record(fr, g);
+    const Serial s = f.submitAll(r);
+    ASSERT_NE(s, 0u);
+    fr->release();
+    f.t->holdFrees(s);
+    p.reset();  // a frame is in flight: to the retire list
+    f.t->capMemory(f.t->liveBytes());  // the device holds nothing more than this
+    Budget& derived = f.d().derivedBudget();
+    Reservation want;
+    want.scratch = 1 * MiB;
+    Admission a = f.d().admit(derived, want);
+    ASSERT_FALSE(a.frame);
+    EXPECT_FALSE(a.never) << a.what;
+    const uint64_t epoch = derived.roomEpoch();
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_GE(f.t->heldFrees(), 1u) << "the reclaim step did not ask the backend to free it";
+    EXPECT_EQ(derived.roomEpoch(), epoch) << "room reported for memory the backend still holds";
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 1u) << "memory the backend still holds left the retire list";
+    a = f.d().admit(derived, want);
+    EXPECT_FALSE(a.frame);
+    EXPECT_FALSE(a.never) << "memory a submission still holds was not counted as able to come back: " << a.what;
+    ASSERT_TRUE(f.t->complete(s));
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_GT(derived.roomEpoch(), epoch);
+    EXPECT_EQ(detail::coreOf(f.d()).reclaimStats().retired, 0u);
+    a = f.d().admit(derived, want);
+    EXPECT_TRUE(a.frame) << a.what;
+    if (a.frame) a.frame->release();
+}
+
 // Frame-local textures stay placed between frames: a slot's image is kept where it sits in its chunk and bound again by
 // a later slot of the same place and description, told that its contents are dead (BackendImpl::reuseTexture), and two
 // shapes that alternate in one chunk cost images, not memory. A kept image is undefined at its next use: under the

@@ -327,8 +327,9 @@ struct VkBuf {
 
 struct VkTex {
     VkImage image = VK_NULL_HANDLE;
-    VkDeviceMemory own = VK_NULL_HANDLE;  // a texture of its own memory
-    VkImageView view = VK_NULL_HANDLE;    // every level and layer
+    VkDeviceMemory own = VK_NULL_HANDLE;    // a texture of its own memory
+    VkDeviceMemory bound = VK_NULL_HANDLE;  // the memory it is bound to: its own, or its arena's
+    VkImageView view = VK_NULL_HANDLE;      // every level and layer
     std::map<std::pair<uint32_t, uint32_t>, VkImageView> attachViews;  // (level, layer)
     uint32_t sampledSlot = 0, storageSlot = 0;
     TextureDesc desc;
@@ -391,14 +392,14 @@ public:
     DeviceFacts facts() const override { return facts_; }
     bool allocate(MemKind, uint64_t bytes, Allocation& out) override;
     bool allocateTexture(MemKind, const TextureDesc&, Allocation& out) override;
-    void free(const Allocation&) override;
+    Serial free(const Allocation&) override;
     void reuseTexture(uint64_t) override;
     std::shared_ptr<NativeUpload> recordUpload(const UploadRec&, std::span<const Command> lowered) override;
     // The head's copies and dependencies (Command::Upload, Command::Barrier) into `cb`.
     void recordCopies(VkCommandBuffer cb, std::span<const Command> cmds, std::span<const UploadRec> ups);
     TextureFootprint footprint(const TextureDesc&) override;
     uint64_t placeTexture(const Allocation& arena, uint64_t offset, const TextureDesc&) override;
-    void unplaceTexture(uint64_t) override;
+    Serial unplaceTexture(uint64_t) override;
     TableIndex tableEntry(const Allocation&) override;
     void releaseTableEntry(TableIndex) override {}  // the texture's own slot, freed with it
     std::unique_ptr<NativeList> list(const ListContext& c) override { return std::make_unique<VkList>(*this, c); }
@@ -414,9 +415,13 @@ public:
     bool armNext(Hook h) override {
         std::lock_guard<std::mutex> l(m);
         switch (h) {
+            // No driver result reaches the Failed-without-loss path on Vulkan any more (a queue's refusal is a loss): this
+            // models Metal's per-command-buffer failure, for the core's path. RefuseSubmission tests Vulkan's own.
             case Hook::FailSubmission: armFail = true; return true;
             case Hook::LoseCompletionSignal: armLose = true; return true;
-            case Hook::LoseDevice: armLoseDevice = true; return true;
+            case Hook::LoseDevice: armLoseDevice = VK_ERROR_DEVICE_LOST; return true;
+            case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
+            case Hook::RefuseSubmission: armRefuse = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::DropSubmission: return false;  // the trace device's
         }
@@ -529,8 +534,50 @@ private:
     std::atomic<uint64_t> nextId{0};
     std::unordered_map<uint64_t, VkBuf> buffers;  // by allocation id
     std::unordered_map<uint64_t, std::unique_ptr<VkTex>> textures;  // by texture id (its address)
-    // Images created since the last submission, with their aspect: moved to GENERAL at its head.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> pendingInit;
+    // Images created (or kept and bound again) since the last submission, moved to GENERAL at its head, whoever's that
+    // submission is. Each entry carries the memory the image is bound to, published with the image's `textures` entry
+    // under one hold of `m`, so a submission that takes it knows what its head names.
+    struct InitEntry {
+        VkImage image = VK_NULL_HANDLE;
+        VkImageAspectFlags aspect = 0;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitEntry> pendingInit;
+    // What the heads of submissions not yet ended initialise, by serial: taken from pendingInit at the swap. No record
+    // of the core's holds these images (they were new when the submission was made), so the backend does: a free that
+    // names one, its memory, or an arena with one in it, answers the serial instead (BackendImpl::free). Dropped once
+    // the timeline shows the submission ended, before the core is told.
+    struct InitPin {
+        Serial serial = 0;
+        VkImage image = VK_NULL_HANDLE;
+        VkDeviceMemory memory = VK_NULL_HANDLE;
+    };
+    std::vector<InitPin> initPins;
+    // Under m: the last outstanding submission whose head initialises `img`, or an image in `memory` (0: none).
+    Serial pinnedImage(VkImage img) const {
+        Serial s = 0;
+        for (const InitPin& p : initPins)
+            if (p.image == img) s = std::max(s, p.serial);
+        return s;
+    }
+    Serial pinnedMemory(VkDeviceMemory memory) const {
+        Serial s = 0;
+        if (memory)
+            for (const InitPin& p : initPins)
+                if (p.memory == memory) s = std::max(s, p.serial);
+        return s;
+    }
+    void unpin(Serial through) {  // under m
+        std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= through; });
+    }
+    // Under m, after a loss: whether the timeline shows every submission ever queued ended (positive evidence that
+    // nothing queued names what a free would release). Every pin goes if so: what is left names a batch never queued.
+    bool queueShownIdle() {
+        uint64_t v = 0;
+        if (vkGetSemaphoreCounterValue(dev, timeline, &v) != VK_SUCCESS || v < lastQueued) return false;
+        initPins.clear();
+        return true;
+    }
     uint32_t slotCap = 0;
     IndexPool freeSlots{"vulkan descriptor slots"};  // under tableM; slot 0 is none (src/pools.h)
     uint32_t imageTypeBits = ~0u;
@@ -547,16 +594,21 @@ private:
         std::vector<CmdSet> glue;
         VkQueryPool timing = VK_NULL_HANDLE;  // the submission's GPU interval: queries 0 (its start) and 1 (its end)
         bool fail = false, lose = false;
-        bool loseDevice = false;  // testing (LoseDevice): the device is taken as lost as this one completes
+        VkResult loseDevice = VK_SUCCESS;  // testing (LoseDevice): the wait's result taken as this one completes
         bool queued = false;      // given to the queue (a submission made after a loss never is)
         std::string what;  // a failure's verdict
     };
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
-    bool armFail = false, armLose = false, armLoseDevice = false;
-    // The device was lost: set by the completion thread under `m` as it learns of it. A submission made after is not
-    // given to the queue; the completion thread fails it.
-    bool lost = false;
+    bool armFail = false, armLose = false, armRefuse = false;
+    VkResult armLoseDevice = VK_SUCCESS;
+    // The device was lost: set under `m` by the completion thread as it learns of it from a wait, or by submit when the
+    // queue refuses a batch. A submission made after is not given to the queue; the completion thread fails it.
+    // `lossRun`: the completion thread has failed what was outstanding (the loss routine).
+    bool lost = false, lossRun = false;
+    Serial lastQueued = 0;  // the last serial given to the queue
+    // A lost device's flights the timeline did not show ended: their command buffers and records stay until teardown.
+    std::deque<Flight> lostKeep;
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
@@ -1094,11 +1146,16 @@ VkBackend::~VkBackend() {
             if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
         }
     }
+    // A loss's flights the timeline never showed ended: the device is idle now, so their command buffers go back to be
+    // destroyed below, and their records' lists give theirs back as they go (giveSet).
+    for (Flight& x : lostKeep)
+        for (CmdSet& g : x.glue) giveSet(g);
+    lostKeep.clear();
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         vkDestroyCommandPool(dev, s.pool, nullptr);
     }
-    for (auto& [id, t] : textures) destroyTexture(*t);
+    for (auto& [id, t] : textures) destroyTexture(*t);  // with what a loss kept from its frees
     for (auto& [id, b] : buffers) destroyBuffer(b);
     vkDestroyPipelineCache(dev, cache, nullptr);
     vkDestroySemaphore(dev, timeline, nullptr);
@@ -1226,28 +1283,37 @@ bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
     return true;
 }
 
-void VkBackend::free(const Allocation& a) {
+// Deciding and taking it out of the maps are one hold of `m`: no submission can swap an image named here in between.
+// What is still named stays in the maps (its serial answered), and teardown destroys what a loss left.
+Serial VkBackend::free(const Allocation& a) {
     if (a.texture) {
         std::unique_ptr<VkTex> t;
         {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
-            if (it == textures.end()) return;
+            if (it == textures.end()) return 0;
+            if (lost && !queueShownIdle()) return kHeldUntilTeardown;
+            if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
             t = std::move(it->second);
             textures.erase(it);
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
         }
         destroyTexture(*t);
-        return;
+        return 0;
     }
     VkBuf b;
     {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(a.id);
-        if (it == buffers.end()) return;
+        if (it == buffers.end()) return 0;
+        if (lost && !queueShownIdle()) return kHeldUntilTeardown;
+        if (it->second.images)  // an arena: no image in it may be one a submission's head still initialises
+            if (const Serial s = pinnedMemory(it->second.memory)) return s;
         b = it->second;
         buffers.erase(it);
     }
     destroyBuffer(b);
+    return 0;
 }
 
 // A kept image bound again: its contents are dead, so its first use in the frame starts from UNDEFINED (a transition
@@ -1256,7 +1322,7 @@ void VkBackend::reuseTexture(uint64_t id) {
     VkTex* t = tex(id);
     if (!t || !t->image) return;
     std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t->image, aspectOf(t->desc.format)});
+    pendingInit.push_back({t->image, aspectOf(t->desc.format), t->bound});
 }
 
 // A staged copy's command buffer, recorded at commit (NX3); its set goes back once the submission carrying it has ended
@@ -1324,6 +1390,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
     if (ci.format == VK_FORMAT_UNDEFINED || vkCreateImage(dev, &ci, nullptr, &t.image) != VK_SUCCESS) return false;
     if (mem) {
         vkBindImageMemory(dev, t.image, mem, offset);
+        t.bound = mem;
     } else {
         VkMemoryRequirements req;
         vkGetImageMemoryRequirements(dev, t.image, &req);
@@ -1337,6 +1404,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             return false;
         }
         vkBindImageMemory(dev, t.image, t.own, 0);
+        t.bound = t.own;
     }
     VkImageViewCreateInfo vi{VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO};
     vi.image = t.image;
@@ -1357,9 +1425,7 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             if (t.storageSlot) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
         }
     }
-    std::lock_guard<std::mutex> l(m);
-    pendingInit.push_back({t.image, aspectOf(d.format)});
-    return true;
+    return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -1376,7 +1442,7 @@ void VkBackend::destroyTexture(VkTex& t) {
     }
     {
         std::lock_guard<std::mutex> l(m);
-        std::erase_if(pendingInit, [&](const auto& p) { return p.first == t.image; });
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t.image; });
     }
     if (t.image) vkDestroyImage(dev, t.image, nullptr);
     if (t.own) vkFreeMemory(dev, t.own, nullptr);
@@ -1404,20 +1470,25 @@ uint64_t VkBackend::placeTexture(const Allocation& arena, uint64_t offset, const
     if (!makeTexture(d, mem, offset, *t)) return 0;
     const uint64_t id = reinterpret_cast<uint64_t>(t.get());
     std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[id] = std::move(t);
     return id;
 }
 
-void VkBackend::unplaceTexture(uint64_t id) {
+Serial VkBackend::unplaceTexture(uint64_t id) {
     std::unique_ptr<VkTex> t;
     {
         std::lock_guard<std::mutex> l(m);
         auto it = textures.find(id);
-        if (it == textures.end()) return;
+        if (it == textures.end()) return 0;
+        if (lost && !queueShownIdle()) return kHeldUntilTeardown;
+        if (const Serial s = pinnedImage(it->second->image)) return s;
         t = std::move(it->second);
         textures.erase(it);
+        std::erase_if(pendingInit, [&](const InitEntry& e) { return e.image == t->image; });
     }
     destroyTexture(*t);
+    return 0;
 }
 
 bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) {
@@ -1428,6 +1499,7 @@ bool VkBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out) 
     out.buffer = reinterpret_cast<uint64_t>(t->image);
     out.bytes = textureBytes(d);
     std::lock_guard<std::mutex> l(m);
+    pendingInit.push_back({t->image, aspectOf(d.format), t->bound});
     textures[out.texture] = std::move(t);
     return true;
 }
@@ -1904,10 +1976,11 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     // work, and the initialisation of new images when there are any (the layer's own, as at any submission's head).
     const bool noWork = rec->segments.empty() && rec->head.empty() && rec->uploads.empty() && rec->nativeUploads.empty();
     // The head: new images to GENERAL, then the upload batch and its dependency.
-    std::vector<std::pair<VkImage, VkImageAspectFlags>> init;
+    std::vector<InitEntry> init;
     {
         std::lock_guard<std::mutex> l(m);
         init.swap(pendingInit);
+        for (const InitEntry& e : init) initPins.push_back({rec->serial, e.image, e.memory});  // until it ends
     }
     // Its GPU interval (Completion::gpuStartNs, gpuEndNs), where submission timing is on: a timestamp before everything
     // and one after. Off, nothing of it is recorded (DeviceOptions::submissionTiming).
@@ -1934,7 +2007,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         CmdSet g = takeSet();
         if (!init.empty()) {
             std::vector<VkImageMemoryBarrier2> ib;
-            for (auto [img, aspect] : init) {
+            for (const InitEntry& e : init) {
                 VkImageMemoryBarrier2 x{VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER_2};
                 x.srcStageMask = VK_PIPELINE_STAGE_2_NONE;
                 x.dstStageMask = VK_PIPELINE_STAGE_2_ALL_COMMANDS_BIT;
@@ -1942,8 +2015,8 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
                 x.oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
                 x.newLayout = VK_IMAGE_LAYOUT_GENERAL;
                 x.srcQueueFamilyIndex = x.dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
-                x.image = img;
-                x.subresourceRange = {aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
+                x.image = e.image;
+                x.subresourceRange = {e.aspect, 0, VK_REMAINING_MIP_LEVELS, 0, VK_REMAINING_ARRAY_LAYERS};
                 ib.push_back(x);
             }
             VkDependencyInfo di{VK_STRUCTURE_TYPE_DEPENDENCY_INFO};
@@ -1977,11 +2050,13 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         add(e.cb);
         f.glue.push_back(e);
     }
+    bool refuse = false;
     {
         std::lock_guard<std::mutex> l(m);
         f.fail = std::exchange(armFail, false);
         f.lose = std::exchange(armLose, false);
-        f.loseDevice = std::exchange(armLoseDevice, false);
+        f.loseDevice = std::exchange(armLoseDevice, VK_SUCCESS);
+        refuse = std::exchange(armRefuse, false);
         if (f.fail) f.what = "the device failed the submission (testing::failSubmission)";
     }
     VkSemaphoreSubmitInfo sig{VK_STRUCTURE_TYPE_SEMAPHORE_SUBMIT_INFO};
@@ -1993,24 +2068,21 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     si.pCommandBufferInfos = cbs.data();
     si.signalSemaphoreInfoCount = f.lose ? 0 : 1;  // testing: a lost completion signal (the watchdog's case)
     si.pSignalSemaphoreInfos = &sig;
-    const VkResult r = vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
+    // testing (RefuseSubmission): the queue refuses this batch, as a driver out of memory would; it is not called.
+    const VkResult r = refuse ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkQueueSubmit2(queue, 1, &si, VK_NULL_HANDLE);
     f.queued = r == VK_SUCCESS;
     if (r != VK_SUCCESS) {
+        // A refused batch is a lost device: nothing is signalled for it from the CPU (a signal would pass the work
+        // queued before it), and the completion thread fails it and everything outstanding (the loss routine).
         f.what = "vkQueueSubmit2 failed (" + std::to_string(int(r)) + ")";
         core->raise(f.what);
-        if (r == VK_ERROR_DEVICE_LOST) f.fail = true;
-        if (!f.lose) {
-            // Nothing will signal it: the CPU does, so the completion thread reports it (failed).
-            VkSemaphoreSignalInfo ss{VK_STRUCTURE_TYPE_SEMAPHORE_SIGNAL_INFO};
-            ss.semaphore = timeline;
-            ss.value = rec->serial;
-            f.fail = true;
-            if (r != VK_ERROR_DEVICE_LOST) vkSignalSemaphore(dev, &ss);
-        }
+        f.fail = true;
     }
     {
         std::lock_guard<std::mutex> l(m);
         lastSubmitted.store(rec->serial, std::memory_order_relaxed);
+        if (f.queued) lastQueued = rec->serial;
+        if (!f.queued) lost = true;
         if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
     }
@@ -2031,13 +2103,17 @@ uint64_t VkBackend::timestamp(Serial serial, uint32_t pass) {
 void VkBackend::complete() {
     // Delivered as it leaves: its record, and the native lists and copies in it, go with no lock of the backend's held
     // (a list's and a copy's destructor give their command buffers back through it).
-    const auto popFront = [this](Serial serial) {
+    const auto popFront = [this](Serial serial, bool keepUntilTeardown = false) {
         std::vector<CmdSet> glue;
         std::shared_ptr<const SubmissionRec> keep;
         {
             std::lock_guard<std::mutex> l(m);
-            glue = std::move(flights.front().glue);
-            keep = std::move(flights.front().rec);
+            if (keepUntilTeardown) {
+                lostKeep.push_back(std::move(flights.front()));
+            } else {
+                glue = std::move(flights.front().glue);
+                keep = std::move(flights.front().rec);
+            }
             flights.pop_front();
             doneSerial = serial;
         }
@@ -2045,31 +2121,67 @@ void VkBackend::complete() {
         keep.reset();
         cv.notify_all();
     };
-    // Waits until the queue has retired `serial`'s work, or reports the device lost (at once, on a real loss): before a
-    // lost flight's command buffers are given back, so none is reused while an injected loss's queue still runs it.
-    const auto retired = [this](Serial serial) {
-        VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
-        wi.semaphoreCount = 1;
-        wi.pSemaphores = &timeline;
-        wi.pValues = &serial;
-        while (vkWaitSemaphores(dev, &wi, 100'000'000) == VK_TIMEOUT) {
+    // The loss routine, once, as the device is learned lost (a wait's error, or a batch the queue refused in submit).
+    // What is outstanding leaves together and the core fails all of it at once, with no wait. Only positive evidence
+    // frees: the timeline read once, with no wait; a flight it shows ended gives back its command buffers and record,
+    // and the rest stay until teardown (a real loss's queue may never report, an injected one's still runs them).
+    const auto loseAll = [this] {
+        std::deque<Flight> gone;
+        {
+            std::lock_guard<std::mutex> l(m);
+            // Recorded as it is learned: what is submitted from here is failed by this thread, never queued.
+            lost = true, lossRun = true;
+            doneSerial = lastSubmitted.load(std::memory_order_relaxed);
+            gone.swap(flights);
         }
+        core->backendLost(kLostWhat);
+        uint64_t ended = 0;
+        const bool known = vkGetSemaphoreCounterValue(dev, timeline, &ended) == VK_SUCCESS;
+        std::vector<CmdSet> sets;
+        std::vector<Flight> giveBack;
+        {
+            std::lock_guard<std::mutex> l(m);
+            if (known) unpin(ended);
+            for (const Flight& x : gone)  // a batch never queued names nothing on the device
+                if (!x.queued) std::erase_if(initPins, [&](const InitPin& p) { return p.serial == x.serial; });
+            for (Flight& x : gone) {
+                if (!x.queued || (known && !x.lose && x.serial <= ended)) {
+                    for (CmdSet& g : x.glue) sets.push_back(g);
+                    x.glue.clear();
+                    giveBack.push_back(std::move(x));
+                } else {
+                    lostKeep.push_back(std::move(x));
+                }
+            }
+        }
+        // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's and
+        // a copy's destructor give their command buffers back through it (giveSet).
+        giveBack.clear();
+        for (CmdSet& g : sets) giveSet(g);
+        cv.notify_all();
     };
     for (;;) {
         Flight* f = nullptr;
-        bool isLost;
+        bool isLost, runLoss;
         {
             std::unique_lock<std::mutex> l(m);
             cv.wait(l, [&] { return stopping || !flights.empty(); });
             if (flights.empty()) return;
+            runLoss = lost && !lossRun;
             f = &flights.front();
             isLost = lost;
         }
+        if (runLoss) {
+            loseAll();
+            continue;
+        }
         const Serial serial = f->serial;
         if (isLost) {  // made after the loss (never queued), or given to the queue as it was lost: failed
-            if (f->queued && !f->lose) retired(serial);
+            uint64_t ended = 0;
+            const bool shown = !f->queued ||
+                               (!f->lose && vkGetSemaphoreCounterValue(dev, timeline, &ended) == VK_SUCCESS && ended >= serial);
             core->backendFinished(serial, true, kLostWhat);
-            popFront(serial);
+            popFront(serial, !shown);
             continue;
         }
         VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -2077,41 +2189,27 @@ void VkBackend::complete() {
         wi.pSemaphores = &timeline;
         wi.pValues = &serial;
         VkResult r;
+        bool refusedMeanwhile = false;  // submit learned of a loss (a refused batch) while this thread waited
         do {
             r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
-        } while (r == VK_TIMEOUT);
+            std::lock_guard<std::mutex> l(m);
+            refusedMeanwhile = lost && !lossRun;
+        } while (r == VK_TIMEOUT && !refusedMeanwhile);
         // When this thread first saw it ended: no earlier than the device's end, and late by however long this thread
         // was elsewhere (a hook). With the observer on, the earlier of this and the observer's stamp is the host end.
         const uint64_t sight = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                             std::chrono::steady_clock::now().time_since_epoch())
                                             .count());
-        if (r == VK_SUCCESS && f->loseDevice) r = VK_ERROR_DEVICE_LOST;  // testing: lost as it completes (LoseDevice)
-        if (r == VK_ERROR_DEVICE_LOST) {
-            std::vector<CmdSet> sets;
-            std::deque<Flight> gone;
-            {
-                std::unique_lock<std::mutex> l(m);
-                // Recorded as it is learned: what is submitted from here is failed by this thread, never queued. The
-                // flights outstanding now leave together; each was made in the core before it reached the backend, so
-                // the core fails every one of them below.
-                lost = true;
-                doneSerial = lastSubmitted.load(std::memory_order_relaxed);
-                for (Flight& x : flights)
-                    for (CmdSet& g : x.glue) sets.push_back(g);
-                gone.swap(flights);
-            }
-            core->backendLost(kLostWhat);
-            Serial lastQueued = 0;
-            for (const Flight& x : gone)
-                if (x.queued && !x.lose) lastQueued = std::max(lastQueued, x.serial);
-            if (lastQueued) retired(lastQueued);
-            // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's
-            // and a copy's destructor give their command buffers back through it (giveSet).
-            for (Flight& x : gone) x.glue.clear();
-            gone.clear();
-            for (CmdSet& g : sets) giveSet(g);
-            cv.notify_all();
+        if (r == VK_SUCCESS && f->loseDevice != VK_SUCCESS) r = f->loseDevice;  // testing: lost as it completes
+        // Any result but success (and timeout) is a lost device, as is a batch the queue refused meanwhile: even a
+        // flight that ended is failed with the rest, the core having made every one before the backend saw it.
+        if (r != VK_SUCCESS || refusedMeanwhile) {
+            loseAll();
             continue;
+        }
+        {
+            std::lock_guard<std::mutex> l(m);
+            unpin(serial);  // it ended: what its head initialises is no longer named by it
         }
         // Its timestamps (ns), read before the core reads them at delivery.
         std::map<std::pair<Serial, uint32_t>, uint64_t> stamps;
