@@ -870,6 +870,7 @@ Planned plan_of(const Graph& g, const ResolvedPreset& p, const Registry& r) {
   Lowered l = lower(out.canonical.shape, p, *r.freeze());
   out.plan = l.plan;
   out.error = l.error;
+  out.refusal = l.refusal;
   return out;
 }
 
