@@ -716,7 +716,16 @@ def guard_mode(request, monkeypatch):
         monkeypatch.setattr(bake, "_active", lambda by: None)
         monkeypatch.setattr(nodes, "_ANY", 1)
         monkeypatch.setattr(stepping, "ANY", 1)
+        for g in stepping.HOOKS.values():  # each hook module's own hint
+            monkeypatch.setitem(g, "_IN_CALL", True)
     return request.param
+
+
+def _hints() -> set:
+    """The hook modules' hints (`stepping.HOOKS`), as a set of their values."""
+    from palladion.mobject import stepping
+
+    return {g["_IN_CALL"] for g in stepping.HOOKS.values()}
 
 
 def test_the_guard_holds_through_a_nested_call_and_the_bakes_own_reads(guard_mode):
@@ -737,6 +746,7 @@ def test_the_guard_holds_through_a_nested_call_and_the_bakes_own_reads(guard_mod
         step(d, outer)
     assert seen == ["nested refused"]
     assert nodes._ANY == (0 if guard_mode == "counted" else 1)
+    assert _hints() == ({False} if guard_mode == "counted" else {True})
     assert d.node.translation == (0.0, 0.0, 0.0)  # after the call: unguarded
 
 
@@ -745,10 +755,11 @@ def test_a_thread_outside_the_call_reads_and_writes_nodes_while_another_bakes(gu
 
     from palladion.core import nodes
 
-    d, e = dot("d"), dot("e")
+    d, e, g = dot("d"), dot("e"), dot("g")
     inside, go, got = threading.Event(), threading.Event(), {}
 
     def wait_then_reach(m):
+        got["hints in"] = _hints()
         inside.set()
         go.wait(10)
         m.node.translation  # still refused in the baking thread
@@ -764,14 +775,20 @@ def test_a_thread_outside_the_call_reads_and_writes_nodes_while_another_bakes(gu
     assert inside.wait(10)
     try:
         assert nodes._ANY >= 1
+        assert _hints() == {True}  # set for every thread: a hint, this thread's CALL is None
         e.node.translation = (2.0, 0.0, 0.0)  # this thread is outside any call: as without the count
         got["outside"] = (e.node.translation, e.node.base("translation"))
+        g.set_fill(opacity=0.5).shift(C.UP)  # the SDK's hooks, as without the hints
+        got["sdk"] = (g.get_fill_opacity(), g.get_y())
     finally:
         go.set()
         t.join(10)
     assert got["outside"] == ((2.0, 0.0, 0.0), (2.0, 0.0, 0.0))
+    assert got["sdk"] == (0.5, 1.0)
+    assert got["hints in"] == {True}
     assert "reads translation of Dot['d'] while it steps" in got["refused"]
     assert nodes._ANY == (0 if guard_mode == "counted" else 1)
+    assert _hints() == ({False} if guard_mode == "counted" else {True})
 
 
 def test_the_count_returns_to_zero_after_a_refusal_and_an_exception():
@@ -782,11 +799,62 @@ def test_the_count_returns_to_zero_after_a_refusal_and_an_exception():
         step(d, lambda m: m.node.translation)
 
     def boom(m):
+        assert _hints() == {True}
         raise LookupError("boom")
 
     with pytest.raises(LookupError):
         step(d, boom)
     assert nodes._ANY == 0
+    assert _hints() == {False}
+
+
+def test_the_hints_stay_up_until_the_count_returns_to_zero():
+    """The hints are set while the count is above 0 and only where it crosses 0: a second count
+    (another thread's call, the bake's own nesting) keeps them up when the first ends, and a
+    module imported while the count is up registers its hint up."""
+    from palladion.mobject import stepping
+
+    assert stepping.ANY == 0 and _hints() == {False}
+    try:
+        bake._active(1)
+        bake._active(1)
+        bake._active(-1)
+        assert stepping.ANY == 1 and _hints() == {True}
+        late = {"__name__": "test.late_module"}
+        stepping.register(late)
+        assert late["_IN_CALL"] is True
+    finally:
+        stepping.HOOKS.pop("test.late_module", None)
+        bake._active(-1)
+    assert stepping.ANY == 0 and _hints() == {False}
+
+
+def test_every_module_with_an_sdk_hook_has_its_hint_registered():
+    """A hook reads its module's own `_IN_CALL` before `CALL`: every module that reads the call
+    (`CALL.get()`) outside the bake's own is one of `stepping.HOOKS`, and none reads the count
+    `stepping.ANY` for a hook. A hook cannot be added without its module's hint."""
+    import importlib
+    import pathlib
+
+    import palladion
+    from palladion.mobject import stepping
+
+    root = pathlib.Path(palladion.__file__).parent
+    own = {"mobject/stepping.py", "animation/bake.py", "animation/running.py", "animation/callform.py"}
+    hooks, counts = set(), []
+    for f in sorted(root.rglob("*.py")):
+        rel = f.relative_to(root).as_posix()
+        if "/tests/" in f"/{rel}" or rel in own:
+            continue
+        src = f.read_text()
+        if "CALL.get()" in src or "_IN_CALL" in src:
+            hooks.add("palladion." + rel[:-3].replace("/", "."))
+        if "_stepping.ANY" in src or "stepping.ANY" in src:
+            counts.append(rel)
+    for name in hooks:
+        importlib.import_module(name)
+    assert hooks and hooks <= set(stepping.HOOKS)
+    assert counts == []
 
 
 def test_an_arrow_scaled_in_a_step_keeping_its_tips_is_refused_by_name_and_scale_tips_builds():

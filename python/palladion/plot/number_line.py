@@ -67,6 +67,9 @@ from ._values import (contains_expr, difference, dot, expr_batch, has_expr, inte
 from .numbers import decimal_number
 from .scale import LinearBase
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 def _math_tex():
     from palladion.tex import MathTex
@@ -361,7 +364,7 @@ class NumberLine(Line):
         line's state while it is a number."""
         read = TipableVMobject.get_end if i == 2 else TipableVMobject.get_start
         # a baked call's ends are the frame's: never kept
-        if not _ON[0] or is_view(self) or _stepping.ANY and CALL.get() is not None:
+        if not _ON[0] or is_view(self) or _IN_CALL and CALL.get() is not None:
             return read(self)
         state = _placement_state(self)
         if state is None:

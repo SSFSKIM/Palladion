@@ -53,6 +53,9 @@ from palladion.theme.colors import WHITE
 
 from ._params import classified
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 def _partial(points: np.ndarray, a: float, b: float) -> np.ndarray:
     """Manim's `pointwise_become_partial` on an array of cubic control points."""
@@ -327,7 +330,7 @@ class _Dashed:
                              f"({dash.pattern}), which Manim's dash reads do not describe: they read a count "
                              "and ratio")
         # in a baked call, the frame's offset (`Node.current`); else the property as it reads
-        in_call = _stepping.ANY and CALL.get() is not None
+        in_call = _IN_CALL and CALL.get() is not None
         offset = constant(node.current("dash_offset") if in_call else node.dash_offset, "a dash read")
         pts = self._pts
         try:  # the path where it stands, if that is one answer
@@ -367,7 +370,7 @@ class _Dashed:
             return []
         node = self.node
         pieces = manim_dash_pieces(*placement)
-        if _stepping.ANY and (call := CALL.get()) is not None:  # in a baked call, as the call has the path
+        if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call, as the call has the path
             return [call.rows(self, p)[0] for p in pieces]
         T = node.translation
         c = np.array([split_constant(v)[1] for v in T])

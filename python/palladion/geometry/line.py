@@ -45,6 +45,9 @@ from .arc import Arc, ArcBetweenPoints, Dot, TipableVMobject, _choose
 from .dashed import _Dashed
 from .tips import ArrowTriangleFilledTip
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 def _min(a, b):
     """Python's `min`; with an expression, `np.minimum` (the lesser, the first on a tie)."""
@@ -353,7 +356,7 @@ class Arrow(Line):
                 "line out to its base turns on a rounding of its numbers at each instant, which has no answer when "
                 "the scene is written; scale by a factor other than 0, or give the arrow numbers as its ends")
         if has_tip or has_start_tip:
-            if _stepping.ANY and (call := CALL.get()) is not None:  # in a baked call: named before the tips come off
+            if _IN_CALL and (call := CALL.get()) is not None:  # in a baked call: named before the tips come off
                 call.refuse_tip_rebuild(self)
             old_tips = self.pop_tips()
         super().scale(factor, **kwargs)

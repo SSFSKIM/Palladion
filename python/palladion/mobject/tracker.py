@@ -20,6 +20,9 @@ from . import stepping as _stepping
 from .stepping import CALL
 from .values import fold
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 class ValueTracker(Mobject):
     """Manim's `ValueTracker`: a number the scene's expressions read."""
@@ -30,7 +33,7 @@ class ValueTracker(Mobject):
 
     # -- the two primitives a view overrides (animate.py) ----------------------------------
     def _get_tracked(self) -> tuple:
-        if _stepping.ANY and (call := CALL.get()) is not None:  # a baked call: its own write first, else the source's
+        if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: its own write first, else the source's
             return call.tracked(self)
         node = self.node
         return tuple(node.read("value", i) for i in range(2))
@@ -38,7 +41,7 @@ class ValueTracker(Mobject):
     def _set_tracked(self, components: tuple) -> None:
         from .handle import _guard_edit
 
-        if _stepping.ANY and (call := CALL.get()) is not None:
+        if _IN_CALL and (call := CALL.get()) is not None:
             call.set_tracked(self, components)
             return
         _guard_edit(self)
@@ -64,7 +67,7 @@ class ValueTracker(Mobject):
     def base(self):
         """The number the tracker starts from (its base value, whatever clips move it). Not read
         in a baked call, where the tracker's value is the frame's (`get_value`)."""
-        if _stepping.ANY and (call := CALL.get()) is not None:
+        if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_base_read(self)
         return self._of(tuple(fold(c) for c in self.node.base("value")))
 
@@ -73,13 +76,13 @@ class ValueTracker(Mobject):
         return self
 
     def increment_value(self, d_value):
-        current = self._get_tracked() if is_view(self) or _stepping.ANY and CALL.get() is not None else \
+        current = self._get_tracked() if is_view(self) or _IN_CALL and CALL.get() is not None else \
             tuple(fold(c) for c in self.node.base("value"))
         self.set_value(self._of(current) + d_value)
         return self
 
     def _apply(self, op, other):
-        current = self._get_tracked() if is_view(self) or _stepping.ANY and CALL.get() is not None else \
+        current = self._get_tracked() if is_view(self) or _IN_CALL and CALL.get() is not None else \
             tuple(fold(c) for c in self.node.base("value"))
         return self.set_value(op(self._of(current), other))
 
@@ -105,7 +108,7 @@ class ValueTracker(Mobject):
         return self._apply(operator.pow, d_value)
 
     def __repr__(self) -> str:
-        if _stepping.ANY and CALL.get() is not None:  # in a baked call: the frame's value, as the step has it
+        if _IN_CALL and CALL.get() is not None:  # in a baked call: the frame's value, as the step has it
             return f"{type(self).__name__}({self.get_value()!r})"
         return f"{type(self).__name__}({self.base!r})"
 

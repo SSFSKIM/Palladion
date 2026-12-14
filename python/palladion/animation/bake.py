@@ -966,20 +966,17 @@ def _check(call, who, cause=None) -> None:
 _UNDRAWN = frozenset({"sheen_direction"})
 
 
-_ACTIVE_LOCK = threading.Lock()
-
-
 def _active(by: int) -> None:
     """Counts the stepped bake calls active in any thread (`core.nodes._ANY`, the node guard's
-    hint, and `mobject.stepping.ANY`, the SDK primitives'), under a lock: `+=` on a module
-    attribute is a read and a write that two threads can interleave even under the GIL, and a
-    free-threaded build has none."""
+    hint, and `mobject.stepping.ANY`, whose crossing of 0 sets the SDK hook modules' own hints,
+    `stepping.count`), under one lock: `+=` on a module attribute is a read and a write that two
+    threads can interleave even under the GIL, and a free-threaded build has none."""
     from palladion.core import nodes
     from palladion.mobject import stepping
 
-    with _ACTIVE_LOCK:
+    with stepping.LOCK:
         nodes._ANY += by
-        stepping.ANY += by
+        stepping.count(by)
 
 
 def _who_at(who, site) -> str:

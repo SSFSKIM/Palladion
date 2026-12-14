@@ -66,6 +66,10 @@ from .lowering import _check_move, _composed, _from_current, _placement_changes,
 from .style import STROKE_WIDTH_UNIT, _one_value, _paint_color
 from .values import Lin, as_point, fold, is_expr, lin_mid, lin_reduce, point, split_constant
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
+
 # The order of a chain's edits across its views: each recorded operation ends with the next
 # number, so a member's edit is placed after the owner's edits written before it
 # (`lowering._in_start_frame`). Compared only between the views of one chain.
@@ -1665,7 +1669,7 @@ class _LiveView(_View):
     # `.live`'s reads of the engine, refused in a stepped bake's call when they run: a view made
     # before the call (a saved `m.live.get_center`) reads the source alone, around the call's edits
     def _in_call(self) -> None:
-        if _stepping.ANY and not self._vs.captured and (call := _stepping.CALL.get()) is not None:
+        if _IN_CALL and not self._vs.captured and (call := _stepping.CALL.get()) is not None:
             call.refuse_live(self._real)
 
     def _box(self, *args, **kwargs):

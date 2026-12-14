@@ -79,6 +79,10 @@ from .stepping import CALL
 from .vector import VectorFamily
 from .values import Vector, as_point, fold, is_expr, pack, point, split_constant, static
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
+
 V = fb.PathVerb
 _NONE3 = (None, None, None)
 
@@ -261,7 +265,7 @@ class VMobject(VectorFamily, Mobject):
         """The points with the node's constant transform applied (the path's own array
         when that is the identity), and the translation's expression parts. In a baked call,
         the points as the call has them in the scene's frame (`Call.points`), or a refusal."""
-        if _stepping.ANY and (call := CALL.get()) is not None:
+        if _IN_CALL and (call := CALL.get()) is not None:
             return call.points(self)
         node = self.node
         T, c = [], np.zeros(3)
@@ -608,7 +612,7 @@ class VMobject(VectorFamily, Mobject):
             self._refuse_captured(found)
 
     def _shift_own(self, v) -> None:
-        if _stepping.ANY and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
+        if _IN_CALL and (call := CALL.get()) is not None:  # reached around the placement verbs, which journal
             call.refuse_edit(self, "the points")
         self._refuse_captured_operands(v)
         if self._in_layout():
@@ -627,7 +631,7 @@ class VMobject(VectorFamily, Mobject):
         self._move_translation([add(self._T[i] if self._T[i] is not None else 0.0, v[i]) for i in range(3)])
 
     def _affine_own(self, func, L, about) -> None:
-        if _stepping.ANY and (call := CALL.get()) is not None:
+        if _IN_CALL and (call := CALL.get()) is not None:
             call.refuse_edit(self, "the points")
         objects = self._pts.dtype == object
         if L is not None and L.dtype == object and not objects:

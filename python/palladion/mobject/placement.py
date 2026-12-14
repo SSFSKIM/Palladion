@@ -35,6 +35,9 @@ from .stepping import CALL
 from .values import (Lin, Vector, as_point, constant, fold, is_expr, lin_mid, lin_reduce, lin_sub, pack, point,
                      split_constant, static)
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
 
 def plain_scale(scale):
     """Marks a `scale` that is the plain map of its handle's points about a point, and
@@ -192,7 +195,7 @@ class Placement:
         None where no member is a view (the points are read)."""
         from .handle import is_view
 
-        if _stepping.ANY and (call := CALL.get()) is not None:  # a baked call: each carrier's box as the call has it
+        if _IN_CALL and (call := CALL.get()) is not None:  # a baked call: each carrier's box as the call has it
             return call.boxes(self, "anchor" if self._BOUNDARY_ANCHORS else "points"), None
         if is_view(self):
             return None, None
@@ -330,7 +333,7 @@ class Placement:
         return rv
 
     def _reduced(self, take_min: bool, dim: int) -> Lin:
-        if _stepping.ANY and (call := CALL.get()) is not None:
+        if _IN_CALL and (call := CALL.get()) is not None:
             return call.reduced(self, take_min, dim)
         v = self._reduce_across_dimension(take_min, dim)
         return Lin(0.0) if v is None else v
@@ -422,7 +425,7 @@ class Placement:
 
     # -- base edits (the `place` family) -------------------------------------------------
     def shift(self, *vectors) -> Placement:
-        call = CALL.get() if _stepping.ANY else None
+        call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
         total = reduce(lambda a, b: a + b, [as_point(v, "shift") for v in vectors])
@@ -460,7 +463,7 @@ class Placement:
     def apply_points_function_about_point(self, func, about_point=None, about_edge=None, *, linear=None):
         """Applies `func` (of an n×3 array of points) about a point to the family's points.
         `linear` is its constant 3×3 linear part, which carries an expression translation."""
-        call = CALL.get() if _stepping.ANY else None
+        call = CALL.get() if _IN_CALL else None
         if call is None:
             _guard_family(self)
         if about_point is None:
@@ -496,7 +499,7 @@ class Placement:
     def rotate(self, angle, axis=C.OUT, *, about_point=None, about_edge=None) -> Placement:
         a, axis_ = _linear_number(angle, "rotate"), _direction(axis)
         rot_matrix = mm.rotation_matrix(a, axis_)
-        call = CALL.get() if _stepping.ANY else None
+        call = CALL.get() if _IN_CALL else None
         if call is None:
             return self.apply_points_function_about_point(lambda points: np.dot(points, rot_matrix.T), about_point,
                                                           about_edge, linear=rot_matrix)
@@ -1045,7 +1048,7 @@ _EXPRESSION_PATH = ("build the path from expressions on an expression path (C3 A
 def _refuse_animated(v) -> None:
     """In a baked call, a factor or an angle that is an expression (`v`) is a value the call read
     and the source did not serve: that read's refusal (`Call.check_unserved`), naming it. Its
-    callers read `stepping.ANY` first."""
+    callers read `_IN_CALL` first."""
     if (call := CALL.get()) is not None and call.unserved is not None:
         call.refuse(call.unserved)
 
@@ -1057,7 +1060,7 @@ def _linear_number(v, what: str) -> float:
     if isinstance(v, (int, float, np.integer, np.floating)):
         return float(v)
     if is_expr(v):
-        if _stepping.ANY:
+        if _IN_CALL:
             _refuse_animated(v)
         turn = (" (a turn by an expression is `apply_matrix([[cos(a), -sin(a)], [sin(a), cos(a)]], about_point=...)` "
                 "there, which leaves the sheen direction as it is)") if what == "rotate" else ""
@@ -1081,7 +1084,7 @@ def _linear_factor(handle, v, what: str):
     is an expression path (whose points are then polynomial in its leaves)."""
     v = fold(v)
     if is_expr(v) and not v.has_param and not v.has_loop:
-        if _stepping.ANY:
+        if _IN_CALL:
             _refuse_animated(v)
         _expression_carriers(handle, what, v)
         return v

@@ -72,6 +72,10 @@ from palladion.core import Group, Node
 from palladion.ir.schema_fb import ExprOp, PropertyId
 from palladion.mobject import stepping as _stepping  # a leaf: it imports nothing from palladion
 
+_IN_CALL = False  # this module's hint that a stepped bake's call is active (`stepping.register`)
+_stepping.register(globals())
+
+
 VIEW_TYPE = "View"
 
 _DEFAULTS = {"translation": (0.0, 0.0, 0.0), "rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,),
@@ -367,7 +371,7 @@ def set_frame(scene, center=None, height: float | None = None) -> None:
     One of the camera's calls: what it stores is marked as the camera's."""
     from palladion.mobject.values import fold
 
-    if _stepping.ANY and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
+    if _IN_CALL and (call := _stepping.CALL.get()) is not None:  # a baked call or a Do: refused before the frame changes
         call.refuse_camera()
     g = view_group(scene)
     c, h = frame_of(scene)  # refuses a group something else wrote
