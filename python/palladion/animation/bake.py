@@ -990,18 +990,24 @@ def _carry_in(carried) -> list:
     for h, values in carried.values():
         d = h.__dict__
         applied.append((h, {n: d.get(n, _MISSING) for n in values}))
-        d.update(values)
+        d.update({n: dict(v) if isinstance(v, dict) else v for n, v in values.items()})  # a record: the call's copy
     return applied
 
 
 def _carry_out(before, call) -> None:
-    """Stages on the call (`Call.carry`) the undrawn state it changed (`_UNDRAWN`) for the calls
-    after it."""
+    """Stages on the call (`Call.carry`) the undrawn state it changed for the calls after it: the
+    `_UNDRAWN` attributes of its handle's family, and the own style and background stroke
+    records of any handle it edited (`Call.style_of`, `Call.background_of`)."""
     for h, state in before:
         d = h.__dict__
         for n in _UNDRAWN:
             if n in state and d.get(n, _MISSING) is not state[n] and n in d:
                 call.carry.setdefault(id(h), (h, {}))[1][n] = d[n]
+    for r in call.views.values():
+        d = r._real.__dict__
+        for n, record in (("_style", r.style), ("_background", r.background)):
+            if record is not None and record != d.get(n):
+                call.carry.setdefault(id(r._real), (r._real, {}))[1][n] = dict(record)
 
 
 def _merge(carried, staged) -> None:

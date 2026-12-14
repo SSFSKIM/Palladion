@@ -845,3 +845,21 @@ def test_a_refused_call_leaves_the_builders_carried_state_as_it_was():
         b.run_do(Do(lambda: f.rotate(0.5)))
     assert b.carried == {}
 
+
+def test_a_collections_own_style_carries_from_call_to_call_and_from_a_do():
+    """A collection's own style (no node draws it) and a background stroke's record are Python
+    state the author reads back: what a call or a Do set is what the next call reads, as Manim's
+    next call does, and the handle keeps its own after."""
+    from palladion.animation.do import Do
+    from palladion.theme.colors import PURE_BLUE, PURE_RED, WHITE
+
+    g, d = VGroup(dot("a"), dot("b")), dot("d")
+    b, seen = bake.Builder(bake._Working(None)), []
+    b.call(g, [(lambda m: m.set_fill(PURE_RED, family=False), None)], 0)
+    b.call(g, [(lambda m: seen.append(m.get_fill_color()), None)], 1)
+    b.run_do(Do(lambda: g.set_fill(PURE_BLUE, family=False)))
+    b.call(g, [(lambda m: seen.append(m.get_fill_color()), None)], 2)
+    b.call(d, [(lambda m: m.set_stroke(color=PURE_RED, background=True), None)], 3)
+    b.call(d, [(lambda m: seen.append(m.get_stroke_color(background=True)), None)], 4)
+    assert [c.to_hex() for c in seen] == [PURE_RED.to_hex(), PURE_BLUE.to_hex(), PURE_RED.to_hex()]
+    assert g.get_fill_color().to_hex() == WHITE.to_hex()

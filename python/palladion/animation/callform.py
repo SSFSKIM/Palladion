@@ -14,7 +14,9 @@ code catches still fails the call (`Call.check`). Edits are journalled per handl
 records are; drawn paint in node units; a tracker's components; a collection's own style
 apart), and turned into the changes a view's lowering makes (`Call.changes`), so a verb the
 tracer and the bake both carry writes the same properties and numbers. Node bases are never
-written; nothing survives the call (the journal, its call-local members' lists and style)
+written; the undrawn state a successful call leaves (a collection's own style, a background
+stroke's record, a sheen's direction) is the builder's working value for later calls
+(`Call.carry`); nothing else survives the call (the journal, its call-local members' lists)
 or rides a handle.
 
 What a primitive cannot journal is refused by name before it changes anything: a change of
@@ -205,7 +207,8 @@ class Call:
                                        "declared, whose own paint the bake does not record yet."))
 
     def style_of(self, h) -> dict:
-        """The handle's own undrawn style in this call: a copy of its record, made when first read."""
+        """The handle's own undrawn style in this call: a copy of its record as earlier calls left it
+        (`bake._carry_in`), made when first read; kept for later calls once the call succeeds."""
         r = self.view(h)
         if r.style is None:
             r.style = dict(h.__dict__["_style"])
