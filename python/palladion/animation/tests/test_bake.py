@@ -164,8 +164,7 @@ def test_every_read_of_a_property_goes_through_the_source_but_one_the_call_wrote
     for k in ("rotation", "angle", "scale"):
         for n in ("d", "e"):
             source.values[(n, k)] = {"rotation": (0.0, 0.0, 0.0, 1.0), "angle": (0.0,), "scale": (1.0, 1.0, 1.0)}[k]
-    with bake._redirected([d, e]):
-        writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
+    writes = bake.Builder(source).call(d, [(step, 0.5)], 0)
     assert seen == {"e before": -3.0, "d before": 5.0, "d after": 5.5}
     ((node, value),) = writes.values()
     assert node is d.node and value == (5.5, 0.0, 0.0)
@@ -180,7 +179,7 @@ def test_a_read_the_source_cannot_give_stays_traced_and_raises_where_used():
             m.shift(C.RIGHT * dt)
 
     source = _Fixed({})  # nothing is a number: every value varies
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(source).call(d, [(step, 0.1)], 0)
     msg = str(e.value)
     # the updater and its line, the value as it is read, and what it reads
@@ -200,7 +199,7 @@ def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusa
     def tint(m):
         m.set_fill(red.interpolate(blue, m.get_x()))
 
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
     msg = str(e.value)
     assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
@@ -239,17 +238,17 @@ def test_the_escaping_refusal_names_the_value_that_escaped_not_one_caught_before
     def step(m):
         m.set_x(sdk(m.get_x(), m.get_y()))  # x's read is caught inside, y's escapes
 
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
     msg = str(e.value)
     assert "the updater step at test_bake.py:" in msg
     assert "anchor_box[1]" in msg and "anchor_box[0]" not in msg
 
 
-def test_an_escaping_refusal_that_carries_no_value_is_named_by_its_own_facts():
+def test_a_refusal_the_step_catches_fails_the_call_before_what_escapes_after():
     """The step catches root I1's refusal of x's read inside a colour's interpolate, then reads
-    a property with clips as a number, a refusal raised outside root I1's guard of an
-    expression, which carries no value: its own facts (the property) name it, never x."""
+    a property with clips as a number, which escapes: the caught refusal is the first forbidden
+    operation and fails the call (the latch), chained from the one that escaped."""
     from palladion.core.nodes import Tracked
     from palladion.theme.colors import ManimColor
 
@@ -263,11 +262,15 @@ def test_an_escaping_refusal_that_carries_no_value_is_named_by_its_own_facts():
         except DiagnosticError:
             float(animated)
 
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
     msg = str(err.value)
-    assert "the updater step at test_bake.py:" in msg
-    assert "float() of Path.fill_opacity, which is animated" in msg and "anchor_box" not in msg
+    assert "the updater step at test_bake.py:" in msg and "anchor_box[0]" in msg
+    chain, x = [], err.value
+    while x is not None:
+        chain.append(str(x))
+        x = x.__cause__
+    assert any("float() of Path.fill_opacity" in c for c in chain[1:])
 
 
 def test_an_escaping_refusal_inside_the_standard_library_names_the_authors_line():
@@ -278,7 +281,7 @@ def test_an_escaping_refusal_inside_the_standard_library_names_the_authors_line(
     def step(m):
         m.set_x(statistics.fmean([m.get_x(), 0.0]))  # math.fsum converts it inside statistics.py
 
-    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
     msg = str(err.value)
     line = step.__code__.co_firstlineno + 1
@@ -294,7 +297,7 @@ def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_na
     source = _Fixed({(k, p): v for k in ("d", "e") for p, v in (("rotation", (0.0, 0.0, 0.0, 1.0)),
                                                               ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
     source.values[("d", "translation")] = (0.0, 0.0, 0.0)
-    with bake._redirected([d, e]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
         bake.Builder(source).call(d, [(follow, None)], 0)
     msg = str(err.value)
     assert "the updater follow at test_bake.py:" in msg

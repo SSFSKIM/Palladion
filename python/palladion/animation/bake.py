@@ -277,8 +277,6 @@ def _watching(who):
     def on_call(code, offset, callee, first):
         if threading.get_ident() != thread:
             return None
-        if callee is type and first is not mon.MISSING and type(first) in _ORIGINAL and _author_code(code):
-            _refuse_type(who, first, sys._getframe(1))
         got = _generator_made(callee, first, lambda: _call_shape(code, offset))
         if got is None or got[1]:
             return None
@@ -297,14 +295,31 @@ def _watching(who):
                           f"{who()} at {_where(site)} makes a {name} with no seed while it steps; its draws come "
                           "from the operating system's entropy, so the build cannot repeat them.", site)
 
-    mon.use_tool_id(tool, "palladion: unseeded generators in a baked step")
+    from palladion.ir.diagnostics import DiagnosticError
+    from palladion.mobject.stepping import CALL
+
+    def on_handled(code, offset, exc):
+        # the latch (M1's section 4.1): a refusal, by any guard or primitive, that the author's
+        # code catches still fails the call; SDK code's own catch of root I1's refusal (a
+        # symbolic fallback) is the SDK's, and a primitive's refusal latches as it is raised
+        # (`Call.refuse`)
+        if threading.get_ident() == thread and isinstance(exc, (DiagnosticError, UpdaterRefused)) \
+                and _author_code(code):
+            call = CALL.get()
+            if call is not None and call.latched is None:
+                call.latched = exc
+
+    handled = mon.events.EXCEPTION_HANDLED
+    mon.use_tool_id(tool, "palladion: unseeded generators and refusals in a baked step")
     try:
         mon.register_callback(tool, mon.events.CALL, on_call)
-        mon.set_events(tool, mon.events.CALL)
+        mon.register_callback(tool, handled, on_handled)
+        mon.set_events(tool, mon.events.CALL | handled)
         yield
     finally:
         mon.set_events(tool, 0)
         mon.register_callback(tool, mon.events.CALL, None)
+        mon.register_callback(tool, handled, None)
         mon.free_tool_id(tool)
 
 
@@ -312,19 +327,6 @@ def _author_code(code) -> bool:
     from .updaters import _author_file
 
     return _author_file(code.co_filename)
-
-
-def _refuse_type(who, real, frame) -> None:
-    """`type(m)` in the author's code of a handle the bake stands in for while it steps: its
-    class there is a subclass of the author's, so `type(m) is C` would not hold. Refused by
-    name, with the comparison that holds."""
-    while frame is not None and not _author_frame(frame):
-        frame = frame.f_back
-    site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else None
-    cls = _ORIGINAL[type(real)]
-    raise UpdaterRefused(f"{who()} at {_where(site) if site else 'an unknown line'} asks type() of {real!r} while it "
-                         f"steps, where a bake stands a subclass of {cls.__name__} in for its class, so type() is not "
-                         f"{cls.__name__} there. Compare with isinstance(..., {cls.__name__}).")
 
 
 def _author_frame(frame) -> bool:
@@ -671,121 +673,10 @@ def _node_index(compiler, handles) -> tuple[dict, list]:
 
 # -- the builder: one call of a handle's updaters on running views ---------------------------
 
-_CALL = threading.local()  # .family: the family of the call running (the redirection's target)
-_REDIRECTS: dict = {}  # a handle's class -> its redirecting subclass
-_ORIGINAL: dict = {}  # a redirecting subclass -> the class it stands for
-
-
-def _redirecting(cls):
-    """`cls` with every attribute the author's code reads or sets on an instance served as the
-    call running serves it (`BakeFamily.author_get`, `author_set`): the handle itself is the
-    argument, so `m is d` holds, and a handle the step reaches by any path (a helper's
-    attribute, a closure, a global) is the same object; what its methods read and write is
-    its view's, and the author's own attributes are the handle's. SDK code that reaches the
-    handle while a call runs is checked (`BakeFamily.check_entry`)."""
-    got = _REDIRECTS.get(cls)
-    if got is not None:
-        return got
-    from .updaters import _internal
-
-    def __getattribute__(self, name):
-        fam = getattr(_CALL, "family", None)
-        if fam is not None and name != "__dict__":
-            f = sys._getframe(1)
-            if not _internal(f.f_code.co_filename):
-                if name == "__class__":  # the author's class, never the stand-in
-                    return cls
-                return fam.author_get(self, name, f)
-            if name != "__class__":
-                fam.check_entry(self, f)
-        return super(got, self).__getattribute__(name)
-
-    def __setattr__(self, name, value):
-        fam = getattr(_CALL, "family", None)
-        if fam is not None:
-            f = sys._getframe(1)
-            if not _internal(f.f_code.co_filename):
-                fam.author_set(self, name, value, f)
-                return
-            fam.check_entry(self, f)
-        super(got, self).__setattr__(name, value)
-
-    got = type(cls.__name__, (cls,), {"__getattribute__": __getattribute__, "__setattr__": __setattr__,
-                                      "__module__": cls.__module__, "__qualname__": cls.__qualname__})
-    _REDIRECTS[cls], _ORIGINAL[got] = got, cls
-    return got
-
-
-@contextlib.contextmanager
-def _redirected(handles):
-    """Every handle of `handles`' families redirects the author's reads and writes to the call's
-    views while the loop runs (`_redirecting`), and stands as itself again after."""
-    seen, swapped = set(), []
-    stack = list(handles)
-    try:
-        while stack:
-            h = stack.pop()
-            if id(h) in seen:
-                continue
-            seen.add(id(h))
-            stack.extend(h.get_family())
-            cls = type(h)
-            if cls in _ORIGINAL:
-                continue
-            object.__setattr__(h, "__class__", _stand_in(cls, h))
-            swapped.append((h, cls))
-        yield
-    finally:
-        for h, cls in swapped:
-            object.__setattr__(h, "__class__", cls)
-
-
-def _stand_in(cls, h):
-    """`cls`'s redirecting subclass (`_redirecting`), or a refusal naming `cls` where making a
-    subclass of it raises (an `__init_subclass__` that takes keywords)."""
-    try:
-        return _redirecting(cls)
-    except Exception as e:
-        raise UpdaterRefused(f"{cls.__qualname__}'s __init_subclass__ raises {type(e).__name__} ({e}) when the bake "
-                             f"makes the subclass of it through which it runs the updaters of {h!r} in Python, so the "
-                             "bake cannot run them.") from e
-
-
-@contextlib.contextmanager
-def _original_class(real):
-    cls = type(real)
-    orig = _ORIGINAL.get(cls)
-    if orig is None:
-        yield
-        return
-    object.__setattr__(real, "__class__", orig)
-    try:
-        yield
-    finally:
-        object.__setattr__(real, "__class__", cls)
+_CALL = threading.local()  # .family: the call context running (`callform.Call`); .base: the frame of its step
 
 
 _MISSING = object()
-
-
-def _data_descriptor(cls, name: str) -> bool:
-    """Whether `name` on `cls` is a property or another descriptor that takes a write: it,
-    not the instance's own dictionary, answers a read of that name."""
-    return hasattr(type(_static(cls, name)), "__set__")
-
-
-def _static(cls, name: str):
-    for k in cls.__mro__:
-        if name in k.__dict__:
-            return k.__dict__[name]
-    return _MISSING
-
-
-def _owner(cls, name: str):
-    for k in cls.__mro__:
-        if name in k.__dict__:
-            return k
-    return None
 
 
 def _authors_class(k) -> bool:
@@ -866,191 +757,6 @@ def _sdk_private() -> set:
     return set(_SDK_PRIVATE[0])
 
 
-def _bake_family():
-    from palladion.mobject.animate import VIEW_BOOKKEEPING, _family_ids, _View
-
-    from . import updaters
-
-    base = type(updaters._new_family())
-
-    class BakeFamily(base):
-        """The views of one baked call: head 1's, made of a handle as it stands as itself, and
-        what the author's code reaches through the handles (the module's `_redirecting`)."""
-
-        def _make(self, real):
-            with _original_class(real):
-                v = super()._make(real)
-            made = dict(v.__dict__)
-            self.made.append((v, made))
-            self.made_from[id(v)] = made
-            return v
-
-        # -- the author's reads and writes of a handle ------------------------------------
-        def author_get(self, real, name: str, frame):
-            """A read by the author's code of `real`'s attribute `name`, in Python's order: a
-            descriptor that takes writes (the author's class's, run on the handle itself; the
-            SDK's, the view's: a property the call's edits feed), then the handle's own
-            dictionary (the author's state as the handle holds it, aliases and in-place edits
-            kept; the SDK's own state as the view holds it), then the class (the author's
-            methods bound to the handle itself, the SDK's to its view), then an author's
-            `__getattr__` on the handle. What the view gives as itself is the handle."""
-            if name == "node":
-                self.on_node(real, (frame.f_code.co_filename, frame.f_lineno))
-            cls = _ORIGINAL.get(type(real), type(real))
-            attr = _static(cls, name)
-            mine = attr is not _MISSING and _authors_class(_owner(cls, name))
-            if hasattr(type(attr), "__set__"):
-                return object.__getattribute__(real, name) if mine else self._viewed(real, name)
-            own = object.__getattribute__(real, "__dict__")
-            if name in own:
-                return self._viewed(real, name) if name in sdk_names(cls) else own[name]
-            if attr is not _MISSING:
-                return object.__getattribute__(real, name) if mine else self._viewed(real, name)
-            hook = _static(cls, "__getattr__")
-            if hook is not _MISSING and _authors_class(_owner(cls, "__getattr__")):
-                return hook(real, name)
-            return self._viewed(real, name)
-
-        def _viewed(self, real, name: str):
-            v = self.view(real)
-            got = getattr(v, name)
-            if got is v:
-                return real
-            if isinstance(got, types.MethodType) and got.__self__ is v:
-                meth = got
-
-                def handed(*args, **kwargs):
-                    out = meth(*args, **kwargs)
-                    return real if out is v else out
-
-                handed.__name__ = getattr(meth, "__name__", name)
-                handed.__doc__ = getattr(meth, "__doc__", None)
-                return handed
-            return got
-
-        def author_set(self, real, name: str, value, frame) -> None:
-            """A write by the author's code of `real`'s attribute `name`: through an author's
-            `__setattr__` or descriptor, on the handle itself; through the SDK's descriptor (a
-            property), on the view, an edit the call records; an attribute of the SDK's own
-            (`sdk_names`, or the SDK class's) is refused by name, since a write of it feeds
-            the frame through no edit the bake records; any other is the author's state, set
-            on the handle, and on its view as the view binds it, so the call's SDK code and
-            the next call both see it."""
-            if name == "node":
-                self.on_node(real, (frame.f_code.co_filename, frame.f_lineno))
-            cls = _ORIGINAL.get(type(real), type(real))
-            hook = _static(cls, "__setattr__")
-            if hook is not _MISSING and _authors_class(_owner(cls, "__setattr__")):
-                hook(real, name, value)
-                return
-            attr = _static(cls, name)
-            mine = attr is not _MISSING and _authors_class(_owner(cls, name))
-            if hasattr(type(attr), "__set__"):
-                if mine:
-                    attr.__set__(real, value)
-                else:
-                    setattr(self.view(real), name, value)
-                return
-            if name in sdk_names(cls) or (attr is not _MISSING and not mine):
-                who_ = getattr(_STEP, "who", None)
-                site = (frame.f_code.co_filename, frame.f_lineno)
-                raise UpdaterRefused(
-                    f"{who_() if who_ is not None else 'a baked call'} at {_where(site)} sets {name} on {real!r}, "
-                    "which the SDK keeps for the object itself; a bake records what the object's methods change, "
-                    "not a write of that state. Change the object through its methods, and keep the step's own "
-                    "state under a name of its own.")
-            object.__getattribute__(real, "__dict__")[name] = _unviewed(value)
-            v = self.view(real)
-            with _original_class(real):
-                bound = self._rebound(_unviewed(value), None if not name.startswith("_") else _family_ids(real))
-            v.__dict__[name] = bound
-            self.made_from.setdefault(id(v), {})[name] = bound
-
-        def check_entry(self, real, frame) -> None:
-            """SDK code reached `real` while a call runs: allowed where the author's code
-            entered the SDK through a view (a method of the handle, which the handle gives as
-            its view's) or through a special method (`for x in m`, `m[0]`, `m == d`), or
-            where no author's code is running (the bake's own work). Refused by name where
-            the author entered it on the handle itself, through a method taken from the
-            handle outside the call (bound before the timeline, or called on its class) or a
-            function given the handle: it would read the handle's state as the compile holds
-            it, not the frame's."""
-            base = getattr(_CALL, "base", None)
-            if base is None:  # no author's code is running: the bake's own work
-                return
-            entry, g = None, frame
-            while g is not None and g is not base and _internal_file(g.f_code.co_filename):
-                if g.f_code.co_filename == __file__:  # the bake's own frames (a monitor, a handed method)
-                    return
-                entry, g = g, g.f_back
-            if g is None or entry is None:
-                return
-            co = entry.f_code
-            if co.co_name.startswith("__") and co.co_name.endswith("__"):
-                return
-            first = entry.f_locals.get(co.co_varnames[0], None) if co.co_argcount else None
-            if isinstance(first, _View):
-                return
-            who_ = getattr(_STEP, "who", None)
-            who = who_() if who_ is not None else "a baked call"
-            site = (g.f_code.co_filename, g.f_lineno) if g is not base else _site(getattr(_STEP, "fn", None))
-            if first is real:
-                raise UpdaterRefused(
-                    f"{who} at {_where(site)} reads {real!r} through {co.co_name}, a method taken from it outside "
-                    "the call (bound before the scene ran, called on its class, or reached through super()), which "
-                    "reads the object as the compile holds it, not as the frame has it. Call the method on the "
-                    "object inside the updater.")
-            raise UpdaterRefused(
-                f"{who} at {_where(site)} passes {real!r} to {co.co_qualname}, which reads the object as the "
-                "compile holds it, not as the frame has it.")
-
-        def on_node(self, real, site):
-            """The author's code reached the node behind a handle: a bake records what the
-            object's methods change, and the node holds the compile's values, not the frame's,
-            so a read of it is stale and a write of it is lost. Refused by name."""
-            who = getattr(_STEP, "fn", None)
-            name = _updater_name(who) if who is not None else "a Do"
-            raise UpdaterRefused(f"{name} reaches the node behind {real!r} at {_where(site)} while it steps; a bake "
-                                 "records what the object's methods change, and the node holds the values the "
-                                 "compile reads, not the frame's. Change and read the object through its methods "
-                                 "(set_x, get_x, set_fill, ...).")
-
-        def __init__(self):
-            super().__init__()
-            self.made: list = []  # (view, its attributes as made): what the call sets on a handle
-            self.made_from: dict = {}  # id(view) -> its attributes as made, as the author's writes keep them
-
-    return BakeFamily
-
-
-def _internal_file(f: str) -> bool:
-    from .updaters import _internal
-
-    return _internal(f)
-
-
-def _author(fn) -> bool:
-    """Whether `fn` is the author's code, which takes the object itself (a functools.partial
-    as the function it wraps)."""
-    import functools
-
-    from .updaters import _author as author
-
-    while isinstance(fn, functools.partial):
-        fn = fn.func
-    return author(getattr(fn, "__func__", fn))
-
-
-_FAMILY = None
-
-
-def _new_family():
-    global _FAMILY
-    if _FAMILY is None:
-        _FAMILY = _bake_family()
-    return _FAMILY()
-
-
 class Builder:
     """The bake's callout core (the amendment's section (e): one call per order group and frame,
     given the due steps and their dt, returning the writes): `call` runs one handle's updaters
@@ -1067,77 +773,151 @@ class Builder:
 
     def call(self, handle, steps, frame: int) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
-        `handle`'s running view, and returns `(id(node), prop) -> (node, components)` for each
-        property they wrote; `origin` then names the updater whose step made each value."""
-        _refuse_nested()
-        fam = _new_family()
-        reads = running.ConcreteReads(self.source)
+        `handle` itself (M1's section 4.1: its own class, members and Python state), with the
+        SDK's primitives journalling into one call context (`callform.Call`), and returns
+        `(id(node), prop) -> (node, components)` for each property they wrote; `origin` then
+        names the updater whose step made each value."""
         who = [None]
         made: dict = {}  # (id(node), prop) -> the updater whose step last changed its value
         seen: dict = {}
-        _CALL.family = fam
-        try:
-            with _redirected([handle]), running.concrete(reads), _guards(lambda: _updater_name(who[0])), \
-                    _animated_reads(lambda: _updater_name(who[0])):
-                for fn, dt in steps:
-                    who[0] = fn
-                    _STEP.fn = fn
-                    # the object itself, Manim's argument, whose methods run on its view; an
-                    # updater of the SDK's own (a bound method, `f_always`'s) takes the view
-                    arg = handle if _author(fn) else fam.view(handle)
-                    _CALL.base = sys._getframe()
-                    try:
-                        if dt is None:
-                            fn(arg)
-                        else:
-                            fn(arg, dt)
-                    finally:
-                        _CALL.base = None
-                    if len(steps) > 1:  # which step made each value, for the refusals that name it
-                        _CALL.family = None
-                        try:
-                            now = _signatures(fam, reads)
-                        finally:
-                            _CALL.family = fam
-                        for key, sig in now.items():
-                            was = seen.get(key)
-                            for k, x in enumerate(sig):
-                                if was is None or len(was) != len(sig) or was[k] != x:
-                                    made[(key, k)] = made[key] = fn
-                        seen = now
-        finally:
-            _CALL.family = None
-            _STEP.fn = None
+        with _context(self.source, lambda: _updater_name(who[0]), handle) as call:
+            for fn, dt in steps:
+                who[0] = fn
+                _STEP.fn = fn
+                _CALL.base = sys._getframe()
+                try:
+                    if dt is None:
+                        fn(handle)
+                    else:
+                        fn(handle, dt)
+                finally:
+                    _CALL.base = None
+                if len(steps) > 1:  # which step made each value, for the refusals that name it
+                    now = _signatures(call)
+                    for key, sig in now.items():
+                        was = seen.get(key)
+                        for k, x in enumerate(sig):
+                            if was is None or len(was) != len(sig) or was[k] != x:
+                                made[(key, k)] = made[key] = fn
+                    seen = now
         last = who[0]
         # the updater whose step last changed the value's component `k`, or any of them
         self.origin = lambda key, k=None: made.get(key if k is None else (key, k), last)
+        changes = call.changes()
+        written = _written(call, changes, self.origin, frame)
+        call.check_unserved()
         if self.targets is not None:
-            self.targets({(id(c.node), c.prop): c.node for _, changes in _changes(fam) for c in changes}, self.origin)
-        return _written(fam, reads, self.origin, frame)
+            self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
+        return written
 
     def run_do(self, item) -> None:
-        """Runs `item`'s callable (a `Do`) with reads served as a step's; it may change Python
-        state only (a handle's base is refused, as after the timeline)."""
-        _refuse_nested()
-        fam = _new_family()
-        reads = running.ConcreteReads(self.source)
-        _CALL.family = fam
-        try:
-            with running.concrete(reads), _guards(lambda: item._text()), _animated_reads(lambda: item._text()):
-                _CALL.base = sys._getframe()
-                try:
-                    item.fn(*item.args, **item.kwargs)
-                finally:
-                    _CALL.base = None
-        finally:
-            _CALL.family = None
-        for v, changes in _changes(fam):
+        """Runs `item`'s callable (a `Do`) in a call context of its own, its reads served as a
+        step's; it may change Python state only (a handle's base is refused, as after the
+        timeline)."""
+        with _context(self.source, item._text, None) as call:
+            _CALL.base = sys._getframe()
+            try:
+                item.fn(*item.args, **item.kwargs)
+            finally:
+                _CALL.base = None
+        for h, changes in call.changes():
             c = changes[0]
             raise _diagnostic("BASE_EDIT_AFTER_TIMELINE",
-                              f"{item._text()} at {_where(item.site)} changes the {c.prop} of {v._real!r}, the base of "
+                              f"{item._text()} at {_where(item.site)} changes the {c.prop} of {h!r}, the base of "
                               "a handle the timeline took; a Do changes only the Python state a bake reads.",
                               item.site)
-        _write_back(fam)
+        call.check_unserved()
+
+
+@contextlib.contextmanager
+def _context(source, who, handle):
+    """One call context (`callform.Call`, set on `mobject.stepping.CALL`) around a baked call
+    or a `Do`, from entry to return, refusal or exception: the source's reads, the guards, the
+    concrete-use guard and the latch (`Call.check`: the first forbidden operation the call met,
+    raised whether or not the author's code caught it). The SDK's own state of `handle`'s family
+    is as it was before the call, on an exception too (`_restore_sdk`)."""
+    from palladion.mobject.stepping import CALL
+
+    from .callform import Call
+    from .updaters import _Chain
+
+    _refuse_nested()
+    call = Call(source, who, _Chain())
+    before = _sdk_state(handle) if handle is not None else ()
+    token = CALL.set(call)
+    _CALL.family = call
+    try:
+        try:
+            with running.concrete(call.reads), _guards(who), _animated_reads(who):
+                yield call
+                _check(call, who)
+        except BaseException as e:
+            if call.latched is not None and e is not call.latched and e.__cause__ is not call.latched:
+                _check(call, who, e)  # a refusal the author's code caught, before what it raised after
+            raise
+    finally:
+        CALL.reset(token)
+        _CALL.family = None
+        _STEP.fn = None
+        written = _restore_sdk(before)  # on an exception too
+    _refuse_sdk_writes(written, who)
+
+
+def _check(call, who, cause=None) -> None:
+    """The call's latched refusal, if it met one: root I1's refusal of a value that varies,
+    as the bake's `BAKE_ANIMATED_READ` (`_escaped`)."""
+    e = call.latched
+    if e is None:
+        return
+    if cause is not None:
+        e.__cause__ = cause  # what escaped after it
+    if getattr(e, "code", None) == "TIME_VARYING_READ":
+        raise _escaped(e, who) from e
+    raise e
+
+
+# The SDK's undrawn state its own verbs change as Manim's do (a turn turns the sheen's direction,
+# which no frame shows while sheen is not drawn): undone after the call like the rest, not refused
+_UNDRAWN = frozenset({"sheen_direction"})
+
+
+def _sdk_state(handle) -> list:
+    """`(handle, {name: value})` of the SDK's own attributes (`sdk_names`) of each handle of
+    `handle`'s family, as they stand before a call."""
+    out = []
+    for h in handle.get_family():
+        d = h.__dict__
+        out.append((h, {n: d.get(n, _MISSING) for n in sdk_names(type(h))}))
+    return out
+
+
+def _restore_sdk(before) -> list:
+    """Undoes each write the call made of the SDK's own state of a handle (`m._z_index = 3`,
+    through any `__setattr__`, `object.__setattr__` too): `(handle, names)` for each handle the
+    call wrote, its undrawn state (`_UNDRAWN`) left out of the names."""
+    written = []
+    for h, state in before:
+        d = h.__dict__
+        changed = [n for n, v in state.items() if d.get(n, _MISSING) is not v]
+        for n in changed:
+            if state[n] is _MISSING:
+                d.pop(n, None)
+            else:
+                d[n] = state[n]
+        changed = [n for n in changed if n not in _UNDRAWN]
+        if changed:
+            written.append((h, changed))
+    return written
+
+
+def _refuse_sdk_writes(written, who) -> None:
+    """A write the call made of the SDK's own state of a handle, undone (`_restore_sdk`), is
+    refused by name: a bake records what the object's methods change, not a write of that state."""
+    for h, changed in written:
+        raise UpdaterRefused(
+            f"{who()} sets {changed[0]} on {h!r}, which the SDK keeps for the object itself; a bake records what the "
+            "object's methods change, not a write of that state. Change the object through its methods, and keep the "
+            "step's own state under a name of its own.")
 
 
 _STEP = threading.local()  # .fn: the updater running in a baked call
@@ -1151,60 +931,57 @@ def _refuse_nested() -> None:
                            "step does not begin another")
 
 
-def _changes(fam) -> list:
-    from .updaters import _changes_of
-
-    return _changes_of(fam, fam.builder)
-
-
-def _written(fam, reads, origin, frame: int) -> dict:
+def _written(call, changes, origin, frame: int) -> dict:
     """`(id(node), prop) -> (node, components)` for each property the call wrote, each refused
     in the name of the updater whose step made its value (`origin`)."""
     out = {}
-    for c, s in _before(fam, reads):
+    for c, s in _before(call, changes):
         node = c.node
         key = (id(node), c.prop)
         out[key] = (node, _value(c, s, lambda k, key=key: origin(key, k), node, frame))
-    _write_back(fam)
     return out
 
 
-def _before(fam, reads):
-    """Each change the call made, with the property's value before the call (the step's
-    previous value: the source's, else the traced read, where it varies)."""
-    for v, changes in _changes(fam):
-        for c in changes:
-            node = c.node
-            s = reads.prop(node, c.prop)
-            if s is None:
-                s = tuple(node.read(c.prop, i) for i in range(node._prop(c.prop).components))
-            yield c, s
+def _before(call, changes):
+    """Each change the call made, with a reader of the property's value before the call (the
+    source's; a value it does not serve is the traced read, which the value's refusal names),
+    asked only where the change's value depends on it: an absolute setter does not read what
+    it replaces."""
+    def before(node, prop):
+        s = call.reads.prop(node, prop)
+        if s is None:
+            s = tuple(node.read(prop, i) for i in range(node._prop(prop).components))
+        return s
+
+    for _, cs in changes:
+        for c in cs:
+            yield c, (lambda c=c: before(c.node, c.prop))
 
 
-def _signatures(fam, reads) -> dict:
+def _signatures(call) -> dict:
     """`(id(node), prop) -> what the call's change of it now gives` (each component a number,
     or the text of a value that varies), compared from step to step of one call to tell which
-    updater made each value; a change whose value cannot be taken is new at every step."""
+    updater made each value; a component that cannot be taken is new at every step."""
     out = {}
-    for c, s in _before(fam, reads):
+    for c, s in _before(call, call.changes()):
         try:
             sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
         except Exception:
             sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
         out[(id(c.node), c.prop)] = sig
-    return out  # a component that cannot be taken is `object()`, new at every step
+    return out
 
 
 def _components(c, s) -> tuple:
     """A change's value at the end of the call: its target where it tweens to numbers
-    (`updaters.Write.step`), else its value at progress 1 from `s`."""
+    (`updaters.Write.step`), else its value at progress 1 from the value before (`s()`)."""
     tween = c.tween
     if tween is not None and not isinstance(tween[1], running.Expr):
         target = tween[1]
         flat = np.ravel(np.asarray(target, dtype=object))
         if all(isinstance(x, (float, int, np.floating, np.integer)) and not isinstance(x, bool) for x in flat):
             return tuple(float(x) for x in flat)
-    return tuple(c.value(1.0, tuple(s)))
+    return tuple(c.value(1.0, tuple(s())))
 
 
 def _value(c, s, fn_of, node, frame: int) -> tuple:
@@ -1405,35 +1182,6 @@ def _node_text(node) -> str:
     return f"{node.type_name}[{node.key!r}]" if getattr(node, "key", None) else node.type_name
 
 
-def _write_back(fam) -> None:
-    """What the call set on a handle's own attributes (the author's state on it, as Manim's
-    object keeps it) is kept on the handle for the next call: a public attribute the call
-    rebound, or one it added; the view's own bookkeeping is not."""
-    from palladion.mobject.animate import VIEW_BOOKKEEPING
-
-    for v, made in fam.made:
-        real = v.__dict__["_real"]
-        d = v.__dict__
-        for name, val in d.items():
-            if name in VIEW_BOOKKEEPING or name in made and made[name] is val:
-                continue
-            if name.startswith("_") and name in real.__dict__:
-                continue  # the handle's own state, which the views keep apart
-            real.__dict__[name] = _unviewed(val)
-
-
-def _unviewed(val):
-    """`val` with each view in it (at any depth of a list, tuple, dict or set) as its handle."""
-    real = getattr(val, "__dict__", {}).get("_real") if hasattr(val, "__dict__") else None
-    if real is not None and "_vs" in val.__dict__:
-        return real
-    if type(val) in (list, tuple, set, frozenset):
-        return type(val)(_unviewed(x) for x in val)
-    if type(val) is dict:
-        return {k: _unviewed(x) for k, x in val.items()}
-    return val
-
-
 # -- the guards a baked call runs under -----------------------------------------------------
 
 @contextlib.contextmanager
@@ -1462,9 +1210,8 @@ def _guards(who):
     def made(self, *args, **kwargs):
         refuse(f"makes a {class_name(self)}")
 
-    def class_name(self) -> str:  # the author's class, of a view or a stood-in handle
-        real = self.__dict__.get("_real", self)
-        return _ORIGINAL.get(type(real), type(real)).__name__
+    def class_name(self) -> str:
+        return type(self).__name__
 
     def copied(self, *args, **kwargs):
         refuse(f"makes a copy of {class_name(self)}")
@@ -1802,19 +1549,18 @@ class _Loop:
         fam = [x for h in p.handles for x in h.get_family()]
         self.pending = {id(x): list(pending_calls(x)) for x in fam if pending_calls(x)}
         self.made_at_line = {id(x): [fn for _, fn in made_at_the_line(x)] for x in fam if made_at_the_line(x)}
-        with _redirected(p.handles):
-            for k in range(last + 1):
-                self.working.frame = k
-                calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
-                cut = next((j for j, (_, c) in enumerate(calls)
-                            if c.side == "after" or c.phase == "first_frame"), len(calls))
-                self._calls(calls[:cut], index, k, BEFORE)
-                for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
-                    self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
-                    self.builder.run_do(d)
-                self._calls(calls[cut:], index, k, AFTER)
-                for key, v in self.working.values.items():
-                    self.history.setdefault(key, {})[k] = v
+        for k in range(last + 1):
+            self.working.frame = k
+            calls = [rc for rc in sched.frame_calls(k, windows) if self._due(rc[1])]
+            cut = next((j for j, (_, c) in enumerate(calls)
+                        if c.side == "after" or c.phase == "first_frame"), len(calls))
+            self._calls(calls[:cut], index, k, BEFORE)
+            for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
+                self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
+                self.builder.run_do(d)
+            self._calls(calls[cut:], index, k, AFTER)
+            for key, v in self.working.values.items():
+                self.history.setdefault(key, {})[k] = v
         for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window
             raise refusal
         for left in self.pending.values():

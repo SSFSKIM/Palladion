@@ -236,11 +236,7 @@ def test_a_private_number_rebound_on_the_object_is_kept(pld_ir):
     assert d._age == 4
 
 
-_SAVED = (r"the updater halve at test_bake_faithful\.py:\d+ reads <Dot key='d'> through get_fill_opacity, a method "
-          r"taken from it outside the call")
-
-
-def test_a_getter_saved_before_the_timeline_is_refused(pld_ir):
+def test_a_getter_saved_before_the_timeline_reads_the_frame(pld_ir):
     d = dot("d")
     read = d.get_fill_opacity
 
@@ -249,19 +245,20 @@ def test_a_getter_saved_before_the_timeline_is_refused(pld_ir):
 
     d.add_updater(halve)
     s = scene(d, timeline=Sequential(Wait(0.3)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match=_SAVED):
-        bake.record(s)
+    with bake.forced(s):
+        got = baked(s)
+    assert xs(got, "fill_opacity") == ((0, 3), [0.5, 0.25, 0.125, 0.0625])
 
 
-def test_a_getter_saved_before_the_timeline_is_refused_whatever_the_source():
+def test_a_getter_saved_before_the_timeline_reads_the_current_source():
     d = dot("d")
     read = d.get_fill_opacity
 
     def halve(m):
         m.set_fill(opacity=read() / 2)
 
-    with bake._redirected([d]), pytest.raises(UpdaterRefused, match=_SAVED):
-        bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
+    writes = bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
+    assert writes[(id(d.node), "fill_opacity")][1] == (0.4,)
 
 
 def test_the_getter_called_on_the_object_reads_the_source():
@@ -270,8 +267,7 @@ def test_the_getter_called_on_the_object_reads_the_source():
     def halve(m):
         m.set_fill(opacity=d.get_fill_opacity() / 2)
 
-    with bake._redirected([d]):
-        writes = bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
+    writes = bake.Builder(_Fixed({("d", "fill_opacity"): (0.8,)})).call(d, [(halve, None)], 0)
     assert writes[(id(d.node), "fill_opacity")][1] == (0.4,)
 
 
@@ -575,20 +571,21 @@ def _keyed(cls, key="d"):
     return m
 
 
-def test_the_stand_in_class_is_undone_after_a_refusal_and_after_an_authors_exception(pld_ir):
-    kept = []
+def test_the_object_and_its_own_state_are_its_own_after_a_refusal_and_after_an_authors_exception(pld_ir):
+    kept, other = [], dot("o")
 
     def leaks(m):
         kept.append(m)
         m.my_note = "x"  # a write of its own, then a refusal
-        type(m)
+        m.add(other)
 
     d = dot("d")
     d.add_updater(leaks)
-    s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match="asks type"):
+    s = scene(d, other, timeline=Sequential(Wait(0.2)))
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError), match=r"adds .*Dot key='o'.* to|adds a "
+                                                                              r"member to <Dot key='d'>"):
         bake.record(s)
-    assert type(d) is Dot and d.__class__ is Dot and type(kept[0]) is Dot
+    assert kept[0] is d and type(d) is Dot and d.my_note == "x" and d.submobjects == []
 
     class Boom(Exception):
         pass
@@ -602,7 +599,7 @@ def test_the_stand_in_class_is_undone_after_a_refusal_and_after_an_authors_excep
     s = scene(e, timeline=Sequential(Wait(0.2)))
     with bake.forced(s), pytest.raises(Boom):
         bake.record(s)
-    assert type(e) is Dot and type(kept[-1]) is Dot
+    assert kept[-1] is e and type(e) is Dot
 
 
 def test_an_updater_calling_another_on_the_same_object_leaves_its_class_its_own(pld_ir):
@@ -625,11 +622,11 @@ def test_an_updater_calling_another_on_the_same_object_leaves_its_class_its_own(
     assert type(d) is Dot
 
 
-def test_isinstance_and_class_hold_in_a_step(pld_ir):
+def test_isinstance_type_and_class_hold_in_a_step(pld_ir):
     seen = []
 
     def look(m):
-        seen.append((isinstance(m, Dot), isinstance(m, VMobject), m.__class__ is Dot))
+        seen.append((isinstance(m, Dot), isinstance(m, VMobject), m.__class__ is Dot, type(m) is Dot))
         m.set_x(1.0)
 
     d = dot("d")
@@ -637,12 +634,12 @@ def test_isinstance_and_class_hold_in_a_step(pld_ir):
     s = scene(d, timeline=Sequential(Wait(0.1)))
     with bake.forced(s):
         baked(s)
-    assert seen and all(x == (True, True, True) for x in seen)
+    assert seen and all(x == (True, True, True, True) for x in seen)
 
 
-@pytest.mark.parametrize("use", [lambda m: type(m) is Dot, lambda m: type(m)((0.0, 0.0, 0.0)),
-                                 lambda m: m.__class__((0.0, 0.0, 0.0))], ids=["is", "type-call", "class-call"])
-def test_type_of_the_object_in_a_step_is_refused_or_makes_nothing(pld_ir, use):
+@pytest.mark.parametrize("use", [lambda m: type(m)((0.0, 0.0, 0.0)), lambda m: m.__class__((0.0, 0.0, 0.0))],
+                         ids=["type-call", "class-call"])
+def test_making_an_object_of_the_objects_type_in_a_step_is_refused(pld_ir, use):
     def step(m):
         use(m)
         m.set_x(1.0)
@@ -650,8 +647,7 @@ def test_type_of_the_object_in_a_step_is_refused_or_makes_nothing(pld_ir, use):
     d = dot("d")
     d.add_updater(step)
     s = scene(d, timeline=Sequential(Wait(0.1)))
-    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError),
-                                       match=r"asks type\(\) of <Dot key='d'>|BAKE_MAKES_MOBJECT"):
+    with bake.forced(s), pytest.raises((UpdaterRefused, DiagnosticError), match=r"makes a Dot while it runs"):
         bake.record(s)
 
 
@@ -1006,19 +1002,26 @@ def test_an_animated_read_by_a_partial_is_named_with_its_functions_line(pld_ir):
     assert "the updater _follow_of at test_bake_faithful.py:" in str(e.value) and "an unknown line" not in str(e.value)
 
 
-# -- the stand-in classes: made whole or not at all --------------------------------------------------
+# -- an author's class runs as itself -----------------------------------------------------------
 
 class Kinded(Dot):
     def __init_subclass__(cls, *, kind, **kwargs):
         super().__init_subclass__(**kwargs)
 
 
-def test_a_class_the_bake_cannot_stand_in_for_is_refused_and_undoes_the_others():
-    d, k = dot("d"), _keyed(Kinded, "k")
-    with pytest.raises(UpdaterRefused, match=r"Kinded's __init_subclass__ raises TypeError"):
-        with bake._redirected([k, d]):
-            pass
-    assert type(d) is Dot and type(k) is Kinded
+def test_an_authors_class_with_a_class_keyword_steps_as_itself():
+    k = _keyed(Kinded, "k")
+    seen = []
+
+    def step(m):
+        seen.append(type(m))
+        m.set_x(2.0)
+
+    source = _Fixed({("k", p): v for p, v in (("translation", (0.0, 0.0, 0.0)), ("rotation", (0.0, 0.0, 0.0, 1.0)),
+                                              ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
+    writes = bake.Builder(source).call(k, [(step, None)], 0)
+    assert seen == [Kinded] and type(k) is Kinded
+    assert writes[(id(k.node), "translation")][1][0] == 2.0
 
 
 def test_a_builder_call_inside_a_step_is_refused_and_leaves_the_call_whole():
@@ -1038,8 +1041,7 @@ def test_a_builder_call_inside_a_step_is_refused_and_leaves_the_call_whole():
     source = _Fixed({(k, p): v for k in ("d", "o") for p, v in (("translation", (0.0, 0.0, 0.0)),
                                                                 ("rotation", (0.0, 0.0, 0.0, 1.0)),
                                                                 ("angle", (0.0,)), ("scale", (1.0, 1.0, 1.0)))})
-    with bake._redirected([d, other]):
-        writes = bake.Builder(source).call(d, [(outer, None)], 0)
+    writes = bake.Builder(source).call(d, [(outer, None)], 0)
     assert seen and "while another runs" in seen[0]
     assert writes[(id(d.node), "translation")][1][0] == 2.0
     assert d.get_x() == 0.0 and other.get_x() == 0.0

@@ -4,9 +4,12 @@ state primitives share one call-local journal (`Call`), reached through
 `mobject.stepping.CALL` and never through the handles.
 
 A primitive with a context reads what the call has written first, else through the read
-source, lazily (`Call.read`): M1 serves constants and still-current working values, and an
-unserved read is refused by name (`BAKE_ANIMATED_READ`) and latched, so a refusal the
-author's code catches still fails the call (`Call.check`). Edits are journalled per handle
+source, lazily (`Call.read`): M1 serves constants and still-current working values. An
+unserved property or box stays the traced read, so its concrete use, or the write it makes,
+is refused by name with the value and what it reads; the read itself is noted (`unserved`)
+and fails the call where nothing more specific did, a value only tested for its type
+included (`Call.check_unserved`). A refused operation is latched, so a refusal the author's
+code catches still fails the call (`Call.check`). Edits are journalled per handle
 (`_Record`: moves and linear maps in order, in the scene's coordinates, as `.animate`'s
 records are; drawn paint in node units; a tracker's components; a collection's own style
 apart), and turned into the changes a view's lowering makes (`Call.changes`), so a verb the
@@ -72,6 +75,7 @@ class Call:
         self.adopted_by: dict = {}
         self.members: dict = {}  # id(handle) -> the call's own bound members' list, made in the call
         self.latched: BaseException | None = None
+        self.unserved: BaseException | None = None  # the first read the source did not serve
         self.order = itertools.count()
 
     # -- the journal --------------------------------------------------------------------
@@ -92,12 +96,24 @@ class Call:
         if self.latched is not None:
             raise self.latched
 
+    def check_unserved(self) -> None:
+        """The call's first unserved read, once its values' uses and writes raised nothing more
+        specific: checked before anything the call made is published."""
+        if self.unserved is not None:
+            raise self.unserved
+
+    def _note_unserved(self, what: str) -> None:
+        if self.unserved is None:
+            self.unserved = self._unserved(what)
+
     # -- reads ----------------------------------------------------------------------------
     def read(self, node, prop: str) -> tuple:
-        """`prop` of `node` as the source serves it, or a refusal by name where it does not."""
+        """`prop` of `node` as the source serves it; where it does not, the traced read, the
+        read noted (`check_unserved`)."""
         got = self.reads.prop(node, prop)
         if got is None:
-            self.refuse(self._unserved(f"{prop} of {_node_text(node)}"))
+            self._note_unserved(f"{prop} of {_node_text(node)}")
+            got = tuple(node.read(prop, i) for i in range(node._prop(prop).components))
         return got
 
     def _unserved(self, what: str):
@@ -198,8 +214,8 @@ class Call:
             except running.BoxUnavailable as e:
                 self.refuse(UpdaterRefused(f"{self.who()} reads the box of {m!r}: {e}; the bake reads the box of "
                                            "paths whose points Python holds."))
-            if served is None:
-                self.refuse(self._unserved(f"the box of {m!r}"))
+            if served is None:  # the traced box (`running.concrete`), the read noted
+                self._note_unserved(f"the box of {m!r}")
             out.append(self.view(m)._box(which))
         return out
 
@@ -239,6 +255,16 @@ class Call:
         self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} changes {what} of "
                                    f"{h!r} while it steps, by a path the bake does not record; a bake records the "
                                    "moves, turns, sizes and paint of an object's own methods."))
+
+    def refuse_base_read(self, h) -> None:
+        """A read of a tracker's base (`ValueTracker.base`), the value as the compile holds it."""
+        from . import bake
+
+        site = bake._author_site()
+        name = f"{type(h).__name__}[{h.node.key!r}]" if h.node.key else type(h).__name__  # its repr reads the base
+        self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} reads the base of "
+                                   f"{name} while it steps, the value the compile holds, not the frame's. Read "
+                                   "get_value() instead."))
 
     def refuse_members(self, h, old: list, new: list) -> None:
         from . import bake
