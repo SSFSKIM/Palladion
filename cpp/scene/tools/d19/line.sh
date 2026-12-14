@@ -47,7 +47,7 @@ alone() {  # alone <name> <package> <steps>: production alone, in its own proces
 }
 if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   # The levers' retake (M3C is the lever binary here). Per round, in order:
-  #   cpu: the regime rows (vzoom_cross and vzoom_deep at 7,143, 1 and 8 steps, the lever binary and
+  #   cpu: the regime rows (vzoom_cross and vzoom_deep at 715 and 7,143, 1 and 8 steps, the lever binary and
   #   M3b's alternating by round); property 5's floor rows (vpan and vzoom at 715 and 7,143, root_rank
   #   at 715 and 7,143, the cut plots, create_plot_sampled and W-math, 1 and 8 steps), each with
   #   production alone; M3b beside the vpan and vzoom rows; cost_plotscut_pan at 8 steps with M3b's
@@ -56,7 +56,7 @@ if [ "$HOST" = cpu-retake ] || [ "$HOST" = mini-retake ]; then
   for r in $(seq 1 "$ROUNDS"); do
     if [ $((r % 2)) = 1 ]; then order="lev m3b"; else order="m3b lev"; fi
     if [ "$HOST" = cpu-retake ]; then
-      for t in vzoom_cross_7143 vzoom_deep_7143; do for s in 1 8; do
+      for t in vzoom_cross_715 vzoom_cross_7143 vzoom_deep_715 vzoom_deep_7143; do for s in 1 8; do
         alone "r$r-alone-$t-s$s" "glyph_tiling_$t" $s
         for b in $order; do bin=$M3C; [ $b = m3b ] && bin=$M3B; row "r$r-$b-$t-s$s" "$bin" "glyph_tiling_$t" $s; done
       done; done
