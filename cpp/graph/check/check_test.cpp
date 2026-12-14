@@ -48,6 +48,26 @@ TEST_P(Trace, IdentityGroup) { identity_arm(ex_); }
 TEST_P(Trace, Roots) { roots_arm(ex_); }
 TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
+// L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
+TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
+// What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
+// per band where the whole lowering has one per stage.
+TEST_P(Trace, RunFiguresForTheCostArm) {
+  const RunChain& ch = run_chains()[2];  // four stages, two filters, binary16 products elided
+  const Outcome whole = execute(ex_, run_of(ch, "figures.whole", 200, 150, {{"band_bytes", 0}}));
+  const Outcome banded = execute(ex_, run_of(ch, "figures.n7", 200, 150, {{"band_bytes", 22 * run_row_bytes(ch, 200)}}));
+  ASSERT_EQ(whole.error, "");
+  ASSERT_EQ(banded.error, "");
+  ASSERT_EQ(banded.runs.size(), 1u);
+  const RunFigure& f = banded.runs[0];
+  EXPECT_EQ(f.bands, 7u);
+  EXPECT_EQ(f.elided, 3u) << "every product but the last stage's is kept in run order";
+  EXPECT_EQ(f.elided_bytes, 200ull * 150 * (16 + 8 + 16)) << "the filters' binary32, the lerp's binary16";
+  // Rings of 22 rows plus twice the reach of the stage reading them: only the second filter's 2 (stage 2 reads stage 1).
+  EXPECT_EQ(f.ring_bytes, 200ull * (16 * 22 + 8 * (22 + 4) + 16 * 22));
+  EXPECT_GT(banded.dependencies, whole.dependencies) << "a band's stages each wait for the one before";
+  EXPECT_GT(banded.record_ms, 0.0);
+}
 // The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
 TEST_P(Trace, HardwareRoundingRecorded) {
   const std::string report = hardware_rounding_record(ex_);

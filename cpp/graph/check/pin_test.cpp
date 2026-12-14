@@ -44,7 +44,7 @@ using Module = std::shared_ptr<const gpu::ShaderModule>;
 std::vector<Module> required() {
   return {sh::ops(),          sh::fused(),        sh::kinds(),        sh::pkg_texel(),
           sh::pkg_texel_h16(),  sh::pkg_effect(),   sh::pkg_grain(),    sh::pkg_filter(),
-          sh::effect_encode(),  sh::grain_encode(), sh::cost(),         sh::unorm8_check(),
+          sh::effect_encode(),  sh::grain_encode(), sh::cost(),         sh::unorm8_check(),   sh::run_ops(),
           palladion::graph::hw::fused_hw8(), palladion::graph::hw::fused_hw16(), palladion::graph::hw::cost_hw()};
 }
 

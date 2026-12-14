@@ -949,6 +949,103 @@ void register_check(Registry& r) {
     };
     g.fused(std::move(f), {{sp.module, sp.entry}});
   }
+
+  // L8's oracle arm: the same kernels as regional kinds (Executable::regional), each recording the rectangle it is
+  // handed (RecordContext::region; the whole raster outside a run). Never fused: no fused form names them.
+  const auto at_region = [](const RecordContext& c, auto& push) {
+    push.origin[0] = c.region.x, push.origin[1] = c.region.y;
+    push.extent[0] = c.region.width, push.extent[1] = c.region.height;
+  };
+  for (const OpDef& op : kOps)
+    for (const FormDef& fm : kForms) {
+      if (std::string_view(fm.form) == "u8") continue;
+      for (const bool shared : {false, true}) {
+        if (shared && (std::string_view(op.op) != "mad" || std::string_view(fm.form) != "h16")) continue;
+        const std::string id = std::string("g.run.") + op.op + "." + fm.form + (shared ? ".shared" : "");
+        NodeKind k = stage6(id, {port("in", display())}, {f32("p", 8)});
+        if (shared) k.reuse = Reuse::Shared;
+        g.kind(std::move(k));
+        Implementation i;
+        i.kind = i.id = id;
+        i.forms = {std::string("g.") + fm.form, "", {}};
+        i.exec.regional = true;
+        i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) { return texture_pass(s[0], "op"); };
+        i.exec.record = [at_region, t = threads(sh::ops(), std::string(op.entry) + "_" + fm.form)](RecordContext& c) {
+          gpu::Pipeline* pl = pipe(c, 0);
+          with_pass(c, pl, [&](Pass& p) {
+            const Value& v = c.nodes[0]->params[0];
+            OpPush push{{v.f[0], v.f[1], v.f[2], v.f[3]}, {v.f[4], v.f[5], v.f[6], v.f[7]}, {}, {}, p.handle(0), p.handle(1)};
+            at_region(c, push);
+            dispatch(p, pl, push, groups(c.region.width, t[0]), groups(c.region.height, t[1]));
+          });
+        };
+        g.impl(std::move(i), {{sh::ops(), std::string(op.entry) + "_" + fm.form}});
+        g.line(id, id);
+      }
+    }
+  {
+    NodeKind k = stage6("g.run.filter", {port("in", display())}, {u32("radius")});
+    k.reach = [](std::span<const Value> p) { return p[0].u; };
+    k.entity = EntityRule::Keep;
+    g.kind(std::move(k));
+    Implementation i;
+    i.kind = i.id = "g.run.filter";
+    i.forms = {"g.f32", "", {}};
+    i.exec.regional = true;
+    i.exec.plan = [](std::span<const NodeShape> s, const PlanContext&) {
+      return texture_pass(s[0], "filter", gpu::kPassNoAddress);
+    };
+    i.exec.record = [at_region, t = threads(sh::pkg_filter(), "csFrameFilter")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        const std::uint32_t radius = c.nodes[0]->params[0].u;
+        PackagePush<MaxFilterParams> push{{}, {}, {c.width, c.height}, node_seed(c.nodes[0]->hash), radius,
+                                          {std::int32_t(radius), 0}, p.handle(1), p.handle(0)};
+        at_region(c, push);
+        dispatch(p, pl, push, groups(c.region.width, t[0]), groups(c.region.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::pkg_filter(), "csFrameFilter"}});
+    g.line("g.run.filter", "g.run.filter");
+  }
+  {
+    g.kind(stage6("g.run.cpu", {port("in", display())}, {f32("p", 8)}));
+    Implementation i;
+    i.kind = i.id = "g.run.cpu";
+    i.forms = {"g.f32", "", {}};
+    i.exec.regional = true;
+    i.exec.plan = [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      SlotTemplate values;
+      values.role = "operands";
+      values.kind = gpu::SlotKind::Bytes;
+      values.memory = gpu::Memory::Stream;
+      f.slots = {values};
+      f.passes = {pass("op", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0), R, kC), use(SlotRef::own(0), R, kC), use(SlotRef::output(), W, kC)})};
+      f.cpu = true;
+      return f;
+    };
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.slots = {32};
+      return s;
+    };
+    i.exec.cpu = [](const CpuContext& c) {
+      if (c.stream.empty() || c.stream[0].size() < 32) return;
+      std::memcpy(c.stream[0].data(), c.nodes[0]->params[0].f.data(), 32);
+    };
+    i.exec.record = [at_region, t = threads(sh::run_ops(), "csMadStream_f32")](RecordContext& c) {
+      gpu::Pipeline* pl = pipe(c, 0);
+      with_pass(c, pl, [&](Pass& p) {
+        StreamOpPush push{p.address(1), {}, {}, p.handle(0), p.handle(2)};
+        at_region(c, push);
+        dispatch(p, pl, push, groups(c.region.width, t[0]), groups(c.region.height, t[1]));
+      });
+    };
+    g.impl(std::move(i), {{sh::run_ops(), "csMadStream_f32"}});
+    g.line("g.run.cpu", "g.run.cpu");
+  }
 }
 
 }  // namespace palladion::graph::check

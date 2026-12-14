@@ -2,7 +2,8 @@
 # that plans, instantiates and runs their graphs on a device, and the arms. In no production library (the plan's D19).
 # The arms run twice: on the trace device as a CPU test (structure), and on each GPU executor in graph-check (bytes),
 # which ci/jobs.d/n3.toml runs through cpp/gpu/testkit/run_battery.sh.
-add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp exact.cpp evidence.cpp ../tests/test_kinds.cpp)
+add_library(pld_graph_check OBJECT kinds.cpp harness.cpp arms.cpp run_arms.cpp exact.cpp evidence.cpp
+  ../tests/test_kinds.cpp)
 target_link_libraries(pld_graph_check PUBLIC pld_graph pld_graph_shaders pld_graph_control_shaders pld_graph_hw_shaders
   pld_graph_probe_shaders pld_graph_probe_free_shaders GTest::gtest)
 target_compile_options(pld_graph_check PRIVATE -Wall -Wextra -ffp-contract=off ${_pld_graph_prefix_map})
@@ -15,7 +16,7 @@ pld_graph_test(pld_graph_check_test SOURCES check_test.cpp DEPS pld_graph_check 
 pld_graph_test(pld_graph_pin_test SOURCES pin_test.cpp DEPS pld_graph_check)
 
 # graph-check: the arms on a GPU. Not a ctest (it needs a GPU and its validation environment).
-add_executable(graph-check graph_check.cpp cost.cpp)
+add_executable(graph-check graph_check.cpp cost.cpp cost_runs.cpp)
 target_compile_options(graph-check PRIVATE -Wall -Wextra ${_pld_graph_prefix_map})
 target_link_libraries(graph-check PRIVATE pld_graph_check pld_gpu_testkit GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(graph-check PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")

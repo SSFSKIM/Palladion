@@ -54,6 +54,21 @@ struct Capture {
   std::vector<std::uint8_t> bytes;
 };
 
+/// A run of regional nodes as a unit took it (instance.h's RunSite, L8), with what its passes cover.
+struct RunFigure {
+  std::uint32_t unit = 0;  // its unit's index
+  bool producer = false;   // in a Producer unit (a product published in mid-run)
+  std::uint32_t stages = 0, width = 0, height = 0, band_rows = 0, bands = 0;
+  std::vector<std::uint32_t> reaches, lags;  // per stage
+  std::uint32_t passes = 0;                  // its passes, every band and stage
+  /// Per stage: the rectangles' summed area, each row of each stage once when the schedule computes nothing twice.
+  std::vector<std::uint64_t> covered;
+  /// The products it keeps in run order (RunSite::order): how many, their full-size bytes, and what a ring of each
+  /// product's band-plus-reach rows would hold (band_rows + 2 * the next stage's reach, at most the raster's height).
+  std::uint32_t elided = 0;
+  std::uint64_t elided_bytes = 0, ring_bytes = 0;
+};
+
 struct Outcome {
   std::string error;              // empty when the run planned, instantiated, recorded and completed
   std::vector<Capture> captures;  // per Output and Ids root, in the plan's root order
@@ -63,6 +78,15 @@ struct Outcome {
   std::vector<std::string> passes;          // the frame unit's pass labels
   std::uint32_t units = 0, lists = 0, segments = 0, no_address = 0;  // no_address: passes flagged kPassNoAddress
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
+  std::vector<RunFigure> runs;    // every unit's runs, in unit order
+  /// Wall time of the record_list calls, per segment from the first list's start to the last list's end, summed over
+  /// segments and units (CPU record time; with `threads`, a segment's lists overlap).
+  double record_ms = 0;
+  /// From the first segment's GPU start to the last one's end over every unit (Completion::gpuStartNs, gpuEndNs): zero
+  /// unless the device was opened with DeviceOptions::submissionTiming.
+  std::uint64_t gpu_ns = 0;
+  /// modelled_dependencies over every unit's graph.
+  std::uint64_t dependencies = 0;
   /// The bytes of the first root of `kind` on a node of kind `node` (any node when empty), or null.
   const std::vector<std::uint8_t>* find(RootKind kind, const std::string& node = {}) const;
   std::size_t count(const std::string& pass_part) const;  // frame-unit passes whose label contains it
@@ -70,6 +94,15 @@ struct Outcome {
 };
 
 Outcome execute(const Exec& exec, const Run& run);
+
+/// The passes of `g` that open with a dependency, as this harness models gpu.h's rules (not read from the backend,
+/// whose derivation is internal to cpp/gpu): one merged dependency per pass, opened when a use meets an obligation on
+/// its slot (a read: a write not yet ordered before it; a write: any earlier write or read not yet ordered), and
+/// clearing the obligations of the slots the pass names; a shared-derived slot read here meets its producer's write at
+/// its first use. One shader stage, so a write ordered before one reader is visible to every later one. Metal's
+/// per-encoder first use and the stages' masks are not modelled: an estimate of the derived count, for comparing
+/// lowerings of one graph.
+std::uint64_t modelled_dependencies(const gpu::PassGraph& g);
 
 /// Words that differ between two captures (their whole length when the sizes differ).
 std::uint64_t differing(const std::vector<std::uint8_t>& a, const std::vector<std::uint8_t>& b);

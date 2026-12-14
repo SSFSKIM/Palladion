@@ -11,7 +11,7 @@
 # replace).
 pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT
   SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_texel_h16.slang pkg_effect.slang pkg_grain.slang
-          pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang)
+          pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang run_ops.slang)
 
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).

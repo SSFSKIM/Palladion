@@ -30,6 +30,9 @@
 //             g.pkg.grain {source, amount} stochastic: a package-style frame effect drawing on its node's seed, into an
 //             8-bit product, separate form (and specialised: below)
 //             g.pkg.filter {source, radius} keep: a package-style frame filter (a max over its reach)
+//             g.run.<op>.<form> {p: 8 floats}, form h16 or f32; g.run.mad.h16.shared (shared storage); g.run.filter
+//             {radius} keep; g.run.cpu {p: 8 floats} (CPU work puts p in a stream slot its kernel reads by address):
+//             regional (L8), each recording the rectangle it is handed, the oracle arm's stages; never fused
 //   stage 7   g.encode: the picture into Readback bytes, by bands; with target_memory 0 through a target and copies
 //   fused     g.fuse.F1 g.mad.h16 > g.over.f32          g.fuse.F2 g.over.u8 > g.lerp.f32
 //             g.fuse.F3 g.lerp.h16 > g.mad.u8 > g.over.f32   g.fuse.F4 g.mad.u8 > g.lerp.h16 > g.mad.f32

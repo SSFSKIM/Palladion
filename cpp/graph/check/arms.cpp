@@ -765,7 +765,8 @@ std::string hardware_rounding_record(const Exec& ex) {
 std::vector<Run> acceptance_runs() {
   std::vector<Run> out;
   for (std::vector<Run> (*arm)() :
-       {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs, pointwise_runs}) {
+       {fusion_runs, insertion_runs, identity_runs, roots_runs, entity_runs, tuning_runs, pointwise_runs,
+        run_acceptance_runs}) {
     std::vector<Run> r = arm();
     out.insert(out.end(), std::make_move_iterator(r.begin()), std::make_move_iterator(r.end()));
   }

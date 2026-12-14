@@ -12,6 +12,13 @@ struct OpPush {
   std::uint64_t input, output;
 };
 static_assert(sizeof(OpPush) == 64);
+/// run_ops.slang's csMadStream_f32: the operands by address (the node's stream slot, p0 then p1).
+struct StreamOpPush {
+  std::uint64_t params;
+  std::uint32_t origin[2], extent[2];
+  std::uint64_t input, output;
+};
+static_assert(sizeof(StreamOpPush) == 40);
 struct FusedPush {
   float p[6][4];
   std::uint32_t origin[2], extent[2];
