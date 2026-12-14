@@ -1022,6 +1022,7 @@ Serial MtlBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> rl(resM);
             [residency removeAllocation:t->texture];
             removing.push_back(t->texture);  // released after the removal's commit and what was in flight then
+            t.reset();  // its only reference is now `removing`'s, before answerFree can publish the removal
             removingBytes += a.bytes;
             ++removingTextures;  // Released(Texture) counted when it is released (releaseParked)
             countDriver(DriverOp::Residency, DriverClass::ResidencySet);
