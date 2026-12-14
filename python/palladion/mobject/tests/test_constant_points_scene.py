@@ -1092,7 +1092,8 @@ def test_a_read_of_a_line_lifted_off_z_0_and_rotated_is_served(subject_of, pld_i
     assert len(ev.frames) >= 20
     if subject_of is _owner_of:  # the parent moves, and the line stays where it is in it
         line_node = next(n for n in ev.nodes if str(n["id"]) == ev.ids["line"])
-        assert str(line_node["parent"]) == ev.ids["parent"]
+        assert line_node["parent"] >= 0  # an index into the nodes, not a NodeId
+        assert str(ev.nodes[line_node["parent"]]["id"]) == ev.ids["parent"]
         local = [ev.node("line", k)["properties"].get("translation") for k in range(21)]
         assert all(t == local[0] for t in local)
     for k in range(21):
