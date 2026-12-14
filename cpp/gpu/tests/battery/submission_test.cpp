@@ -810,24 +810,37 @@ TEST(Child, ATimeoutInOneCommit) {
         std::printf("[timeout-probe] %s: incident #%llu %s %s %lld (%s) serials %zu: %s\n", which.c_str(),
                     (unsigned long long)i.id, incidentSourceName(i.source), incidentDomainName(i.domain),
                     (long long)i.code, i.codeName.c_str(), i.serials.size(), i.text.c_str());
-    ASSERT_EQ(rd.incidents.size(), 1u) << "one fault, one incident";
-    const Incident& i = rd.incidents[0];
-    EXPECT_TRUE(i.metalTimeout()) << "not Metal's Timeout as a native value";
-    EXPECT_EQ(i.serials, std::vector<Serial>{s});
-    const std::string carried = longFirst ? "(commit 1 of 2)" : "(commit 2 of 2)";
-    EXPECT_NE(i.text.find(carried), std::string::npos) << "not attributed to the commit that carried the long kernel";
-    EXPECT_EQ(outcome, Outcome::Failed);
-    // An incident counted against a submission is every one of its segments' (gpu.h, SegmentEvent): the innocent
-    // recording's segment is Failed with the long one's, and its product is Failed.
-    std::printf("[timeout-probe] %s: segments: the long recording's outcome %d, the innocent one's %d; the innocent "
-                "product %s\n", which.c_str(), longOutcome.load(), innocentOutcome.load(),
-                innocentP->state() == ProductState::Failed ? "Failed" : "not Failed");
-    EXPECT_EQ(longOutcome.load(), int(Outcome::Failed));
-    EXPECT_EQ(innocentOutcome.load(), int(Outcome::Failed));
-    EXPECT_EQ(innocentP->state(), ProductState::Failed);
+    // The watchdog is not deterministic for one long dispatch on the mini (2026-12-14: both children were ended at
+    // about 0.1 s at 19:01Z; at 20:32Z one completed its 5 s dispatch in 5.5 s): a submission that completes with
+    // nothing counted drew no fault. Its clean side is still asserted (both segments Completed, no incident, the later
+    // submission clean, no loss), and the child then reports a skip; the parent counts the children that drew one.
+    const bool noFault = rd.incidents.empty() && outcome == Outcome::Completed;
+    if (noFault) {
+        std::printf("[timeout-probe] %s: no fault arrived (the dispatch completed with no incident)\n", which.c_str());
+        EXPECT_EQ(longOutcome.load(), int(Outcome::Completed));
+        EXPECT_EQ(innocentOutcome.load(), int(Outcome::Completed));
+        EXPECT_EQ(innocentP->state(), ProductState::Complete);
+    } else {
+        ASSERT_EQ(rd.incidents.size(), 1u) << "one fault, one incident";
+        const Incident& i = rd.incidents[0];
+        EXPECT_TRUE(i.metalTimeout()) << "not Metal's Timeout as a native value";
+        EXPECT_EQ(i.serials, std::vector<Serial>{s});
+        const std::string carried = longFirst ? "(commit 1 of 2)" : "(commit 2 of 2)";
+        EXPECT_NE(i.text.find(carried), std::string::npos) << "not attributed to the commit that carried the long kernel";
+        EXPECT_EQ(outcome, Outcome::Failed);
+        // An incident counted against a submission is every one of its segments' (gpu.h, SegmentEvent): the innocent
+        // recording's segment is Failed with the long one's, and its product is Failed.
+        std::printf("[timeout-probe] %s: segments: the long recording's outcome %d, the innocent one's %d; the innocent "
+                    "product %s\n", which.c_str(), longOutcome.load(), innocentOutcome.load(),
+                    innocentP->state() == ProductState::Failed ? "Failed" : "not Failed");
+        EXPECT_EQ(longOutcome.load(), int(Outcome::Failed));
+        EXPECT_EQ(innocentOutcome.load(), int(Outcome::Failed));
+        EXPECT_EQ(innocentP->state(), ProductState::Failed);
+    }
     fl->release(), fp->release();
-    // The fault stays inside its submission: a later submission of the same producer completes, with no incident, and
-    // gives the bytes it gives alone.
+    // The fault, if one came, stays inside its submission: a later submission of the same producer completes, with no
+    // incident, and gives the bytes it gives alone.
+    const uint64_t counted = before + (noFault ? 0 : 1);
     {
         auto again = product("after");
         auto f = testkit::admit(*d, producer);
@@ -839,9 +852,13 @@ TEST(Child, ATimeoutInOneCommit) {
         EXPECT_EQ(outcomeOf(*d, sa), Outcome::Completed);
         f->release();
         EXPECT_EQ(bytesOf(again), aloneWords) << "a later submission's bytes differ from the producer's alone";
-        EXPECT_EQ(d->errorCount(), before + 1) << "an incident outside the faulted submission";
+        EXPECT_EQ(d->errorCount(), counted) << "an incident outside the faulted submission";
         std::printf("[timeout-probe] %s: a later submission %s\n", which.c_str(),
-                    d->errorCount() == before + 1 ? "completed clean" : "counted an error");
+                    d->errorCount() == counted ? "completed clean" : "counted an error");
+    }
+    if (noFault) {
+        std::printf("[timeout-probe] %s: no fault arrived; the clean side held, no loss\n", which.c_str());
+        GTEST_SKIP() << "no fault arrived: the watchdog did not end the dispatch";
     }
     std::printf("[timeout-probe] %s: done, no loss\n", which.c_str());
 }
@@ -852,6 +869,7 @@ TEST(TimeoutProbe, ATimeoutIsOneIncidentOfTheCommitThatReportedIt) {
     if (!on || std::string(on) != "1") GTEST_SKIP() << "on demand: PALLADION_GPU_TIMEOUT_PROBE=1 (Metal, the mini)";
     if (testkit::executor() != "metal") GTEST_SKIP() << "Metal's commit feedback";
     const auto bound = std::chrono::seconds(int(timeoutProbeSeconds()) + 90);
+    int faulted = 0;  // children that drew a Timeout and checked the contract on it
     for (const char* which : {"timeout-first", "timeout-second"}) {
         const std::string log = scratchDir() + "/" + which + ".log";
         const auto t0 = Clock::now();
@@ -864,6 +882,11 @@ TEST(TimeoutProbe, ATimeoutIsOneIncidentOfTheCommitThatReportedIt) {
             if (b == std::string::npos) b = out.size();
             if (b > a) last = out.substr(a, b - a);
         }
+        for (size_t a = 0, b; a < out.size(); a = b + 1) {  // its probe lines first, here: the run's log keeps them
+            b = out.find('\n', a);
+            if (b == std::string::npos) b = out.size();
+            if (out.compare(a, 15, "[timeout-probe]") == 0) std::printf("%s\n", out.substr(a, b - a).c_str());
+        }
         std::printf("[gpu-battery] %s: %s child: status %d after %.1f s (bound %lld s); its last line: %s\n",
                     testkit::executor().c_str(), which, status, seconds, (long long)bound.count(), last.c_str());
         std::fflush(stdout);
@@ -873,8 +896,15 @@ TEST(TimeoutProbe, ATimeoutIsOneIncidentOfTheCommitThatReportedIt) {
             (WIFEXITED(status) && WEXITSTATUS(status) == kDeviceLostExit))
             FAIL() << which << ": the child lost the device (no retry)\n" << out;
         EXPECT_TRUE(WIFEXITED(status) && WEXITSTATUS(status) == 0) << which << ": status " << status << "\n" << out;
+        if (out.find("no fault arrived; the clean side held") != std::string::npos) continue;  // no fault to judge
         EXPECT_NE(out.find("done, no loss"), std::string::npos) << which << "\n" << out;
+        ++faulted;
     }
+    std::printf("[gpu-battery] %s: the probe: %d of 2 children drew a Timeout%s\n", testkit::executor().c_str(), faulted,
+                faulted ? "" : ": INCONCLUSIVE");
+    // A verdict needs a fault: a run in which no child drew one is INCONCLUSIVE, and fails, so that no one reads it as
+    // a pass.
+    if (faulted == 0) ADD_FAILURE() << "INCONCLUSIVE: no child drew a Timeout, so nothing of the contract was checked";
 }
 
 }  // namespace
