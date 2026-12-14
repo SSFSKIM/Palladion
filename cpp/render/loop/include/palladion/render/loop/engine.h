@@ -141,6 +141,10 @@ class Engine {
   // Blocks until every job added has ended, the core is quiescent (every attempt drained), every counted layer callback
   // has run and the engine's queues are idle, at most `bound`.
   bool settle(std::chrono::milliseconds bound);
+  // How a job ended: the core's, or a refusal at add() (a device the engine cannot run jobs on yet: then
+  // Failure::Instantiation, by name).
+  Failure failure(JobId job);
+  std::string failureText(JobId job);
   // Reads the core under its lock.
   void read(const std::function<void(const Core&)>& f) const;
   // What the engine holds now (a test's check that it lets go of what nothing needs).
@@ -189,6 +193,7 @@ class Engine {
   std::shared_ptr<Inbox> inbox_;  // shared with every callback
   std::mutex uploadM_;            // a copy's commit, a submission, a flush: each with its bookkeeping and event
   std::vector<Req> queuedCopies_;  // under uploadM_: committed copies no submission has carried yet
+  std::uint64_t carriedGen_ = 0;   // under uploadM_: the pending incident's generation a carrier already took
 
   std::mutex pM_;
   std::condition_variable pCv_;
@@ -209,6 +214,7 @@ class Engine {
   std::map<std::pair<Key, std::uint64_t>, std::pair<std::shared_ptr<gpu::Product>, std::vector<std::uint32_t>>> products_;
   std::map<RangeId, std::unique_ptr<RangeRt>> ranges_;
   std::vector<JobId> accepted_;  // every job add() took
+  std::map<JobId, std::string> refused_;  // jobs add() refused, by name
 
   std::unique_ptr<Capacities> capacities_;
   graph::FirstChooser chooser_;

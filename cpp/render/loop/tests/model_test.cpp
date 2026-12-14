@@ -535,9 +535,10 @@ WorldConfig crossInstanceReader(int variant) {
 }
 TEST(NamedCase, CrossInstanceReader) {
   for (int v = 0; v < 3; ++v) {
-    const Result r = run(crossInstanceReader(v));
+    WorldConfig w = crossInstanceReader(v);
+    const Result r = run(v > 0 ? longWorld(w) : w);
     ASSERT_TRUE(r.ok) << r.violation;
-    EXPECT_TRUE(r.complete);
+    expectClosed(r, v > 0);
     EXPECT_GT(r.witness.readerWaits, 0u);
   }
 }
@@ -608,20 +609,15 @@ WorldConfig winnerOnAdmittedProducer() {
   w.products[kK + 1] = UnitPlan{1, 1, 1};
   return w;
 }
-// A plan defect, pinned (reported to the plan's author; no rule is invented here): the head reads position 1's
-// product, whose producer is already admitted; positions 1 and 2 each hold their producer's frame and park waiting for
-// room for their frame unit. The wait table's exit for a claim ("the producer's submitted work completes") presumes
-// the producer submits; the winner needs no room, so it revokes nobody, and the parked non-winners get no room event.
-// The walk below reaches that state; the test asserts the model reports it as a wait with no exit.
-TEST(PlanDefect, WinnerOnAdmittedProducer) {
+// winner-on-admitted-producer (the plan defect found in M1's review, ruled 2026-12-14: S3's claim row): the head reads
+// position 1's product, whose producer is admitted; positions 1 and 2 each hold their producer's frame and park for
+// room for their frame unit. The producer is not runnable, so the winner takes the claim over and the run completes.
+// The walk is the review's: it reached a wait with no exit before the rule.
+TEST(NamedCase, WinnerOnAdmittedProducer) {
   WorldConfig w = winnerOnAdmittedProducer();
   Core core(w.core);
   World world(w);
   std::string trace;
-  const auto take = [&](const Action& a) {
-    trace += std::string(name(a.kind)) + " " + std::to_string(a.index) + "; ";
-    world.apply(core, a);
-  };
   std::uint32_t pools = 0;
   for (int step = 0; step < 400; ++step) {
     const std::vector<Action> acts = world.actions(core);
@@ -634,15 +630,119 @@ TEST(PlanDefect, WinnerOnAdmittedProducer) {
           ++pools;
           break;
         }
-    take(*pick);
+    trace += std::string(name(pick->kind)) + " " + std::to_string(pick->index) + "; ";
+    world.apply(core, *pick);
     ASSERT_EQ(world.check(core), "") << trace;
     if (world.final(core)) break;
   }
   ASSERT_TRUE(world.final(core)) << trace;
-  const std::string v = world.checkFinal(core);
-  std::printf("[plan-defect] winner-on-admitted-producer -> %s\n  %s\n", v.empty() ? "finished" : v.c_str(),
-              world.describe(core).c_str());
-  EXPECT_EQ(v.rfind("progress", 0), 0u) << "the walk no longer reaches the defect: " << trace;
+  EXPECT_EQ(world.checkFinal(core), "") << trace;
+  EXPECT_GT(core.counters().parkTakeovers, 0u);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+TEST(Mutant, WinnerWaitsOnParked) {
+  WorldConfig w = winnerOnAdmittedProducer();
+  w.maxStates = 50'000'000;  // the mutant's deadlock lies deep in this world's space
+  expectRed(w, Mutation::WinnerWaitsOnParked, "progress");
+}
+
+// winner-on-running-producer (S3's claim row): the producer holds all it needs and is not parked: the winner waits,
+// revoking nothing, and the producer's submission wakes it.
+WorldConfig winnerOnRunningProducer() {
+  WorldConfig w = world("winner-on-running-producer", 6);
+  JobPlan j = job(1, 2, 1, 0, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, WinnerOnRunningProducer) {
+  const Result r = run(winnerOnRunningProducer());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.runnableWaits, 0u);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// A directed walk: at each step the first enabled action, except that the instantiations of the positions listed are
+// taken first, in that order (a pool effect's index is its place among the pool's effects). Returns the final check.
+std::string walk(std::vector<std::uint32_t> firstPositions, Core& core, World& world) {
+  std::string trace;
+  for (int step = 0; step < 400; ++step) {
+    const std::vector<Action> acts = world.actions(core);
+    if (acts.empty()) break;
+    const Action* pick = &acts.front();
+    if (!firstPositions.empty())
+      for (const Action& a : acts)
+        if (a.kind == Action::Kind::Pool && world.pool[a.index].kind == Effect::Kind::Instantiate &&
+            world.pool[a.index].pos == firstPositions.front()) {
+          pick = &a;
+          firstPositions.erase(firstPositions.begin());
+          break;
+        }
+    trace += std::string(name(pick->kind)) + " " + std::to_string(pick->index) + "; ";
+    world.apply(core, *pick);
+    if (std::string v = world.check(core); !v.empty()) return v + "\n" + trace;
+    if (world.final(core)) return world.checkFinal(core) + (world.checkFinal(core).empty() ? "" : "\n" + trace);
+  }
+  return "the walk did not finish\n" + trace;
+}
+
+// producer-parks-under-waiting-winner (S3's claim row): the winner first waits on a runnable producer, which then leaves
+// the runnable state before it submits the product's last write (its unit overflows: a retry, waiting on growth); the
+// core takes the claim over at that event. Exhaustively, at every interleaving of that event and the winner's check.
+WorldConfig producerParksUnderWaitingWinner() {
+  WorldConfig w = world("producer-parks-under-waiting-winner", 4);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, ProducerParksUnderWaitingWinner) {
+  WorldConfig w = producerParksUnderWaitingWinner();
+  Core core(w.core);
+  World world(w);
+  EXPECT_EQ(walk({1}, core, world), "");
+  EXPECT_GT(core.counters().runnableWaits, 0u);
+  // Its overflow verdict fails the generation at once (a publisher's rejection): the winner re-resolves and claims the
+  // next one, so this departure from runnable ends the wait without a takeover of a live claim.
+  EXPECT_GT(core.counters().retries + core.counters().takeovers, 0u);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// winner-on-producer-waiting-on-claim (S3's claim row): the producer of what the winner reads waits on a claim of its
+// own; the winner takes the claim over, and the chain ends through the winner (which reads the other claim under the
+// same rule).
+WorldConfig winnerOnProducerWaitingOnClaim() {
+  WorldConfig w = world("winner-on-producer-waiting-on-claim", 4);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[1].reads = {kK, kK + 1};
+  j.positions[2].reads = {kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, WinnerOnProducerWaitingOnClaim) {
+  WorldConfig w = winnerOnProducerWaitingOnClaim();
+  Core core(w.core);
+  World world(w);
+  EXPECT_EQ(walk({2, 1}, core, world), "");  // position 2 claims K+1, then 1 claims K and waits on K+1
+  EXPECT_GT(core.counters().chainTakeovers, 0u);
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
 // ring-cancel-revoke (the review): a ring of one surface per position in flight, an attempt cancelled and one
@@ -669,7 +769,7 @@ TEST(NamedCase, RingCancelRevoke) {
 // pack; another position reads the clean one. The clean product is quarantined with the pack (keep_clean_pack_segments
 // off): never trusted from it, produced again by the retry.
 WorldConfig packQuarantineRetry() {
-  WorldConfig w = world("pack-quarantine-retry", 6);
+  WorldConfig w = world("pack-quarantine-retry", 4);  // tight: the re-produced product is admitted whole
   w.core.packMax = 2;
   w.core.tq = 100;
   JobPlan j = job(1, 2);
@@ -681,9 +781,10 @@ WorldConfig packQuarantineRetry() {
   return w;
 }
 TEST(NamedCase, PackQuarantineRetry) {
-  const Result r = run(packQuarantineRetry());
+  WorldConfig w = packQuarantineRetry();
+  const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
-  EXPECT_TRUE(r.complete);
+  expectClosed(r, true);
   EXPECT_GT(r.witness.sharedRejections, 0u);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
@@ -720,6 +821,29 @@ TEST(NamedCase, RingCancelRecordInFlight) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_TRUE(r.complete);
   EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+}
+
+// shared-range-maker (the third review): position 0 needs staged ranges X then Y, position 1 needs Y; position 1 can
+// become Y's maker while the winner stages X, and Y's staging then waits for room X's queued copy holds: a resident wait
+// that would strand queued debt flushes it. With a cancellation, a stale room waiter of the retired request is dropped.
+WorldConfig sharedRangeMaker(bool cancel) {
+  WorldConfig w = world(cancel ? "shared-range-maker/cancel" : "shared-range-maker", 4);
+  w.core.residentLimit = 5;
+  JobPlan j = job(1, 2);
+  j.positions[0].ranges = {RangeNeed{1, 1, true, false, 1}, RangeNeed{2, 2, true, false, 1}};
+  j.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  w.jobs.push_back(j);
+  w.cancels = cancel ? 1 : 0;
+  return w;
+}
+TEST(NamedCase, SharedRangeMaker) {
+  for (bool cancel : {false, true}) {
+    WorldConfig w = sharedRangeMaker(cancel);
+    const Result r = run(longWorld(w));
+    ASSERT_TRUE(r.ok) << r.violation;
+    expectClosed(r, cancel);
+    EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
+  }
 }
 
 // fits-only-cold: a head that fits the device only without its carry.

@@ -517,6 +517,11 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
           Sub s;
           s.serial = Serial(subs.size() + 1);
           s.copies.push_back(e.req);
+          s.errors += idlePending;  // a non-mark submission: a pending incident rides it, not counted again
+          if (idlePending)
+            for (Incident& inc : incidents)
+              if (inc.idle && !inc.carried) inc.carried = true;
+          idlePending = 0;
           subs.push_back(s);
           r.carrier = s.serial;
           q.serial = s.serial;
@@ -673,12 +678,11 @@ void World::execPool(Core& core, const Effect& e) {
             // one quarantined with its submission is claimed again and produced again, on its frame.
             if (!prev.publishes[u] || !rec) continue;
             if (core.resolve(e.att, *prev.publishes[u]) != Resolved::Publish) continue;
-            UnitPlan again = prev.plans[u];
-            again.bytes = 0;  // its frame's reservation stands
+            UnitPlan again = prev.plans[u];  // graph::retry carries only cut-off units: a fresh unit, admitted whole
             again.overflow = false;
             inst.plans.push_back(again);
             inst.publishes.push_back(prev.publishes[u]);
-            inst.continues.push_back(std::int32_t(u));
+            inst.continues.push_back(-1);
             inst.gens.push_back(core.claims().at(*prev.publishes[u]).gen);
             continue;
           }
@@ -1408,6 +1412,9 @@ void World::apply(Core& core, const Action& a) {
   }
   const Core::Counters& c = core.counters();
   witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
+  witness_.runnableWaits = std::max(witness_.runnableWaits, c.runnableWaits);
+  witness_.parkTakeovers = std::max(witness_.parkTakeovers, c.parkTakeovers);
+  witness_.chainTakeovers = std::max(witness_.chainTakeovers, c.chainTakeovers);
   witness_.abandoned = std::max(witness_.abandoned, c.abandoned);
   witness_.colds = std::max(witness_.colds, c.cold);
   witness_.revocations = std::max(witness_.revocations, c.revocations);

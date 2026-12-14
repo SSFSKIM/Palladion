@@ -225,7 +225,8 @@ Config configFor(gpu::Device& d, Config c) {
 
 // With an immediate transfer queue, Staged::commit() makes its own submission and flushUploads() may return only a mark,
 // and the layer does not yet say which serial carried a copy; the core would keep its debt queued for a later carrier
-// (S6). Until gpu.h exposes the copy's serial, a position that needs a staged copy on such a device fails by name.
+// (S6). Until gpu.h exposes the copy's serial, the engine runs no job on such a device: every job fails by name at add(),
+// before any effect runs (the core takes a position's ranges, and so commits its copies, before it instantiates).
 namespace {
 std::string immediateTransferRefusal(const gpu::Device& d) {
   if (d.options().transferQueue && d.facts().transferQueue)
@@ -290,6 +291,11 @@ Engine::~Engine() {
 }
 
 void Engine::add(EngineJob job) {
+  if (const std::string why = immediateTransferRefusal(dev_); !why.empty()) {
+    std::lock_guard l(eM_);
+    refused_[job.spec.id] = why;  // never reaches the core: no effect of it runs
+    return;
+  }
   Event e;
   e.kind = Event::Kind::AddJob;
   {
@@ -331,6 +337,10 @@ void Engine::cancel(JobId job) {
 }
 
 bool Engine::wait(JobId job, std::chrono::milliseconds bound) {
+  {
+    std::lock_guard l(eM_);
+    if (refused_.count(job)) return true;
+  }
   std::unique_lock l(coreM_);
   return coreCv_.wait_for(l, bound, [&] { return core_.jobDone(job); });
 }
@@ -360,6 +370,24 @@ bool Engine::settle(std::chrono::milliseconds bound) {
     if (std::chrono::steady_clock::now() >= until) return false;
     std::this_thread::sleep_for(std::chrono::milliseconds(1));
   }
+}
+
+Failure Engine::failure(JobId job) {
+  {
+    std::lock_guard l(eM_);
+    if (refused_.count(job)) return Failure::Instantiation;
+  }
+  std::lock_guard l(coreM_);
+  return core_.failure(job);
+}
+
+std::string Engine::failureText(JobId job) {
+  {
+    std::lock_guard l(eM_);
+    if (auto it = refused_.find(job); it != refused_.end()) return it->second;
+  }
+  std::lock_guard l(coreM_);
+  return core_.failureText(job);
 }
 
 void Engine::read(const std::function<void(const Core&)>& f) const {
@@ -799,9 +827,18 @@ void Engine::execSched(const Effect& e) {
         post(f);
         return;
       }
-      // A flush is a non-mark submission too: it carries a pending-next incident, if one is pending, and its copies fail
-      // with it. No job's work rides it, so there is nothing to stop here; the core settles the copies by its outcome.
+      // A flush is a non-mark submission too: it carries a pending-next incident, if one is pending and not yet carried,
+      // and its copies fail with it. No job's work rides it, so there is nothing to stop; the core settles the copies by
+      // its outcome.
+      std::uint64_t gen = 0;
+      bool carries = false;
+      {
+        std::lock_guard l(coreM_);
+        gen = core_.pendingGeneration();
+        carries = core_.pendingNext() > 0 && gen != carriedGen_;
+      }
       const gpu::Serial s = dev_.flushUploads();
+      if (s && carries) carriedGen_ = gen;
       f.serial = s;
       f.copies.swap(queuedCopies_);
       ++inbox_->callbacks;
@@ -1002,14 +1039,6 @@ void Engine::doInstantiate(const Effect& e, bool retry) {
     post(d);
     return;
   }
-  // A description that needs a staged copy cannot run where copies go to an immediate transfer queue (S6; above).
-  if (const std::string why = immediateTransferRefusal(dev_); !why.empty())
-    for (const RangeNeed& rn : desc->ranges)
-      if (rn.staged) {
-        d.text = why;
-        post(d);
-        return;
-      }
   // A node of another frame would be produced from this frame's data while frame_at is unset (N3 hands the current
   // frame for every offset): refused by name until neighbour contexts exist (S11), never rendered wrong.
   for (const graph::PlanNode& n : desc->plan->nodes)
@@ -1246,13 +1275,17 @@ void Engine::doSubmit(const Effect& e) {
   // its jobs are stopped under their locks atomically with the submit, before any older position of theirs can pass its
   // commit check; the core stops them again when Submitted reaches it. A refused submit carries nothing: the incident
   // stays pending and nothing is stopped. Under the upload lock, this is the next non-mark submission.
-  std::uint64_t pending = 0;
+  // Carried exactly once: the core's pending count stays up until it hears of the carrier, so a later submission under
+  // this lock tells a new pending incident from the one already carried by its generation.
+  std::uint64_t gen = 0;
+  bool carries = false;
   {
     std::lock_guard l(coreM_);
-    pending = core_.pendingNext();
+    gen = core_.pendingGeneration();
+    carries = core_.pendingNext() > 0 && gen != carriedGen_;
   }
   std::vector<JobRt*> carriers;
-  if (pending) {
+  if (carries) {
     std::set<JobId> ids;
     for (const auto& t : tracks) ids.insert(t->job);
     std::lock_guard l(eM_);
@@ -1263,8 +1296,10 @@ void Engine::doSubmit(const Effect& e) {
   for (JobRt* j : carriers) jobLocks.emplace_back(j->lock);
   const std::uint64_t before = dev_.errorCount();
   const gpu::Serial serial = dev_.submit(refs);
-  if (serial)
+  if (serial && carries) {
     for (JobRt* j : carriers) j->stopped = true;
+    carriedGen_ = gen;  // a refused submit consumes nothing
+  }
   jobLocks.clear();
   if (!serial) {
     for (auto& t : tracks) {

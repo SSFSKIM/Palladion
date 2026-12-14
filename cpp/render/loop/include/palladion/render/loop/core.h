@@ -73,6 +73,7 @@ enum class Mutation : std::uint8_t {
   DebtBlocksCarrier,         // a queued copy's debt left blocking its own carrier (no flush)      -> progress
   PrepareBeforeProducer,     // a unit prepared before its round's producer unit is recorded      -> order
   IgnoreRetry,               // a frame unit's private overflow verdict lost                       -> clean
+  WinnerWaitsOnParked,       // the winner waits on a claim whose producer is parked or waiting   -> progress
 };
 const char* name(Mutation);
 
@@ -397,6 +398,9 @@ class Core {
   std::uint64_t processed() const { return processed_; }
   std::uint64_t attributed() const { return attributed_; }
   std::uint64_t pendingNext() const { return pendingNext_; }  // an incident the next non-mark submission carries
+  // Which pending incident: it changes each time one becomes pending, so the engine's upload lock carries each once
+  // (a flush or submit made before the core processed the previous carrier must not carry it again).
+  std::uint64_t pendingGeneration() const { return pendingGen_; }
   // The processed-event counts attribution compares (the model canonicalises event tags against them).
   std::vector<std::uint64_t> attributionMarks() const {
     std::vector<std::uint64_t> m{attributedTag_};
@@ -422,7 +426,8 @@ class Core {
   struct Counters {
     std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
                   failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
-                  trustWithheld = 0, commits = 0, staleCommits = 0;
+                  trustWithheld = 0, commits = 0, staleCommits = 0, runnableWaits = 0, parkTakeovers = 0,
+                  chainTakeovers = 0;
   };
   const Counters& counters() const { return counters_; }
 
@@ -485,6 +490,8 @@ class Core {
     std::vector<std::pair<Key, std::uint64_t>> reads;   // keys it reads from other instances
     std::vector<std::pair<Key, std::uint64_t>> ownReads;// keys it reads that it produced (speculative)
     bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
+    bool waitedRunnable = false;  // the record's: it waited on a runnable producer (S3's claim row)
+    std::set<Key> adopted;        // claims taken over and held for its next instance to produce (S3's claim row)
     std::set<Serial> outstanding; // its serials not yet final
     std::set<Serial> serials;     // every serial that carried its work
     bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
@@ -583,7 +590,9 @@ class Core {
   void attributeNotes(const Event& e);
   void askTrust(Attempt& a, std::uint32_t round);
   bool refusedPast(Attempt& a);
-  bool serialClean(Serial s) const;  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
+  bool serialClean(Serial s) const;
+  bool producerRunnable(const Attempt& p, Key key) const;
+  void winnerClaims();  // S3 (ruled 2026-12-14): the winner's waits on claims  // a refusal past the bound fails the job by name  // final settlement: attribution by what each incident names
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
   void onSurfaceReleased(const Event&);
@@ -616,6 +625,7 @@ class Core {
   void collect();
   void releaseFrames(Attempt& a);
   void abandonClaims(Attempt& a);
+  void dropClaimsKeepingAdopted(Attempt& a);  // a re-resolve: every claim but those it took over
   void wakeWaiters(Claim& c);
   void stopJob(Job& j, Failure f, const std::string& text);
   void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
@@ -648,6 +658,7 @@ class Core {
   std::vector<Stream> streams_;
   std::map<AttemptId, Attempt> attempts_;
   bool outsideLock_ = false;  // the mutant StopOutsideLock only
+  std::uint64_t pendingGen_ = 0;  // not hashed: no decision of the core reads it
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
   std::map<Key, Claim> claims_;
   std::map<RangeId, Range> ranges_;

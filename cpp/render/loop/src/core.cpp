@@ -28,6 +28,7 @@ const char* name(Mutation m) {
     case Mutation::DebtBlocksCarrier: return "debt-blocks-carrier";
     case Mutation::PrepareBeforeProducer: return "prepare-before-producer";
     case Mutation::IgnoreRetry: return "ignore-retry";
+    case Mutation::WinnerWaitsOnParked: return "winner-waits-on-parked";
   }
   return "?";
 }
@@ -398,6 +399,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
     return Resolved::Publish;
   };
   if (!c.gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
+  if (c.producer == att && a && a->adopted.erase(key)) return Resolved::Publish;  // a claim it took over: produce it
   if (c.producer == att) {
     // A retry of the producer itself: the product its earlier round published is read while it stands.
     if (a) a->ownReads.emplace_back(key, c.gen);
@@ -412,6 +414,7 @@ Resolved Core::resolve(AttemptId att, Key key) {
   // A live generation of another attempt. The winner never waits on a claim not yet admitted: it takes it over.
   if (a && c.state == ClaimState::Claimed && isWinner(*a)) {
     if (Attempt* former = attempt(c.producer)) {
+      if (former->phase == Phase::WaitingClaims) ++counters_.chainTakeovers;  // it waited on a claim of its own
       former->reresolve = true;
       std::erase_if(former->claims, [&](const auto& k) { return k.first == key; });
     }
@@ -438,6 +441,15 @@ void Core::wakeWaiters(Claim& c) {
       if (c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) r->reresolve = true;
     }
   c.waiters.clear();
+}
+
+void Core::dropClaimsKeepingAdopted(Attempt& a) {
+  std::vector<std::pair<Key, std::uint64_t>> keep;
+  for (const auto& kg : a.claims)
+    if (a.adopted.count(kg.first)) keep.push_back(kg);
+  std::erase_if(a.claims, [&](const auto& kg) { return a.adopted.count(kg.first) > 0; });
+  abandonClaims(a);
+  a.claims = std::move(keep);
 }
 
 void Core::abandonClaims(Attempt& a) {
@@ -824,13 +836,20 @@ void Core::onInstantiated(const Event& e) {
             "a frame of " + std::to_string(total) + " bytes is larger than the frame budget could ever hold");
     return;
   }
+  if (a->reresolve && a->rounds.size() > 1) {
+    // A retry whose claims changed while it was instantiating: its round numbering and carried frames cannot be kept
+    // in step with a fresh instance, so it retires and its position starts cold.
+    cause(*a, Cause::LostSource);
+    ++counters_.cold;
+    kill(*a, Death::Cold);
+    return;
+  }
   if (a->reresolve) {  // a claim changed while it was instantiating
     a->reresolve = false;
     a->rounds.pop_back();
     a->reads.clear();
     a->ownReads.clear();
-    abandonClaims(*a);
-    a->claims.clear();
+    dropClaimsKeepingAdopted(*a);
     a->phase = Phase::Candidate;
     return;
   }
@@ -922,6 +941,8 @@ void Core::onRoom(const Event& e) {
       } else {
         rit->second.roomSeen = true;
       }
+    } else {
+      pending_.erase(pit);  // a waiter of a request the range no longer carries (retired and asked again)
     }
     return;
   }
@@ -1592,6 +1613,7 @@ void Core::attributeNotes(const Event& e) {
       if (auto it = submissions_.find(s); it != submissions_.end()) reach.insert(it->second.jobs.begin(), it->second.jobs.end());
     if (n.pendingNext) {
       ++pendingNext_;
+      ++pendingGen_;
       ++counters_.idleSettled;
     }
     for (JobId id : reach) {
@@ -1619,6 +1641,7 @@ void Core::attributeInterim(std::uint64_t count, std::uint64_t tag) {
     if (j.live > 0 || j.lastLive >= attributedTag_) suspects.push_back(id);
   if (suspects.empty() || config_.mutation == Mutation::SettleWhileLive) {
     pendingNext_ += e.value - attributed_;
+    ++pendingGen_;
     ++counters_.idleSettled;
   } else {
     for (JobId id : suspects) {
@@ -2334,8 +2357,7 @@ bool Core::advance(Attempt& a, bool winner) {
     }
     a.reresolve = false;
     a.rounds.clear();
-    abandonClaims(a);
-    a.claims.clear();
+    dropClaimsKeepingAdopted(a);
     a.reads.clear();
     a.ownReads.clear();
     a.phase = Phase::Candidate;
@@ -2491,9 +2513,99 @@ void Core::finishStreams() {
   }
 }
 
+// S3's claim row (ruled 2026-12-14). A producer is runnable for a key when the product's last write is submitted, or
+// when its attempt holds everything it needs to record and submit that write (every unit of its round admitted, or
+// grown when it continues a frame) and is neither parked nor waiting on anything: no unit waiting for room, an
+// admission or a growth, no claim of its own pending, not instantiating, not draining. A wait for credit is not among
+// the ruled states (it ends as the backlog completes, independent of the winner): a unit waiting only for credit stays
+// runnable.
+bool Core::producerRunnable(const Attempt& p, Key key) const {
+  if (p.death != Death::None || p.reresolve || p.rounds.empty()) return false;
+  const Round& r = p.rounds.back();
+  std::optional<std::uint32_t> k;
+  for (std::uint32_t i = 0; i < r.units.size(); ++i)
+    if (r.units[i].spec.publishes && *r.units[i].spec.publishes == key) k = i;
+  if (!k) return false;
+  const Unit& pu = r.units[*k];
+  // The last write is submitted, and no verdict asks for it again: its completion ends the wait.
+  if (pu.submitted && !pu.retry && !pu.reject) return true;
+  switch (p.phase) {
+    case Phase::Admitting:
+    case Phase::Preparing:
+    case Phase::Recording:
+    case Phase::Recorded:
+    case Phase::Submitted: break;
+    default: return false;  // a candidate, instantiating, waiting on its own claims, draining
+  }
+  // Its units are submitted once every unit of the round is recorded (Phase::Recorded), so what it needs to submit the
+  // last write is every unit of the round.
+  for (std::uint32_t i = 0; i < r.units.size(); ++i) {
+    const Unit& u = r.units[i];
+    const bool holds = u.spec.continues < 0 ? u.admitted : (u.grownOk || u.admitted);
+    if (!holds || u.wait != Unit::Wait::None) return false;
+  }
+  return true;
+}
+
+// The winner waits on a claim only while that wait is certain to end without anything the winner must cause: its
+// producer is runnable for the key. Otherwise the winner takes the claim over: the producer's attempt is revoked (S4:
+// submitted work drains, effect leases return first, the rest is dropped; its unsubmitted claims are abandoned, so a
+// bound product is abandoned and the store makes a fresh one), and the winner, re-resolving, claims the next
+// generation and produces it. Evaluated at every step, so a producer that parks or starts waiting after the winner's
+// check is taken over at that event. Once the winner produces, the same holds for every claim it reads.
+void Core::winnerClaims() {
+  if (config_.mutation == Mutation::WinnerWaitsOnParked) return;
+  Attempt* w = attempt(winnerAttempt());
+  if (!w || w->death != Death::None) return;
+  std::vector<AttemptId> victims;
+  for (const auto& [key, gen] : w->reads) {
+    const auto it = claims_.find(key);
+    if (it == claims_.end()) continue;
+    const Claim& c = it->second;
+    if (c.gen != gen || c.producer == w->id) continue;
+    if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
+    const Attempt* p = attempt(c.producer);
+    if (!p || p->death != Death::None) continue;  // its abandonment wakes the winner
+    if (producerRunnable(*p, key)) {
+      if (!w->waitedRunnable) ++counters_.runnableWaits;
+      w->waitedRunnable = true;
+      continue;
+    }
+    if (p->phase == Phase::WaitingClaims) ++counters_.chainTakeovers;
+    else ++counters_.parkTakeovers;
+    victims.push_back(p->id);
+  }
+  for (AttemptId v : victims) {
+    Attempt* p = attempt(v);
+    if (!p || p->death != Death::None) continue;
+    std::vector<Key> keys;
+    for (const auto& [key, gen] : w->reads)
+      if (claims_[key].gen == gen && claims_[key].producer == v) keys.push_back(key);
+    ++counters_.takeovers;
+    cause(*p, Cause::Revoked);
+    kill(*p, Death::Revoked);  // abandons its unsubmitted claims and wakes the winner to re-resolve
+    // The generation moves to the winner's instance at once, so no other attempt claims it first.
+    for (Key key : keys) {
+      Claim& c = claims_[key];
+      if (c.state != ClaimState::Abandoned) continue;
+      pastReaders_.push_back(ReaderCount{key, c.gen, std::uint32_t(c.consumers.size())});
+      ++c.gen;
+      c.state = ClaimState::Claimed;
+      c.producer = w->id;
+      c.consumers.clear();
+      std::erase(c.waiters, w->id);
+      std::erase_if(w->reads, [&](const auto& kg) { return kg.first == key; });
+      w->claims.emplace_back(key, c.gen);
+      w->adopted.insert(key);
+    }
+    w->reresolve = true;
+  }
+}
+
 void Core::pump() {
   for (int pass = 0; pass < 256; ++pass) {
     const std::size_t before = out_->size();
+    winnerClaims();
     finishStreams();
     commitHeads();
     startAttempts();
@@ -2509,9 +2621,11 @@ void Core::pump() {
   // A queued copy whose debt no attempt will carry (its job stopped or cancelled, nothing left to submit) is drained by
   // a flush, which needs no grant: no debt is left without a serial to retire it (S6).
   if (ledger_.uncarriedDebt() && !flushOut_ && config_.mutation != Mutation::DebtBlocksCarrier) {
-    bool carrier = false;
+    // ... and when a resident wait would strand it: its staging returns only once a serial carries it.
+    bool carrier = false, residentWait = false;
     for (const auto& [id, a] : attempts_) carrier |= a.death == Death::None && a.phase != Phase::Committed;
-    if (!carrier) {
+    for (const auto& [rid, r] : ranges_) residentWait |= r.waiting;
+    if (!carrier || residentWait) {
       Effect f;
       f.kind = Effect::Kind::Flush;
       f.req = next();
@@ -2631,6 +2745,7 @@ void Core::digest(std::vector<std::uint64_t>& words) const {
       std::uint64_t(a.reresolve) << 33 | std::uint64_t(a.holdsOutput) << 34 | std::uint64_t(a.surfaceBound) << 35 |
       std::uint64_t(a.sourcesLost) << 36);
     h(a.retries);
+    for (Key k : a.adopted) h(k ^ 0xad00000000ull);
     h(a.req);
     h(a.commitReq);
     h(std::uint64_t(a.surface + 1));

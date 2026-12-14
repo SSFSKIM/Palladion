@@ -224,11 +224,14 @@ struct Rig {
   // `derived`: the device's derived budget (0: the default); `graph`: the positions' graph (today's 3D frame at one
   // step when unset).
   explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3, std::uint64_t derived = 0,
-               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}) {
-    if (derived) {
+               std::function<graph::BuildResult(const graph::RegistrySnapshot&)> build = {}, bool transferQueue = false) {
+    if (derived || transferQueue) {
       gpu::DeviceOptions o;
       o.budgets.derived = derived;
-      w.td = gpu::trace::TraceDevice::create(w.cls, o);  // before anything is made on the default one
+      o.transferQueue = transferQueue;
+      gpu::DeviceFacts f = gpu::trace::factsFor(w.cls);
+      f.transferQueue = transferQueue;
+      w.td = gpu::trace::TraceDevice::create(w.cls, f, o);  // before anything is made on the default one
     }
     preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
     g = std::make_shared<const graph::Graph>(graph::test::built(
@@ -270,9 +273,8 @@ struct Rig {
   }
   Failure end() {
     EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
-    Failure f = Failure::None;
+    const Failure f = engine->failure(kJob);
     engine->read([&](const Core& c) {
-      f = c.failure(kJob);
       if (f == Failure::None) return;
       std::set<std::string> reasons;  // a failed run says why each stage it refused was refused, once each
       for (const auto& [k, pr] : c.positionRecords())
@@ -282,11 +284,7 @@ struct Rig {
     });
     return f;
   }
-  std::string failureText() {
-    std::string t;
-    engine->read([&](const Core& c) { t = c.failureText(kJob); });
-    return t;
-  }
+  std::string failureText() { return engine->failureText(kJob); }
 };
 
 // The committed positions are a prefix of the stream, in order; and the record of each says so with two timestamps
@@ -605,6 +603,17 @@ TEST(TraceLoop, MissingPlanFailsByName) {
   EXPECT_EQ(r.end(), Failure::Instantiation);
   EXPECT_NE(r.failureText().find("no graph, canonical form or plan"), std::string::npos) << r.failureText();
   EXPECT_TRUE(r.sink->committed().empty());
+}
+
+// A device that sends staged copies to its transfer queue at once: the layer does not yet name the serial that carries
+// a copy, so every job fails by name at add(), before any effect runs.
+TEST(TraceLoop, ImmediateTransferQueueRefusedAtAdd) {
+  Rig r(0, 0, 3, 0, {}, /*transferQueue=*/true);
+  r.start(2, 1);
+  EXPECT_EQ(r.end(), Failure::Instantiation);
+  EXPECT_NE(r.failureText().find("transfer queue"), std::string::npos) << r.failureText();
+  EXPECT_TRUE(r.sink->committed().empty());
+  EXPECT_TRUE(r.w.td->submitted().empty());
 }
 
 }  // namespace
