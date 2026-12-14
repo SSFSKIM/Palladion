@@ -37,8 +37,8 @@ const schema::MeshData& verified(std::span<const std::uint8_t> bytes, const std:
   return mesh;
 }
 
-// Acquire both destinations (including staging) before committing either. Refusing the second
-// allocation must not leave a queued copy of the first, still charged until a future submit.
+// One creation for the entire mesh. A separate index allocation could be
+// refused, then have its room waiter woken by unwinding the vertex allocation.
 struct Upload {
   std::shared_ptr<gpu::ResidentRange> range;
   std::unique_ptr<gpu::Staged> staging;
@@ -83,8 +83,13 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
   const auto& indices = *mesh.indices();
   const bool smooth = mesh.normals() && mesh.normals()->size();
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
-  Upload vb(device, count * (6 * sizeof(float)), label + ".vertices");
-  Upload ib(device, indices.size() * sizeof(uint32_t), label + ".indices");
+  // Vertex pulling on both backends: the index stream is read through a
+  // scalar uint pointer, not bound as a fixed-function index buffer.
+  constexpr std::size_t stride = 6 * sizeof(float);
+  static_assert(stride % alignof(uint32_t) == 0);
+  const std::size_t index_offset = count * stride;
+  Upload packed(device, index_offset + indices.size() * sizeof(uint32_t), label);
+  auto* index_dst = packed.dst + index_offset;
   // Never read staging memory back. Bound exactly the floats being written.
   regions::Box bounds;
   bounds.lo.fill(std::numeric_limits<float>::max());
@@ -95,11 +100,12 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
       bounds.lo[j] = std::min(bounds.lo[j], v[j]);
       bounds.hi[j] = std::max(bounds.hi[j], v[j]);
     }
-    std::memcpy(vb.dst + i * sizeof(v), v, sizeof(v));
+    static_assert(sizeof(v) == stride);
+    std::memcpy(packed.dst + i * stride, v, stride);
   };
   if (smooth) {
     for (uint32_t i = 0; i < count; ++i) vertex(i, triple(positions, i), triple(*mesh.normals(), i));
-    std::memcpy(ib.dst, indices.data(), indices.size() * sizeof(uint32_t));
+    std::memcpy(index_dst, indices.data(), indices.size() * sizeof(uint32_t));
   } else {
     // Flat faces share no corners. Take the cross product before narrowing the positions.
     for (uint32_t i = 0; i < count; i += 3) {
@@ -111,12 +117,11 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
       vertex(i + 1, b, n);
       vertex(i + 2, c, n);
       const uint32_t tri[] = {i, i + 1, i + 2};
-      std::memcpy(ib.dst + i * sizeof(uint32_t), tri, sizeof(tri));
+      std::memcpy(index_dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
-  auto result = std::make_shared<ResidentMesh>(vb.range, ib.range, indices.size(), bounds);
-  vb.finish();
-  ib.finish();
+  auto result = std::make_shared<ResidentMesh>(packed.range, index_offset, indices.size(), bounds);
+  packed.finish();
   return result;
 }
 
@@ -131,9 +136,9 @@ struct MeshCache::Entry {
   // Only a staged transfer can still fail. Once published, hits take no device locks.
   bool failed() {
     if (published) return false;
-    const auto v = mesh->vertices->state(), i = mesh->indices->state();
-    if (v == gpu::RangeState::Published && i == gpu::RangeState::Published) published = true;
-    return v == gpu::RangeState::Failed || i == gpu::RangeState::Failed;
+    const auto state = mesh->data->state();
+    if (state == gpu::RangeState::Published) published = true;
+    return state == gpu::RangeState::Failed;
   }
 };
 

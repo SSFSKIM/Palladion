@@ -10,10 +10,10 @@
 
 namespace palladion::render::view3d {
 
-// Immutable after upload. Pin both ranges in the recording that reads them, not in preparation.
+// Immutable after upload. Pin once per draw; form both shader pointers only inside the recording.
 struct ResidentMesh {
-  std::shared_ptr<gpu::ResidentRange> vertices;  // float3 position, float3 normal (stride 24)
-  std::shared_ptr<gpu::ResidentRange> indices;   // uint32 triangles
+  std::shared_ptr<gpu::ResidentRange> data;  // float3 position, float3 normal (stride 24), then uint32 triangles
+  std::uint64_t index_offset;                // bytes from the start of data
   std::uint32_t index_count;
   regions::Box bounds;  // local float positions as packed, including any unused smooth vertices
 };

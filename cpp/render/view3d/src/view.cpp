@@ -219,12 +219,10 @@ void record(RecordContext& c) {
   }
   for (U draw : build ? v.translucent : v.opaque) {
     const auto& mesh = f.mesh(draw);
-    const auto vertices = c.pin(mesh.vertices);
-    if (!vertices.ok()) return;
-    const auto indices = c.pin(mesh.indices);
-    if (!indices.ok()) return;
-    push.vertices = vertices.address;
-    push.indices = indices.address;
+    const auto pin = c.pin(mesh.data);
+    if (!pin.ok()) return;
+    push.vertices = pin.address;
+    push.indices = pin.address + mesh.index_offset;
     push.draw = draw;
     push.double_sided = v.double_sided[draw];
     e->draw(c.pipelines[build ? BuildMesh : OpaqueMesh], &push, sizeof push, mesh.index_count);
