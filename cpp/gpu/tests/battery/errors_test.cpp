@@ -320,6 +320,40 @@ TEST(Errors, ATextureWhoseViewTheDeviceRefusesIsRefusedWhole) {
                 testkit::executor().c_str());
 }
 
+// A placed texture whose view the device refuses, inside the core's record (under the device's lock): the recording
+// is refused, and the image made for it is not destroyed there (no driver call that need not be is made under a layer
+// lock): it goes at the backend's next free or at the close, before any memory, and every texture made is released.
+TEST(Errors, APlacedTextureWhoseViewIsRefusedIsUndoneOutsideTheLock) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Builder b;
+    const uint32_t T = b.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 64, 64);
+    b.compute({{T, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    if (!detail::backendOf(*d).armNext(detail::BackendImpl::Hook::FailTextureView))
+        GTEST_SKIP() << "Vulkan's: no view refusal to inject on this backend";
+    testkit::resetDriverCounts();
+    auto r = d->record(f, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("the device refused its texture"), std::string::npos) << r->refusal();
+    const testkit::DriverCounts at = testkit::driverCounts();
+    EXPECT_EQ(at.releasedOnFramePath(testkit::DriverClass::Texture), 0u)
+        << "the refused placement's image was destroyed inside record, under the device's lock: " << at.describe();
+    r.reset();
+    f->release();
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(testkit::noErrors(*d));
+    d.reset();  // the close undoes what was kept
+    const testkit::DriverCounts end = testkit::driverCounts();
+    uint64_t made = 0, released = 0;
+    for (size_t role = 0; role < testkit::kRoles; ++role)
+        made += end.madeOf[size_t(testkit::DriverClass::Texture)][role],
+            released += end.releasedOf[size_t(testkit::DriverClass::Texture)][role];
+    EXPECT_EQ(made, released) << "a texture made was never released: " << end.describe();
+    std::printf("[gpu-battery] %s: a refused placement's image was undone outside the lock\n", testkit::executor().c_str());
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {
