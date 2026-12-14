@@ -11,6 +11,7 @@ and `admitted_build.py`)."""
 from __future__ import annotations
 
 import functools
+import math
 import re
 import sys
 import threading
@@ -20,7 +21,7 @@ import weakref
 import numpy as np
 import pytest
 
-from palladion import (AddUpdater, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater, Square, ValueTracker,
+from palladion import (Add, AddUpdater, Dot, FadeIn, FadeOut, Indicate, RemoveUpdater, Square, ValueTracker,
                        VGroup)
 from palladion.animation import updaters
 from palladion.animation.speedmodifier import ChangeSpeed
@@ -503,6 +504,176 @@ def test_c5_a_class_not_known_as_a_leaf_suspends_whatever_its_flag(suspending):
     d = dot("d")
     d.add_updater(move)
     scene(d, timeline=Sequential(FadeIn(d, suspend_mobject_updating=False), Wait(1))).to_wire()
+
+
+# -- idioms that passed a decider: each refused at its clause, beside a form that builds -------
+
+def test_c1_an_identity_test_outside_any_play_is_refused(suspending):
+    """The admission traces the first parameter apart from the captured names (`m is a` is
+    False there); outside a play the plan emits the trace with the object itself (True). The
+    two must do the same, live play or not: here only the emitted one writes `b`."""
+    a, b = dot("a"), dot("b")
+    a.add_updater(lambda m, dt: b.shift(C.RIGHT * dt) if m is a else None)
+    refused(scene(b, timeline=Sequential(Wait(1), Add(a), Wait(1))), 1,
+            r"it does not do the same with <Dot key='a'> itself as its first parameter, as it runs outside a play, "
+            r"as with its first parameter apart from the names it captures, as it was admitted: the two traces part "
+            r"at test_updater_admission\.py:\d+ \(shift\)\.$")
+
+
+@pytest.mark.parametrize("form", ["a step through the argument", "an identity test both traces agree on"])
+def test_c1_an_updater_that_does_the_same_either_way_builds(suspending, form):
+    a, b = dot("a"), dot("b")
+    a.add_updater(move if form == "a step through the argument" else
+                  lambda m: m.set_x(1.0 if m is not b else 2.0))
+    scene(b, timeline=Sequential(Wait(1), Add(a), Wait(1))).to_wire()
+
+
+def test_c5_a_group_hold_read_only_over_a_shorter_member_is_refused(suspending):
+    """The outer group holds `d` from its start, the wait included; the lifecycle read names
+    only the later `Indicate`. A member read inside a group covers it only over the group's
+    whole span."""
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(2))
+    refused(scene(d, timeline=Sequential(AnimationGroup(Succession(Wait(1), Indicate(d), group=d)))), 5,
+            r"(AnimationGroup|Succession) at .* names <Dot key='d'> inside a group or a wrapper, where the scene's "
+            r"lifecycle read does not say whether or over what span it holds")
+
+
+@pytest.mark.parametrize("member", ["Indicate", "Succession"])
+def test_c5_a_group_whose_read_member_spans_it_builds(suspending, member):
+    """A member read over the group's whole span covers it."""
+    d = dot("d")
+    d.add_updater(lambda m: m.move_to(C.ORIGIN + 2 * C.RIGHT))
+    inner = Indicate(d) if member == "Indicate" else Succession(Indicate(d), group=d)
+    scene(d, timeline=Sequential(AnimationGroup(inner))).to_wire()
+
+
+def test_c3_a_callable_on_a_handles_attribute_is_met_as_a_captured_value(suspending):
+    """Only palladion's own methods are trusted as methods: another callable read from a
+    handle's attribute is met as a captured value is, its closure's iterator refused."""
+    d = dot("d")
+    samples = iter(range(100))
+    d.sample = lambda: next(samples)
+    d.add_updater(lambda m, dt: m.set_x(m.sample()))
+    refused(scene(d, timeline=Sequential(Wait(1))), 3,
+            r"it holds samples, a range_iterator, at test_updater_admission\.py:\d+, which a step would advance")
+    assert next(samples) == 0
+
+
+@pytest.mark.parametrize("form", ["a stateless function", "a subclass's method calling super()"])
+def test_c3_a_stateless_callable_on_a_handle_builds(suspending, form):
+    class Ball(Dot):
+        def spot(self):
+            return super().get_x() * 0.0 + 0.5
+
+    d = Ball()
+    d.node.key = "d"
+    if form == "a stateless function":
+        d.spot = lambda: 0.5
+    d.add_updater(lambda m: m.set_x(m.spot()))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
+
+
+def test_c3_an_authors_list_of_handles_on_an_attribute_is_refused(suspending):
+    d, a, b = dot("d"), dot("a"), dot("b")
+    d.targets = [a, b] * 20
+    d.add_updater(lambda m, dt: m.move_to(m.targets.pop()))
+    refused(scene(d, a, b, timeline=Sequential(Wait(1))), 3,
+            r"it holds <Dot key='d'>\.targets, a list holding handles, at .*, Python state that a step or the "
+            r"script can change between frames\.$")
+    assert len(d.targets) == 40
+
+
+@pytest.mark.parametrize("form", ["submobjects", "indexing", "an author's tuple"])
+def test_c3_members_and_a_tuple_of_handles_build(suspending, form):
+    a, c, b = dot("a"), dot("c"), dot("b")
+    a.add(c)
+    a.pair = (b, c)
+    fn = {"submobjects": lambda m: m.submobjects[0].set_x(1.0),
+          "indexing": lambda m: m[0].set_x(1.0),
+          "an author's tuple": lambda m: m.move_to(m.pair[0])}[form]
+    a.add_updater(fn)
+    scene(a, b, timeline=Sequential(Wait(1))).to_wire()
+
+
+@pytest.mark.parametrize("method", ["pop", "index"])
+def test_c3_a_captured_bound_method_of_a_list_is_refused(suspending, method):
+    """Its receiver is what it holds: bound to the trace's copy of the list, so a call that
+    changes it changes the copy (state kept), and one that does not is held mutable state;
+    the author's list is left as it was either way."""
+    d = dot("d")
+    held = [1.0, 2.0] * 20
+    take = getattr(held, method)
+    d.add_updater((lambda m, dt: m.set_x(take())) if method == "pop" else (lambda m, dt: m.set_x(take(2.0))))
+    refused(scene(d, timeline=Sequential(Wait(1))), 3,
+            r"it changes take from call to call, state kept in Python" if method == "pop" else
+            r"it holds take, the index method of a list, at .*, Python state that a step or the script can change")
+    assert held == [1.0, 2.0] * 20
+
+
+def test_c3_a_captured_method_of_a_number_or_a_module_builds(suspending):
+    d = dot("d")
+    double, root = (2.0).__mul__, math.sqrt
+    d.add_updater(lambda m: m.set_x(double(root(0.25))))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
+
+
+def test_c5_feedback_across_one_carriers_updaters_under_a_hold_is_refused(suspending):
+    """Each updater alone is stateless; together, as Manim runs them, the second reads what
+    the first writes from what the second wrote: a recurrence, so the family's hold refuses."""
+    d = dot("d").set_stroke(opacity=1)
+    d.add_updater(lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2))
+    d.add_updater(lambda m: m.set_stroke(opacity=m.get_fill_opacity()))
+    refused(scene(d, timeline=Sequential(Wait(1), Indicate(d))), 5,
+            r"traced with the updater at .*, in force with it on <Dot key='d'> as Manim runs them together, it is "
+            r"stateful \(together they read Dot\['d'\]'s \w+_opacity, which they write\), and Indicate at .* "
+            r"suspends <Dot key='d'>'s family\.$")
+
+
+def test_c5_one_carriers_updaters_without_feedback_build_under_a_hold(suspending):
+    d = dot("d").set_stroke(opacity=1)
+    d.add_updater(lambda m: m.set_fill(opacity=0.5))
+    d.add_updater(lambda m: m.set_stroke(width=2.0))
+    scene(d, timeline=Sequential(Wait(1), Indicate(d))).to_wire()
+
+
+def test_c3_a_handles_attribute_rebound_by_the_compile_is_refused(suspending):
+    """A handle's attribute the trace read through a view, rebound by a rate function the
+    compile runs after the trace: read again at the emit, a handle by identity."""
+    d, a, b = dot("d"), dot("a"), dot("b")
+    d.leader = a
+    d.add_updater(lambda m: m.set_x(m.leader.get_x()))
+    tl = Sequential(a.animate(rate_func=lambda p: setattr(d, "leader", b) or p).shift(C.UP))
+    refused(scene(d, a, b, timeline=tl), 3, r"<Dot key='d'>\.leader changed between the trace and the emit")
+
+
+def test_c3_a_handles_attribute_left_as_it_was_builds(suspending):
+    d, a, b = dot("d"), dot("a"), dot("b")
+    d.leader = a
+    d.add_updater(lambda m: m.set_x(m.leader.get_x()))
+    scene(d, a, b, timeline=Sequential(a.animate(rate_func=lambda p: p).shift(C.UP))).to_wire()
+
+
+@pytest.mark.parametrize("form", ["type", "__class__"])
+def test_c4_a_test_of_a_views_class_is_refused(suspending, form):
+    """The first parameter is the trace's view of the object, of a class of its own
+    (`Dot_View`): a test of its concrete class reads what no frame has."""
+    d = dot("d")
+    if form == "type":
+        d.add_updater(lambda m: m.set_x(1 if type(m).__name__ == "Dot" else 2))
+        what = r"the type of <Dot key='d'>"
+    else:
+        d.add_updater(lambda m: m.set_x(1 if m.__class__.__name__ == "Dot" else 2))
+        what = r"<Dot key='d'>\.__class__"
+    refused(scene(d, timeline=Sequential(Wait(1))), 4,
+            rf"it reads {what} at test_updater_admission\.py:\d+, the class of the trace's view of it \(Dot_View\), "
+            r"not Dot")
+
+
+def test_c4_isinstance_on_a_view_builds(suspending):
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(1 if isinstance(m, Dot) and not isinstance(m, Square) else 2))
+    scene(d, timeline=Sequential(Wait(1))).to_wire()
 
 
 # -- the admitted forms, each held to a release run (`admitted.py`, `admitted_build.py`) ---------

@@ -4,6 +4,8 @@ property of each node (binding: never per function, never by object identity).""
 
 from __future__ import annotations
 
+import queue
+
 import numpy as np
 import pytest
 
@@ -14,6 +16,13 @@ from palladion.theme import constants as C
 from palladion.timeline import Scene
 
 DT = 0.1
+
+
+def _drained(box: queue.SimpleQueue) -> list:
+    out = []
+    while not box.empty():
+        out.append(box.get_nowait())
+    return out
 
 
 def _scene(*handles):
@@ -47,8 +56,8 @@ def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object
     told as made both ways (`path` "both", which the admission refuses, clause 1)."""
     d = Dot()
     _scene(d)
-    seen = []
-    note = seen.append  # a probe outside the trace's rebinding (a builtin's bound method)
+    box = queue.SimpleQueue()
+    note = box.put  # a probe outside the trace's rebinding (a C object's bound method, not a container's)
 
     def upd(m, dt):
         note(m is d)
@@ -56,9 +65,9 @@ def test_outside_a_play_the_first_parameter_and_the_captured_name_are_one_object
         m.shift(C.UP * dt)
 
     t = trace(upd, d, dt=DT)
-    assert t.writes[_key(d, "translation")].path is None and list(seen) == [True]
+    assert t.writes[_key(d, "translation")].path is None and _drained(box) == [True]
     t = trace(upd, d, dt=DT, split=True)
-    assert list(seen) == [True, False] and t.writes[_key(d, "translation")].path == "both"
+    assert _drained(box) == [False] and t.writes[_key(d, "translation")].path == "both"
 
 
 def test_members_and_a_verbs_returned_self_are_the_argument():
@@ -104,11 +113,11 @@ def test_the_step_goes_to_a_parameter_named_dt_alone():
     a second parameter of another name keeps its default."""
     d = Dot()
     _scene(d)
-    got = []
-    put = got.append  # a probe outside the trace's rebinding
+    box = queue.SimpleQueue()
+    put = box.put  # a probe outside the trace's rebinding
     trace(lambda m, k=7: put(k), d, dt=DT)
     trace(lambda m, dt: put(dt), d, dt=DT)
-    assert got == [7, DT]
+    assert _drained(box) == [7, DT]
 
 
 def test_a_bound_method_and_a_staticmethod_bind_their_first_parameter():

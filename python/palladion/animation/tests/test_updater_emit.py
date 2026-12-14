@@ -3539,3 +3539,127 @@ def test_a_step_closing_over_a_deeply_nested_list_traces(emitting):
         _refused(scene(d, timeline=Sequential(Wait(0.5))), 3, r"it holds tree, a list")
     finally:
         sys.setrecursionlimit(limit)
+
+
+# -- admitted forms that drew wrongly: each left to the bake, beside a form that builds --------
+
+def test_a_partial_override_under_a_live_play_that_moves_what_it_passes_through_is_refused(suspending):
+    """`set_x` sets x and passes y and z through; the live play's whole translation clip is
+    dropped where the updater writes it, while Manim's copies carry the play's rise in y."""
+    d = dot("d")
+    d.add_updater(lambda m: m.set_x(0))
+    with pytest.raises(UpdaterRefused, match=r"^the updater at test_updater_emit\.py:\d+, attached to <Dot key='d'> "
+                                             r"at .*, sets Dot\['d'\]'s translation through its first parameter "
+                                             r"\(at .*\) and passes its y through unchanged, which "
+                                             r"<Dot key='d'>\.animate\.shift\(\.\.\.\) at .* changes while it plays"):
+        scene(d, timeline=Sequential(d.animate.shift(C.UP))).to_wire()
+
+
+@pytest.mark.parametrize("form", ["the play moves only what it sets", "it sets every component"])
+def test_an_override_under_a_live_play_that_moves_only_what_it_sets_builds(suspending, form):
+    d = dot("d")
+    if form == "the play moves only what it sets":
+        d.add_updater(lambda m: m.set_x(0))
+        play = d.animate.shift(C.RIGHT)
+    else:
+        d.add_updater(lambda m: m.move_to(C.ORIGIN))
+        play = d.animate.shift(C.UP)
+    scene(d, timeline=Sequential(play)).to_wire()
+
+
+def test_a_composed_write_reading_a_box_an_earlier_write_moved_is_refused(suspending):
+    """`a`'s updater shifts its member `c`, then `c`'s own sets its x: one step of `c`'s
+    translation, whose `set_x` reads `c`'s box at the previous frame, before the shift."""
+    a, c = dot("a"), dot("c")
+    a.add(c)
+    a.add_updater(lambda m, dt: m.submobjects[0].shift(C.RIGHT * dt))
+    c.add_updater(lambda m: m.set_x(0))
+    with pytest.raises(UpdaterRefused, match=r"^the updater at .* \(on <Dot key='c'>\) reads Dot\['c'\]'s anchor box "
+                                             r"\(at .*\), which the updater at .* \(on <Dot key='a'>\) changes in the "
+                                             r"same frame before it: the two write Dot\['c'\]'s translation as one step"):
+        scene(a, timeline=Sequential(Wait(1))).to_wire()
+
+
+def test_a_composed_write_from_its_own_value_builds_and_composes(emitting, pld_ir, tmp_path):
+    a, c = dot("a"), dot("c")
+    a.add(c)
+    a.add_updater(lambda m, dt: m.submobjects[0].shift(C.RIGHT * dt))
+    c.add_updater(lambda m, dt: m.shift(C.UP * dt))
+    ev = golden.Evaluated(pld_ir, scene(a, timeline=Sequential(Wait(1))), tmp_path)
+    for k in range(FPS + 1):
+        assert ev.prop("c", "translation", k)[:2] == pytest.approx([DT * k, DT * k], abs=1e-12)
+
+
+def test_a_stateless_write_made_wholly_off_the_lists_is_refused(suspending):
+    """`d` comes on only after its updater is removed: Manim never calls it, and the last
+    write of the window, x = 3, would show."""
+    d = dot("d")
+    f = lambda m: m.set_x(3)  # noqa: E731
+    d.add_updater(f)
+    with pytest.raises(UpdaterRefused, match=r"^the updater at .*, attached to <Dot key='d'> at .*, writes "
+                                             r"Dot\['d'\]'s translation up to the end of Wait at .*, where it is taken "
+                                             r"off, and <Dot key='d'> is off the scene's lists when it is taken off and "
+                                             r"comes on at the start of Add at .* with that write in force"):
+        scene(timeline=Sequential(Wait(1), RemoveUpdater(d, f), Add(d, run_time=1))).to_wire()
+
+
+@pytest.mark.parametrize("form", ["on through its window", "never on"])
+def test_a_stateless_write_whose_last_write_cannot_show_stale_builds(suspending, form):
+    d = dot("d")
+    f = lambda m: m.set_x(3)  # noqa: E731
+    d.add_updater(f)
+    if form == "on through its window":
+        s = scene(d, timeline=Sequential(Wait(1), RemoveUpdater(d, f), Wait(1)))
+    else:
+        s = scene(timeline=Sequential(Wait(1), RemoveUpdater(d, f), Wait(1)))
+    s.to_wire()
+
+
+def test_an_updater_under_a_parent_suspended_alone_is_refused(suspending):
+    """Manim's `Mobject.update` returns at `a`, suspended on its own, before it reaches `c`."""
+    a, c, e = dot("a"), dot("c"), dot("e")
+    a.add(c)
+    c.add_updater(mover(1.0))
+    a.suspend_updating(recursive=False)
+    with pytest.raises(UpdaterRefused, match=r"^the updater move, attached to <Dot key='c'> at .*, is under "
+                                             r"<Dot key='a'>, whose own updating the suspend_updating at .* leaves "
+                                             r"suspended: Manim's update of <Dot key='a'> returns before it reaches "
+                                             r"<Dot key='c'>"):
+        scene(a, e, timeline=Sequential(e.animate.shift(C.UP))).to_wire()
+
+
+@pytest.mark.parametrize("form", ["resumed", "a sibling suspended"])
+def test_an_updater_whose_ancestors_update_reaches_it_builds(suspending, form):
+    a, c, b, e = dot("a"), dot("c"), dot("b"), dot("e")
+    a.add(c, b)
+    c.add_updater(mover(1.0))
+    if form == "resumed":
+        a.suspend_updating(recursive=False)
+        a.resume_updating(recursive=False)
+    else:
+        b.suspend_updating(recursive=False)
+    scene(a, e, timeline=Sequential(e.animate.shift(C.UP))).to_wire()
+
+
+def test_feedback_across_one_carriers_updaters_is_cut_to_the_lists(emitting, pld_ir, tmp_path):
+    """Each updater alone is stateless; together they halve the stroke's opacity each frame,
+    a recurrence, so the write is cut to where `d` is on the lists, from `Add`'s start: no
+    halving while it is off."""
+    d = dot("d").set_stroke(opacity=1)
+    d.add_updater(lambda m: m.set_fill(opacity=m.get_stroke_opacity() / 2))
+    d.add_updater(lambda m: m.set_stroke(opacity=m.get_fill_opacity()))
+    ev = golden.Evaluated(pld_ir, scene(timeline=Sequential(Wait(1), Add(d, run_time=1))), tmp_path)
+    got = [ev.prop("d", "stroke_opacity", k)[0] for k in range(2 * FPS + 1)]
+    assert got[:FPS + 1] == pytest.approx([1.0] * (FPS + 1), abs=1e-12)
+    assert got[FPS + 1:] == pytest.approx([0.5 ** k for k in range(1, FPS + 1)], abs=1e-12)
+
+
+def test_a_no_dt_recurrence_over_a_lone_wait_steps_every_frame(emitting, pld_ir, tmp_path):
+    """A named difference of the default clock (`docs/doperpowers/plans/2026-12-11-p1-c3-frame-clock.md`):
+    it keeps true time and steps the updater every frame of a lone `Wait`, where Manim's
+    wait, static, calls it on none."""
+    d = dot("d")
+    d.add_updater(lambda m: m.shift(C.RIGHT * 0.1))
+    ev = golden.Evaluated(pld_ir, scene(d, timeline=Sequential(Wait(1))), tmp_path)
+    for k in range(FPS + 1):
+        assert x(ev, "d", k) == pytest.approx(0.1 * k, abs=1e-12)
