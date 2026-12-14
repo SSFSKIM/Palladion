@@ -1,6 +1,7 @@
 """tools/on: a sync refuses a checkout something still works in, and a machine that does
 not answer is told apart (ssh's 255), with ssh and rsync replaced by the stand-ins."""
 
+import json
 import os
 import shutil
 import subprocess
@@ -228,6 +229,81 @@ def test_a_publish_whose_file_list_arrived_cut_short_changes_nothing(machine, tm
     assert r.returncode == 6 and b"arrived cut short" in r.stderr, r.stderr
     assert (live / "tools/gate").exists() and not stage.exists()
     assert (live / ".pld-sync-commit").read_text() == "worktree\n"
+
+
+def publish_as_a_gate_runs(checkout, home, env, value, generation, rid="20261214-000000-wt-abc-9", epoch=1):
+    """A gate run's sync's last step, by hand: a stage of the checkout there with data.txt = value."""
+    live = home / "c1/wt"
+    stage = home / f"c1/.stage.wt.g{generation}"
+    shutil.copytree(live, stage, symlinks=True)
+    (stage / "data.txt").write_text(value)
+    files = (live / ".pld-sync-manifest").read_text().splitlines() + ["data.txt"]
+    listing = "".join(f"{(stage / f).lstat().st_mode & 0o7777:o} {f}\n" for f in sorted(set(files))).encode()
+    return subprocess.run([sys.executable, str(stage / "tools/lib/on.py"), "--publish", str(live), str(stage),
+                           str(len(listing)), "worktree", rid, str(epoch), str(generation)], input=listing,
+                          capture_output=True, env={**env, "HOME": str(home)})
+
+
+def test_an_older_syncs_publish_or_one_after_the_attempts_first_node_changes_nothing(machine):
+    """The fifth review's first finding: two syncs of one attempt (a retry after a cut) published under
+    the same attempt, so the first, arriving late, put its older files back under a running node."""
+    checkout, home, env, on = machine
+    st = home / ".local/share/palladion-gate/runs/20261214-000000-wt-abc-9/.attempts.json"
+    assert publish_as_a_gate_runs(checkout, home, env, "newer\n", 2).returncode == 0
+    late = publish_as_a_gate_runs(checkout, home, env, "older\n", 1)
+    assert late.returncode == 5 and b"a later sync of gate run" in late.stderr, late.stderr
+    assert (home / "c1/wt/data.txt").read_text() == "newer\n" and json.loads(st.read_text())["sync"] == 2
+    st.write_text(json.dumps({**json.loads(st.read_text()), "seq": 1}))  # attempt 1 has started a node
+    late = publish_as_a_gate_runs(checkout, home, env, "later\n", 3)
+    assert late.returncode == 5 and b"has started a node here" in late.stderr, late.stderr
+    assert (home / "c1/wt/data.txt").read_text() == "newer\n"
+
+
+def test_a_publish_refuses_a_start_record_it_cannot_read(machine):
+    """The fifth review's seventh finding: an unreadable start record read as a new one let an earlier
+    attempt's publish replace the checkout and reset the record."""
+    checkout, home, env, on = machine
+    st = home / ".local/share/palladion-gate/runs/20261214-000000-wt-abc-9/.attempts.json"
+    st.parent.mkdir(parents=True)
+    for broken in ("not json", None):
+        st.write_text("not json" if broken else json.dumps({"epoch": 2, "seq": 1, "token": "x", "cancelled": 1}))
+        if broken is None:
+            st.chmod(0o000)
+        try:
+            late = publish_as_a_gate_runs(checkout, home, env, "older\n", 5 if broken else 6)
+        finally:
+            st.chmod(0o644)
+        assert late.returncode == 5 and b"cannot be read" in late.stderr, late.stderr
+        assert not (home / "c1/wt/data.txt").exists()
+
+
+def test_a_publish_cut_short_leaves_nothing_the_next_one_does_not_prune(machine, monkeypatch):
+    """The fifth review's eighth finding: a publish ended between putting a new file in place and
+    writing the file list left that file outside every list, so no later publish removed it."""
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_lib
+    checkout, home, env, on = machine
+    live = home / "c1/wt"
+    rows = [[f"{(live / f).lstat().st_mode & 0o7777:o}", f] for f in (live / on_lib.MANIFEST).read_text().split()]
+    stage = home / "c1/.stage.wt.cut"
+    shutil.copytree(live, stage, symlinks=True)
+    (stage / "old_only.py").write_text("x")
+    real, seen = os.replace, []
+
+    def replace(src, dst):
+        seen.append(dst)
+        if str(dst).endswith(on_lib.MANIFEST) and len([x for x in seen if str(x).endswith(on_lib.MANIFEST)]) == 2:
+            raise KeyboardInterrupt  # a SIGHUP from a dropped ssh, just before the last list goes in
+        return real(src, dst)
+    monkeypatch.setattr(on_lib.os, "replace", replace)
+    with pytest.raises(KeyboardInterrupt):
+        on_lib.place(live, stage, rows + [["644", "old_only.py"]], "worktree")
+    monkeypatch.setattr(on_lib.os, "replace", real)
+    assert (live / "old_only.py").exists() and (live / ".pld-sync-commit").read_text() == "syncing\n"
+    stage2 = home / "c1/.stage.wt.next"
+    shutil.copytree(live, stage2, symlinks=True)
+    on_lib.place(live, stage2, rows, "worktree")
+    assert not (live / "old_only.py").exists() and (live / ".pld-sync-commit").read_text() == "worktree\n"
 
 
 def test_a_syncs_copy_keeps_its_connection_alive_as_the_gates_do(machine):

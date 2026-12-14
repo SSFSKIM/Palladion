@@ -39,6 +39,7 @@ import stat
 import subprocess
 import sys
 import tempfile
+import time
 import tomllib
 from pathlib import Path
 
@@ -289,6 +290,7 @@ def sync(target: str, commit: str | None) -> None:
     rdir = remote_dir()
     live = os.environ.get(LIVE_ENV) or ""
     epoch = os.environ.get(EPOCH_ENV) or ""
+    generation = str(time.time_ns())  # this sync's, later than any earlier sync's of the run (publish)
     with tempfile.TemporaryDirectory(prefix="pld-on-") as tmp:
         if commit:
             src = Path(tmp) / "tree"
@@ -339,7 +341,7 @@ def sync(target: str, commit: str | None) -> None:
         listing = "".join(f"{os.lstat(src / f).st_mode & 0o7777:o} {f}\n" for f in files).encode()
         home = lambda p: '"$HOME"/' + shlex.quote(p)  # noqa: E731
         args = [home(rdir), home(stage), str(len(listing)), shlex.quote(commit or "worktree"),
-                *([shlex.quote(live), epoch] if live and epoch.isdigit() else [])]
+                *([shlex.quote(live), epoch, generation] if live and epoch.isdigit() else [])]
         r = subprocess.run([*SSH, target, f"cd && exec {home(stage + '/tools/lib/py')} "
                             f"{home(stage + '/tools/lib/on.py')} --publish {' '.join(args)}"],
                            input=listing, stderr=subprocess.PIPE)
@@ -357,17 +359,17 @@ PUBLISH_FENCED, PUBLISH_CUT = 5, 6
 
 
 def publish(argv: list[str]) -> int:
-    """`on.py --publish <checkout> <stage> <bytes> <commit> [<gate run id> <attempt>]`, run on the
-    machine by sync from the stage's own tools: read the file list (`<mode> <path>` lines) whole,
-    `<bytes>` long, or change nothing (PUBLISH_CUT); for a gate run's sync, under the run's start
-    record (tools/lib/gate.py run_state), change nothing if the attempt was stopped there or a later
-    one has begun (PUBLISH_FENCED), and else retire the attempts before it (should its first contact
-    have found no checkout to retire them with). Then put the stage in place: the record says
-    `syncing`, the files the last sync carried and this one does not go, every staged file that is
-    not already the checkout's own (the same inode, linked) replaces it, modes are set as sent, and
-    the file list and the record (`<commit>`) are written last. The stage goes in every case."""
+    """`on.py --publish <checkout> <stage> <bytes> <commit> [<gate run id> <attempt> <generation>]`,
+    run on the machine by sync from the stage's own tools: read the file list (`<mode> <path>` lines)
+    whole, `<bytes>` long, or change nothing (PUBLISH_CUT). For a gate run's sync, under the run's
+    start record (tools/lib/gate.py run_state), change nothing (PUBLISH_FENCED) if the attempt was
+    stopped there, a later attempt has begun, the attempt has started a node there (its checkout is
+    in use), or a sync of a later generation (a retry's, its time) was published already; else
+    retire the attempts before it (should its first contact have found no checkout to retire them
+    with), and record the generation. Then put the stage in place (place). The stage goes in every
+    case."""
     live, stage, size, commit = Path(argv[0]), Path(argv[1]), int(argv[2]), argv[3]
-    run_id, epoch = (argv[4], int(argv[5])) if len(argv) >= 6 else ("", 0)
+    run_id, epoch, generation = (argv[4], int(argv[5]), int(argv[6])) if len(argv) >= 7 else ("", 0, 0)
     try:
         data = sys.stdin.buffer.read()
         if len(data) != size:
@@ -382,33 +384,56 @@ def publish(argv: list[str]) -> int:
             place(live, stage, rows, commit)
             return 0
         import gate  # the stage's own, as this file is
-        with gate.run_state(run_id) as st:
-            if epoch <= st["cancelled"] or epoch < st["epoch"]:
-                print(f"tools/on: gate run {run_id} {'stopped' if epoch <= st['cancelled'] else 'began'} attempt "
-                      f"{st['cancelled'] if epoch <= st['cancelled'] else st['epoch']} here, so this sync of its "
-                      f"attempt {epoch} changed nothing", file=sys.stderr)
-                return PUBLISH_FENCED
-            ended, clear, _ = gate.retire(st, run_id, epoch - 1, epoch)
-            if not clear:
-                print(f"tools/on: the earlier attempts of gate run {run_id} still run here ({'; '.join(ended)}), so "
-                      "this sync changed nothing", file=sys.stderr)
-                return PUBLISH_FENCED
-            place(live, stage, rows, commit)
+        try:
+            with gate.run_state(run_id) as st:
+                why = ""
+                if epoch <= st["cancelled"]:
+                    why = f"gate run {run_id} stopped attempt {st['cancelled']} here"
+                elif epoch < st["epoch"]:
+                    why = f"gate run {run_id} began attempt {st['epoch']} here"
+                elif epoch == st["epoch"] and st["seq"] > 0:
+                    why = f"attempt {epoch} of gate run {run_id} has started a node here"
+                elif generation <= st["sync"]:
+                    why = f"a later sync of gate run {run_id} was published here already"
+                if why:
+                    print(f"tools/on: {why}, so this sync of its attempt {epoch} changed nothing", file=sys.stderr)
+                    return PUBLISH_FENCED
+                ended, clear, _ = gate.retire(st, run_id, epoch - 1, epoch)
+                if not clear:
+                    print(f"tools/on: the earlier attempts of gate run {run_id} still run here "
+                          f"({'; '.join(ended)}), so this sync changed nothing", file=sys.stderr)
+                    return PUBLISH_FENCED
+                st["sync"] = generation
+                place(live, stage, rows, commit)
+        except gate.RecordUnreadable as e:
+            print(f"tools/on: {e}", file=sys.stderr)
+            return PUBLISH_FENCED
         return 0
     finally:
         shutil.rmtree(stage, ignore_errors=True)
 
 
 def place(live: Path, stage: Path, rows: list[list[str]], commit: str) -> None:
-    """publish's last step: the stage's files in the checkout."""
+    """publish's last step, the stage's files in the checkout: the record says `syncing`; the file
+    list becomes every path the last sync carried or this one does (so a publish cut short leaves
+    nothing a later one does not prune); the files this one does not carry go; every staged file
+    that is not already the checkout's own (the same inode, linked) replaces it, with the mode sent;
+    then the file list is this sync's, and the record names what it carried."""
     live.mkdir(parents=True, exist_ok=True)
     (live / ".pld-sync-commit").write_text("syncing\n")
     new = {f for _, f in rows}
-    with contextlib.suppress(OSError):
-        for f in (live / MANIFEST).read_text().splitlines():
-            if f and f not in new and not f.startswith("/") and ".." not in f.split("/"):
-                with contextlib.suppress(FileNotFoundError, IsADirectoryError, NotADirectoryError):
-                    (live / f).unlink()
+    try:
+        old = [f for f in (live / MANIFEST).read_text().splitlines()
+               if f and not f.startswith("/") and ".." not in f.split("/")]
+    except FileNotFoundError:
+        old = []
+    tmp = live / f"{MANIFEST}.new"
+    tmp.write_text("".join(f + "\n" for f in sorted(new | set(old))))
+    os.replace(tmp, live / MANIFEST)
+    for f in old:
+        if f not in new:
+            with contextlib.suppress(FileNotFoundError, IsADirectoryError, NotADirectoryError):
+                (live / f).unlink()
     for mode, f in rows:
         s, d = stage / f, live / f
         ss = os.lstat(s)

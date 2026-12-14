@@ -11,8 +11,9 @@ The first rule a call matches, with a count left, is spent on it (under a lock: 
   "255+signal"  SIGTERM to the driver, and the link fails as with "255"
   "capture"  the call goes on, its command line kept in $FAKE_MACHINES/captured.json for a replay
              (with what it sends: its stdin, and an upload's source tree and file list, copied aside)
-  "capture-drop+signal"  the call is kept, never made (as one still in flight when its driver died),
-             and the driver is sent SIGTERM; the link fails as with "255"
+  "capture-drop"  the call is kept, never made (as one still in flight when its driver gave up on
+             it); the link fails as with "255"
+  "capture-drop+signal"  the same, and the driver is sent SIGTERM
   "delay"    the call waits a few seconds, then goes on
 """
 import fcntl

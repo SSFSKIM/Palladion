@@ -44,10 +44,14 @@ SITES = {  # where a run reaches the machine: the tool, and what only that call'
 }
 FAULTS = ("255", "stall", "signal", "replay")
 
-# each job: no other job may be running as it starts (overlap.log says so), and jobs.log lists them
-ENTER = ('{ mkdir -p "$FAKE_MACHINES/running"; for f in "$FAKE_MACHINES"/running/*; do [ -e "$f" ] && '
+# each job: no other job may be running as it starts (overlap.log says so), and jobs.log lists them,
+# each with its start as tools/lib/gate.py started_at reads it, so the test signals only them
+IDENT = ('ident() { tools/lib/py -c "import sys; sys.path.insert(0, sys.argv[2]); import gate; '
+         'print(gate.started_at(int(sys.argv[1])))" "$1" tools/lib; }; ')
+ENTER = (IDENT + '{ mkdir -p "$FAKE_MACHINES/running"; for f in "$FAKE_MACHINES"/running/*; do [ -e "$f" ] && '
          'kill -0 "${f##*/}" 2>/dev/null && echo "$PALLADION_GATE_JOB $$ beside ${f##*/}" >> "$FAKE_MACHINES/overlap.log"; '
-         'done; touch "$FAKE_MACHINES/running/$$"; echo "$PALLADION_GATE_JOB $$" >> "$FAKE_MACHINES/jobs.log"; } || true; ')
+         'done; touch "$FAKE_MACHINES/running/$$"; echo "$PALLADION_GATE_JOB $$ $(ident $$)" >> "$FAKE_MACHINES/jobs.log"; '
+         '} || true; ')
 LEAVE = 'rm -f "$FAKE_MACHINES/running/$$"'
 JOBS = f"""
 [[job]]
@@ -60,7 +64,7 @@ run = '{ENTER}test "$(cat "$PALLADION_GATE_BLOBS/data.bin")" = hello-blob; echo 
 name = "use"
 hosts = ["x"]
 consumes = [{{ job = "make", hosts = ["g"] }}]
-run = '{ENTER}if [ -n "$FAIL_FIRST" ] && [ ! -e "$FAKE_MACHINES/again" ]; then touch "$FAKE_MACHINES/again"; {LEAVE}; exit 1; fi; sleep "${{HOLD:-0}}"; cat "$PALLADION_GATE_INPUTS/make/g/out.txt" data/value.txt > "$PALLADION_ARTIFACTS/seen.txt"; {LEAVE}'
+run = '{ENTER}if [ -n "$FAIL_FIRST" ] && [ ! -e "$FAKE_MACHINES/again" ]; then touch "$FAKE_MACHINES/again"; echo old > "$PALLADION_ARTIFACTS/old.txt"; {LEAVE}; exit 1; fi; sleep "${{HOLD:-0}}"; cat "$PALLADION_GATE_INPUTS/make/g/out.txt" data/value.txt > "$PALLADION_ARTIFACTS/seen.txt"; {LEAVE}'
 
 [[job]]
 name = "tail"
@@ -68,8 +72,7 @@ hosts = ["x"]
 needs = ["use"]
 run = '{ENTER}echo tail > "$PALLADION_ARTIFACTS/tail.txt"; {LEAVE}'
 """
-MADE = {"g/make/artifacts/out.txt": "made\n", "x/use/artifacts/seen.txt": "made\nfresh\n",
-        "x/tail/artifacts/tail.txt": "tail\n"}
+MADE = {"g/make": {"out.txt": "made\n"}, "x/use": {"seen.txt": "made\nfresh\n"}, "x/tail": {"tail.txt": "tail\n"}}
 LOST_WORDS = ("[LOST]", "did not answer again within", "did not come back within", "was lost")
 
 
@@ -133,9 +136,23 @@ def held(machines, line) -> list[str]:
         if g.detached_running(p):
             out.append(f"node {p}")
     for row in jobs_started(machines):
-        if not gone(int(row.split()[1]), within=0.5):
+        if ours(row) and not gone(int(row.split()[1]), within=0.5):
             out.append(f"job {row}")
     return out
+
+
+def ours(row: str) -> bool:
+    """Whether the process a jobs.log row names is still that job's (its pid with its start)."""
+    _, pid, start = (row.split(maxsplit=2) + ["", ""])[:3]
+    return bool(start) and gate_lib().started_at(int(pid)) == start
+
+
+def end_jobs(machines) -> None:
+    """End, by pid and only once its start says it is still the job's, whatever job of the test runs."""
+    for row in jobs_started(machines):
+        if ours(row):
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(row.split()[1]), signal.SIGKILL)
 
 
 def settled(machines, line) -> list[str]:
@@ -146,8 +163,13 @@ def settled(machines, line) -> list[str]:
     return held(machines, line) + [f"started after the run ended: {x}" for x in late]
 
 
-def artifacts(rd) -> dict[str, str]:
-    return {k: (rd / k).read_text() if (rd / k).is_file() else None for k in MADE}
+def artifacts(rd) -> dict[str, dict[str, str]]:
+    """Every file under each node's artifacts, by path, with its content."""
+    out = {}
+    for k in MADE:
+        root = rd / k / "artifacts"
+        out[k] = {str(p.relative_to(root)): p.read_text() for p in sorted(root.rglob("*")) if p.is_file()}
+    return out
 
 
 @pytest.mark.parametrize("fault", FAULTS)
@@ -178,9 +200,7 @@ def test_the_fault_matrix(matrix, tmp_path, site, fault):
         assert not (machines / "overlap.log").exists(), (machines / "overlap.log").read_text()
     finally:
         end_nodes(machines)
-        for row in jobs_started(machines):
-            with contextlib.suppress(ProcessLookupError, ValueError):
-                os.kill(int(row.split()[1]), signal.SIGKILL)
+        end_jobs(machines)
 
 
 def replay_cell(checkout, machines, env, line, rd, site):
@@ -249,7 +269,8 @@ def replay(call, env, machines) -> str:
     """The kept call, made now as it was then (a publish's stage made whole again first)."""
     if "--publish" in " ".join(call["argv"]):
         stage = re.search(r"c1/\.stage\.[A-Za-z0-9._-]+", " ".join(call["argv"]))[0]
-        shutil.copytree(machines / "main/c1/wt", machines / "main" / stage, symlinks=True)
+        if not (machines / "main" / stage).is_dir():
+            shutil.copytree(machines / "main/c1/wt", machines / "main" / stage, symlinks=True)
     stdin = call["stdin"].encode("latin-1") if call["stdin"] is not None else b""
     r = subprocess.run(call["argv"], input=stdin, cwd=call["cwd"], env=env, capture_output=True, timeout=120)
     return f"exit {r.returncode}\n" + (r.stdout + r.stderr).decode(errors="replace")
@@ -289,7 +310,7 @@ DEATH_JOBS = f"""
 [[job]]
 name = "die"
 hosts = ["g"]
-run = '{ENTER}(cd / && exec sleep 60) & touch "$FAKE_MACHINES/running/$!"; echo "die-member $!" >> "$FAKE_MACHINES/jobs.log"; {LEAVE}; kill -9 $PPID; exit 0'
+run = '{ENTER}(cd / && exec sleep 60) & touch "$FAKE_MACHINES/running/$!"; echo "die-member $! $(ident $!)" >> "$FAKE_MACHINES/jobs.log"; {LEAVE}; kill -9 $PPID; exit 0'
 
 [[job]]
 name = "next"
@@ -316,6 +337,83 @@ def test_the_fault_matrix_a_node_killed_under_its_job(matrix, tmp_path):
         assert settled(machines, line) == [], r.stdout
     finally:
         end_nodes(machines)
-        for row in jobs_started(machines):
-            with contextlib.suppress(ProcessLookupError, ValueError):
-                os.kill(int(row.split()[1]), signal.SIGKILL)
+        end_jobs(machines)
+
+
+SLOT_JOBS = f"""
+[[job]]
+name = "hold"
+hosts = ["g"]
+run = '{ENTER}touch "$FAKE_MACHINES/holding"; while [ ! -e "$FAKE_MACHINES/barrier" ]; do sleep 0.2; done; {LEAVE}; touch "$FAKE_MACHINES/released"'
+"""
+
+
+def test_the_fault_matrix_the_slot_is_the_nodes_alone_while_it_runs(matrix, tmp_path):
+    """The matrix's slot row: a node held at a barrier has the machine's one gate slot; it cannot be
+    taken, and an independent hold of the slot there waits until the node has let it go."""
+    checkout, machines, env, line = matrix
+    write(checkout, "ci/jobs.d/k0.toml", SLOT_JOBS)
+    commit_all(checkout, env)
+    rd = tmp_path / "run"
+    p = subprocess.Popen([str(checkout / "tools/gate"), "run", "hold", "--as", "c", "--host", "g", "--machine",
+                          "g=main", "--run-dir", str(rd)], cwd=checkout, env=env, stdout=subprocess.PIPE,
+                         stderr=subprocess.STDOUT, text=True, start_new_session=True)
+    there = machines / "main/c1/wt"
+    contender = None
+    try:
+        assert wait_for(lambda: (machines / "holding").exists(), 180), "the node never got its slot"
+        with open(machines / "main/.local/share/palladion-gate/slots/0.lock", "w") as f:
+            with pytest.raises(BlockingIOError):
+                fcntl.flock(f, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        contender = subprocess.Popen(
+            [str(there / "tools/gate"), "hold", "g", "--here", "--",
+             '[ -e "$FAKE_MACHINES/released" ] && echo after > "$FAKE_MACHINES/contender" || '
+             'echo before > "$FAKE_MACHINES/contender"'],
+            cwd=there, env={**env, "HOME": str(machines / "main")}, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+            text=True, start_new_session=True)
+        time.sleep(4)
+        assert not (machines / "contender").exists(), "the hold took the slot the node held"
+        (machines / "barrier").touch()
+        out, _ = p.communicate(timeout=300)
+        said, _ = contender.communicate(timeout=120)
+        assert p.returncode == 0, out
+        assert (machines / "contender").read_text() == "after\n", said
+        assert settled(machines, line) == [], out
+    finally:
+        (machines / "barrier").touch()
+        for x in (p, contender):
+            if x is not None:
+                with contextlib.suppress(ProcessLookupError, PermissionError):
+                    os.killpg(x.pid, signal.SIGKILL)
+        end_nodes(machines)
+        end_jobs(machines)
+
+
+def test_the_fault_matrix_a_late_publish_of_the_same_attempt(matrix, tmp_path):
+    """The matrix's same-attempt row: a sync's last step kept and never made (its connection failed,
+    and the driver synced again), arriving after the attempt's node has started, from a stage whose
+    files are older than the published ones. It is refused by name; the checkout stays the newer."""
+    checkout, machines, env, line = matrix
+    env = {**env, "HOLD": "8"}
+    inject(machines, {"tool": "ssh", "host": "main", "site": "--publish", "fault": "capture-drop"})
+    rd = tmp_path / "run"
+    p = start_run(checkout, machines, env, rd)
+    g = gate_lib()
+    try:
+        assert wait_for(lambda: any(g.detached_running(f) and "=== started" in f.with_suffix(".out").read_text()
+                                    for f in pid_files(machines, "main", "x", "use")), 180), "use never started"
+        call = json.loads((machines / "captured.json").read_text().splitlines()[0])
+        stage = re.search(r"c1/\.stage\.[A-Za-z0-9._-]+", " ".join(call["argv"]))[0]
+        (machines / "main" / stage / "data/value.txt").write_text("stale-data\n")  # the older upload's
+        late = replay(call, env, machines) if (machines / "main" / stage).is_dir() else "the stage is gone"
+        assert late.startswith("exit 5") and "has started a node here" in late, late
+        assert (machines / "main/c1/wt/data/value.txt").read_text() == "fresh\n", late
+        out, _ = p.communicate(timeout=600)
+        assert p.returncode == 0 and artifacts(rd) == MADE, out
+        assert settled(machines, line) == [], out
+        assert not (machines / "overlap.log").exists(), (machines / "overlap.log").read_text()
+    finally:
+        with contextlib.suppress(ProcessLookupError, PermissionError):
+            os.killpg(p.pid, signal.SIGKILL)
+        end_nodes(machines)
+        end_jobs(machines)

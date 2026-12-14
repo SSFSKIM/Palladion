@@ -336,6 +336,27 @@ def wait_for(cond, within=60.0):
     return False
 
 
+# A job's way to record a process of its own as `<pid> <start>` (tools/lib/gate.py started_at), so
+# that a test's cleanup signals only that process: a pid alone may be another session's by then.
+IDENT_SH = ('ident() { tools/lib/py -c "import sys; sys.path.insert(0, sys.argv[2]); import gate; '
+            'print(gate.started_at(int(sys.argv[1])))" "$1" tools/lib; }; ')
+
+
+def recorded_pid(path: Path) -> int:
+    return int(path.read_text().split()[0])
+
+
+def kill_recorded(path: Path) -> None:
+    """SIGKILL the process recorded in `path` (`<pid> <start>`), only while that pid is still it."""
+    try:
+        pid, start = path.read_text().split(maxsplit=1)
+    except (OSError, ValueError):
+        return
+    if gate_lib().started_at(int(pid)) == start.strip():
+        with contextlib.suppress(ProcessLookupError):
+            os.kill(int(pid), 9)
+
+
 DROP_JOB = """
 [[job]]
 name = "build"
@@ -416,8 +437,8 @@ def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_i
         name = "build"
         hosts = ["g"]
         timeout = 0.02
-        run = 'touch "$FAKE_MACHINES/main.down"; python3 -c "import os, time; os.setsid(); time.sleep(60)" & echo $! > "$FAKE_MACHINES/escaped.pid"; sleep 60'
-    """)
+        run = 'IDENT; touch "$FAKE_MACHINES/main.down"; python3 -c "import os, time; os.setsid(); time.sleep(60)" & echo "$! $(ident $!)" > "$FAKE_MACHINES/escaped.pid"; sleep 60'
+    """.replace("IDENT;", IDENT_SH))
     g = gate_lib()
     rd = tmp_path / "run"
     p = subprocess.Popen([str(checkout / "tools/gate"), "run", "build", "--as", "c", "--host", "g", "--machine",
@@ -439,8 +460,7 @@ def test_a_nodes_deadline_ends_it_on_its_machine_while_the_driver_cannot_reach_i
         assert p.returncode == 1 and not s["lost"]
     finally:
         (machines / "main.down").unlink(missing_ok=True)
-        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
-            os.kill(int((machines / "escaped.pid").read_text()), 9)
+        kill_recorded(machines / "escaped.pid")
         with contextlib.suppress(ProcessLookupError, PermissionError):
             os.killpg(p.pid, 9)
         end_nodes(machines)
@@ -698,23 +718,22 @@ def test_a_job_that_outlives_its_vanished_node_is_ended_before_the_machines_next
         [[job]]
         name = "build"
         hosts = ["g"]
-        run = 'echo $$ > "$FAKE_MACHINES/job.pid"; kill -9 $PPID; exec sleep 60'
+        run = 'IDENT; echo "$$ $(ident $$)" > "$FAKE_MACHINES/job.pid"; kill -9 $PPID; exec sleep 60'
         [[job]]
         name = "other"
         hosts = ["g"]
         run = 'echo fine'
-    """)
+    """.replace("IDENT;", IDENT_SH))
     try:
         r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
         ns = nodes(s)
         assert ns[("build", "g")]["status"] == "fail" and "ended with no verdict" in ns[("build", "g")]["reason"], \
             r.stdout + r.stderr
         assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
-        assert gone(int((machines / "job.pid").read_text()), within=5)
+        assert gone(recorded_pid(machines / "job.pid"), within=5)
         assert not s["lost"] and r.returncode == 1
     finally:
-        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
-            os.kill(int((machines / "job.pid").read_text()), 9)
+        kill_recorded(machines / "job.pid")
         end_nodes(machines)
 
 
@@ -741,6 +760,7 @@ def test_end_job_ends_the_jobs_group_and_never_a_process_that_reused_its_leaders
         orphaned.wait(timeout=10)
         assert wait_for(lambda: left.exists() and left.read_text().strip(), 10)
         member = int(left.read_text())
+        left.write_text(f"{member} {g.started_at(member)}\n")  # what the cleanup checks before it signals
         assert not gone(member, within=0.5)
         record.write_text(f"{orphaned.pid} {start}\n")
         said, ended = g.end_job(record)
@@ -749,14 +769,12 @@ def test_end_job_ends_the_jobs_group_and_never_a_process_that_reused_its_leaders
         for p in (stranger, leader):
             with contextlib.suppress(ProcessLookupError):
                 p.kill()
-        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
-            os.kill(int(left.read_text()), 9)
+        kill_recorded(left)
 
 
 def test_a_detached_nodes_job_runs_only_once_its_group_is_recorded(tmp_path, monkeypatch):
     """The reviewer's second finding: the job ran before its record existed, so a node killed then
     left a job nothing knew of. The job now waits for the record, and ends unrun if the node dies first."""
-    g = gate_lib()
     marker = tmp_path / "ran"
     script = f"""
 import sys, time
@@ -791,21 +809,125 @@ def test_a_job_that_leaves_a_member_outside_the_checkout_is_ended_before_the_nex
         [[job]]
         name = "build"
         hosts = ["g"]
-        run = '(cd / && exec sleep 60) & echo $! > "$FAKE_MACHINES/left.pid"; kill -9 $PPID; exit 0'
+        run = 'IDENT; (cd / && exec sleep 60) & echo "$! $(ident $!)" > "$FAKE_MACHINES/left.pid"; kill -9 $PPID; exit 0'
         [[job]]
         name = "other"
         hosts = ["g"]
-        run = 'kill -0 "$(cat "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
-    """)
+        run = 'kill -0 "$(cut -d" " -f1 "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
+    """.replace("IDENT;", IDENT_SH))
     try:
         r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
         ns = nodes(s)
         assert ns[("build", "g")]["status"] == "fail", r.stdout + r.stderr
         assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
-        assert gone(int((machines / "left.pid").read_text()), within=5)
+        assert gone(recorded_pid(machines / "left.pid"), within=5)
     finally:
-        with contextlib.suppress(OSError, ValueError, ProcessLookupError):
-            os.kill(int((machines / "left.pid").read_text()), 9)
+        kill_recorded(machines / "left.pid")
+        end_nodes(machines)
+
+
+def test_a_producer_run_again_starts_from_no_artifacts(world, tmp_path):
+    """The fifth review's second finding: a failed producer's files stayed in its artifacts on its
+    machine, and its resumed run's fetch carried them back beside the new ones to its consumer."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'if [ ! -e "$FAKE_MACHINES/again" ]; then touch "$FAKE_MACHINES/again"; echo s > "$PALLADION_ARTIFACTS/stale.txt"; exit 1; fi; echo f > "$PALLADION_ARTIFACTS/fresh.txt"'
+        [[job]]
+        name = "compare"
+        hosts = ["x"]
+        consumes = [{ job = "build", hosts = ["g"] }]
+        run = 'test -e "$PALLADION_GATE_INPUTS/build/g/stale.txt"'
+    """)
+    rd = tmp_path / "run"
+    args = ["run", "compare", "--as", "c", "--host", "g,x", "--machine", "g=main", "--run-dir", str(rd)]
+    gate(world, *args)
+    r = gate(world, *args, "--resume")
+    ns = nodes(json.loads((rd / "summary.json").read_text()))
+    assert ns[("build", "g")]["status"] == "pass" and ns[("compare", "x")]["status"] == "fail", r.stdout + r.stderr
+    assert sorted(os.listdir(rd / "g/build/artifacts")) == ["fresh.txt"]
+
+
+def test_a_job_that_ends_leaves_nothing_of_its_group_running(world, tmp_path):
+    """The fifth review's third finding: an ordinary job that left a process in its group (in /, its
+    output let go) and failed had its record dropped as its first process was collected, and the
+    process ran on beside the next node."""
+    checkout, machines, _ = world
+    write(checkout, "ci/jobs.d/k0.toml", """
+        [[job]]
+        name = "build"
+        hosts = ["g"]
+        run = 'IDENT; (cd / && exec sleep 60 < /dev/null > /dev/null 2>&1) & echo "$! $(ident $!)" > "$FAKE_MACHINES/left.pid"; exit 1'
+        [[job]]
+        name = "other"
+        hosts = ["g"]
+        run = 'kill -0 "$(cut -d" " -f1 "$FAKE_MACHINES/left.pid")" 2>/dev/null && echo "the old job still runs" && exit 1; echo fine'
+    """.replace("IDENT;", IDENT_SH))
+    try:
+        r, s, _ = run(world, tmp_path, "build", "other", "--host", "g", "--machine", "g=main")
+        ns = nodes(s)
+        assert ns[("build", "g")]["status"] == "fail" and "exit 1" in ns[("build", "g")]["reason"], r.stdout
+        assert ns[("other", "g")]["status"] == "pass", r.stdout + r.stderr
+        assert gone(recorded_pid(machines / "left.pid"), within=5)
+        assert not list(machines.glob("main/.local/share/palladion-gate/runs/*/g/build/.exec-*.job"))
+    finally:
+        kill_recorded(machines / "left.pid")
+        end_nodes(machines)
+
+
+def test_a_groups_end_is_the_kernels_word(monkeypatch):
+    """The fifth review's sixth finding: a scan that found no readable member was taken for the
+    group's end. Only ESRCH, or members all seen to be zombies, is."""
+    g = gate_lib()
+    monkeypatch.setattr(g.os, "killpg", lambda pgid, sig: None)  # the kernel: the group has a member
+    monkeypatch.setattr(g, "group_states", lambda pgid: [])  # and the scan saw none of it
+    assert g.group_alive(4242)
+    monkeypatch.setattr(g, "group_states", lambda pgid: [b"Z", b"S"])
+    assert g.group_alive(4242)
+    monkeypatch.setattr(g, "group_states", lambda pgid: [b"Z"])
+    assert not g.group_alive(4242)
+
+    def gone_(pgid, sig):
+        raise ProcessLookupError
+    monkeypatch.setattr(g.os, "killpg", gone_)
+    assert not g.group_alive(4242)
+
+
+def test_an_unreadable_record_stops_every_start_reap_and_publish_by_name(world, tmp_path):
+    """The fifth review's seventh finding: an unreadable job record was dropped while its process
+    lived, and an unreadable start record read as a new one."""
+    checkout, machines, env = world
+    g = gate_lib()
+    p = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    record = tmp_path / ".exec-aa.job"
+    try:
+        record.write_text(f"{p.pid} {g.started_at(p.pid)}\n")
+        record.chmod(0o000)
+        said, ended = g.end_job(record)
+        assert not ended and "cannot be read" in said and p.poll() is None
+        record.chmod(0o644)
+        assert record.exists()
+    finally:
+        p.kill()
+        p.wait()
+    write(checkout, "ci/jobs.d/k0.toml", '[[job]]\nname = "build"\nhosts = ["g"]\nrun = "sleep 60"\n')
+    on = lambda line: run_group([str(checkout / "tools/on"), "=main", "--no-sync", line], cwd=checkout,  # noqa: E731
+                                env=env, timeout=120)
+    assert run_group([str(checkout / "tools/on"), "main", "true"], cwd=checkout, env=env).returncode == 0
+    rid = "20261213-000000-wt-abc1234-7"
+    st = machines / "main/.local/share/palladion-gate/runs" / rid / ".attempts.json"
+    st.parent.mkdir(parents=True)
+    st.write_text("{not json")
+    try:
+        start = on(detach_line(rid, "aa", 2, 1))
+        assert start.stdout.startswith("=== refused aa: ") and "the run's start record here" in start.stdout and \
+            "cannot be read" in start.stdout, start.stdout + start.stderr
+        reap = on(f"tools/gate reap --run-id {rid} --epoch 2 --by 2")
+        assert "gate-reap-done" not in reap.stdout and "cannot be read" in reap.stdout, reap.stdout
+        assert st.read_text() == "{not json" and not pid_files(machines, "main", "g", "build")
+    finally:
         end_nodes(machines)
 
 

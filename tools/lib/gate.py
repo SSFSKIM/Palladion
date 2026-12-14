@@ -621,30 +621,48 @@ def stop_nodes(run_id: str, keep: str = "", upto: int | None = None) -> tuple[li
 
 
 def group_alive(pgid: int) -> bool:
-    """Whether process group `pgid` has a member left that has not ended (a zombie waits only for
-    its parent: Linux still lets one be signalled, macOS answers EPERM for a group of them)."""
-    if os.path.isdir("/proc/self"):
-        return any(True for _ in group_members(pgid))
+    """Whether process group `pgid` may still have a member that has not ended. Only the kernel's
+    ESRCH says it has none; a group whose members are all seen to be zombies (each waits only for its
+    parent: Linux still lets one be signalled, macOS answers EPERM for such a group) has ended too.
+    Anything else, a scan that finds no member included, is taken as alive."""
     try:
         os.killpg(pgid, 0)
-        return True
-    except (ProcessLookupError, PermissionError):
+    except ProcessLookupError:
         return False
+    except PermissionError:
+        pass
+    states = group_states(pgid)
+    return not (states and all(x.startswith(b"Z") for x in states))
 
 
-def group_members(pgid: int):
-    """Linux: the pids of process group `pgid`'s members that have not ended."""
-    for d in os.listdir("/proc"):
-        with contextlib.suppress(OSError, IndexError, ValueError):
-            f = Path(f"/proc/{d}/stat").read_text().rsplit(")", 1)[1].split() if d.isdigit() else []
-            if f and int(f[2]) == pgid and f[0] != "Z":
-                yield int(d)
+def group_states(pgid: int) -> list[bytes]:
+    """The states (`ps`'s, /proc's) of the members of process group `pgid` a scan finds."""
+    out = []
+    if os.path.isdir("/proc/self"):
+        for d in os.listdir("/proc"):
+            if not d.isdigit():
+                continue
+            try:
+                with open(f"/proc/{d}/stat", "rb") as f:
+                    rest = f.read().rsplit(b")", 1)[1].split()
+                if int(rest[2]) == pgid:
+                    out.append(rest[0])
+            except (OSError, IndexError, ValueError):
+                continue  # gone meanwhile: the kernel's check above decides, not this scan
+        return out
+    r = subprocess.run(["ps", "-A", "-o", "pgid=", "-o", "stat="], capture_output=True)
+    for x in r.stdout.splitlines():
+        f = x.split()
+        if len(f) == 2 and f[0] == str(pgid).encode():
+            out.append(f[1])
+    return out
 
 
 def end_job(record: Path) -> tuple[str, bool]:
-    """End what is left of a node's job after the node itself ended without collecting it (killed
-    outright, so no process knows the job's process group but this record of it: the group and its
-    leader's start, written before the job runs and removed once the node has collected it). A pid
+    """End what is left of a node's job: as the job's first process ends (run_entries), or after the
+    node itself ended without collecting it (killed outright, so no process knows the job's process
+    group but this record of it: the group and its leader's start, written before the job runs and
+    removed only once the group has ended). A pid
     is never reused while a live group has it as its id, so: with the leader there and started when
     recorded, the group is the job's; with the leader's pid another process's now, the job's group
     has emptied (that pid was free to reuse), and nothing is signalled; with the leader gone, what
@@ -655,12 +673,12 @@ def end_job(record: Path) -> tuple[str, bool]:
     try:
         pgid_s, start = record.read_text().split(maxsplit=1)
         pgid, start = int(pgid_s), start.strip()
-    except (OSError, ValueError):
-        record.unlink(missing_ok=True)
+    except FileNotFoundError:
         return "", True
+    except (OSError, ValueError) as e:  # there, and not readable: kept, and nothing starts past it
+        return f"its job's record ({record}) cannot be read ({e}); move it aside once its job has ended", False
     if pgid <= 1:
-        record.unlink(missing_ok=True)
-        return "", True
+        return f"its job's record ({record}) names process group {pgid}, which is no job's", False
     if alive(pgid):
         now = started_at(pgid)
         if not now:
@@ -683,22 +701,37 @@ def end_job(record: Path) -> tuple[str, bool]:
     return (f"ended what was left of its job (process group {pgid}), which outlived it" if signalled else ""), True
 
 
+class RecordUnreadable(GateError):
+    """A fencing record (the run's start record, a job's group record) is there and cannot be read."""
+
+
 @contextlib.contextmanager
 def run_state(run_id: str):
     """The run's start record on this machine, held under its launch lock (never passed to a node):
     the attempt last started (`epoch`, the driver's attempt at the run, and `seq`, its start on the
     machine, with its `token`), and the highest driver attempt `cancelled` (stopped, or retired by a
-    resume). Every start and every reap holds it for its whole work, so a start finds the run as the
-    last of them left it: one cancelled or superseded is not made, and none is made under a reap."""
+    resume), and the generation of the run's last sync published here (`sync`: tools/lib/on.py
+    publish). Every start, reap and publish holds it for its whole work, so each finds the run as the
+    last of them left it: one cancelled or superseded is not made, and none is made under a reap.
+    Only a record that is not there is a new one: one that cannot be read or is not one raises
+    RecordUnreadable, and its callers start, publish and acknowledge nothing."""
     d = RUNS_ROOT / run_id
     d.mkdir(parents=True, exist_ok=True)
     fd = os.open(d / ".launch.lock", os.O_RDWR | os.O_CREAT, 0o644)
     try:
         fcntl.flock(fd, fcntl.LOCK_EX)
         path = d / ".attempts.json"
-        st = {"epoch": 0, "seq": 0, "token": "", "cancelled": 0}
-        with contextlib.suppress(OSError, ValueError, TypeError):
-            st.update(json.loads(path.read_text()))
+        st = {"epoch": 0, "seq": 0, "token": "", "cancelled": 0, "sync": 0}
+        try:
+            got = json.loads(path.read_text())
+            if not (isinstance(got, dict) and all(type(got.get(k, st[k])) is type(st[k]) for k in st)):
+                raise ValueError(f"not a start record: {got!r:.200}")
+            st.update(got)
+        except FileNotFoundError:
+            pass
+        except (OSError, ValueError) as e:
+            raise RecordUnreadable(f"the run's start record here ({path}) cannot be read ({e}), so nothing was "
+                                   "started, changed or acknowledged; move it aside once no run uses it") from None
         was = dict(st)
         yield st
         if st != was:
@@ -785,43 +818,46 @@ def detach_node(a) -> int:
     d.mkdir(parents=True, exist_ok=True)
     pid_path, out_path, seen_path = detached_paths(d, a.token)
     said: list[str] = []
-    with run_state(a.run_id) as st:
-        mine = (a.epoch, a.seq)
-        if a.epoch <= st["cancelled"]:
-            why = "its run was stopped here"
-        elif mine < (st["epoch"], st["seq"]) and st["token"] != a.token:
-            why = f"a later start ({st['token']}) superseded it"
-        else:
-            why = ""
-            fd = os.open(pid_path, os.O_RDWR | os.O_CREAT, 0o644)
-            try:
+    try:
+        with run_state(a.run_id) as st:
+            mine = (a.epoch, a.seq)
+            if a.epoch <= st["cancelled"]:
+                why = "its run was stopped here"
+            elif mine < (st["epoch"], st["seq"]) and st["token"] != a.token:
+                why = f"a later start ({st['token']}) superseded it"
+            else:
+                why = ""
+                fd = os.open(pid_path, os.O_RDWR | os.O_CREAT, 0o644)
                 try:
-                    fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
-                    held = True
-                except BlockingIOError:  # its node runs, holding it
-                    held = False
-                earlier, clear = stop_nodes(a.run_id, keep=a.token) if held and not os.fstat(fd).st_size else ([], True)
-                said = [f"gate: an earlier attempt's node here: {x}" for x in earlier]
-                if not clear:
-                    held, why = False, "an earlier node's job here could not be ended (" + "; ".join(earlier) + ")"
-                if held and not os.fstat(fd).st_size:  # never started: start it, its lock passed to it
-                    st.update(epoch=a.epoch, seq=a.seq, token=a.token)
-                    seen_path.touch()
-                    out = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
-                    argv = [x if x != "--detach" else "--detached" for x in a.argv]
                     try:
-                        p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv], cwd=ROOT,
-                                             stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
-                                             pass_fds=(fd,), start_new_session=True,
-                                             env={**os.environ, "PALLADION_GATE_RUN_ID": a.run_id})
-                    finally:
-                        os.close(out)
-                    os.pwrite(fd, f"{p.pid} {a.epoch}\n".encode(), 0)
-                elif not held and not why:  # a retry finding its node: the lease the driver's follow then renews
-                    with contextlib.suppress(OSError):
-                        os.utime(seen_path)
-            finally:
-                os.close(fd)
+                        fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        held = True
+                    except BlockingIOError:  # its node runs, holding it
+                        held = False
+                    earlier, clear = stop_nodes(a.run_id, keep=a.token) if held and not os.fstat(fd).st_size else ([], True)
+                    said = [f"gate: an earlier attempt's node here: {x}" for x in earlier]
+                    if not clear:
+                        held, why = False, "an earlier node's job here could not be ended (" + "; ".join(earlier) + ")"
+                    if held and not os.fstat(fd).st_size:  # never started: start it, its lock passed to it
+                        st.update(epoch=a.epoch, seq=a.seq, token=a.token)
+                        seen_path.touch()
+                        out = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+                        argv = [x if x != "--detach" else "--detached" for x in a.argv]
+                        try:
+                            p = subprocess.Popen([sys.executable, str(Path(__file__).resolve()), *argv], cwd=ROOT,
+                                                 stdin=subprocess.DEVNULL, stdout=out, stderr=subprocess.STDOUT,
+                                                 pass_fds=(fd,), start_new_session=True,
+                                                 env={**os.environ, "PALLADION_GATE_RUN_ID": a.run_id})
+                        finally:
+                            os.close(out)
+                        os.pwrite(fd, f"{p.pid} {a.epoch}\n".encode(), 0)
+                    elif not held and not why:  # a retry finding its node: the lease the driver's follow then renews
+                        with contextlib.suppress(OSError):
+                            os.utime(seen_path)
+                finally:
+                    os.close(fd)
+    except RecordUnreadable as e:
+        why = str(e)
     with contextlib.suppress(OSError):  # a session gone meanwhile: the next call answers instead
         print(*said, f"{NOT_STARTED}{a.token}: {why}" if why else f"{DETACHED}{a.token}", sep="\n", flush=True)
     return 0
@@ -979,7 +1015,8 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
     node's), each group and its leader's start are written there while it runs (end_job). Its jobs
     read their inputs from `inputs` (default: the node directory's `inputs`)."""
     art = d / "artifacts"
-    art.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(art, ignore_errors=True)  # this execution's alone: what an earlier one made never stands in
+    art.mkdir(parents=True)
     env = dict(os.environ)
     env.pop(on.LIVE_ENV, None)  # a job's own tools/on is not the run's sync
     for k in ("PALLADION_CTEST_LABEL_EXCLUDE", "PALLADION_BUILD_LOAD", "PYTEST_XDIST_AUTO_NUM_WORKERS"):
@@ -1079,8 +1116,12 @@ def run_entries(root: Path, job: str, host: str, entries: list[Entry], d: Path, 
                 os.close(handoff[1])
             killer.cancel()
             untrack(proc)
-            if job_record is not None:
-                job_record.unlink(missing_ok=True)
+            # what the job left in its group ends with it, and only then does its record go
+            left = end_job(job_record) if job_record is not None else ("", True)
+        if left[0]:
+            log(f"{NOTICE}{left[0]}\n")
+        if not left[1]:
+            return "fail", f"what its job left running could not be ended ({e.source}): {left[0]}"
         if expired.is_set():
             return "fail", f"timed out after {e.timeout:g} min ({e.source})"
         if rc != 0:
@@ -1654,7 +1695,12 @@ def cmd_reap(a) -> int:
     nodes: list[str] = []
     ended: list[str] = []
     kept: list[str] = []
-    with run_state(a.run_id) if a.epoch is not None else contextlib.nullcontext({}) as st:
+    with contextlib.ExitStack() as stack:
+        try:
+            st = stack.enter_context(run_state(a.run_id)) if a.epoch is not None else {}
+        except RecordUnreadable as e:
+            print(f"gate-kept: {e}", flush=True)
+            return 0  # no gate-reap-done: the reap is not complete
         late = False
         clear = True
         if a.epoch is not None:
@@ -1699,11 +1745,15 @@ def cmd_release(a) -> int:
     if a.host not in cfg.hosts:
         raise GateError(f"unknown host {a.host!r}")
     spec = cfg.machines.get(a.machine or cfg.hosts[a.host].get("machine") or "") or cfg.hosts[a.host]
-    with run_state(a.run_id) if a.by is not None else contextlib.nullcontext({"epoch": 0}) as st:
-        if a.by is not None and a.by < st["epoch"]:
-            said = f"left {spec.get('announce_file')}: attempt {st['epoch']} of the run works here now, not attempt {a.by}"
-        else:
-            said = release_here(spec, a.run_id)
+    try:
+        with run_state(a.run_id) if a.by is not None else contextlib.nullcontext({"epoch": 0}) as st:
+            if a.by is not None and a.by < st["epoch"]:
+                said = (f"left {spec.get('announce_file')}: attempt {st['epoch']} of the run works here now, not "
+                        f"attempt {a.by}")
+            else:
+                said = release_here(spec, a.run_id)
+    except RecordUnreadable as e:
+        said = f"left {spec.get('announce_file')}: {e}"
     print("gate-release: " + said, flush=True)
     return 0
 

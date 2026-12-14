@@ -32,9 +32,9 @@ env = dict(os.environ)
 fault = inject.take("ssh", host, cmd)
 if fault == "delay":
     time.sleep(6)
-if fault == "capture-drop+signal":
+if fault in ("capture-drop", "capture-drop+signal"):  # kept, never made: the link fails as with "255"
     inject.capture(sys.argv, sys.stdin.buffer.read())
-    fault = "255+signal"
+    fault = "255+signal" if fault.endswith("signal") else "255"
 if fault in ("signal", "255+signal"):
     inject.signal_driver()
 stdin = None
