@@ -13,6 +13,7 @@
 #include <set>
 #include <thread>
 #include <tuple>
+#include <type_traits>
 
 #include "support.h"
 
@@ -1876,7 +1877,10 @@ struct PinRun {
   Instantiated in;
   std::shared_ptr<gpu::Frame> frame;
 
-  explicit PinRun(const ExecOptions& o) : w(false, DeviceClass::VulkanCore, o) {
+  /// `held`: the test's range handle (which the callback reads), released before the device goes, whatever assertion
+  /// ended the test; and every pending submission completed, which the device requires of its owner before it goes.
+  PinRun(const ExecOptions& o, std::shared_ptr<gpu::ResidentRange>* held)
+      : w(false, DeviceClass::VulkanCore, o), held_(held) {
     pr = w.preset();
     g = chain(*w.snapshot(), {{"t.tint", tint(0.1f)}});
     p = plan_of(g, pr, w.r);
@@ -1933,12 +1937,23 @@ struct PinRun {
     return r;
   }
   std::uint64_t resident() { return w.td->device().residentBudget().used(); }
+  ~PinRun() {
+    if (held_) held_->reset();
+    if (w.td) w.td->completeAll();
+  }
+
+ private:
+  std::shared_ptr<gpu::ResidentRange>* held_ = nullptr;
 };
+
+static_assert(!std::is_copy_constructible_v<RecordingReach> && !std::is_move_constructible_v<RecordingReach> &&
+                  !std::is_copy_assignable_v<RecordingReach> && !std::is_move_assignable_v<RecordingReach>,
+              "a record callback cannot keep its context's reach to the recording");
 
 TEST(RecordPin, ACallbacksPinOfAPublishedRangeResolvesItForThePass) {
   std::shared_ptr<gpu::ResidentRange> mesh;
   std::vector<gpu::Pin> pins;
-  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }));
+  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }), &mesh);
   ASSERT_TRUE(run.ok());
   mesh = run.range("mesh.positions", 0x5EED1234u);
   std::string e;
@@ -1960,13 +1975,12 @@ TEST(RecordPin, ACallbacksPinOfAPublishedRangeResolvesItForThePass) {
   ASSERT_TRUE(run.submit(rec));
   run.w.td->completeAll();
   EXPECT_EQ(run.w.td->lifetimeViolations(), 0u) << run.w.td->lastLifetimeViolation();
-  mesh.reset();  // before the run's device goes
 }
 
 TEST(RecordPin, APinOfARetiredRangeLeavesTheRecordingRefusedAndRecordNamesTheRange) {
   std::shared_ptr<gpu::ResidentRange> mesh;
   std::vector<gpu::Pin> pins;
-  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }));
+  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }), &mesh);
   ASSERT_TRUE(run.ok());
   mesh = run.range("mesh.retired", 7);
   mesh->retire();
@@ -1977,7 +1991,6 @@ TEST(RecordPin, APinOfARetiredRangeLeavesTheRecordingRefusedAndRecordNamesTheRan
   EXPECT_FALSE(pins.front().ok());
   EXPECT_NE(e.find("mesh.retired"), std::string::npos) << e;
   rec.reset();
-  mesh.reset();  // before the run's device goes
 }
 
 TEST(RecordPin, AContextWithoutARecordingRefusesItsPinByName) {
@@ -1987,11 +2000,11 @@ TEST(RecordPin, AContextWithoutARecordingRefusesItsPinByName) {
   std::string refusal;
   bool ok = true;
   PinRun run(pinning([&](RecordContext& c) {
-    RecordContext bare{c};
-    bare.recording = {};
+    const RecordContext bare{c.list,  c.device,         c.pipelines, c.graph, c.pass,  c.tmpl,  c.template_index,
+                             c.repetition, c.count, c.uses, c.nodes, c.sizes, c.width, c.height, c.frame};
     ok = bare.pin(mesh).ok();
     refusal = bare.refusal();
-  }));
+  }), &mesh);
   ASSERT_TRUE(run.ok());
   mesh = run.range("mesh.bare", 4);
   std::string e;
@@ -2000,7 +2013,6 @@ TEST(RecordPin, AContextWithoutARecordingRefusesItsPinByName) {
   EXPECT_NE(refusal.find("mesh.bare"), std::string::npos) << refusal;
   EXPECT_NE(refusal.find("holds no recording"), std::string::npos) << refusal;
   rec.reset();
-  mesh.reset();  // before the run's device goes
 }
 
 TEST(RecordPin, ARetryPinsAgainAndTheEarlierRecordingsPinIsNotReused) {
@@ -2008,7 +2020,7 @@ TEST(RecordPin, ARetryPinsAgainAndTheEarlierRecordingsPinIsNotReused) {
   // its memory goes only when the later recording completes too, so that recording held a pin of its own.
   std::shared_ptr<gpu::ResidentRange> mesh;
   std::vector<gpu::Pin> pins;
-  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }));
+  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }), &mesh);
   ASSERT_TRUE(run.ok());
   const std::uint64_t before = run.resident();
   mesh = run.range("mesh.retry", 1);
@@ -2038,9 +2050,56 @@ TEST(RecordPin, ARetryPinsAgainAndTheEarlierRecordingsPinIsNotReused) {
   EXPECT_EQ(run.w.td->lifetimeViolations(), 0u) << run.w.td->lastLifetimeViolation();
 }
 
+TEST(RecordPin, ARetryOnTheFrameItContinuesPinsAfreshThroughItsCompletion) {
+  // The retry path itself: the unit's segment fails, retry() instantiates it again on the same frame, and its recording
+  // calls the callback again, which pins afresh. While the retry's segment is in flight the range is retired: its
+  // memory stays (the retry's own pin holds it, the failed recording's having gone with that recording) and goes when
+  // the retry completes.
+  std::shared_ptr<gpu::ResidentRange> mesh;
+  std::vector<gpu::Pin> pins;
+  PinRun run(pinning([&](RecordContext& c) { pins.push_back(c.pin(mesh)); }), &mesh);
+  ASSERT_TRUE(run.ok());
+  run.frame.reset();  // the Runner admits the unit's frame itself
+  const std::uint64_t before = run.resident();
+  mesh = run.range("mesh.continued", 5);
+  const std::uint64_t with = run.resident();
+  Runner runner(*run.w.td);
+  runner.fail = [](std::uint32_t, std::uint32_t segment) { return segment == 0; };
+  std::string e;
+  const std::vector<UnitOutcome> out = runner.run(*run.in.instance, run.ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(cutoff(out[0]), std::optional<std::uint32_t>(0));
+  const std::size_t first_pins = pins.size();
+  ASSERT_GT(first_pins, 0u);
+  EXPECT_EQ(run.resident(), with);  // the failed recording completed; the range is still its owner's
+  const Instantiated rt = retry(*run.in.instance, out, run.ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(rt.instance->units.size(), 1u);
+  EXPECT_EQ(rt.instance->units[0].continues, std::optional<std::uint32_t>(0));
+  const std::shared_ptr<gpu::Frame> frame = runner.frames[0];
+  runner.fail = nullptr;
+  bool held_in_flight = false;
+  runner.before = [&](std::uint32_t, std::uint32_t segment, gpu::Recording&) {
+    if (segment != 0 || !mesh) return;
+    mesh->retire();
+    mesh.reset();
+    held_in_flight = run.resident() == with;
+  };
+  const std::vector<UnitOutcome> again = runner.run(*rt.instance, run.ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(runner.frames[0], frame);  // the same frame, continued
+  ASSERT_GT(pins.size(), first_pins);  // the retry's callback pinned again
+  for (std::size_t k = first_pins; k < pins.size(); ++k) EXPECT_TRUE(pins[k].ok());
+  EXPECT_TRUE(held_in_flight) << "the retry's segment ran without a pin of its own";
+  runner.release();
+  EXPECT_EQ(run.resident(), before);
+  EXPECT_EQ(run.w.td->lifetimeViolations(), 0u) << run.w.td->lastLifetimeViolation();
+}
+
 TEST(RecordPin, ThePinIsReleasedWithTheRecording) {
   std::shared_ptr<gpu::ResidentRange> mesh;
-  PinRun run(pinning([&](RecordContext& c) { c.pin(mesh); }));
+  PinRun run(pinning([&](RecordContext& c) { c.pin(mesh); }), &mesh);
   ASSERT_TRUE(run.ok());
   const std::uint64_t before = run.resident();
   // Submitted: the retired range's memory stays until the recording's last submitted segment completes.

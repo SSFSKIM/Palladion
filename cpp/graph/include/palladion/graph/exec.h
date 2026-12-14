@@ -280,6 +280,12 @@ class RecordingReach {
  public:
   RecordingReach() = default;
   explicit RecordingReach(gpu::Recording& recording) : recording_(&recording) {}
+  // Bound to the context it was made in: a callback cannot keep it, or hand it to a later pass's context, to pin on a
+  // recording that is gone or is not the one being recorded.
+  RecordingReach(const RecordingReach&) = delete;
+  RecordingReach(RecordingReach&&) = delete;
+  RecordingReach& operator=(const RecordingReach&) = delete;
+  RecordingReach& operator=(RecordingReach&&) = delete;
 
  private:
   friend struct RecordContext;
