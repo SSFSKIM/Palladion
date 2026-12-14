@@ -15,6 +15,11 @@ from .test_listpresence import _stop_of
 from .test_release_adds import built
 
 
+def _model_drew(compilers) -> None:
+    """The compile that drew (the last to reach step 3) is the model's arm's, and the model drew it."""
+    assert compilers[-1].arm is LP.MODEL and compilers[-1].__dict__.get("_model_drew"), compilers[-1].arm
+
+
 def drawn(pld_ir, s, frames) -> dict:
     """Each frame's drawn keyed leaves, in paint order (`test_release_adds.built`)."""
     return {f: [k for k, _ in row] for f, row in built(pld_ir, s, frames).items()}
@@ -34,6 +39,7 @@ def test_a_fade_copy_keeps_its_own_z_index(pld_ir, needs_solver) -> None:
     (`[copy:Circle, a]`); the copy keeps its own z_index, never its source's."""
     assert _stop_of(z_above_target()) is None  # the model draws it: the order is the model's, not the tree's
     got = drawn(pld_ir, z_above_target(), range(11))
+    _model_drew(needs_solver)
     assert all(got[f] == ["fz.target.0", "a"] for f in range(1, 10)), got
     assert got[10] == ["b"]
 
@@ -79,6 +85,7 @@ def test_fade_copies_sharing_a_place_keep_their_fades_order(under, pld_ir, needs
     foreground still holds, on top (`FadeTransform.clean_up_from_scene`)."""
     assert _stop_of(fades_ending_apart(under)) is None
     got = drawn(pld_ir, fades_ending_apart(under), range(11))
+    _model_drew(needs_solver)
     head = ["d"] if under else []
     for f in range(1, 5):
         assert got[f] == head + ["f.target.0", "g.target.0", "h.target.0", "a", "b", "c"], (f, got[f])
@@ -136,6 +143,7 @@ def test_an_owners_replaced_parts_keep_their_order(pld_ir, needs_solver) -> None
     drawn `u, v` through the Wait; the owner's targets move above it as one block."""
     assert _stop_of(owner_parts_replaced()) is None
     got = drawn(pld_ir, owner_parts_replaced(), [10, 15, 19])
+    _model_drew(needs_solver)
     assert all(v == ["u", "v"] for v in got.values()), got
 
 
