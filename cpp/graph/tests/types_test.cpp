@@ -521,5 +521,39 @@ TEST(Kinds, ADeclarationThatIsNotWellFormedIsNotRegistered) {
   EXPECT_FALSE(r.add_kind(k, &error)) << "a scene form outside stage 3";
 }
 
+// Which elements' ids a port reads (PortDecl::ids_reads): a closed set of forms over the element's index, reading no
+// parameter, so there is nothing to call before T12 and nothing to probe.
+TEST(Kinds, EachIdsFormReadsItsElementsAndASinglePortsOne) {
+  PortDecl single = port("in", display());
+  PortDecl list = single;
+  list.list = true;
+  for (IdsRead form : {IdsRead::All, IdsRead::First}) {
+    single.ids_reads = list.ids_reads = form;
+    // A single port has one element, whose ids both forms read (absent or present alike: the index decides).
+    EXPECT_TRUE(reads_ids(single, 0));
+    // Of a list: element 0 under both; a later element under All alone. An empty list has no element to read.
+    EXPECT_TRUE(reads_ids(list, 0));
+    for (std::uint32_t e : {1u, 2u, 7u, 16u, 17u}) EXPECT_EQ(reads_ids(list, e), form == IdsRead::All) << e;
+  }
+  EXPECT_EQ(PortDecl{}.ids_reads, IdsRead::All) << "every element unless declared otherwise";
+}
+
+TEST(Kinds, AnIdsDeclarationOnAPortThatReadsOtherFramesIsRefused) {
+  NodeKind k;
+  k.id = "t.pick";
+  k.stage = Stage::Frame;
+  k.inputs = {port("in", display())};
+  k.inputs[0].list = k.inputs[0].optional = k.inputs[0].other_frames = true;
+  k.output = as_port(0);
+  k.ids = true;
+  std::string error;
+  EXPECT_TRUE(well_formed(k, &error)) << error;
+  k.inputs[0].ids_reads = IdsRead::First;
+  EXPECT_FALSE(well_formed(k, &error));
+  EXPECT_NE(error.find("port 'in' reads other frames and declares which elements' ids it reads; ids are frame-local"),
+            std::string::npos)
+      << error;
+}
+
 }  // namespace
 }  // namespace palladion::graph::test
