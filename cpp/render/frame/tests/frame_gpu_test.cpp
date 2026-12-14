@@ -1367,6 +1367,48 @@ TEST_P(FrameGpuTest, EachFrameInFlightCapturesItsOwnY10) {
   same_y10(cb, rb, "frame B");
 }
 
+// Coincident triangles in one draw count once, even across register pages or tile-list runs.
+// Different draws at the same depth still count separately, later draw first.
+TEST_P(FrameGpuTest, DeepTransparencyPreservesOrderAndDuplicateKeys) {
+  auto stack = [](uint32_t layers, uint32_t copies, bool shuffle) {
+    kit::Scene scene(32, 32, 1);
+    scene.snapshot().view->background = std::make_unique<S::Vec3f>(0, 0, 0);
+    cf::Built b;
+    for (uint32_t i = 0; i < layers; ++i) {
+      // In the shuffled case each pair ties in depth. Emit its farther member first.
+      const uint32_t rank = shuffle ? ((i / 2 * 7) % 17) * 2 + 1 - i % 2 : i;
+      const double z = 5.0 + (shuffle ? rank / 2 : rank);
+      S::MeshDataT m;
+      m.positions = {0, 0, -z, 2, 0, -z, 0, 2, -z};
+      for (uint32_t j = 0; j < copies; ++j) m.indices.insert(m.indices.end(), {0, 1, 2});
+      cf::Bytes bytes = pack(m);
+      const Hash h = palladion::ir::blake3(bytes);
+      b.resources.emplace(h, std::move(bytes));
+      scene.draw(h, 101 + rank, S::RadiometricDomain::DisplayReferred, true,
+                 {double(rank % 3 == 0), double(rank % 3 == 1), double(rank % 3 == 2)}, 1.0 / 32, {0, 0, 0});
+    }
+    cf::Built tables;
+    scene.finish(tables, "test:reinhard-w4", 4);
+    b.snapshot = std::move(tables.snapshot);
+    b.preset = std::move(tables.preset);
+    return b;
+  };
+  // The reference traverses distinct depths. The second frame has the same ordered layers,
+  // but interleaved with ties and enough copies to span several merges. Force a pool retry.
+  const auto reference = render(*dev_, stack(34, 1, false));
+  EXPECT_EQ(reference.entity[15 * 32 + 16], 101u);
+  fr::FrameOptions o = options();
+  o.limits.initial_nodes = 128;
+  fr::FrameStats stats;
+  const auto deep = render(*dev_, stack(34, 9, true), o, &stats);
+  EXPECT_GT(stats.renders, 1u);
+  EXPECT_EQ(stats.max_layers, 34u);
+  expect_same(deep, reference, "306 fragments, 34 distinct layers");
+
+  // All but one of the maximum legal number of entries have the same key as the first.
+  expect_same(render(*dev_, stack(1, 4096, false)), render(*dev_, stack(1, 1, false)), "one layer at the walk limit");
+}
+
 // A pixel whose list is longer than the resolve walks (4096 fragments) refuses the frame, also when
 // the node pool holds every fragment, rather than dropping layers.
 TEST_P(FrameGpuTest, AListLongerThanTheResolveWalksIsRefusedNotCut) {
