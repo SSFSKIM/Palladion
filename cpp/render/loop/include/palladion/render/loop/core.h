@@ -330,6 +330,11 @@ struct Config {
   std::uint32_t packMax = 1;        // units per submission (S3: off by default)
   std::uint32_t retryLimit = 4;     // retries of one frame (the admission policy)
   bool transferQueue = false;       // a committed copy goes at once in a submission of its own
+  // keep_clean_pack_segments (S7): a serial that is not Completed and has no counted incident (a pack's rejection)
+  // keeps its clean Completed segments; only the rejected recording's position goes cold, with its dependents. Off
+  // until N2's delivery group gives its written guarantee and its two tests pass on every executor; off, every position
+  // with work in such a serial goes cold and the pack's outputs are quarantined.
+  bool keepCleanPackSegments = false;
   Mutation mutation = Mutation::None;
   bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
 };
@@ -543,6 +548,8 @@ class Core {
   void onRecordingDone(const Event&);
   void onSerialFinal(const Event&);
   void onCountRead(const Event&);
+  // The interim attribution (S7, before N2's incident record): the one seam the record replaces.
+  void attributeInterim(std::uint64_t count, std::uint64_t tag);
   void onTrustCount(const Event&);
   void onCommitted(const Event&);
   void onSurfaceReleased(const Event&);

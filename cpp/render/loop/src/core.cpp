@@ -313,9 +313,10 @@ bool Core::revocableAttempt(const Attempt& a) const {
   if (a.commitReq) return false;  // its commit is out: only its own answer decides
   if (a.phase == Phase::Eligible) return true;
   if (!a.serials.empty() || a.phase >= Phase::Submitted) return false;
+  // A submit step between its grant and its submit is still revocable: what it submits then drains (S4).
   for (const Round& r : a.rounds)
     for (const Unit& u : r.units)
-      if (u.submitting || u.submitted) return false;
+      if (u.submitted) return false;
   if (config_.mutation == Mutation::NonWinnerWaitsHolding) return false;
   return true;
 }
@@ -765,7 +766,22 @@ void Core::onInstantiated(const Event& e) {
       }
     }
   }
+  const bool isRetry = !a->rounds.empty();
   a->rounds.push_back(std::move(r));
+  if (isRetry) {
+    // A retry whose re-resolution now reads another attempt's generation that is not yet trusted has no carry to wait
+    // with (only the winner waits while holding, and never on a claim): it goes cold, and the cold attempt waits for the
+    // claim holding nothing.
+    for (const auto& [key, gen] : a->reads) {
+      const Claim& c = claims_[key];
+      if (c.gen != gen || c.state != ClaimState::Trusted) {
+        cause(*a, Cause::LostSource);
+        unwindCold(*a);
+        if (a->death == Death::None) kill(*a, Death::Cold);
+        return;
+      }
+    }
+  }
   // A cold whole frame its budget could not hold even with every independent return taken fails by name.
   std::uint64_t total = 0;
   for (const Unit& u : a->rounds.back().units)
@@ -1251,7 +1267,7 @@ void Core::onSerialFinal(const Event& e) {
           const Unit& u = a->rounds[x.round].units[x.unit];
           ownReject |= u.reject || u.retry;
         }
-      if (!ownReject && config_.mutation != Mutation::CommitAfterPackRejection) {
+      if (!ownReject && !config_.keepCleanPackSegments && config_.mutation != Mutation::CommitAfterPackRejection) {
         cause(*a, Cause::PackRejection);
         ++counters_.cold;
         kill(*a, Death::Affected);
@@ -1281,7 +1297,9 @@ void Core::judge(Attempt& a) {
   for (Serial s : a.serials)
     if (auto it = submissions_.find(s); it != submissions_.end()) {
       errors += it->second.errors;
-      failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
+      const bool rejection = it->second.outcome != Outcome::Completed && it->second.errors == 0;
+      if (!(rejection && config_.keepCleanPackSegments))
+        failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
     }
   if (errors) {
     // Interim (S8): every counted error is terminal for the jobs it is attributed to.
@@ -1471,7 +1489,19 @@ void Core::onTrustCount(const Event& e) {
 // unscoped idle incident, settled at once (the next non-mark submission carries it, and its completion reports it).
 void Core::onCountRead(const Event& e) {
   countAsked_ = false;
-  if (e.value <= attributed_) return;
+  if (e.value <= attributed_) {
+    if (e.value == attributed_ && e.tag > attributedTag_) attributedTag_ = e.tag;  // read unchanged
+    return;
+  }
+  attributeInterim(e.value, e.tag);
+}
+
+// The seam N2's incident record replaces (Device::errors(sinceId), attribution by id, pendingNext on an incident, a
+// gap marker failing closed). Until then the loop cannot classify a change of the count, so it fails closed.
+void Core::attributeInterim(std::uint64_t count, std::uint64_t tag) {
+  Event e;
+  e.value = count;
+  e.tag = tag;
   std::vector<JobId> suspects;
   for (auto& [id, j] : jobs_)
     if (j.live > 0 || j.lastLive >= attributedTag_) suspects.push_back(id);

@@ -351,6 +351,15 @@ TEST(NamedCase, MixedPackInnocentHead) {
   EXPECT_TRUE(r.complete);
   EXPECT_GT(r.witness.packs, 0u);
   EXPECT_GT(r.witness.packRejections, 0u);
+  EXPECT_GT(r.witness.colds, 0u);  // the innocent head goes cold, without the pack
+  // keep_clean_pack_segments on: the clean head's segments are kept; only the rejected recording's position retries.
+  WorldConfig k = mixedPackInnocentHead();
+  k.name += "/keep-clean";
+  k.core.keepCleanPackSegments = true;
+  const Result c = run(k);
+  ASSERT_TRUE(c.ok) << c.violation;
+  EXPECT_TRUE(c.complete);
+  EXPECT_GT(c.witness.packRejections, 0u);
 }
 
 // debt-ride (core read, 5): the one oversized grant on an empty ledger leaves a copy queued with no serial; a commit()
@@ -363,10 +372,9 @@ WorldConfig debtRide(Debt d) {
   w.core.tq = 2;
   w.core.residentLimit = 8;
   w.core.transferQueue = d == Debt::Transfer;
-  JobPlan j = job(1, 2);
+  JobPlan j = job(1, d == Debt::Cancelled ? 1 : 2);
   j.positions[0].ranges = {RangeNeed{1, 2, true, false, 5}};  // an oversized copy: granted only on an empty ledger
-  j.positions[0].frame.estimate = 2;
-  j.positions[1].frame.estimate = 2;
+  for (PositionPlan& pp : j.positions) pp.frame.estimate = 2;
   w.jobs.push_back(j);
   if (d == Debt::Oversized) w.uncommittableCopies = 1;  // and a commit() that finds nothing to commit
   if (d == Debt::Cancelled) w.cancels = 1;              // between a grant and the copy's enqueue, or after
@@ -377,8 +385,7 @@ TEST(NamedCase, DebtRide) {
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_TRUE(r.complete);
   EXPECT_GT(r.witness.uncommittedCopies, 0u);
-  EXPECT_GT(r.witness.flushes, 0u);
-  EXPECT_GT(r.witness.debtCarriedByOther, 0u);
+  EXPECT_GT(r.witness.flushes, 0u);  // its backlog has no serial to complete: a flush, with no grant, carries it
   const Result c = run(debtRide(Debt::Cancelled));
   ASSERT_TRUE(c.ok) << c.violation;
   EXPECT_TRUE(c.complete);

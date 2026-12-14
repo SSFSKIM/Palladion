@@ -633,6 +633,7 @@ void World::execPool(Core& core, const Effect& e) {
             inst.plans.push_back(up);
             inst.publishes.push_back(key);
             inst.continues.push_back(-1);
+            inst.gens.push_back(gen);
           }
           inst.reads.emplace_back(key, gen);
           inst.external.push_back(r == Resolved::Read && core.claims().at(key).producer != e.att);
@@ -645,6 +646,7 @@ void World::execPool(Core& core, const Effect& e) {
         inst.plans.push_back(fp);
         inst.publishes.push_back(std::nullopt);
         inst.continues.push_back(-1);
+        inst.gens.push_back(0);
       } else {
         // The retry: each unit with a cutoff again on its frame, sized at its demand; the rest done and gone.
         const Inst& prev = insts[e.att];
@@ -660,16 +662,32 @@ void World::execPool(Core& core, const Effect& e) {
               rec->overflow ? (up.carryGrowth ? up.carryGrowth : (up.demand > up.bytes ? up.demand - up.bytes : 0)) : 0;
           up.bytes = growth;
           up.overflow = false;
+          std::uint64_t gen = 0;
+          if (prev.publishes[u]) {
+            // The retry asks the resolver again: a product now another attempt's is read, not produced here.
+            if (core.resolve(e.att, *prev.publishes[u]) == Resolved::Read) continue;
+            gen = core.claims().at(*prev.publishes[u]).gen;
+          }
           inst.plans.push_back(up);
           inst.publishes.push_back(prev.publishes[u]);
           inst.continues.push_back(std::int32_t(u));
-          if (prev.publishes[u]) core.resolve(e.att, *prev.publishes[u]);
+          inst.gens.push_back(gen);
         }
         for (std::size_t k = 0; k < prev.reads.size(); ++k) {
           auto [key, gen] = prev.reads[k];
-          if (core.claims().count(key) && core.claims().at(key).producer == e.att) gen = core.claims().at(key).gen;
+          bool external = k < prev.external.size() && prev.external[k];
+          if (core.claims().count(key)) {
+            const Claim& c = core.claims().at(key);
+            if (c.producer == e.att) {
+              gen = c.gen;
+              external = false;
+            } else if (!external) {
+              gen = c.gen;  // its own product is another attempt's now
+              external = true;
+            }
+          }
           inst.reads.emplace_back(key, gen);
-          inst.external.push_back(k < prev.external.size() && prev.external[k]);
+          inst.external.push_back(external);
         }
         roundsOf[e.att] = round + 1;
       }
@@ -755,7 +773,7 @@ void World::execPool(Core& core, const Effect& e) {
       rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
       rec.stream = streamOfJob(core.jobOf(e.att));
       if (rec.publishes) {
-        rec.gen = core.claims().at(*rec.publishes).gen;
+        rec.gen = e.unit < inst.gens.size() ? inst.gens[e.unit] : core.claims().at(*rec.publishes).gen;
         Product& p = products[{*rec.publishes, rec.gen}];
         if (p.state == Product::State::Producing || p.state == Product::State::Complete) {
           violation = "single flight: a second producer bound a generation already produced";
@@ -974,9 +992,13 @@ void World::execStream(Core& core, const Effect& e) {
         for (const Rec& r : recs) {
           if (r.att != e.att || r.round != round) continue;
           for (const Sub& s : subs)
-            for (const Seg& sg : s.segs)
-              if (&recs[sg.rec] == &r && (!s.final || s.outcome != Outcome::Completed || s.errors))
+            for (const Seg& sg : s.segs) {
+              if (&recs[sg.rec] != &r) continue;
+              // With keep_clean_pack_segments, a rejection elsewhere in its pack leaves its own clean segments kept.
+              const bool keptClean = cfg.core.keepCleanPackSegments && s.final && !s.errors && !r.failed;
+              if (!keptClean && (!s.final || s.outcome != Outcome::Completed || s.errors))
                 violation = "clean: a commit from a submission that did not end clean";
+            }
         }
         if (e.value != kNone) {
           Surface& s = surfaces[e.stream][e.value];

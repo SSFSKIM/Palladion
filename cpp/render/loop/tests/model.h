@@ -192,6 +192,7 @@ class World {
     std::vector<std::int32_t> continues;
     std::vector<std::pair<Key, std::uint64_t>> reads;  // the frame unit's reads (external and own)
     std::vector<bool> external;                        // per read: produced in another instance
+    std::vector<std::uint64_t> gens;                   // per unit: the generation it claimed (publishers)
   };
   struct Guard {
     bool stopped = false;
