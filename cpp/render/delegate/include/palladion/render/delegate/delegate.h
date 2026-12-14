@@ -126,6 +126,7 @@ class RenderDelegate {
                        bool entity = false);
   frame::FrameOutput finish(frame::Ticket ticket);
   frame::CpuFrame read(const frame::FrameOutput& output);
+  std::vector<std::uint32_t> read_entities(const frame::FrameOutput& output, std::span<const std::uint64_t> pixels);
 
  private:
   rhi::Device& device_;

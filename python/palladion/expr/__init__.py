@@ -986,15 +986,35 @@ def _libm() -> dict[int, Callable]:
     return out
 
 
-_EVAL = {
+class _EvalRules(dict):
+    """The value rules by op. The C library's (_libm) are bound at the first op that needs one,
+    so importing the package loads no ctypes: under a lock, so a second thread's lookup waits for
+    them, and published whole before they count as bound, so a failed binding is tried again."""
+
+    import threading  # in the class, so the package's namespace is unchanged
+
+    bound = False
+    _lock = threading.Lock()
+    del threading
+
+    def __missing__(self, op):
+        with self._lock:
+            if not self.bound:
+                self.update(_libm())
+                self.bound = True
+        if op in self:
+            return dict.__getitem__(self, op)
+        raise KeyError(op)
+
+
+_EVAL = _EvalRules({
     Op.Add: lambda a, b: _f(a) + _f(b), Op.Sub: lambda a, b: _f(a) - _f(b), Op.Mul: lambda a, b: _f(a) * _f(b),
     Op.Div: lambda a, b: np.true_divide(_f(a), _f(b)), Op.Neg: lambda a: -_f(a),
-    **_libm(),
     Op.Sqrt: np.sqrt, Op.Abs: np.fabs, Op.Floor: np.floor, Op.Ceil: np.ceil, Op.Min: _min, Op.Max: _max,
     Op.Lt: lambda a, b: _f(a < b), Op.Le: lambda a, b: _f(a <= b), Op.Eq: lambda a, b: _f(a == b),
     Op.Not: lambda a: _f(a == 0), Op.And: lambda a, b: _f(a != 0 and b != 0),
     Op.Or: lambda a, b: _f(a != 0 or b != 0), Op.Mod: _mod,
-}
+})
 
 
 def _sampled_value(t: SampledTable, c: int, x) -> np.float64:
