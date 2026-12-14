@@ -17,6 +17,11 @@
 namespace palladion::gpu::testkit {
 
 namespace {
+// A test binary's stdout is unbuffered from before main (nothing but tests links testkit): every line a case printed,
+// a partial one included, is in a log redirected to a file or a pipe when the process aborts, in order with stderr's.
+// Nothing in the layer flushes on its way down (watchdog.h, stallAbort).
+[[maybe_unused]] const bool stdoutUnbuffered = std::setvbuf(stdout, nullptr, _IONBF, 0) == 0;
+
 bool envOn(const char* name) {
     const char* v = std::getenv(name);
     return v && std::strcmp(v, "1") == 0;

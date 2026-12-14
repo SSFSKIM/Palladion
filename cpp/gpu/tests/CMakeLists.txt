@@ -91,7 +91,7 @@ target_compile_options(pld_gpu_battery_graphs_test PRIVATE ${_pld_gpu_prefix_map
 # before a GPU's time is spent; nothing a kernel would compute is checked there. flow_main.cpp forces a trace executor:
 # this binary never opens a GPU.
 add_executable(pld_gpu_battery_flow battery/flow_main.cpp battery/differential.cpp battery/differential_test.cpp
-  ${_pld_gpu_battery_m3})
+  battery/testkit_test.cpp ${_pld_gpu_battery_m3})
 target_compile_options(pld_gpu_battery_flow PRIVATE -Wall -Wextra ${_pld_gpu_prefix_map})
 target_link_libraries(pld_gpu_battery_flow PRIVATE pld_gpu_testkit pld_gpu_battery_shaders GTest::gtest)
 foreach(_cls apple vulkan)
