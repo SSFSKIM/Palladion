@@ -1249,6 +1249,33 @@ TEST(DispatchBound, AMalformedCutAxisIsRefusedByNameWhenLowered) {
   }
 }
 
+// A registry that never registered the graph tuning still holds apple_tile's bound: an absent dispatch_ns there is the
+// class's default (kAppleTileDispatchNs), the value resolution would give, not "no bound".
+TEST(DispatchBound, OnAppleTileAnAbsentDispatchNsIsTheClassDefault) {
+  ExecOptions o = Runs::options(true, true);
+  o.tuning = false;
+  World w(false, DeviceClass::AppleTile, o);
+  register_run_kinds(w.r);
+  // The worst row holds 2,000 items: 1 us + r * (1 + 200) us <= 8 ms takes 39 rows, so two chunks of 64 rows.
+  const auto m = make(w, chain(*w.snapshot(), {{"t.rcost", costed(0, 100'000, 2'000)}}));
+  ASSERT_TRUE(m->in.instance);
+  EXPECT_TRUE(m->p.plan->context.tuning.empty()) << "no tuning field is registered";
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+  EXPECT_EQ(u.runs[0].band_rows, 39u);
+  for (const PassSite* s : sites_of(u, "t.rcost")) EXPECT_LE(s->estimate_ps, kAppleTileDispatchNs * 1000);
+  // Above the default at its finest cut (one row of 1 + 1 + 10,000 us): refused by name.
+  const auto over = chain(*w.snapshot(), {{"t.rcost", costed(0, 6'400'000, 100'000)}});
+  const ResolvedPreset pr = w.preset();
+  const Planned p = plan_of(over, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(over, p.canonical, *p.plan, pr, res));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("dispatch_ns 8000000"), std::string::npos) << in.error;
+}
+
 TEST(DispatchBound, DispatchNsMovesThePlansMemoKeyAndNoOtherKey) {
   const auto g = [](const RegistrySnapshot& r) {
     return chain(r, {{"t.blur", radius(1)}, {"t.tint_shared", tint(0.2f)}, {"t.blur", radius(2)}});

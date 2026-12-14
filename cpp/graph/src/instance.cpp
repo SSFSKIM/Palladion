@@ -9,6 +9,7 @@
 #include <set>
 
 #include "palladion/graph/key.h"
+#include "palladion/graph/registry.h"
 #include "palladion/scene/encoder.h"
 
 namespace palladion::graph {
@@ -258,7 +259,11 @@ class Build {
     no_reuse_ = pc.tuning_value("no_reuse") != 0;
     limit_ = pc.tuning_value("slot_bytes_limit");
     dispatch_ = pc.tuning_value("dispatch_limit");
-    bound_ps_ = std::min<std::uint64_t>(pc.tuning_value("dispatch_ns"), std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
+    // An absent dispatch_ns (a registry without the graph tuning) is the class's default, which resolution would give:
+    // apple_tile always holds a bound (design 4.6).
+    const std::uint64_t bound_ns =
+        pc.tuning_value("dispatch_ns", cls_ == gpu::DeviceClass::AppleTile ? kAppleTileDispatchNs : 0);
+    bound_ps_ = std::min<std::uint64_t>(bound_ns, std::numeric_limits<std::uint64_t>::max() / 1000) * 1000;
     caps_on_ = pc.tuning_value("capacities", 1) != 0;
     if (ctx_.preset->table.settings) {
       width_ = ctx_.preset->table.settings->output_width;

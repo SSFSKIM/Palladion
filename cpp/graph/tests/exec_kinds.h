@@ -97,6 +97,9 @@ struct ExecOptions {
   /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
   bool regional = false;
   bool regional_fused = true;
+  /// The graph tuning fields (register_graph_tuning); false leaves a registry with none, whose plans read every field at
+  /// its fallback.
+  bool tuning = true;
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
   /// Called with the id and the executable of each implementation and fused form register_exec (or, for a world of
