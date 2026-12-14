@@ -4361,11 +4361,6 @@ void DeviceImpl::pump() {
         }
         Outcome worst = s.failed || s.errors ? Outcome::Failed : Outcome::Completed;
         std::vector<std::shared_ptr<RangeImpl>> settledUploads;  // let go with no lock held
-        // Uploads first: they precede every segment of their submission.
-        for (auto& r : s.uploads) {
-            if (worst != Outcome::Completed) r->copyFailed = true;
-            if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
-        }
         if (auto u = uploadsInFlight_.find(serial); u != uploadsInFlight_.end()) {
             Deferred d;
             for (Upload& up : u->second) {
@@ -4376,6 +4371,13 @@ void DeviceImpl::pump() {
             l.unlock();
             runAll(d);
             l.lock();
+            // Read again: an error counted against it while the lock was let go belongs to it.
+            if (s.failed || s.errors) worst = Outcome::Failed;
+        }
+        // Uploads first: they precede every segment of their submission.
+        for (auto& r : s.uploads) {
+            if (worst != Outcome::Completed) r->copyFailed = true;
+            if (r->state_ == RangeState::Uploading) r->state_ = worst == Outcome::Completed ? RangeState::Published : RangeState::Failed;
         }
         for (size_t i = 0; i < s.segs.size(); ++i) {
             auto rec = s.segs[i].rec;
@@ -4446,6 +4448,15 @@ void DeviceImpl::pump() {
                 runAll(d);
                 l.lock();
             }
+        }
+        // Read again under the lock that finalizes it: an error counted against it while the lock was let go after the
+        // last segment's hook (its recordings' onDone, the uploads' credits, a driver thread's validation message)
+        // fails it, so wait() never succeeds on a completion that carries errors. From here it leaves subs_ under this
+        // same hold, and nothing more is counted against it.
+        if (worst != Outcome::Failed) {
+            bool counted = s.failed || s.errors;
+            for (const auto& sg : s.segs) counted |= sg.rec->segs[sg.seg].errors != 0;
+            if (counted) worst = Outcome::Failed;
         }
         Completion c;
         c.serial = serial, c.outcome = worst, c.errors = s.errors, c.what = s.what;

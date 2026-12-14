@@ -3389,6 +3389,27 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
+// An error counted against a submission while its last recording's onDone runs (the lock let go, the serial not yet
+// delivered) fails it (whole-layer read I3): wait() never succeeds on a completion that carries errors.
+TEST(Errors, AnErrorCountedWhileTheLastOnDoneRunsFailsTheSubmission) {
+    Fixture f;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto r = f.record(f.admit(), g);
+    r->onDone([&](const Completion&) { f.t->raise("a driver's message during the last onDone"); });
+    const Serial s = f.submitAll(r);
+    f.t->completeAll();
+    Completion got;
+    bool failed = false;
+    try {
+        got = f.d().wait(s);
+    } catch (const SubmissionFailed&) {
+        failed = true;
+    }
+    EXPECT_TRUE(failed) << "wait() succeeded with " << got.errors << " error(s) counted";
+}
+
 TEST(Errors, TheDevicesVerdictFailsItsOwnSubmissionAlone) {
     Fixture f;
     Builder b;
