@@ -1,0 +1,30 @@
+5a (relation): units 49, late 0, nonzero exit 0, unit-seconds 8239; scenes 130, raised 0; rider errors {}; refused counts as run 3's in 130 of 130
+5b (lagged member): units 6, late 0, nonzero exit 0, unit-seconds 466; scenes 6, raised 0; rider errors {}; refused counts as run 3's in 6 of 6
+
+==== 5a: row 3 at O and C (narrow reading), per phase and class, by when the finish ran; the read against left (members still hold the finish's state), shown(k), shown(k-1)
+       15159  C | _MethodAnimation         | clip ended at an earlier boundary
+        4989  C | Create                   | clip ended at an earlier boundary
+         732  C | Indicate                 | clip ended at an earlier boundary
+          48  C | GrowFromEdge             | clip ended at an earlier boundary
+      440391  O | _MethodAnimation         | clip ended at an earlier boundary
+       91322  O | Create                   | clip ended at an earlier boundary
+       38094  O | Indicate                 | clip ended at an earlier boundary
+       30304  O | FadeIn                   | clip ended at an earlier boundary
+         567  O | GrowFromEdge             | clip ended at an earlier boundary
+         194  O | UpdateFromFunc           | clip ended at an earlier boundary
+           4  O | MoveAlongPath            | clip ended at an earlier boundary
+           2  O | GrowArrow                | clip ended at an earlier boundary
+   by when: clip ended at an earlier boundary 621806
+   ended at an earlier boundary, all classes, by state: left equal / shown equal / shown_before equal 345030; left equal / shown unwatched / shown_before unwatched 270463; left no finish state / shown equal / shown_before equal 3866; left differs / shown equal / shown_before equal 987; left differs / shown unwatched / shown_before unwatched 800; left equal / shown differs / shown_before equal 221; left differs / shown equal / shown_before equal to 1e-9 140; left differs / shown equal to 1e-9 / shown_before equal 102; left equal / shown equal to 1e-9 / shown_before equal 57; left equal / shown equal / shown_before no candidate 48; left no finish state / shown equal to 1e-9 / shown_before equal 30; left equal / shown differs / shown_before no candidate 30; left equal / shown equal / shown_before differs 17; left equal / shown equal / shown_before equal to 1e-9 15
+   sites of the reads not ended at an earlier boundary (0 kept, 60 a scene at most):
+
+==== 5b: the lagged ended member (narrow reading): left (members still hold their last interpolate's state), shown(k), shown(k-1), by rate function
+        4829  O | _MethodAnimation | rate function ends at 1 | left equal | shown equal | shown_before equal
+        1537  O | _MethodAnimation | rate function does not end at 1 | left equal | shown unwatched | shown_before unwatched
+        1207  O | _MethodAnimation | rate function ends at 1 | left equal | shown unwatched | shown_before unwatched
+        1127  O | _MethodAnimation | rate function does not end at 1 | left equal | shown equal | shown_before equal
+   total 8700 (run 3 counted 8,700 on this row in these six scenes); by rate function and state:
+        4829  rate function ends at 1 | left equal | shown equal | shown_before equal
+        1537  rate function does not end at 1 | left equal | shown unwatched | shown_before unwatched
+        1207  rate function ends at 1 | left equal | shown unwatched | shown_before unwatched
+        1127  rate function does not end at 1 | left equal | shown equal | shown_before equal
