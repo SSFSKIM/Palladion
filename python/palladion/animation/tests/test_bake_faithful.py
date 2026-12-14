@@ -198,7 +198,9 @@ def test_a_second_window_an_animation_of_its_property_overlaps_is_refused(pld_ir
     d.add_updater(shift_right)
     s = scene(d, timeline=Sequential(Wait(0.2), RemoveUpdater(d, shift_right), Wait(0.1),
                                      AddUpdater(d, shift_right), d.animate(run_time=0.2).shift(C.UP)))
-    with bake.forced(s), pytest.raises(UpdaterRefused, match="two writers of one property in one frame"):
+    # the .animate holds d within the updater's second window: the hold's refusal, or the two writers'
+    with bake.forced(s), pytest.raises(UpdaterRefused, match="two writers of one property in one frame|suspends it "
+                                                             "within its window: a bake does not step around a hold"):
         bake.record(s)
 
 

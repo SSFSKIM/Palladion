@@ -63,7 +63,10 @@ def test_a_sampled_case_refuses_as_pinned(name):
 # ("match"), or the one refusal by name expected of it, from the phase that raises it. Every
 # other outcome fails, an admission refusal among them (the bake takes every case the
 # admission refuses), and the bake's own `BAKE_NEEDS_RUNNER` (its samples dropped).
-BAKED = {name: ("match", None) for name in REFUSED}
+# each sampled case the bake reaches holds its updater's object (a play or a suspender over it),
+# which the bake refuses by name until it steps around a hold; the parity of scenes that hold
+# nothing is test_bake_parity.py's
+BAKED = {name: ("refused", "UpdaterRefused at _refuse_held") for name in REFUSED}
 BAKED.update({
     "6 H, its Wait frozen_frame=True d=1 | step": ("refused", "ValueError at _check_frame_clock"),  # before the bake
     "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s | step": ("refused", "UpdaterRefused at _refuse_return"),
