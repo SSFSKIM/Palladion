@@ -1,5 +1,5 @@
 // mtl_heap_validation_repro.mm: Metal GPU validation faults at a Metal 4 queue commit after a placement heap leaves
-// a residency set and is released, in a sequence that is legal.
+// a residency set and is released, with no command buffer that names it pending.
 //
 // One file, Metal and Foundation only. Build and run (macOS 26 or later, an Apple GPU that supports Metal 4):
 //
@@ -35,19 +35,22 @@
 //   C  commit the set; next; release; next; next.
 //   F  commit the set; next; next; release; next; next.
 //   K  (control) the heap is neither removed nor released in the cycle: next; next. Every heap lives to the end.
-// Cases (order, environment):
-//   A  A, MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
-//   B  B, the same
-//   C  C, the same
+// Cases (order, environment), run in this order, K first as the control that shows the program and the validation
+// layer work:
+//   K  K, MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert (GPU validation)
+//   A  A, GPU validation
+//   B  B, GPU validation
+//   C  C, GPU validation
 //   D  A, MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert (API validation only)
 //   E  A, NSZombieEnabled=YES (no Metal validation: a message from Metal to a released object shows as a named zombie)
-//   F  F, as A
-//   G  A, as A plus NSZombieEnabled=YES (the validation layer's message to a released object, if any, named)
-//   K  K, as A
+//   F  F, GPU validation
+//   G  A, GPU validation plus NSZombieEnabled=YES (the validation layer's message to a released object, if any, named)
+//   H  B, NSZombieEnabled=YES (no Metal validation: does Metal itself message the heap released before the set commits)
+//   I  B, API validation only
 // After each release, the child prints whether the heap and the texture were deallocated, read from __weak
 // references: "alive" means something other than this program still holds the object (for example the residency set).
 //
-// Why every sequence is legal. What the documentation says, and where it is silent:
+// Which sequences are legal. What the documentation says, and where it is silent:
 //  * A Metal 4 command buffer does not retain what it uses, so an application keeps an object alive until the GPU
 //    work that uses it completes: "each MTL4CommandBuffer instance doesn't create strong references to resources.
 //    This is similar to creating an MTLCommandBuffer with the makeCommandBufferWithUnretainedReferences() method"
@@ -65,11 +68,14 @@
 //    residency set holds a strong reference to an allocation added to it, whether it keeps one while a removal is
 //    staged, or how long an application must keep an allocation alive after removing it or after the set's commit.
 //    No statement asks that an allocation outlive its removal's commit, or the next queue commit.
-//  * Order A releases after the removal's commit: by then the set no longer contains the heap, and no pending command
-//    buffer names it. Order B releases while the removal is staged and not yet committed, so the set still lists the
-//    heap (allAllocations "includes non-committed allocations"); nothing documented forbids releasing an object a
-//    residency set lists, and no pending command buffer names it, so under Cocoa's ownership rules an object that
-//    needs the heap must retain it. Orders C and F release later still than A. Order K releases nothing in a cycle.
+//  * Cases K, A, C, D, E, F and G rest on the removal being committed before the release. Order A releases after
+//    the removal's commit: by then the set no longer contains the heap, and no pending command buffer names it. Orders
+//    C and F release later still. Order K releases nothing in a cycle.
+//  * Cases B, H and I (order B) do not: they release while the removal is staged and not yet committed, so the set
+//    still lists the heap (allAllocations "includes non-committed allocations"). This order is what our code does
+//    today; whether it is legal is exactly what the documentation leaves open; it is included because it is the
+//    observed fault and because main runs it on every frame-pool reclaim. No pending command buffer names the heap or
+//    its texture at the release, and the fault observed is a message to a dead object in this process.
 //
 // Each child has a watchdog of 60 s over its whole run; each waited command buffer has a 20 s bound. Both print a
 // flushed "hang" line naming the step and exit 3.
@@ -118,6 +124,7 @@ std::vector<Case> cases() {
     std::vector<const char*> gz = kGpuValidation;
     gz.push_back("NSZombieEnabled=YES");
     return {
+        {"K", 'K', kGpuValidation, "control: no removal and no release in the cycle (GPU validation)"},
         {"A", 'A', kGpuValidation, "commit the set; release; next; next (GPU validation)"},
         {"B", 'B', kGpuValidation, "release; commit the set; next; next (GPU validation)"},
         {"C", 'C', kGpuValidation, "commit the set; next; release; next; next (GPU validation)"},
@@ -125,7 +132,8 @@ std::vector<Case> cases() {
         {"E", 'A', {"NSZombieEnabled=YES"}, "order A (no Metal validation, zombies on)"},
         {"F", 'F', kGpuValidation, "commit the set; next; next; release; next; next (GPU validation)"},
         {"G", 'A', gz, "order A (GPU validation, zombies on)"},
-        {"K", 'K', kGpuValidation, "control: no removal and no release in the cycle (GPU validation)"},
+        {"H", 'B', {"NSZombieEnabled=YES"}, "order B (no Metal validation, zombies on)"},
+        {"I", 'B', {"MTL_DEBUG_LAYER=1", "MTL_DEBUG_LAYER_ERROR_MODE=assert"}, "order B (API validation only)"},
     };
 }
 
