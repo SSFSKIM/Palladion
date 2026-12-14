@@ -219,7 +219,40 @@ def serve(view, method: str, call):
         reads = _READS.setdefault(node, [])
         if not any(_same(r, q) for q in reads):
             reads.append(r)
+    return _read_only(out) if ctx.staged else out
+
+
+_SERVED: dict = {}  # array class -> its served form (`_read_only`)
+
+
+def _read_only(out):
+    """A served read's arrays, read-only: Manim's `points` (and the views of it its reads
+    return) are the object's own storage, which a write in place edits, while a served read
+    is the points under the transform at each instant, which no write reaches. So a write
+    raises the compat table's `points` row (root I1 excludes Manim's mutable array), as a
+    static path's read-only points do, instead of changing nothing drawn. A copy is the
+    author's, and writable."""
+    if isinstance(out, np.ndarray):
+        a = out.view(_served_class(type(out)))
+        a.flags.writeable = False
+        return a
+    if isinstance(out, (list, tuple)):
+        return type(out)(_read_only(x) for x in out)
     return out
+
+
+def _served_class(base):
+    got = _SERVED.get(base)
+    if got is None:
+        def __setitem__(self, index, value):
+            if not self.flags.writeable:
+                from palladion.compat import idioms
+
+                idioms.idiom("Mobject", "points")
+            base.__setitem__(self, index, value)
+
+        got = _SERVED[base] = type(f"Served{base.__name__}", (base,), {"__setitem__": __setitem__})
+    return got
 
 
 def _same(r: Read, q: Read) -> bool:

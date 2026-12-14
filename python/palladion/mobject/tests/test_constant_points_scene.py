@@ -1189,3 +1189,44 @@ def test_the_sdks_card_and_the_bytes_card_are_the_renderers(where) -> None:
     want = PLACES[where][1]
     assert (_card_above(line.node) is not None) == want
     assert constant_points._Written(comp).on_card(index) == want
+
+
+POINTS_ROW = "root I1 excludes Manim's mutable `.points` array"
+
+
+@pytest.mark.parametrize("write", [lambda pts: pts.__setitem__((0, 0), 12.0),
+                                   lambda pts: pts[0].__setitem__(0, 12.0),
+                                   lambda pts: pts.__setitem__(1, [0.0, 0.0, 0.0])],
+                         ids=["points[0, 0] = 12", "points[0][0] = 12", "points[1] = ..."])
+def test_a_write_into_served_points_raises_the_points_row(write) -> None:
+    """Manim's `points` is the object's storage, so `m.points[0, 0] = 12` edits it; a served
+    read is the points under the transform at each instant, which no write reaches. The
+    write raises the compat table's `points` row, as a static path's read-only points do,
+    and does not change nothing in silence (V5's read, #2 comment 7688871073)."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = _line()
+    pts = line.live.points
+    with pytest.raises(DiagnosticError, match=re.escape(POINTS_ROW)):
+        write(pts)
+
+
+def test_a_copy_of_served_points_is_the_authors_and_a_served_read_still_builds() -> None:
+    line = _line()
+    pts = line.live.points.copy()
+    pts[0, 0] = pts[0, 0] + 1  # the author's own array
+    dot = P.Dot().move_to(line.live.points[-1])
+    scene = Scene(fps=10)
+    scene.add(line, dot)
+    scene.timeline = Sequential(P.Rotate(line, 1.2, run_time=1))
+    scene.to_wire()
+
+
+def test_set_points_keeps_its_refusal() -> None:
+    """Manim's other idiom, `pts = m.points; ...; m.set_points(pts)`, is refused by the same
+    row on trunk and here: the head serves reads, not writes."""
+    from palladion.ir.diagnostics import DiagnosticError
+
+    line = _line()
+    with pytest.raises(DiagnosticError, match=re.escape(POINTS_ROW)):
+        line.set_points(np.array(line.points))
