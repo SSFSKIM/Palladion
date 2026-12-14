@@ -104,7 +104,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.2",
+  "version": "oracle-v1.3",
   "watched": [
    "x",
    "g",
@@ -113,10 +113,10 @@
    "w"
   ]
  },
- "cases_with_pick_key": 4619,
+ "cases_with_pick_key": 5534,
  "from": "v1-6",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.2",
+ "grammar": "oracle-v1.3",
  "head": "f6c5ee23c",
  "id": "v1-6",
  "key": "differs:order",
@@ -429,7 +429,7 @@
     "y": []
    }
   },
-  "version": "oracle-v1.2"
+  "version": "oracle-v1.3"
  },
  "rounds": 9,
  "row": {

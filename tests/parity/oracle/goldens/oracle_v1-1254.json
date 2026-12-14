@@ -130,7 +130,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.2",
+  "version": "oracle-v1.3",
   "watched": [
    "x",
    "g",
@@ -142,7 +142,7 @@
  "cases_with_pick_key": 30,
  "from": "v1-1254",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.2",
+ "grammar": "oracle-v1.3",
  "head": "f6c5ee23c",
  "id": "v1-1254",
  "key": "failure:DiagnosticError[TIME_VARYING_READ]",
@@ -261,7 +261,7 @@
     "y": []
    }
   },
-  "version": "oracle-v1.2"
+  "version": "oracle-v1.3"
  },
  "rounds": 14,
  "row": {

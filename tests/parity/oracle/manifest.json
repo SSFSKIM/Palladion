@@ -120,6 +120,15 @@
    "grammar": "oracle-v1.2",
    "head": "f6c5ee23c",
    "adapter": "list"
+  },
+  {
+   "seeds": [
+    1,
+    50000
+   ],
+   "grammar": "oracle-v1.3",
+   "head": "f6c5ee23c",
+   "adapter": "list"
   }
  ],
  "counts": {
@@ -160,6 +169,24 @@
    "refused:ModelStopped": 138,
    "failure:ValueError": 79,
    "refused:OrderRefused": 1
+  },
+  "oracle-v1.3 f6c5ee23c list seeds 1-50000": {
+   "refused-undeclared:Manim's implicit add on play (AD17's territory)": 11976,
+   "differs:presence": 8255,
+   "refused:NotImplementedError": 7903,
+   "differs:order": 5534,
+   "failure:engine rejection": 3342,
+   "equal": 3089,
+   "unknown:frame-count": 2775,
+   "unspellable:TypeError": 2217,
+   "refused:DiagnosticError[MANIM_IDIOM]": 1324,
+   "failure:DiagnosticError[TIME_VARYING_READ]": 1280,
+   "release-refused": 976,
+   "refused-undeclared:a Succession that maps its members' time": 756,
+   "differs:the release refuses": 363,
+   "refused:ModelStopped": 132,
+   "failure:ValueError": 77,
+   "refused:OrderRefused": 1
   }
  },
  "goldens": [
@@ -173,67 +200,55 @@
    "file": "goldens/oracle_v1-1266.json",
    "from": "v1-1266",
    "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (Select(And(Le(N, time), Le(time, N)), Add(Mul(Add(Div(Mul(N, …), N), Mul(N, Div",
-   "cases": 63
-  },
-  {
-   "file": "goldens/oracle_v1-133.json",
-   "from": "v1-133",
-   "pick_key": "failure:engine rejection | TIMING_CONFLICT",
-   "cases": 158
+   "cases": 68
   },
   {
    "file": "goldens/oracle_v1-17.json",
    "from": "v1-17",
    "pick_key": "failure:engine rejection | EXPR_READ_CYCLE",
-   "cases": 256
+   "cases": 318
   },
   {
    "file": "goldens/oracle_v1-23.json",
    "from": "v1-23",
    "pick_key": "failure:engine rejection | PROPERTY_CONFLICT",
-   "cases": 2537
+   "cases": 2908
   },
   {
    "file": "goldens/oracle_v1-3.json",
    "from": "v1-3",
    "pick_key": "differs:presence",
-   "cases": 7100
-  },
-  {
-   "file": "goldens/oracle_v1-302.json",
-   "from": "v1-302",
-   "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
-   "cases": 111
+   "cases": 8255
   },
   {
    "file": "goldens/oracle_v1-5.json",
    "from": "v1-5",
    "pick_key": "failure:DiagnosticError[TIME_VARYING_READ] | TIME_VARYING_READ: float() of a value that varies with time (time): keep it an expression (attach it to a property, or use where() for a cho",
-   "cases": 1122
+   "cases": 1182
   },
   {
    "file": "goldens/oracle_v1-52.json",
    "from": "v1-52",
    "pick_key": "differs:the release refuses",
-   "cases": 296
+   "cases": 363
   },
   {
    "file": "goldens/oracle_v1-6.json",
    "from": "v1-6",
    "pick_key": "differs:order",
-   "cases": 4619
+   "cases": 5534
   },
   {
-   "file": "goldens/oracle_v1-705.json",
-   "from": "v1-705",
-   "pick_key": "failure:engine rejection | DUPLICATE_NODE_KEY",
-   "cases": 77
+   "file": "goldens/oracle_v1-69.json",
+   "from": "v1-69",
+   "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
+   "cases": 116
   },
   {
    "file": "goldens/oracle_v1-755.json",
    "from": "v1-755",
    "pick_key": "failure:ValueError | ReplacementTransform: remover=True takes the source off before the target replaces it, which Manim refuses (Could not find it in scene)",
-   "cases": 79
+   "cases": 77
   }
  ],
  "rates": {

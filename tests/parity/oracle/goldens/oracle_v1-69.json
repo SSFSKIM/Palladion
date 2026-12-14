@@ -2,7 +2,7 @@
  "adapter": "list",
  "case": {
   "fps": 10,
-  "id": "v1-133~shrunk",
+  "id": "v1-69~shrunk",
   "objects": {
    "a": {
     "at": [
@@ -75,7 +75,7 @@
     "cls": "Dot"
    }
   },
-  "seed": 133,
+  "seed": 69,
   "setup": [
    {
     "objs": [],
@@ -88,39 +88,35 @@
     "items": [
      {
       "args": [],
-      "cls": "ReplacementTransform",
+      "cls": "TransformMatchingShapes",
       "k": "leaf",
       "kw": {},
       "objs": [
-       "b"
+       "g"
       ],
-      "target": "c"
+      "target": "z"
+     },
+     {
+      "args": [],
+      "cls": "Wait",
+      "k": "leaf",
+      "kw": {},
+      "objs": [],
+      "target": null
      }
     ],
     "op": "play",
     "pin": null
    },
    {
-    "items": [
-     {
-      "args": [],
-      "cls": "FadeOut",
-      "k": "leaf",
-      "kw": {},
-      "objs": [
-       "z"
-      ],
-      "target": null
-     }
+    "objs": [
+     "z"
     ],
-    "op": "play",
-    "pin": {
-     "at": 0.3
-    }
+    "op": "remove"
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.2",
+  "version": "oracle-v1.3",
   "watched": [
    "x",
    "g",
@@ -129,14 +125,14 @@
    "w"
   ]
  },
- "cases_with_pick_key": 158,
- "from": "v1-133",
+ "cases_with_pick_key": 116,
+ "from": "v1-69",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.2",
+ "grammar": "oracle-v1.3",
  "head": "f6c5ee23c",
- "id": "v1-133",
+ "id": "v1-69",
  "key": "failure:engine rejection",
- "pick_key": "failure:engine rejection | TIMING_CONFLICT",
+ "pick_key": "failure:engine rejection | AMBIGUOUS_PREDECESSOR",
  "release": {
   "calls": [
    [],
@@ -148,31 +144,91 @@
    [],
    [],
    [],
-   [],
-   [],
-   [],
-   [],
-   [],
-   [],
-   [],
-   [],
-   [],
-   [],
    []
   ],
-  "calls_after": [],
+  "calls_after": [
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ],
+   [
+    "g0",
+    "",
+    "R",
+    0.0
+   ]
+  ],
   "drawn": [
    [
     0,
-    "b"
-   ],
-   [
-    10,
-    "c,z"
+    "g0,g1"
    ]
   ],
   "error": null,
-  "events": [],
+  "events": [
+   [
+    0,
+    "suspend",
+    "0.0",
+    [
+     "g0",
+     "g1"
+    ]
+   ],
+   [
+    0,
+    "suspend",
+    "0.0.0",
+    []
+   ],
+   [
+    10,
+    "resume",
+    "0.0.0",
+    [
+     "g0",
+     "g1"
+    ]
+   ],
+   [
+    10,
+    "resume",
+    "0.0",
+    []
+   ]
+  ],
   "fg": [
    [
     0,
@@ -180,35 +236,27 @@
    ]
   ],
   "flags": {
-   "g": "....................",
-   "g0": "....................",
-   "g1": "....................",
-   "w": "....................",
-   "x": "....................",
-   "y": "...................."
+   "g": "..........",
+   "g0": "ssssssssss",
+   "g1": "ssssssssss",
+   "w": "..........",
+   "x": "..........",
+   "y": ".........."
   },
   "fps": 10,
-  "frames": 20,
+  "frames": 10,
   "frozen": [],
-  "id": "v1-133~shrunk",
+  "id": "v1-69~shrunk",
   "listed": [
    [
     0,
-    "b"
-   ],
-   [
-    10,
-    "c,z"
+    "Group#1,Mobject#1,VGroup#1"
    ]
   ],
   "shown": [
    [
     0,
-    "b"
-   ],
-   [
-    10,
-    "c,z"
+    "g0,g1"
    ]
   ],
   "status": "ok",
@@ -224,14 +272,9 @@
     10
    ],
    [
-    "pin-late",
+    "remove",
     10,
     10
-   ],
-   [
-    "play",
-    10,
-    20
    ]
   ],
   "tracked": [
@@ -271,46 +314,53 @@
     }
    },
    "flags": {
-    "g": "....................",
-    "g0": "....................",
-    "w": "....................",
-    "x": "....................",
-    "y": "...................."
+    "g": "..........",
+    "g0": "ssssssssss",
+    "w": "..........",
+    "x": "..........",
+    "y": ".........."
    },
-   "frames": 20,
+   "frames": 10,
    "spans": {
     "g": [],
-    "g0": [],
+    "g0": [
+     [
+      0,
+      10,
+      "0.0",
+      "0.0.0"
+     ]
+    ],
     "w": [],
     "x": [],
     "y": []
    }
   },
-  "version": "oracle-v1.2"
+  "version": "oracle-v1.3"
  },
- "rounds": 9,
+ "rounds": 12,
  "row": {
-  "id": "v1-133~shrunk",
+  "id": "v1-69~shrunk",
   "key": "failure:engine rejection",
   "label": {
    "fact": null,
    "stop": null,
    "writer": "tree (the head has no model arm)"
   },
-  "msg": "{\"code\":\"TIMING_CONFLICT\",\"severity\":\"error\",\"message\":\"these timing requirements contradict each other:\\u000a  - cue 't=0.3' is at frame 3 (0.3 s, to the nearest frame)\\u000a  - interval 'm0' (<v1-133~shrunk>:41) lasts at least 1 s\\u000a  - interval 'hold' (<v1-133~shrunk>:41) ends no earlier than it starts\\u000a  - constraint 'FadeOut.at' (<v1-133~shrunk>:41): the start of interval 'FadeOut' (<v1-133~shrunk>:41) minus cue 't=0.3' is at most 0 s\",\"fix\":\"Relax one requirement of the cycle: widen a constraint's or an interval's bounds, or remove a constraint.\",\"node_id\":\"0000000000000000\",\"file",
+  "msg": "{\"code\":\"AMBIGUOUS_PREDECESSOR\",\"severity\":\"error\",\"message\":\"Dot[z].visible (the node at <v1-69~shrunk>:38): the clip at <v1-69~shrunk>:41 [10, 10) and the clip at python/palladion/timeline/tests/remove_standin.py:29 [10, 10) set the property at the same instant, so the value held from frame 10 has two latest writers.\",\"fix\":\"Order the two writers with a constraint, or give the clip an explicit start value.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"python/palladion/timeline/tests/remove_standin.py\",\"line\":29}",
   "phase": "build",
   "row": "failure",
   "type": "engine rejection"
  },
  "sdk": {
   "clock": "exact",
-  "id": "v1-133~shrunk",
+  "id": "v1-69~shrunk",
   "label": {
    "fact": null,
    "stop": null,
    "writer": "tree (the head has no model arm)"
   },
-  "msg": "{\"code\":\"TIMING_CONFLICT\",\"severity\":\"error\",\"message\":\"these timing requirements contradict each other:\\u000a  - cue 't=0.3' is at frame 3 (0.3 s, to the nearest frame)\\u000a  - interval 'm0' (<v1-133~shrunk>:41) lasts at least 1 s\\u000a  - interval 'hold' (<v1-133~shrunk>:41) ends no earlier than it starts\\u000a  - constraint 'FadeOut.at' (<v1-133~shrunk>:41): the start of interval 'FadeOut' (<v1-133~shrunk>:41) minus cue 't=0.3' is at most 0 s\",\"fix\":\"Relax one requirement of the cycle: widen a constraint's or an interval's bounds, or remove a constraint.\",\"node_id\":\"0000000000000000\",\"file",
+  "msg": "{\"code\":\"AMBIGUOUS_PREDECESSOR\",\"severity\":\"error\",\"message\":\"Dot[z].visible (the node at <v1-69~shrunk>:38): the clip at <v1-69~shrunk>:41 [10, 10) and the clip at python/palladion/timeline/tests/remove_standin.py:29 [10, 10) set the property at the same instant, so the value held from frame 10 has two latest writers.\",\"fix\":\"Order the two writers with a constraint, or give the clip an explicit start value.\",\"node_id\":\"8c0a67216fb2db81\",\"file\":\"python/palladion/timeline/tests/remove_standin.py\",\"line\":29}",
   "phase": "build",
   "sdk": "failure",
   "type": "engine rejection"

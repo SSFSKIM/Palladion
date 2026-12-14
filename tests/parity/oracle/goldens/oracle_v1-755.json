@@ -105,7 +105,7 @@
    }
   ],
   "updater": "(m, dt)",
-  "version": "oracle-v1.2",
+  "version": "oracle-v1.3",
   "watched": [
    "x",
    "g",
@@ -114,10 +114,10 @@
    "w"
   ]
  },
- "cases_with_pick_key": 79,
+ "cases_with_pick_key": 77,
  "from": "v1-755",
  "generator": "tests/parity/oracle/run.py",
- "grammar": "oracle-v1.2",
+ "grammar": "oracle-v1.3",
  "head": "f6c5ee23c",
  "id": "v1-755",
  "key": "failure:ValueError",
@@ -234,7 +234,7 @@
     "y": []
    }
   },
-  "version": "oracle-v1.2"
+  "version": "oracle-v1.3"
  },
  "rounds": 13,
  "row": {
