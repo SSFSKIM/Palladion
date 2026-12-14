@@ -1614,6 +1614,7 @@ class Build {
                  "' ends its segment inside a run of render passes on the same attachments (" + run_names(start) +
                  "), where a tile GPU takes no list boundary, and the segment cannot move to the run's end, past the "
                  "last write of the unit's product";
+        if (end != start) ++u.moved_judged;
         seg_starts.insert(end);
       }
     }
@@ -1621,7 +1622,8 @@ class Build {
     seg_starts.erase(m);
     std::set<std::size_t> list_starts(seg_starts.begin(), seg_starts.end());
     for (std::uint64_t k = 1; k < lists_; ++k) {
-      const std::size_t at = run_end[std::size_t(k * m / lists_)];
+      const std::size_t proposed = std::size_t(k * m / lists_), at = run_end[proposed];
+      if (at != proposed) ++u.moved_lists;
       if (at > 0 && at < m) list_starts.insert(at);
     }
 

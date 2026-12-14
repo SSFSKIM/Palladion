@@ -351,6 +351,9 @@ struct Unit {
   std::vector<JudgedSegment> judged;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
   std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
+  /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
+  /// passes on the same attachments. Counts only: outside every hash and print.
+  std::uint32_t moved_lists = 0, moved_judged = 0;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that

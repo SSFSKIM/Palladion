@@ -76,6 +76,12 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
        [](const RegistrySnapshot& r) { return built(today_3d_window(r, 2, 4, 1, SceneFrames{0, 10})); }, 2},
   };
   std::size_t runs = 0;
+  // apple_tile's list cuts (L4) over these graphs: instances, list starts and judged starts moved to a run's end, and
+  // instances refused because a judged start could not move; printed per case.
+  struct Moves {
+    std::size_t instances = 0, lists = 0, judged = 0, refused = 0;
+  };
+  std::map<std::string, Moves> moves;
   for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile})
     for (const Case& c : cases) {
       World w(c.standins, cls);
@@ -93,6 +99,13 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
             InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
             if (c.surface) ctx.surfaces = w.td->surfaces(gpu::Format::RGBA8Unorm, w.width, w.height, 1);
             const Instantiated in = instantiate(ctx);
+            if (cls == DeviceClass::AppleTile) {
+              Moves& m = moves[c.name];
+              ++m.instances;
+              if (!in.instance && in.error.find("run of render passes") != std::string::npos) ++m.refused;
+              if (in.instance)
+                for (const Unit& u : in.instance->units) m.lists += u.moved_lists, m.judged += u.moved_judged;
+            }
             ASSERT_TRUE(in.instance) << where << ": " << in.error;
             for (const Unit& u : in.instance->units) EXPECT_EQ(gpu::validate(u.graph, u.labels), "") << where;
             Runner run(*w.td);
@@ -107,6 +120,10 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
         }
     }
   EXPECT_GT(runs, 600u);
+  for (const auto& [name, m] : moves)
+    std::printf("list cuts on apple_tile, %s: %zu instances, %zu list starts and %zu judged starts moved to a run's "
+                "end, %zu refused\n",
+                name.c_str(), m.instances, m.lists, m.judged, m.refused);
 }
 
 // Eight views are separate logical producers, but once a view has resolved, its private
