@@ -3105,10 +3105,11 @@ TEST(Errors, TheDevicesVerdictAndALostDevice) {
     EXPECT_EQ(f.d().errorCount(), 2u);
 }
 
-// A lost device fails what was outstanding, and the native lists those submissions held go once the core has failed
-// them, with no lock of the backend's held (a list's destructor takes it: under the lock this hangs or aborts). A wait
-// on a mark made after the loss returns.
-TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock) {
+// A lost device fails what was outstanding, and keeps the native lists those submissions held until it closes (gpu.h,
+// Device::wait: nothing let go after a loss goes before the close); at the close they go with no lock of the backend's
+// held (a list's destructor takes it: under the lock this hangs or aborts). A wait on a mark made after the loss
+// returns. Before the loss rule this case asserted the lists went at the loss itself.
+TEST(Errors, ALostDeviceKeepsTheNativeListsOfWhatWasOutstandingUntilItClosesAndDropsThemOutsideItsOwnLock) {
     Fixture f;
     Builder b;
     b.compute({{b.scratch(), W, kStageCompute}});
@@ -3116,15 +3117,51 @@ TEST(Errors, ALostDeviceDropsTheNativeListsOfWhatWasOutstandingOutsideItsOwnLock
     const PassGraph g = b.build();
     std::vector<Serial> serials;
     for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));  // only the submissions hold
-    ASSERT_GT(f.t->nativeListsAlive(), 0u) << "nothing native is held: the case is vacuous";
+    const uint64_t held = f.t->nativeListsAlive();
+    ASSERT_GT(held, 0u) << "nothing native is held: the case is vacuous";
     std::vector<Outcome> got;
     for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
     f.t->lose("VK_ERROR_DEVICE_LOST");
     EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
-    EXPECT_EQ(f.t->nativeListsAlive(), 0u) << "a lost submission's native lists outlived the loss";
+    EXPECT_EQ(f.t->nativeListsAlive(), held) << "a lost submission's native lists went before the device closed";
     EXPECT_TRUE(f.t->submitted().empty());
     EXPECT_NO_THROW(f.d().wait(f.d().mark()));
     for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
+}
+
+// After a loss nothing comes back and nothing is lent again (gpu.h, Device::wait): an admission answers never at once,
+// a waiter for room is called at once, staging and stream memory are refused, and what is let go is parked (the
+// device's live memory does not fall, and the reclaim step frees none of it) until the close.
+TEST(Errors, ALostDeviceAdmitsNothingCallsWaitersAtOnceRefusesStagingAndStreamAndParksWhatIsLetGo) {
+    Fixture f;
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "let go");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "range");
+    ASSERT_NE(range->state(), RangeState::Refused);
+    auto fr = f.admit(8 * KiB, 4 * KiB);
+    ASSERT_TRUE(fr);
+    ASSERT_FALSE(fr->stream(0, 256).empty()) << "no stream memory before the loss: the case is vacuous";
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    Reservation r;
+    r.scratch = 8 * KiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_FALSE(a.frame);
+    EXPECT_TRUE(a.never) << "an admission waited on a lost device: " << a.what;
+    EXPECT_NE(a.what.find("lost"), std::string::npos) << a.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(f.d().frameBudget().roomEpoch(), [&] { called = true; });
+    EXPECT_TRUE(called) << "a waiter for room on a lost device was not called at once";
+    auto staged = f.d().stage(range);
+    EXPECT_TRUE(staged->bytes().empty()) << "a lost device staged bytes";
+    EXPECT_TRUE(fr->stream(1, 256).empty()) << "a lost device gave stream memory";
+    const uint64_t live = f.t->liveBytes();
+    p.reset();
+    range.reset();
+    fr->release();
+    fr.reset();
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_EQ(f.t->liveBytes(), live) << "memory let go after the loss was freed before the close";
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u) << "nothing parked";
 }
 
 // A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
@@ -3151,8 +3188,9 @@ TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
     b.compute({{b.scratch(), W, kStageCompute}});
     const PassGraph g = b.build();
     f.submitAll(f.record(f.admit(), g));
+    auto late = f.record(f.admit(), g);  // admitted before the loss: a lost device admits nothing
     f.t->lose("VK_ERROR_DEVICE_LOST");
-    const Serial after = f.submitAll(f.record(f.admit(), g));
+    const Serial after = f.submitAll(late);
     ASSERT_NE(after, 0u);
     Outcome seen = Outcome::Completed;
     std::string what;
