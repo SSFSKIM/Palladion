@@ -201,7 +201,8 @@ def test_two_calls_at_one_place_in_a_frame_draw_apart():
     c.call(sq, [(step, 0.1)], 3, place="q")  # another updater's call between
     c.call(sq, [(step, 0.1)], 3, place="p")
     assert got[0] != got[1]
-    assert got[2:] == [got[0], got[4], got[1]]
+    assert got[2] == got[0] and got[4] == got[1]
+    assert got[3] not in (got[0], got[1])
 
 
 def test_the_ordinal_advances_per_draw_and_a_call_restarts_it():
