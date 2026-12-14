@@ -129,6 +129,10 @@ struct Plan {
     // The probe writes a scratch buffer: after the plan's waited submission, a later submission [barrier; copy of the
     // probe's destination slot into R at the same offset; host barrier], waited, and R is what is judged.
     bool readbackAfter = false;
+    // Command buffers recorded with the run's word into an earlier submission, waited, before the plan's (the
+    // write-after-read rows: X's old bytes written before the plan).
+    std::vector<CB> before;
+    bool imageOther = false;  // the source image cleared to kOther, not the run's word
     bool layerDevice = false;      // the device opened with the layer's features and extensions
     bool devicePerRun = false;     // a device opened for each run, as the layer's triage did
 };
@@ -674,7 +678,8 @@ struct Run {
                 rg.bufferOffset = c.srcOff;
                 rg.imageSubresource = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 0, 1};
                 rg.imageExtent = {16, 16, 1};
-                vkCmdCopyBufferToImage(cb, bufs[c.src].buf, target.img, VK_IMAGE_LAYOUT_GENERAL, 1, &rg);
+                vkCmdCopyBufferToImage(cb, bufs[c.src].buf, c.img == 2 ? image.img : target.img, VK_IMAGE_LAYOUT_GENERAL, 1,
+                                       &rg);
                 break;
             }
             case Op::ImageInit: {
@@ -809,15 +814,16 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
     // S and R first, in that order (as the excerpt creates them), then whatever else the plan names.
     r.used[S] = r.used[R] = true;
     const Cmd* probeCmd = nullptr;
-    for (const CB& cb : p.cbs)
-        for (const Cmd& c : cb) {
-            if (c.op == Op::Fill || c.op == Op::Copy || c.op == Op::BufferBarrier2 || c.op == Op::ImageToBuffer)
-                r.used[c.dst] = true;
-            if (c.op == Op::Copy) r.used[c.src] = true;
-            if (c.op == Op::ImageToBuffer) (c.img ? r.usesTarget : r.usesImage) = true;
-            if (c.op == Op::BufferToImage) r.used[c.src] = r.usesTarget = true;
-            if (c.probe) probeCmd = &c;
-        }
+    for (const std::vector<CB>* list : {&p.cbs, &p.before})
+        for (const CB& cb : *list)
+            for (const Cmd& c : cb) {
+                if (c.op == Op::Fill || c.op == Op::Copy || c.op == Op::BufferBarrier2 || c.op == Op::ImageToBuffer)
+                    r.used[c.dst] = true;
+                if (c.op == Op::Copy) r.used[c.src] = true;
+                if (c.op == Op::ImageToBuffer) (c.img ? r.usesTarget : r.usesImage) = true;
+                if (c.op == Op::BufferToImage) r.used[c.src] = true, (c.img == 2 ? r.usesImage : r.usesTarget) = true;
+                if (c.probe && list == &p.cbs) probeCmd = &c;
+            }
     for (Buf b : p.prefill) r.used[b] = true;
     if (p.stagingT) r.used[T] = true;
     if (!probeCmd) throw VkFailure("the plan has no probe");
@@ -875,7 +881,18 @@ RunResult runOnce(const Device& d, const Plan& p, uint32_t firstWord) {
     const int executions = p.twice ? 2 : 1;
     for (int e = 0; e < executions; ++e) {
         const uint32_t word = e == 0 ? firstWord : ~firstWord;
-        if (r.usesImage) r.prepareImage(word);
+        if (r.usesImage) r.prepareImage(p.imageOther ? kOther : word);
+        if (!p.before.empty()) {
+            std::vector<VkCommandBuffer> ecbs;
+            for (const CB& cmds : p.before) {
+                VkCommandBuffer cb = r.begin();
+                for (const Cmd& c : cmds) r.record(cb, c, word);
+                VKC(vkEndCommandBuffer(cb));
+                ecbs.push_back(cb);
+            }
+            r.submit(ecbs, true);
+            r.waitSignalled();
+        }
         if (!p.prefill.empty()) {
             std::vector<VkBuffer> which;
             for (Buf b : p.prefill) which.push_back(r.bufs[b].buf);
@@ -1655,6 +1672,143 @@ TEST(VkCopyOrder, IWOneCopyOfTarget) {
     runVariant("IWOneCopyOfTarget", "the intervening copy reads the writer's own target, so its barrier is owed: [fill S high; barrier; IW -> S high; barrier COPY; copy S high -> R low; probe S high -> R high] (no further barrier is owed)",
                oneCB({fill(S, kSlot, kSentinelY), barrier(kFillToWriter), imageToBuffer(S, kSlot), barrier(kCopyOnlyBar), copy(S, kSlot, R, 0), probe(S, kSlot, R, kSlot)}),
                E::Right, E::Right);
+}
+
+// ---- Round 5, write-after-read: registered before its first run (2026-12-13), a verdict for 615 then for 570 ----------
+// A copy reads X's old bytes (the run's word) into R, which is judged; then a barrier with a transfer-only source, as
+// the layer derives for a write after reads (cpp/gpu/src/derive.cpp: source the earlier uses' stages, source access the
+// earlier WRITES' access only, so none when only reads precede; destination the writer's stage and TRANSFER_WRITE); then
+// a fill or copy writes X's new bytes (kOther). Wrong means the new write overtook the read: R holds 0x0badf00d.
+// "compute-src" adds the compute stage and shader-write access to the barrier's source, as the carried-forward
+// lowering records it. The no-barrier controls are designed hazards with no prediction on a GPU (a race).
+constexpr Bar kWarBar{kCopyClear, kCopyClear, 0, VK_ACCESS_2_TRANSFER_WRITE_BIT};  // only reads before
+constexpr Bar kWarBarW{kCopyClear, kCopyClear, VK_ACCESS_2_TRANSFER_WRITE_BIT,
+                       VK_ACCESS_2_TRANSFER_WRITE_BIT};  // X written earlier in the same uses' group
+constexpr Bar computeSrc(Bar b) {
+    b.srcStage |= VK_PIPELINE_STAGE_2_COMPUTE_SHADER_BIT;
+    b.srcAccess |= VK_ACCESS_2_SHADER_WRITE_BIT;
+    return b;
+}
+Cmd bufferToSourceImage(Buf s, VkDeviceSize off) {  // a write into the source image (the image as the reused slot)
+    Cmd c = bufferToTarget(s, off);
+    c.img = 2;
+    return c;
+}
+Cmd probeImage(Buf d, VkDeviceSize off) {  // the source image read into d: the image as the reader's old lifetime
+    Cmd c = imageToBuffer(d, off);
+    c.probe = true;
+    return c;
+}
+// The plan: `cbs` in one submit with H; `earlierX`: an earlier waited submission fills X = S [0,1024) with the word.
+Plan war(std::vector<CB> cbs, bool earlierX) {
+    Plan p;
+    if (earlierX) p.before = {{fill(S, 0), barrier(kFillToWriter)}};
+    p.cbs = std::move(cbs);
+    p.cbs.push_back({barrier(kHostBar)});
+    p.submits = {{}};
+    for (int i = 0; i < int(p.cbs.size()); ++i) p.submits[0].push_back(i);
+    return p;
+}
+// The four base forms, each with the barrier `b` (or none when `none`).
+CB maybe(std::initializer_list<Cmd> before, const Bar* b, std::initializer_list<Cmd> after) {
+    CB c(before);
+    if (b) c.push_back(barrier(*b));
+    c.insert(c.end(), after.begin(), after.end());
+    return c;
+}
+Plan warOneWaited(const Bar* b) { return war({maybe({probe(S, 0, R, 0)}, b, {fill(S, 0, kOther)})}, true); }
+Plan warOneSameCB(const Bar* b) {
+    return war({maybe({fill(S, 0), barrier(), probe(S, 0, R, 0)}, b, {fill(S, 0, kOther)})}, false);
+}
+Plan warTwoSameCB(const Bar* b) {
+    return war({{fill(S, 0), barrier(), probe(S, 0, R, 0)}, maybe({copy(S2, 0, R2, 0)}, b, {fill(S, 0, kOther)})}, false);
+}
+Plan warTwoWaited(const Bar* b) {
+    return war({{fill(U, 0, kOther), barrier(), probe(S, 0, R, 0)}, maybe({copy(S2, 0, R2, 0)}, b, {fill(S, 0, kOther)})}, true);
+}
+Plan warOneImage(const Bar* b) {
+    return war({maybe({fill(U, 0, kOther), barrier(), probeImage(R, 0)}, b, {bufferToSourceImage(U, 0)})}, false);
+}
+Plan warTwoImage(const Bar* b) {
+    return war({{fill(U, 0, kOther), barrier(), probeImage(R, 0)}, maybe({copy(S2, 0, R2, 0)}, b, {bufferToSourceImage(U, 0)})}, false);
+}
+constexpr Bar kWarC = computeSrc(kWarBar), kWarWC = computeSrc(kWarBarW);
+
+// (i) one command buffer.
+TEST(VkCopyOrder, WarOneWaited) {
+    runVariant("WarOneWaited", "X's old bytes from an earlier waited submission; one command buffer [copy X -> R; barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; fill X new]", warOneWaited(&kWarBar),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarOneSameCB) {
+    runVariant("WarOneSameCB", "X's old bytes from a fill earlier in the same command buffer: [fill X; barrier; copy X -> R; barrier COPY|CLEAR, TRANSFER_WRITE -> COPY|CLEAR, TRANSFER_WRITE; fill X new]", warOneSameCB(&kWarBarW),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarOneWaitedCopyWriter) {
+    Plan p = war({{probe(S, 0, R, 0), barrier(kWarBar), copy(U, 0, S, 0)}}, false);
+    p.before = {{fill(S, 0), fill(U, 0, kOther), barrier(kFillToWriter)}};
+    runVariant("WarOneWaitedCopyWriter", "WarOneWaited with the new lifetime begun by a copy U -> X (U written in the earlier submission) instead of a fill", p, E::Right, E::Right);
+}
+// (ii) two command buffers in one submit, 615's shape: the read last in A; B = [unrelated copy; barrier; write X].
+TEST(VkCopyOrder, WarTwoSameCB) {
+    runVariant("WarTwoSameCB", "A = [fill X; barrier; copy X -> R, last], B = [copy S2 -> R2; barrier COPY|CLEAR, TRANSFER_WRITE -> COPY|CLEAR, TRANSFER_WRITE; fill X new]", warTwoSameCB(&kWarBarW),
+               E::Wrong, E::Right);  // low on both
+}
+TEST(VkCopyOrder, WarTwoWaited) {
+    runVariant("WarTwoWaited", "X's old bytes from an earlier waited submission; A = [fill U; barrier; copy X -> R, last], B = [copy S2 -> R2; barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; fill X new]", warTwoWaited(&kWarBar),
+               E::Right, E::Right);  // 615: low (X used before, as Sentinels)
+}
+// (iii) compute-src.
+TEST(VkCopyOrder, WarOneWaitedComputeSrc) {
+    runVariant("WarOneWaitedComputeSrc", "WarOneWaited with COMPUTE_SHADER and SHADER_WRITE added to the barrier's source (compute-src)", warOneWaited(&kWarC), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarOneSameCBComputeSrc) {
+    runVariant("WarOneSameCBComputeSrc", "WarOneSameCB with compute-src", warOneSameCB(&kWarWC), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarTwoSameCBComputeSrc) {
+    runVariant("WarTwoSameCBComputeSrc", "WarTwoSameCB with compute-src", warTwoSameCB(&kWarWC), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarTwoWaitedComputeSrc) {
+    runVariant("WarTwoWaitedComputeSrc", "WarTwoWaited with compute-src", warTwoWaited(&kWarC), E::Right, E::Right);
+}
+// (iv) the image as the reused slot: its old bytes (the source image, cleared to the word in an earlier waited
+// submission) read by an image-to-buffer copy, its new lifetime begun by a buffer-to-image copy from U (kOther).
+TEST(VkCopyOrder, WarOneImage) {
+    runVariant("WarOneImage", "one command buffer [fill U; barrier; copy image -> R; barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; copy U -> image]", warOneImage(&kWarBar),
+               E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarTwoImage) {
+    runVariant("WarTwoImage", "A = [fill U; barrier; copy image -> R, last], B = [copy S2 -> R2; barrier COPY|CLEAR, none -> COPY|CLEAR, TRANSFER_WRITE; copy U -> image]", warTwoImage(&kWarBar),
+               E::Right, E::Right);  // low on both
+}
+TEST(VkCopyOrder, WarOneImageWriter) {
+    Plan p = war({{probe(S, 0, R, 0), barrier(kWarBar), imageToBuffer(S, 0)}}, true);
+    p.imageOther = true;
+    runVariant("WarOneImageWriter", "WarOneWaited with the new lifetime begun by an image-to-buffer copy (the image cleared to 0x0badf00d)", p, E::Right, E::Right);  // 570: low
+}
+// Controls: no barrier (a designed hazard: no prediction on a GPU), and a full ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE one.
+TEST(VkCopyOrder, WarOneWaitedNoBarrier) {
+    runVariant("WarOneWaitedNoBarrier", "control: WarOneWaited with no barrier (a designed hazard)", warOneWaited(nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarTwoSameCBNoBarrier) {
+    runVariant("WarTwoSameCBNoBarrier", "control: WarTwoSameCB with no barrier (a designed hazard)", warTwoSameCB(nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarOneImageNoBarrier) {
+    runVariant("WarOneImageNoBarrier", "control: WarOneImage with no barrier (a designed hazard)", warOneImage(nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarTwoImageNoBarrier) {
+    runVariant("WarTwoImageNoBarrier", "control: WarTwoImage with no barrier (a designed hazard)", warTwoImage(nullptr), E::Unknown, E::Unknown);
+}
+TEST(VkCopyOrder, WarOneWaitedFull) {
+    runVariant("WarOneWaitedFull", "control: WarOneWaited with the barrier ALL_COMMANDS, MEMORY_READ|MEMORY_WRITE on both sides", warOneWaited(&kWideBar), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarTwoSameCBFull) {
+    runVariant("WarTwoSameCBFull", "control: WarTwoSameCB with the full barrier", warTwoSameCB(&kWideBar), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarOneImageFull) {
+    runVariant("WarOneImageFull", "control: WarOneImage with the full barrier", warOneImage(&kWideBar), E::Right, E::Right);
+}
+TEST(VkCopyOrder, WarTwoImageFull) {
+    runVariant("WarTwoImageFull", "control: WarTwoImage with the full barrier", warTwoImage(&kWideBar), E::Right, E::Right);
 }
 
 }  // namespace
