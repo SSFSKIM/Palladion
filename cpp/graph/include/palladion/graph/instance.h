@@ -39,7 +39,10 @@
 //     With `timed`, program order, with a timestamp before and after each node's passes.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
-//     last segment); lists follow `lists_per_frame` inside segments. A product slot whose last write lies before the
+//     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
+//     consecutive render passes on the same colour and depth targets: a list start inside one moves to the run's end,
+//     and so does a segment's end (the run's later passes then run before the verdict), refused by name where that
+//     would pass a Producer unit's product's last write. A product slot whose last write lies before the
 //     unit's last segment, and a root's, is kept, so a retry can carry it; a shadow slot never is.
 //     After ordering, compatible private GPU temporaries with disjoint lifetimes may be one slot. Its SlotSite
 //     names the first user and the segment of the last write; all uses name that slot for dependency derivation.
@@ -50,7 +53,10 @@
 //                       into part of it declares ReadWrite (load)
 //       L5.readback     each judged segment has Readback slots of its own, written by that segment only
 //       L5.stream       a Stream slot's key is the plan's (from its node, its role and whether its work is a shadow
-//                       production), so the CPU can write the frame's region before the graph exists
+//                       production), so the CPU can write the frame's region before the graph exists; a retry's unit
+//                       (Unit::continues) runs no CPU work whose every Stream slot is a region the unit it continues
+//                       left written on the frame at the same bytes, by a work handed the same (StreamWrite), and a
+//                       Stream slot of a key the frame holds at other bytes is refused by name in prepare, never written
 //       L5.reservation  each unit's reservation is at least the sum of its slots
 //       L5.validate     the layer's validate
 //     memoised by the graph's shape and its part and judged annotations (the reservation is checked every time). And
@@ -226,6 +232,13 @@ struct InstanceContext {
   Resolver* resolver = nullptr;
   Chooser* chooser = nullptr;            // null: the first member whose needs hold
   CapacityTable* capacities = nullptr;   // null: none learned
+  /// Demands of an earlier instance of this frame (Instance::demands), which seed this one's own: each sizes its
+  /// capacity before the learned table does, whatever `capacities` says, and an id this instance does not have is
+  /// ignored and not kept in its demands (a chain taken or not on asking again, another member). N4 passes them when a frame whose grown retry
+  /// cannot bind is instantiated afresh: no carry, every product asked again. Precondition: the loop retires the failed
+  /// instance's open claims before the fresh one asks, or single flight makes it wait on its predecessor. The table is
+  /// not written here: it learns from the frame that fits. A retry's own demands come from its carry instead.
+  std::map<CapacityId, std::uint64_t> demands;
   ir::Hash render_epoch;
   const void* frame = nullptr;           // the frame's own data, for sizes, record and CPU work
   /// A neighbour's frame, by its offset from this frame: the data its nodes' sizes, CPU work and record read (its
@@ -335,11 +348,26 @@ struct JudgedSegment {
   std::vector<std::uint32_t> readbacks;  // graph slots
 };
 
+/// A stream region a unit's CPU work left written on its frame: its bytes, and all that the work's CPU call was handed
+/// besides its regions (its implementation, links, ids and shadow, sizes and frame data). A retry's work handed all
+/// the same for every region it fills is not run again (L5.stream).
+struct StreamWrite {
+  std::uint64_t bytes = 0;
+  std::string implementation;
+  std::vector<std::uint32_t> links;
+  bool ids = false, shadow = false;
+  Sizes sizes;
+  const void* frame = nullptr;
+  bool operator==(const StreamWrite&) const = default;
+};
+
 struct Unit {
   enum class Kind : std::uint8_t { Frame, Producer };
   Kind kind = Kind::Frame;
   std::optional<std::uint32_t> product;    // Producer: the plan's product it publishes
   std::optional<std::uint32_t> continues;  // a retry: the previous instance's unit whose frame it records on
+  /// A retry's: the stream regions, by key, the units it continues left written on the frame (L5.stream).
+  std::map<std::uint32_t, StreamWrite> written;
   gpu::PassGraph graph;
   gpu::GraphLabels labels;
   gpu::Bindings bindings;
@@ -351,6 +379,9 @@ struct Unit {
   std::vector<JudgedSegment> judged;
   std::vector<std::uint32_t> after;  // units of this instance admitted and submitted before it (it reads their products)
   std::vector<RunSite> runs;         // the runs it takes, in program order (L8)
+  /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
+  /// passes on the same attachments. Counts only: outside every hash and print.
+  std::uint32_t moved_lists = 0, moved_judged = 0;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -399,7 +430,7 @@ std::string check_unit(const Unit& unit, gpu::DeviceClass device_class);
 std::string check_reads(const Instance& instance, std::uint32_t unit);
 
 /// Checks L5.read, hands the frame's stream regions out for the unit's Stream slots (frame.stream) and runs its CPU
-/// work. Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
+/// work, except, in a retry's unit, a work whose every Stream slot is a region already written (Unit::written). Before recording, on the scheduler's side (the layer's Admitting role: frame.stream may grow a pool and wait
 /// for room); the unit's frame is admitted with its reservation.
 bool prepare(const Instance& instance, std::uint32_t unit, gpu::Frame& frame, const InstanceContext& ctx,
              std::string* error = nullptr);
