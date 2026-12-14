@@ -153,6 +153,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // The device was lost (TraceDevice::lose), with its verdict: a submission made after is failed with it, never run.
     bool lost = false;
     std::string lostWhat;
+    // After a loss nothing native goes before teardown: the lost submissions' records (their native lists in them)
+    // are kept here, and frees answer kHeldUntilTeardown.
+    std::deque<std::shared_ptr<const detail::SubmissionRec>> lostKeep;
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -163,6 +166,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     ~Backend() override {
         pending.clear();
         recs.clear();
+        lostKeep.clear();
         // A message at close reaches no core: the core is gone (Vulkan's backend reports it on its own).
         if (atClose) ++(core ? atClose->reachedCore : atClose->routedAway);
     }
@@ -192,9 +196,9 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             while (!inFlight.empty()) landed(inFlight.begin()->first);
         }
         core->backendLost(what);
-        // The lost records, and the native lists in them, go with no lock of the backend's held: a list's destructor
-        // takes it (as Vulkan's lost flights go outside its backend's lock).
-        gone.clear();
+        // The lost records, and the native lists in them, stay until teardown (as Vulkan's lost flights do).
+        std::lock_guard<std::mutex> l(m);
+        for (auto& rec : gone) lostKeep.push_back(std::move(rec));
     }
     static constexpr const char* kInjectedLoss = "the trace device was lost (testing: LoseDevice)";
     // Under the lock: whether `serial` was armed to fail (and no longer is).
@@ -294,6 +298,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     Serial free(const detail::Allocation& a) override {
         const bool underLock = detail::layerLocksHeld() > 0;
         std::lock_guard<std::mutex> l(m);
+        if (lost) return detail::kHeldUntilTeardown;  // after a loss nothing is freed before teardown
         if (const Serial h = held()) return h;
         if (underLock) ++freedUnderLock;
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Memory);
@@ -365,6 +370,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     }
     Serial unplaceTexture(uint64_t id) override {
         std::lock_guard<std::mutex> l(m);
+        if (lost) return detail::kHeldUntilTeardown;  // after a loss nothing is unplaced before teardown
         if (const Serial h = held()) return h;
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Texture);
         named(id, "unplaced texture");

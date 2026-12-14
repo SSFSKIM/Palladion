@@ -1043,9 +1043,10 @@ public:
     // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
     // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
     // on a lost device is delivered as Failed. On Vulkan any error of the device's queue, a refused submission
-    // included, is a lost device: every submission from it on is delivered Failed, and memory let go after it may
-    // stay with the device until it is closed. The device holds what it answers with in fixed memory, so a long-lived
-    // device holds the same however many submissions it delivers:
+    // included, is a lost device. On a lost device every submission from the loss on is delivered Failed, an admission
+    // answers never and a waiter for room is called at once, staging and stream memory are refused, and the memory and
+    // objects let go after the loss stay with the device until it is closed. The device holds what it answers with in
+    // fixed memory, so a long-lived device holds the same however many submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
     //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
     //    their outcome, error count and first error;
