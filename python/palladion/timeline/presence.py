@@ -626,7 +626,7 @@ class PresenceMixin:
         root = self.core.root
         stood: dict = {}  # id(a replacement's top node) -> the top nodes of its source, in family order
         for it in self.items:
-            for stand, source in (it.replaces() if hasattr(it, "replaces") else ()):
+            for stand, source in self.replacements.of(it):  # the compile's one frozen answer (`replacements`)
                 if stand is None or source is None:
                     continue
                 for top in family_nodes([stand], type(it).__name__):
