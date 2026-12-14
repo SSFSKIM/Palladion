@@ -42,7 +42,10 @@ PINS = {
     "release_parity_forms_step": (0, {"clause 5": 547}, {"ValueError at _check_frame_clock": 76}),
     "release_parity_forms_argument": (0, {"clause 1": 547, "clause 5": 38}, {"ValueError at _check_frame_clock": 76}),
     "release_parity_back_to_back": (0, {"clause 1": 48, "clause 5": 48}, {}),
-    "release_parity_exemption": (0, {"clause 1": 24, "clause 5": 36}, {}),
+    # "FadeOut top-level 1.5 s ; FadeOut top-level 1.5 s" in its stroke, step and argument forms: the schedule's
+    # return check refuses it by name before the plain path reaches the bake (as the unit sample pins its step
+    # form, test_release_parity_sample.py); head 1 alone counted these three as the admission's.
+    "release_parity_exemption": (0, {"clause 1": 23, "clause 5": 34}, {"UpdaterRefused at _refuse_return": 3}),
 }
 
 @pytest.mark.skipif(RP is None, reason="the release-parity grid (tests/parity/release_parity.py and its goldens) is "
