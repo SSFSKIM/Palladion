@@ -11,6 +11,7 @@
 #include "palladion/render/tier0/overlay.h"
 #include "palladion/render/tier0/resolve.h"
 #include "palladion/scene/bridge.h"
+#include "palladion/scene/compose.h"
 #include "palladion/scene/frame_program.h"
 
 namespace {
@@ -48,7 +49,7 @@ struct Path {
     if(!g.graph) throw std::runtime_error(g.errors.front().to_string());
     return graph::frame_key(*g.graph);
   }
-  Stack render(const Frame& frame) {
+  Stack render(const Frame& frame,bool ordinal=false) {
     ++counts.stacks;
     auto bytes=scene::to_snapshot(*frame);
     OverlayLists lists;
@@ -60,6 +61,9 @@ struct Path {
       },kFlattenTolerance,lists);
     Stack out;
     for(auto& l:lists.steps) {
+      if(ordinal) {
+        for(size_t i=0;i<l.draws.size();++i) l.draws[i].entity=std::uint32_t(i+1);
+      }
       StripBuffer s;
       builder.build(l,{},s);
       resolve(s,pool,out.emplace_back());
@@ -75,7 +79,28 @@ struct Demand {
   Demand(Path& p,int n) : path(p), steps(n) {}
   Frame desc;
   ir::Hash value;
-  Stack retained;
+  // One bookmark plus the current source, both storing draw ordinals,
+  // never package entities. The bookmark needn't survive eviction.
+  using Source=std::shared_ptr<const Stack>;
+  Source source, bookmark;
+  ir::Hash bookmark_key{};
+  int hits=0;
+
+  // Test sink only. Opening picks in the production loop still use a fresh
+  // ID pass. For this 2D probe, independently remap each step so a colour
+  // match cannot obscure a stale pick. No copying in the demand path.
+  Stack display() const {
+    Stack out=*source;
+    for(size_t k=0;k<out.size();++k) {
+      auto& step=*desc->overlay.at(k);
+      std::vector<std::uint32_t> entities{0};
+      for(auto draw:step.draws)
+        if(draw->place!=scene::Place::InView || scene::composed_shows(*draw,step.header))
+          entities.push_back(draw->entity);
+      for(auto& e:out[k].entity) e=entities.at(e);
+    }
+    return out;
+  }
 
   // Only probe ahead after observing an adjacent hold. A moving sequence
   // costs at most one failed proof per position, not a binary search.
@@ -108,11 +133,22 @@ struct Demand {
   }
   void serve(Frame current) {
     desc=std::move(current);
-    value=path.key(desc);
-    retained=path.render(desc);
+    auto key=path.key(desc);
+    if(source && key==value) ++hits;
+    else if(bookmark && key==bookmark_key) {
+      source=bookmark;
+      ++hits;
+    } else {
+      source=std::make_shared<const Stack>(path.render(desc,true));
+      if(!bookmark) {
+        bookmark=source;
+        bookmark_key=key;
+      }
+    }
+    value=key;
   }
   void evict() {
-    desc.reset(); retained.clear();
+    desc.reset(); source.reset(); bookmark.reset();
     ++path.counts.evictions;
   }
 };
@@ -149,11 +185,11 @@ void same_colour_new_ids(const char* file,int steps) {
   if(a!=path.key(renumbered)) throw std::runtime_error("ids entered the colour key");
   Demand d{path,steps};
   d.consume(0);
-  if(d.retained.front().entity==expected.front().entity)
+  if(d.display().front().entity==expected.front().entity)
     throw std::runtime_error("renumber control has no witness");
   int before=path.counts.builds;
   d.serve(renumbered);
-  check(expected,d.retained);
+  check(expected,d.display());
   if(path.counts.builds!=before) throw std::runtime_error("repeated colour rebuilt strips");
 }
 
@@ -191,13 +227,13 @@ void run(const char* file,int steps,bool shuffled) {
         throw std::runtime_error("expected equal endpoints around motion, not a hold");
     }
     changes+=prior!=d.value;
-    check(oracle.render(fresh),d.retained);
+    check(oracle.render(fresh),d.display());
   }
   auto& c=probe.counts;
   std::cout<<"steps="<<steps<<" reverse+evict="<<shuffled<<" positions="<<c.positions<<" changes="<<changes
            <<" probes="<<c.probes<<" described="<<c.descriptions<<" keyed="<<c.graph_keys<<" prepared="<<c.stacks
-           <<" strips="<<c.builds<<"/"<<oracle.counts.builds<<" evictions="<<c.evictions<<std::endl;
-  if(changes<20 || c.positions!=int(order.size()) || c.descriptions>=c.positions/2 || c.builds>=oracle.counts.builds)
+           <<" hits="<<d.hits<<" strips="<<c.builds<<"/"<<oracle.counts.builds<<" evictions="<<c.evictions<<std::endl;
+  if((!shuffled && !d.hits) || changes<20 || c.positions!=int(order.size()) || c.descriptions>=c.positions/2 || c.builds>=oracle.counts.builds)
     throw std::runtime_error("did not skip work across the holds");
 }
 }
