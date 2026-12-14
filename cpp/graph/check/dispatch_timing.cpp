@@ -71,7 +71,8 @@ DispatchTimes dispatch_times(const gpu::Device& device, const Unit& unit, const 
       ++out.compared;
       const double estimate_ns = double(*d.estimate_ps) / 1000.0, measured = double(*d.measured_ns);
       char ratio[32];
-      std::snprintf(ratio, sizeof ratio, "%.3f", measured > 0 ? estimate_ns / measured : 0.0);
+      if (*d.measured_ns) std::snprintf(ratio, sizeof ratio, "%.3f", estimate_ns / measured);
+      else std::snprintf(ratio, sizeof ratio, "n/a (zero measured interval)");
       const std::string line =
           where + ": measured " + ns(measured) + ", estimated " + ns(estimate_ns) + ", estimate/measured " + ratio;
       out.lines.push_back(line);
