@@ -946,6 +946,8 @@ private:
         std::string why;
         // gpu.h, Device::record: "a Recording already Refused ..., a frame already released among them".
         if (w_.frames == Frames::Shared && mf_[fi].released) reasons.push_back({"a released frame", ""});
+        // gpu.h, Device::wait, property (b): the start of a recording on a lost device answers lost.
+        if (lost_) reasons.push_back({"a lost device", "lost"});
         if (t.carries) {
             const MKept& k = mf_[fi].kept;
             // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure, a
@@ -1429,7 +1431,6 @@ private:
         rejectArmed_ = false;
         h_->noteSubmissions();  // the checker's program ends at the first submission the loss took
         h_->trace().lose("VK_ERROR_DEVICE_LOST");
-        liveAtLoss_ = h_->trace().liveAllocations();
         ++errors_;
         for (const MSub& sub : gone) {
             if (!sub.allEmpty)
@@ -1586,7 +1587,9 @@ private:
             Budget* b = budgets[i];
             b->whenRoom(b->roomEpoch(), [this, b, i]() {
                 waiting_[i] = false;
-                hookCheck("in a room waiter of budget " + b->name());
+                // A waiter woken by a loss (gpu.h, Device::wait: on the first loss every waiter is woken) runs where no
+                // memory came back: nothing after a loss is given back, so there is no list to outlive.
+                if (!lost_) hookCheck("in a room waiter of budget " + b->name());
             });
         }
     }
@@ -1604,14 +1607,11 @@ private:
         if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
         if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
         if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
-        // gpu.h, Device::wait: after a loss nothing native is freed until the device closes.
-        if (lost_) {
-            const uint64_t live = t.liveAllocations();
-            if (live < liveAtLoss_)
-                return disagree("after the loss " + std::to_string(liveAtLoss_ - live) +
-                                " allocation(s) were freed before the device closed");
-            liveAtLoss_ = live;
-        }
+        // gpu.h, Device::wait, property (a): after a loss nothing native is destroyed until the device closes. K::Lose
+        // is offered at every step of every world, so the loss lands at each point of each sequence.
+        if (t.destroysAfterLoss() != 0)
+            return disagree("after the loss " + std::to_string(t.destroysAfterLoss()) +
+                            " native object(s) were destroyed before the device closed");
         const size_t realPending = mpending_.size();
         if (t.pending().size() != realPending)
             return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
@@ -1771,7 +1771,6 @@ private:
     uint64_t errors_ = 0;
     uint64_t used0_[4] = {};
     uint64_t live0_ = 0;
-    uint64_t liveAtLoss_ = 0;  // after K::Lose: the most allocations alive since, which may not fall until the close
     std::vector<std::string> seq_;
     size_t opsInPrefix_ = 0;
     bool closing_ = false;

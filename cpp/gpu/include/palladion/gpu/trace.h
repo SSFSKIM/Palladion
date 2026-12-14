@@ -108,6 +108,9 @@ public:
     std::string lastLifetimeViolation() const;
     // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
     uint64_t nativeListsAlive() const;
+    // Native memory freed and textures destroyed between a loss and the close: the loss rule's property (a) (gpu.h,
+    // Device::wait) says none; tests check it is zero.
+    uint64_t destroysAfterLoss() const;
     // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not
     // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
     // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.

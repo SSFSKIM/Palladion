@@ -160,6 +160,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
     // After a loss nothing native goes before teardown: the lost submissions' records (their native lists in them)
     // are kept here, and frees answer kHeldUntilTeardown.
     std::deque<std::shared_ptr<const detail::SubmissionRec>> lostKeep;
+    uint64_t destroyedAfterLoss = 0;  // memory freed or textures destroyed while `lost` (destroysAfterLoss)
     uint64_t violations = 0;
     std::string lastViolation;
     bool named(uint64_t object, const char* what);  // under m: counts a violation if an active list names `object`
@@ -187,7 +188,8 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback: return false;  // Metal's
             case Hook::LoseDeviceUnknownResult:
-            case Hook::RefuseSubmission: return false;  // Vulkan's
+            case Hook::RefuseSubmission:
+            case Hook::LoseObservedEnd: return false;  // Vulkan's
         }
         return false;
     }
@@ -318,6 +320,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
             ++badFrees;
             return 0;
         }
+        if (lost) ++destroyedAfterLoss;
         liveBytes -= it->second.size;
         freed.emplace(it->second.size, std::make_pair(a.id, std::move(it->second.bytes)));
         live.erase(it);
@@ -384,6 +387,7 @@ struct TraceDevice::Backend final : detail::BackendImpl {
         if (const Serial h = held()) return h;
         detail::countDriver(detail::DriverOp::Released, detail::DriverClass::Texture);
         named(id, "unplaced texture");
+        if (lost) ++destroyedAfterLoss;
         --texturesLive;
         placed.erase(id);
         return 0;
@@ -663,6 +667,11 @@ void TraceDevice::watchDelivery(std::chrono::milliseconds bound, std::chrono::mi
 uint64_t TraceDevice::freesUnderLock() const {
     std::lock_guard<std::mutex> l(backend_->m);
     return backend_->freedUnderLock;
+}
+
+uint64_t TraceDevice::destroysAfterLoss() const {
+    std::lock_guard<std::mutex> l(backend_->m);
+    return backend_->destroyedAfterLoss;
 }
 
 uint64_t TraceDevice::nativeListsAlive() const {

@@ -387,6 +387,7 @@ public:
                                   // core's take check; not in testkit.h, a defect no real backend has)
         ThrowSubmission,          // the trace device: the next submit throws before taking its submission (a submit
                                   // that throws is a lost device; not in testkit.h)
+        LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.

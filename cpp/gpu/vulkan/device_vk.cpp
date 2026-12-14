@@ -442,6 +442,10 @@ public:
             case Hook::LoseDevice: armLoseDevice = VK_ERROR_DEVICE_LOST; return true;
             case Hook::LoseDeviceUnknownResult: armLoseDevice = VK_ERROR_UNKNOWN; return true;
             case Hook::RefuseSubmission: armRefuse = true; return true;
+            case Hook::LoseObservedEnd:  // only with the observer on: it is the one that would see it
+                if (!observerOn.load()) return false;
+                armObservedLoss = true;
+                return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::DropSubmission:
             case Hook::ThrowSubmission: return false;  // the trace device's
@@ -650,6 +654,7 @@ private:
     // It waits on the timeline alone (level-triggered: no wake can be lost between a submit and its wait), so submit
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
+    std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -2212,10 +2217,12 @@ void VkBackend::complete() {
         bool isLost, runLoss;
         {
             std::unique_lock<std::mutex> l(m);
-            cv.wait(l, [&] { return stopping || !flights.empty(); });
-            if (flights.empty()) return;
+            // A loss another thread published (the observer's, with nothing outstanding) wakes it too, and its routine
+            // runs before an empty queue lets the thread end.
+            cv.wait(l, [&] { return stopping || !flights.empty() || (lost && !lossRun); });
             runLoss = lost && !lossRun;
-            f = &flights.front();
+            if (!runLoss && flights.empty()) return;
+            if (!runLoss) f = &flights.front();
             isLost = lost;
         }
         if (runLoss) {
@@ -2310,7 +2317,8 @@ void VkBackend::observe() {
         wi.semaphoreCount = 1;
         wi.pSemaphores = &timeline;
         wi.pValues = &next;
-        const VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
+        VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
+        if (armObservedLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseObservedEnd
         if (r == VK_TIMEOUT) continue;
         if (r != VK_SUCCESS) {  // a lost device: published here, and the completion thread runs the loss routine
             {
