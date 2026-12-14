@@ -1224,6 +1224,7 @@ public:
     // After a loss, nothing native is freed or returned to a pool for reuse until teardown (gpu.h, Device::wait):
     // what is let go is parked on the retire list, held until teardown. Set under the lock before backendLost pumps.
     std::atomic<bool> lost_{false};
+    static constexpr const char* kLostAnswer = "the device was lost";
     void park(Retired r) {  // under the lock
         r.after = kHeldUntilTeardown;
         retired_.push_back(r);
@@ -3333,7 +3334,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     if (lost_.load()) {  // a lost device admits nothing, and nothing will come back to wait for
         Admission out;
         out.never = true;
-        out.what = "the device was lost";
+        out.what = kLostAnswer;
         return out;
     }
     inst.admissions.fetch_add(1, std::memory_order_relaxed);
@@ -3353,6 +3354,7 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
             out.never = !canComeBack(b);
+            if (lost_.load()) out.never = true, out.what = kLostAnswer;
             return counted(out);
         }
     }
@@ -3375,6 +3377,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
     DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked();
+    if (lost_.load()) {  // re-checked on every attempt: a loss while a chunk was made outside the lock lends nothing
+        out.never = true;
+        out.what = kLostAnswer;
+        return out;
+    }
     // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
     const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
                                r.readback ? framepool::chunkSize(r.readback) : 0,
@@ -3512,6 +3519,8 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
+        } else if (lost_.load()) {  // re-checked on a growth's retry too
+            refuse(kLostAnswer);
         } else {
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
@@ -4456,6 +4465,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             r->refusal_ = foreign(budget);
             return r;
         }
+        if (lost_.load()) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = kLostAnswer;
+            return r;
+        }
         if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
             r->state_ = RangeState::Refused;
             r->refusal_ = "range '" + r->label_ + "' has no bytes";
@@ -4474,7 +4488,13 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     Allocation a;
     const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
     DeviceLock l(m_);
-    if (ok) {
+    if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
+        retire({a});
+        b->credit(size);
+        r->charged = 0;
+        r->state_ = RangeState::Refused;
+        r->refusal_ = kLostAnswer;
+    } else if (ok) {
         r->alloc = a;
     } else {
         notePressure();
@@ -4501,6 +4521,11 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             r->refusal_ = foreign(budget);
             return r;
         }
+        if (lost_.load()) {
+            r->state_ = RangeState::Refused;
+            r->refusal_ = kLostAnswer;
+            return r;
+        }
         if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
             r->state_ = RangeState::Refused;
             r->refusal_ = "texture '" + r->label_ + "' has no bytes";
@@ -4519,7 +4544,13 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     const bool ok = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
     const TableIndex index = ok ? backend_->tableEntry(a) : kNoTableIndex;
     DeviceLock l(m_);
-    if (ok) {
+    if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
+        retire({a, 0, index});
+        b->credit(size);
+        r->charged = 0;
+        r->state_ = RangeState::Refused;
+        r->refusal_ = kLostAnswer;
+    } else if (ok) {
         r->alloc = a;
         r->index_ = index;
     } else {
@@ -4556,7 +4587,15 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     Deferred d;
     {
         DeviceLock l(m_);
-        if (ok) {
+        if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
+            a.kind = MemKind::Staging;
+            stagingHeld_ += size, ++stagingMade_;
+            Retired x{a};
+            x.staging = true;
+            park(x);
+            resident_->credit(s->charged);
+            s->charged = 0;
+        } else if (ok) {
             a.kind = MemKind::Staging;
             s->alloc = a;
             stagingHeld_ += size, ++stagingMade_;
@@ -4618,12 +4657,12 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         made.push_back(a);
     }
     DeviceLock l(m_);
-    if (made.size() != p->comps_.size()) {
-        for (const Allocation& a : made) freeAlloc(a);
-        notePressure();
+    if (made.size() != p->comps_.size() || lost_.load()) {
+        for (const Allocation& a : made) freeAlloc(a);  // parked after a loss
+        if (!lost_.load()) notePressure();
         b->credit(total);
         p->state_ = ProductState::Refused;
-        p->refusal_ = "refused by the device";
+        p->refusal_ = lost_.load() ? kLostAnswer : "refused by the device";
         return p;
     }
     for (size_t i = 0; i < made.size(); ++i) {
@@ -4647,6 +4686,11 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     if (!b) {
         p->state_ = ProductState::Refused;
         p->refusal_ = foreign(budget);
+        return false;
+    }
+    if (lost_.load()) {
+        p->state_ = ProductState::Refused;
+        p->refusal_ = kLostAnswer;
         return false;
     }
     // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
@@ -4769,7 +4813,10 @@ void DeviceImpl::backendLost(const std::string& what) {
     RoleScope role_(Role::Delivering);
     {
         DeviceLock l(m_);
-        lost_.store(true);  // before the pump: what its deliveries let go is parked
+        // Before the pump: what its deliveries let go is parked. On the first loss every waiter for room already
+        // registered is woken (run as this hold unlocks): nothing it waits for can come back, and its retry answers lost.
+        if (!lost_.exchange(true))
+            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;
