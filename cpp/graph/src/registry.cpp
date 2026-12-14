@@ -139,6 +139,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   for (const auto& port : i.forms.inputs)
     for (const std::string& f : port)
       if (!form(f)) return fail(error, who + " reads form '" + f + "', which is not registered");
+  for (std::size_t p = 0; p < i.forms.inputs.size(); ++p)
+    if (k.inputs[p].structure == Structure::Records)
+      for (const std::string& f : i.forms.inputs[p])
+        if (!bytes_only(*form(f)))
+          return fail(error, who + " reads form '" + f + "' on port '" + k.inputs[p].name +
+                                 "', which reads Records: a table is stored in byte components only");
   for (const auto& xp : implementations_)
     if (const Implementation& x = *xp; x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
       return fail(error, who + " declares other forms than '" + x.id + "', a member of its identity group '" +
