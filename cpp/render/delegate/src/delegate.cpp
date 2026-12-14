@@ -191,6 +191,10 @@ frame::FrameOutput RenderDelegate::finish(frame::Ticket ticket) { return rendere
 
 frame::CpuFrame RenderDelegate::read(const frame::FrameOutput& output) { return renderer_->read(output); }
 
+std::vector<std::uint32_t> RenderDelegate::read_entities(const frame::FrameOutput& output, std::span<const std::uint64_t> pixels) {
+  return renderer_->read_entities(output, pixels);
+}
+
 // ------------------------------------------------------------------ render_frames
 
 RenderStats render_frames(RenderDelegate& delegate, const PackageFrames& package, std::span<const std::int64_t> frames,

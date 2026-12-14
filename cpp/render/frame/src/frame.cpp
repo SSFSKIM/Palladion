@@ -344,6 +344,30 @@ struct FrameRenderer::Impl {
     return b;
   }
 
+  void ensure_entity_readback(uint64_t bytes) {
+    if (read_entity && read_entity->desc.size >= bytes) return;
+    if (read_entity) dev.destroy(read_entity);
+    read_entity = nullptr;
+    read_entity = buffer(bytes, kBufReadback | kBufCopyDst, "frame.read.entity");
+  }
+
+  void finish_read(CommandEncoder* enc, const FrameOutput& o) {
+    const SubmitSerial copy = dev.submit(enc);
+    try {
+      dev.wait(copy);
+    } catch (const rhi::SubmissionFailed& e) {
+      submission_failed("FrameRenderer::read's copy", e);
+    }
+    // The bytes copied are those of the last frame submitted on the output's slot, finished or not (a stale output
+    // reads its replacement): the window (finish) closes at that frame's serial; the copy's own outcome is wait's.
+    SubmitSerial through = copy;
+    for (const Slot& s : slot)
+      if (s.target == o.target) through = s.serial;
+    if (dev.failedBetween(made, through))
+      frame_failed("FrameRenderer::read: a submission on the device failed since the renderer was made, at or before the "
+                   "output's slot's last frame; make a new renderer");
+  }
+
   void destroy_all() {
     for (Slot& s : slot) {
       for (BindGroup* g : s.groups) dev.destroy(g);
@@ -778,6 +802,34 @@ FrameOutput FrameRenderer::finish(Ticket t) {
   return o;
 }
 
+std::vector<uint32_t> FrameRenderer::read_entities(const FrameOutput& o, std::span<const uint64_t> pixels) {
+  if (!o.entity) throw std::invalid_argument("FrameRenderer: pick requires entity IDs");
+  const uint64_t count = uint64_t(o.width) * o.height;
+  for (uint64_t p : pixels)
+    if (p >= count) throw std::out_of_range("FrameRenderer: pick outside the frame");
+  if (pixels.empty()) return {};
+
+  // Bound the number of copy commands for a box sweep. Only the ID plane ever crosses to the CPU.
+  constexpr size_t kMaxPointCopies = 64;
+  const bool sparse = pixels.size() <= kMaxPointCopies && pixels.size() < count;
+  Impl& I = *impl_;
+  I.ensure_entity_readback((sparse ? pixels.size() : count) * sizeof(uint32_t));
+  CommandEncoder* enc = I.dev.beginCommands();
+  if (sparse) {
+    for (size_t i = 0; i < pixels.size(); ++i)
+      enc->copyBufferToBuffer(o.entity, pixels[i] * 4, I.read_entity, i * 4, 4);
+  } else {
+    enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, count * 4);
+  }
+  I.finish_read(enc, o);
+  const auto* ids = static_cast<const uint32_t*>(I.dev.mapRead(I.read_entity));
+  if (!ids) frame_failed("FrameRenderer::read_entities: refused entity readback; make a new renderer");
+  std::vector<uint32_t> result;
+  result.reserve(pixels.size());
+  for (size_t i = 0; i < pixels.size(); ++i) result.push_back(ids[sparse ? i : pixels[i]]);
+  return result;
+}
+
 CpuFrame FrameRenderer::read(const FrameOutput& o) {
   Impl& I = *impl_;
   const uint32_t row = (o.width * 4 + 255) / 256 * 256;
@@ -787,28 +839,11 @@ CpuFrame FrameRenderer::read(const FrameOutput& o) {
     I.read_rgba = nullptr;
     I.read_rgba = I.buffer(rgba_bytes, kBufReadback | kBufCopyDst, "frame.read.rgba");
   }
-  if (o.entity && (!I.read_entity || I.read_entity->desc.size < entity_bytes)) {
-    if (I.read_entity) I.dev.destroy(I.read_entity);
-    I.read_entity = nullptr;
-    I.read_entity = I.buffer(entity_bytes, kBufReadback | kBufCopyDst, "frame.read.entity");
-  }
+  if (o.entity) I.ensure_entity_readback(entity_bytes);
   CommandEncoder* enc = I.dev.beginCommands();
   enc->copyTextureToBuffer(o.target, I.read_rgba, 0, row);
   if (o.entity) enc->copyBufferToBuffer(o.entity, 0, I.read_entity, 0, entity_bytes);
-  const SubmitSerial copy = I.dev.submit(enc);
-  try {
-    I.dev.wait(copy);
-  } catch (const rhi::SubmissionFailed& e) {
-    submission_failed("FrameRenderer::read's copy", e);
-  }
-  // The bytes copied are those of the last frame submitted on the output's slot, finished or not (a stale output
-  // reads its replacement): the window (finish) closes at that frame's serial; the copy's own outcome is wait's.
-  SubmitSerial through = copy;
-  for (const Impl::Slot& s : I.slot)
-    if (s.target == o.target) through = s.serial;
-  if (I.dev.failedBetween(I.made, through))
-    frame_failed("FrameRenderer::read: a submission on the device failed since the renderer was made, at or before the "
-                 "output's slot's last frame; make a new renderer");
+  I.finish_read(enc, o);
   CpuFrame f;
   f.width = o.width;
   f.height = o.height;

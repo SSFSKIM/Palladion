@@ -1627,6 +1627,14 @@ TEST_P(FrameGpuTest, AFailureAnywhereOnTheDeviceSinceTheRendererWasMadeSpendsIt)
     EXPECT_TRUE(failed && nested) << "read() returned bytes its failed copy wrote";
     EXPECT_TRUE(frame_failed([&] { r.render(input(a)); }).first) << "the frame after a failed read()";
   }
+  {  // A pick must not return IDs from a failed transfer.
+    fr::FrameRenderer r(dev, resolve(a.preset, dev.caps()), options(1));
+    const fr::FrameOutput out = r.render(input(a));
+    hook::failSubmission(dev, dev.lastSubmitted() + 1);
+    const uint64_t points[] = {0};
+    const auto [failed, nested] = frame_failed([&] { r.read_entities(out, points); });
+    EXPECT_TRUE(failed && nested);
+  }
   {  // finish's re-render after a pool overflow, a submission later than the frame's own
     fr::FrameOptions o = options(1);
     o.limits.initial_nodes = 1000;
@@ -2590,7 +2598,11 @@ class FailingDevice final : public rhi::Device {
   bool failedBetween(rhi::SubmitSerial a, rhi::SubmitSerial b) override { return d_.failedBetween(a, b); }
   rhi::SubmitSerial lastSubmitted() const override { return d_.lastSubmitted(); }
   void notifyCompleted(rhi::SubmitSerial s, std::function<void(rhi::SubmitOutcome)> fn) override { d_.notifyCompleted(s, std::move(fn)); }
-  const void* mapRead(rhi::Buffer* b) override { return d_.mapRead(b); }
+  std::vector<uint64_t> mapped_sizes;
+  const void* mapRead(rhi::Buffer* b) override {
+    mapped_sizes.push_back(b->desc.size);
+    return d_.mapRead(b);
+  }
   bool readTimestamps(rhi::SubmitSerial s, std::span<uint64_t> ns) override {
     return read_timestamps ? read_timestamps(d_, s, ns) : d_.readTimestamps(s, ns);
   }
@@ -2601,6 +2613,35 @@ class FailingDevice final : public rhi::Device {
  private:
   rhi::Device& d_;
 };
+
+TEST_P(FrameGpuTest, PickReadbackIsBoundedAndPreservesOrder) {
+  const cf::Built scene = stress(331, 197);
+  FailingDevice dev(*dev_);
+  fr::FrameRenderer r(dev, resolve(scene.preset, dev.caps()), options());
+  const auto out = r.render(input(scene));
+  const uint64_t count = uint64_t(out.width) * out.height;
+  const uint64_t points[] = {count - 1, 0, count / 2, 0};
+  dev.mapped_sizes.clear();
+  const auto picks = r.read_entities(out, points);
+  EXPECT_EQ(dev.mapped_sizes, (std::vector<uint64_t>{sizeof(uint32_t) * 4}));
+  const auto all = r.read(out);
+  ASSERT_EQ(picks.size(), std::size(points));
+  for (size_t i = 0; i < picks.size(); ++i) EXPECT_EQ(picks[i], all.entity.at(points[i]));
+  dev.mapped_sizes.clear();
+  std::vector<uint64_t> sweep;
+  for (uint64_t i = 0; i < count; i += 17) sweep.push_back(count - 1 - i);
+  const auto many = r.read_entities(out, sweep);
+  EXPECT_EQ(dev.mapped_sizes.size(), 1u);
+  ASSERT_EQ(many.size(), sweep.size());
+  for (size_t i = 0; i < many.size(); ++i) ASSERT_EQ(many[i], all.entity.at(sweep[i]));
+  EXPECT_EQ(r.read_entities(out, points), picks);
+  const auto before = dev.lastSubmitted();
+  EXPECT_TRUE(r.read_entities(out, {}).empty());
+  EXPECT_THROW(r.read_entities(out, std::span(&count, 1)), std::out_of_range);
+  EXPECT_EQ(dev.lastSubmitted(), before);
+  const auto colour_only = r.render(input(scene, false));
+  EXPECT_THROW(r.read_entities(colour_only, points), std::invalid_argument);
+}
 
 // A refused frame records nothing (every limit is checked before the first command): the device's
 // passes and the slot's Y5 (the overlay's records, in the slot's buffers) stay as the last frame left
