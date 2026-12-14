@@ -50,8 +50,8 @@ def suspenders(compiler, node, prop=None) -> list:
         return []
     from .updaters import WAITING, _node_name
 
-    raise WAITING["suspenders"](f"which items suspend {_node_name(node)} and over what span waits for V3's "
-                                "Compiler.suspenders (AD7)")
+    raise WAITING["suspenders"](f"this compile has no read of which items suspend {_node_name(node)} and over "
+                                "what span (Compiler.suspenders)")
 
 
 def suspension_spans(compiler, node, prop=None) -> list:
@@ -69,9 +69,9 @@ def suspension_spans(compiler, node, prop=None) -> list:
         return []
     from .updaters import WAITING, _node_name
 
-    raise WAITING["suspension_spans"](f"the spans over which Manim's suspension holds {_node_name(node)}, which "
-                                      f"its step clip of {prop} is split around, wait for V3's "
-                                      "Compiler.suspension_spans (AD7)")
+    raise WAITING["suspension_spans"](f"this compile has no read of the spans over which Manim's suspension holds "
+                                      f"{_node_name(node)}, which its step clip of {prop} is split around "
+                                      "(Compiler.suspension_spans)")
 
 
 def suspended(compiler, item) -> list:
@@ -84,8 +84,8 @@ def suspended(compiler, item) -> list:
         return list(read(item))
     from .updaters import WAITING, _play, _where
 
-    raise WAITING["suspended"](f"which nodes {_play(item)} at {_where(item.site)} suspends waits for V3's "
-                               "Compiler.suspended (AD7)")
+    raise WAITING["suspended"](f"this compile has no read of which nodes {_play(item)} at {_where(item.site)} "
+                               "suspends (Compiler.suspended)")
 
 
 # The scene-list model's read: V3's types (`palladion.timeline.listpresence`). `Edge.child` is
@@ -102,8 +102,8 @@ def on_lists(compiler, handle) -> OnLists:
         return read(handle)
     from .updaters import WAITING
 
-    raise WAITING["on_lists"](f"where {handle!r} is on Manim's scene lists waits for V3's Compiler.on_lists, a "
-                              "read of its scene-list model")
+    raise WAITING["on_lists"](f"this compile has no read of where {handle!r} is on Manim's scene lists "
+                              "(Compiler.on_lists, a read of its scene-list model)")
 
 
 def _named_by_any(compiler, node) -> bool:
