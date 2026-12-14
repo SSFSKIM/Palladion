@@ -5,9 +5,29 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/today.h"
 #include "palladion/render/regions/composite.h"
+#include "palladion/render/regions/overlay_form.h"
 
 namespace palladion::render::regions {
 namespace {
+
+TEST(Composite, OverlayProducerCanRegisterFirstButCannotRedefineTheLayout) {
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  graph::register_engine_forms(r);
+  ensure_overlay_form(r);
+  const auto* original = r.form(kOverlay);
+  ASSERT_NE(original, nullptr);
+  ASSERT_NO_THROW(register_composite(r));
+  ASSERT_NO_THROW(ensure_overlay_form(r));
+  EXPECT_EQ(r.form(kOverlay), original);
+
+  graph::Registry other;
+  auto incompatible = *original;
+  incompatible.components.at(0).record_bytes = 8;
+  ASSERT_TRUE(other.add_form(incompatible));
+  EXPECT_THROW(ensure_overlay_form(other), std::logic_error);
+  EXPECT_EQ(*other.form(kOverlay), incompatible);
+}
 
 TEST(Composite, UnknownViewOnlyRejectedForSceneReferredContent) {
   schema::PresetSettingsT p;

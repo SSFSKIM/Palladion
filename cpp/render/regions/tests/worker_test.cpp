@@ -14,6 +14,7 @@ void expect_lease(tier0::StripBuilder* strips, view3d::ShapeCache* shapes) {
   WorkerLease lease;
   EXPECT_EQ(lease.strips(), strips);
   EXPECT_EQ(lease.shapes(), shapes);
+  EXPECT_EQ(lease.paths(), nullptr);
 }
 
 TEST(WorkerLease, NeighbourOrRetryUsesOnlyTheExecutingWorkersBuilders) {
@@ -21,11 +22,14 @@ TEST(WorkerLease, NeighbourOrRetryUsesOnlyTheExecutingWorkersBuilders) {
   tier0::StripBuilder strips(pool);
   view3d::ShapeCache shapes;
   expect_lease(nullptr, nullptr);
+  // An opaque identity, never dereferenced: this reader does not link overlay2d.
+  auto* paths = reinterpret_cast<overlay2d::PathCache*>(&strips);
   {
-    WorkerScope invocation(&strips, &shapes);
+    WorkerScope invocation(&strips, &shapes, paths);
     WorkerLease original;
     EXPECT_EQ(original.strips(), &strips);
     EXPECT_EQ(original.shapes(), &shapes);
+    EXPECT_EQ(original.paths(), paths);
     std::jthread retry([&] {
       expect_lease(nullptr, nullptr);
       tier0::ThreadPool other_pool(1);
