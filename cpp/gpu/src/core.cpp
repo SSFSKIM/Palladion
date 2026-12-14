@@ -1421,7 +1421,9 @@ public:
         Need n;
         n.why = why, n.bytes = bytes;
         // Raised to the live bytes now, at registration under the lock: memory another call's driver made before this
-        // attempt's samples but counted only since is in the bound (its release then answers this wait).
+        // attempt's samples but counted only since is in the bound (its release then answers this wait). The ratchet: called
+        // again only when live falls strictly below this bound, which counts the attempt's own rollback out, so a
+        // rollback-only exchange ends (the pressure world's rollback-only count checks it).
         const uint64_t live = std::max(at.live, liveNow());
         n.device = live > own ? live - own : 0;
         n.credits = at.credits;
@@ -3809,7 +3811,7 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     for (int k = 0; k < 4; ++k) n.parts[k] = parts[k];
     for (const auto& sf : r.surfaces)
         if (sf) n.surfaces.push_back(std::static_pointer_cast<SurfaceImpl>(sf));
-    const uint64_t live = std::max(at.live, liveNow());  // as creationTicket: raised to now, under the lock
+    const uint64_t live = std::max(at.live, liveNow());  // as creationTicket: raised to now, under the lock; the ratchet
     n.device = live > own ? live - own : 0;
     return n;
 }
