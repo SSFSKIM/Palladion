@@ -801,7 +801,7 @@ def _trail_scene(edit, *, parent=None):
     span = s.beat(0.5)
     s.timeline = span
     a = P.Line(P.LEFT, P.RIGHT)
-    owner = parent(a) if parent is not None else None
+    owner = parent(a) if parent is not None else None  # the node above the line's
 
     def read():
         return a.live.get_end()
@@ -815,7 +815,7 @@ def _trail_scene(edit, *, parent=None):
         return 1
 
     s.add(StepTrail(t, t, resolver=resolver))  # written before the line: its resolver runs first
-    s.add((owner if owner is not None else a).node, d.node)
+    s.add(owner if owner is not None else a.node, d.node)
     return s, read
 
 
@@ -856,16 +856,22 @@ def test_a_dash_added_after_the_proof_is_refused_from_the_bytes() -> None:
 
 
 def _warp_owner(owner, span):
-    owner.node.warp(lambda p, x, y: (x, y + 0.2 * p * x), during=span)
+    owner.warp(lambda p, x, y: (x, y + 0.2 * p * x), during=span)
 
 
 def _trim_owner(owner, span):
-    owner.node.tween("trim_end", to=0.5, during=span)
+    owner.tween("trim_end", to=0.5, during=span)
+
+
+def _group_of(a):
+    from palladion.core import Group as CoreGroup
+
+    return CoreGroup().add(a.node)
 
 
 @pytest.mark.parametrize("parent, edit, what", [
-    (lambda a: P.VGroup(a), _warp_owner, "the VGroup above it has a track of its geometry written"),
-    (lambda a: P.Line(P.DOWN, P.UP).add(a), _trim_owner, "the Line above it has a track of its trim_end written"),
+    (_group_of, _warp_owner, "the Group above it has a track of its geometry written"),
+    (lambda a: P.Line(P.DOWN, P.UP).add(a).node, _trim_owner, "the Line above it has a track of its trim_end written"),
 ], ids=["warp on a group", "trim on a path"])
 def test_a_geometry_track_on_the_parent_added_after_the_proof_is_refused(parent, edit, what) -> None:
     s, read = _trail_scene(lambda a, owner, span: edit(owner, span), parent=parent)
@@ -884,18 +890,18 @@ def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_i
     span = s.beat(1.0)
     s.timeline = span
     a = P.Line(P.LEFT, P.RIGHT, key="line")
-    g = P.VGroup(a)
+    g = _group_of(a)
     d = P.Dot(key="dot").move_to(a.live.get_end())
     t = Tracker()
     t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
 
     def resolver(fps):
-        g.node.tween("translation", to=(1.0, 0.5, 0.0), during=span)
-        g.node.tween("angle", to=1.0, during=span)
+        g.tween("translation", to=(1.0, 0.5, 0.0), during=span)
+        g.tween("angle", to=1.0, during=span)
         return 1
 
     s.add(StepTrail(t, t, resolver=resolver))
-    s.add(g.node, d.node)
+    s.add(g, d.node)
     ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
     assert len(ev.frames) >= 10
     moved = False
