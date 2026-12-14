@@ -1,0 +1,273 @@
+// The model that checks the scheduler core (the plan's S1 and M1): the real core driven event by event against a model
+// of the layer and the sinks written from their contracts (gpu.h; the sink interface, sink.h), not against the trace
+// device. A world runs every sequence of its actions to a stated depth, each state judged by the invariants after every
+// step, and its final states (nothing left to do but inject) by progress and no leak.
+//
+// What one action of the model is: one step of the core (one event), one effect executed (the scheduler's in order, the
+// pool's in any order, a stream's in order), the delivery of the oldest submission's hooks, the final completion of the
+// oldest delivered one, an injected incident, a consumer's release, an external revocation. Two effects park between two
+// actions: a prepare after its stream spans were given (begun, not ended) and a submit between its grant and its
+// submit (emitted, not executed).
+//
+// What the model cannot see (stated with every run): two threads inside one core step (the core has one thread by
+// construction; the posting of events is what the thread-sanitizer runs cover); the layer's internals beyond its stated
+// contract; a driver that orders wrongly; a real encoder beyond the modelled acknowledgment; fragmentation beyond the
+// modelled arena rule (a growth that fits in aggregate whose bind is refused); histories longer than its depth.
+#pragma once
+
+#include <cstdint>
+#include <deque>
+#include <functional>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+#include "palladion/render/loop/core.h"
+
+namespace palladion::render::loop::model {
+
+// What one unit of a position's work is in the world: its bytes, segments and GPU estimate, and whether its first try
+// overflows (judged at its last segment with `demand`, the capacity a retry needs).
+struct UnitPlan {
+  std::uint64_t bytes = 1;
+  std::uint32_t segments = 1;
+  std::uint64_t estimate = 1;
+  bool overflow = false;
+  std::uint64_t demand = 0;
+  std::uint64_t carryGrowth = 0;  // a carried retry's growth (its kept slots stay): 0 is demand - bytes
+};
+
+struct PositionPlan {
+  UnitPlan frame;                  // the frame's own unit
+  std::vector<Key> reads;          // products it reads: produced in its own instance when the resolver says Publish
+  std::vector<RangeNeed> ranges;   // resident ranges it pins
+  bool refuseBeforeRecordOnce = false;  // its first prepare is refused (short of its reservation)
+  bool bindRefusedAfterGrowth = false;  // a growth granted in aggregate whose bind is refused (no arena of the kind)
+};
+
+enum class Consumer : std::uint8_t { Eager, Withhold, Never };
+
+struct JobPlan {
+  JobSpec spec;
+  std::vector<PositionPlan> positions;
+  Consumer consumer = Consumer::Eager;
+};
+
+struct WorldConfig {
+  std::string name;
+  Config core;
+  std::vector<JobPlan> jobs;
+  std::map<Key, UnitPlan> products;  // the producer unit of each product key
+  // Injections, each at most its count over a run.
+  std::uint32_t submissionFaults = 0;  // a device verdict counted against a submission before its hooks are delivered
+  std::uint32_t lateFaults = 0;        // counted after its hooks, before its final completion
+  std::uint32_t recordingErrors = 0;   // raised while a recording is live with segments not yet submitted
+  std::uint32_t idleErrors = 0;        // with nothing live or outstanding: the next submission carries it
+  std::uint32_t earlyRooms = 0;        // a room waiter called inside whenRoom (a ticket the layer no longer keeps)
+  std::uint32_t revokes = 0;           // external revocations (another stream's winner)
+  std::uint32_t cancels = 0;           // attempts discarded and their positions produced again
+  std::uint32_t uncommittableCopies = 0;  // a Staged::commit() that finds nothing to commit
+  bool effectsReadMark = true;         // effects skip a revoked attempt's work (an economy: safety must not need it)
+  bool impossibleAllowed = false;      // a job may fail by name as impossible
+  bool drainFailAllowed = false;       // a job may fail by name when its consumer never releases
+  std::uint32_t maxDepth = 400;
+  std::uint64_t maxStates = 4'000'000;
+};
+
+struct Action {
+  enum class Kind : std::uint8_t {
+    CoreStep, Sched, SchedEarlyRoom, Pool, PoolEnd, Stream, Deliver, Finalize, InjectSubmission, InjectLate,
+    InjectRecording, InjectIdle, ConsumerRelease, Revoke, CancelAttempt,
+  };
+  Kind kind = Kind::CoreStep;
+  std::uint32_t index = 0;
+};
+const char* name(Action::Kind);
+
+// What a run saw (a named case's witness that its interleaving was reached).
+struct Witness {
+  std::uint64_t gateRefusals = 0, staleRefusals = 0, stopRefusals = 0, earlyRooms = 0, growBeforeReturn = 0,
+                bindRefusals = 0, prepareRefusals = 0, takeovers = 0, abandoned = 0, colds = 0, revocations = 0,
+                drains = 0, drainFailures = 0, flushes = 0, debtCarriedByOther = 0, trustWithheld = 0, packs = 0,
+                packRejections = 0, idleSettled = 0, failClosed = 0, countBeforeDelivery = 0, parkedPrepares = 0,
+                parkedSubmits = 0, retries = 0, commits = 0, failedJobs = 0, completedJobs = 0, readerWaits = 0,
+                transferCopies = 0, uncommittedCopies = 0, refusedCarriers = 0, revokedWhilePreparing = 0,
+                revokedAfterGrant = 0, cancelledButCommitted = 0, lateVerdicts = 0, mappedFallbacks = 0;
+  std::set<std::string> ends;  // every distinct final outcome
+  void merge(const Witness& o);
+};
+
+struct Result {
+  bool ok = true;
+  std::string violation;  // the invariant that broke, with the trace
+  std::uint64_t states = 0, unique = 0, finals = 0, maxDepth = 0;  // states: transitions taken
+  bool complete = false;  // the reachable space closed within the depth and state bounds
+  Witness witness;
+};
+
+class World {
+ public:
+  explicit World(const WorldConfig& config);
+
+  std::vector<Action> actions(const Core& core) const;
+  void apply(Core& core, const Action& a);
+  // The invariants after a step: "" or the name of the broken one with what broke it.
+  std::string check(const Core& core) const;
+  // Progress and no leak, at a final state (nothing left but injections).
+  std::string checkFinal(const Core& core) const;
+  bool final(const Core& core) const;
+  void digest(std::vector<std::uint64_t>& w) const;
+  const Witness& witness() const { return witness_; }
+  std::string describe(const Core& core) const;  // the state, for a violation's report
+
+  // ---- The model's state (public for the cases' filters) ----
+  struct Frame {
+    AttemptId att = 0;
+    std::uint64_t bytes = 0;
+    bool released = false, finished = false, fragmented = false;
+    std::uint32_t liveRecs = 0;
+    std::uint64_t order = 0;
+    Req growReq = 0;  // a growth waiting
+    std::uint64_t growBytes = 0;
+  };
+  struct Rec {
+    AttemptId att = 0;
+    std::uint32_t unit = 0, round = 0;
+    FrameId frame = 0;
+    std::uint32_t segments = 1, submitted = 0, delivered = 0;
+    enum class State : std::uint8_t { Recording, Submitted, Done, Refused, Dropped } state = State::Recording;
+    std::uint32_t pendingErrors = 0;  // counted, not yet delivered
+    bool failed = false;              // a segment failed or was rejected: the rest are Invalidated
+    std::optional<Key> publishes;
+    std::uint64_t gen = 0;
+    std::vector<std::pair<Key, std::uint64_t>> reads;
+    bool overflow = false;
+    std::uint64_t demand = 0;
+    std::int32_t surface = -1;
+    std::uint32_t stream = 0;
+    bool doneSent = false;
+  };
+  struct Seg {
+    std::uint32_t rec = 0, segment = 0;
+  };
+  struct Sub {
+    Serial serial = 0;
+    std::vector<Seg> segs;
+    std::vector<Req> copies;
+    std::uint32_t errors = 0;  // counted against it
+    bool hooks = false, final = false, rejected = false;
+    Outcome outcome = Outcome::Completed;
+    std::set<JobId> jobs;
+    std::set<AttemptId> atts;
+    std::uint64_t estimate = 0;  // the master estimates it carries (truth for the credit check)
+  };
+  struct Product {
+    enum class State : std::uint8_t { Empty, Producing, Complete, Failed } state = State::Empty;
+    Serial by = 0;
+    bool tainted = false;  // truth: a serial that produced it did not end clean
+  };
+  struct Surface {
+    enum class State : std::uint8_t { Free, Bound, Finished, Consumer } state = State::Free;
+    AttemptId att = 0;
+    Serial by = 0;
+  };
+  struct Range {
+    bool allocated = false, staged = false, published = false, failed = false, tainted = false;
+    std::uint64_t bytes = 0, staging = 0;
+    Req copy = 0;
+    Serial carrier = 0;
+    bool queued = false;
+  };
+  struct Incident {
+    std::set<JobId> owners;       // truth
+    std::set<AttemptId> atts;     // the attempts it reaches
+    std::uint64_t countedAt = 0;  // the step it was counted at
+    bool idle = false, carried = false;
+  };
+  struct Inst {  // what the world instantiated for an attempt's round
+    std::vector<std::optional<Key>> publishes;
+    std::vector<UnitPlan> plans;
+    std::vector<std::int32_t> continues;
+    std::vector<std::pair<Key, std::uint64_t>> reads;  // the frame unit's reads (external and own)
+    std::vector<bool> external;                        // per read: produced in another instance
+  };
+  struct Guard {
+    bool stopped = false;
+    std::map<std::uint64_t, AttemptId> current;  // position key -> attempt
+    std::set<AttemptId> cancelled;
+    std::set<std::uint64_t> committed;
+  };
+  struct Commit {
+    JobId job = 0;
+    std::uint32_t stream = 0, pos = 0;
+    AttemptId att = 0;
+    std::uint64_t step = 0;
+  };
+
+  WorldConfig cfg;
+  std::uint64_t steps = 0;
+  std::deque<Event> events;
+  std::vector<Effect> sched, pool;
+  std::vector<std::vector<Effect>> streamQ;
+  std::vector<Effect> preparing;  // prepares begun, not ended (their stream spans given)
+  std::map<FrameId, Frame> frames;
+  FrameId nextFrame = 0;
+  std::uint64_t frameUsed = 0;
+  std::vector<Req> roomWaiters;      // frame-budget admissions waiting
+  std::vector<Req> residentWaiters;  // allocations and stagings waiting
+  std::vector<Rec> recs;
+  std::vector<Sub> subs;  // by serial - 1
+  std::map<std::pair<Key, std::uint64_t>, Product> products;
+  std::vector<std::vector<Surface>> surfaces;  // per stream
+  std::map<RangeId, Range> ranges;
+  std::uint64_t residentUsed = 0;
+  std::vector<Req> queuedCopies;
+  std::map<Req, std::uint64_t> copyEstimates;
+  std::uint64_t errorCount = 0, injected = 0;
+  std::uint32_t idlePending = 0;  // idle errors the next non-mark submission carries
+  std::vector<Incident> incidents;
+  std::map<JobId, Guard> guards;
+  std::uint64_t attributed = 0;
+  std::vector<Commit> commits;
+  std::map<AttemptId, Inst> insts;  // the latest round's
+  std::map<AttemptId, std::uint32_t> roundsOf;
+  std::set<AttemptId> refusedOnce;  // positions whose first prepare was refused (by position key)
+  std::set<std::uint64_t> refusedPositions;
+  std::set<AttemptId> holdsDiscarded;
+  std::vector<std::pair<Req, Serial>> markTrusts;  // onComplete(mark()) waiting: the mark's serial
+  std::uint32_t usedSubmissionFaults = 0, usedLateFaults = 0, usedRecordingErrors = 0, usedIdle = 0, usedEarly = 0,
+                usedRevokes = 0, usedCancels = 0, usedUncommittable = 0;
+  bool eagerGuards = true;  // guard writes run with their step when no commit is queued (they commute otherwise)
+  std::string violation;  // set by apply for a breach seen at its moment (an effect on a released frame, ...)
+  Witness witness_;
+
+ private:
+  void post(Event e);
+  void absorb(std::vector<Effect>& out);
+  void execSched(Core& core, const Effect& e, bool earlyRoom);
+  void applyGuard(const Effect& e);
+  void execPool(Core& core, const Effect& e);
+  void endPrepare(Core& core, const Effect& e);
+  void execStream(Core& core, const Effect& e);
+  void deliver(Core& core);
+  void finalize(Core& core);
+  void finishFrame(FrameId f);
+  void memoryReturned();
+  void residentReturned();
+  bool liveAnything() const;
+  void fireMarks();
+  const JobPlan& jobPlan(JobId j) const;
+  const PositionPlan& positionPlan(JobId j, std::uint32_t pos) const;
+  std::uint32_t streamOfJob(JobId j) const;
+};
+
+// Runs every sequence of the world's actions to its depth (depth-first, each state expanded once at its smallest depth
+// seen), checking the invariants after every step and progress and no leak at every final state.
+Result explore(const WorldConfig& config);
+
+// The trace of one violating run: the actions from the start.
+std::string replay(const WorldConfig& config, const std::vector<Action>& trace);
+
+}  // namespace palladion::render::loop::model

@@ -1,0 +1,523 @@
+// The model's worlds (M1): the scheduler core driven exhaustively, judged by the invariants after every step, with the
+// plan's named cases and its mutants. Each case states its world, the witness that shows its interleaving was reached,
+// and the end states it reached (each job's failure, "none" for a job whose every position committed); each mutant
+// names the check that turns red.
+//
+// What the model cannot see (stated with every run): two threads inside one core step (the core has one thread by
+// construction; the posting of events is what the thread-sanitizer runs cover); the layer's internals beyond its
+// stated contract; a driver that orders wrongly; a real encoder beyond the modelled acknowledgment; fragmentation
+// beyond the modelled arena rule; histories longer than its depth.
+#include <gtest/gtest.h>
+
+#include <cstdio>
+#include <cstdlib>
+#include <string>
+
+#include "model.h"
+
+namespace palladion::render::loop::model {
+namespace {
+
+constexpr Key kK = 7;  // a product key
+
+JobPlan job(JobId id, std::uint32_t positions, std::uint64_t bytes = 1, std::uint32_t ring = 0,
+            std::uint32_t window = 2) {
+  JobPlan j;
+  j.spec.id = id;
+  j.spec.cls = Class::Master;
+  j.spec.window = window;
+  j.spec.streams.push_back(StreamSpec{positions, ring});
+  for (std::uint32_t p = 0; p < positions; ++p) {
+    PositionPlan pp;
+    pp.frame.bytes = bytes;
+    j.positions.push_back(pp);
+  }
+  return j;
+}
+
+// The state bound: PLD_LOOP_MODEL_STATES raises it for the long runs (the report names the bound of every run).
+std::uint64_t stateBound() {
+  const char* v = std::getenv("PLD_LOOP_MODEL_STATES");
+  return v ? std::strtoull(v, nullptr, 10) : 4'000'000;
+}
+
+WorldConfig world(std::string name, std::uint64_t frameLimit) {
+  WorldConfig w;
+  w.maxStates = stateBound();
+  w.name = std::move(name);
+  w.core.frameLimit = frameLimit;
+  w.core.residentLimit = 8;
+  w.core.tq = 4;
+  return w;
+}
+
+// Runs a world and reports it: its states, depth, whether the space closed, its end states.
+Result run(const WorldConfig& w) {
+  Result r = explore(w);
+  std::printf("[model] %-34s states %8llu transitions %9llu finals %6llu depth %4llu %s  ends:", w.name.c_str(),
+              static_cast<unsigned long long>(r.unique), static_cast<unsigned long long>(r.states),
+              static_cast<unsigned long long>(r.finals), static_cast<unsigned long long>(r.maxDepth),
+              r.complete ? "closed" : "BOUNDED");
+  for (const std::string& e : r.witness.ends) std::printf(" {%s}", e.c_str());
+  std::printf("\n");
+  if (!r.ok) std::printf("%s\n", r.violation.c_str());
+  return r;
+}
+
+// A mutant of a case's world: it must turn the named check red.
+void expectRed(WorldConfig w, Mutation m, const std::string& check) {
+  w.core.mutation = m;
+  w.name += std::string("/") + name(m);
+  const Result r = explore(w);
+  const std::string first = r.violation.substr(0, r.violation.find('\n'));
+  std::printf("[mutant] %-48s -> %s\n", w.name.c_str(), r.ok ? "GREEN (not caught)" : first.c_str());
+  EXPECT_FALSE(r.ok) << "mutant " << name(m) << " was not caught";
+  EXPECT_EQ(first.rfind(check, 0), 0u) << "mutant " << name(m) << " broke " << first << ", not " << check;
+}
+
+// ---- Basic worlds ------------------------------------------------------------------------------------------------
+
+TEST(Model, OnePositionCommits) {
+  WorldConfig w = world("one-position", 2);
+  w.jobs.push_back(job(1, 1));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.commits, 0u);
+}
+
+TEST(Model, TwoPositionsCommitInOrderUnderEveryInterleaving) {
+  WorldConfig w = world("two-positions", 2);
+  w.jobs.push_back(job(1, 2));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+}
+
+TEST(Model, ThreePositionsInAWindowOfTwoUnderOneFrameOfBudget) {
+  WorldConfig w = world("three-positions-budget-1", 1);
+  w.jobs.push_back(job(1, 3));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+}
+
+TEST(Model, TwoJobsShareOneDevice) {
+  WorldConfig w = world("two-jobs", 2);
+  w.jobs.push_back(job(1, 1));
+  w.jobs.push_back(job(2, 1));
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+}
+
+// ---- The named cases (M1) ----------------------------------------------------------------------------------------
+
+// count-before-delivery (first read, 1): an older position ready, a later submission's error counted before its
+// completion is delivered. The gate freezes the older commit; attribution fails closed and stops the job.
+WorldConfig countBeforeDelivery() {
+  WorldConfig w = world("count-before-delivery", 2);
+  w.jobs.push_back(job(1, 2));
+  w.submissionFaults = 1;
+  return w;
+}
+TEST(NamedCase, CountBeforeDelivery) {
+  const Result r = run(countBeforeDelivery());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.countBeforeDelivery, 0u);
+  EXPECT_GT(r.witness.gateRefusals, 0u);  // a commit checked against a count it had not attributed
+  EXPECT_GT(r.witness.failClosed, 0u);
+}
+
+// late-error-seeds-reader (first read, 2; advisor, 3): an error counted after a producer's hooks, a reader admitted
+// after it. Trust is the count interval to the final completion, so the reader never binds the failed generation.
+WorldConfig lateErrorSeedsReader() {
+  WorldConfig w = world("late-error-seeds-reader", 4);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};  // position 0 publishes K (or reads it)
+  j.positions[1].reads = {kK};  // position 1 reads K from another instance
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.lateFaults = 1;
+  return w;
+}
+TEST(NamedCase, LateErrorSeedsReader) {
+  const Result r = run(lateErrorSeedsReader());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.trustWithheld + r.witness.failClosed, 0u);
+  EXPECT_GT(r.witness.readerWaits, 0u);
+}
+
+// recording-error-idle (core read, 1): position k eligible, nothing outstanding, the worker recording k+1 raises an
+// error. And unscoped-idle: an error with nothing live and nothing outstanding, then the next non-mark submission.
+WorldConfig recordingErrorIdle() {
+  WorldConfig w = world("recording-error-idle", 2);
+  w.jobs.push_back(job(1, 2));
+  w.recordingErrors = 1;
+  return w;
+}
+TEST(NamedCase, RecordingErrorIdle) {
+  const Result r = run(recordingErrorIdle());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.failClosed, 0u);
+}
+WorldConfig unscopedIdle() {
+  WorldConfig w = world("unscoped-idle", 2);
+  w.jobs.push_back(job(1, 3));
+  w.idleErrors = 1;
+  return w;
+}
+TEST(NamedCase, UnscopedIdle) {
+  const Result r = run(unscopedIdle());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.idleSettled, 0u);
+}
+
+// cancel-then-stale (first read, 5): cancel A, start B, then A's queued commit and late verdict arrive.
+WorldConfig cancelThenStale() {
+  WorldConfig w = world("cancel-then-stale", 2);
+  w.jobs.push_back(job(1, 2));
+  w.cancels = 1;
+  return w;
+}
+TEST(NamedCase, CancelThenStale) {
+  const Result r = run(cancelThenStale());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.staleRefusals, 0u);         // A's queued commit refused at the check
+  EXPECT_GT(r.witness.cancelledButCommitted, 0u);  // or A's check came first, and won
+  EXPECT_GT(r.witness.lateVerdicts, 0u);           // A's verdicts after B began, for accounting only
+}
+
+// park-in-prepare and park-after-grant (core read, 2): A revoked while parked in each; B never gets what A can touch;
+// no record() on a released frame.
+WorldConfig parks() {
+  WorldConfig w = world("park-in-prepare/after-grant", 2);
+  w.jobs.push_back(job(1, 2));
+  w.revokes = 1;
+  return w;
+}
+TEST(NamedCase, ParkInPrepareAndAfterGrant) {
+  const Result r = run(parks());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.revokedWhilePreparing, 0u);
+  EXPECT_GT(r.witness.revokedAfterGrant, 0u);
+}
+TEST(NamedCase, ParksWhenEffectsDoNotReadTheMark) {
+  WorldConfig w = parks();
+  w.name += "/no-mark-read";
+  w.effectsReadMark = false;  // safety must not rest on effects reading the mark
+  const Result r = run(w);
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+}
+
+// grow-fits-binds-not (first read, 6): a growth granted in aggregate, its bind refused: cold.
+WorldConfig growFitsBindsNot() {
+  WorldConfig w = world("grow-fits-binds-not", 4);
+  JobPlan j = job(1, 1);
+  j.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  j.positions[0].bindRefusedAfterGrowth = true;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, GrowFitsBindsNot) {
+  const Result r = run(growFitsBindsNot());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.bindRefusals, 0u);
+  EXPECT_GT(r.witness.colds, 0u);
+}
+
+// winner-self-wait (core read, 3): a budget of 12, the producer unit holding 6 and needing 5 more with its old carry
+// live, the reader unit holding 4 and needing none; cold, 8 and 4 fit.
+WorldConfig winnerSelfWait() {
+  WorldConfig w = world("winner-self-wait", 12);
+  JobPlan j = job(1, 1, 4);
+  j.positions[0].reads = {kK};
+  w.jobs.push_back(j);
+  UnitPlan producer{6, 1, 1, true, 8};
+  producer.carryGrowth = 5;
+  w.products[kK] = producer;
+  return w;
+}
+TEST(NamedCase, WinnerSelfWait) {
+  const Result r = run(winnerSelfWait());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.colds, 0u);
+  EXPECT_TRUE(r.witness.ends.count("none;"));
+}
+
+// range-plus-staging (core read, 3): a two-unit range with two units of staging under a limit of three: a mapped
+// write where its memory allows one, else it fails by name before it allocates.
+WorldConfig rangePlusStaging(bool mappable) {
+  WorldConfig w = world(mappable ? "range-plus-staging" : "range-plus-staging/unmappable", 2);
+  w.core.residentLimit = 3;
+  JobPlan j = job(1, 1);
+  j.positions[0].ranges = {RangeNeed{1, 2, true, mappable, 1}};
+  w.jobs.push_back(j);
+  w.impossibleAllowed = !mappable;
+  return w;
+}
+TEST(NamedCase, RangePlusStaging) {
+  const Result r = run(rangePlusStaging(true));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.mappedFallbacks, 0u);
+  const Result u = run(rangePlusStaging(false));
+  ASSERT_TRUE(u.ok) << u.violation;
+  EXPECT_TRUE(u.witness.ends.count("impossible;"));
+}
+
+// two-half-heads (first read, 7; advisor, 1): two equal-class heads each holding half of what both need.
+WorldConfig twoHalfHeads() {
+  WorldConfig w = world("two-half-heads", 2);
+  for (JobId id : {1u, 2u}) {
+    JobPlan j = job(id, 1);
+    j.positions[0].reads = {Key(10 + id)};
+    w.jobs.push_back(j);
+    w.products[Key(10 + id)] = UnitPlan{1, 1, 1};
+  }
+  return w;
+}
+TEST(NamedCase, TwoHalfHeads) {
+  const Result r = run(twoHalfHeads());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.revocations, 0u);
+}
+
+// queued-x-stage-y (first read, 7): a staged copy queued while another candidate waits for staging.
+WorldConfig queuedXStageY() {
+  WorldConfig w = world("queued-x-stage-y", 2);
+  w.core.residentLimit = 6;
+  JobPlan j = job(1, 2);
+  j.positions[0].ranges = {RangeNeed{1, 2, true, false, 1}};
+  j.positions[1].ranges = {RangeNeed{2, 2, true, false, 1}};
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, QueuedXStageY) {
+  const Result r = run(queuedXStageY());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.debtCarriedByOther + r.witness.flushes, 0u);
+}
+
+// full-handed-ring (first read, 8): every surface given, a consumer that withholds releases until drained, and one
+// that never releases.
+WorldConfig fullHandedRing(Consumer c) {
+  WorldConfig w = world(c == Consumer::Never ? "full-handed-ring/never" : "full-handed-ring/withhold", 2);
+  JobPlan j = job(1, 3, 1, 1);
+  j.consumer = c;
+  w.jobs.push_back(j);
+  w.drainFailAllowed = c == Consumer::Never;
+  return w;
+}
+TEST(NamedCase, FullHandedRing) {
+  const Result r = run(fullHandedRing(Consumer::Withhold));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.drains, 0u);
+  EXPECT_TRUE(r.witness.ends.count("none;"));
+  const Result n = run(fullHandedRing(Consumer::Never));
+  ASSERT_TRUE(n.ok) << n.violation;
+  EXPECT_TRUE(n.complete);
+  EXPECT_GT(n.witness.drainFailures, 0u);
+  EXPECT_TRUE(n.witness.ends.count("drain-failed;"));
+}
+
+// mixed-pack-innocent-head (core read, 4): a pack carrying clean position k and an independent producer of k+1 that
+// overflows and is rejected.
+WorldConfig mixedPackInnocentHead() {
+  WorldConfig w = world("mixed-pack-innocent-head", 4);
+  w.core.packMax = 3;
+  w.core.tq = 100;
+  JobPlan j = job(1, 2);
+  j.positions[1].reads = {kK};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, true, 2};
+  return w;
+}
+TEST(NamedCase, MixedPackInnocentHead) {
+  const Result r = run(mixedPackInnocentHead());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.packs, 0u);
+  EXPECT_GT(r.witness.packRejections, 0u);
+}
+
+// debt-ride (core read, 5): the one oversized grant on an empty ledger leaves a copy queued with no serial; a commit()
+// with nothing to commit; a carrier the layer refuses; a commit the transfer queue takes at once; a revocation between
+// a grant and the copy's enqueue.
+enum class Debt { Oversized, Cancelled, Transfer };
+WorldConfig debtRide(Debt d) {
+  static const char* names[] = {"debt-ride/oversized", "debt-ride/cancelled", "debt-ride/transfer-queue"};
+  WorldConfig w = world(names[int(d)], 2);
+  w.core.tq = 2;
+  w.core.residentLimit = 8;
+  w.core.transferQueue = d == Debt::Transfer;
+  JobPlan j = job(1, 2);
+  j.positions[0].ranges = {RangeNeed{1, 2, true, false, 5}};  // an oversized copy: granted only on an empty ledger
+  j.positions[0].frame.estimate = 2;
+  j.positions[1].frame.estimate = 2;
+  w.jobs.push_back(j);
+  if (d == Debt::Oversized) w.uncommittableCopies = 1;  // and a commit() that finds nothing to commit
+  if (d == Debt::Cancelled) w.cancels = 1;              // between a grant and the copy's enqueue, or after
+  return w;
+}
+TEST(NamedCase, DebtRide) {
+  const Result r = run(debtRide(Debt::Oversized));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.uncommittedCopies, 0u);
+  EXPECT_GT(r.witness.flushes, 0u);
+  EXPECT_GT(r.witness.debtCarriedByOther, 0u);
+  const Result c = run(debtRide(Debt::Cancelled));
+  ASSERT_TRUE(c.ok) << c.violation;
+  EXPECT_TRUE(c.complete);
+  EXPECT_GT(c.witness.refusedCarriers + c.witness.revokedAfterGrant, 0u);
+  const Result t = run(debtRide(Debt::Transfer));
+  ASSERT_TRUE(t.ok) << t.violation;
+  EXPECT_TRUE(t.complete);
+  EXPECT_GT(t.witness.transferCopies, 0u);
+}
+
+// packed-timeout (first read, 12; advisor, 6): one timeout over a packed submission, a mixed set, a cancelled
+// attempt's later callbacks. Before N2's incident record every counted error is terminal: no timeout is retried.
+WorldConfig packedTimeout(bool cancel) {
+  WorldConfig w = world(cancel ? "packed-timeout/cancelled-callbacks" : "packed-timeout", 4);
+  w.core.packMax = 2;
+  w.core.tq = 100;
+  w.jobs.push_back(job(1, 2));
+  w.submissionFaults = cancel ? 0 : 1;
+  w.lateFaults = cancel ? 1 : 0;  // a timeout counted over the pack after its hooks
+  w.cancels = cancel ? 1 : 0;
+  return w;
+}
+TEST(NamedCase, PackedTimeout) {
+  const Result r = run(packedTimeout(false));
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.packs, 0u);
+  EXPECT_TRUE(r.witness.ends.count("incident;"));
+  const Result c = run(packedTimeout(true));
+  ASSERT_TRUE(c.ok) << c.violation;
+  EXPECT_TRUE(c.complete);
+  EXPECT_GT(c.witness.lateVerdicts, 0u);
+}
+
+// empty-after-refusal (2D read, 3): a refusal before recording leaves the product Empty; its readers wait, then
+// re-resolve.
+WorldConfig emptyAfterRefusal() {
+  WorldConfig w = world("empty-after-refusal", 4);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  j.positions[0].refuseBeforeRecordOnce = true;
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, EmptyAfterRefusal) {
+  const Result r = run(emptyAfterRefusal());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.prepareRefusals, 0u);
+  EXPECT_GT(r.witness.abandoned, 0u);
+}
+
+// callback-before-return (advisor, 1): a growth refused inside grow, a room waiter called inside whenRoom.
+WorldConfig callbackBeforeReturn() {
+  WorldConfig w = world("callback-before-return", 3);
+  JobPlan j = job(1, 2);
+  j.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  j.positions[0].frame.carryGrowth = 2;  // carried, the retry does not fit; cold it does
+  w.jobs.push_back(j);
+  w.earlyRooms = 1;
+  return w;
+}
+TEST(NamedCase, CallbackBeforeReturn) {
+  const Result r = run(callbackBeforeReturn());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.growBeforeReturn, 0u);
+  EXPECT_GT(r.witness.earlyRooms, 0u);
+}
+
+// cross-instance-reader (advisor, 2): within one job, a reader of another position's product, its producer rejected
+// before bind, after bind and after submit, and replaced while the reader waits.
+WorldConfig crossInstanceReader(int variant) {
+  static const char* names[] = {"cross-instance-reader/before-bind", "cross-instance-reader/after-bind",
+                                "cross-instance-reader/after-submit"};
+  WorldConfig w = world(names[variant], 4);
+  JobPlan j = job(1, 2);
+  j.positions[0].reads = {kK};
+  j.positions[1].reads = {kK};
+  if (variant == 0) j.positions[0].refuseBeforeRecordOnce = true;
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1, variant == 2, 2};
+  if (variant == 1) w.cancels = 1;  // the producer discarded after it bound the product
+  return w;
+}
+TEST(NamedCase, CrossInstanceReader) {
+  for (int v = 0; v < 3; ++v) {
+    const Result r = run(crossInstanceReader(v));
+    ASSERT_TRUE(r.ok) << r.violation;
+    EXPECT_TRUE(r.complete);
+    EXPECT_GT(r.witness.readerWaits, 0u);
+  }
+}
+
+// fits-only-cold: a head that fits the device only without its carry.
+WorldConfig fitsOnlyCold() {
+  WorldConfig w = world("fits-only-cold", 3);
+  JobPlan j = job(1, 1);
+  j.positions[0].frame = UnitPlan{2, 1, 1, true, 3};
+  j.positions[0].frame.carryGrowth = 2;
+  w.jobs.push_back(j);
+  return w;
+}
+TEST(NamedCase, FitsOnlyCold) {
+  const Result r = run(fitsOnlyCold());
+  ASSERT_TRUE(r.ok) << r.violation;
+  EXPECT_TRUE(r.complete);
+  EXPECT_GT(r.witness.colds, 0u);
+  EXPECT_TRUE(r.witness.ends.count("none;"));
+}
+
+// ---- The mutants (S1's list) -------------------------------------------------------------------------------------
+
+TEST(Mutant, SkipGate) { expectRed(countBeforeDelivery(), Mutation::SkipGate, "stop"); }
+TEST(Mutant, StopOutsideLock) { expectRed(countBeforeDelivery(), Mutation::StopOutsideLock, "stop"); }
+TEST(Mutant, CancelledCommits) { expectRed(cancelThenStale(), Mutation::CancelledCommits, "stale"); }
+TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::ReadBeforeTrust, "trust"); }
+TEST(Mutant, KeepClaimOnRefusal) { expectRed(emptyAfterRefusal(), Mutation::KeepClaimOnRefusal, "progress"); }
+TEST(Mutant, NonWinnerWaitsHolding) { expectRed(twoHalfHeads(), Mutation::NonWinnerWaitsHolding, "progress"); }
+TEST(Mutant, NoColdRoute) { expectRed(fitsOnlyCold(), Mutation::NoColdRoute, "progress"); }
+TEST(Mutant, GrowthBeforeReturnLost) {
+  expectRed(callbackBeforeReturn(), Mutation::GrowthBeforeReturnLost, "progress");
+}
+TEST(Mutant, NoDrain) { expectRed(fullHandedRing(Consumer::Withhold), Mutation::NoDrain, "progress"); }
+TEST(Mutant, TrustFromHook) { expectRed(lateErrorSeedsReader(), Mutation::TrustFromHook, "trust"); }
+TEST(Mutant, SettleWhileLive) { expectRed(recordingErrorIdle(), Mutation::SettleWhileLive, "stop"); }
+TEST(Mutant, ReleaseBeforeLease) {
+  WorldConfig w = parks();
+  w.effectsReadMark = false;
+  expectRed(w, Mutation::ReleaseBeforeLease, "lease");
+}
+TEST(Mutant, WinnerWaitsOnSelf) { expectRed(winnerSelfWait(), Mutation::WinnerWaitsOnSelf, "progress"); }
+TEST(Mutant, CommitAfterPackRejection) {
+  expectRed(mixedPackInnocentHead(), Mutation::CommitAfterPackRejection, "clean");
+}
+TEST(Mutant, RefundDebt) { expectRed(debtRide(Debt::Oversized), Mutation::RefundDebt, "credit"); }
+TEST(Mutant, DebtBlocksCarrier) { expectRed(debtRide(Debt::Oversized), Mutation::DebtBlocksCarrier, "progress"); }
+
+}  // namespace
+}  // namespace palladion::render::loop::model

@@ -1,0 +1,1606 @@
+// The model (model.h): the layer's and the sinks' contracts as a world the core runs in, and its exhaustive driver.
+#include "model.h"
+
+#include <algorithm>
+#include <cstring>
+#include <memory>
+#include <sstream>
+#include <unordered_map>
+
+namespace palladion::render::loop::model {
+
+const char* name(Action::Kind k) {
+  switch (k) {
+    case Action::Kind::CoreStep: return "core-step";
+    case Action::Kind::Sched: return "sched";
+    case Action::Kind::SchedEarlyRoom: return "sched-early-room";
+    case Action::Kind::Pool: return "pool";
+    case Action::Kind::PoolEnd: return "pool-end";
+    case Action::Kind::Stream: return "stream";
+    case Action::Kind::Deliver: return "deliver";
+    case Action::Kind::Finalize: return "finalize";
+    case Action::Kind::InjectSubmission: return "inject-submission";
+    case Action::Kind::InjectLate: return "inject-late";
+    case Action::Kind::InjectRecording: return "inject-recording";
+    case Action::Kind::InjectIdle: return "inject-idle";
+    case Action::Kind::ConsumerRelease: return "consumer-release";
+    case Action::Kind::Revoke: return "revoke";
+    case Action::Kind::CancelAttempt: return "cancel-attempt";
+  }
+  return "?";
+}
+
+void Witness::merge(const Witness& o) {
+  std::uint64_t* a = &gateRefusals;
+  const std::uint64_t* b = &o.gateRefusals;
+  const std::size_t n = (reinterpret_cast<const char*>(&mappedFallbacks) - reinterpret_cast<const char*>(&gateRefusals)) /
+                            sizeof(std::uint64_t) + 1;
+  for (std::size_t i = 0; i < n; ++i) a[i] = std::max(a[i], b[i]);
+  ends.insert(o.ends.begin(), o.ends.end());
+}
+
+namespace {
+std::uint64_t pk(JobId j, std::uint32_t stream, std::uint32_t pos) { return Core::positionKey(j, stream, pos); }
+constexpr std::uint64_t kNone = ~std::uint64_t(0);
+}  // namespace
+
+World::World(const WorldConfig& config) : cfg(config) {
+  std::uint32_t streams = 0;
+  for (const JobPlan& j : cfg.jobs) {
+    Event e;
+    e.kind = Event::Kind::AddJob;
+    e.spec = j.spec;
+    e.job = j.spec.id;
+    events.push_back(e);
+    for (const StreamSpec& s : j.spec.streams) {
+      surfaces.emplace_back(s.ring);
+      ++streams;
+    }
+    guards[j.spec.id];
+  }
+  streamQ.resize(streams);
+}
+
+const JobPlan& World::jobPlan(JobId j) const {
+  for (const JobPlan& p : cfg.jobs)
+    if (p.spec.id == j) return p;
+  return cfg.jobs.front();
+}
+
+const PositionPlan& World::positionPlan(JobId j, std::uint32_t pos) const { return jobPlan(j).positions.at(pos); }
+
+std::uint32_t World::streamOfJob(JobId j) const {
+  std::uint32_t s = 0;
+  for (const JobPlan& p : cfg.jobs) {
+    if (p.spec.id == j) return s;
+    s += std::uint32_t(p.spec.streams.size());
+  }
+  return 0;
+}
+
+void World::post(Event e) { events.push_back(std::move(e)); }
+
+void World::absorb(std::vector<Effect>& out) {
+  for (Effect& e : out) {
+    switch (e.lane) {
+      case Lane::Scheduler: {
+        // The guard is read only by commit checks: with none queued, a guard write commutes with every other action.
+        bool commitQueued = false;
+        for (const auto& q : streamQ)
+          for (const Effect& x : q) commitQueued |= x.kind == Effect::Kind::Commit;
+        const bool guardOnly = e.kind == Effect::Kind::Guard || e.kind == Effect::Kind::Stop ||
+                               e.kind == Effect::Kind::Attribute;
+        if (guardOnly && !commitQueued && sched.empty() && eagerGuards) {
+          applyGuard(e);
+          break;
+        }
+        sched.push_back(std::move(e));
+        break;
+      }
+      case Lane::Pool:
+        if (e.kind == Effect::Kind::Describe) {
+          // The demand pass runs ahead of the window: a description is there when the core asks (a modelling choice).
+          Event d;
+          d.kind = Event::Kind::Described;
+          d.stream = e.stream;
+          d.pos = e.pos;
+          d.job = e.job;
+          d.ranges = positionPlan(e.job, e.pos).ranges;
+          post(d);
+          break;
+        }
+        pool.push_back(std::move(e));
+        break;
+      case Lane::Stream:
+        if (e.stream < streamQ.size()) streamQ[e.stream].push_back(std::move(e));
+        break;
+    }
+  }
+  out.clear();
+}
+
+bool World::liveAnything() const {
+  for (const Rec& r : recs)
+    if (r.state == Rec::State::Recording || (r.state != Rec::State::Done && r.state != Rec::State::Refused && !r.doneSent))
+      return true;
+  for (const Sub& s : subs)
+    if (!s.final) return true;
+  return false;
+}
+
+std::vector<Action> World::actions(const Core& core) const {
+  std::vector<Action> v;
+  if (!violation.empty()) return v;
+  // The scheduler thread runs the effects of its step before it takes the next event.
+  if (!events.empty() && sched.empty()) v.push_back({Action::Kind::CoreStep, 0});
+  if (!sched.empty()) {
+    v.push_back({Action::Kind::Sched, 0});
+    const Effect& f = sched.front();
+    if (usedEarly < cfg.earlyRooms && f.kind == Effect::Kind::Admit) {
+      bool growWaiting = false;
+      for (const auto& [id, fr] : frames) growWaiting |= fr.growReq != 0;
+      if (f.value <= cfg.core.frameLimit && (frameUsed + f.value > cfg.core.frameLimit || growWaiting))
+        v.push_back({Action::Kind::SchedEarlyRoom, 0});
+    }
+  }
+  for (std::uint32_t i = 0; i < pool.size(); ++i) v.push_back({Action::Kind::Pool, i});
+  for (std::uint32_t i = 0; i < preparing.size(); ++i) v.push_back({Action::Kind::PoolEnd, i});
+  for (std::uint32_t s = 0; s < streamQ.size(); ++s)
+    if (!streamQ[s].empty()) v.push_back({Action::Kind::Stream, s});
+  // The completion thread: one submission at a time, in serial order (hooks, then the final re-read and onComplete).
+  for (const Sub& s : subs) {
+    if (s.final) continue;
+    v.push_back({s.hooks ? Action::Kind::Finalize : Action::Kind::Deliver, 0});
+    break;
+  }
+  if (usedSubmissionFaults < cfg.submissionFaults)
+    for (std::uint32_t i = 0; i < subs.size(); ++i)
+      if (!subs[i].hooks && !subs[i].final && !subs[i].segs.empty()) v.push_back({Action::Kind::InjectSubmission, i});
+  if (usedLateFaults < cfg.lateFaults)
+    for (std::uint32_t i = 0; i < subs.size(); ++i)
+      if (subs[i].hooks && !subs[i].final) v.push_back({Action::Kind::InjectLate, i});
+  if (usedRecordingErrors < cfg.recordingErrors)
+    for (std::uint32_t i = 0; i < recs.size(); ++i)
+      if (recs[i].state == Rec::State::Recording) v.push_back({Action::Kind::InjectRecording, i});
+  if (usedIdle < cfg.idleErrors && !liveAnything()) v.push_back({Action::Kind::InjectIdle, 0});
+  for (std::uint32_t s = 0; s < surfaces.size(); ++s) {
+    std::uint32_t si = 0;
+    const JobPlan* jp = nullptr;
+    for (const JobPlan& p : cfg.jobs) {
+      if (si == s) jp = &p;
+      si += std::uint32_t(p.spec.streams.size());
+    }
+    if (!jp || jp->consumer != Consumer::Eager) continue;
+    for (std::uint32_t k = 0; k < surfaces[s].size(); ++k)
+      if (surfaces[s][k].state == Surface::State::Consumer) {
+        v.push_back({Action::Kind::ConsumerRelease, s << 8 | k});
+        break;
+      }
+  }
+  if (usedRevokes < cfg.revokes || usedCancels < cfg.cancels)
+    for (const auto& [j, g] : guards)
+      for (const auto& [p, att] : g.current)
+        if (att && !g.cancelled.count(att) && !g.committed.count(p) && !core.attemptDead(att)) {
+          if (usedRevokes < cfg.revokes) v.push_back({Action::Kind::Revoke, att});
+          if (usedCancels < cfg.cancels) v.push_back({Action::Kind::CancelAttempt, att});
+        }
+  return v;
+}
+
+bool World::final(const Core& core) const {
+  for (const Action& a : actions(core))
+    switch (a.kind) {
+      case Action::Kind::InjectSubmission:
+      case Action::Kind::InjectLate:
+      case Action::Kind::InjectRecording:
+      case Action::Kind::InjectIdle:
+      case Action::Kind::Revoke:
+      case Action::Kind::CancelAttempt: continue;
+      default: return false;
+    }
+  return true;
+}
+
+// ---- Memory ----------------------------------------------------------------------------------------------------
+
+void World::finishFrame(FrameId f) {
+  auto it = frames.find(f);
+  if (it == frames.end() || it->second.finished) return;
+  frameUsed -= it->second.bytes;
+  frames.erase(it);
+  memoryReturned();
+}
+
+void World::memoryReturned() {
+  // A growth that waits is served before any new admission on its budget, the oldest frame's first.
+  std::vector<std::pair<std::uint64_t, FrameId>> growers;
+  for (const auto& [id, f] : frames)
+    if (f.growReq) growers.emplace_back(f.order, id);
+  std::sort(growers.begin(), growers.end());
+  for (const auto& [o, id] : growers) {
+    Frame& f = frames[id];
+    if (frameUsed + f.growBytes > cfg.core.frameLimit) break;
+    f.bytes += f.growBytes;
+    frameUsed += f.growBytes;
+    Event e;
+    e.kind = Event::Kind::GrowDone;
+    e.req = f.growReq;
+    e.flag = true;
+    f.growReq = 0;
+    post(e);
+  }
+  for (Req r : roomWaiters) {
+    Event e;
+    e.kind = Event::Kind::Room;
+    e.req = r;
+    post(e);
+  }
+  roomWaiters.clear();
+}
+
+void World::residentReturned() {
+  for (Req r : residentWaiters) {
+    Event e;
+    e.kind = Event::Kind::Room;
+    e.req = r;
+    post(e);
+  }
+  residentWaiters.clear();
+}
+
+void World::fireMarks() {
+  for (auto it = markTrusts.begin(); it != markTrusts.end();) {
+    bool done = true;
+    for (Serial s = 1; s <= it->second && s <= subs.size(); ++s) done &= subs[s - 1].final;
+    if (done) {
+      Event e;
+      e.kind = Event::Kind::TrustCount;
+      e.req = it->first;
+      e.value = errorCount;
+      post(e);
+      it = markTrusts.erase(it);
+    } else {
+      ++it;
+    }
+  }
+}
+
+// ---- Effects -----------------------------------------------------------------------------------------------------
+
+void World::applyGuard(const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Guard: {
+      Guard& g = guards[e.job];
+      if (e.flag) {
+        g.cancelled.insert(e.att);
+      } else {
+        g.current[pk(e.job, e.stream, e.pos)] = e.att;
+      }
+      break;
+    }
+    case Effect::Kind::Stop: guards[e.job].stopped = true; break;
+    case Effect::Kind::Attribute: attributed = std::max(attributed, e.value); break;
+    default: break;
+  }
+}
+
+void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
+  switch (e.kind) {
+    case Effect::Kind::Guard:
+    case Effect::Kind::Stop:
+    case Effect::Kind::Attribute: applyGuard(e); break;
+    case Effect::Kind::Admit: {
+      Event a;
+      a.kind = Event::Kind::Admitted;
+      a.req = e.req;
+      a.att = e.att;
+      bool growWaiting = false;
+      for (const auto& [id, f] : frames) growWaiting |= f.growReq != 0;
+      if (e.value > cfg.core.frameLimit) {
+        a.answer = Answer::Never;
+        a.text = "larger than the frame budget could ever hold";
+      } else if (frameUsed + e.value <= cfg.core.frameLimit && !growWaiting) {
+        a.answer = Answer::Granted;
+        a.frame = ++nextFrame;
+        a.value = e.value;
+        Frame f;
+        f.att = e.att;
+        f.bytes = e.value;
+        f.order = nextFrame;
+        frames[a.frame] = f;
+        frameUsed += e.value;
+      } else {
+        a.answer = Answer::Wait;
+        if (earlyRoom) {
+          // The ticket is one the layer no longer keeps: the waiter is called at once, inside whenRoom.
+          ++usedEarly;
+          ++witness_.earlyRooms;
+          Event r;
+          r.kind = Event::Kind::Room;
+          r.req = e.req;
+          post(r);
+        } else {
+          roomWaiters.push_back(e.req);
+        }
+      }
+      post(a);
+      break;
+    }
+    case Effect::Kind::Grow: {
+      Event a;
+      a.kind = Event::Kind::GrowAnswer;
+      a.req = e.req;
+      a.att = e.att;
+      auto it = frames.find(e.frame);
+      if (it == frames.end() || it->second.released || e.value > cfg.core.frameLimit) {
+        a.answer = Answer::Never;
+        post(a);
+        break;
+      }
+      Frame& f = it->second;
+      if (frameUsed + e.value <= cfg.core.frameLimit) {
+        f.bytes += e.value;
+        frameUsed += e.value;
+        a.answer = Answer::Granted;
+        if (auto ap = core.jobOf(e.att)) {
+          const auto& g = guards[ap];
+          for (const auto& [p, att] : g.current)
+            if (att == e.att && positionPlan(ap, std::uint32_t(p & 0xffffffff)).bindRefusedAfterGrowth)
+              f.fragmented = true;  // room in aggregate, no contiguous arena of the kind
+        }
+        post(a);
+        break;
+      }
+      f.growReq = e.req;
+      f.growBytes = e.value;
+      a.answer = Answer::Wait;
+      // The circle: every frame holding memory waits to grow; the youngest's growth is refused for good.
+      bool all = true;
+      FrameId youngest = 0;
+      std::uint64_t yo = 0;
+      for (const auto& [id, fr] : frames) {
+        if (fr.released || fr.bytes == 0) continue;
+        if (!fr.growReq) all = false;
+        if (fr.growReq && fr.order >= yo) {
+          yo = fr.order;
+          youngest = id;
+        }
+      }
+      if (all && youngest) {
+        Frame& y = frames[youngest];
+        Event d;
+        d.kind = Event::Kind::GrowDone;
+        d.req = y.growReq;
+        d.flag = false;
+        y.growReq = 0;
+        if (youngest == e.frame) {
+          ++witness_.growBeforeReturn;  // refused inside grow, before it returns
+          post(d);
+          post(a);
+        } else {
+          post(a);
+          post(d);
+        }
+      } else {
+        post(a);
+      }
+      break;
+    }
+    case Effect::Kind::Release: {
+      auto it = frames.find(e.frame);
+      if (it != frames.end()) {
+        Frame& f = it->second;
+        f.released = true;
+        if (f.growReq) {
+          Event d;
+          d.kind = Event::Kind::GrowDone;
+          d.req = f.growReq;
+          d.flag = false;
+          f.growReq = 0;
+          post(d);
+        }
+        Event r;
+        r.kind = Event::Kind::Released;
+        r.frame = e.frame;
+        post(r);
+        if (f.liveRecs == 0) finishFrame(e.frame);
+      } else {
+        Event r;
+        r.kind = Event::Kind::Released;
+        r.frame = e.frame;
+        post(r);
+      }
+      break;
+    }
+    case Effect::Kind::Drop: {
+      for (std::uint32_t i = 0; i < recs.size(); ++i) {
+        Rec& r = recs[i];
+        if (r.att != e.att || r.unit != e.unit || r.round != e.round) continue;
+        if (r.state != Rec::State::Recording) break;
+        r.state = Rec::State::Dropped;
+        if (r.submitted == 0 && !r.doneSent) {
+          r.doneSent = true;
+          Event d;
+          d.kind = Event::Kind::RecordingDone;
+          d.att = r.att;
+          d.unit = r.unit;
+          d.round = r.round;
+          d.errors = r.pendingErrors;
+          d.outcome = r.pendingErrors ? Outcome::Failed : Outcome::Completed;
+          r.pendingErrors = 0;
+          post(d);
+          auto fit = frames.find(r.frame);
+          if (fit != frames.end() && fit->second.liveRecs && --fit->second.liveRecs == 0 && fit->second.released)
+            finishFrame(r.frame);
+        }
+        break;
+      }
+      break;
+    }
+    case Effect::Kind::ReadCount: {
+      Event c;
+      c.kind = Event::Kind::CountRead;
+      c.value = errorCount;
+      c.tag = core.processed();
+      post(c);
+      break;
+    }
+    case Effect::Kind::MarkTrust: {
+      markTrusts.emplace_back(e.req, Serial(subs.size()));
+      fireMarks();
+      break;
+    }
+    case Effect::Kind::Allocate:
+    case Effect::Kind::Stage: {
+      Range& r = ranges[e.range];
+      const std::uint64_t bytes = e.kind == Effect::Kind::Allocate ? e.value : r.bytes;
+      Event a;
+      a.kind = e.kind == Effect::Kind::Allocate ? Event::Kind::RangeAnswer : Event::Kind::StageAnswer;
+      a.req = e.req;
+      if (bytes > cfg.core.residentLimit) {
+        a.answer = Answer::Never;
+      } else if (residentUsed + bytes <= cfg.core.residentLimit) {
+        a.answer = Answer::Granted;
+        residentUsed += bytes;
+        if (e.kind == Effect::Kind::Allocate) {
+          r = Range{};
+          r.allocated = true;
+          r.bytes = bytes;
+        } else {
+          r.staged = true;
+          r.staging = bytes;
+        }
+      } else {
+        a.answer = Answer::Wait;
+        if (earlyRoom) {
+          ++usedEarly;
+          ++witness_.earlyRooms;
+          Event rr;
+          rr.kind = Event::Kind::Room;
+          rr.req = e.req;
+          post(rr);
+        } else {
+          residentWaiters.push_back(e.req);
+        }
+      }
+      post(a);
+      break;
+    }
+    case Effect::Kind::CommitCopy: {
+      Range& r = ranges[e.range];
+      Event q;
+      q.kind = Event::Kind::CopyQueued;
+      q.req = e.req;
+      q.value = errorCount;
+      if (!r.staged || r.copy || usedUncommittable < cfg.uncommittableCopies) {
+        if (r.staged && !r.copy) ++usedUncommittable;
+        q.flag = false;
+        ++witness_.uncommittedCopies;
+      } else {
+        q.flag = true;
+        r.copy = e.req;
+        for (const JobPlan& jp : cfg.jobs)
+          for (const PositionPlan& pp : jp.positions)
+            for (const RangeNeed& rn : pp.ranges)
+              if (rn.id == e.range && jp.spec.cls == Class::Master) copyEstimates[e.req] = rn.estimate;
+        if (cfg.core.transferQueue) {
+          Sub s;
+          s.serial = Serial(subs.size() + 1);
+          s.copies.push_back(e.req);
+          subs.push_back(s);
+          r.carrier = s.serial;
+          q.serial = s.serial;
+          subs.back().estimate += copyEstimates.count(e.req) ? copyEstimates[e.req] : 0;
+          ++witness_.transferCopies;
+        } else {
+          r.queued = true;
+          queuedCopies.push_back(e.req);
+        }
+      }
+      post(q);
+      break;
+    }
+    case Effect::Kind::MappedWrite: {
+      Range& r = ranges[e.range];
+      r.published = true;
+      for (const JobPlan& jp : cfg.jobs)
+        for (const PositionPlan& pp : jp.positions)
+          for (const RangeNeed& rn : pp.ranges)
+            if (rn.id == e.range && rn.staged) ++witness_.mappedFallbacks;
+      break;
+    }
+    case Effect::Kind::Flush: {
+      Event f;
+      f.kind = Event::Kind::Flushed;
+      f.req = e.req;
+      if (!queuedCopies.empty()) {
+        Sub s;
+        s.serial = Serial(subs.size() + 1);
+        s.copies = queuedCopies;
+        for (Req c : queuedCopies) s.estimate += copyEstimates.count(c) ? copyEstimates[c] : 0;
+        s.errors += idlePending;
+        if (idlePending)
+          for (Incident& inc : incidents)
+            if (inc.idle && !inc.carried) inc.carried = true;
+        idlePending = 0;
+        for (Req c : queuedCopies)
+          for (auto& [id, r] : ranges)
+            if (r.copy == c) {
+              r.queued = false;
+              r.carrier = s.serial;
+            }
+        queuedCopies.clear();
+        f.serial = s.serial;
+        f.copies = s.copies;
+        subs.push_back(s);
+        ++witness_.flushes;
+      }
+      post(f);
+      break;
+    }
+    case Effect::Kind::RetireRange: {
+      auto it = ranges.find(e.range);
+      if (it == ranges.end()) break;
+      Range& r = it->second;
+      if (r.queued || (r.carrier && !subs[r.carrier - 1].final)) {
+        violation = "lease: a range retired while its copy is queued or in flight";
+        break;
+      }
+      residentUsed -= (r.allocated ? r.bytes : 0) + r.staging;
+      ranges.erase(it);
+      residentReturned();
+      break;
+    }
+    case Effect::Kind::ReturnSurface: {
+      if (e.stream >= surfaces.size() || e.value >= surfaces[e.stream].size()) break;
+      Surface& s = surfaces[e.stream][e.value];
+      if (s.state == Surface::State::Consumer) break;  // given: the consumer's now
+      if ((s.state == Surface::State::Bound || s.state == Surface::State::Finished) && s.by &&
+          !subs[s.by - 1].final) {
+        violation = "surface: returned before the serial that finished it completed";
+        break;
+      }
+      if (s.state == Surface::State::Bound && !s.by) {
+        // Bound by a recording never submitted: it returns once that recording is gone.
+        bool live = false;
+        for (const Rec& r : recs)
+          if (r.att == s.att && r.surface == std::int32_t(e.value) && r.state == Rec::State::Submitted && !r.doneSent)
+            live = true;
+        if (live) {
+          violation = "surface: returned while a submitted recording binds it";
+          break;
+        }
+      }
+      s = Surface{};
+      break;
+    }
+    default: break;
+  }
+}
+
+void World::execPool(Core& core, const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Describe: {
+      Event d;
+      d.kind = Event::Kind::Described;
+      d.stream = e.stream;
+      d.pos = e.pos;
+      d.job = e.job;
+      d.ranges = positionPlan(e.job, e.pos).ranges;
+      post(d);
+      break;
+    }
+    case Effect::Kind::Instantiate:
+    case Effect::Kind::Retry: {
+      Event d;
+      d.kind = Event::Kind::Instantiated;
+      d.req = e.req;
+      d.att = e.att;
+      if (cfg.effectsReadMark && core.attemptDead(e.att)) {
+        post(d);
+        break;
+      }
+      const PositionPlan& pp = positionPlan(e.job, e.pos);
+      Inst inst;
+      if (e.kind == Effect::Kind::Instantiate) {
+        roundsOf[e.att] = 0;
+        for (Key key : pp.reads) {
+          const Resolved r = core.resolve(e.att, key);
+          const std::uint64_t gen = core.claims().at(key).gen;
+          if (r == Resolved::Publish) {
+            UnitPlan up = cfg.products.at(key);
+            if (e.flag || e.value) up.overflow = false;
+            inst.plans.push_back(up);
+            inst.publishes.push_back(key);
+            inst.continues.push_back(-1);
+          }
+          inst.reads.emplace_back(key, gen);
+          inst.external.push_back(r == Resolved::Read && core.claims().at(key).producer != e.att);
+        }
+        UnitPlan fp = pp.frame;
+        if (e.flag || e.value >= fp.demand) {
+          if (fp.overflow) fp.bytes = std::max(fp.bytes, fp.demand);
+          fp.overflow = fp.overflow && !(e.flag || e.value >= fp.demand);
+        }
+        inst.plans.push_back(fp);
+        inst.publishes.push_back(std::nullopt);
+        inst.continues.push_back(-1);
+      } else {
+        // The retry: each unit with a cutoff again on its frame, sized at its demand; the rest done and gone.
+        const Inst& prev = insts[e.att];
+        const std::uint32_t round = roundsOf[e.att];
+        for (std::uint32_t u = 0; u < prev.plans.size(); ++u) {
+          const Rec* rec = nullptr;
+          for (const Rec& r : recs)
+            if (r.att == e.att && r.unit == u && r.round == round) rec = &r;
+          const bool cutoff = rec && (rec->overflow || rec->failed);
+          if (!cutoff) continue;
+          UnitPlan up = prev.plans[u];
+          const std::uint64_t growth =
+              rec->overflow ? (up.carryGrowth ? up.carryGrowth : (up.demand > up.bytes ? up.demand - up.bytes : 0)) : 0;
+          up.bytes = growth;
+          up.overflow = false;
+          inst.plans.push_back(up);
+          inst.publishes.push_back(prev.publishes[u]);
+          inst.continues.push_back(std::int32_t(u));
+          if (prev.publishes[u]) core.resolve(e.att, *prev.publishes[u]);
+        }
+        for (std::size_t k = 0; k < prev.reads.size(); ++k) {
+          auto [key, gen] = prev.reads[k];
+          if (core.claims().count(key) && core.claims().at(key).producer == e.att) gen = core.claims().at(key).gen;
+          inst.reads.emplace_back(key, gen);
+          inst.external.push_back(k < prev.external.size() && prev.external[k]);
+        }
+        roundsOf[e.att] = round + 1;
+      }
+      for (std::uint32_t u = 0; u < inst.plans.size(); ++u) {
+        UnitSpec s;
+        s.bytes = inst.plans[u].bytes;
+        s.segments = inst.plans[u].segments;
+        s.estimate = inst.plans[u].estimate;
+        s.publishes = inst.publishes[u];
+        s.continues = inst.continues[u];
+        d.units.push_back(s);
+      }
+      insts[e.att] = inst;
+      post(d);
+      break;
+    }
+    case Effect::Kind::Prepare: {
+      if (cfg.effectsReadMark && core.attemptDead(e.att)) {
+        Event p;
+        p.kind = Event::Kind::Prepared;
+        p.req = e.req;
+        p.att = e.att;
+        p.refusal = Refusal::Skipped;
+        post(p);
+        break;
+      }
+      auto it = frames.find(e.frame);
+      if (it == frames.end() || it->second.released) {
+        violation = "lease: prepare was given stream spans of a released frame";
+        break;
+      }
+      preparing.push_back(e);
+      break;
+    }
+    case Effect::Kind::Record: {
+      Event r;
+      r.kind = Event::Kind::Recorded;
+      r.req = e.req;
+      r.att = e.att;
+      if (cfg.effectsReadMark && core.attemptDead(e.att)) {
+        r.refusal = Refusal::Skipped;
+        post(r);
+        break;
+      }
+      auto it = frames.find(e.frame);
+      const Inst& inst = insts[e.att];
+      if (it == frames.end() || it->second.released) {
+        // The layer refuses a recording on a released frame, and counts it.
+        ++errorCount;
+        r.refusal = Refusal::Counted;
+        r.text = "the frame was released";
+        post(r);
+        Event d;
+        d.kind = Event::Kind::RecordingDone;
+        d.att = e.att;
+        d.unit = e.unit;
+        d.round = e.round;
+        d.errors = 1;
+        d.outcome = Outcome::Failed;
+        post(d);
+        break;
+      }
+      if (it->second.fragmented && e.unit < inst.continues.size() && inst.continues[e.unit] >= 0) {
+        ++witness_.bindRefusals;
+        r.refusal = Refusal::Bind;
+        post(r);
+        Event d;
+        d.kind = Event::Kind::RecordingDone;
+        d.att = e.att;
+        d.unit = e.unit;
+        d.round = e.round;
+        post(d);
+        break;
+      }
+      Rec rec;
+      rec.att = e.att;
+      rec.unit = e.unit;
+      rec.round = e.round;
+      rec.frame = e.frame;
+      rec.segments = e.unit < inst.plans.size() ? inst.plans[e.unit].segments : 1;
+      rec.overflow = e.unit < inst.plans.size() && inst.plans[e.unit].overflow;
+      rec.demand = e.unit < inst.plans.size() ? inst.plans[e.unit].demand : 0;
+      rec.publishes = e.unit < inst.publishes.size() ? inst.publishes[e.unit] : std::nullopt;
+      rec.stream = streamOfJob(core.jobOf(e.att));
+      if (rec.publishes) {
+        rec.gen = core.claims().at(*rec.publishes).gen;
+        Product& p = products[{*rec.publishes, rec.gen}];
+        if (p.state == Product::State::Producing || p.state == Product::State::Complete) {
+          violation = "single flight: a second producer bound a generation already produced";
+          break;
+        }
+        p = Product{};
+        p.state = Product::State::Producing;
+      }
+      if (e.unit + 1 == inst.plans.size()) {
+        rec.reads = inst.reads;
+        // S3: a reader in another instance binds a generation only once it is trusted (final and clean).
+        for (std::size_t k = 0; k < inst.reads.size(); ++k) {
+          if (k >= inst.external.size() || !inst.external[k]) continue;
+          auto pit = products.find(inst.reads[k]);
+          if (pit == products.end() || pit->second.state != Product::State::Complete || pit->second.tainted ||
+              !pit->second.by || !subs[pit->second.by - 1].final) {
+            violation = "trust: a reader in another instance bound a generation before it was trusted";
+            break;
+          }
+        }
+      }
+      if (e.value != kNone) {
+        rec.surface = std::int32_t(e.value);
+        Surface& s = surfaces[rec.stream][e.value];
+        if (s.state == Surface::State::Consumer) {
+          violation = "surface: bound while its consumer holds it";
+          break;
+        }
+        s.state = Surface::State::Bound;
+        s.att = e.att;
+        s.by = 0;
+      }
+      ++it->second.liveRecs;
+      recs.push_back(rec);
+      r.value = recs.size();
+      post(r);
+      break;
+    }
+    case Effect::Kind::Submit: {
+      Event s;
+      s.kind = Event::Kind::Submitted;
+      s.req = e.req;
+      bool allDead = true;
+      for (const Effect::Entry& en : e.entries) allDead &= core.attemptDead(en.att);
+      if (cfg.effectsReadMark && allDead) {
+        s.refusal = Refusal::Skipped;
+        post(s);
+        break;
+      }
+      Sub sub;
+      sub.serial = Serial(subs.size() + 1);
+      std::vector<std::uint32_t> ri;
+      for (const Effect::Entry& en : e.entries) {
+        std::int64_t found = -1;
+        for (std::uint32_t i = 0; i < recs.size(); ++i)
+          if (recs[i].att == en.att && recs[i].unit == en.unit && recs[i].round == en.round) found = i;
+        if (found < 0 || recs[found].state != Rec::State::Recording) {
+          // A stopped recording: nothing counted, nothing submitted, no queued copy carried.
+          if (!queuedCopies.empty()) ++witness_.refusedCarriers;
+          s.refusal = Refusal::Skipped;
+          post(s);
+          return;
+        }
+        ri.push_back(std::uint32_t(found));
+      }
+      // The layer's order checks: a reader's product must have its last writing segment submitted (earlier here
+      // counts), and must have been bound while Producing or Complete.
+      std::set<std::pair<Key, std::uint64_t>> producedHere;
+      for (std::uint32_t i : ri) {
+        const Rec& r = recs[i];
+        for (const auto& [key, gen] : r.reads) {
+          auto pit = products.find({key, gen});
+          const bool ok = pit != products.end() &&
+                          (pit->second.state == Product::State::Complete ||
+                           (pit->second.state == Product::State::Producing &&
+                            (producedHere.count({key, gen}) || pit->second.by)));
+          bool producerSubmitted = producedHere.count({key, gen}) > 0;
+          for (const Rec& o : recs)
+            if (o.publishes && *o.publishes == key && o.gen == gen && o.submitted == o.segments) producerSubmitted = true;
+          if (!ok || !producerSubmitted) {
+            if (pit != products.end() && pit->second.state == Product::State::Failed && producerSubmitted) continue;
+            ++errorCount;  // refused at submit, counted
+            s.refusal = Refusal::Counted;
+            s.text = "a reader of a product its producer has not submitted or that nothing produced";
+            post(s);
+            return;
+          }
+        }
+        if (r.publishes) producedHere.insert({*r.publishes, r.gen});
+      }
+      std::set<AttemptId> atts;
+      for (std::uint32_t i : ri) {
+        Rec& r = recs[i];
+        if (jobPlan(core.jobOf(r.att)).spec.cls == Class::Master && insts.count(r.att) &&
+            r.unit < insts[r.att].plans.size())
+          sub.estimate += insts[r.att].plans[r.unit].estimate;
+        for (std::uint32_t g = 0; g < r.segments; ++g) sub.segs.push_back(Seg{i, g});
+        r.submitted = r.segments;
+        r.state = Rec::State::Submitted;
+        sub.atts.insert(r.att);
+        sub.jobs.insert(core.jobOf(r.att));
+        if (r.publishes) products[{*r.publishes, r.gen}].by = sub.serial;
+        atts.insert(r.att);
+      }
+      if (atts.size() > 1) ++witness_.packs;
+      sub.copies = queuedCopies;
+      for (Req c : queuedCopies) sub.estimate += copyEstimates.count(c) ? copyEstimates[c] : 0;
+      for (Req c : queuedCopies)
+        for (auto& [id, rg] : ranges)
+          if (rg.copy == c) {
+            rg.queued = false;
+            rg.carrier = sub.serial;
+            ++witness_.debtCarriedByOther;
+          }
+      queuedCopies.clear();
+      if (idlePending) {
+        sub.errors += idlePending;  // the unscoped idle error rides it, not counted again
+        for (Incident& inc : incidents)
+          if (inc.idle && !inc.carried) {
+            inc.carried = true;
+            inc.owners = sub.jobs;
+            inc.atts = sub.atts;
+          }
+        idlePending = 0;
+      }
+      s.serial = sub.serial;
+      s.value = errorCount;
+      s.copies = sub.copies;
+      subs.push_back(sub);
+      post(s);
+      break;
+    }
+    default: break;
+  }
+}
+
+void World::endPrepare(Core& core, const Effect& e) {
+  Event p;
+  p.kind = Event::Kind::Prepared;
+  p.req = e.req;
+  p.att = e.att;
+  auto it = frames.find(e.frame);
+  if (it == frames.end() || it->second.released) {
+    violation = "lease: a frame was released while a prepare wrote its stream spans";
+    return;
+  }
+  const JobId j = core.jobOf(e.att);
+  std::uint32_t pos = 0;
+  for (const auto& [k, att] : guards[j].current)
+    if (att == e.att) pos = std::uint32_t(k & 0xffffffff);
+  const PositionPlan& pp = positionPlan(j, pos);
+  if (pp.refuseBeforeRecordOnce && !refusedPositions.count(pk(j, 0, pos)) && e.unit == 0) {
+    refusedPositions.insert(pk(j, 0, pos));
+    ++witness_.prepareRefusals;
+    p.refusal = Refusal::BeforeRecord;
+    p.text = "prepare short of its reservation";
+  }
+  post(p);
+}
+
+void World::execStream(Core& core, const Effect& e) {
+  switch (e.kind) {
+    case Effect::Kind::Commit: {
+      Guard& g = guards[e.job];
+      const std::uint64_t p = pk(e.job, e.stream, e.pos);
+      Event c;
+      c.kind = Event::Kind::Committed;
+      c.req = e.req;
+      c.att = e.att;
+      c.pos = e.pos;
+      const Mutation m = cfg.core.mutation;
+      // The commit check, under the job's lock: current and not cancelled; not stopped; the gate open.
+      if (g.committed.count(p) ||
+          (m != Mutation::CancelledCommits && (g.current[p] != e.att || g.cancelled.count(e.att)))) {
+        c.commit = CommitResult::Stale;
+        ++witness_.staleRefusals;
+      } else if (g.stopped) {
+        c.commit = CommitResult::Stopped;
+        ++witness_.stopRefusals;
+      } else if (m != Mutation::SkipGate && errorCount != attributed) {
+        c.commit = CommitResult::Gate;
+        c.value = errorCount;
+        c.tag = core.processed();
+        ++witness_.gateRefusals;
+      } else {
+        c.commit = CommitResult::Done;
+        c.value = errorCount;  // the check's read of the count
+        c.tag = core.processed();
+        g.committed.insert(p);
+        // ---- The invariants that judge a commit ----
+        std::uint32_t done = 0;
+        for (const Commit& k : commits) done += k.job == e.job && k.stream == e.stream;
+        if (done != e.pos) violation = "order: position " + std::to_string(e.pos) + " committed after " + std::to_string(done);
+        for (const Incident& inc : incidents) {
+          if ((!inc.idle || inc.carried) && inc.owners.count(e.job) && !inc.idle)
+            violation = "stop: a commit after an incident attributed to its job was counted";
+          if (inc.idle && inc.carried && inc.atts.count(e.att))
+            violation = "stop: an attempt carrying an idle incident committed";
+        }
+        if (errorCount != attributed) violation = "gate: a commit while an incident is unattributed";
+        if (g.cancelled.count(e.att) || g.current[p] != e.att) violation = "stale: a cancelled or superseded attempt committed";
+        if (holdsDiscarded.count(e.att)) violation = "stale: an attempt whose output was discarded committed";
+        const Inst& inst = insts[e.att];
+        for (const auto& [key, gen] : inst.reads) {
+          auto pit = products.find({key, gen});
+          if (pit == products.end() || pit->second.state != Product::State::Complete || pit->second.tainted ||
+              !pit->second.by || !subs[pit->second.by - 1].final)
+            violation = "trust: a commit read a product that was not trusted";
+        }
+        for (const RangeNeed& rn : positionPlan(e.job, e.pos).ranges) {
+          auto rit = ranges.find(rn.id);
+          if (rit == ranges.end() || !rit->second.published || rit->second.tainted)
+            violation = "trust: a commit read a range that was not trusted";
+        }
+        const std::uint32_t round = roundsOf[e.att];
+        for (const Rec& r : recs) {
+          if (r.att != e.att || r.round != round) continue;
+          for (const Sub& s : subs)
+            for (const Seg& sg : s.segs)
+              if (&recs[sg.rec] == &r && (!s.final || s.outcome != Outcome::Completed || s.errors))
+                violation = "clean: a commit from a submission that did not end clean";
+        }
+        if (e.value != kNone) {
+          Surface& s = surfaces[e.stream][e.value];
+          if (s.state != Surface::State::Finished || s.att != e.att || !s.by || !subs[s.by - 1].final ||
+              subs[s.by - 1].outcome != Outcome::Completed)
+            violation = "surface: given before its serial completed clean";
+          s.state = Surface::State::Consumer;
+        }
+        if (core.attemptDead(e.att)) ++witness_.cancelledButCommitted;  // the core cancelled it; the check came first
+        commits.push_back(Commit{e.job, e.stream, e.pos, e.att, steps});
+        ++witness_.commits;
+      }
+      post(c);
+      if (c.commit == CommitResult::Done) {
+        Event d;
+        d.kind = Event::Kind::Delivered;
+        d.att = e.att;
+        d.req = e.req;
+        post(d);
+      }
+      break;
+    }
+    case Effect::Kind::DiscardHold: holdsDiscarded.insert(e.att); break;
+    case Effect::Kind::Drain: {
+      std::uint32_t si = 0;
+      Consumer consumer = Consumer::Eager;
+      for (const JobPlan& jp : cfg.jobs) {
+        if (si == e.stream) consumer = jp.consumer;
+        si += std::uint32_t(jp.spec.streams.size());
+      }
+      ++witness_.drains;
+      Event d;
+      d.kind = Event::Kind::DrainAnswer;
+      d.req = e.req;
+      if (consumer != Consumer::Never) {
+        for (std::uint32_t k = 0; k < surfaces[e.stream].size(); ++k)
+          if (surfaces[e.stream][k].state == Surface::State::Consumer) {
+            surfaces[e.stream][k] = Surface{};
+            Event r;
+            r.kind = Event::Kind::SurfaceReleased;
+            r.stream = e.stream;
+            r.value = k;
+            post(r);
+            d.flag = true;
+          }
+      } else {
+        ++witness_.drainFailures;
+      }
+      post(d);
+      break;
+    }
+    case Effect::Kind::Finish: {
+      Event f;
+      f.kind = Event::Kind::Finished;
+      f.stream = e.stream;
+      post(f);
+      break;
+    }
+    default: break;
+  }
+}
+
+void World::deliver(Core& core) {
+  (void)core;
+  for (Sub& s : subs) {
+    if (s.final) continue;
+    if (s.hooks) return;
+    Outcome worst = Outcome::Completed;
+    bool subErrorsSent = false;
+    std::set<std::uint32_t> firstOf;
+    for (const Seg& sg : s.segs) {
+      Rec& r = recs[sg.rec];
+      Event d;
+      d.kind = Event::Kind::SegmentDone;
+      d.att = r.att;
+      d.unit = r.unit;
+      d.round = r.round;
+      d.serial = s.serial;
+      Outcome o = Outcome::Completed;
+      if (s.errors) o = Outcome::Failed;
+      if (!firstOf.count(sg.rec)) {
+        firstOf.insert(sg.rec);
+        if (r.pendingErrors) {
+          d.errors += r.pendingErrors;
+          r.pendingErrors = 0;
+          o = Outcome::Failed;
+        }
+      }
+      if (s.errors && !subErrorsSent) {
+        d.errors += s.errors;
+        subErrorsSent = true;
+      }
+      if (r.failed && o == Outcome::Completed) o = Outcome::Invalidated;
+      if (o == Outcome::Completed)
+        for (const auto& [key, gen] : r.reads) {
+          auto pit = products.find({key, gen});
+          if (pit == products.end() || pit->second.state == Product::State::Failed) o = Outcome::Invalidated;
+        }
+      const bool last = sg.segment + 1 == r.segments;
+      if (o == Outcome::Completed && last && r.overflow) {
+        d.retry = true;
+        d.demand = r.demand;
+        if (r.publishes) {
+          d.reject = true;
+          s.rejected = true;
+          ++witness_.retries;
+        }
+      }
+      if (o != Outcome::Completed || d.reject) r.failed = true;
+      d.outcome = o;
+      if (o > worst) worst = o;
+      if (r.publishes && last) {
+        Product& p = products[{*r.publishes, r.gen}];
+        p.state = o == Outcome::Completed && !d.reject ? Product::State::Complete : Product::State::Failed;
+        p.by = s.serial;
+      }
+      if (r.publishes && !last && o != Outcome::Completed) products[{*r.publishes, r.gen}].state = Product::State::Failed;
+      if (r.surface >= 0 && last) {
+        Surface& sf = surfaces[r.stream][r.surface];
+        if (sf.state == Surface::State::Bound && sf.att == r.att) {
+          sf.state = Surface::State::Finished;
+          sf.by = s.serial;
+        }
+      }
+      if (d.retry) ++witness_.retries;
+      if (core.attemptDead(r.att)) ++witness_.lateVerdicts;
+      post(d);
+      ++r.delivered;
+      const bool allSubmitted = r.state == Rec::State::Submitted;
+      if (r.delivered == r.submitted && (allSubmitted || r.state == Rec::State::Dropped) && !r.doneSent) {
+        r.doneSent = true;
+        r.state = Rec::State::Done;
+        Event done;
+        done.kind = Event::Kind::RecordingDone;
+        done.att = r.att;
+        done.unit = r.unit;
+        done.round = r.round;
+        done.outcome = r.failed ? Outcome::Failed : Outcome::Completed;
+        post(done);
+        auto fit = frames.find(r.frame);
+        if (fit != frames.end() && fit->second.liveRecs && --fit->second.liveRecs == 0 && fit->second.released)
+          finishFrame(r.frame);
+      }
+    }
+    if (s.rejected && worst == Outcome::Completed) worst = Outcome::Failed;
+    if (s.rejected) ++witness_.packRejections;
+    s.outcome = worst;
+    s.hooks = true;
+    return;
+  }
+}
+
+void World::finalize(Core& core) {
+  (void)core;
+  for (Sub& s : subs) {
+    if (s.final) continue;
+    if (!s.hooks && !s.segs.empty()) return;
+    s.hooks = true;
+    if (s.errors) s.outcome = Outcome::Failed;
+    s.final = true;
+    // Truth: what it produced is clean only if it ended clean (the layer rolls nothing back).
+    if (s.outcome != Outcome::Completed || s.errors)
+      for (auto& [k, p] : products)
+        if (p.by == s.serial) p.tainted = true;
+    for (auto& [id, r] : ranges) {
+      if (r.carrier != s.serial) continue;
+      residentUsed -= r.staging;
+      r.staging = 0;
+      r.staged = false;
+      if (s.outcome == Outcome::Completed && !s.errors) {
+        r.published = true;
+      } else {
+        r.failed = true;
+        r.tainted = true;
+      }
+    }
+    residentReturned();
+    Event f;
+    f.kind = Event::Kind::SerialFinal;
+    f.serial = s.serial;
+    f.outcome = s.outcome;
+    f.errors = s.errors;
+    post(f);
+    fireMarks();
+    return;
+  }
+}
+
+void World::apply(Core& core, const Action& a) {
+  ++steps;
+  std::vector<Effect> out;
+  switch (a.kind) {
+    case Action::Kind::CoreStep: {
+      Event e = events.front();
+      events.pop_front();
+      core.step(e, out);
+      absorb(out);
+      break;
+    }
+    case Action::Kind::Sched:
+    case Action::Kind::SchedEarlyRoom: {
+      Effect e = sched.front();
+      sched.erase(sched.begin());
+      execSched(core, e, a.kind == Action::Kind::SchedEarlyRoom);
+      break;
+    }
+    case Action::Kind::Pool: {
+      Effect e = pool[a.index];
+      pool.erase(pool.begin() + a.index);
+      if (e.kind == Effect::Kind::Submit && core.processed() > 0) ++witness_.parkedSubmits;
+      execPool(core, e);
+      break;
+    }
+    case Action::Kind::PoolEnd: {
+      Effect e = preparing[a.index];
+      preparing.erase(preparing.begin() + a.index);
+      ++witness_.parkedPrepares;
+      endPrepare(core, e);
+      break;
+    }
+    case Action::Kind::Stream: {
+      Effect e = streamQ[a.index].front();
+      streamQ[a.index].erase(streamQ[a.index].begin());
+      execStream(core, e);
+      break;
+    }
+    case Action::Kind::Deliver:
+      deliver(core);
+      // With no late fault to inject, nothing needs the gap between a submission's hooks and its final completion.
+      if (cfg.lateFaults == 0) finalize(core);
+      break;
+    case Action::Kind::Finalize: finalize(core); break;
+    case Action::Kind::InjectSubmission:
+    case Action::Kind::InjectLate: {
+      Sub& s = subs[a.index];
+      ++s.errors;
+      ++errorCount;
+      ++injected;
+      if (a.kind == Action::Kind::InjectSubmission) {
+        ++usedSubmissionFaults;
+        ++witness_.countBeforeDelivery;
+      } else {
+        ++usedLateFaults;
+      }
+      incidents.push_back(Incident{s.jobs, s.atts, steps, false, false});
+      break;
+    }
+    case Action::Kind::InjectRecording: {
+      Rec& r = recs[a.index];
+      ++r.pendingErrors;
+      ++errorCount;
+      ++injected;
+      ++usedRecordingErrors;
+      incidents.push_back(Incident{{core.jobOf(r.att)}, {r.att}, steps, false, false});
+      break;
+    }
+    case Action::Kind::InjectIdle: {
+      ++idlePending;
+      ++errorCount;
+      ++injected;
+      ++usedIdle;
+      incidents.push_back(Incident{{}, {}, steps, true, false});
+      break;
+    }
+    case Action::Kind::ConsumerRelease: {
+      const std::uint32_t s = a.index >> 8, k = a.index & 0xff;
+      surfaces[s][k] = Surface{};
+      Event r;
+      r.kind = Event::Kind::SurfaceReleased;
+      r.stream = s;
+      r.value = k;
+      post(r);
+      break;
+    }
+    case Action::Kind::Revoke:
+    case Action::Kind::CancelAttempt: {
+      if (a.kind == Action::Kind::Revoke) {
+        ++usedRevokes;
+      } else {
+        ++usedCancels;
+      }
+      Event r;
+      r.kind = a.kind == Action::Kind::Revoke ? Event::Kind::Revoke : Event::Kind::CancelAttempt;
+      r.att = a.index;
+      post(r);
+      break;
+    }
+  }
+  if (a.kind == Action::Kind::CoreStep) {
+    // Effects parked when their attempt died: a prepare begun after its spans were given; a submit granted and not made.
+    for (const Effect& e : preparing)
+      if (core.attemptDead(e.att)) ++witness_.revokedWhilePreparing;
+    for (const Effect& e : pool)
+      if (e.kind == Effect::Kind::Submit)
+        for (const Effect::Entry& en : e.entries)
+          if (core.attemptDead(en.att)) ++witness_.revokedAfterGrant;
+  }
+  const Core::Counters& c = core.counters();
+  witness_.takeovers = std::max(witness_.takeovers, c.takeovers);
+  witness_.abandoned = std::max(witness_.abandoned, c.abandoned);
+  witness_.colds = std::max(witness_.colds, c.cold);
+  witness_.revocations = std::max(witness_.revocations, c.revocations);
+  witness_.trustWithheld = std::max(witness_.trustWithheld, c.trustWithheld);
+  witness_.idleSettled = std::max(witness_.idleSettled, c.idleSettled);
+  witness_.failClosed = std::max(witness_.failClosed, c.failClosedStops);
+  witness_.flushes = std::max(witness_.flushes, c.flushes);
+  for (const auto& [k, cl] : core.claims()) witness_.readerWaits = std::max<std::uint64_t>(witness_.readerWaits, cl.waiters.size());
+}
+
+std::string World::check(const Core& core) const {
+  if (!violation.empty()) return violation;
+  if (errorCount != injected) return "no refusal: the layer counted an error no world injected";
+  // Single flight: one live producer of a key's current generation at a time.
+  for (const auto& [key, c] : core.claims()) {
+    std::uint32_t live = 0;
+    for (const Rec& r : recs)
+      if (r.publishes && *r.publishes == key && r.gen == c.gen && !r.doneSent && r.state != Rec::State::Refused) ++live;
+    if (live > 1) return "single flight: two live producers of one generation";
+  }
+  // Credit: the ledger's backlog covers every master act on the queue, its grants and its debts (S6).
+  std::uint64_t outstanding = 0;
+  for (const Sub& s : subs)
+    if (!s.final) outstanding += s.estimate;
+  for (Req c : queuedCopies) outstanding += copyEstimates.count(c) ? copyEstimates.at(c) : 0;
+  if (core.ledger().backlog < outstanding)
+    return "credit: the backlog (" + std::to_string(core.ledger().backlog) + ") is below the master work on the queue (" +
+           std::to_string(outstanding) + ")";
+  return {};
+}
+
+std::string World::checkFinal(const Core& core) const {
+  for (const JobPlan& jp : cfg.jobs) {
+    const JobId j = jp.spec.id;
+    if (!core.jobDone(j)) return "progress: job " + std::to_string(j) + " never finished (a wait with no exit)";
+    const Failure f = core.failure(j);
+    switch (f) {
+      case Failure::None:
+        if (core.committed(j, 0) != jp.spec.streams[0].positions)
+          return "progress: job " + std::to_string(j) + " finished without every position committed";
+        break;
+      case Failure::Incident:
+        if (!injected) return "progress: a job failed by an incident no world injected";
+        break;
+      case Failure::Impossible:
+        if (!cfg.impossibleAllowed) return "progress: a job failed as impossible: " + core.failureText(j);
+        break;
+      case Failure::DrainFailed:
+        if (!cfg.drainFailAllowed) return "progress: a drain failed whose consumer releases";
+        break;
+      case Failure::Cancelled: break;
+      default: return std::string("progress: a job failed by ") + name(f) + ": " + core.failureText(j);
+    }
+  }
+  if (!frames.empty()) return "no leak: a frame was never released";
+  for (const auto& ss : surfaces)
+    for (const Surface& s : ss)
+      if (s.state == Surface::State::Bound || s.state == Surface::State::Finished)
+        return "no leak: a surface was never returned";
+  if (!queuedCopies.empty()) return "no leak: a queued copy was never carried";
+  if (core.ledger().backlog || !core.ledger().grants.empty()) return "no leak: credit was never returned";
+  if (!core.quiescent()) return "no leak: an attempt still holds something";
+  for (const Rec& r : recs)
+    if (!r.doneSent && r.state != Rec::State::Refused) return "no leak: a recording never ended";
+  return {};
+}
+
+void World::digest(std::vector<std::uint64_t>& w) const {
+  auto ev = [&](const Event& e) {
+    w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.answer) << 8 | std::uint64_t(e.refusal) << 12 |
+                std::uint64_t(e.outcome) << 16 | std::uint64_t(e.commit) << 20 | std::uint64_t(e.flag) << 24 |
+                std::uint64_t(e.retry) << 25 | std::uint64_t(e.reject) << 26);
+    w.push_back(e.req);
+    w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
+    w.push_back(e.serial);
+    w.push_back(e.value);
+    w.push_back(e.errors);
+    w.push_back(e.frame);
+    w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
+    w.push_back(e.units.size());
+    for (const UnitSpec& u : e.units) w.push_back(u.bytes << 8 ^ u.continues);
+    for (Req c : e.copies) w.push_back(c);
+  };
+  auto ef = [&](const Effect& e) {
+    w.push_back(std::uint64_t(e.kind) | std::uint64_t(e.flag) << 8);
+    w.push_back(e.req);
+    w.push_back(std::uint64_t(e.att) << 32 | e.unit << 16 | e.round);
+    w.push_back(e.frame ^ e.range << 20);
+    w.push_back(e.value);
+    w.push_back(std::uint64_t(e.stream) << 32 | e.pos);
+    for (const Effect::Entry& en : e.entries) w.push_back(std::uint64_t(en.att) << 32 | en.unit << 16 | en.round);
+  };
+  w.push_back(0x1111);
+  for (const Event& e : events) ev(e);
+  w.push_back(0x2222);
+  for (const Effect& e : sched) ef(e);
+  w.push_back(0x3333);
+  {  // the pool is a multiset: order its digests
+    std::vector<std::vector<std::uint64_t>> ps;
+    for (const Effect& e : pool) {
+      std::vector<std::uint64_t> one;
+      std::swap(one, w);
+      ef(e);
+      std::swap(one, w);
+      ps.push_back(std::move(one));
+    }
+    std::sort(ps.begin(), ps.end());
+    for (const auto& p : ps) w.insert(w.end(), p.begin(), p.end());
+  }
+  w.push_back(0x4444);
+  for (const Effect& e : preparing) ef(e);
+  for (const auto& q : streamQ) {
+    w.push_back(0x5555);
+    for (const Effect& e : q) ef(e);
+  }
+  w.push_back(0x6666);
+  for (const auto& [id, f] : frames)
+    w.insert(w.end(), {id, f.att, f.bytes, std::uint64_t(f.released | f.fragmented << 1), f.liveRecs, f.growReq, f.growBytes});
+  w.push_back(nextFrame);
+  w.push_back(frameUsed);
+  for (Req r : roomWaiters) w.push_back(r);
+  w.push_back(0x7777);
+  for (Req r : residentWaiters) w.push_back(r);
+  for (const Rec& r : recs)
+    w.insert(w.end(), {std::uint64_t(r.att) << 32 | r.unit << 16 | r.round, r.frame,
+                       std::uint64_t(r.submitted) | std::uint64_t(r.delivered) << 8 | std::uint64_t(r.state) << 16 |
+                           std::uint64_t(r.failed) << 24 | std::uint64_t(r.doneSent) << 25,
+                       r.pendingErrors, r.gen, std::uint64_t(r.surface + 1)});
+  w.push_back(0x8888);
+  for (const Sub& s : subs)
+    w.insert(w.end(), {s.serial, s.errors, std::uint64_t(s.hooks | s.final << 1 | s.rejected << 2) | std::uint64_t(s.outcome) << 4,
+                       s.copies.size()});
+  for (const auto& [k, p] : products) w.insert(w.end(), {k.first, k.second, std::uint64_t(p.state) | p.tainted << 4, p.by});
+  w.push_back(0x9999);
+  for (const auto& ss : surfaces)
+    for (const Surface& s : ss) w.insert(w.end(), {std::uint64_t(s.state), s.att, s.by});
+  for (const auto& [id, r] : ranges)
+    w.insert(w.end(), {id, std::uint64_t(r.allocated | r.staged << 1 | r.published << 2 | r.failed << 3 | r.tainted << 4 |
+                                         r.queued << 5),
+                       r.bytes, r.staging, r.copy, r.carrier});
+  w.push_back(residentUsed);
+  for (Req c : queuedCopies) w.push_back(c);
+  w.insert(w.end(), {errorCount, injected, idlePending, attributed});
+  for (const Incident& i : incidents) {
+    w.push_back(i.idle | i.carried << 1);
+    for (JobId j : i.owners) w.push_back(j);
+    for (AttemptId a : i.atts) w.push_back(a ^ 0xaa00000000ull);
+  }
+  for (const auto& [j, g] : guards) {
+    w.push_back(j << 1 | g.stopped);
+    for (const auto& [p, a] : g.current) w.insert(w.end(), {p, a});
+    for (AttemptId a : g.cancelled) w.push_back(a ^ 0xcc00000000ull);
+    for (std::uint64_t p : g.committed) w.push_back(p ^ 0xdd00000000ull);
+  }
+  for (const Commit& c : commits) w.push_back(pk(c.job, c.stream, c.pos) ^ std::uint64_t(c.att) << 50);
+  for (const auto& [a, i] : insts) {
+    w.push_back(a);
+    for (const auto& [k, g] : i.reads) w.push_back(k << 32 | g);
+    for (const UnitPlan& p : i.plans) w.push_back(p.bytes | std::uint64_t(p.overflow) << 60);
+  }
+  for (const auto& [a, r] : roundsOf) w.push_back(std::uint64_t(a) << 32 | r);
+  for (std::uint64_t p : refusedPositions) w.push_back(p);
+  for (AttemptId a : holdsDiscarded) w.push_back(a ^ 0xee00000000ull);
+  for (const auto& [r, s] : markTrusts) w.insert(w.end(), {r, s});
+  w.insert(w.end(), {usedSubmissionFaults, usedLateFaults, usedRecordingErrors, usedIdle, usedEarly, usedRevokes,
+                     usedCancels, usedUncommittable});
+}
+
+std::string World::describe(const Core& core) const {
+  std::ostringstream o;
+  o << "errorCount " << errorCount << " injected " << injected << " attributed(world) " << attributed
+    << " attributed(core) " << core.attributed() << " frameUsed " << frameUsed << "/" << cfg.core.frameLimit
+    << " residentUsed " << residentUsed << "\n";
+  for (const auto& [j, g] : guards) {
+    o << "job " << j << (g.stopped ? " stopped" : "") << " failure " << name(core.failure(j)) << " ("
+      << core.failureText(j) << ") committed " << core.committed(j, 0) << " done " << core.jobDone(j) << "\n";
+    for (const auto& [p, a] : g.current)
+      o << "  pos " << (p & 0xffffffff) << " current " << a << " phase " << name(core.phase(a)) << " leases "
+        << core.attemptLeases(a) << (core.attemptDead(a) ? " dead" : "") << "\n";
+  }
+  for (const auto& [k, c] : core.claims())
+    o << "claim " << k << " gen " << c.gen << " " << name(c.state) << " by " << c.producer << " waiters "
+      << c.waiters.size() << "\n";
+  for (const auto& [id, f] : frames)
+    o << "frame " << id << " att " << f.att << " bytes " << f.bytes << (f.released ? " released" : "") << " recs "
+      << f.liveRecs << (f.growReq ? " growing" : "") << "\n";
+  o << "ledger backlog " << core.ledger().backlog << " grants " << core.ledger().grants.size() << "\n";
+  o << "events " << events.size() << " sched " << sched.size() << " pool " << pool.size() << " preparing "
+    << preparing.size() << " subs " << subs.size() << "\n";
+  return o.str();
+}
+
+// ---- The exploration ---------------------------------------------------------------------------------------------
+
+namespace {
+
+struct Hash2 {
+  std::uint64_t a = 0, b = 0;
+  bool operator==(const Hash2&) const = default;
+};
+struct Hash2Hasher {
+  std::size_t operator()(const Hash2& h) const { return std::size_t(h.a ^ (h.b * 0x9e3779b97f4a7c15ull)); }
+};
+
+Hash2 hashOf(const Core& core, const World& world) {
+  std::vector<std::uint64_t> w;
+  w.reserve(1024);
+  core.digest(w);
+  w.push_back(0xfeedfacecafebeefull);
+  world.digest(w);
+  Hash2 h{0xcbf29ce484222325ull, 0x84222325cbf29ce4ull};
+  for (std::uint64_t x : w) {
+    h.a = (h.a ^ x) * 0x100000001b3ull;
+    std::uint64_t z = h.b + x + 0x9e3779b97f4a7c15ull;
+    z = (z ^ (z >> 30)) * 0xbf58476d1ce4e5b9ull;
+    z = (z ^ (z >> 27)) * 0x94d049bb133111ebull;
+    h.b = z ^ (z >> 31);
+  }
+  return h;
+}
+
+struct Node {
+  Core core;
+  World world;
+  std::vector<Action> acts;
+  std::size_t next = 0;
+  Action via;
+};
+
+}  // namespace
+
+Result explore(const WorldConfig& config) {
+  Result res;
+  std::unordered_map<Hash2, std::uint32_t, Hash2Hasher> seen;
+  std::vector<std::unique_ptr<Node>> stack;
+  {
+    auto n = std::make_unique<Node>(Node{Core(config.core), World(config), {}, 0, {}});
+    n->acts = n->world.actions(n->core);
+    seen[hashOf(n->core, n->world)] = 0;
+    stack.push_back(std::move(n));
+  }
+  res.complete = true;
+  const auto traceOf = [&](const Action& last) {
+    std::vector<Action> t;
+    for (std::size_t i = 1; i < stack.size(); ++i) t.push_back(stack[i]->via);
+    t.push_back(last);
+    return t;
+  };
+  while (!stack.empty()) {
+    Node& top = *stack.back();
+    if (top.next >= top.acts.size()) {
+      stack.pop_back();
+      continue;
+    }
+    const Action a = top.acts[top.next++];
+    auto child = std::make_unique<Node>(Node{top.core, top.world, {}, 0, a});
+    child->world.apply(child->core, a);
+    ++res.states;
+    res.witness.merge(child->world.witness());
+    if (std::string v = child->world.check(child->core); !v.empty()) {
+      res.ok = false;
+      res.violation = v + "\n" + child->world.describe(child->core) + replay(config, traceOf(a));
+      return res;
+    }
+    const std::uint32_t depth = std::uint32_t(stack.size());
+    res.maxDepth = std::max<std::uint64_t>(res.maxDepth, depth);
+    const Hash2 h = hashOf(child->core, child->world);
+    // Each state is expanded once. A state cut by the depth bound makes the run bounded, never closed.
+    if (!seen.emplace(h, depth).second) continue;
+    ++res.unique;
+    child->acts = child->world.actions(child->core);
+    if (child->world.final(child->core)) {
+      ++res.finals;
+      if (std::string v = child->world.checkFinal(child->core); !v.empty()) {
+        res.ok = false;
+        res.violation = v + "\n" + child->world.describe(child->core) + replay(config, traceOf(a));
+        return res;
+      }
+      std::string end;
+      for (const JobPlan& jp : config.jobs) end += std::string(name(child->core.failure(jp.spec.id))) + ";";
+      res.witness.ends.insert(end);
+      if (child->world.witness().failedJobs == 0) {
+      }
+    }
+    if (depth >= config.maxDepth || res.states >= config.maxStates) {
+      if (!child->acts.empty()) res.complete = false;
+      continue;
+    }
+    if (!child->acts.empty()) stack.push_back(std::move(child));
+  }
+  return res;
+}
+
+std::string replay(const WorldConfig& config, const std::vector<Action>& trace) {
+  std::ostringstream o;
+  Core core(config.core);
+  World world(config);
+  o << "trace (" << trace.size() << " actions):\n";
+  for (std::size_t i = 0; i < trace.size(); ++i) {
+    const Action& a = trace[i];
+    o << "  " << i << " " << name(a.kind) << " " << a.index;
+    switch (a.kind) {
+      case Action::Kind::CoreStep:
+        if (!world.events.empty()) {
+          const Event& e = world.events.front();
+          o << " [" << name(e.kind) << " att " << e.att << " req " << e.req << " serial " << e.serial << "]";
+        }
+        break;
+      case Action::Kind::Sched:
+      case Action::Kind::SchedEarlyRoom:
+        if (!world.sched.empty())
+          o << " [" << name(world.sched.front().kind) << " att " << world.sched.front().att << "]";
+        break;
+      case Action::Kind::Pool:
+        if (a.index < world.pool.size()) o << " [" << name(world.pool[a.index].kind) << " att " << world.pool[a.index].att << "]";
+        break;
+      case Action::Kind::Stream:
+        if (!world.streamQ[a.index].empty()) o << " [" << name(world.streamQ[a.index].front().kind) << "]";
+        break;
+      default: break;
+    }
+    o << "\n";
+    world.apply(core, a);
+  }
+  return o.str();
+}
+
+}  // namespace palladion::render::loop::model

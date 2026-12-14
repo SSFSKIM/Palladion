@@ -1,0 +1,632 @@
+// The frame loop's scheduler core (C12 N4, the frame loop plan docs/doperpowers/plans/2026-12-14-p1-c12-n4-frame-loop.md,
+// S1): one deterministic state machine that makes every admission, credit, retry, cancellation, revocation, stop, freeze
+// and ordering decision. Its inputs are events, each naming the attempt (and so the generation, S13) and the request it
+// answers; its outputs are effects. It has no thread, no clock and no lock: the engine's scheduler thread drives it in
+// production (engine.h), and the model drives it event by event in tests (tests/model.h), against a model of the layer
+// and the sinks written from their contracts.
+//
+// What it decides, by the plan's items:
+//   S3  producer claims by generation (the store, below); a reader in another instance is admitted only once the
+//       generation it reads is trusted; the progress winner takes over a claim not yet admitted.
+//   S4  one progress winner (the heads of the open streams: class, then the job's age, then the position); only the
+//       winner waits while holding; it revokes others' revocable holdings, never waits on itself, unwinds and goes cold
+//       when no independent return can cover its wait; effect leases (what an effect in flight can touch is released
+//       only once it returned); draining.
+//   S6  the credit ledger before every irreversible master act, a queued upload as prepaid debt carried by its actual
+//       carrier, and a flush that needs no grant.
+//   S7  eligibility after every carrying submission's final completion; the gate (a device-wide freeze while the count
+//       holds an incident the loop has not attributed); attribution failing closed (the interim rule: before N2's
+//       incident record every counted error is terminal and attributed to every job live since the count was last
+//       read); the commit check is the sink thread's, under the job's lock (the guard effects); stop.
+//   S8  interim: no incident is classified, so none is retried.
+//   S10 interim trust: the error count read before a producer's first submission and again after its final completion;
+//       equal means trusted.
+//   S13 attempts and rounds: a draining attempt's events are processed for accounting and never for output.
+//
+// Every callback the layer or a sink makes posts an event and returns. A callback that runs before the call that caused
+// it returns (a room waiter inside whenRoom, a growth answered inside grow) is one more event, matched to its request by
+// its token: the core accepts the two in either order.
+//
+// The interim rules this core runs on (the layer at N2's M3, before its delivery group): every counted error is terminal
+// for the jobs it is attributed to; attribution fails closed; trust is the errorCount interval; hold-dependent sink paths
+// stay behind the sink seam (sink.h).
+#pragma once
+
+#include <cstdint>
+#include <map>
+#include <optional>
+#include <set>
+#include <string>
+#include <vector>
+
+namespace palladion::render::loop {
+
+using JobId = std::uint32_t;
+using AttemptId = std::uint32_t;  // never reused: an attempt's generation (S13); 0 is none
+using Key = std::uint64_t;        // a product key's dense id (the engine maps ir::Hash to it)
+using Req = std::uint64_t;        // the token of one request: every answered effect carries one, and its answer names it
+using Serial = std::uint64_t;     // the layer's; 0 is none
+using FrameId = std::uint64_t;    // the world's name for one gpu::Frame
+using RangeId = std::uint64_t;    // a resident range's content id
+
+enum class Class : std::uint8_t { Edit = 0, Master = 1 };  // lower is ahead (S5)
+
+// The model's mutants (S1's list): each removes one rule, and the model's check named beside it turns red. Off in
+// production; the core reads it only where the rule is.
+enum class Mutation : std::uint8_t {
+  None,
+  SkipGate,                  // the commit check skips the gate                                     -> gate, stop
+  StopOutsideLock,           // the stop is kept in the core and never reaches the commit check     -> stop
+  CancelledCommits,          // the commit check skips "current and not cancelled"                  -> stale
+  ReadBeforeTrust,           // a reader in another instance is admitted before its generation's trust -> trust
+  KeepClaimOnRefusal,        // a refusal before recording leaves the claim to its dead attempt     -> progress
+  NonWinnerWaitsHolding,     // a non-winner's parked holdings are not revocable                    -> progress
+  NoColdRoute,               // the winner never unwinds and goes cold                              -> progress
+  GrowthBeforeReturnLost,    // a growth answered before grow returned is dropped                   -> progress
+  NoDrain,                   // a full ring's sink is never drained                                 -> progress
+  TrustFromHook,             // trust taken at the producer's segment hook, not its final completion -> trust
+  SettleWhileLive,           // a count change settled at once as idle, while a recording was live -> stop
+  ReleaseBeforeLease,        // a frame released before its attempt's effect leases return         -> no refusal
+  WinnerWaitsOnSelf,         // the winner waits on its own parked growth                           -> progress
+  CommitAfterPackRejection,  // a pack's clean positions committed after another's rejection       -> clean
+  RefundDebt,                // a queued copy's debt refunded                                       -> credit
+  DebtBlocksCarrier,         // a queued copy's debt left blocking its own carrier (no flush)      -> progress
+};
+const char* name(Mutation);
+
+// What an instance needs of the loop, per unit (graph::Unit as the core sees it: N3's L4).
+struct UnitSpec {
+  std::uint64_t bytes = 0;     // its reservation's total; a unit that continues a frame: the growth it needs (0: none)
+  std::uint32_t segments = 1;  // all submitted in one call (S3)
+  std::uint64_t estimate = 0;  // estimated GPU time, ns (S6)
+  std::optional<Key> publishes;   // a producer unit: the product it publishes (the attempt's claim)
+  std::int32_t continues = -1;    // a retry's unit: the previous round's unit whose frame it records on
+};
+
+// A resident range a position needs (NX9): made resident by the first attempt that needs it, pinned by every one.
+struct RangeNeed {
+  RangeId id = 0;
+  std::uint64_t bytes = 0;
+  bool staged = false;    // a staged copy (staging memory of `bytes` until the copy completes), else a mapped write
+  bool mappable = true;   // a staged range whose peak is over the limit may take a mapped write instead
+  std::uint64_t estimate = 0;  // the copy's estimated GPU time, ns
+};
+
+struct StreamSpec {
+  std::uint32_t positions = 0;
+  std::uint32_t ring = 0;  // surfaces in the sink's ring (0: the sink reads bytes)
+};
+
+struct JobSpec {
+  JobId id = 0;
+  Class cls = Class::Master;
+  std::vector<StreamSpec> streams;  // M1: one
+  std::uint32_t window = 4;         // positions ahead of the head with an attempt at once
+};
+
+// Why a job failed, by name (S4's impossible requests, S7's stop).
+enum class Failure : std::uint8_t {
+  None,
+  Incident,       // a counted error attributed to it (S7); the text is the count's
+  Impossible,     // a request its budget could never hold (S4)
+  RetryLimit,     // a frame retried past its bound (the admission policy's four)
+  DrainFailed,    // a sink whose consumer released nothing under an active drain (S7's sinks)
+  Instantiation,  // an instance could not be made
+  Cancelled,      // its client cancelled it
+};
+const char* name(Failure);
+
+// ---- Events ------------------------------------------------------------------------------------------------------
+
+enum class Answer : std::uint8_t { Granted, Wait, Never };
+enum class Refusal : std::uint8_t { None, BeforeRecord, Bind, Counted, Skipped };
+enum class Outcome : std::uint8_t { Completed, Failed, Invalidated };
+enum class CommitResult : std::uint8_t { Done, Stale, Stopped, Gate, Delivered };
+
+struct Event {
+  enum class Kind : std::uint8_t {
+    AddJob,          // spec
+    Cancel,          // job
+    Described,       // stream, pos; ranges the position needs
+    Instantiated,    // att, req; units (round's), or text on failure
+    Admitted,        // att, req; answer; frame; value = reserved bytes
+    Room,            // req: the room waiter of an admission, an allocation or a staging
+    GrowAnswer,      // att, req; answer (Granted, Wait, Never = Refused)
+    GrowDone,        // att, req; flag = granted
+    Prepared,        // att, req; refusal
+    Recorded,        // att, req; refusal; value = recording id
+    Submitted,       // req; serial (0: refused, or skipped when every attempt was dead); value = count before;
+                     // copies = the queued copies it carried
+    SegmentDone,     // att, unit (round in seg's high half), serial; outcome; errors; retry, reject, demand
+    RecordingDone,   // att, unit, round; outcome; errors
+    SerialFinal,     // serial; outcome; errors
+    CountRead,       // value = the device's error count; tag = the core's processed-event count when read
+    TrustCount,      // req; value = count after the producer's final completion
+    Committed,       // req; commit result; value = count the check read, tag = the processed count when it read it
+    Delivered,       // req: the sink reported the commit's I/O done
+    SurfaceReleased, // stream, value = surface index
+    DrainAnswer,     // req; flag = something was released
+    Finished,        // stream
+    Released,        // frame: the release effect ran
+    RangeAnswer,     // req; answer
+    StageAnswer,     // req; answer
+    CopyQueued,      // req; flag = committed (false: nothing to commit); serial = its own submission when the transfer
+                     // queue took it at once (0: queued for the next submission)
+    Flushed,         // req; serial; copies
+    Revoke,          // att: revoke its revocable holdings (a test's or another stream's winner's)
+    CancelAttempt,   // att: discard the attempt and produce its position again (S8's retry, S10's invalidation)
+  };
+  Kind kind = Kind::AddJob;
+  JobId job = 0;
+  AttemptId att = 0;
+  Req req = 0;
+  std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
+  Serial serial = 0;
+  Answer answer = Answer::Granted;
+  Refusal refusal = Refusal::None;
+  Outcome outcome = Outcome::Completed;
+  CommitResult commit = CommitResult::Done;
+  bool flag = false;
+  bool retry = false, reject = false;
+  std::uint64_t value = 0, tag = 0, demand = 0, errors = 0;
+  FrameId frame = 0;
+  JobSpec spec;
+  std::vector<UnitSpec> units;
+  std::vector<RangeNeed> ranges;
+  std::vector<Req> copies;
+  std::string text;
+  std::uint64_t ns = 0;  // when the world saw it (the record's timestamps; the core reads no clock)
+};
+
+// ---- Effects -----------------------------------------------------------------------------------------------------
+
+// Which thread runs an effect in production, and so which may be reordered in the model: the scheduler thread runs its
+// effects in order, right after the step that made them; the pool runs its in any order; a stream's thread runs its in
+// order.
+enum class Lane : std::uint8_t { Scheduler, Pool, Stream };
+
+struct Effect {
+  enum class Kind : std::uint8_t {
+    // Scheduler
+    Guard,        // job; att, pos: the position's current attempt is `att` (0: none); flag: att cancelled
+    Stop,         // job: the job is stopped (S7), set under its lock
+    Attribute,    // value = the count now attributed (raised after the stops it decided)
+    Admit,        // att, req, unit; value = bytes (an admission; a wait registers the room waiter at once)
+    Grow,         // att, req, unit, frame; value = bytes
+    Release,      // frame (answered by Released)
+    Drop,         // att, unit, round: drop its recording (nothing more of it is submitted)
+    ReadCount,    // read the count, tagged with the core's processed-event count (answered by CountRead)
+    MarkTrust,    // req: onComplete(mark()) once the producer's final completion is delivered; reads the count there
+    Allocate,     // req; range, value = bytes
+    Stage,        // req; range
+    CommitCopy,   // req; range (Staged::commit: the copy is queued)
+    MappedWrite,  // range (a mapped write, published at once)
+    Flush,        // req (flushUploads; answered by Flushed)
+    RetireRange,  // range
+    ReturnSurface,// stream, value = surface: back to the ring unused
+    // Pool (each holds its attempt's effect lease until answered)
+    Describe,     // job, stream, pos
+    Instantiate,  // att, req; flag = cold (demands first)
+    Retry,        // att, req
+    Prepare,      // att, req, unit
+    Record,       // att, req, unit
+    Submit,       // req; entries (att, unit): every segment of each, in order
+    // Stream
+    Commit,       // job, stream, pos, att, req; value = surface (~0: bytes)
+    DiscardHold,  // stream, att: drop a completed output's hold (never given)
+    Drain,        // stream, req
+    Finish,       // stream
+  };
+  Kind kind = Kind::Describe;
+  Lane lane = Lane::Scheduler;
+  JobId job = 0;
+  AttemptId att = 0;
+  Req req = 0;
+  std::uint32_t stream = 0, pos = 0, unit = 0, round = 0;
+  FrameId frame = 0;
+  RangeId range = 0;
+  bool flag = false;
+  std::uint64_t value = 0;
+  struct Entry {
+    AttemptId att = 0;
+    std::uint32_t unit = 0, round = 0;
+  };
+  std::vector<Entry> entries;
+};
+const char* name(Effect::Kind);
+const char* name(Event::Kind);
+
+// ---- The claims store (S3) ----------------------------------------------------------------------------------------
+
+enum class ClaimState : std::uint8_t { Claimed, Admitted, Bound, Submitted, Trusted, Failed, Abandoned };
+const char* name(ClaimState);
+
+struct Claim {
+  std::uint64_t gen = 0;
+  ClaimState state = ClaimState::Abandoned;
+  AttemptId producer = 0;
+  std::vector<AttemptId> waiters;  // readers in other instances, waiting for its trust
+  std::set<std::uint64_t> consumers;  // distinct positions that read this generation (the record)
+};
+
+enum class Resolved : std::uint8_t { Read, Publish };
+
+// ---- The credit ledger (S6) ---------------------------------------------------------------------------------------
+
+struct Ledger {
+  std::uint64_t tq = 4'000'000;  // T_q, ns
+  std::uint64_t backlog = 0;     // master estimates granted and not yet returned, debt included
+  struct Grant {
+    std::uint64_t estimate = 0;
+    Serial serial = 0;  // bound once its submission is made
+    bool debt = false;  // a queued copy's prepaid debt
+  };
+  std::map<Req, Grant> grants;
+  std::uint32_t editWaiting = 0;  // edit attempts recorded and waiting to submit
+  bool fits(Class c, std::uint64_t estimate) const;
+  void grant(Req r, Class c, std::uint64_t estimate, bool debt = false);
+  void refund(Req r);
+  void bind(Req r, Serial s);
+  void retire(Serial s);  // a serial's final completion returns every grant and debt it carried
+  std::uint64_t uncarriedDebt() const;
+};
+
+// ---- The core -----------------------------------------------------------------------------------------------------
+
+// ---- The record (the plan's M1 "The record": identity, source, stages, end, warmth, cause) -------------------------
+
+enum class Source : std::uint8_t { Produced, Hold, Repeat, Cache };   // M1 produces every position
+enum class End : std::uint8_t { None, Committed, Delivered, Abandoned };
+// Why an attempt ended other than by its commit. Overflow, a backend fault and a Metal timeout are each their own.
+enum class Cause : std::uint8_t {
+  None, OverflowGrowth, OverflowCapacity, BackendFault, MetalTimeout, PackRejection, LostSource, Revoked, Cancelled,
+  Stopped, RefusedBeforeRecord, BindRefused, Superseded,
+};
+const char* name(Source);
+const char* name(End);
+const char* name(Cause);
+
+struct StageNote {
+  enum class Stage : std::uint8_t { Describe, Instantiate, Prepare, Record } stage = Stage::Describe;
+  AttemptId att = 0;
+  std::uint32_t unit = 0;
+  bool done = true;
+  std::string reason;  // skipped: why
+};
+struct PositionRecord {
+  Source source = Source::Produced;
+  std::vector<StageNote> stages;
+  End end = End::None;
+  AttemptId by = 0;           // the attempt that committed it
+  std::uint64_t gpuDoneNs = 0;   // the GPU queue's completion of its last submission
+  std::uint64_t commitNs = 0;    // its commit check
+  std::uint64_t sinkDoneNs = 0;  // its sink's completion (delivered)
+};
+struct AttemptRecord {
+  JobId job = 0;
+  std::uint32_t stream = 0, pos = 0;
+  bool cold = false;  // a cold re-admission is cold
+  Cause cause = Cause::None;
+};
+// One line per processed event: who it names.
+struct LogLine {
+  std::uint64_t seq = 0, ns = 0;
+  Event::Kind kind = Event::Kind::AddJob;
+  JobId job = 0;
+  std::uint32_t stream = 0, pos = 0;
+  AttemptId att = 0;  // its generation
+  Req req = 0;
+};
+struct ReaderCount {
+  Key key = 0;
+  std::uint64_t gen = 0;
+  std::uint32_t consumers = 0;  // distinct positions that read it, not a list's arity
+};
+
+struct Config {
+  std::uint64_t frameLimit = 0;     // the frame budget's limit (S4's view of it)
+  std::uint64_t residentLimit = 0;  // the resident budget's
+  std::uint64_t tq = 4'000'000;
+  std::uint32_t packMax = 1;        // units per submission (S3: off by default)
+  std::uint32_t retryLimit = 4;     // retries of one frame (the admission policy)
+  bool transferQueue = false;       // a committed copy goes at once in a submission of its own
+  Mutation mutation = Mutation::None;
+  bool log = false;                 // keep the per-event log (the model keeps it off: it is no state)
+};
+
+enum class Phase : std::uint8_t {
+  Candidate,      // taking its surface and ranges
+  Instantiating,  // an Instantiate or Retry effect in flight
+  WaitingClaims,  // its reads in other instances are not yet trusted (holds no frame)
+  Admitting,      // its units admitted, or grown, one by one
+  Preparing,
+  Recording,
+  Recorded,       // every unit recorded; units submitted by credit, in order
+  Submitted,      // every unit submitted
+  Final,          // every carrying submission final; trust reads outstanding
+  Eligible,       // may commit
+  Committing,     // its commit effect is out
+  Committed,
+  Draining,       // dead: waits for its effect leases and its submitted work
+  Gone,
+};
+const char* name(Phase);
+
+enum class Death : std::uint8_t { None, Revoked, Cold, Cancelled, Stopped, Affected, Superseded };
+
+class Core {
+ public:
+  explicit Core(Config config);
+
+  // Processes one event and runs the decisions it enables; the effects it made are appended to `out`.
+  void step(const Event& e, std::vector<Effect>& out);
+
+  // Resolve, as the resolver of an instantiation in flight for `att` calls it (under the store's lock in production):
+  // Publish (`att` claims the key at a new generation) or Read (an existing generation; `att` waits for its trust unless
+  // `att` produced it). The progress winner takes over a claim not yet admitted (S3).
+  Resolved resolve(AttemptId att, Key key);
+
+  // ---- Reads (the model's invariants and the engine) ----
+  std::uint64_t processed() const { return processed_; }
+  std::uint64_t attributed() const { return attributed_; }
+  bool quiescent() const;  // every job finished or failed, nothing held
+  bool jobDone(JobId) const;
+  Failure failure(JobId) const;
+  std::string failureText(JobId) const;
+  std::uint32_t committed(JobId, std::uint32_t stream) const;
+  const std::map<Key, Claim>& claims() const { return claims_; }
+  const Ledger& ledger() const { return ledger_; }
+  bool attemptDead(AttemptId) const;
+  Phase phase(AttemptId) const;
+  std::uint32_t attemptLeases(AttemptId) const;
+  JobId jobOf(AttemptId) const;
+  AttemptId current(JobId, std::uint32_t stream, std::uint32_t pos) const;
+  // The progress winner's position, if any open stream has a head.
+  std::optional<std::pair<JobId, std::uint32_t>> winnerHead() const;
+  AttemptId winnerAttempt() const;
+  // Counters (reported by tests and rows).
+  struct Counters {
+    std::uint64_t attempts = 0, cold = 0, retries = 0, revocations = 0, takeovers = 0, abandoned = 0, freezes = 0,
+                  failClosedStops = 0, idleSettled = 0, flushes = 0, drains = 0, grants = 0, creditWaits = 0,
+                  trustWithheld = 0, commits = 0, staleCommits = 0;
+  };
+  const Counters& counters() const { return counters_; }
+
+  // The record.
+  const std::map<std::uint64_t, PositionRecord>& positionRecords() const { return posRecords_; }
+  const std::map<AttemptId, AttemptRecord>& attemptRecords() const { return attRecords_; }
+  const std::vector<LogLine>& log() const { return log_; }
+  std::vector<ReaderCount> readers() const;
+  static std::uint64_t positionKey(JobId j, std::uint32_t stream, std::uint32_t pos) {
+    return std::uint64_t(j) << 40 | std::uint64_t(stream) << 32 | pos;
+  }
+
+  // A digest of the whole state (the model's visited set).
+  void digest(std::vector<std::uint64_t>& words) const;
+
+  const Config& config() const { return config_; }
+
+ private:
+  struct Unit {
+    UnitSpec spec;
+    FrameId frame = 0;
+    bool admitted = false, grownOk = false;  // grownOk: a continuing unit's growth is granted (or none was needed)
+    Req req = 0;                               // the admission or growth request outstanding
+    enum class Wait : std::uint8_t { None, Admit, Room, Grow, GrowDone } wait = Wait::None;
+    bool roomSeen = false;                     // its room waiter ran before the admission's answer
+    std::optional<bool> growDone;              // a growth's done callback ran (before or after its answer)
+    bool prepared = false, preparing = false, recording = false, recorded = false, recLive = false;
+    bool submitting = false, submitted = false, done = false, dropped = false;
+    Serial serial = 0;
+    Req grant = 0;
+    std::uint32_t segsDone = 0;
+    Outcome outcome = Outcome::Completed;
+    std::uint64_t errors = 0;
+    bool retry = false, reject = false;
+    std::uint64_t demand = 0;
+    std::uint64_t countBefore = 0;
+    bool trustAsked = false, trusted = false;
+    Req trustReq = 0;
+  };
+  struct Round {
+    std::vector<Unit> units;
+  };
+  struct Attempt {
+    AttemptId id = 0;
+    JobId job = 0;
+    std::uint32_t stream = 0, pos = 0;
+    Class cls = Class::Master;
+    Phase phase = Phase::Candidate;
+    Death death = Death::None;
+    bool cold = false;            // instantiated with its demands first (S4's cold route)
+    std::uint32_t leases = 0;     // effects in flight (S4)
+    std::uint32_t retries = 0;
+    Req req = 0;                  // the Instantiate or Retry outstanding
+    std::vector<Round> rounds;
+    std::int32_t surface = -1;
+    bool surfaceBound = false;    // a submitted recording binds it: it returns only after its serial
+    std::vector<RangeNeed> ranges;
+    std::set<RangeId> pinned;
+    std::vector<std::pair<Key, std::uint64_t>> claims;  // keys it publishes, with their generation
+    std::vector<std::pair<Key, std::uint64_t>> reads;   // keys it reads from other instances
+    std::vector<std::pair<Key, std::uint64_t>> ownReads;// keys it reads that it produced (speculative)
+    bool reresolve = false;       // a claim it waited on, or held, changed: instantiate again
+    std::set<Serial> outstanding; // its serials not yet final
+    std::set<Serial> serials;     // every serial that carried its work
+    bool holdsOutput = false;     // a completed output awaiting commit (a readback hold or a finished surface)
+    Req commitReq = 0;
+    bool sourcesLost = false;
+    std::map<std::uint32_t, std::uint64_t> demands;  // learned (unit index of the frame unit -> bytes) for cold
+  };
+  struct Position {
+    AttemptId current = 0;
+    bool described = false, describing = false, committed = false, stopped = false;
+    std::vector<RangeNeed> ranges;
+    std::uint64_t learned = 0;  // what its frames needed (the capacity table's entry for this position)
+  };
+  struct Stream {
+    JobId job = 0;
+    std::uint32_t index = 0;
+    std::vector<Position> positions;
+    std::uint32_t head = 0;
+    std::uint32_t ring = 0;
+    enum class Surf : std::uint8_t { Free, Held, Bound, Consumer } ;
+    std::vector<Surf> surfaces;
+    std::vector<AttemptId> surfaceOwner;
+    bool committing = false;
+    bool draining = false;
+    Req drainReq = 0;
+    bool finishing = false, finished = false;
+  };
+  struct Job {
+    JobSpec spec;
+    std::uint64_t order = 0;
+    bool stopped = false, failed = false, finished = false;
+    Failure failure = Failure::None;
+    std::string text;
+    std::vector<std::uint32_t> streams;  // indices into streams_
+    std::uint64_t liveSince = 0;   // live (a recording or an outstanding submission) since this processed count
+    std::uint32_t live = 0;        // recordings live and submissions outstanding now
+    std::uint64_t lastLive = 0;    // the processed count when it was last live
+  };
+  struct Range {
+    RangeNeed need;
+    enum class State : std::uint8_t {
+      Absent, Allocating, Allocated, Staging, Staged, Committing, Queued, Carried, Published, Failed
+    }
+        state = State::Absent;
+    AttemptId maker = 0;
+    Req req = 0;
+    bool waiting = false, roomSeen = false;
+    Serial carrier = 0;
+    Req debt = 0;
+    std::uint64_t countBefore = 0;
+    bool trusted = false;
+    std::uint64_t stagingHeld = 0;
+  };
+  struct Submission {
+    std::vector<Effect::Entry> entries;
+    bool final = false;
+    Outcome outcome = Outcome::Completed;
+    std::uint64_t errors = 0;
+    std::vector<Req> copies;
+    std::set<JobId> jobs;
+  };
+  struct FrameRec {
+    AttemptId att = 0;
+    std::uint64_t bytes = 0;
+    bool releasing = false, released = false;
+    std::uint32_t recordings = 0;  // live recordings on it
+  };
+  struct Pending {  // an effect in flight that names a request, for matching its answer
+    AttemptId att = 0;
+    std::uint32_t unit = 0, round = 0;
+    Effect::Kind kind = Effect::Kind::Describe;
+    std::vector<Effect::Entry> entries;
+    RangeId range = 0;
+    std::uint32_t stream = 0;
+  };
+
+  // Handlers.
+  void onAddJob(const Event&);
+  void onCancel(const Event&);
+  void onDescribed(const Event&);
+  void onInstantiated(const Event&);
+  void onAdmitted(const Event&);
+  void onRoom(const Event&);
+  void onGrowAnswer(const Event&);
+  void onGrowDone(const Event&);
+  void onPrepared(const Event&);
+  void onRecorded(const Event&);
+  void onSubmitted(const Event&);
+  void onSegmentDone(const Event&);
+  void onRecordingDone(const Event&);
+  void onSerialFinal(const Event&);
+  void onCountRead(const Event&);
+  void onTrustCount(const Event&);
+  void onCommitted(const Event&);
+  void onSurfaceReleased(const Event&);
+  void onDrainAnswer(const Event&);
+  void onFinished(const Event&);
+  void onReleased(const Event&);
+  void onRangeAnswer(const Event&);
+  void onStageAnswer(const Event&);
+  void onCopyQueued(const Event&);
+  void onFlushed(const Event&);
+  void onRevoke(const Event&);
+  void onCancelAttempt(const Event&);
+
+  // Decisions.
+  void pump();
+  bool advance(Attempt& a, bool winner);
+  bool takeSurface(Attempt& a, bool winner);
+  bool takeRanges(Attempt& a, bool winner);
+  bool admitUnits(Attempt& a, bool winner);
+  bool submitUnits(Attempt& a);
+  void judge(Attempt& a);
+  void finalCheck(Attempt& a);
+  void commitHeads();
+  void startAttempts();
+  bool winnerCover(Attempt& w, std::uint64_t need);  // revoke others for `need` bytes; false: nothing independent
+  void unwindCold(Attempt& a);
+  void kill(Attempt& a, Death d);
+  void maybeGone(Attempt& a);
+  void releaseFrames(Attempt& a);
+  void abandonClaims(Attempt& a);
+  void wakeWaiters(Claim& c);
+  void stopJob(Job& j, Failure f, const std::string& text);
+  void failJob(Job& j, Failure f, const std::string& text) { stopJob(j, f, text); }
+  void readCount();
+  void liveUp(JobId);
+  void liveDown(JobId);
+  void finishStreams();
+
+  // Helpers.
+  Req next() { return ++reqs_; }
+  Attempt* attempt(AttemptId id);
+  const Attempt* attempt(AttemptId id) const;
+  Round& round(Attempt& a) { return a.rounds.back(); }
+  bool isWinner(const Attempt& a) const;
+  std::uint64_t heldBytes() const;               // the frame budget as the core sees it held
+  std::uint64_t heldBy(const Attempt& a) const;  // frames it holds
+  std::uint64_t revocable(const Attempt& a) const;
+  bool revocableAttempt(const Attempt& a) const;
+  std::uint64_t residentHeld() const;
+  std::vector<AttemptId> priority() const;       // attempts in decision order: winner first, then class, head, age
+  void emit(Effect e);
+  void guard(Attempt& a, bool cancelled);
+
+  Config config_;
+  std::uint64_t processed_ = 0;
+  Req reqs_ = 0;
+  AttemptId nextAttempt_ = 0;
+  std::uint64_t jobOrder_ = 0;
+  std::map<JobId, Job> jobs_;
+  std::vector<Stream> streams_;
+  std::map<AttemptId, Attempt> attempts_;
+  std::map<Key, Claim> claims_;
+  std::map<RangeId, Range> ranges_;
+  std::map<Serial, Submission> submissions_;
+  std::map<FrameId, FrameRec> frames_;
+  std::map<Req, Pending> pending_;
+  std::map<Req, bool> earlyRoom_;  // room waiters that ran before their request's answer was processed
+  Ledger ledger_;
+  // The gate (S7): what the loop has attributed, the processed count of that read, and an idle incident's carrier.
+  std::uint64_t attributed_ = 0;
+  std::uint64_t attributedTag_ = 0;
+  std::uint64_t pendingNext_ = 0;  // idle incidents waiting for the next non-mark submission to carry them
+  bool countAsked_ = false;
+  std::vector<Effect>* out_ = nullptr;
+  Counters counters_;
+  std::map<std::uint64_t, PositionRecord> posRecords_;
+  std::map<AttemptId, AttemptRecord> attRecords_;
+  std::vector<LogLine> log_;
+  std::vector<ReaderCount> pastReaders_;
+  bool flushOut_ = false;  // a drain-only flush is out
+  PositionRecord& prec(const Attempt& a) { return posRecords_[positionKey(a.job, a.stream, a.pos)]; }
+  void note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool done, std::string reason = {});
+  void cause(const Attempt& a, Cause c);
+  void onDelivered(const Event&);
+};
+
+}  // namespace palladion::render::loop
