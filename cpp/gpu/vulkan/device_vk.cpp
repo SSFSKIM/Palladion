@@ -335,12 +335,30 @@ struct VkTex {
     TextureDesc desc;
 };
 
+// After a loss, a pipeline let go is not destroyed: it is parked here until the backend's teardown destroys it (the
+// queue may still run work that binds it).
+struct PipeYard {
+    std::mutex m;
+    bool lost = false;
+    std::vector<VkPipeline> parked;
+};
+
 class VkPipe final : public Pipeline {
 public:
     VkPipe(std::shared_ptr<const ShaderModule> m, std::string label, VkPipeline p, bool compute, VkDevice dev,
-           uint32_t threads = 0)
-        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev), threads_(threads) {}
-    ~VkPipe() override { vkDestroyPipeline(dev_, pipe, nullptr); }
+           std::shared_ptr<PipeYard> yard, uint32_t threads = 0)
+        : module_(std::move(m)), label_(std::move(label)), pipe(p), compute(compute), dev_(dev), yard_(std::move(yard)),
+          threads_(threads) {}
+    ~VkPipe() override {
+        {
+            std::lock_guard<std::mutex> l(yard_->m);
+            if (yard_->lost) {
+                yard_->parked.push_back(pipe);
+                return;
+            }
+        }
+        vkDestroyPipeline(dev_, pipe, nullptr);
+    }
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
     uint32_t groupThreads() const override { return threads_; }
@@ -349,6 +367,7 @@ public:
     VkPipeline pipe;
     bool compute;
     VkDevice dev_;
+    std::shared_ptr<PipeYard> yard_;
     uint32_t threads_ = 0;
 };
 
@@ -568,13 +587,12 @@ private:
     void unpin(Serial through) {  // under m
         std::erase_if(initPins, [&](const InitPin& p) { return p.serial <= through; });
     }
-    // Under m, after a loss: whether the timeline shows every submission ever queued ended (positive evidence that
-    // nothing queued names what a free would release). Every pin goes if so: what is left names a batch never queued.
-    bool queueShownIdle() {
-        uint64_t v = 0;
-        if (vkGetSemaphoreCounterValue(dev, timeline, &v) != VK_SUCCESS || v < lastQueued) return false;
-        initPins.clear();
-        return true;
+    // Under m: the device is lost (`lost`), from whichever thread learned it. After a loss nothing native is destroyed
+    // or returned to a pool until teardown (frees answer kHeldUntilTeardown, command sets and pipelines are parked).
+    void markLost() {
+        lost = true;
+        std::lock_guard<std::mutex> l(yard->m);
+        yard->lost = true;
     }
     uint32_t slotCap = 0;
     IndexPool freeSlots{"vulkan descriptor slots"};  // under tableM; slot 0 is none (src/pools.h)
@@ -608,6 +626,8 @@ private:
     Serial lastQueued = 0;  // the last serial given to the queue
     // A lost device's flights the timeline did not show ended: their command buffers and records stay until teardown.
     std::deque<Flight> lostKeep;
+    std::vector<CmdSet> lostSets;  // command sets let go after a loss (giveSet), destroyed at teardown
+    std::shared_ptr<PipeYard> yard = std::make_shared<PipeYard>();
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
@@ -1145,11 +1165,22 @@ VkBackend::~VkBackend() {
             if (std::rename(tmp.c_str(), cachePath.c_str()) != 0) std::remove(tmp.c_str());
         }
     }
-    // A loss's flights the timeline never showed ended: the device is idle now, so their command buffers go back to be
-    // destroyed below, and their records' lists give theirs back as they go (giveSet).
+    // What a loss parked, destroyed here in one place now that the device is idle (vkDeviceWaitIdle returned): the
+    // flights' command buffers and records (their lists park theirs as they go, giveSet), the command sets and the
+    // pipelines let go after it. The maps below hold the memory and textures its frees kept.
     for (Flight& x : lostKeep)
         for (CmdSet& g : x.glue) giveSet(g);
     lostKeep.clear();
+    for (CmdSet& s : lostSets) {
+        if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
+        vkDestroyCommandPool(dev, s.pool, nullptr);
+    }
+    {
+        std::lock_guard<std::mutex> l(yard->m);
+        for (VkPipeline p : yard->parked) vkDestroyPipeline(dev, p, nullptr);
+        yard->parked.clear();
+        yard->lost = false;  // a pipeline that outlives the backend is its owner's to destroy, as before
+    }
     for (CmdSet& s : freeSets) {
         if (s.queries) vkDestroyQueryPool(dev, s.queries, nullptr);
         vkDestroyCommandPool(dev, s.pool, nullptr);
@@ -1291,7 +1322,7 @@ Serial VkBackend::free(const Allocation& a) {
             std::lock_guard<std::mutex> l(m);
             auto it = textures.find(a.texture);
             if (it == textures.end()) return 0;
-            if (lost && !queueShownIdle()) return kHeldUntilTeardown;
+            if (lost) return kHeldUntilTeardown;
             if (const Serial s = std::max(pinnedImage(it->second->image), pinnedMemory(it->second->own))) return s;
             t = std::move(it->second);
             textures.erase(it);
@@ -1305,9 +1336,14 @@ Serial VkBackend::free(const Allocation& a) {
         std::lock_guard<std::mutex> l(m);
         auto it = buffers.find(a.id);
         if (it == buffers.end()) return 0;
-        if (lost && !queueShownIdle()) return kHeldUntilTeardown;
-        if (it->second.images)  // an arena: no image in it may be one a submission's head still initialises
+        if (lost) return kHeldUntilTeardown;
+        if (it->second.images) {  // an arena: no image in it may be one a submission's head still initialises
             if (const Serial s = pinnedMemory(it->second.memory)) return s;
+            // Nor will one: an image still waiting to be initialised (one the core has not unplaced yet, a kept image
+            // evicted past its chunk's cap among them) loses its entry with its memory, in this same hold.
+            const VkDeviceMemory mem = it->second.memory;
+            std::erase_if(pendingInit, [&](const InitEntry& e) { return e.memory == mem; });
+        }
         b = it->second;
         buffers.erase(it);
     }
@@ -1480,7 +1516,7 @@ Serial VkBackend::unplaceTexture(uint64_t id) {
         std::lock_guard<std::mutex> l(m);
         auto it = textures.find(id);
         if (it == textures.end()) return 0;
-        if (lost && !queueShownIdle()) return kHeldUntilTeardown;
+        if (lost) return kHeldUntilTeardown;
         if (const Serial s = pinnedImage(it->second->image)) return s;
         t = std::move(it->second);
         textures.erase(it);
@@ -1609,7 +1645,7 @@ std::shared_ptr<Pipeline> VkBackend::computePipeline(const ComputePipelineDesc& 
     }
     if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
-    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, groupThreadsOf(*d.module, d.entry));
+    return std::make_shared<VkPipe>(d.module, d.label, p, true, dev, yard, groupThreadsOf(*d.module, d.entry));
 }
 
 std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d, std::string& error) {
@@ -1705,7 +1741,7 @@ std::shared_ptr<Pipeline> VkBackend::renderPipeline(const RenderPipelineDesc& d,
     }
     if (!cachePath.empty() && (fb.flags & VK_PIPELINE_CREATION_FEEDBACK_VALID_BIT))
         ++((fb.flags & VK_PIPELINE_CREATION_FEEDBACK_APPLICATION_PIPELINE_CACHE_HIT_BIT) ? cacheHits : cacheMisses);
-    return std::make_shared<VkPipe>(d.module, d.label, p, false, dev);
+    return std::make_shared<VkPipe>(d.module, d.label, p, false, dev, yard);
 }
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1741,6 +1777,10 @@ CmdSet VkBackend::takeSet() {
 
 void VkBackend::giveSet(CmdSet s) {
     if (!s.pool) return;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (lost) return lostSets.push_back(s);  // after a loss no command buffer goes back to be used again
+    }
     std::lock_guard<std::mutex> l(setsM);
     freeSets.give(s);
 }
@@ -2079,7 +2119,7 @@ void VkBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         std::lock_guard<std::mutex> l(m);
         lastSubmitted = rec->serial;
         if (f.queued) lastQueued = rec->serial;
-        if (!f.queued) lost = true;
+        if (!f.queued) markLost();
         if (lost) f.fail = true, f.what = kLostWhat;  // lost while it was given to the queue: it is failed
         flights.push_back(std::move(f));
     }
@@ -2118,43 +2158,22 @@ void VkBackend::complete() {
         keep.reset();
         cv.notify_all();
     };
-    // The loss routine, once, as the device is learned lost (a wait's error, or a batch the queue refused in submit).
-    // What is outstanding leaves together and the core fails all of it at once, with no wait. Only positive evidence
-    // frees: the timeline read once, with no wait; a flight it shows ended gives back its command buffers and record,
-    // and the rest stay until teardown (a real loss's queue may never report, an injected one's still runs them).
+    // The loss routine, once, as the device is learned lost (a wait's error, the end-time observer's, or a batch the
+    // queue refused in submit). What is outstanding leaves together and the core fails all of it at once, with no
+    // wait. Nothing of it is given back: every flight's command buffers and record stay until teardown (lostKeep),
+    // queued or not, as everything let go after a loss does (the queue of a real loss may never report, an injected
+    // one's still runs them).
     const auto loseAll = [this] {
-        std::deque<Flight> gone;
         {
             std::lock_guard<std::mutex> l(m);
             // Recorded as it is learned: what is submitted from here is failed by this thread, never queued.
-            lost = true, lossRun = true;
+            markLost();
+            lossRun = true;
             doneSerial = lastSubmitted;
-            gone.swap(flights);
+            for (Flight& x : flights) lostKeep.push_back(std::move(x));
+            flights.clear();
         }
         core->backendLost(kLostWhat);
-        uint64_t ended = 0;
-        const bool known = vkGetSemaphoreCounterValue(dev, timeline, &ended) == VK_SUCCESS;
-        std::vector<CmdSet> sets;
-        std::vector<Flight> giveBack;
-        {
-            std::lock_guard<std::mutex> l(m);
-            if (known) unpin(ended);
-            for (const Flight& x : gone)  // a batch never queued names nothing on the device
-                if (!x.queued) std::erase_if(initPins, [&](const InitPin& p) { return p.serial == x.serial; });
-            for (Flight& x : gone) {
-                if (!x.queued || (known && !x.lose && x.serial <= ended)) {
-                    for (CmdSet& g : x.glue) sets.push_back(g);
-                    x.glue.clear();
-                    giveBack.push_back(std::move(x));
-                } else {
-                    lostKeep.push_back(std::move(x));
-                }
-            }
-        }
-        // Their records, and the native lists and copies in them, go with no lock of the backend's held: a list's and
-        // a copy's destructor give their command buffers back through it (giveSet).
-        giveBack.clear();
-        for (CmdSet& g : sets) giveSet(g);
         cv.notify_all();
     };
     for (;;) {
@@ -2173,12 +2192,9 @@ void VkBackend::complete() {
             continue;
         }
         const Serial serial = f->serial;
-        if (isLost) {  // made after the loss (never queued), or given to the queue as it was lost: failed
-            uint64_t ended = 0;
-            const bool shown = !f->queued ||
-                               (!f->lose && vkGetSemaphoreCounterValue(dev, timeline, &ended) == VK_SUCCESS && ended >= serial);
+        if (isLost) {  // made after the loss (never queued), or given to the queue as it was lost: failed, kept
             core->backendFinished(serial, true, kLostWhat);
-            popFront(serial, !shown);
+            popFront(serial, true);
             continue;
         }
         VkSemaphoreWaitInfo wi{VK_STRUCTURE_TYPE_SEMAPHORE_WAIT_INFO};
@@ -2186,21 +2202,21 @@ void VkBackend::complete() {
         wi.pSemaphores = &timeline;
         wi.pValues = &serial;
         VkResult r;
-        bool refusedMeanwhile = false;  // submit learned of a loss (a refused batch) while this thread waited
+        bool lostMeanwhile = false;  // a loss published while this thread waited (a refused batch, the end-time observer)
         do {
             r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look again
             std::lock_guard<std::mutex> l(m);
-            refusedMeanwhile = lost && !lossRun;
-        } while (r == VK_TIMEOUT && !refusedMeanwhile);
+            lostMeanwhile = lost && !lossRun;
+        } while (r == VK_TIMEOUT && !lostMeanwhile);
         // When this thread first saw it ended: no earlier than the device's end, and late by however long this thread
         // was elsewhere (a hook). With the observer on, the earlier of this and the observer's stamp is the host end.
         const uint64_t sight = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                             std::chrono::steady_clock::now().time_since_epoch())
                                             .count());
         if (r == VK_SUCCESS && f->loseDevice != VK_SUCCESS) r = f->loseDevice;  // testing: lost as it completes
-        // Any result but success (and timeout) is a lost device, as is a batch the queue refused meanwhile: even a
+        // Any result but success (and timeout) is a lost device, as is a loss published meanwhile: even a
         // flight that ended is failed with the rest, the core having made every one before the backend saw it.
-        if (r != VK_SUCCESS || refusedMeanwhile) {
+        if (r != VK_SUCCESS || lostMeanwhile) {
             loseAll();
             continue;
         }
@@ -2265,7 +2281,14 @@ void VkBackend::observe() {
         wi.pValues = &next;
         const VkResult r = vkWaitSemaphores(dev, &wi, 100'000'000);  // 100 ms, then look at the stop flag again
         if (r == VK_TIMEOUT) continue;
-        if (r != VK_SUCCESS) return;  // lost: the completion thread reports it
+        if (r != VK_SUCCESS) {  // a lost device: published here, and the completion thread runs the loss routine
+            {
+                std::lock_guard<std::mutex> l(m);
+                markLost();
+            }
+            cv.notify_all();
+            return;
+        }
         const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(
                                           std::chrono::steady_clock::now().time_since_epoch())
                                           .count());
