@@ -1,6 +1,20 @@
 {
+ "gen0079": {
+  "causes": [
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 2
+ },
  "gen0271": {
   "refused": "ModelStopped"
+ },
+ "own0120": {
+  "causes": [
+   "order: held once"
+  ],
+  "order": 1,
+  "presence": 0
  },
  "own0164": {
   "refused": "ModelStopped"
@@ -19,5 +33,13 @@
  },
  "own0843": {
   "refused": "OrderRefused"
+ },
+ "own0890": {
+  "causes": [
+   "Manim draws: another entry",
+   "Manim draws: own entry"
+  ],
+  "order": 0,
+  "presence": 3
  }
 }

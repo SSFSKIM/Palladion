@@ -4,9 +4,26 @@
 # the checkout root inside tools/env.
 #   cpp/gpu/testkit/run_battery.sh <binary> <out> [gtest arguments...]
 # GTEST_FILTER, when set, picks the cases on every executor (gpu-fuzz). Without one, the battery ends with the cost run:
-# the bump helper's forms timed without validation (BumpCost.*; Metal, and the host's Vulkan GPU).
+# the bump helper's forms and the encoder boundaries timed without validation, and the steady loop's driver calls
+# (BumpCost.*, EncoderCost.*, SteadyFrame.*, PipelinedRate.*; Metal, and the host's Vulkan GPU). An executor whose
+# validated pass failed gets no cost run (it says "skipped", and the job fails): a fault the debug layer turned into an
+# assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
-# refused under a selection without metal. PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
+# refused under a selection without metal. PALLADION_GPU_FRAME_CHURN=1 runs the FrameChurn case alone instead
+# (gpu-frame-churn), macOS only: a validated arm (Metal under the validated pass's switches, zombies off), then an
+# unvalidated arm (the switches cleared, NSZombieEnabled as the job line sets it); the exit is the first non-zero status
+# of the two, each printed.
+# PALLADION_GPU_PIPELINED_RATE=1 runs the PipelinedRate cases alone instead (gpu-pipelined-rate, timed): on each
+# executor of the host but lavapipe, one pass of them under its validation, then, only if that passed, the cost run of
+# them without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), PALLADION_GPU_RATE_REPEATS repetitions
+# (5 by default). The environment reaches the test process, PALLADION_GPU_RATE_* and a rule candidate's variable
+# included.
+# After a Metal process exits non-zero (every Metal pass, FrameChurn's and GpuHang's included), the newest crash report
+# macOS wrote for that pid since the process started (<binary's name>-*.ips in ~/Library/Logs/DiagnosticReports, or
+# PALLADION_GPU_CRASH_REPORTS) is copied, user paths cut, to <out>/metal/crash-reports/. The log gets one line naming
+# the copy, never the report. After a signal's exit it waits up to PALLADION_GPU_CRASH_REPORT_WAIT_S seconds (30) for
+# the report to be written; after a plain failing exit it looks once.
+# PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
 #
@@ -61,9 +78,55 @@ for e in lavapipe kosmickrisp; do
 done
 
 export PALLADION_REQUIRE_GPU=1 PALLADION_GPU_MUTATIONS=1 PALLADION_GPU_ARTIFACTS="$out"
+# Every executor this script runs runs kernels, and says so to the battery: Executor.SaysItRunsKernels fails a run whose
+# device states otherwise (the cases that compare bytes only where kernels run would pass there without comparing one).
+export PALLADION_GPU_EXECUTOR_RUNS_KERNELS=1
+# The watchdog's periodic delivery line (gpu.h, "Nothing blocks without bound"): a minute's count, so a slow run reads
+# apart from a hung one in its log.
+export PALLADION_GPU_DELIVERY_LINES=1
+# The scheduler's readings (battery/sched_test.cpp: a sleeping process's run-queue wait): set here, where the battery
+# runs on the gate's hosts, and nowhere by default.
+export PALLADION_GPU_SCHED_TESTS=1
+# crash_report <executor> <pid> <status> <stamp>: after a Metal process's non-zero exit, copy the newest crash report
+# for that pid written since <stamp> (a file touched before the process started) into the artifacts.
+crash_report() {
+  local executor="$1" pid="$2" status="$3" stamp="$4"
+  [ "$executor" = metal ] && [ "$status" != 0 ] && [ "$(uname -s)" = Darwin ] || return 0
+  local dir="${PALLADION_GPU_CRASH_REPORTS:-$HOME/Library/Logs/DiagnosticReports}" name bound=0 found="" f
+  name="$(basename "$bin")"
+  [ "$status" -gt 128 ] && bound="${PALLADION_GPU_CRASH_REPORT_WAIT_S:-30}"
+  local deadline=$((SECONDS + bound)) reports=()
+  while :; do
+    shopt -s nullglob
+    reports=("$dir/$name"-*.ips)
+    shopt -u nullglob
+    # Newest first, none older than the process; the pid is the report body's "pid" field.
+    if [ "${#reports[@]}" -gt 0 ]; then
+      while IFS= read -r f; do
+        [ "$stamp" -nt "$f" ] && continue
+        if grep -qE "\"pid\" *: *$pid[^0-9]" "$f"; then found="$f"; break; fi
+      done < <(ls -t "${reports[@]}")
+    fi
+    [ -n "$found" ] || [ "$SECONDS" -ge "$deadline" ] && break
+    sleep 1
+  done
+  if [ -z "$found" ]; then
+    echo "run_battery.sh: no crash report for metal's pid $pid (exit $status) within $bound s"
+    return 0
+  fi
+  local dest="$out/metal/crash-reports"
+  mkdir -p "$dest"
+  # User paths cut (the report spells them JSON-escaped, \/Users\/<name>), and the machine's report identifiers.
+  sed -E -e 's#(\\?/)(Users|home)\\?/[^/\\"[:space:]]+#~#g' \
+    -e 's#"(crashReporterKey|sleepWakeUUID|bootSessionUUID)" *: *"[^"]*"#"\1" : "<cut>"#g' "$found" \
+    > "$dest/$(basename "$found")"
+  echo "run_battery.sh: metal's crash report for pid $pid (exit $status) copied to <out>/metal/crash-reports/$(basename "$found")"
+}
+
 rc=0
 runs=0
-# run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs.
+last=0
+# run <executor> [VAR=value...] -- [arguments...]: one process, its pid in the lock while it runs; `last` its status.
 run() {
   local executor="$1"
   shift
@@ -72,11 +135,46 @@ run() {
   [ "$#" -gt 0 ] && shift
   echo "== $executor ${vars[*]:-}"
   runs=$((runs + 1))
-  env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" &
+  # Every executor here runs kernels: a case skipped as on a device that runs none (testkit::kRunsNoKernels, gtest's
+  # report of the run) is a hardware-only case that did not run, and fails the run.
+  local report="$out/$executor-run$runs.xml"
+  rm -f "$report"
+  local stamp="$out/.started-$runs"
+  : > "$stamp"
+  env PALLADION_GPU_EXECUTOR="$executor" ${vars[@]+"${vars[@]}"} "$bin" "$@" --gtest_output="xml:$report" &
   local pid=$!
   echo "$pid" > "$lock"
-  wait "$pid" || rc=1
+  last=0
+  local status=0
+  # Stopped (run_fuzz_parallel.sh's bound, or a person by this script's pid): the test process goes too, by its pid.
+  trap 'kill "$pid" 2>/dev/null; wait "$pid" 2>/dev/null; rm -f "$lock"; exit 143' TERM INT
+  wait "$pid" || { status=$?; rc=1; last=1; }
+  trap - TERM INT
   rm -f "$lock"
+  crash_report "$executor" "$pid" "$status" "$stamp"
+  rm -f "$stamp"
+  if [ -f "$report" ] && grep -q "this executor runs no kernels" "$report"; then
+    echo "run_battery.sh: $executor runs kernels, and $(grep -c 'this executor runs no kernels' "$report") case(s) skipped" \
+      "as on a device that runs none (see $report): a hardware-only case did not run"
+    rc=1
+    last=1
+  fi
+}
+
+# The cost run's cases: the timed ones, and the steady loop's, whose driver calls on a frame's path read zero of every
+# class without validation (Metal's validation tables included).
+cost_cases='BumpCost.*:EncoderCost.*:SteadyFrame.*:PipelinedRate.*'
+# unvalidated <executor> <validated pass's status> [arguments...]: the cost run, only after the validated pass passed.
+unvalidated() {
+  local executor="$1" validated="$2"
+  shift 2
+  if [ "$validated" != 0 ]; then
+    echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $cost_cases: the validated pass" \
+      "failed on $executor"
+    rc=1
+    return
+  fi
+  run "$executor" PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter="$cost_cases" "$@"
 }
 
 if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
@@ -87,18 +185,89 @@ if [ "${PALLADION_GPU_HANG_TESTS:-}" = 1 ]; then
   exit "$rc"
 fi
 
+if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
+  [ "$(uname -s)" = Darwin ] || { echo "run_battery.sh: the FrameChurn case is Metal's (macOS only)" >&2; exit 2; }
+  want metal || { echo "run_battery.sh: the FrameChurn case is Metal's, and PALLADION_BATTERY_EXECUTORS='$selected'" \
+                       "does not select it" >&2; exit 2; }
+  # Two arms, each run as run does but with the exit the process's own status (a signal's 128 + n), printed: a crash
+  # leaves that line, after the case's last flushed one, in the log. The validated arm (the battery's validated
+  # switches; Metal takes a fresh command buffer for each list there), with zombies off; then the unvalidated arm (the
+  # pooled command buffers), with the validation switches cleared and NSZombieEnabled as the job line sets it, so a
+  # message to a released object faults by name. Both always run; the exit is the first non-zero status.
+  extra=("$@")  # the script's gtest arguments, for both arms
+  churn() {
+    local arm="$1"
+    shift
+    echo "== metal, FrameChurn's $arm arm: $*"
+    : > "$out/.started-churn"
+    env "$@" PALLADION_GPU_EXECUTOR=metal "$bin" --gtest_filter='FrameChurn.*' ${extra[@]+"${extra[@]}"} &
+    local pid=$!
+    echo "$pid" > "$lock"
+    local status=0
+    wait "$pid" || status=$?
+    rm -f "$lock"
+    echo "run_battery.sh: FrameChurn's $arm arm on metal exited with status $status"
+    crash_report metal "$pid" "$status" "$out/.started-churn"
+    rm -f "$out/.started-churn"
+    [ "$rc" != 0 ] || rc=$status
+  }
+  churn validated -u NSZombieEnabled MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
+  churn unvalidated -u MTL_DEBUG_LAYER -u MTL_SHADER_VALIDATION -u MTL_DEBUG_LAYER_ERROR_MODE PALLADION_GPU_NO_VALIDATION=1
+  exit "$rc"
+fi
+
+if [ "${PALLADION_GPU_PIPELINED_RATE:-}" = 1 ]; then
+  rate='PipelinedRate.*'
+  repeats="${PALLADION_GPU_RATE_REPEATS:-5}"
+  # rated <executor> <validation variables...> -- <executor variables...>: the validated pass, then the timed run.
+  rated() {
+    local executor="$1"
+    shift
+    local validation=() common=()
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do validation+=("$1"); shift; done
+    [ "$#" -gt 0 ] && shift
+    common=("$@")
+    run "$executor" ${common[@]+"${common[@]}"} ${validation[@]+"${validation[@]}"} -- --gtest_filter="$rate"
+    if [ "$last" != 0 ]; then
+      echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $rate: the validated pass failed on" \
+        "$executor"
+      rc=1
+      return
+    fi
+    run "$executor" ${common[@]+"${common[@]}"} PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- \
+      --gtest_filter="$rate" --gtest_repeat="$repeats"
+  }
+  if [ "$(uname -s)" = Darwin ]; then
+    want metal && rated metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert --
+    if want kosmickrisp; then
+      if [ -n "${PALLADION_KOSMICKRISP_ICD:-}" ]; then
+        rated kosmickrisp -- VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD"
+      else
+        echo "run_battery.sh: PALLADION_KOSMICKRISP_ICD is not set: the pre-flight cannot run" >&2
+        rc=1
+      fi
+    fi
+  elif want vulkan; then
+    rated vulkan --
+  fi
+  [ "$runs" -gt 0 ] || { echo "run_battery.sh: no executor ran" >&2; exit 2; }
+  exit "$rc"
+fi
+
 if [ "$(uname -s)" = Darwin ]; then
   if want metal; then
     # Metal reads its validation switches when the process starts.
     run metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert -- "$@"
+    validated=$last
     # The pipeline cache is off under shader validation (an archive of instrumented pipelines does not load again),
     # so its case runs again under the debug layer alone (C1 FD2's exception). Not when a GTEST_FILTER picks the cases.
     if [ -z "${GTEST_FILTER:-}" ]; then
       run metal MTL_DEBUG_LAYER=1 MTL_DEBUG_LAYER_ERROR_MODE=assert PALLADION_GPU_API_VALIDATION_ONLY=1 \
         -- --gtest_filter='PipelineCache.*:Facts.*' "$@"
+      validated=$((validated | last))
     fi
     if [ -z "${GTEST_FILTER:-}" ]; then
-      run metal PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+      unvalidated metal "$validated" "$@"
     fi
   fi
   # Vulkan on macOS is KosmicKrisp, the pre-flight driver.
@@ -112,8 +281,9 @@ if [ "$(uname -s)" = Darwin ]; then
   fi
 elif want vulkan; then
   run vulkan -- "$@"
+  validated=$last
   if [ -z "${GTEST_FILTER:-}" ]; then
-    run vulkan PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- --gtest_filter='BumpCost.*' "$@"
+    unvalidated vulkan "$validated" "$@"
   fi
 fi
 # Lavapipe, Mesa's CPU Vulkan driver, when PALLADION_LAVAPIPE_ICD names its ICD manifest (with

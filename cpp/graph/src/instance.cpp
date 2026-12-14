@@ -1044,7 +1044,9 @@ class Build {
         if (!u) break;
         const PlanNode& prod = P.nodes[*u];
         if (r.product == Port::Ids) {
-          if (prod.ids) pieces(*prod.ids, r.component, false);
+          // Only the elements the kind declares it reads the ids of are bound (a constant one was checked when lowered;
+          // on the Step axis, another step's element is bound to nothing), whatever else demanded the producer's ids.
+          if (prod.ids && P.nodes[node].shape.inputs[r.index][e].ids_read) pieces(*prod.ids, r.component, false);
         } else {
           // A shadow production reads the main product this unit holds, else its producer's shadow production's.
           pieces(*prod.main, r.component, work.shadow && !main_here_[*u]);
@@ -1706,8 +1708,9 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
                     "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
       RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
                        site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
-                       work.width, work.height,     work.frame};
+                       work.width, work.height,     work.frame,               RecordingReach(rec)};
       work.exec->record(rc);
+      if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
       continue;
     }
     switch (g.passes[p].kind) {
@@ -1720,7 +1723,7 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       default: {
         const RecordContext rc{*list,     device,          {},         g,         p,          pt,
                                site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
-                               work.width, work.height,    work.frame};
+                               work.width, work.height,    work.frame, RecordingReach(rec)};
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();
@@ -1729,6 +1732,17 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   }
   if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
   return true;
+}
+
+gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) const {
+  // Only a context `record` made reaches a recording (both of record_list's do); one made without it refuses by name.
+  if (!recording.recording_) {
+    if (recording.refusal_.empty())
+      recording.refusal_ = "pin of resident range '" + (range ? range->label() : std::string("(none)")) +
+                           "' refused: the record context holds no recording (it was not made by record)";
+    return {};
+  }
+  return recording.recording_->pin(range);
 }
 
 bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,

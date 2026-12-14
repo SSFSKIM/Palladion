@@ -6,6 +6,10 @@ as a slow link would."""
 import os
 import re
 import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import inject  # noqa: E402
 
 machines = os.environ.get("FAKE_MACHINES")
 home = os.environ["HOME"]
@@ -26,6 +30,22 @@ while args:
     out.append(a)
 with open(os.path.join(machines or home, "rsync.log"), "a") as f:
     f.write(" ".join(sys.argv[1:]) + "\n")
+host = next((m[1] for a in sys.argv[1:] if (m := re.match(r"^([A-Za-z0-9_.-]+):(.*)$", a))), "")
+fault = inject.take("rsync", host, " ".join(sys.argv[1:]))
+if fault in ("signal", "255+signal"):
+    inject.signal_driver()
+if fault == "capture":
+    inject.capture(sys.argv)
+if fault in ("255", "255+signal"):  # what macOS's openrsync says of an ssh killed under it
+    inject.record_link(broke=True, stalled=False, last_rx=0)
+    print("rsync: unexpected end of file", file=sys.stderr)
+    sys.exit(16)
+if fault == "stall":  # ssh_relay ends a link that carries nothing, within the attempt's own bound
+    t0 = time.time()
+    time.sleep(inject.stall_s())
+    inject.record_link(broke=True, stalled=True, last_rx=t0)
+    print("ssh_relay: the link carried nothing; ended it", file=sys.stderr)
+    sys.exit(12)
 if fetch and os.environ.get("FAKE_RSYNC_FAIL_FETCH"):
     print("rsync: connection unexpectedly closed (fake)", file=sys.stderr)
     sys.exit(12)

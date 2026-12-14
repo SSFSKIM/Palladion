@@ -1,0 +1,402 @@
+{
+ "tan_breaks": {
+  "0": {
+   "dot": [
+    -2.4214285714285717,
+    0.10690990730570782
+   ],
+   "drawn": [
+    -2.421437908496732,
+    0.10689905591866423
+   ],
+   "error": null,
+   "release_dot": [
+    -2.4214285714285713,
+    0.10690990730570782
+   ],
+   "release_drawn": [
+    -2.4214,
+    0.1069
+   ],
+   "drawn_vs_release_px": 0.005117647058807684,
+   "stretch": "before the first pole"
+  },
+  "30": {
+   "dot": [
+    -1.7571714687652704,
+    0.5424689250322818
+   ],
+   "drawn": [
+    -1.7571677559912857,
+    0.5424691358024692
+   ],
+   "error": null,
+   "release_dot": [
+    -1.7571412604982815,
+    -985.7683955973882
+   ],
+   "release_drawn": null,
+   "drawn_vs_release_px": null,
+   "stretch": "before the first pole"
+  },
+  "57": {
+   "dot": [
+    -1.2033191344345695,
+    46.74641052974186
+   ],
+   "drawn": null,
+   "error": null,
+   "release_dot": [
+    -1.1991472659135973,
+    24633248.514049783
+   ],
+   "release_drawn": null,
+   "drawn_vs_release_px": null,
+   "stretch": "before the first pole"
+  },
+  "58": {
+   "dot": [
+    -1.196865289756066,
+    770.4888556050697
+   ],
+   "drawn": null,
+   "error": null,
+   "release_dot": [
+    -1.1965431168274518,
+    36707579.100839406
+   ],
+   "release_drawn": null,
+   "drawn_vs_release_px": null,
+   "stretch": "before the first pole"
+  },
+  "59": {
+   "dot": [
+    -1.1756670892241943,
+    548188298.4359914
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 59: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    -1.175682568866159,
+    0.4592425487935543
+   ],
+   "release_drawn": [
+    -1.1757,
+    0.4592
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "between the poles"
+  },
+  "60": {
+   "dot": [
+    -1.1535060089700844,
+    548188298.4359914
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 60: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    -1.153539706763241,
+    0.4592425525188446
+   ],
+   "release_drawn": [
+    -1.1536,
+    0.4592
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "between the poles"
+  },
+  "100": {
+   "dot": [
+    -0.2678075263806016,
+    548188298.4359914
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 100: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    -0.26782541439561836,
+    0.4592425525188446
+   ],
+   "release_drawn": [
+    -0.2679,
+    0.4592
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "between the poles"
+  },
+  "150": {
+   "dot": [
+    0.8392918389345103,
+    548188298.4359914
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    0.8393170897937169,
+    0.4592425525188446
+   ],
+   "release_drawn": [
+    0.8392,
+    0.4592
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "between the poles"
+  },
+  "181": {
+   "dot": [
+    1.4877316179725015,
+    548188298.4359914
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 181: overlay.steps[0].draws[0]: a point -74005417788.616669 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    1.4908337343545206,
+    0.4592425525188446
+   ],
+   "release_drawn": [
+    1.4908,
+    0.4592
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "between the poles"
+  },
+  "182": {
+   "dot": [
+    1.4978849198443704,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 182: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    1.497825415227813,
+    0.0
+   ],
+   "release_drawn": [
+    1.4978,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "183": {
+   "dot": [
+    1.5199809555876063,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 183: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    1.519968277601175,
+    0.0
+   ],
+   "release_drawn": [
+    1.5199,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "200": {
+   "dot": [
+    1.8964297738310312,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    1.8963968264068902,
+    0.0
+   ],
+   "release_drawn": [
+    1.8964,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "239": {
+   "dot": [
+    2.714968545191668,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 239: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    2.7188821840353405,
+    0.0
+   ],
+   "release_drawn": [
+    2.7189,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "240": {
+   "dot": [
+    2.721428571428571,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[1]: a point -250067742236.850128 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    2.721428571428571,
+    0.0
+   ],
+   "release_drawn": [
+    2.7214,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "the end"
+  }
+ },
+ "inv_break": {
+  "0": {
+   "dot": [
+    -2.4214285714285717,
+    -0.25
+   ],
+   "drawn": [
+    -2.4214233841684822,
+    -0.2499927378358751
+   ],
+   "error": null,
+   "release_dot": [
+    -2.4214285714285713,
+    -0.2500000000000002
+   ],
+   "release_drawn": [
+    -2.4215,
+    -0.2499
+   ],
+   "drawn_vs_release_px": 0.012519607843138603,
+   "stretch": "before the first pole"
+  },
+  "60": {
+   "dot": [
+    -1.1357142857155478,
+    -0.3750000000015986
+   ],
+   "drawn": [
+    -1.1355410312273055,
+    -0.37504720406681186
+   ],
+   "error": null,
+   "release_dot": [
+    -1.1357142857142846,
+    -0.37500000000000044
+   ],
+   "release_drawn": [
+    -1.1355,
+    -0.375
+   ],
+   "drawn_vs_release_px": 0.0063725490196006596,
+   "stretch": "before the first pole"
+  },
+  "119": {
+   "dot": [
+    0.12856684424393786,
+    -15.124995501719471
+   ],
+   "drawn": null,
+   "error": null,
+   "release_dot": [
+    0.1285714112369789,
+    -25769979.236410294
+   ],
+   "release_drawn": null,
+   "drawn_vs_release_px": null,
+   "stretch": "before the first pole"
+  },
+  "120": {
+   "dot": [
+    0.15006752999376932,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 120: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    0.1500000252247741,
+    0.0
+   ],
+   "release_drawn": [
+    0.15,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "at the pole"
+  },
+  "121": {
+   "dot": [
+    0.1714331580072781,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 121: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    0.17142859144416972,
+    0.0
+   ],
+   "release_drawn": [
+    0.1714,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "150": {
+   "dot": [
+    0.7928571515126341,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 150: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    0.7928571514281166,
+    0.0
+   ],
+   "release_drawn": [
+    0.7928,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "200": {
+   "dot": [
+    1.8642954255091777,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 200: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    1.8642857228571432,
+    0.0
+   ],
+   "release_drawn": [
+    1.8644,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "after the last pole"
+  },
+  "240": {
+   "dot": [
+    2.721428571428571,
+    0.0
+   ],
+   "drawn": null,
+   "error": "pld-overlay-pdl exited 1: pld-overlay-pdl: frame 240: overlay.steps[0].draws[1]: a point 72477573120.000000 pixels from the origin, beyond the reference's range of 2^24",
+   "release_dot": [
+    2.7214285714285706,
+    0.0
+   ],
+   "release_drawn": [
+    2.7214,
+    0.0
+   ],
+   "drawn_vs_release_px": null,
+   "stretch": "the end"
+  }
+ }
+}

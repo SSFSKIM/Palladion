@@ -20,11 +20,18 @@
       "inherits": "base",
       "displayName": "AddressSanitizer + UndefinedBehaviorSanitizer",
       "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "PALLADION_SANITIZE": "ON" }
+    },
+    {
+      "name": "thread-sanitize",
+      "inherits": "base",
+      "displayName": "ThreadSanitizer",
+      "cacheVariables": { "CMAKE_BUILD_TYPE": "Debug", "PALLADION_SANITIZE": "OFF", "PALLADION_THREAD_SANITIZE": "ON" }
     }
   ],
   "buildPresets": [
     { "name": "release", "configurePreset": "release" },
-    { "name": "sanitize", "configurePreset": "sanitize" }
+    { "name": "sanitize", "configurePreset": "sanitize" },
+    { "name": "thread-sanitize", "configurePreset": "thread-sanitize" }
   ],
   "testPresets": [
     {
@@ -45,6 +52,14 @@
         "ASAN_OPTIONS": "abort_on_error=1:strict_string_checks=1:detect_stack_use_after_return=1",
         "UBSAN_OPTIONS": "print_stacktrace=1:halt_on_error=1"
       }
+    },
+    {
+      "name": "thread-sanitize",
+      "configurePreset": "thread-sanitize",
+      "output": { "outputOnFailure": true },
+      "filter": { "exclude": { "label": "$env{PALLADION_CTEST_LABEL_EXCLUDE}" } },
+      "execution": { "jobs": 8, "noTestsAction": "error" },
+      "environment": { "TSAN_OPTIONS": "second_deadlock_stack=1:history_size=4" }
     }
   ]
 }

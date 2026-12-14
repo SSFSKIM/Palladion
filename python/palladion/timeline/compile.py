@@ -140,7 +140,7 @@ class _Place:
 def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     """The scene's wire: the timeline compiled into its core scene, emitted, and rolled back.
     `arm`: which presence draws the scene (`presence.PresenceMixin.presence`); None, the
-    default, is the tree's, with the scene-list model's verdicts computed beside it.
+    default, is the scene-list model's (C3 AD17 stage C), the tree's where the model stops.
     `for_build`: the compile refuses where its order needs a solver and none answers
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
@@ -185,8 +185,10 @@ def _current(cur):
 
 class Compiler(PresenceMixin):
     def __init__(self, scene, arm=None, *, for_build: bool = False):
+        from . import listpresence
+
         self.s, self.core = scene, scene.core
-        self.arm = arm
+        self.arm = listpresence.MODEL if arm is None else arm  # the default: the model's arm (AD17 stage C)
         self.for_build = for_build
         self.root_item = scene.timeline
         if self.root_item is not None and not isinstance(self.root_item, Item):
@@ -564,6 +566,7 @@ class Compiler(PresenceMixin):
         # order question) and its refusal come after it (below); where none is read (nothing
         # to order, no solver, Manim's frame clock), they come first, as before the solve was
         # asked, so a refusal of the owners' table keeps its precedence over the intervals'.
+        self.classify_sub_frame_plays()  # once, before the declaration pass on either route (presence)
         solving = self._will_solve()
         if self.for_build and not solving and not self._manim_clock() and _needs_solve(self.root_item):
             # a build whose order needs the solve, with no solver: refused before the owners'
