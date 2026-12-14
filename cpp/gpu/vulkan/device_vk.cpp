@@ -656,7 +656,8 @@ private:
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
-    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails
+    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails (a texture's
+                                           // or an attachment's)
     std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
@@ -1601,7 +1602,9 @@ uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
 }
 
 // The view is made with no lock of the backend's held (the driver may raise a validation message, which reaches the
-// core), then published under viewsM; a thread that lost the race destroys its own.
+// core), then published under viewsM; a thread that lost the race destroys its own. A view the driver refused is
+// neither cached nor returned: a lost device ends the process here; any other failure is noted (noteRefusal) and
+// answered with no view, and the core refuses the recording.
 VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     {
         std::lock_guard<std::mutex> l(viewsM);
@@ -1614,7 +1617,16 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
     VkImageView made = VK_NULL_HANDLE;
     countDriver(DriverOp::Made, DriverClass::TextureView);
-    vkCreateImageView(dev, &vi, nullptr, &made);
+    // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
+    const VkResult vr =
+        armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &made);
+    if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "an attachment view's creation failed");
+    if (vr != VK_SUCCESS) {
+        countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
+        noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
+                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+        return VK_NULL_HANDLE;  // never the failed call's output
+    }
     VkImageView kept;
     {
         std::lock_guard<std::mutex> l(viewsM);
@@ -1893,6 +1905,7 @@ void VkList::open(const PassOpen& po) {
                 if (!t) continue;
                 VkRenderingAttachmentInfo ai{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                 ai.imageView = b.attachView(*t, a.att.level, a.att.layer);
+                if (!ai.imageView) return;  // refused (noted): nothing begun, and the core refuses the recording
                 ai.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;

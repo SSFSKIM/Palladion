@@ -2864,7 +2864,13 @@ bool ListImpl::open(uint32_t pass, PassKind kind, const char* call, const std::f
         }
         if (fill) fill(po);
         po.suspending = suspending, po.resuming = resuming;
+        (void)takeRefusal();  // none left from an earlier call on this thread
         nat->open(po);
+        if (std::string why = takeRefusal(); !why.empty()) {  // the pass is not begun: nothing more is recorded
+            r.refuseOnRecorder(std::string(call) + ": pass " + r.passName(pass) + ": refused by the device: " + why,
+                               false);
+            return false;
+        }
     }
     return true;
 }

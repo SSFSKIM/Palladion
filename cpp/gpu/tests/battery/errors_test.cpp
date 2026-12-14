@@ -354,6 +354,42 @@ TEST(Errors, APlacedTextureWhoseViewIsRefusedIsUndoneOutsideTheLock) {
     std::printf("[gpu-battery] %s: a refused placement's image was undone outside the lock\n", testkit::executor().c_str());
 }
 
+// A render pass whose attachment view the device refuses (not a loss) refuses its recording by name, with nothing begun;
+// the failed view is not kept, so a later recording of the same target makes its own and renders.
+TEST(Errors, ARenderPassWhoseAttachmentViewIsRefusedRefusesItsRecording) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Builder b;
+    const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 64, 64);
+    b.render({{T, W, kStageColorTarget}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    const auto clear = [](List& l, uint32_t p, Frame&) {
+        Attachment a;
+        PassEncoder* e = l.render(p, {&a, 1});
+        if (!e) return false;
+        e->end();
+        return true;
+    };
+    auto r = d->record(f, g);
+    if (!detail::backendOf(*d).armNext(detail::BackendImpl::Hook::FailTextureView))
+        GTEST_SKIP() << "Vulkan's: no view refusal to inject on this backend";
+    EXPECT_FALSE(recordList(*r, g, 0, *f, clear));
+    EXPECT_EQ(r->state(), RecordingState::Refused) << "a pass was begun on a view the device refused";
+    EXPECT_NE(r->refusal().find("refused by the device"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find("vkCreateImageView"), std::string::npos) << r->refusal();
+    r.reset();
+    auto again = d->record(f, g);
+    const Serial s = recordAndSubmit(*d, again, g, 0, *f, clear);
+    ASSERT_NE(s, 0u) << again->refusal();
+    EXPECT_EQ(outcomeOf(*d, s), Outcome::Completed);
+    again.reset();
+    f->release();
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(testkit::noErrors(*d));
+    std::printf("[gpu-battery] %s: a refused attachment view refused its recording\n", testkit::executor().c_str());
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {
