@@ -121,6 +121,8 @@ tail::Rates rates(bool apple) {
 
 Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   constexpr U color = gpu::kTexColorTarget | gpu::kTexSampled;
+  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
+  const U extent = gpu::kTexDepthTarget | (apple ? U(gpu::kTexTransient) : 0u);
   constexpr U vf = gpu::kStageVertex | gpu::kStageFragment, fr = gpu::kStageFragment;
   constexpr U cs = gpu::kStageCompute, copy = gpu::kStageCopy;
   using enum gpu::SlotKind;
@@ -135,9 +137,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
              {"color", Texture, Scratch, RGBA16Float, color, 4},
              {"draw", Texture, Scratch, R32Uint, color, 4},
              {"depth", Texture, Scratch, Depth32Float, gpu::kTexDepthTarget | gpu::kTexSampled, 4},
-             // Sample the opaque depth in the fragment. A separate memoryless target
-             // fixes the 4x raster extent without using that depth as an attachment.
-             {"extent", Texture, Scratch, Depth32Float, gpu::kTexDepthTarget | gpu::kTexTransient, 4},
+             // Set the 4x extent without attaching the sampled opaque depth.
+             // Memoryless on Apple. Vulkan backs this with ordinary memory:
+             // discard it each time and let successive views share the target.
+             {"extent", Texture, Scratch, Depth32Float, extent, 4},
              {"heads"}, {"nodes"}, {"tail arguments"}};
   // Fill clears the entire plane, including counts and tickets. Build
   // starts a new list; only links it allocated and wrote can be reached.
@@ -180,7 +183,6 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
   // Round up for the fixed pixel work and charge a list walk separately.
   // The mini reference uses tiles, not this compute implementation: check
   // both slopes with native timestamps before tuning the dispatch bound.
-  const bool apple = pc.device_class == gpu::DeviceClass::AppleTile;
   const auto fixed = rates(apple).fixed;
   const U pixel = apple ? 2'400 : 600;
   const U visit = apple ? 3'000 : 600;

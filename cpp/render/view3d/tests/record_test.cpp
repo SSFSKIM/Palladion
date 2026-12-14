@@ -7,6 +7,7 @@
 #include <cmath>
 #include <cstring>
 #include <iostream>
+#include <set>
 
 #include "palladion/gpu/trace.h"
 #include "pressure_graph.h"
@@ -500,6 +501,8 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
   const auto& unit = instance.units.front();
   ASSERT_FALSE(unit.judged.empty());
   ASSERT_NO_FATAL_FAILURE(testing::check_scratch(instance, control));
+  std::set<U> extents;
+  const bool vulkan = instance.works.at(unit.judged.front().work).implementation == "abuf_px_cs";
   for (const auto& judge : unit.judged) {
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
@@ -514,6 +517,21 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       if (pass.kind == gpu::PassKind::Render) {
         EXPECT_TRUE(site.estimated);
         EXPECT_EQ(row, 0u);
+        if (pass.name == "build") {
+          // This depth target sets the sample count and extent only. It
+          // must never be the opaque depth that this same pass samples.
+          const U p = U(&site - unit.passes.data());
+          const auto first = unit.graph.passes.at(p).firstUse;
+          const auto& target = unit.graph.uses.at(first + site.uses.at(10).at(0));
+          EXPECT_NE(target.slot, unit.graph.uses.at(first + site.uses.at(5).at(0)).slot);
+          EXPECT_EQ(target.access, gpu::Access::Write);
+          EXPECT_EQ(target.stages, gpu::kStageDepthTarget);
+          const auto& tex = unit.graph.slots.at(target.slot).texture;
+          EXPECT_EQ(tex.samples, 4u);
+          EXPECT_EQ(tex.format, gpu::Format::Depth32Float);
+          if (!vulkan) EXPECT_TRUE(tex.usage & gpu::kTexTransient);
+          extents.insert(target.slot);
+        }
         ++rasters;
       } else if (pass.kind == gpu::PassKind::Compute) {
         ASSERT_TRUE(site.estimated);
@@ -545,6 +563,8 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split, bo
       std::cout << "resolve: " << work.width << "x" << work.height << ", bound_ps=" << bound_ps
                 << ", chunks=" << chunks << ", longest=" << longest << ", max_ps=" << most << "\n";
   }
+  EXPECT_EQ(extents.size(), vulkan ? 1u : unit.judged.size())
+      << "Vulkan should not allocate a separate discarded extent for each view";
 }
 
 enum class Schedule { Default, Tight, Large };
