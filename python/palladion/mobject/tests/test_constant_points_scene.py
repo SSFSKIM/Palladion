@@ -11,6 +11,7 @@ refused when the scene is compiled, at the read's line, naming what changes it.
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 
 import numpy as np
@@ -493,3 +494,146 @@ def test_an_override_dressed_as_the_sdks_read_keeps_its_refusal() -> None:
 
     with pytest.raises(NotImplementedError, match=OLD_REFUSAL):
         Ends(P.LEFT, P.RIGHT).live.get_end()
+
+
+# -- the wire's second stage, and the wire's proof alone -----------------------------------------
+WRITTEN = "the path written for it is not those points"
+
+
+def test_an_edit_after_the_proof_while_the_wire_is_written_is_refused() -> None:
+    """A check of the first stage that runs after the proof and edits a proved path: the
+    bytes written are compared."""
+    from palladion.core import scene as core_scene
+
+    a = P.Line(P.LEFT, P.RIGHT)
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    s = Scene(fps=10)
+    s.core.add(a.node, d.node)
+
+    def edit(_scene):
+        a.node.points[-2] = 3.0
+
+    core_scene.WIRE_CHECKS.append(edit)
+    try:
+        with pytest.raises(NotImplementedError, match=WRITTEN) as raised:
+            s.core.to_wire()
+    finally:
+        core_scene.WIRE_CHECKS.remove(edit)
+    _at_line(str(raised.value), "get_end", read)
+
+
+def test_a_trail_resolver_that_edits_a_proved_path_is_refused() -> None:
+    from palladion.core import Scene as CoreScene
+    from palladion.core import StepTrail, Tracker
+
+    s = CoreScene(fps=30)
+    span = s.beat(0.5)
+    s.timeline = span
+    a = P.Line(P.LEFT, P.RIGHT)
+
+    def read():
+        return a.live.get_end()
+
+    d = P.Dot().move_to(read())
+    t = Tracker()
+    t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
+
+    def resolver(fps):
+        a.node.points[-2] = 3.0
+        return 1
+
+    s.add(StepTrail(t, t, resolver=resolver))  # written before the line: its resolver runs first
+    s.add(a.node, d.node)
+    with pytest.raises(NotImplementedError, match=WRITTEN) as raised:
+        s.to_wire()
+    _at_line(str(raised.value), "get_end", read)
+
+
+def _wire_only(monkeypatch) -> list:
+    """The compile's early proof suppressed (its facts still handed on), and a record of the
+    refusals the wire's proof raises."""
+    from palladion.mobject import constant_points
+
+    monkeypatch.setattr(constant_points, "_prove_early", lambda root, done: None)
+    raised = []
+    real = constant_points.check_wire
+
+    def check_wire(scene):
+        try:
+            return real(scene)
+        except NotImplementedError as e:
+            raised.append(e)
+            raise
+
+    monkeypatch.setattr(constant_points, "check_wire", check_wire)
+    return raised
+
+
+def _owner_morph():
+    a = P.Axes(tips=False, axis_config={"include_ticks": False}, x_length=4, y_length=2)
+    d = P.Dot().move_to(a.x_axis.live.get_end())
+    scene = Scene(fps=10)
+    scene.add(a, d)
+    scene.timeline = Sequential(P.ReplacementTransform(a, a.copy().shift(P.UP)))
+    return scene, CHANGES + "ReplacementTransform .*morphs it"
+
+
+def _group_swap():
+    a, b = P.Line(P.LEFT, P.RIGHT), P.Line(P.DOWN, P.UP)
+    d = P.Dot().move_to(a.live.get_end())
+    scene = Scene(fps=10)
+    scene.add(a, d)
+    scene.timeline = Sequential(_Swap(P.Wait(1), pair=(b, a)))
+    return scene, CHANGES + "_Swap .*morphs it"
+
+
+def _shared_copy():
+    import copy
+
+    a = P.Line(P.LEFT, P.RIGHT)
+    d = P.Dot().move_to(a.live.get_end())
+    b = copy.copy(a)
+    b.put_start_and_end_on(P.LEFT, P.UP)
+    scene = Scene(fps=10)
+    scene.add(b, d)
+    scene.timeline = Sequential(P.Wait(1))
+    return scene, DRAWS_OTHER
+
+
+def _node_edit():
+    a = P.Line(P.LEFT, P.RIGHT)
+    d = P.Dot().move_to(a.live.get_end())
+    a.node.points[-2] = 3
+    scene = Scene(fps=10)
+    scene.add(a, d)
+    scene.timeline = Sequential(P.Wait(1))
+    return scene, DRAWS_OTHER
+
+
+def _core_and_handles():
+    a, d, _ = _edited_line()
+    s = Scene(fps=10)
+    s.core.add(a.node)
+    s.add(d)
+    return s, DRAWS_OTHER
+
+
+def _still():
+    a, d, _ = _edited_line()
+    s = Scene(fps=10)
+    s.add(a, d)
+    return s, DRAWS_OTHER
+
+
+@pytest.mark.parametrize("make", [_owner_morph, _group_swap, _shared_copy, _node_edit, _core_and_handles, _still],
+                         ids=lambda f: f.__name__.strip("_"))
+def test_the_wires_proof_alone_refuses_what_the_compile_would(make, monkeypatch) -> None:
+    raised = _wire_only(monkeypatch)
+    scene, match = make()
+    with pytest.raises(NotImplementedError, match=match):
+        scene.to_wire()
+    assert len(raised) == 1 and re.search(match, str(raised[0]))  # refused by the wire's proof

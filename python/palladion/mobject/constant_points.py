@@ -304,7 +304,13 @@ def check(compiler) -> None:
     animations, and refuses now the reads it can already see."""
     done = _Compiled(_morphs(compiler), compiler.authors)
     _COMPILED[compiler.core] = done
-    _prove_tree(compiler.core.root, done)
+    _prove_early(compiler.core.root, done)
+
+
+def _prove_early(root, done) -> None:
+    """The compile's early proof, at the author's line before presence (the wire's proof
+    repeats it over what is written)."""
+    _prove_tree(root, done)
 
 
 def check_wire(scene):
@@ -321,6 +327,50 @@ def check_wire(scene):
         _WRITING[0] -= 1
 
     return written
+
+
+def check_written(scene, wire: bytes, node_index: dict) -> None:
+    """The wire's second stage, over the bytes written: each served read's node's path, as
+    the wire holds it (its path resource), is exactly the lowering of the points the read
+    took. Reads nothing where no node written was read."""
+    served = [(node, r) for node in list(_READS.keys()) if id(node) in node_index for r in _READS.get(node, ())]
+    if not served:
+        return
+    from palladion.ir import container
+
+    c = container.read(wire)
+    nodes = fb.ScenePackage.GetRootAs(c.ir, 0).Composition()
+    for node, r in served:
+        if not np.array_equal(_written_path(nodes, c, node_index[id(node)]), np.concatenate(_lowered(r.points))):
+            h = r.handle()
+            raise NotImplementedError(
+                f"{r.method} at {r.site[0]}:{r.site[1]} reads the points of {h if h is not None else node.type_name!r} "
+                "as constant geometry (its own points under its node's transform at each instant), and the path "
+                "written for it is not those points: it changed after they were proved, while the wire was being "
+                "written (a function the writing calls, such as a trail's resolver). Make the change before the "
+                "scene is written")
+
+
+def _written_path(nodes, c, index: int):
+    """The verbs and points of node `index`'s path resource in the wire, as one array (None
+    where the node is not a path of a resource)."""
+    n = nodes.Nodes(index)
+    if n is None or n.KindType() != fb.NodeKind.Path2D:
+        return None
+    t = n.Kind()
+    p = fb.Path2D()
+    p.Init(t.Bytes, t.Pos)
+    if p.SourceType() != fb.PathSource.PathResource:
+        return None
+    src = p.Source()
+    res = fb.PathResource()
+    res.Init(src.Bytes, src.Pos)
+    k = res.Data().Index()
+    if k >= len(c.resources):
+        return None
+    data = fb.PathData.GetRootAs(c.resources[k][1], 0)
+    verbs, points = (np.atleast_1d(np.asarray(v, dtype=np.float64)) for v in (data.VerbsAsNumpy(), data.PointsAsNumpy()))
+    return np.concatenate([verbs if data.VerbsLength() else verbs[:0], points if data.PointsLength() else points[:0]])
 
 
 def _subtree(node) -> list:
@@ -455,9 +505,15 @@ def _register() -> None:
 
         wire_check.constant_points = True
         scene.WIRE_CHECKS.append(wire_check)
+    if not any(getattr(c, "constant_points", False) for c in scene.WRITTEN_CHECKS):
+        def written_check(core_scene, wire, node_index):
+            return check_written(core_scene, wire, node_index)
+
+        written_check.constant_points = True
+        scene.WRITTEN_CHECKS.append(written_check)
 
 
 _register()
 
-__all__ = ["KEEPS_GEOMETRY", "READS", "check", "check_wire", "local", "mapped_rows", "point_from_proportion",
+__all__ = ["KEEPS_GEOMETRY", "READS", "check", "check_wire", "check_written", "local", "mapped_rows", "point_from_proportion",
            "serve", "servable", "world"]

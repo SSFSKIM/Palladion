@@ -65,3 +65,29 @@ def test_the_timing_route_reaches_the_wire_proof(monkeypatch) -> None:
     asked = _asked_at_wire(monkeypatch)
     _scene().core.timing_wire()
     assert len(asked) == 1
+
+
+def test_the_still_route_reaches_the_wire_proof(monkeypatch) -> None:
+    asked = _asked_at_wire(monkeypatch)
+    scene = Scene(fps=10)
+    scene.add(P.Line(P.LEFT, P.RIGHT))
+    scene.to_wire()
+    assert scene.core in asked
+
+
+def test_every_route_reaches_the_written_stage(monkeypatch) -> None:
+    asked = []
+    real = constant_points.check_written
+
+    def check_written(core_scene, wire, node_index):
+        asked.append(core_scene)
+        return real(core_scene, wire, node_index)
+
+    monkeypatch.setattr(constant_points, "check_written", check_written)
+    timeline, still, core = _scene(), Scene(fps=10), Scene(fps=10)
+    still.add(P.Line(P.LEFT, P.RIGHT))
+    core.core.add(P.Line(P.LEFT, P.RIGHT).node)
+    timeline.to_wire()
+    still.to_wire()
+    core.core.to_wire()
+    assert asked == [timeline.core, still.core, core.core]
