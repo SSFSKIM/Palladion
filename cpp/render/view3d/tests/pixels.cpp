@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <cstring>
+#include <iostream>
 #include <stdexcept>
 
 #include "closedform_render.h"
@@ -28,7 +29,11 @@ namespace tk = gpu::testkit;
 using U = std::uint32_t;
 using A = std::uint64_t;
 constexpr U width = 320, height = 180, count = width * height, steps = 8;
-constexpr char output[] = "control.rgba8";
+constexpr char output[] = "control.rgba8-and-linear";
+
+struct Result : frame::CpuFrame {
+  std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
+};
 
 struct Overlay {
   std::vector<U> records, ids;
@@ -66,10 +71,14 @@ struct Capture {
   }
 };
 
-std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, bool overlay) {
+std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, bool overlay, bool movers_only = false) {
   auto bytes = scene.snapshot(17);
   if (overlay) return bytes;
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
+  if (movers_only) {
+    snap->view->steps.resize(1);
+    for (auto& card : snap->tier1->cards) card->plane.resize(1);
+  }
   snap->overlay->steps.resize(1);
   snap->overlay->steps.front()->draws.clear();
   flatbuffers::FlatBufferBuilder fb;
@@ -122,7 +131,7 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
     rgba.name = "rgba";
     rgba.kind = gpu::SlotKind::Bytes;
     rgba.memory = gpu::Memory::Readback;
-    rgba.record_bytes = 4;
+    rgba.record_bytes = 20;  // one packed plane followed by four linear words per pixel
     ASSERT_TRUE(r.add_form({output, {rgba}, "exact"}));
     i.forms = {output, "", {{regions::kPicture}}};
   }
@@ -198,11 +207,11 @@ void fixture(Registry& r, const scene::FrameDescription& desc, const Overlay& y,
   for (auto cls : i.classes) ASSERT_TRUE(r.prefer(i.kind, cls, {i.id}, &why)) << why;
 }
 
-void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan) {
+void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, const Plan& plan, bool overlay) {
   const auto& u = instance.units.front();
   const auto& wiring = plan.nodes[plan.picture].wiring[1];
   ASSERT_EQ(wiring.size(), steps);
-  for (U k = 0; k < steps; ++k) {
+  for (U k = 0; overlay && k < steps; ++k) {
     U checked = 0;
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
@@ -226,7 +235,7 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::FrameDescription& desc,
                const ResourceFn& resources, MeshCache& meshes, ShapeCache& shapes, const Overlay& y,
-               frame::CpuFrame& result) {
+               Result& result, Fold fold = Fold::Whole) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
@@ -260,7 +269,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   const auto impl = d.deviceClass() == gpu::DeviceClass::AppleTile ? "abuf_px_cs.metal" : "abuf_px_cs";
   capacities.learn({"engine.view3d", impl, "nodes", resolved->key}, count * 16);
   capacities.learn({"engine.view3d", impl, "edges", resolved->key}, count);
-  ViewFrame view(desc, s, resources, meshes, shapes);
+  ViewFrame view(desc, s, resources, meshes, shapes, fold);
   InstanceContext ctx;
   ctx.graph = &*built.graph;
   ctx.canonical = &canon;
@@ -278,17 +287,29 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   ASSERT_EQ(inst.instance->units.size(), 1u);
   const auto& u = inst.instance->units.front();
   ASSERT_EQ(u.judged.size(), steps);
+  if (fold == Fold::Swept) {
+    ASSERT_TRUE(view.local());
+    ASSERT_GT(view.active(), 0u);
+    const auto work = std::ranges::find(inst.instance->works, plan.plan->picture, &Work::node);
+    ASSERT_NE(work, inst.instance->works.end());
+    const auto runs = work->sizes.slots.at(2);
+    EXPECT_EQ(runs, view.run_bytes());
+    EXPECT_LT(runs, count * 32);
+  }
+  std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
+            << " run bytes, unit reservation " << u.reservation.total() << "\n";
   auto a = d.admit(d.frameBudget(), u.reservation);
   ASSERT_TRUE(a.frame) << a.what;
   ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
   auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
   ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
   if (trace) {
-    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, *inst.instance, *plan.plan));
+    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, *inst.instance, *plan.plan, !y.records.empty()));
   }
   result.width = width;
   result.height = height;
   result.rgba8.resize(count * 4);
+  result.linear.resize(count * 4);
   result.entity.resize(count);
   U copied = 0, judged = 0;
   bool failed = false;
@@ -302,9 +323,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
       const auto& form = ctx.plan->products[slot.index].form;
       if (form != output && form != regions::kPicking) continue;
       auto b = rec->readback(i);
-      if (b.size() != count * 4) { failed = true; continue; }
+      if (b.size() != count * (form == output ? 20 : 4)) { failed = true; continue; }
       if (form == output) {
-        std::memcpy(result.rgba8.data(), b.data(), b.size());
+        std::memcpy(result.rgba8.data(), b.data(), count * 4);
+        std::memcpy(result.linear.data(), b.data() + count * 4, count * 16);
         copied |= 1;
       } else {
         std::memcpy(result.entity.data(), b.data(), b.size());
@@ -323,6 +345,47 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   ASSERT_FALSE(failed);
   ASSERT_EQ(judged, refs.size());
   ASSERT_EQ(copied, 3u);
+}
+
+// The producer still renders all eight 3D views. Change only how their
+// pixels are combined, and compare before the output transform as well.
+void check_movers(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  const auto bytes = snapshot(workload, false, true);
+  ir::Diagnostics diagnostics;
+  auto desc = scene::describe_snapshot(bytes, diagnostics);
+  ASSERT_TRUE(desc);
+  ASSERT_FALSE(scene::validate_description(*desc, steps).has_errors());
+  ASSERT_EQ(std::ranges::count_if(desc->scene3->draws, [](auto& draw) { return draw.model.size() == steps; }), 4);
+  MeshCache cache(d);
+  ShapeCache shapes;
+  Result whole, swept;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, whole));
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, *desc, resources, cache, shapes, {}, swept, Fold::Swept));
+  if (trace) return;  // recorded the graph and checked sizing, no shader results
+  ASSERT_TRUE(std::ranges::any_of(whole.entity, [](U id) { return id != 0; }));
+  compare_pixels(whole, swept);
+  const auto mismatch = std::ranges::mismatch(whole.linear, swept.linear);
+  EXPECT_EQ(mismatch.in1, whole.linear.end()) << "first differing linear word " << mismatch.in1 - whole.linear.begin();
+}
+
+TEST(ViewControlTrace, FourMoversWithFixedCameraAndCards) {
+  for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
+    auto trace = gpu::trace::TraceDevice::create(cls);
+    ASSERT_NO_FATAL_FAILURE(check_movers(trace->device(), trace.get()));
+    EXPECT_EQ(trace->device().errorCount(), 0u);
+    EXPECT_EQ(trace->lifetimeViolations(), 0u);
+  }
+}
+
+TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
+  ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");
+  PLD_GPU_OPEN(d, tk::options());
+  ASSERT_TRUE(tk::options().validation && d->validationState().api);
+  if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
+  ASSERT_NO_FATAL_FAILURE(check_movers(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
 
 TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
@@ -370,7 +433,7 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     } else {
       ASSERT_FALSE(capture.records || capture.ids);
     }
-    frame::CpuFrame actual;
+    Result actual;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, actual));
     compare_pixels(expected, actual);
   }
@@ -394,7 +457,7 @@ TEST(ViewControlTrace, EveryCapturedStepReachesItsOwnUpload) {
     auto& d = trace->device();
     MeshCache cache(d);
     ShapeCache shapes;
-    frame::CpuFrame result;
+    Result result;
     ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), *desc, resources, cache, shapes, y, result));
     EXPECT_EQ(d.errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);

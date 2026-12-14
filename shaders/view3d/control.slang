@@ -30,6 +30,10 @@ uint code(float x) {
 [numthreads(8, 8, 1)]
 void csEncode(uint3 t : SV_DispatchThreadID) {
     if (any(t.xy >= g.size)) return;
-    float3 p = g.picture.Load(int3(t.xy, 0)).xyz;
-    g.pixels[t.y * g.size.x + t.x] = code(p.r) | (code(p.g) << 8) | (code(p.b) << 16) | 0xff000000u;
+    uint i = t.y * g.size.x + t.x;
+    float4 p = g.picture.Load(int3(t.xy, 0));
+    // Preserve the source words too. A last-bit error can round to the same code.
+    uint4 bits = asuint(p);
+    [ForceUnroll] for (uint j = 0; j < 4; ++j) g.pixels[g.size.x * g.size.y + i * 4 + j] = bits[j];
+    g.pixels[i] = code(p.r) | (code(p.g) << 8) | (code(p.b) << 16) | 0xff000000u;
 }
