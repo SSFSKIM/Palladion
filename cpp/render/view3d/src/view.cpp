@@ -102,6 +102,12 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext&) {
     uses.push_back(own(Entities, Read, cs));
     uses.push_back({SlotRef::output(Port::Ids), Write, cs});
   }
+  for (U component : {0u,1u,2u,4u}) {
+    const auto slot=U(f.slots.size());
+    f.slots.push_back({"witness"+std::to_string(component), Bytes, Readback});
+    f.passes.push_back({"read Y10."+std::to_string(component), Copy, 0, Axis::None,
+                        {{SlotRef::output(Port::Main,component),Read,copy},{SlotRef::own(slot),Write,copy}}});
+  }
   f.judged = {{"view pools", {Slot::Readback}}};
   f.capacities = {"nodes", "edges"};
   return f;
@@ -139,7 +145,7 @@ Sizes sizes(const SizeContext& c) {
   }
   s.slots = {sizeof(StepUniforms), v.record_count * sizeof(DrawRecord), v.glyphs.size() * sizeof(CardGlyph),
              v.curves.size() * sizeof(float), v.words.size() * sizeof(U), v.entities.size() * sizeof(U),
-             sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, pixels * 4, nodes * 32};
+             sizeof(Report), sizeof(Report), sizeof(Report), 0, 0, 0, 0, pixels * 4, nodes * 32, pixels*8,pixels*8,pixels*4,edges*64};
   s.outputs = {{0, 0, 0, 0, edges * 64}, {0}};
   if (c.slot_bytes_limit && std::max(std::ranges::max(s.slots), edges * 64) > c.slot_bytes_limit)
     s.error = "view requires banding: a slot exceeds the contiguous byte limit";
@@ -181,6 +187,11 @@ Judgement judge_pools(U, std::span<const std::span<const std::byte>> words) {
 enum Pipeline : U { OpaqueMesh, BuildMesh, BuildCards, ResolveLists };
 
 void record(RecordContext& c) {
+  if(c.template_index>ReportPools) {
+    U j=c.template_index-ReportPools-1;
+    c.list.copy(c.pass,0,0,j==3?c.sizes.slots[Nodes+1+j]:0,0,j==3?0:c.width*(j==2?4:8));
+    return;
+  }
   switch (c.template_index) {
     case ClearHeads: c.list.fill(c.pass, 0, c.sizes.slots[Heads], 0); return;
     case InitCounters:

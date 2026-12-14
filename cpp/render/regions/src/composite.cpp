@@ -9,6 +9,7 @@
 #include "palladion/graph/forms.h"
 #include "palladion/graph/graph.h"
 #include "palladion/shaders/pld_motion_shaders.h"
+#include "palladion/shaders/pld_diag_shaders.h"
 
 namespace palladion::render::regions {
 namespace {
@@ -209,7 +210,7 @@ std::uint64_t CompositeFrame::run_bytes() const {
   return (single_run_ ? 32 : 64) * (local() ? std::max<Address>(1, Address(active_) * kGroup * kGroup) : Address(width_) * height_);
 }
 
-void register_composite(graph::Registry& r) {
+void register_composite(graph::Registry& r, bool contract) {
   using namespace graph;
   std::string error;
   auto require = [&](bool ok) { if (!ok) throw std::logic_error(error); };
@@ -234,7 +235,7 @@ void register_composite(graph::Registry& r) {
   i.id = "motion.composite";
   i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
   i.forms = {kPicture, kPicking, {{kY10}, {kOverlay}}};
-  auto module = shaders::motion();
+  auto module = contract ? contracted::motion() : shaders::motion();
   i.exec.modules = {module};
   i.exec.pipelines = {gpu::ComputePipelineDesc{module, "csComposite", i.id},
                       gpu::ComputePipelineDesc{module, "csSingleRun", i.id + ".single"}};

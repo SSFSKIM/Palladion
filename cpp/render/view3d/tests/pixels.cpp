@@ -31,7 +31,11 @@ using A = std::uint64_t;
 constexpr U width = 320, height = 180, count = width * height, steps = 8;
 constexpr char output[] = "control.rgba8-and-linear";
 
+struct Layers {
+  std::vector<U> planes[steps][4];
+};
 struct Result : frame::CpuFrame {
+  Layers layers;
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
 
@@ -42,11 +46,24 @@ struct Overlay {
 struct Capture {
   rhi::Device& device;
   rhi::Buffer *records = nullptr, *ids = nullptr;
+  rhi::Buffer* planes[steps][4]{};
   ~Capture() {
+    for(auto& step:planes) for(auto b:step) if(b) device.destroy(b);
     if (records) device.destroy(records);
     if (ids) device.destroy(ids);
   }
   void copy(rhi::CommandEncoder& e, const frame::StepCapture& c) {
+    const auto& y10=*c.backdrop;
+    auto& buffers=planes[c.step];
+    for(U j=0;j<4;++j) {
+      A bytes=j==3 ? y10.store->desc.size : count*(j==2?4:8);
+      if(!buffers[j] || buffers[j]->desc.size<bytes) {
+        if(buffers[j]) device.destroy(buffers[j]);
+        buffers[j]=device.createBuffer({bytes,rhi::kBufReadback|rhi::kBufCopyDst,"legacy.Y10"});
+      }
+      if(j==3) e.copyBufferToBuffer(y10.store,0,buffers[j],0,bytes);
+      else e.copyTextureToBuffer(j==0?y10.ow:j==1?y10.s:y10.edge,buffers[j],0,width*(j==2?4:8));
+    }
     if (c.step || !c.overlay || !c.overlay->steps) return;
     const auto& y = *c.overlay;
     if (y.width != width || y.height != height || y.steps != steps || !y.overlay || !y.entity)
@@ -58,6 +75,15 @@ struct Capture {
     };
     take(records, y.overlay, A(count) * steps * 16);
     take(ids, y.entity, A(count) * 4);
+  }
+  void read_layers(Layers& l) {
+    for(U k=0;k<steps;++k) for(U j=0;j<4;++j) {
+      auto b=planes[k][j];
+      ASSERT_TRUE(b);
+      auto p=static_cast<const U*>(device.mapRead(b));
+      ASSERT_TRUE(p);
+      l.planes[k][j].assign(p,p+b->desc.size/4);
+    }
   }
   void read(Overlay& y) {
     ASSERT_TRUE(records && ids);
@@ -239,13 +265,13 @@ void trace_inputs(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Ins
 
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::FrameDescription& desc,
                const ResourceFn& resources, MeshCache& meshes, ShapeCache& shapes, const Overlay& y,
-               Result& result, Fold fold = Fold::Whole) {
+               Result& result, Fold fold = Fold::Whole, bool contract=false) {
   Registry r;
   register_today_kinds(r);
   register_engine_forms(r);
   register_graph_tuning(r);
   register_view3d(r);
-  regions::register_composite(r);
+  regions::register_composite(r,contract);
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, false));
   ASSERT_NO_FATAL_FAILURE(fixture(r, desc, y, true));
   auto registry = r.freeze();
@@ -323,6 +349,14 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
     ++judged;
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
+      if(slot.role==SlotSite::Role::Own && slot.component>=15 && slot.last_segment==std::int32_t(ev.segment())) {
+        const auto& work=inst.instance->works.at(slot.index);
+        const U k=work.nodes[0]->params.at(2).u;
+        auto& v=result.layers.planes[k][slot.component-15];
+        auto b=rec->readback(i);
+        v.resize(b.size()/4);
+        std::memcpy(v.data(),b.data(),b.size());
+      }
       if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(ev.segment())) continue;
       const auto& form = ctx.plan->products[slot.index].form;
       if (form != output && form != regions::kPicking) continue;
@@ -410,6 +444,33 @@ TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+// Compare the four relevant samples, not allocation order or unused store tails.
+void match(const Layers& a,const Layers& b) {
+  U changed=0,edges=0;
+  for(U k=0;k<steps;++k) {
+    auto x=a.planes[k], y=b.planes[k];
+    for(auto p:{x,y}) {
+      ASSERT_EQ(p[0].size(),count*2);
+      ASSERT_EQ(p[1].size(),count*2);
+      ASSERT_EQ(p[2].size(),count);
+    }
+    for(U i=0;i<count;++i) {
+      U u=x[2][i],v=y[2][i];
+      edges+=u!=0;
+      bool diff=bool(u)!=bool(v);
+      if(u && v) {
+        ASSERT_LE(u,x[3].size()/16);
+        ASSERT_LE(v,y[3].size()/16);
+        for(U j=0;j<16;++j) diff |= ((x[3][16*(u-1)+j]^y[3][16*(v-1)+j]) & (j%4==3?65535u:~0u))!=0;
+      } else if(!u && !v) {
+        diff=std::memcmp(&x[0][2*i],&y[0][2*i],8) || std::memcmp(&x[1][2*i],&y[1][2*i],6);
+      }
+      if(diff && changed++<8) std::cout<<"Y10 mismatch "<<k<<" at "<<i%width<<","<<i/width<<" edges "<<u<<","<<v<<"\n";
+    }
+  }
+  std::cout<<"Y10 steps="<<steps<<" edges="<<edges<<" differing pixels across steps="<<changed<<std::endl;
+  EXPECT_EQ(changed,0u);
+}
 TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   // Never compare a trace or a software executor with a native reference.
 #ifdef __APPLE__
@@ -457,6 +518,24 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     }
     Result actual;
     ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, *desc, resources, cache, shapes, y, actual));
+    Layers baseline;
+    ASSERT_NO_FATAL_FAILURE(capture.read_layers(baseline));
+    ASSERT_NO_FATAL_FAILURE(match(baseline,actual.layers));
+    Result alternate;
+    ASSERT_NO_FATAL_FAILURE(run_graph(*d,nullptr,*desc,resources,cache,shapes,y,alternate,Fold::Whole,true));
+    ASSERT_NO_FATAL_FAILURE(match(baseline,alternate.layers));
+    U changed=0;
+    for(U j=0;j<4*count;++j) {
+      if(actual.linear[j]!=alternate.linear[j]) ++changed;
+      if(expected.rgba8[j]!=actual.rgba8[j] || expected.rgba8[j]!=alternate.rgba8[j])
+        std::cout<<"pixel "<<j/4%width<<","<<j/4/width<<" channel="<<j%4<<" old="<<int(expected.rgba8[j])
+                 <<" pinned="<<int(actual.rgba8[j])<<" default="<<int(alternate.rgba8[j])
+                 <<" linear pinned/default="<<std::hex<<actual.linear[j]<<"/"<<alternate.linear[j]<<std::dec<<std::endl;
+    }
+    std::cout<<"different linear words toggling composite contraction: "<<changed<<std::endl;
+    std::cout<<"legacy vs default contraction"<<std::endl;
+    compare_pixels(expected,alternate);
+    std::cout<<"legacy vs pinned"<<std::endl;
     compare_pixels(expected, actual);
   }
   EXPECT_EQ(dev->errorCount(), 0u);
