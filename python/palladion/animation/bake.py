@@ -51,6 +51,8 @@ import sys
 import threading
 import types
 import weakref
+from itertools import accumulate as _accumulate
+from itertools import chain as _chain_iterables
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -716,15 +718,14 @@ def _authors_class(k) -> bool:
 
 
 _SDK_NAMES: dict = {}  # a class -> the instance attributes the SDK keeps on its objects
-_SDK_PRIVATE: list = []  # [the private names the SDK sets on any object], once read
 
 
 def sdk_names(cls) -> frozenset:
-    """The instance attributes the SDK's own code keeps on an object of `cls`: the views'
-    bookkeeping (`VIEW_BOOKKEEPING`), each name an SDK class of its MRO assigns on its own
-    instance (`self.name = ...` in its methods), and each private name any SDK code sets on
-    an object (`x._name = ...`, `x.__dict__["_name"] = ...`, `setattr(x, "_name", ...)`).
-    The author's own state on a handle is every other name."""
+    """The instance attributes the SDK's own code keeps on an object of `cls`, decided from the
+    class: the views' bookkeeping (`VIEW_BOOKKEEPING`), and each name an SDK class of its MRO
+    assigns on its own instance in its methods (`self.name = ...`, `self.name += ...`,
+    `self.__dict__["name"] = ...`, `setattr(self, "name", ...)`). The author's own state on a
+    handle is every other name, an author's class's own assignments included."""
     got = _SDK_NAMES.get(cls)
     if got is not None:
         return got
@@ -733,7 +734,7 @@ def sdk_names(cls) -> frozenset:
 
     from palladion.mobject.animate import VIEW_BOOKKEEPING
 
-    names = set(VIEW_BOOKKEEPING) | _sdk_private()
+    names = set(VIEW_BOOKKEEPING)
     for k in cls.__mro__:
         if k is object or _authors_class(k):
             continue
@@ -745,15 +746,36 @@ def sdk_names(cls) -> frozenset:
             if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)) or not fn.args.args:
                 continue
             me = fn.args.args[0].arg
-            for node in ast.walk(fn):
-                targets = node.targets if isinstance(node, ast.Assign) else \
-                    [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
-                for t in targets:
-                    for x in ast.walk(t):
-                        if isinstance(x, ast.Attribute) and isinstance(x.value, ast.Name) and x.value.id == me:
-                            names.add(x.attr)
+            names.update(_assigned_on(fn, me))
     got = _SDK_NAMES[cls] = frozenset(names)
     return got
+
+
+def _assigned_on(fn, me: str) -> set:
+    """The attribute names function `fn` assigns on its parameter `me`."""
+    import ast
+
+    def is_me(x) -> bool:
+        return isinstance(x, ast.Name) and x.id == me
+
+    out = set()
+    for node in ast.walk(fn):
+        targets = node.targets if isinstance(node, ast.Assign) else \
+            [node.target] if isinstance(node, (ast.AugAssign, ast.AnnAssign)) else []
+        for t in targets:
+            for x in ast.walk(t):
+                if isinstance(x, ast.Attribute) and is_me(x.value):
+                    out.add(x.attr)
+                elif isinstance(x, ast.Subscript) and isinstance(x.value, ast.Attribute) \
+                        and x.value.attr == "__dict__" and is_me(x.value.value) \
+                        and isinstance(x.slice, ast.Constant) and isinstance(x.slice.value, str):
+                    out.add(x.slice.value)
+        if isinstance(node, ast.Call) and len(node.args) >= 2 and is_me(node.args[0]) \
+                and isinstance(node.args[1], ast.Constant) and isinstance(node.args[1].value, str) \
+                and (isinstance(node.func, ast.Name) and node.func.id == "setattr"
+                     or isinstance(node.func, ast.Attribute) and node.func.attr == "__setattr__"):
+            out.add(node.args[1].value)
+    return out
 
 
 def textwrap_dedent(src: str) -> str:
@@ -762,35 +784,20 @@ def textwrap_dedent(src: str) -> str:
     return textwrap.dedent(src)
 
 
-def _sdk_private() -> set:
-    if not _SDK_PRIVATE:
-        import pathlib
-        import re
-
-        import palladion
-
-        pats = (re.compile(r"\.(_\w+)\s*(?:[-+*/|&]?=)(?!=)"),
-                re.compile(r"__dict__\[\s*[\"'](\w+)[\"']\s*\]\s*=(?!=)"),
-                re.compile(r"(?:setattr|__setattr__)\(\s*[\w.]+\s*,\s*[\"'](\w+)[\"']"))
-        out: set = set()
-        for f in pathlib.Path(palladion.__file__).parent.rglob("*.py"):
-            if "tests" in f.parts:
-                continue
-            text = f.read_text(encoding="utf-8")
-            for pat in pats:
-                out.update(n for n in pat.findall(text) if n.startswith("_") and not n.startswith("__"))
-        _SDK_PRIVATE.append(frozenset(out))
-    return set(_SDK_PRIVATE[0])
-
-
 class Builder:
     """The bake's callout core (the amendment's section (e): one call per order group and frame,
     given the due steps and their dt, returning the writes): `call` runs one handle's updaters
     once on running views whose reads come from `source`, and gives what they wrote. The caller
     keeps the working values (the loop, `_Loop`; under Y the stage's builder session)."""
 
-    def __init__(self, source: running.Source, targets=None):
+    def __init__(self, source: running.Source, targets=None, handles=None):
         self.source = source
+        # the scene's handles' families, whose SDK state each call keeps as it was (`_Watch`); None:
+        # the called handle's family alone, and none for a `Do`
+        self.watch = None if handles is None else _Watch(_family(handles))
+        # the loop's builder reads the handles a call did not reach once a frame (`settle`)
+        self.per_frame = False
+        self.frame_calls: list = []  # the updaters called since the last `settle`
         # called with `(id(node), prop) -> node` for what a call wrote and the updater that made
         # each (`origin`), before its values are taken (the loop's refusals that hold whatever
         # the values are)
@@ -809,7 +816,11 @@ class Builder:
         who = [None]
         made: dict = {}  # (id(node), prop) -> the updater whose step last changed its value
         seen: dict = {}
-        with _context(self.source, lambda: _updater_name(who[0]), handle, self.carried) as call:
+        watch = self.watch if self.watch is not None else _Watch(_family([handle]))
+        whole = self.watch is None or not self.per_frame
+        if not whole:
+            self.frame_calls.extend(fn for fn, _ in steps)
+        with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -840,11 +851,23 @@ class Builder:
         _merge(self.carried, call.carry)  # once nothing more refuses the call
         return written
 
+    def settle(self, frame: int) -> None:
+        """After a frame's calls (the loop's builder, `per_frame`): the SDK state of the handles no
+        call of it reached, read once (`_Watch.settle`), a change put back and refused, naming the
+        frame's updaters; their undrawn state carried."""
+        if self.watch is None or not self.per_frame:
+            return
+        calls, self.frame_calls = self.frame_calls, []
+        written = self.watch.settle(self.carried)
+        if written:
+            names = ", ".join(dict.fromkeys(_updater_name(fn) for fn in calls)) or "a call"
+            _refuse_sdk_writes(written, lambda: f"a call of frame {frame} ({names})")
+
     def run_do(self, item) -> None:
         """Runs `item`'s callable (a `Do`) in a call context of its own, its reads served as a
         step's; it may change Python state only (a handle's base is refused, as after the
         timeline)."""
-        with _context(self.source, item._text, None, self.carried) as call:
+        with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried) as call:
             _CALL.base = sys._getframe()
             try:
                 item.fn(*item.args, **item.kwargs)
@@ -862,12 +885,14 @@ class Builder:
 
 
 @contextlib.contextmanager
-def _context(source, who, handle, carried=None):
+def _context(source, who, handle, watch, carried=None, whole: bool = True):
     """One call context (`callform.Call`, set on `mobject.stepping.CALL`) around a baked call
     or a `Do`, from entry to return, refusal or exception: the source's reads, the guards, the
     concrete-use guard and the latch (`Call.check`: the first forbidden operation the call met,
-    raised whether or not the author's code caught it). The SDK's own state of `handle`'s family
-    is as it was before the call, on an exception too (`_restore_sdk`); its undrawn state
+    raised whether or not the author's code caught it). The SDK's own state of the handles
+    `watch` holds (`_Watch`: the scene's handles' families) is as it was before the call, on an
+    exception too, and a change of it is refused; the points of `handle`'s family take no item
+    writes while it runs (`_freeze_points`); its undrawn state
     (`_UNDRAWN`) is `carried` from call to call, a working value, and on the handles only
     while a call runs: what the call left is staged on it (`Call.carry`), and the builder
     merges it once nothing more refuses the call (`_merge`)."""
@@ -881,8 +906,9 @@ def _context(source, who, handle, carried=None):
     call = Call(_BakesOwn(source), who, _Chain())
     carried = {} if carried is None else carried
     applied = _carry_in(carried)
-    before = _sdk_state(handle) if handle is not None else ()
-    frozen = _freeze_points(before)
+    watch.begin(applied)
+    own = _family([handle]) if handle is not None else []
+    frozen = _freeze_points(own)
     _active(1)  # before the context is set: a node access never meets a call the count misses
     token, node_token = CALL.set(call), STEPPING.set(call)
     _CALL.family = call
@@ -910,8 +936,8 @@ def _context(source, who, handle, carried=None):
         _active(-1)  # after the reset
         _CALL.family = None
         _STEP.fn = None
-        _carry_out(before, call)
-        written = _restore_sdk(before)  # on an exception too
+        written = watch.end(call, own + [r._real for r in call.views.values()], whole)  # on an exception too
+        _carry_records(call)
         _carry_back(applied)
     _refuse_sdk_writes(written, who)
 
@@ -971,11 +997,11 @@ def _traceback_author_site(e):
     return best
 
 
-def _freeze_points(before) -> list:
+def _freeze_points(family) -> list:
     """Makes the call's family's own point arrays (`_pts`) take no item writes while it runs,
     as every array a read hands out in a call takes none: the ones it froze, to thaw."""
     out = []
-    for h, _ in before:
+    for h in family:
         a = h.__dict__.get("_pts")
         if isinstance(a, np.ndarray) and a.flags.writeable:
             a.setflags(write=False)
@@ -990,19 +1016,14 @@ def _carry_in(carried) -> list:
     for h, values in carried.values():
         d = h.__dict__
         applied.append((h, {n: d.get(n, _MISSING) for n in values}))
-        d.update({n: dict(v) if isinstance(v, dict) else v for n, v in values.items()})  # a record: the call's copy
+        d.update(values)  # a record is the carry's own object: the call edits a copy (`Call.style_of`)
     return applied
 
 
-def _carry_out(before, call) -> None:
-    """Stages on the call (`Call.carry`) the undrawn state it changed for the calls after it: the
-    `_UNDRAWN` attributes of its handle's family, and the own style and background stroke
-    records of any handle it edited (`Call.style_of`, `Call.background_of`)."""
-    for h, state in before:
-        d = h.__dict__
-        for n in _UNDRAWN:
-            if n in state and d.get(n, _MISSING) is not state[n] and n in d:
-                call.carry.setdefault(id(h), (h, {}))[1][n] = d[n]
+def _carry_records(call) -> None:
+    """Stages on the call (`Call.carry`) the own style and background stroke records of each
+    handle it edited (`Call.style_of`, `Call.background_of`), for the calls after it; its
+    `_UNDRAWN` attributes are staged by the watch (`_Watch.end`)."""
     for r in call.views.values():
         d = r._real.__dict__
         for n, record in (("_style", r.style), ("_background", r.background)):
@@ -1026,43 +1047,210 @@ def _carry_back(applied) -> None:
                 d[n] = v
 
 
-def _sdk_state(handle) -> list:
-    """`(handle, {name: value})` of the SDK's own attributes (`sdk_names`) of each handle of
-    `handle`'s family, as they stand before a call."""
-    out = []
-    for h in handle.get_family():
-        d = h.__dict__
-        out.append((h, {n: d.get(n, _MISSING) for n in sdk_names(type(h))}))
+def _family(handles) -> list:
+    """Each handle of the families of `handles`, once."""
+    out, seen = [], set()
+    for top in handles:
+        for h in top.get_family():
+            if id(h) not in seen:
+                seen.add(id(h))
+                out.append(h)
     return out
 
 
-def _restore_sdk(before) -> list:
-    """Undoes each write the call made of the SDK's own state of a handle (`m._z_index = 3`,
-    through any `__setattr__`, `object.__setattr__` too): `(handle, names)` for each handle the
-    call wrote, its undrawn state (`_UNDRAWN`) left out of the names."""
-    written = []
-    for h, state in before:
-        d = h.__dict__
-        changed = [n for n, v in state.items() if d.get(n, _MISSING) is not v]
-        for n in changed:
-            if state[n] is _MISSING:
-                d.pop(n, None)
-            else:
-                d[n] = state[n]
-        changed = [n for n in changed if n not in _UNDRAWN]
-        if changed:
-            written.append((h, changed))
-    return written
+_RECORDS = frozenset(("_style", "_background"))  # a handle's own style records: the carry's, the call edits copies
+
+
+class _Watch:
+    """The SDK's own state of each handle of `family` (`_family`: a scene's handles' families),
+    kept as it was across a call and its changes found (`end`). A change is a name of the
+    object's class (`sdk_names`) set, added or removed, or a list, dict or set it holds changed
+    in place (shallow); the author's own names change freely.
+
+    The handles' attribute values are read as one flat list and compared with the call's start
+    by identity, in C; a position that differs is then looked up by name. Made once for a scene's
+    builder, the previous call's end is the next call's start: between two calls nothing but the
+    carry (`_carry_in`, `_carry_back`) changes a handle's attributes, so `begin` reads again only
+    the handles the carry put state on, and the whole family where a handle's names changed."""
+
+    def __init__(self, family):
+        self.family = list(family)
+        self.dicts = [h.__dict__ for h in self.family]
+        self.at = {id(h): i for i, h in enumerate(self.family)}
+        self.values = None  # the flat values as the previous call ended (`begin` then `end`)
+
+    def _full(self) -> None:
+        """The flat names and values, each handle's place in them, and the containers of each
+        handle's own state with a copy of each."""
+        self.lens = list(map(len, self.dicts))
+        self.starts = [0, *_accumulate(self.lens)][:-1]
+        self.names = list(_chain(map(dict.keys, self.dicts)))
+        self.values = list(_chain(map(dict.values, self.dicts)))
+        self.index = [i for i, k in enumerate(self.lens) for _ in range(k)]
+        conts, where = ([], [], []), ([], [], [])
+        for h, d in zip(self.family, self.dicts, strict=True):
+            owned = sdk_names(type(h))
+            for n, v in d.items():
+                k = _CONTAINER.get(type(v))
+                if k is not None and n in owned and n not in _RECORDS:
+                    conts[k].append(v)
+                    where[k].append((h, n))
+        self.conts, self.where = conts, where
+        self.copies = tuple(list(map(m, c)) for m, c in zip(_COPY, conts, strict=True))
+
+    def begin(self, carried) -> None:
+        """At a call's start, after the carry put its state (`carried`: `(handle, values)` each)."""
+        if self.values is None:
+            return self._full()
+        for h, put in carried:  # only the names the carry put: a change elsewhere stays one
+            i = self.at.get(id(h))
+            if i is None:
+                continue
+            d = self.dicts[i]
+            if len(d) != self.lens[i]:
+                return self._full()
+            for p in range(self.starts[i], self.starts[i] + len(d)):
+                n = self.names[p]
+                if n in put:
+                    if type(d[n]) in _CONTAINER and d[n] is not self.values[p]:
+                        return self._full()
+                    self.values[p] = d[n]
+
+    def end(self, call, near=(), whole: bool = True) -> list:
+        """Puts back each change the call made (on an exception too), stages its undrawn state
+        (`_UNDRAWN`) on the call (`Call.carry`), and gives `(handle, names, in_place)` for each
+        handle whose own state it changed otherwise. `near`: the handles the call reached (its
+        own family, the handles it journalled), looked at first; the containers are compared
+        whole at every call; the other handles' names too unless `whole` is False, when the
+        builder's `settle` reads them after the frame's calls."""
+        found: dict = {}  # handle index -> {name: the value before, _MISSING where it was absent}
+        reshaped = list(map(len, self.dicts)) != self.lens
+        if reshaped:
+            found = self._by_name()
+        else:
+            values, was = list(_chain(map(dict.values, self.dicts))) if whole else None, self.values
+            for h in near:
+                i = self.at.get(id(h))
+                if i is None:
+                    continue
+                d = self.dicts[i]
+                now = values[self.starts[i]:self.starts[i] + self.lens[i]] if whole else list(d.values())
+                for p, v in enumerate(now, self.starts[i]):
+                    if v is not was[p]:
+                        found.setdefault(i, {})[self.names[p]] = was[p]
+                        was[p] = v  # its value before is kept in `found`
+            if whole:
+                for p in _differing(values, was, 0, len(values)):
+                    found.setdefault(self.index[p], {})[self.names[p]] = was[p]
+        in_place = []
+        for conts, copies, where in zip(self.conts, self.copies, self.where, strict=True):
+            if not _same(conts, copies):
+                in_place += [(w, c, k) for c, k, w in zip(conts, copies, where, strict=True) if not _same(c, k)]
+        if not found and not in_place:
+            return []
+        return self._put_back(found, in_place, reshaped, call.carry)
+
+    def settle(self, carried) -> list:
+        """`end`'s reading of every handle's names, after a frame's calls read only what each
+        reached: what they changed elsewhere put back, its undrawn state merged into `carried`
+        (the calls succeeded), and `(handle, names, in_place)` for the rest."""
+        if list(map(len, self.dicts)) != self.lens:
+            return self._put_back(self._by_name(), [], True, carried)
+        values, found = list(_chain(map(dict.values, self.dicts))), {}
+        for p in _differing(values, self.values, 0, len(values)):
+            found.setdefault(self.index[p], {})[self.names[p]] = self.values[p]
+        return self._put_back(found, [], False, carried) if found else []
+
+    def _put_back(self, found, in_place, reshaped, carry) -> list:
+        written: dict = {}
+        for i, changes in found.items():
+            h = self.family[i]
+            d, owned = self.dicts[i], sdk_names(type(h))
+            for n, was in changes.items():
+                if n not in owned:
+                    continue  # the author's own: it stands
+                if n in _UNDRAWN and n in d:
+                    carry.setdefault(id(h), (h, {}))[1][n] = d[n]
+                else:
+                    written.setdefault(id(h), (h, [], []))[1].append(n)
+                if was is _MISSING:
+                    d.pop(n, None)
+                else:
+                    d[n] = was
+        for (h, n), c, k in in_place:
+            _put_back(c, k)
+            entry = written.setdefault(id(h), (h, [], []))
+            entry[1].append(n)
+            entry[2].append(n)
+        if reshaped:
+            self._full()
+        else:  # the next start: the handles as they stand, the author's own names as the call left them
+            for i in found:
+                a, d = self.starts[i], self.dicts[i]
+                if len(d) != self.lens[i]:
+                    self._full()
+                    break
+                self.values[a:a + len(d)] = list(d.values())
+        return [(h, sorted(ns), inp) for h, ns, inp in written.values()]  # named in a stable order
+
+    def _by_name(self) -> dict:
+        """`end`'s changes where a handle gained or lost a name, by each handle's names before."""
+        found = {}
+        for i, d in enumerate(self.dicts):
+            a, k = self.starts[i], self.lens[i]
+            before = dict(zip(self.names[a:a + k], self.values[a:a + k], strict=True))
+            for n, v in before.items():
+                if d.get(n, _MISSING) is not v:
+                    found.setdefault(i, {})[n] = v
+            for n in d.keys() - before.keys():
+                found.setdefault(i, {})[n] = _MISSING
+        return found
+
+
+def _differing(now: list, was: list, lo: int, hi: int) -> list:
+    """The positions in `[lo, hi)` where `now[p] is not was[p]`: halves compared whole in C (by
+    identity first), and only a half that differs looked into (a few changes among thousands)."""
+    if hi - lo <= 32:
+        return [p for p in range(lo, hi) if now[p] is not was[p]]
+    if _same(now, was) if hi - lo == len(now) else _same(now[lo:hi], was[lo:hi]):  # whole: no copies
+        return []
+    mid = (lo + hi) // 2
+    return _differing(now, was, lo, mid) + _differing(now, was, mid, hi)
+
+
+_chain = _chain_iterables.from_iterable
+_CONTAINER = {list: 0, dict: 1, set: 2}
+_COPY = (list.copy, dict.copy, set.copy)
+
+
+def _same(a, b) -> bool:
+    """`a == b`, items compared by identity first (C's rich compare), False where comparing
+    raises (an item that is not the same object and compares as an array)."""
+    try:
+        return a == b
+    except Exception:
+        return False
+
+
+def _put_back(v, held) -> None:
+    if type(v) is list:
+        v[:] = held
+    else:
+        v.clear()
+        v.update(held)
 
 
 def _refuse_sdk_writes(written, who) -> None:
-    """A write the call made of the SDK's own state of a handle, undone (`_restore_sdk`), is
-    refused by name: a bake records what the object's methods change, not a write of that state."""
-    for h, changed in written:
-        raise UpdaterRefused(
-            f"{who()} sets {changed[0]} on {h!r}, which the SDK keeps for the object itself; a bake records what the "
-            "object's methods change, not a write of that state. Change the object through its methods, and keep the "
-            "step's own state under a name of its own.")
+    """A change the call made of the SDK's own state of a handle, undone (`_restore_sdk`), refused
+    by name, facts only: the bake records what an object's methods journal (its nodes' values,
+    the undrawn state it carries), not a change of the Python state the SDK keeps on it. What it
+    cannot see: an SDK object a step reaches that the scene does not hold, and a change below the
+    first level of a container."""
+    for h, names, in_place in written:
+        n = names[0]
+        how = f"changes {n} of {h!r} in place" if n in in_place else f"sets {n} on {h!r}"
+        raise UpdaterRefused(f"{who()} {how}, which the SDK keeps for the object itself; the bake does not record a "
+                             "change of it from call to call.")
 
 
 _STEP = threading.local()  # .fn: the updater running in a baked call
@@ -1704,7 +1892,8 @@ class _Loop:
     def __init__(self, compiler, p: _Plan):
         self.compiler, self.p = compiler, p
         self.working = _Working(compiler)
-        self.builder = Builder(self.working, self._targets)
+        self.builder = Builder(self.working, self._targets, p.handles)
+        self.builder.per_frame = True
         self.plays: list = []
         self.current = None
         self.history: dict = {}  # (id(node), prop) -> {frame: components at the frame's end}
@@ -1737,6 +1926,7 @@ class _Loop:
                 self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
                 self.builder.run_do(d)
             self._calls(calls[cut:], index, k, AFTER)
+            self.builder.settle(k)
             for key, v in self.working.values.items():
                 self.history.setdefault(key, {})[k] = v
         for _, refusal in self.overlaps.values():  # the step clip holds its value over the whole window

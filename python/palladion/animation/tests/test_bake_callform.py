@@ -966,6 +966,89 @@ def test_a_moving_regions_animated_fill_read_in_a_step_is_refused_by_name():
         step(d, lambda m: m.set_fill(color=area.get_fill_color()), source=_Animated(None))
 
 
+# -- the SDK's own state of the scene's handles: kept as it was, a change refused ------------------------
+
+def test_a_do_turning_an_arrow_leaves_its_sheen_as_it_was():
+    """A Do's turn of an arrow is refused (a base edit), and the sheen the turn replaced first is put
+    back (it stayed turned on the handle)."""
+    from palladion import Arrow
+    from palladion.animation.do import Do
+
+    a = Arrow(C.LEFT, C.RIGHT)
+    a.node.key = "a"
+    sheens = [m.sheen_direction for m in a.get_family()]
+    b = bake.Builder(bake._Working(None), handles=[a])
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        b.run_do(Do(lambda: a.rotate(0.2)))
+    assert all(m.sheen_direction is s for m, s in zip(a.get_family(), sheens, strict=True)) and b.carried == {}
+
+
+def test_a_do_turning_only_the_sheen_carries_it_to_the_next_call():
+    """`rotate_sheen_direction` in a Do changes undrawn state alone: carried to the calls after it,
+    as a step's is, and the handle keeps its own."""
+    from palladion.animation.do import Do
+    from palladion.mobject import manim_math as mm
+
+    d = dot("d")
+    original, seen = d.sheen_direction, []
+    b = bake.Builder(bake._Working(None), handles=[d])
+    b.run_do(Do(lambda: d.rotate_sheen_direction(0.5)))
+    b.call(d, [(lambda m: seen.append(m.get_sheen_direction()), None)], 0)
+    np.testing.assert_allclose(seen[0], mm.rotate_vector(original, 0.5, C.OUT))
+    assert d.sheen_direction is original
+
+
+def test_a_tables_scale_in_a_step_is_refused_and_leaves_its_buffs():
+    """`MobjectTable.scale` changes the table's buffs, Python state the bake does not carry: put back
+    and refused by name (they stayed scaled on the handle)."""
+    from palladion.geometry import Square
+    from palladion.table import MobjectTable
+
+    t = MobjectTable([[Square(), Square()]])
+    buffs = (t.h_buff, t.v_buff)
+    with pytest.raises(UpdaterRefused, match=r"sets h_buff on .*, which the SDK keeps for the object itself; the "
+                                             r"bake does not record a change of it from call to call\.$"):
+        step(t, lambda m: m.scale(2.0, about_point=C.ORIGIN))
+    assert (t.h_buff, t.v_buff) == buffs
+
+
+@pytest.mark.parametrize("edit", ["add", "del"])
+def test_a_vdicts_mapping_changed_in_a_step_is_put_back(edit):
+    """A VDict's mapping is Python state: an add under a new key (refused as a new member) and a
+    `del` (Manim's: the member stays) leave it as it was, the `del` refused by name."""
+    from palladion.mobject.collection import VDict
+
+    a, extra = dot("a"), dot("x")
+    vd = VDict({"a": a})
+    mapping = dict(vd.submob_dict)
+
+    def run(m):
+        if edit == "add":
+            m["new"] = extra
+        else:
+            del m["a"]
+
+    with pytest.raises((UpdaterRefused, DiagnosticError), match=r"BAKE_MAKES_MOBJECT|changes submob_dict of .* in "
+                                                                r"place, which the SDK keeps for the object itself"):
+        step(vd, run)
+    assert vd.submob_dict == mapping and vd.submob_dict["a"] is a
+
+
+def test_an_authors_own_private_name_on_a_handle_is_the_authors():
+    """A name no SDK class of the handle's sets on itself (`m._frame`) is the author's state, kept
+    from call to call (a name any SDK code set anywhere was refused)."""
+    d = dot("d")
+    b, seen = bake.Builder(bake._Working(None)), []
+
+    def count(m):
+        m._frame = getattr(m, "_frame", 0) + 1
+        seen.append(m._frame)
+
+    for k in range(3):
+        b.call(d, [(count, None)], k)
+    assert seen == [1, 2, 3] and d._frame == 3
+
+
 def test_a_dash_read_in_a_step_has_the_frames_offset():
     """The dashes a step reads are placed by the dash offset the frame has (`Node.current`), not the
     base's."""
@@ -991,3 +1074,32 @@ def test_a_layout_items_points_read_in_a_step_is_refused_by_name():
     with pytest.raises(UpdaterRefused, match=r"reads the base of \w+ of Dot\['\w'\] while it steps, which reaches "
                                              r"the node behind the object"):
         step(c, lambda m: m.set_x(b.get_start()[0]))
+
+
+def test_the_loops_builder_reads_a_handle_no_call_reached_once_a_frame():
+    """The loop's builder (`per_frame`) looks at what each call reached, and at every other handle of
+    the scene once the frame's calls are made (`settle`): a change of one's SDK state there is put
+    back and refused, naming the frame's updaters; its undrawn state is carried."""
+    from palladion.mobject import manim_math as mm
+
+    d, far = dot("d"), dot("far")
+    original = far.sheen_direction
+    b = bake.Builder(bake._Working(None), handles=[d, far])
+    b.per_frame = True
+
+    def turn_far(m):
+        far.rotate_sheen_direction(0.5)
+
+    b.call(d, [(turn_far, None)], 0)
+    b.settle(0)
+    assert far.sheen_direction is original
+    np.testing.assert_allclose(b.carried[id(far)][1]["sheen_direction"], mm.rotate_vector(original, 0.5, C.OUT))
+
+    def write_far(m):
+        far._z_index = 3
+
+    b.call(d, [(write_far, None)], 1)
+    with pytest.raises(UpdaterRefused, match=r"a call of frame 1 \(the updater write_far\) sets _z_index on <Dot "
+                                             r"key='far'>, which the SDK keeps for the object itself"):
+        b.settle(1)
+    assert "_z_index" not in far.__dict__ or far._z_index != 3
