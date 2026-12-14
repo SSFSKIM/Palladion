@@ -45,6 +45,11 @@ std::uint64_t stateBound() {
 // n4-loop-model-long) runs them to closure; at the default bound they are explored as far as the bound, must break
 // nothing and must show their witness, and are reported BOUNDED.
 bool longRun() { return stateBound() >= 100'000'000; }
+// Such a world explores a million states in the unit runs (their time bound), its full space in the long job.
+WorldConfig& longWorld(WorldConfig& w) {
+  if (!longRun()) w.maxStates = 1'000'000;
+  return w;
+}
 void expectClosed(const Result& r, bool closesOnlyLong) {
   if (!closesOnlyLong || longRun()) EXPECT_TRUE(r.complete) << "the world did not close under its bound";
 }
@@ -468,7 +473,8 @@ TEST(NamedCase, PackedTimeout) {
   EXPECT_TRUE(r.complete);
   EXPECT_GT(r.witness.packs, 0u);
   EXPECT_TRUE(r.witness.ends.count("incident;"));
-  const Result c = run(packedTimeout(true));
+  WorldConfig pc = packedTimeout(true);
+  const Result c = run(longWorld(pc));
   ASSERT_TRUE(c.ok) << c.violation;
   expectClosed(c, true);
   EXPECT_GT(c.witness.lateVerdicts, 0u);
@@ -603,7 +609,8 @@ WorldConfig winnerOnAdmittedProducer() {
   return w;
 }
 TEST(NamedCase, WinnerOnAdmittedProducer) {
-  const Result r = run(winnerOnAdmittedProducer());
+  WorldConfig w = winnerOnAdmittedProducer();
+  const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
   EXPECT_GT(r.witness.readerWaits, 0u);
@@ -621,7 +628,8 @@ WorldConfig ringCancelRevoke() {
   return w;
 }
 TEST(NamedCase, RingCancelRevoke) {
-  const Result r = run(ringCancelRevoke());
+  WorldConfig w = ringCancelRevoke();
+  const Result r = run(longWorld(w));
   ASSERT_TRUE(r.ok) << r.violation;
   expectClosed(r, true);
   EXPECT_GT(r.witness.revocations, 0u);
