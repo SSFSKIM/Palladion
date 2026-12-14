@@ -84,6 +84,16 @@ ir::Hash stored_layout(const std::string& form, std::uint64_t slot_bytes_limit) 
   return scene::Encoder("palladion.graph.stored-layout.v1").u64(form.size()).raw(form.data(), form.size()).u64(slot_bytes_limit).done();
 }
 
+std::optional<std::uint32_t> product_slot_key(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
+                                              bool shadow) {
+  if (node >= kMaxSlotKeyNodes || component >= 8 || part >= 1024) return std::nullopt;
+  return ((node + 1) << 16) | (std::uint32_t(port) << 14) | (std::uint32_t(shadow) << 13) | (component << 10) | part;
+}
+std::optional<std::uint32_t> own_slot_key(std::uint32_t node, std::uint32_t tmpl, bool shadow) {
+  if (node >= kMaxSlotKeyNodes || tmpl >= 0x4000) return std::nullopt;
+  return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
+}
+
 namespace {
 
 constexpr std::uint32_t kNone = ~0u;
@@ -91,15 +101,26 @@ constexpr std::uint32_t kFrameUnit = ~0u;
 
 std::uint64_t align256(std::uint64_t b) { return (b + 255) / 256 * 256; }
 
-/// A frame-local slot's key, as instance.h states it (above SlotSite), with its caps; none when past one.
-std::optional<std::uint32_t> product_key_of(std::uint32_t node, Port port, std::uint32_t component, std::uint32_t part,
-                                            bool shadow) {
-  if (node + 1 >= 0x10000 || component >= 8 || part >= 1024) return std::nullopt;
-  return ((node + 1) << 16) | (std::uint32_t(port) << 14) | (std::uint32_t(shadow) << 13) | (component << 10) | part;
-}
-std::optional<std::uint32_t> own_key_of(std::uint32_t node, std::uint32_t tmpl, bool shadow) {
-  if (node + 1 >= 0x10000 || tmpl >= 0x4000) return std::nullopt;
-  return ((node + 1) << 16) | 0x8000 | (std::uint32_t(shadow) << 14) | tmpl;
+constexpr const char* kPastKeyRoom =
+    " is past the slot key's room (a frame holds at most 65,534 nodes, a form 8 components, a component 1,024 parts, a "
+    "fragment 16,384 slot templates: instance.h, above SlotSite)";
+
+/// The two encoder kinds the apple_tile order prefers between; the preference loop knows only these.
+enum class EncoderKind : int { SharesCompute = 0, OwnEncoder = 1 };
+
+/// The kind of encoder a pass is recorded in on Metal, as the layer states it (gpu.h, Synchronisation): "On Metal a
+/// list is recorded in encoders: consecutive compute, copy and fill passes share one compute encoder, a render or
+/// native pass is an encoder of its own, and a timestamp ends one; so a change of encoder kind starts a new encoder."
+/// The layer's choice, not a necessity: a contract under which a native pass with only compute stages joins the open
+/// compute encoder is being measured (N2's M3); if adopted, that case moves to SharesCompute here. The single
+/// derivation in N3 until the layer exposes one.
+EncoderKind encoder_kind(const gpu::PassDecl& d) {
+  switch (d.kind) {
+    case gpu::PassKind::Compute:
+    case gpu::PassKind::Copy:
+    case gpu::PassKind::Fill: return EncoderKind::SharesCompute;
+    default: return EncoderKind::OwnEncoder;  // Render, Native; HandOff and Timestamp are placed after ordering
+  }
 }
 
 gpu::Access merge(gpu::Access a, gpu::Access b) {
@@ -157,7 +178,15 @@ class Build {
     if (!width_ || !height_)
       return fail("the preset gives no output size (PresetSettings.output_width and output_height), which is the "
                   "extent of every frame it renders");
+    if (ctx_.pipelines && !ctx_.device)
+      return fail("the instance is given warmed pipelines and no device: a unit to record is sized by its device's need");
+    if (ctx_.pipelines && ctx_.pipelines->device() != ctx_.device)
+      return fail("the instance's warmed pipelines were warmed on another device than the one it is sized for");
+    if (ctx_.device && ctx_.device->deviceClass() != P.context.device_class)
+      return fail("the instance's device is of another class than its plan's");
     if (carry_) I_.demands = carry_->demands;
+    I_.registry = ctx_.registry;
+    I_.pipelines = ctx_.pipelines;
     const std::size_t N = P.nodes.size(), Q = P.products.size();
     I_.picks.assign(N, 0);
     I_.answers.resize(Q);
@@ -251,6 +280,9 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = {i};
     d.w.implementation = impl->id;
+    if (std::string e = warmed(d.w, pn.shape.kind, impl->id, ctx_.pipelines ? ctx_.pipelines->of(*impl) : nullptr);
+        !e.empty())
+      return who(i) + ": " + e;
     return size(d, pn.shape.kind);
   }
 
@@ -269,9 +301,30 @@ class Build {
     d.w.ids = with_ids;
     d.w.links = ch.nodes;
     d.w.implementation = ch.id;
+    if (std::string e = warmed(d.w, "", ch.id, ctx_.pipelines ? ctx_.pipelines->of(*F) : nullptr); !e.empty()) return e;
     std::string kind_name;
     for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
     return size(d, kind_name);
+  }
+
+  /// The work's pipelines from the instance's set (`p`: what the set made for this very registered item): an
+  /// implementation that records and is not in it is refused here, since a record callback creates nothing; so is one
+  /// the set holds under the same name from another registration (a set warmed from another snapshot), whose pipelines
+  /// may differ in modules, entries, render state or order.
+  std::string warmed(Work& w, const std::string& kind, const std::string& id, const std::vector<gpu::Pipeline*>* p) {
+    if (!ctx_.pipelines) return {};
+    if (p) {
+      w.pipelines = *p;
+      w.warmed = true;
+      return {};
+    }
+    if (!w.exec->record) return {};
+    const std::string what = kind.empty() ? "fused form '" + id + "'" : "implementation '" + id + "' of kind '" + kind + "'";
+    if (ctx_.pipelines->of(kind, id))
+      return what + " is in the instance's warmed pipelines from another registration of it (a set warmed from another "
+                    "registry snapshot), and its pipelines are not this one's";
+    return what + " is not in the instance's warmed pipelines (Pipelines::warm before the frame), and a record callback "
+                  "creates nothing";
   }
 
   std::uint32_t commit(const Draft& d) {
@@ -782,8 +835,8 @@ class Build {
       // A shadow production's main product: frame-local, read by other shadow productions only, never kept.
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
-      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, true);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, true);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
       else d.key = *key;
     } else if (ans.asked && ans.answer != Answer::Keep) {
       d.own = gpu::Ownership::SharedDerived;
@@ -813,8 +866,8 @@ class Build {
     } else {
       d.own = gpu::Ownership::FrameLocal;
       d.memory = d.kind == gpu::SlotKind::Bytes ? form->components[pc.component].memory : gpu::Memory::Scratch;
-      auto key = product_key_of(pp.node, pp.port, pc.component, pc.part, false);
-      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + " is past the slot key's room";
+      auto key = product_slot_key(pp.node, pp.port, pc.component, pc.part, false);
+      if (!key) a.error = "product " + std::to_string(q) + "'s piece " + std::to_string(k) + kPastKeyRoom;
       else d.key = *key;
       if (carry_)
         if (auto it = carry_->units.find(a.id); it != carry_->units.end())
@@ -851,8 +904,8 @@ class Build {
       const auto& ext = work.sizes.extents[t];
       d.texture = {st.format, ext[0] ? ext[0] : work.width, ext[1] ? ext[1] : work.height, 1, 1, st.samples, st.usage};
     }
-    auto key = own_key_of(work.node, t, work.shadow);
-    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + " is past the slot key's room";
+    auto key = own_slot_key(work.node, t, work.shadow);
+    if (!key) a.error = "own slot " + std::to_string(t) + " of node " + std::to_string(work.node) + kPastKeyRoom;
     else d.key = *key;
     SlotSite s;
     s.role = SlotSite::Role::Own;
@@ -1033,16 +1086,7 @@ class Build {
           late[j] |= late[p];
         }
       }
-      const auto encoder = [&](std::size_t i) -> int {
-        const Pending& p = prog[i];
-        if (p.decl.kind == gpu::PassKind::Render) return 1;
-        if (p.decl.kind == gpu::PassKind::Native)
-          for (const gpu::UseDecl& use : p.uses)
-            if (use.stages & (gpu::kStageVertex | gpu::kStageFragment | gpu::kStageColorTarget | gpu::kStageDepthTarget |
-                              gpu::kStageTile))
-              return 1;
-        return 0;
-      };
+      const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
       // so that each judged point's readbacks are written inside its own segment (L5.readback): the encoder preference
@@ -1106,7 +1150,9 @@ class Build {
       }
     }
 
-    // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write.
+    // The final sequence: timestamps around each node's passes (timed), hand-offs after a surface's last write. On
+    // Metal a timestamp ends an encoder (gpu.h, Synchronisation), so a timed sequence opens a new one around each
+    // node's passes whatever the order above preferred: timed runs are for attribution, not for the untimed count.
     std::vector<Pending> seq;
     for (std::size_t k = 0; k < order.size(); ++k) {
       const std::size_t i = order[k];
@@ -1158,13 +1204,23 @@ class Build {
     if (u.product)
       for (std::uint32_t s = 0; s < a.slots.size(); ++s)
         if (a.slots[s].own == gpu::Ownership::SharedDerived && a.slots[s].produced) product_last = std::max(product_last, last_write[s]);
+    // Every readback a judged point names is written in the unit (L5.readback): a judge handed fewer words than it
+    // declared, or a point with no segment, would let an overflow pass unjudged.
+    for (std::uint32_t w : u.works) {
+      const Work& work = I_.works[w];
+      const Fragment& f = *work.fragment;
+      for (const JudgedPoint& j : f.judged)
+        for (std::uint32_t r : j.readbacks)
+          if (auto it = a.own.find({w, r}); it == a.own.end() || last_write[it->second] < 0)
+            return "L5.readback: " + who(work.node) + ", implementation '" + work.implementation + "': judged point '" +
+                   j.name + "' names readback slot " + std::to_string(r) + " ('" + f.slots[r].role +
+                   "'), which no pass writes, so its judge would not be handed the words it declared";
+    }
     for (std::uint32_t w : u.works) {
       const Fragment& f = *I_.works[w].fragment;
       for (const JudgedPoint& j : f.judged) {
         std::int64_t at = -1;
-        for (std::uint32_t r : j.readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) at = std::max(at, last_write[it->second]);
-        if (at < 0) continue;
+        for (std::uint32_t r : j.readbacks) at = std::max(at, last_write[a.own.at({w, r})]);
         if (u.product && at >= product_last) continue;
         seg_starts.insert(std::size_t(at + 1));
       }
@@ -1232,17 +1288,29 @@ class Build {
         js.work = w;
         js.point = j;
         std::int64_t at = -1;
-        for (std::uint32_t r : f.judged[j].readbacks)
-          if (auto it = a.own.find({w, r}); it != a.own.end()) {
-            js.readbacks.push_back(it->second);
-            at = std::max(at, last_write[it->second]);
-          }
-        if (at < 0) continue;
+        for (std::uint32_t r : f.judged[j].readbacks) {  // each written: checked above
+          const std::uint32_t slot = a.own.at({w, r});
+          js.readbacks.push_back(slot);
+          at = std::max(at, last_write[slot]);
+        }
         js.segment = seg_of[std::size_t(at)];
         u.judged.push_back(std::move(js));
       }
     }
-    u.reservation = gpu::needOf(g, cls_);
+    // The verdict holds each capacity a segment's judges can report in fixed storage (judge allocates nothing), so a
+    // segment whose judged works could report more than it holds is refused here rather than have a demand dropped.
+    for (const JudgedSegment& j : u.judged) {
+      std::set<std::uint32_t> caps;
+      for (const JudgedSegment& k : u.judged)
+        if (k.segment == j.segment) caps.insert(I_.works[k.work].capacities.begin(), I_.works[k.work].capacities.end());
+      if (caps.size() > kMaxCapacitiesPerSegment)
+        return "L5.readback: judged segment " + std::to_string(j.segment) + " can report " + std::to_string(caps.size()) +
+               " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
+               " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
+    }
+    // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
+    // needOf, a lower bound, only for an instance made to inspect.
+    u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
     for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
@@ -1429,7 +1497,7 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
         const gpu::SlotDecl& d = g.slots[s];
         if (!stream_slot(d)) continue;
         const SlotSite& site = u.slots[s];
-        const auto expected = own_key_of(site.node, site.component, site.shadow);
+        const auto expected = own_slot_key(site.node, site.component, site.shadow);
         if (site.role != SlotSite::Role::Own || !expected || *expected != d.key)
           return "L5.stream: " + slot_name(u, s) + " has key " + std::to_string(d.key) +
                  ", which is not the plan's for its node and role";
@@ -1439,7 +1507,8 @@ std::string check_unit(const Unit& u, gpu::DeviceClass cls) {
     // L5.validate
     if (std::string v = gpu::validate(g, u.labels); !v.empty()) return "L5.validate: " + v;
   }
-  // L5.reservation
+  // L5.reservation: against needOf, the device-free lower bound every device's need meets (a reservation sized by
+  // Device::need passes it by construction; this catches an implementation's reserve below its stream bytes).
   const gpu::Reservation need = gpu::needOf(g, cls);
   const gpu::Reservation& r = u.reservation;
   const auto below = [&](const char* what, std::uint64_t have, std::uint64_t want) {
@@ -1507,72 +1576,92 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   return true;
 }
 
-bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, gpu::Device& device, PipelineCache& pipelines,
-            [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
+bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
+                 [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
   const Unit& u = inst.units[ui];
   const gpu::PassGraph& g = u.graph;
   const auto fail = [&](std::string m) {
     if (error) *error = std::move(m) + (rec.refusal().empty() ? "" : ": " + rec.refusal());
     return false;
   };
-  for (std::uint32_t l = 0; l < g.lists.size(); ++l) {
-    gpu::List* list = rec.list(l);
-    if (!list) return fail("list " + std::to_string(l) + " is not open");
-    for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
-      const PassSite& site = u.passes[p];
-      if (site.kind == PassSite::Kind::HandOff) {
-        if (!list->handOff(p)) return fail(pass_name(u, p) + " was refused");
-        continue;
-      }
-      if (site.kind == PassSite::Kind::Timestamp) {
-        if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
-        continue;
-      }
-      const Work& work = inst.works[site.work];
-      const PassTemplate& pt = work.fragment->passes[site.tmpl];
-      RecordContext rc{*list,           device,          pipelines,   g,           p,         pt,
-                       site.tmpl,       site.repetition, site.count,  site.uses,   work.nodes, work.sizes,
-                       work.width,      work.height,     work.frame};
-      if (work.exec->record) {
-        work.exec->record(rc);
-        continue;
-      }
-      switch (g.passes[p].kind) {
-        case gpu::PassKind::Copy:
-          if (!list->copy(p, 0, 0, 4)) return fail(pass_name(u, p) + " was refused");
-          break;
-        case gpu::PassKind::Fill:
-          if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
-          break;
-        default: {
-          gpu::PassEncoder* enc = rc.open();
-          if (!enc) return fail(pass_name(u, p) + " was refused");
-          enc->end();
-        }
+  if (l >= g.lists.size()) return fail("list " + std::to_string(l) + " is not one of the unit's " + std::to_string(g.lists.size()));
+  gpu::List* list = rec.list(l);
+  if (!list) return fail("list " + std::to_string(l) + " is not open");
+  for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
+    const PassSite& site = u.passes[p];
+    if (site.kind == PassSite::Kind::HandOff) {
+      if (!list->handOff(p)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
+    if (site.kind == PassSite::Kind::Timestamp) {
+      if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
+    const Work& work = inst.works[site.work];
+    const PassTemplate& pt = work.fragment->passes[site.tmpl];
+    if (work.exec->record) {
+      // Its pipelines were made before the frame's path, when the implementation was warmed: recording creates none.
+      if (!work.warmed)
+        return fail(pass_name(u, p) + ": implementation '" + work.implementation +
+                    "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
+      RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
+                       site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
+                       work.width, work.height,     work.frame};
+      work.exec->record(rc);
+      continue;
+    }
+    switch (g.passes[p].kind) {
+      case gpu::PassKind::Copy:
+        if (!list->copy(p, 0, 0, 4)) return fail(pass_name(u, p) + " was refused");
+        break;
+      case gpu::PassKind::Fill:
+        if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
+        break;
+      default: {
+        const RecordContext rc{*list,     device,          {},         g,         p,          pt,
+                               site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
+                               work.width, work.height,    work.frame};
+        gpu::PassEncoder* enc = rc.open();
+        if (!enc) return fail(pass_name(u, p) + " was refused");
+        enc->end();
       }
     }
-    if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
   }
-  return rec.state() != gpu::RecordingState::Refused || fail("the recording was refused");
+  if (!list->end()) return fail("list " + std::to_string(l) + " did not end");
+  return true;
+}
+
+bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error) {
+  for (std::uint32_t l = 0; l < inst.units[ui].graph.lists.size(); ++l)
+    if (!record_list(inst, ui, l, rec, device, ctx, error)) return false;
+  if (rec.state() != gpu::RecordingState::Refused) return true;
+  if (error) *error = "the recording was refused: " + rec.refusal();
+  return false;
 }
 
 // ---- The verdict and the retry ------------------------------------------------------------------------------
 
-Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) {
+Verdict judge(const Instance& inst, std::uint32_t ui, std::uint32_t segment, const gpu::Recording& rec) noexcept {
   Verdict v;
   const Unit& u = inst.units[ui];
   for (const JudgedSegment& j : u.judged) {
     if (j.segment != segment) continue;
     const Work& w = inst.works[j.work];
     if (!w.exec->judge) continue;
-    std::array<std::span<const std::byte>, 8> words{};
+    // A point names at most kMaxReadbacksPerPoint slots (refused when it is lowered otherwise): none is dropped.
+    std::array<std::span<const std::byte>, kMaxReadbacksPerPoint> words{};
     const std::size_t n = std::min<std::size_t>(j.readbacks.size(), words.size());
     for (std::size_t k = 0; k < n; ++k) words[k] = rec.readback(j.readbacks[k]);
     const Judgement r = w.exec->judge(j.point, std::span<const std::span<const std::byte>>(words.data(), n));
     for (std::size_t k = 0; k < r.count; ++k) {
       v.retry = true;
-      if (v.count < Verdict::kMax && r.overflows[k].capacity < w.capacities.size())
-        v.demands[v.count++] = {w.capacities[r.overflows[k].capacity], r.overflows[k].demand};
+      if (r.overflows[k].capacity >= w.capacities.size()) continue;
+      const std::uint32_t cap = w.capacities[r.overflows[k].capacity];
+      std::size_t at = 0;
+      while (at < v.count && v.demands[at].first != cap) ++at;
+      if (at < v.count) v.demands[at].second = std::max(v.demands[at].second, r.overflows[k].demand);
+      else if (v.count < Verdict::kMax) v.demands[v.count++] = {cap, r.overflows[k].demand};  // room: checked at lowering
     }
   }
   if (v.retry)
@@ -1630,7 +1719,11 @@ Instantiated retry(const Instance& prev, std::span<const UnitOutcome> outcomes, 
       kept[{site.index, site.component, site.part}] = d;
     }
   }
-  return Build(ctx, &carry).run();
+  // A retry is made against its instance's registry snapshot and warmed set, never newer ones a package brought since.
+  InstanceContext same = ctx;
+  if (prev.registry) same.registry = prev.registry;
+  if (prev.pipelines) same.pipelines = prev.pipelines;
+  return Build(same, &carry).run();
 }
 
 // ---- Printing -------------------------------------------------------------------------------------------------

@@ -35,6 +35,6 @@ struct TodayRoots {
 };
 
 /// Today's graph of a description, with the roots asked for.
-BuildResult build_today(const scene::FrameDescription& d, const Registry& registry, const TodayRoots& roots = {});
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots = {});
 
 }  // namespace palladion::graph

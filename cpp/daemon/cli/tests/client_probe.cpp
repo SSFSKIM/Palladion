@@ -7,6 +7,10 @@
 //                    [--progress-throw queued|started] [--hold-after-throw FILE] [--go FILE]
 //                    [--between DIR] [--at-stop-expiry DIR] [--out FILE] COMMAND...
 //   COMMAND: connect | running | stop WAIT | call JOB PAYLOAD
+//   pld-client-probe --build-id-of D
+//
+// --build-id-of prints cli::build_id_of(D) (the id, or `error: ` and the error) and exits 0,
+// making no client: the remembered build id's parity with the Python client's.
 //
 // --raw-project sets the project root as given, not made absolute. --progress touches
 // DIR/queued and DIR/started as the call reports them; --progress-throw throws from the
@@ -72,6 +76,14 @@ const char* kind_name(cli::DaemonError::Kind k) {
 }  // namespace
 
 int main(int argc, char** argv) {
+  if (argc == 3 && std::string(argv[1]) == "--build-id-of") {
+    try {
+      std::printf("%s\n", cli::build_id_of(argv[2]).c_str());
+    } catch (const cli::DaemonError& e) {
+      std::printf("error: %s\n", e.what());
+    }
+    return 0;
+  }
   cli::ClientOptions o;
   std::vector<std::string> events;
   o.report = [&](const std::string& line) { events.push_back(line); };

@@ -1164,14 +1164,23 @@ JobReply pick_job(const JobRequest& q) {
   Gpu& g = gpu();
   const std::uint32_t errors = backend_errors(g);
   dl::RenderDelegate& delegate = delegate_for(g, resolve_preset(g, r.settings()), d);
+  const auto& settings = *delegate.preset().table.settings;
+  const std::uint32_t width = settings.output_width, height = settings.output_height;
+  std::vector<std::uint64_t> pixels;
+  pixels.reserve(r.points()->size() / 2);
+  for (std::uint32_t k = 0; k < r.points()->size(); k += 2) {
+    const std::uint32_t x = r.points()->Get(k), y = r.points()->Get(k + 1);
+    if (x >= width || y >= height)
+      throw JobError("point " + std::to_string(x) + "," + std::to_string(y) + " is outside the " +
+                     std::to_string(width) + "x" + std::to_string(height) + " output");
+    pixels.push_back(std::uint64_t(y) * width + x);
+  }
   std::vector<std::uint32_t> entity;
-  std::uint32_t width = 0, height = 0;
   try {
     const std::int64_t frames[] = {r.frame()};
     dl::render_frames(delegate, *pkg, frames, [&](const dl::FrameResult& f) {
-      width = f.pixels().width;
-      height = f.pixels().height;
-      entity = f.pixels().entity;
+      // IDs are frame-local: neither a cache hit nor a repeated frame can supply this output.
+      entity = delegate.read_entities(*f.output, pixels);
     }, true, false);
   } catch (const render::frame::Refused& e) {
     drop_renderers_on_backend_errors(g, errors);
@@ -1187,10 +1196,7 @@ JobReply pick_job(const JobRequest& q) {
   std::vector<flatbuffers::Offset<W::Picked>> picked;
   for (std::uint32_t k = 0; k + 1 < r.points()->size(); k += 2) {
     const std::uint32_t x = r.points()->Get(k), y = r.points()->Get(k + 1);
-    if (x >= width || y >= height)
-      throw JobError("point " + std::to_string(x) + "," + std::to_string(y) + " is outside the " +
-                     std::to_string(width) + "x" + std::to_string(height) + " output");
-    const std::uint32_t e = entity[std::size_t(y) * width + x];
+    const std::uint32_t e = entity[k / 2];
     flatbuffers::Offset<flatbuffers::String> id, type, key, file;
     std::int32_t node = -1, sub = -1;
     std::uint32_t line = 0;
