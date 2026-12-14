@@ -4,7 +4,7 @@
 # each printing its line), and the mini's preparation for the measured line. Data, packages and
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
-#   nohup setsid nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>... > .m3c/chainN.log 2>&1 < /dev/null &
+#   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
 # Steps: base (M3b's pld-scene at 09983751b in ../c12-n1-m3c-base), release, packages (M3b's set,
 # copied read-only from ../c12-n1-m3b/pk-m3b), regimes, open, cost, allmodes, sanitize, tsan;
 # mini-build and tilings on the mini.
