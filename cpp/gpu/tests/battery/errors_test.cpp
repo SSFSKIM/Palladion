@@ -662,6 +662,13 @@ uint64_t releasedOf(testkit::DriverClass c) {
     for (size_t r = 0; r < testkit::kRoles; ++r) n += k.releasedOf[size_t(c)][r];
     return n;
 }
+// What a release during a reclaim that began under `flight` was, by the flight's state after it.
+const char* underWhich(Device& d, Serial flight) {
+    return d.finished() < flight
+               ? "under a flight that initialises it, still pending after the reclaim"
+               : "in a reclaim that began under a flight that initialises it, which had ended by its return (a "
+                 "destroy that waited for the queue, or the flight ending inside the reclaim)";
+}
 
 // A new image is moved to the general layout at the head of the next submission, whoever's that submission is: the
 // image is the layer's, not that submission's, and its flight names the image and its memory without holding them.
@@ -688,19 +695,17 @@ TEST(ImageInitialisation, AProductDroppedBeforeItsFirstUseWaitsForTheSubmissionI
     const uint64_t textures = releasedOf(testkit::DriverClass::Texture);
     const uint64_t memory = releasedOf(testkit::DriverClass::Memory);
     ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
-    ASSERT_TRUE(d->reclaim());  // an owner's reclaim while that flight is pending
-    const bool pending = d->finished() < busy.serial;
-    if (pending) {
-        EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures)
-            << "the image was freed under a flight that initialises it";
-        EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory)
-            << "the image's memory was freed under a flight that initialises it";
-    }
+    // An owner's reclaim while that flight is pending (shown so as it starts): nothing of the image is released by it.
+    // A free under the flight may itself wait in the driver until the queue's work ends (lavapipe's does), so the
+    // count, not the flight's state after the reclaim, is what shows it.
+    ASSERT_TRUE(d->reclaim());
+    const char* how = underWhich(*d, busy.serial);
+    EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures) << "the image was freed " << how;
+    EXPECT_EQ(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was freed " << how;
     EXPECT_EQ(outcomeOf(*d, busy.serial), Outcome::Completed);
     ASSERT_TRUE(d->reclaim());  // and after it: freed now (the check above is not vacuous)
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the image was never freed";
     EXPECT_GT(releasedOf(testkit::DriverClass::Memory), memory) << "the image's memory was never freed";
-    ASSERT_TRUE(pending) << "the flight ended during the reclaim: the check under it did not run";
     std::printf("[gpu-battery] %s: %s; a product dropped before its first use, reclaimed under the flight initialising "
                 "its image\n",
                 testkit::executor().c_str(), testkit::validationTag(*d).c_str());
@@ -749,10 +754,9 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     ASSERT_LT(d->finished(), busy.serial) << "the busy submission ended before the reclaim (too short to show it)";
     const uint64_t epoch = d->frameBudget().roomEpoch();
     ASSERT_TRUE(d->reclaim());  // under pressure: the idle chunk, the image kept in it first
-    const bool pending = d->finished() < busy.serial;
-    if (pending) {
-        EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures)
-            << "the placed image was freed under a flight that initialises it";
+    EXPECT_EQ(releasedOf(testkit::DriverClass::Texture), textures)
+        << "the placed image was freed " << underWhich(*d, busy.serial);
+    if (d->finished() < busy.serial) {
         EXPECT_EQ(d->frameBudget().roomEpoch(), epoch) << "room came back while the image's initialisation was queued";
         b = d->admit(d->frameBudget(), want);
         EXPECT_FALSE(b.frame) << "admitted while the image's initialisation was queued";
@@ -766,7 +770,6 @@ TEST(ImageInitialisation, APlacedTextureFreedUnderArenaPressureWaitsForTheSubmis
     EXPECT_TRUE(b.frame) << "not admitted once the flight retired: " << b.what;
     if (b.frame) b.frame->release();
     EXPECT_GT(releasedOf(testkit::DriverClass::Texture), textures) << "the placed image was never freed";
-    ASSERT_TRUE(pending) << "the flight ended during the reclaim: the check under it did not run";
     std::printf("[gpu-battery] %s: %s; a placed texture freed under arena pressure while the flight initialising it ran\n",
                 testkit::executor().c_str(), testkit::validationTag(*d).c_str());
     EXPECT_TRUE(testkit::noErrors(*d));
