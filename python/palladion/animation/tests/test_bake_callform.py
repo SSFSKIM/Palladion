@@ -627,7 +627,9 @@ def test_an_item_write_into_points_in_a_step_is_the_points_rows_refusal_before_i
 def _placed_scene():
     from palladion import Axes, DashedLine, Dot, FadeIn, VMobject
     from palladion.core import Group as CoreGroup
+    from palladion.layout import Flex
     from palladion.mobject import Owner
+    from palladion.plot.regions import MovingRegion
     from palladion.timeline import Scene, Sequential, Wait
 
     ax = Axes(x_range=[0, 4, 1], y_range=[0, 4, 1]).shift(C.LEFT * 0.5)
@@ -638,25 +640,50 @@ def _placed_scene():
     s = Scene(fps=30)
     s.camera.frame.move_to((1.0, -0.5, 0.0)).scale(0.5)  # the camera's frame placed, then read
     cam = Dot(key="cam").move_to(s.camera.frame.get_center())
-    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, 2), color="#3366ff")  # a region's paint
+    bound = ValueTracker(2.0, key="bound")
+    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, bound.value), color="#3366ff")  # a region's paint
+    assert isinstance(area, MovingRegion)  # the varying bound's class, whose paint is `MovingRegion._get_paint`'s
+    area.node.fill_color = tuple(c + 0.0 * bound.value for c in area.node.base("fill_color"))  # read at its base
     paint = Dot(key="paint").set_fill(color=area.get_fill_color())
     dashed = DashedLine(C.LEFT, C.RIGHT, key="dl")  # dash pieces, under an offset
     dashed.node.dash_offset = 0.25
     dash_end = Dot(key="dend").move_to(dashed.get_end())
-    s.add(ax, owner, a, b, cam, area, paint, dashed, dash_end)
+    item = Dot(key="item")
+    row = Flex(Dot(key="first"), item, key="row").shift(C.DOWN)
+    row.layout(gap=0.5)
+    slot = Dot(key="slot").move_to(item.get_center())  # a layout item's box, at its measured slot
+    s.add(ax, owner, a, b, cam, area, paint, dashed, dash_end, row, slot, bound)
     s.timeline = Sequential(FadeIn(a, run_time=0.2), Wait(0.1))
     return s
 
 
-def test_outside_a_call_the_migrated_reads_leave_the_wire_byte_equal(monkeypatch):
-    """A scene placed through `c2p`, an owner member's points, the camera's frame, a region's
-    paint and a dashed line's dashes under an offset compiles to the same bytes with
-    `Node.current` as with the base reads it replaced."""
-    from palladion.core.nodes import Node
+class _Slots:
+    """A measure provider for the fixture's row: item i's box is [i, i + 1] x [0, 1], its
+    origin at (i, 0)."""
 
-    after = _placed_scene().to_wire()
-    monkeypatch.setattr(Node, "current", Node.base)
-    before = _placed_scene().to_wire()
+    def __new__(cls):
+        from palladion.layout.measure import RecordedLayout
+
+        class Slots(RecordedLayout):
+            def layout_boxes(self, request):
+                self.asked.append(request)
+                return [(i, 0, i + 1, 1, i, 0, 0) for i in range(len(request.nodes))]
+
+        return Slots()
+
+
+def test_outside_a_call_the_migrated_reads_leave_the_wire_byte_equal(monkeypatch):
+    """A scene placed through `c2p`, an owner member's points, the camera's frame, a moving
+    region's paint, a dashed line's dashes under an offset and a layout item's measured slot
+    compiles to the same bytes with `Node.current` as with the base reads it replaced."""
+    from palladion.core.nodes import Node
+    from palladion.mobject import using_measure_provider
+
+    with using_measure_provider(_Slots()) as p:
+        after = _placed_scene().to_wire()
+        assert p.asked  # the slot read asked the layout
+        monkeypatch.setattr(Node, "current", Node.base)
+        before = _placed_scene().to_wire()
     assert after == before
 
 
