@@ -173,6 +173,13 @@ Role role() { return tlRole; }
 // Inside pump() on this thread: what a delivered callback runs at once (a refusal's onDone, a record's) takes the role
 // of its own call, and is still on the thread that has to deliver.
 thread_local int tlDelivering = 0;
+// The recording and segment whose onSegment hook this thread is running (none: null). A Readback slot is readable only
+// there (RecordingImpl::readback): on another thread, or between hooks, nothing is.
+struct InHook {
+    const void* rec = nullptr;
+    uint32_t seg = 0;
+};
+thread_local InHook tlInHook;
 RoleScope::RoleScope(Role r) : prev_(tlRole) { tlRole = r; }
 RoleScope::~RoleScope() { tlRole = prev_; }
 
@@ -2321,11 +2328,13 @@ std::span<const std::byte> RecordingImpl::readback(uint32_t slot) const {
     if (sd.own != Ownership::FrameLocal || sd.kind != SlotKind::Bytes || sd.memory != Memory::Readback) return {};
     const SlotBind& sb = slots[slot];
     if (!sb.cpu) return {};
-    // Only inside the onSegment hook of the segment that holds its last write (gpu.h): a later segment's hook may run
-    // after a carried write of the slot by another graph. Every earlier segment that wrote it completed Good, and the
+    // Only inside the onSegment hook of the segment that holds its last write, on the thread running it (gpu.h): a
+    // later segment's hook may run after a carried write of the slot by another graph, and between hooks or on another
+    // thread nothing orders the read against such a write. Every earlier segment that wrote it completed Good, and the
     // last one has completed and is not yet judged.
     const SlotFacts& f = derived->slots[slot];
-    if (f.lastWriteSegment < 0 || !segs[f.lastWriteSegment].inHook) return {};
+    if (f.lastWriteSegment < 0) return {};
+    if (tlInHook.rec != static_cast<const void*>(this) || int32_t(tlInHook.seg) != f.lastWriteSegment) return {};
     for (uint32_t s : f.segments) {
         if (int32_t(s) > f.lastWriteSegment) break;
         const SegState& st = segs[s];
@@ -4468,6 +4477,11 @@ void DeviceImpl::pump() {
             st.inHook = true;
             if (hook) {
                 l.unlock();
+                struct Scope {
+                    InHook prev = tlInHook;
+                    Scope(const void* r, uint32_t sg) { tlInHook = {r, sg}; }
+                    ~Scope() { tlInHook = prev; }
+                } inHook_(rec.get(), seg);
                 timedHook([&] { hook(ev); });
                 hook = nullptr;  // the last copy, if the hook replaced itself: destroyed with no lock held
                 l.lock();

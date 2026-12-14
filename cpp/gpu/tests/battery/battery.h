@@ -107,10 +107,9 @@ struct Kernels {
     }
 };
 
-// The bytes of a recording's Readback slots, copied in its onSegment hooks. A Readback slot is readable in the hook of
-// the segment holding its last write and after, while its recording is not done (gpu.h, Recording::readback); once the
-// recording is done its memory is the frame's again and readback() gives nothing, so a case that waits and then reads
-// reads nothing. Each hook copies every slot not yet copied that is readable, then runs `also` (an owner's verdict).
+// The bytes of a recording's Readback slots, copied in its onSegment hooks. A Readback slot is readable only in the hook
+// of the segment holding its last write, on the thread running it (gpu.h, Recording::readback), so a case that waits and
+// then reads reads nothing. Each hook copies every slot not yet copied that is readable, then runs `also` (an owner's verdict).
 // The hook holds the recording by pointer: the device holds it while a segment of it is in flight.
 class Captured {
 public:

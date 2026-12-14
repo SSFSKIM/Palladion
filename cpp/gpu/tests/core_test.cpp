@@ -3498,6 +3498,29 @@ TEST(Outcome, AReadbackSlotIsNotReadableInALaterSegmentsHook) {
     EXPECT_EQ(sizes, (std::vector<size_t>{256, 0})) << "a later segment's hook read what another graph wrote";
 }
 
+// Empty outside that hook (re-read R8): between hooks, with its writer Good, and on another thread while the hook runs.
+TEST(Outcome, AReadbackSlotIsEmptyBetweenHooksAndOnAnotherThread) {
+    Fixture f;
+    Builder b;
+    const uint32_t rb = b.readback(256, 9);
+    b.compute({{rb, W, kStageCompute}});
+    b.compute({{b.scratch(), W, kStageCompute}});
+    auto r = f.record(f.admit(), b.lists({1}).segments({1}).build());
+    size_t inHook = 0, otherThread = 99;
+    r->onSegment([&](SegmentEvent& e) {
+        if (e.segment() != 0) return;
+        inHook = r->readback(rb).size();
+        std::thread([&] { otherThread = r->readback(rb).size(); }).join();
+    });
+    f.submit(r, 0);
+    f.t->completeAll();
+    EXPECT_EQ(inHook, 256u);
+    EXPECT_EQ(otherThread, 0u) << "read on another thread while the hook ran";
+    EXPECT_TRUE(r->readback(rb).empty()) << "read between hooks";
+    f.submit(r, 1);
+    f.t->completeAll();
+}
+
 TEST(Outcome, AReadbackOfAFailedWriterIsRefused) {
     Fixture f;
     Builder b;
