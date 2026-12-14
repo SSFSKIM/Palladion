@@ -440,7 +440,9 @@ struct ProductAnswer {
 
 struct Instance {
   std::vector<Unit> units;  // in admission and submission order: producers first, the frame last
-  std::vector<Work> works;              // what its units hold: nothing under a read
+  /// What its units hold: nothing under a read. It also holds inactive works (drafted, then replaced by an ids variant
+  /// or never recorded), whose sizes are empty, so a reader finds a unit's works through that unit's `works`.
+  std::vector<Work> works;
   std::vector<ProductAnswer> answers;  // per plan product
   std::vector<std::uint32_t> chains;   // the plan's matches it took, in the plan's order
   std::vector<std::uint32_t> picks;    // per canonical node: the plan's member the chooser picked (0 where not asked)

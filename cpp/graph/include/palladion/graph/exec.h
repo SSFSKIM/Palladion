@@ -321,6 +321,18 @@ struct Sizes {
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
+  /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work
+  /// writes, summed over its parts (0 for a texture component; empty for a port the work does not write). It is a copy
+  /// of what was laid out, for CPU work and `record` to read, and never an input: the instance writes it once `sizes`
+  /// has returned, over anything the implementation put there. It takes in the learned capacities and a retry's
+  /// demands as `outputs` did. Since it is part of what a CPU call is handed, a work whose Stream bytes embed such a
+  /// size is run again whenever the size changes, even where nothing else about the work did.
+  std::vector<std::vector<std::uint64_t>> output_bytes;
+  /// The same per link of the work, in link order (one entry for a single node, equal to `output_bytes`; a fused form's
+  /// last link's is `output_bytes`): what was laid out for each product the work writes, so an earlier link's ids are
+  /// here too. A link's main product a fused form does not write (inside the chain) is empty, as is an ids port whose
+  /// ids it does not write. Also a copy, never an input, and part of what a CPU call is handed.
+  std::vector<std::vector<std::vector<std::uint64_t>>> link_output_bytes;
   std::uint32_t bands = 1, tiles = 1;
   /// The work counts its passes' estimates name (Cost), and the extents of their own cut axes (CutAxis): a count of the
   /// work from its values and the frame (a dispatch the GPU sizes: the maximum its argument writer clamps to).

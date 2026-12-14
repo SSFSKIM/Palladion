@@ -37,7 +37,7 @@ struct World {
 
   explicit World(bool standins = false, gpu::DeviceClass c = gpu::DeviceClass::VulkanCore, const ExecOptions& o = {})
       : cls(c) {
-    if (standins) register_standins(r);
+    if (standins) register_standins(r, true, o.wrap);
     else register_exec(r, o);
     td = gpu::trace::TraceDevice::create(c);
   }
