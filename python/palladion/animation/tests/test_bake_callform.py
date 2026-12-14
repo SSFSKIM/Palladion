@@ -625,7 +625,7 @@ def test_an_item_write_into_points_in_a_step_is_the_points_rows_refusal_before_i
 
 
 def _placed_scene():
-    from palladion import Axes, Dot, FadeIn, VMobject
+    from palladion import Axes, DashedLine, Dot, FadeIn, VMobject
     from palladion.core import Group as CoreGroup
     from palladion.mobject import Owner
     from palladion.timeline import Scene, Sequential, Wait
@@ -636,14 +636,22 @@ def _placed_scene():
     owner.node.translation = (2.0, 0.0, 0.0)
     a, b = Dot(key="a").move_to(ax.c2p(1.0, 2.0)), Dot(key="b").move_to(child.get_end())
     s = Scene(fps=30)
-    s.add(ax, owner, a, b)
+    s.camera.frame.move_to((1.0, -0.5, 0.0)).scale(0.5)  # the camera's frame placed, then read
+    cam = Dot(key="cam").move_to(s.camera.frame.get_center())
+    area = ax.get_area(ax.plot(lambda x: x), x_range=(0, 2), color="#3366ff")  # a region's paint
+    paint = Dot(key="paint").set_fill(color=area.get_fill_color())
+    dashed = DashedLine(C.LEFT, C.RIGHT, key="dl")  # dash pieces, under an offset
+    dashed.node.dash_offset = 0.25
+    dash_end = Dot(key="dend").move_to(dashed.get_end())
+    s.add(ax, owner, a, b, cam, area, paint, dashed, dash_end)
     s.timeline = Sequential(FadeIn(a, run_time=0.2), Wait(0.1))
     return s
 
 
 def test_outside_a_call_the_migrated_reads_leave_the_wire_byte_equal(monkeypatch):
-    """A scene placed through `c2p` and an owner member's points compiles to the same bytes
-    with `Node.current` as with the base reads it replaced."""
+    """A scene placed through `c2p`, an owner member's points, the camera's frame, a region's
+    paint and a dashed line's dashes under an offset compiles to the same bytes with
+    `Node.current` as with the base reads it replaced."""
     from palladion.core.nodes import Node
 
     after = _placed_scene().to_wire()
@@ -956,3 +964,30 @@ def test_a_moving_regions_animated_fill_read_in_a_step_is_refused_by_name():
     with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater .* reads fill_color of "
                                               r"[^,]*, a value another clip animates"):
         step(d, lambda m: m.set_fill(color=area.get_fill_color()), source=_Animated(None))
+
+
+def test_a_dash_read_in_a_step_has_the_frames_offset():
+    """The dashes a step reads are placed by the dash offset the frame has (`Node.current`), not the
+    base's."""
+    from palladion import DashedLine
+
+    want = DashedLine(C.LEFT, C.RIGHT, key="dl")
+    want.node.dash_offset = 0.25
+    line, seen = DashedLine(C.LEFT, C.RIGHT, key="dl"), []
+    w = bake._Working(None)
+    w.write(line.node, "dash_offset", (0.25,), 0)
+    step(line, lambda m: seen.append(m.get_dash_proportions()), source=w)
+    np.testing.assert_allclose(seen[0], want.get_dash_proportions())
+    assert not np.allclose(seen[0], line.get_dash_proportions())
+
+
+def test_a_layout_items_points_read_in_a_step_is_refused_by_name():
+    """A layout item's points are at its slot, which the layout solves from the items' bases: that
+    read of a base, inside a call, is refused by name (`measure`'s `Node.base`)."""
+    from palladion.layout import Flex
+
+    a, b, c = dot("a"), dot("b"), dot("c")
+    Flex(a, b, key="row").layout(gap=0.5)
+    with pytest.raises(UpdaterRefused, match=r"reads the base of \w+ of Dot\['\w'\] while it steps, which reaches "
+                                             r"the node behind the object"):
+        step(c, lambda m: m.set_x(b.get_start()[0]))
