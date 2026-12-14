@@ -75,7 +75,9 @@ void register_world(Registry& r, const Options& o) {
       if (o.cut) p0.cut = CutAxis{"pixels", 1, std::nullopt};
       std::vector<UseTemplate> resolve{use(SlotRef::own(0), R, kC), use(SlotRef::output(Port::Main, 4), RW, kC)};
       if (o.judged) resolve.push_back(use(SlotRef::own(1), W, kC));
-      f.passes = {std::move(p0), pass("resolve", gpu::PassKind::Compute, std::move(resolve))};
+      PassTemplate p1 = pass("resolve", gpu::PassKind::Compute, std::move(resolve));
+      p1.cost = Cost{1'000'000, 0, {}};
+      f.passes = {std::move(p0), std::move(p1)};
       if (o.judged) f.judged = {{"store", {1}}};
       f.capacities = {"store"};
       f.recyclable = o.declare;
@@ -496,6 +498,53 @@ TEST(RecycleApplied, AnOrderThatFoldsBeforeRenderingIsRefusedAtL5) {
     const std::string e = check_unit(u, cls);
     EXPECT_NE(e.find("L5.parts"), std::string::npos) << e;
     EXPECT_NE(e.find("fold.0"), std::string::npos) << e;
+  }
+}
+
+// ---- The cut view ------------------------------------------------------------------------------------------------
+
+/// The chunks view `node`'s render is cut into in a unit.
+std::uint32_t render_chunks(const Instance& in, std::uint32_t node) {
+  const Unit& u = frame_unit(in);
+  std::uint32_t n = 0;
+  for (std::uint32_t i = 0; i < u.passes.size(); ++i)
+    if (u.passes[i].kind == PassSite::Kind::Work && in.works[u.passes[i].work].node == node &&
+        in.works[u.passes[i].work].fragment->passes[u.passes[i].tmpl].name == "render")
+      ++n;
+  return n;
+}
+
+// A view whose first Write the time rule cuts (its render on its own axis, "pixels") is recycled where the cut's chunks
+// cover the axis exactly, each after the one before (the proof reuse makes of a cut whole Write): the first chunk
+// declares the Write, the others ReadWrite, and the next view still finds every component written by its own chunks.
+// On apple_tile at 64 by 64 under dispatch_ns 100 us, and at 4K under 1 ms, where the fold is cut into bands too.
+TEST(RecycleCut, ACutViewIsRecycledWhereItsChunksCoverTheAxisExactly) {
+  struct Case {
+    std::uint32_t width, height;
+    std::uint64_t dispatch_ns, view_ps, fold_ps;
+  };
+  for (const Case c : {Case{64, 64, 100'000, 50'000, 100'000}, Case{3840, 2160, 1'000'000, 2'000, 1'000}}) {
+    Options o;
+    o.cut = true;
+    o.view_ps = c.view_ps;
+    o.fold_ps = c.fold_ps;
+    RWorld w(DeviceClass::AppleTile, o);
+    w.width = c.width;
+    w.height = c.height;
+    const auto m = make(w, Shape{}, {{"dispatch_ns", c.dispatch_ns}, {"lists_per_frame", 4}});
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Plan& p = *m->planned.plan;
+    const Unit& u = frame_unit(*m->in.instance);
+    const std::uint32_t chunks = render_chunks(*m->in.instance, p.nodes[fold_node(p, 8)].wiring[0][0].node);
+    EXPECT_GT(chunks, 1u);
+    EXPECT_EQ(u.recycling.views, 8u) << u.recycling.declined;
+    EXPECT_EQ(u.recycling.declined, "");
+    EXPECT_TRUE(ordered_views(*m->in.instance, p, 8, false));
+    EXPECT_EQ(view_slots(u, p).size(), 5u);
+    std::printf("cut view on apple_tile at %ux%u, dispatch_ns %llu: render in %u chunks, recycled %u views; reservation "
+                "%llu bytes\n",
+                c.width, c.height, (unsigned long long)c.dispatch_ns, chunks, u.recycling.views,
+                (unsigned long long)u.reservation.total());
   }
 }
 

@@ -162,6 +162,19 @@ struct Pending {
   std::vector<std::uint8_t> whole;
 };
 
+/// The proof that a Write the time rule cut into chunks (CutAxis) is one whole Write: its chunks (each pass's Chunk, in
+/// the order they were emitted) cover the cut axis's `extent` exactly, each after the one before. Reuse's cut-Write arm
+/// and a recycled product's first Write both rest on it.
+bool exact_cover(const std::vector<const Chunk*>& chunks, std::uint64_t extent) {
+  bool exact = !chunks.empty() && chunks.size() == chunks.front()->count;
+  for (std::uint32_t k = 0; exact && k < chunks.size(); ++k) {
+    const Chunk& c = *chunks[k];
+    exact = c.index == k && c.count == chunks.size() && c.begin < c.end && c.begin == (k ? chunks[k - 1]->end : 0) &&
+            (k + 1 < chunks.size() || c.end == extent);
+  }
+  return exact;
+}
+
 std::string slot_name(const Unit& u, std::uint32_t s) {
   return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
 }
@@ -2017,13 +2030,15 @@ class Build {
           }
       }
       std::set<std::uint32_t> seen;
+      std::set<std::pair<std::size_t, std::size_t>> named;  // (group, product): one reason each
       for (std::size_t i = 0; i < prog.size(); ++i) {
         const Pending& pd = prog[i];
         for (std::size_t j = 0; j < pd.uses.size(); ++j) {
           const auto m = all.find(pd.uses[j].slot);
-          if (m == all.end()) continue;
+          if (m == all.end() || named.count(m->second)) continue;
           Recycle::Group& gr = rc.groups[m->second.first];
           const std::size_t k = m->second.second;
+          const std::size_t had = gr.declined.size();
           const std::string what = product_name(gr.products[k]) + "its component " +
                                    std::to_string(a.sites[pd.uses[j].slot].component) + ", ";
           const std::uint32_t wo = work_of_pass[i];
@@ -2031,15 +2046,33 @@ class Build {
           if (wo == gr.producers[k]) {
             if (!seen.insert(pd.uses[j].slot).second) continue;
             const UsePart& part = pd.parts[j];
-            if (acc != gpu::Access::Write || part.parts || part.rows || !pd.whole[j])
+            if (acc != gpu::Access::Write || part.parts || part.rows || !pd.whole[j]) {
               gr.declined.push_back(what + "its first use, by " + pd.label + ", is not a whole Write");
-            else if (pd.site.chunk.count > 1 && I_.works[wo].fragment->passes[pd.site.tmpl].cut)
-              gr.declined.push_back(what + "its first Write, by " + pd.label + ", is cut by the time rule");
+            } else if (pd.site.chunk.count > 1 && I_.works[wo].fragment->passes[pd.site.tmpl].cut) {
+              // A Write the time rule cut: whole when its chunks cover the axis exactly (exact_cover, as reuse's
+              // cut-Write arm proves it) and every later chunk's use of the slot is that Write's, kept by the cut.
+              std::vector<const Chunk*> chunks;
+              bool promoted = true;
+              for (std::size_t x = 0; x < prog.size(); ++x) {
+                const PassSite& o = prog[x].site;
+                if (work_of_pass[x] != wo || o.tmpl != pd.site.tmpl || o.repetition != pd.site.repetition || o.chunk.count < 2)
+                  continue;
+                chunks.push_back(&o.chunk);
+                if (x != i)
+                  for (std::size_t y = 0; y < prog[x].uses.size(); ++y)
+                    if (prog[x].uses[y].slot == pd.uses[j].slot) promoted = promoted && prog[x].promoted[y];
+              }
+              const Work& work = I_.works[wo];
+              if (pd.site.tmpl >= work.cuts.size() || !exact_cover(chunks, work.cuts[pd.site.tmpl].extent) || !promoted)
+                gr.declined.push_back(what + "its first Write, by " + pd.label +
+                                      ", is cut by the time rule into chunks that do not make one whole Write");
+            }
           } else if (wo != gr.reader) {
             gr.declined.push_back(what + "pass " + pd.label + " of another work uses it");
           } else if (writes(acc)) {
             gr.declined.push_back(what + "its reader writes it, by " + pd.label);
           }
+          if (gr.declined.size() != had) named.insert(m->second);
         }
       }
       for (const auto& [slot, place] : all)
@@ -2513,14 +2546,9 @@ class Build {
       for (const auto& [key, passes] : cuts) {
         const Work& work = I_.works[std::get<0>(key)];
         const std::uint32_t t = std::get<1>(key);
-        bool exact = t < work.cuts.size() && passes.size() == u.passes[passes[0]].chunk.count;
-        for (std::uint32_t k = 0; exact && k < passes.size(); ++k) {
-          const Chunk& c = u.passes[passes[k]].chunk;
-          exact = c.index == k && c.count == passes.size() && c.begin < c.end &&
-                  c.begin == (k ? u.passes[passes[k - 1]].chunk.end : 0) &&
-                  (k + 1 < passes.size() || c.end == work.cuts[t].extent);
-        }
-        if (!exact) continue;
+        std::vector<const Chunk*> chunks;
+        for (std::uint32_t p : passes) chunks.push_back(&u.passes[p].chunk);
+        if (t >= work.cuts.size() || !exact_cover(chunks, work.cuts[t].extent)) continue;
         for (std::uint32_t k = 1; k < passes.size(); ++k)
           for (std::uint32_t i = g.passes[passes[k]].firstUse; i < g.passes[passes[k]].firstUse + g.passes[passes[k]].useCount; ++i)
             if (promoted[i]) cut_group[i] = passes[0];
