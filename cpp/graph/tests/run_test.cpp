@@ -1299,9 +1299,11 @@ TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
 // dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch).
 TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningStamp) {
   Runs w(DeviceClass::AppleTile);
-  for (const std::uint64_t lists : {1u, 4u}) {
-    SCOPED_TRACE("lists_per_frame " + std::to_string(lists));
-    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}, {"t.list", items(100)}}),
+  // The third case: a list starts at the second node's first dispatch, so that dispatch's opening stamp ended the list
+  // before; its fill stays in the dispatch's own list, and the stamp moves after it there.
+  for (const auto& [lists, second] : {std::pair{1u, 100u}, std::pair{4u, 100u}, std::pair{2u, 132u}}) {
+    SCOPED_TRACE("lists_per_frame " + std::to_string(lists) + ", second t.list of " + std::to_string(second) + " items");
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}, {"t.list", items(second)}}),
                   {{"dispatch_ns", 330'000}, {"lists_per_frame", lists}});
     ASSERT_TRUE(m->in.instance);
     m->ctx.time_each_dispatch = true;
@@ -1326,6 +1328,14 @@ TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningS
     }
     EXPECT_EQ(fills, 2u);
     EXPECT_GT(dispatches, 8u);
+    if (second == 132) {
+      // The list split this case is for: a list begins at the fills before t.list#2's first chunk's opening stamp.
+      bool split = false;
+      for (const gpu::ListDecl& l : u.graph.lists)
+        split |= l.firstPass > 0 && u.passes[l.firstPass].kind == PassSite::Kind::LifetimeFill &&
+                 u.labels.passes[l.firstPass + 2].find("t.list#2.items<0>") != std::string::npos;
+      EXPECT_TRUE(split) << m->instance().print();
+    }
     EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
     EXPECT_EQ(check_unit(u, w.cls), "");
     Runner run(*w.td);
