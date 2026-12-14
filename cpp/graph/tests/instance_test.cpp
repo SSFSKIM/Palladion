@@ -3678,5 +3678,106 @@ TEST(OutputBytes, OnlyAnOutputCapacityGrownRewritesEachViewMadeAgainAndSkipsTheU
   run.release();
 }
 
+
+TEST(OutputBytes, AFusedFormIsHandedEachLinksIdsAndRunsAgainWhenOnlyAnEarlierLinksGrew) {
+  // fill -> ids_shared (A) -> ids_offset (B) -> blur -> encode, A and B fused by t.fuse.ids_shared_offset, which writes
+  // ids, with an ids root on A alone. A's ids hold a byte component ("hits", laid out from A's capacity), which only
+  // the per-link sizes show: the chain's own (B's) are the same at any size of A's. The chain's CPU work uploads it.
+  using Bytes = std::vector<std::vector<std::uint64_t>>;
+  struct Call {
+    Bytes output_bytes;
+    std::vector<Bytes> links;
+  };
+  auto calls = std::make_shared<std::vector<Call>>();
+  ExecOptions o;
+  o.fused_ids = true;
+  o.ids_bytes = true;
+  o.wrap = [calls](const std::string& id, Executable& x) {
+    if (id != "t.fuse.ids_shared_offset") return;
+    x.plan = [inner = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+      Fragment f = inner(s, c);
+      f.slots.push_back(bytes("uniforms", gpu::Memory::Stream));
+      f.passes[0].uses.push_back(use(SlotRef::own(std::uint32_t(f.slots.size() - 1)), gpu::Access::Read, kC));
+      f.cpu = true;
+      return f;
+    };
+    x.cpu = [calls](const CpuContext& c) {
+      calls->push_back({c.sizes.output_bytes, c.sizes.link_output_bytes});
+      const std::uint64_t hits = c.sizes.link_output_bytes.empty() ? 0 : c.sizes.link_output_bytes[0][1].back();
+      for (std::span<std::byte> r : c.stream)
+        if (r.size() >= sizeof hits) std::memcpy(r.data(), &hits, sizeof hits);
+    };
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  GraphBuilder b(*w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef a = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+  const NodeRef off = b.add("t.ids_offset", amount(0.5f), {{Input::of(a)}});
+  const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(off)}});
+  b.picture(bl);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+  b.root(RootKind::Ids, a);
+  const Graph g = built(b.build());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t va = 0;
+  for (std::uint32_t i = 0; i < p.plan->nodes.size(); ++i)
+    if (p.plan->nodes[i].shape.kind == "t.ids_shared") va = i;
+  ASSERT_TRUE(p.plan->nodes[va].shape.ids);
+  LocalCapacityTable table;
+  const CapacityId hits{"t.ids_shared", "t.ids_shared", "hits", pr.key};
+  table.learn(hits, 1000);
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res, nullptr, &table);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Instance& I = *in.instance;
+  ASSERT_EQ(I.chains.size(), 1u) << I.print();
+  ASSERT_EQ(p.plan->chains[I.chains[0]].id, "t.fuse.ids_shared_offset");
+  const std::string a_hits = "t.ids_shared#" + std::to_string(va) + ".t.ids.hits.hits";
+  const auto laid_out = [&](const Unit& u) {
+    std::uint64_t total = 0;
+    for (std::size_t sl = 0; sl < u.labels.slots.size(); ++sl)
+      if (u.labels.slots[sl].find(a_hits) != std::string::npos) total += u.graph.slots[sl].bytes;
+    return total;
+  };
+  EXPECT_EQ(laid_out(I.units[0]), 4000u) << I.print();
+
+  Runner run(*w.td);
+  run.fail = [](std::uint32_t, std::uint32_t seg) { return seg == 0; };  // a retry, from the start
+  std::string e;
+  std::vector<UnitOutcome> out = run.run(I, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(calls->size(), 1u);
+  const Bytes b_link{{0}, {}};  // the chain's own, the last link's: its texture, no ids
+  EXPECT_EQ((*calls)[0].output_bytes, b_link);
+  // A's main product, inside the chain, is not written (empty); its ids are.
+  EXPECT_EQ((*calls)[0].links, (std::vector<Bytes>{{{}, {0, 4000}}, b_link}));
+
+  // A retry that changes nothing skips the chain's CPU call.
+  const Instantiated same = retry(I, out, ctx);
+  ASSERT_TRUE(same.instance) << same.error;
+  ASSERT_EQ(same.instance->chains.size(), 1u);
+  out = run.run(*same.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(calls->size(), 1u);
+
+  // A's capacity learned larger meanwhile: the next retry lays A's ids out larger, and the chain's call is made again.
+  table.learn(hits, 2000);
+  const Instantiated grown = retry(*same.instance, out, ctx);
+  ASSERT_TRUE(grown.instance) << grown.error;
+  ASSERT_EQ(grown.instance->chains.size(), 1u);
+  EXPECT_EQ(laid_out(grown.instance->units[0]), 8000u);
+  run.fail = nullptr;
+  out = run.run(*grown.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(all_completed(out), "");
+  ASSERT_EQ(calls->size(), 2u);
+  EXPECT_EQ((*calls)[1].output_bytes, b_link);
+  EXPECT_EQ((*calls)[1].links, (std::vector<Bytes>{{{}, {0, 8000}}, b_link}));
+  run.release();
+}
+
 }  // namespace
 }  // namespace palladion::graph

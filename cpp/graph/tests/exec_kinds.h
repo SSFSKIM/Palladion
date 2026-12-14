@@ -83,6 +83,9 @@ struct ExecOptions {
   /// A third member of group "grade", "grade.need", with this need (registered for both classes).
   std::optional<Need> grade_two_need;
   bool fused_ids = false;         // t.fuse.ids_shared_offset writes ids
+  /// t.ids_shared and t.ids_offset write their ids in t.ids.hits (an entity texture and "hits", 4-byte records, a byte
+  /// component), its size laid out by `outputs` from their capacity "hits" (first size 64 records).
+  bool ids_bytes = false;
   /// L8: t.blur, t.tint, t.offset, t.mix, t.tint_shared and t.ids_offset declare themselves regional (their generic
   /// fragments compute any rectangle), and so does t.fuse.tint_offset unless `regional_fused` is false.
   bool regional = false;
