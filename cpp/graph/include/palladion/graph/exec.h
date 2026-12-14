@@ -302,6 +302,11 @@ struct SizeContext {
   /// none: the implementation's first size, unless it counts the capacity exactly from the frame.
   std::span<const std::optional<std::uint64_t>> learned;
   const void* frame = nullptr;  // the data of the frame the node belongs to (its description, for N4): opaque here
+  /// The bound on one dispatch the cut holds this work to, in picoseconds (dispatch_ns as resolved: on apple_tile the
+  /// class default where the tuning is absent); 0 holds none. A node that sizes its own work quanta (pages, bands, the
+  /// groups of an indirect dispatch's argument writer) sizes them from this, never from a tuning value of its own. It
+  /// enters no key or plan by itself: it follows from the tuning the plan already holds. dispatch_limit counts groups.
+  std::uint64_t dispatch_bound_ps = 0;
 };
 
 /// A work count (Sizes::counts): its total, and where the work per unit of the axis its passes are cut on is countable,

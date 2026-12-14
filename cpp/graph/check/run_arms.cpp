@@ -10,6 +10,7 @@
 
 #include "arms.h"
 #include "kinds.h"
+#include "palladion/graph/check/dispatch_timing.h"
 
 namespace palladion::graph::check {
 
@@ -330,28 +331,31 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
     std::printf("timestamps against estimates: this device reports no timestamps; nothing compared\n");
     return;
   }
-  std::size_t compared = 0;
+  std::size_t compared = 0, unanswered = 0, bracketed = 0;
   for (const auto [w, h] : sizes)
     for (const RunChain& ch : run_chains()) {
-      const Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}, {"timed", 1}});
+      Run r = run_of(ch, "estimates." + ch.name + "." + size_name(w, h), w, h, {{"band_bytes", 0}});
+      // Every dispatch on its own (dispatch_timing.h): a multi-pass node's passes, and a chunked one's chunks, each
+      // against its own estimate.
+      r.time_each_dispatch = true;
+      r.waited = [&](const gpu::Device& d, const Instance& I, std::uint32_t ui, const gpu::Recording& rec) {
+        const DispatchTimes t = dispatch_times(d, I.units[ui], rec, r.name);
+        for (const std::string& line : t.lines) std::printf("%s\n", line.c_str());
+        EXPECT_EQ(t.error, "");
+        for (const std::string& f : t.failures) ADD_FAILURE() << f;
+        compared += t.compared;
+        unanswered += t.unanswered;
+        bracketed += t.dispatches.size();
+      };
       const Outcome o = execute(ex, r);
       ASSERT_EQ(o.error, "") << r.name;
-      for (const TimedNode& t : o.timed) {
-        // Single-pass nodes only: one dispatch, one estimate.
-        if (t.passes != 1 || t.estimated != 1) continue;
-        if (!t.measured_ns) {
-          std::printf("%s %s: no interval (a timestamp not answered)\n", r.name.c_str(), t.label.c_str());
-          continue;
-        }
-        const double estimate_ns = double(t.estimate_ps) / 1000.0, measured = double(*t.measured_ns);
-        std::printf("%s %s: measured %.0f ns, estimated %.0f ns, estimate/measured %.3f\n", r.name.c_str(),
-                    t.label.c_str(), measured, estimate_ns, measured > 0 ? estimate_ns / measured : 0.0);
-        // An underestimate is the defect the bound guards against; a high estimate is not a failure.
-        EXPECT_LE(measured, estimate_ns) << r.name << " " << t.label << ": measured above its estimate";
-        ++compared;
-      }
     }
-  EXPECT_GT(compared, 0u) << "no single-pass node was timed";
+  // Brackets left unanswered would leave the later dispatches uncompared: an error of the arm, not a pass.
+  if (unanswered)
+    ADD_FAILURE() << "the device did not answer " << unanswered << " of " << bracketed
+                  << " brackets; lower the dispatch count";
+  else
+    EXPECT_GT(compared, 0u) << "no dispatch was timed";
 }
 
 }  // namespace palladion::graph::check

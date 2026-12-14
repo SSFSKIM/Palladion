@@ -36,7 +36,8 @@
 //     before a segment that can be judged to have overflowed), then (with stream_steps) ready unjudged Step accumulations, then
 //     on apple_tile the current encoder kind, then program order (canonical node order, production before shadow,
 //     fragment order). A judged work writes all its judged readbacks before another judged work's pass is taken.
-//     With `timed`, program order, with a timestamp before and after each node's passes.
+//     With `timed`, program order, with a timestamp before and after each node's passes; with the test-only
+//     InstanceContext::time_each_dispatch, a timestamp before and after each dispatch instead.
 //     A segment ends after the last write of each judged point's
 //     readbacks (in a Producer unit, no later than its product's last write, so the product's last write lies in its
 //     last segment); lists follow `lists_per_frame` inside segments. On apple_tile no list starts inside a run of
@@ -87,8 +88,9 @@
 //     estimate is made from its counts; a pass on an axis of its own is cut into the fewest chunks whose estimates stay
 //     within the bound, at multiples of its finest chunk, each one dispatch handed its range (PassSite::chunk), a later
 //     chunk's Write kept as a ReadWrite. On apple_tile a compute dispatch above the bound at its finest cut fails the
-//     frame by name; a render pass, or anything on another class, is reported (Instance::reports). Every pass carries
-//     its estimate (PassSite::estimate_ps), which graph-check compares with its timestamps.
+//     frame by name (Refusal::Kind::DispatchBound); a render pass, or anything on another class, is reported
+//     (Instance::reports). Every pass carries its estimate (PassSite::estimate_ps), which graph-check compares with its
+//     timestamps.
 #pragma once
 #include <array>
 #include <cstdint>
@@ -268,6 +270,11 @@ struct InstanceContext {
   gpu::Device* device = nullptr;
   /// Reuse one physical slot for disjoint private GPU temporaries. Off: distinct storage as a comparison.
   bool reuse_scratch = true;
+  /// Test-only (graph-check's case f, dispatch_timing.h): a Timestamp pass before and after each dispatch (every Work
+  /// pass but a Copy or a Fill: each chunk, band and repetition on its own), in place of `timed`'s brackets around a
+  /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
+  /// plan, so no production path pays for it.
+  bool time_each_dispatch = false;
 };
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
@@ -461,9 +468,38 @@ struct Instance {
   std::string print() const;
 };
 
+/// Why an instance was refused, typed by how the frame loop routes it. None of the kinds is an incident, a timeout or a
+/// growth request, and no retry of the same frame cures one. The text beside it (Instantiated::error) is for people and
+/// is not a contract: the loop never parses it, nor the ids in it.
+struct Refusal {
+  enum class Kind : std::uint8_t {
+    /// A unit's finest chunk still exceeds dispatch_ns (on apple_tile, a compute dispatch above the bound at the finest
+    /// cut its axis allows, or a regional work in parts the time rule would cut): cured by a cut axis or another preset.
+    DispatchBound,
+    /// An implementation's `sizes` gave an error on a work the instance records: this frame's data cannot be sized.
+    Unsizable,
+    /// A programming or registration error found at instantiation (a check of L5, a stored product whose form differs
+    /// from this frame's, an unregistered implementation, a Records output that is no whole number of records, ...): a
+    /// defect to report.
+    Defect,
+  };
+  static constexpr std::uint32_t kUnknown = ~0u;
+  Kind kind = Kind::Defect;
+  std::uint32_t node = kUnknown;  // the plan's node, where one is known (a fused form's: its last link)
+  std::uint32_t pass = kUnknown;  // DispatchBound: the pass template, in the fragment of the node's work
+  std::uint64_t estimate_ps = 0;  // DispatchBound: the estimate at its finest chunk
+  std::uint64_t bound_ps = 0;     // DispatchBound: dispatch_ns, in picoseconds
+  bool operator==(const Refusal&) const = default;
+};
+
 struct Instantiated {
   std::optional<Instance> instance;
   std::string error;  // "L5.<check>: ..." for a check, else what could not be instantiated
+  /// The refusal's type, by which the loop routes it; none on success, and on a refusal of none of the kinds (the
+  /// caller's own wiring: a context lacking a field or mismatched with its plan, pipelines not warmed for it, the
+  /// resolver's or chooser's answer out of contract (a Read whose split does not describe its product, a product to
+  /// publish into other than the request's), a root with no surface bound; a frame past the slot key's room).
+  std::optional<Refusal> refusal;
 };
 
 Instantiated instantiate(const InstanceContext& ctx);

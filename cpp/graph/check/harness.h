@@ -22,6 +22,7 @@
 #include "kinds.h"
 #include "palladion/gpu/gpu.h"
 #include "palladion/graph/graph.h"
+#include "palladion/graph/instance.h"
 
 namespace palladion::graph::check {
 
@@ -81,6 +82,11 @@ struct Run {
   bool threads = true;  // a segment's lists on threads of their own
   std::uint32_t shutter_steps = 1;
   bool reuse_scratch = true;
+  /// InstanceContext::time_each_dispatch: a timestamp pair around each dispatch (case f, dispatch_timing.h).
+  bool time_each_dispatch = false;
+  /// Called for each unit after the wait on its last submission, before its recording is let go: where case (f) reads
+  /// its timestamps (dispatch_times).
+  std::function<void(const gpu::Device&, const Instance&, std::uint32_t unit, const gpu::Recording&)> waited;
 };
 
 struct Capture {
