@@ -5,6 +5,7 @@
 #include <gtest/gtest.h>
 
 #include <cstring>
+#include <thread>
 
 #include "frame_fixture.h"
 #include "palladion/gpu/testkit.h"
@@ -261,6 +262,33 @@ TEST(Overlay2dNode, TheWorkersLeaseBuildsAndAFreshBuilderIsCounted) {
     ASSERT_TRUE(instantiate(f.ic).instance);
     EXPECT_EQ(f.data->counters().strip_builds, 1u);
   }
+}
+
+TEST(Overlay2dNode, WorkersBuildingOneSectionAtOnceBuildItOnce) {
+  // D3: any worker may reach a section first; the rest wait on the one build and read the same entry. Run under
+  // the thread-sanitize preset for the race check.
+  PathStore res;
+  const auto d = one_step(res);
+  auto dev = gpu::trace::TraceDevice::running(DeviceClass::AppleTile);
+  FrameSetup f(*dev, registry(), d, std::cref(res));
+  ASSERT_TRUE(f.error.empty()) << f.error;
+  constexpr int kWorkers = 8;
+  std::vector<const Section*> seen(kWorkers, nullptr);
+  std::vector<std::thread> workers;
+  for (int i = 0; i < kWorkers; ++i)
+    workers.emplace_back([&, i] {
+      tier0::ThreadPool pool(1);
+      tier0::StripBuilder builder(pool);
+      std::optional<regions::WorkerScope> scope;
+      if (i % 2) scope.emplace(&builder, nullptr);  // leased and unleased workers alike
+      seen[i] = f.data->build(d->overlay[0]->hash, d->view->frame_size, *f.ctx);
+    });
+  for (auto& w : workers) w.join();
+  for (const Section* s : seen) EXPECT_EQ(s, seen[0]);
+  ASSERT_NE(seen[0], nullptr);
+  EXPECT_TRUE(seen[0]->error.empty()) << seen[0]->error;
+  EXPECT_EQ(f.data->counters().strip_builds, 1u);
+  EXPECT_EQ(f.data->find(d->overlay[0]->hash), seen[0]);
 }
 
 TEST(Overlay2dNode, TheBuildersRefusalFailsTheNodeWithTodaysMessage) {
