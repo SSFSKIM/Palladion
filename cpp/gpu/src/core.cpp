@@ -3460,6 +3460,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // under the root); never when nothing could then wake the waiter.
             out.never = !canComeBack(b);
             if (!out.never && b->root()->pool.growing) b->root()->pool.waitedOnGrowth = true;
+            // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
+            // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.
+            if (bound && !b->root()->pool.idle.empty()) notePressure();
             return out;
         }
         a.free[0] = a.alloc.bytes;  // a larger idle chunk served at the bound: the frame may use all of it

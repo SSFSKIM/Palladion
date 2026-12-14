@@ -4226,6 +4226,31 @@ TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
     EXPECT_EQ(calls, 1);
 }
 
+// An admission refused at the pool's bound after taking a larger idle chunk for one part (and none serving the next)
+// gives it back idle and marks pressure: the reclaim step frees it, below the floor it keeps at an idle point, and the
+// waiter is called. Without the mark the sole idle chunk stays under the floor and no credit is owed: a wait for good.
+TEST(FramePool, AnAdmissionRolledBackAtTheBoundMarksPressureAndIsCalled) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto whole = f.admit(1 * MiB);
+    ASSERT_TRUE(whole);
+    whole->release();  // its 1 MiB scratch chunk is idle
+    Reservation r;
+    r.scratch = 512 * KiB, r.readback = 512 * KiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { called = true; });
+    ASSERT_FALSE(called);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(called) << "the reclaim step kept the idle chunk the rolled-back admission needs freed";
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(retry.frame) << retry.what;
+    if (retry.frame) retry.frame->release();
+}
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);
