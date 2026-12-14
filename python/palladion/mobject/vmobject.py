@@ -83,8 +83,9 @@ _NONE3 = (None, None, None)
 
 
 def _identity(node) -> bool:
+    """Whether the node's linear part is the identity: its base, the frame's in a baked call."""
     return all(not is_expr(a) and a == b
-               for a, b in zip((*node.base("rotation"), node.base("angle"), *node.base("scale")),
+               for a, b in zip((*node.current("rotation"), node.current("angle"), *node.current("scale")),
                                (0.0, 0.0, 0.0, 1.0, 0.0, 1.0, 1.0, 1.0), strict=True))
 
 

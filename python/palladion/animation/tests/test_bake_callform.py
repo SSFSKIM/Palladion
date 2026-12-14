@@ -368,3 +368,257 @@ def test_a_change_of_members_in_a_step_is_refused_before_it_changes_them():
     with pytest.raises(DiagnosticError, match="BAKE_MAKES_MOBJECT"):
         step(p, lambda m: m.add(e))
     assert p.submobjects == [c]
+
+
+# -- the node behind: refused by name inside a call (main's narrow form) -------------------------------
+
+class _Moving:
+    """The working source, but the nodes of `moving` (and their descendants) are animated: the
+    first stage serves none of their properties."""
+
+    def __init__(self, *moving):
+        self.working = bake._Working(None)
+        self.moving = set()
+        for m in moving:
+            stack = [m.node]
+            while stack:
+                n = stack.pop()
+                self.moving.add(id(n))
+                stack.extend(n.children)
+
+    def read(self, node, prop):
+        return None if id(node) in self.moving else self.working.read(node, prop)
+
+
+def test_a_nodes_property_read_in_a_step_is_refused_by_name_and_its_getter_builds():
+    d = dot("d")
+    with pytest.raises(UpdaterRefused, match=r"at test_bake_callform\.py:\d+ reads translation "
+                                             r"of Dot\['d'\] while it steps, which reaches the node behind the object: "
+                                             r"the value the compile holds, not the frame's\. Read the object's "
+                                             r"get_center\(\) instead\.$"):
+        step(d, lambda m: m.set_x(m.node.translation[0] + 1.0))
+    assert value(step(d, lambda m: m.set_x(m.get_center()[0] + 1.0)), d) == pytest.approx((1.0, 0.0, 0.0))
+
+
+def test_a_nodes_property_write_in_a_step_is_refused_by_name_and_its_setter_builds():
+    d = dot("d")
+
+    def poke(m):
+        m.node.fill_opacity = 0.3
+
+    with pytest.raises(UpdaterRefused, match=r"writes fill_opacity of Dot\['d'\] while it steps, which reaches the "
+                                             r"node behind the object.*Set it with the object's "
+                                             r"set_fill\(opacity=\.\.\.\) instead\.$"):
+        step(d, poke)
+    assert d.node.fill_opacity == 1.0  # refused before the write
+    assert value(step(d, lambda m: m.set_fill(opacity=0.3)), d, "fill_opacity") == (0.3,)
+
+
+def test_a_nodes_base_read_in_a_step_is_refused_by_name_even_where_the_step_catches_it():
+    d = dot("d")
+
+    def peek(m):
+        try:
+            m.node.base("translation")
+        except UpdaterRefused:
+            pass
+        m.set_x(1.0)
+
+    with pytest.raises(UpdaterRefused, match=r"reads the base of translation of Dot\['d'\] while it steps"):
+        step(d, peek)
+
+
+def test_outside_a_call_a_node_reads_writes_and_gives_its_base_as_before():
+    d = dot("d")
+    d.node.translation = (1.0, 2.0, 0.0)
+    assert d.node.translation == (1.0, 2.0, 0.0) and d.node.base("translation") == (1.0, 2.0, 0.0)
+    b, c = d.node.base("translation"), d.node.current("translation")
+    assert type(b) is type(c) and b == c
+    assert d.node.current("angle") == d.node.base("angle") and type(d.node.current("angle")) is float
+
+
+def test_a_tracker_prints_its_frame_value_in_a_step():
+    v = ValueTracker(4.0, key="t")
+    seen = []
+    w = bake._Working(None)
+    w.write(v.node, "value", (7.0,), 0)
+    step(v, lambda m: seen.append(repr(m)), source=w)
+    assert seen == ["ValueTracker(7.0)"] and repr(v) == "ValueTracker(4.0)"
+
+
+def test_the_sheen_direction_turns_from_call_to_call_as_manims_and_is_undone_after():
+    from palladion.mobject import manim_math as mm
+
+    d = dot("d")
+    original = d.sheen_direction
+    seen = []
+
+    def turn(m):
+        m.rotate(0.5)
+        seen.append(m.get_sheen_direction())
+
+    b = bake.Builder(bake._Working(None))
+    b.call(d, [(turn, None)], 0)
+    b.call(d, [(turn, None)], 1)
+    once = mm.rotate_vector(original, 0.5, C.OUT)
+    np.testing.assert_allclose(seen, [once, mm.rotate_vector(once, 0.5, C.OUT)])
+    assert d.sheen_direction is original
+
+
+def test_a_member_of_an_owner_reads_its_points_once_through_the_owner():
+    """The member's points in the call are in its owner's coordinates, which the owner's
+    frame maps to the scene's once (a world read mapped through the owner again doubled it)."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner, VMobject
+
+    child = VMobject(key="c").set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(key="o"), child)
+    owner.node.translation = (2.0, 0.0, 0.0)
+    want = child.get_end()
+    seen = []
+    step(child, lambda m: seen.append(m.get_end()))
+    np.testing.assert_allclose(seen[0], want)
+    np.testing.assert_allclose(want, (3.0, 1.0, 0.0))
+
+
+def test_a_member_of_an_owner_moved_in_the_call_then_read_is_refused_by_name():
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner, VMobject
+
+    child = VMobject(key="c").set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    Owner(CoreGroup(key="o"), child)
+    with pytest.raises(UpdaterRefused, match=r"reads the points of .*, which .* holds, after it was moved in the "
+                                             r"same call"):
+        step(child, lambda m: m.shift(C.RIGHT).get_end())
+
+
+# -- the migrated reads: a still value served, an animated one refused by name -------------------------
+
+def test_c2p_on_still_axes_is_served_in_a_step():
+    from palladion import Axes
+
+    ax, d = Axes(x_range=[0, 4, 1], y_range=[0, 4, 1]), dot("d")
+    want = ax.c2p(1.0, 2.0)
+    got = step(d, lambda m: m.move_to(ax.c2p(1.0, 2.0)))
+    assert value(got, d) == pytest.approx(tuple(want))
+
+
+def test_c2p_on_animated_axes_is_refused_by_name():
+    from palladion import Axes
+
+    ax, d = Axes(x_range=[0, 4, 1], y_range=[0, 4, 1]), dot("d")
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater .*at test_bake_callform\.py"):
+        step(d, lambda m: m.move_to(ax.c2p(1.0, 2.0)), source=_Moving(ax))
+
+
+def test_a_dashed_lines_end_on_a_still_line_is_served_in_a_step():
+    from palladion import DashedLine
+
+    line, d = DashedLine(C.LEFT, C.RIGHT), dot("d")
+    want = line.get_end()
+    assert value(step(d, lambda m: m.move_to(line.get_end())), d) == pytest.approx(tuple(want))
+
+
+def test_a_dashed_lines_end_on_a_moving_line_is_refused_by_name():
+    from palladion import DashedLine
+
+    line, d = DashedLine(C.LEFT, C.RIGHT), dot("d")
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ: the updater .*at test_bake_callform\.py"):
+        step(d, lambda m: m.move_to(line.get_end()), source=_Moving(line))
+
+
+# -- no base-derived cache hit or fill during a call (NumberLine's ends) --------------------------------
+
+def test_a_warmed_endpoint_is_not_served_from_the_cache_in_a_step():
+    from palladion import NumberLine
+    from palladion.plot import number_line as NL
+
+    line, d = NumberLine(x_range=[0, 4, 1]), dot("d")
+    line.get_end()
+    line.get_end()  # warmed: the second read is the cache's
+    hits = NL.HITS[0]
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ"):
+        step(d, lambda m: m.move_to(line.get_end()), source=_Moving(line))  # the line moves: never the base's
+    assert NL.HITS[0] == hits
+    assert value(step(d, lambda m: m.move_to(line.get_end())), d) == pytest.approx(tuple(line.get_end()))
+
+
+def test_a_nested_n2p_in_a_step_fills_no_cache():
+    from palladion import NumberLine
+    from palladion.plot import number_line as NL
+
+    line, d = NumberLine(x_range=[0, 4, 1]), dot("d")
+    want = line.n2p(1.0)
+    NL._ENDS.pop(line, None)
+    got = step(d, lambda m: m.move_to(line.n2p(line.p2n(line.n2p(1.0)))))
+    assert value(got, d) == pytest.approx(tuple(want))
+    assert line not in NL._ENDS  # nothing kept from inside the call
+
+
+def test_an_ordinary_endpoint_after_a_call_reads_and_caches_as_before():
+    from palladion import NumberLine
+    from palladion.plot import number_line as NL
+
+    line, d = NumberLine(x_range=[0, 4, 1]), dot("d")
+    step(d, lambda m: m.move_to(line.get_end()))
+    end = line.get_end()
+    hits = NL.HITS[0]
+    np.testing.assert_allclose(line.get_end(), end)
+    assert NL.HITS[0] == hits + 1
+
+
+# -- the audit: bypasses refused by name before their side effect, in a Do too -------------------------
+
+def test_a_do_that_moves_the_camera_frame_is_refused_before_it_moves():
+    from palladion.animation.do import Do
+    from palladion.timeline import Scene
+    from palladion.timeline.view import frame_of
+
+    s = Scene(fps=30)
+    frame = s.camera.frame
+    before = frame_of(s)
+    with pytest.raises(UpdaterRefused, match=r"^Do\(.*\) at test_bake_callform\.py:\d+ moves the camera's frame "
+                                             r"while it runs, which the bake does not record yet"):
+        bake.Builder(bake._Working(None)).run_do(Do(lambda: frame.move_to(C.RIGHT)))
+    assert frame_of(s) == before
+
+
+def test_a_step_that_moves_the_camera_frame_is_refused_before_it_moves():
+    from palladion.timeline import Scene
+    from palladion.timeline.view import frame_of
+
+    s, d = Scene(fps=30), dot("d")
+    frame = s.camera.frame
+    before = frame_of(s)
+    with pytest.raises(UpdaterRefused, match=r"moves the camera's frame while it runs"):
+        step(d, lambda m: frame.move_to(m.get_center()))
+    assert frame_of(s) == before
+
+
+def test_a_step_reads_a_still_camera_frame_and_a_moving_one_is_refused_by_name():
+    from palladion.timeline import Scene
+
+    s, d = Scene(fps=30), dot("d")
+    frame = s.camera.frame
+    frame.move_to((1.0, 0.5, 0.0))
+    assert value(step(d, lambda m: m.move_to(frame.get_center())), d) == pytest.approx((1.0, 0.5, 0.0))
+    g = s.__dict__["_view"]
+
+    class _CameraMoves(_Moving):
+        def __init__(self):
+            super().__init__()
+            self.moving = {id(g)}
+
+    with pytest.raises(DiagnosticError, match=r"BAKE_ANIMATED_READ"):
+        step(d, lambda m: m.move_to(frame.get_center()), source=_CameraMoves())
+
+
+@pytest.mark.parametrize("write", [lambda m: m._pts.__setitem__((0, 0), 5.0),
+                                   lambda m: m.points.__setitem__((0, 0), 12.0)], ids=["own points", "a read's"])
+def test_an_item_write_into_points_in_a_step_is_the_points_rows_refusal_before_it_writes(write):
+    d = dot("d")
+    pts = d._pts.copy()
+    with pytest.raises(DiagnosticError, match="MANIM_IDIOM"):
+        step(d, write)
+    np.testing.assert_array_equal(d._pts, pts)
+    assert d._pts.flags.writeable

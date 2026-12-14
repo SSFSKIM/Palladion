@@ -298,13 +298,15 @@ def _watching(who):
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject.stepping import CALL
 
+    symbolic = _symbolic_catches()
+
     def on_handled(code, offset, exc):
-        # the latch (M1's section 4.1): a refusal, by any guard or primitive, that the author's
-        # code catches still fails the call; SDK code's own catch of root I1's refusal (a
-        # symbolic fallback) is the SDK's, and a primitive's refusal latches as it is raised
-        # (`Call.refuse`)
+        # the latch (M1's section 4.1): a refusal, by any guard or primitive, handled in any
+        # code but the SDK's audited catches that keep the value symbolic (`_symbolic_catches`,
+        # by code identity) fails the call, the author's own catch included; a primitive's
+        # refusal latches as it is raised (`Call.refuse`)
         if threading.get_ident() == thread and isinstance(exc, (DiagnosticError, UpdaterRefused)) \
-                and _author_code(code):
+                and code not in symbolic:
             call = CALL.get()
             if call is not None and call.latched is None:
                 call.latched = exc
@@ -323,10 +325,34 @@ def _watching(who):
         mon.free_tool_id(tool)
 
 
-def _author_code(code) -> bool:
-    from .updaters import _author_file
+_SYMBOLIC: frozenset | None = None
 
-    return _author_file(code.co_filename)
+
+def _symbolic_catches() -> frozenset:
+    """The code objects (nested ones included) of the SDK's catches of root I1's refusal that a
+    step can reach and that keep the value symbolic or refuse it later by name (M1's section
+    4.1 audit): `plot._values.constant` (None: not a constant, kept an expression),
+    `GraphMethods._probe` (None, refused at the drawn map), `membership._frames` and
+    `add_as_drawn` (the refusal kept, raised where the owner is needed), and the bake's own
+    (`_context`, `_animated_reads`, `_signatures`). Every other handler of a refusal in a call
+    latches it, an SDK catch that falls back to a concrete value (`Arc.get_arc_center`'s
+    ORIGIN) included."""
+    global _SYMBOLIC
+    if _SYMBOLIC is None:
+        from palladion.mobject import membership
+        from palladion.plot import _values
+        from palladion.plot.graphing import GraphMethods
+
+        out, stack = set(), [f.__code__ for f in (_values.constant, GraphMethods._probe, membership._frames,
+                                                  membership.add_as_drawn, _context.__wrapped__,
+                                                  _animated_reads.__wrapped__, _signatures)]
+        while stack:
+            c = stack.pop()
+            if c not in out:
+                out.add(c)
+                stack.extend(k for k in c.co_consts if isinstance(k, type(c)))
+        _SYMBOLIC = frozenset(out)
+    return _SYMBOLIC
 
 
 def _author_frame(frame) -> bool:
@@ -770,6 +796,9 @@ class Builder:
         # the values are)
         self.targets = targets
         self.origin = lambda key: None  # the last call's: `(id(node), prop)` -> the updater that made it
+        # id(handle) -> (handle, {name: value}): the undrawn SDK state calls left (`_UNDRAWN`),
+        # a working value each later call starts from, as Manim's next call does
+        self.carried: dict = {}
 
     def call(self, handle, steps, frame: int) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
@@ -780,7 +809,7 @@ class Builder:
         who = [None]
         made: dict = {}  # (id(node), prop) -> the updater whose step last changed its value
         seen: dict = {}
-        with _context(self.source, lambda: _updater_name(who[0]), handle) as call:
+        with _context(self.source, lambda: _updater_name(who[0]), handle, self.carried) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -814,7 +843,7 @@ class Builder:
         """Runs `item`'s callable (a `Do`) in a call context of its own, its reads served as a
         step's; it may change Python state only (a handle's base is refused, as after the
         timeline)."""
-        with _context(self.source, item._text, None) as call:
+        with _context(self.source, item._text, None, self.carried) as call:
             _CALL.base = sys._getframe()
             try:
                 item.fn(*item.args, **item.kwargs)
@@ -830,21 +859,27 @@ class Builder:
 
 
 @contextlib.contextmanager
-def _context(source, who, handle):
+def _context(source, who, handle, carried=None):
     """One call context (`callform.Call`, set on `mobject.stepping.CALL`) around a baked call
     or a `Do`, from entry to return, refusal or exception: the source's reads, the guards, the
     concrete-use guard and the latch (`Call.check`: the first forbidden operation the call met,
     raised whether or not the author's code caught it). The SDK's own state of `handle`'s family
-    is as it was before the call, on an exception too (`_restore_sdk`)."""
+    is as it was before the call, on an exception too (`_restore_sdk`); its undrawn state
+    (`_UNDRAWN`) is `carried` from call to call, a working value, and on the handles only
+    while a call runs."""
+    from palladion.core.nodes import _STEPPING as STEPPING
     from palladion.mobject.stepping import CALL
 
     from .callform import Call
     from .updaters import _Chain
 
     _refuse_nested()
-    call = Call(source, who, _Chain())
+    call = Call(_BakesOwn(source), who, _Chain())
+    carried = {} if carried is None else carried
+    applied = _carry_in(carried)
     before = _sdk_state(handle) if handle is not None else ()
-    token = CALL.set(call)
+    frozen = _freeze_points(before)
+    token, node_token = CALL.set(call), STEPPING.set(call)
     _CALL.family = call
     try:
         try:
@@ -854,12 +889,24 @@ def _context(source, who, handle):
         except BaseException as e:
             if call.latched is not None and e is not call.latched and e.__cause__ is not call.latched:
                 _check(call, who, e)  # a refusal the author's code caught, before what it raised after
+            if isinstance(e, ValueError) and str(e) == "assignment destination is read-only":
+                from palladion.compat import idioms
+
+                try:  # an item write into a path's points (its own, or an array a read handed out)
+                    idioms.idiom("Mobject", "points")
+                except Exception as idiom:
+                    raise idiom from e
             raise
     finally:
+        for a in frozen:
+            a.setflags(write=True)
+        STEPPING.reset(node_token)
         CALL.reset(token)
         _CALL.family = None
         _STEP.fn = None
+        _carry_out(before, carried)
         written = _restore_sdk(before)  # on an exception too
+        _carry_back(applied)
     _refuse_sdk_writes(written, who)
 
 
@@ -876,9 +923,54 @@ def _check(call, who, cause=None) -> None:
     raise e
 
 
-# The SDK's undrawn state its own verbs change as Manim's do (a turn turns the sheen's direction,
-# which no frame shows while sheen is not drawn): undone after the call like the rest, not refused
+# The SDK's undrawn state its own verbs change as Manim's do (a turn turns the sheen's direction):
+# no frame draws it, since a sheen with a non-zero factor is refused as not in the package yet
+# (`StyleMixin.set_sheen`, style.py), but the author reads it (`get_sheen_direction`), so it is
+# carried from call to call as a working value (`Builder.carried`) and undone after each, not
+# refused
 _UNDRAWN = frozenset({"sheen_direction"})
+
+
+def _freeze_points(before) -> list:
+    """Makes the call's family's own point arrays (`_pts`) take no item writes while it runs,
+    as every array a read hands out in a call takes none: the ones it froze, to thaw."""
+    out = []
+    for h, _ in before:
+        a = h.__dict__.get("_pts")
+        if isinstance(a, np.ndarray) and a.flags.writeable:
+            a.setflags(write=False)
+            out.append(a)
+    return out
+
+
+def _carry_in(carried) -> list:
+    """Puts the undrawn state earlier calls left on its handles for this call: `(handle,
+    {name: value as it was})` to put back (`_carry_back`)."""
+    applied = []
+    for h, values in carried.values():
+        d = h.__dict__
+        applied.append((h, {n: d.get(n, _MISSING) for n in values}))
+        d.update(values)
+    return applied
+
+
+def _carry_out(before, carried) -> None:
+    """Keeps the undrawn state the call changed (`_UNDRAWN`) for the calls after it."""
+    for h, state in before:
+        d = h.__dict__
+        for n in _UNDRAWN:
+            if n in state and d.get(n, _MISSING) is not state[n] and n in d:
+                carried.setdefault(id(h), (h, {}))[1][n] = d[n]
+
+
+def _carry_back(applied) -> None:
+    for h, values in applied:
+        d = h.__dict__
+        for n, v in values.items():
+            if v is _MISSING:
+                d.pop(n, None)
+            else:
+                d[n] = v
 
 
 def _sdk_state(handle) -> list:
@@ -958,17 +1050,40 @@ def _before(call, changes):
             yield c, (lambda c=c: before(c.node, c.prop))
 
 
+class _BakesOwn:
+    """A call's read source, read as the bake's own, outside the node guard (`Node.base`
+    refused inside a call): it reads what the bake holds, not what the step reaches."""
+
+    def __init__(self, source):
+        self.source = source
+
+    def read(self, node, prop: str):
+        from palladion.core.nodes import _STEPPING as STEPPING
+
+        token = STEPPING.set(None)
+        try:
+            return self.source.read(node, prop)
+        finally:
+            STEPPING.reset(token)
+
+
 def _signatures(call) -> dict:
     """`(id(node), prop) -> what the call's change of it now gives` (each component a number,
     or the text of a value that varies), compared from step to step of one call to tell which
     updater made each value; a component that cannot be taken is new at every step."""
+    from palladion.core.nodes import _STEPPING as STEPPING
+
     out = {}
-    for c, s in _before(call, call.changes()):
-        try:
-            sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
-        except Exception:
-            sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
-        out[(id(c.node), c.prop)] = sig
+    token = STEPPING.set(None)  # the lowering's checks read the base until they read `Node.current`
+    try:
+        for c, s in _before(call, call.changes()):
+            try:
+                sig = tuple(x._shown() if running.varies(x) else float(x) for x in _components(c, s))
+            except Exception:
+                sig = tuple(object() for _ in range(c.node._prop(c.prop).components))
+            out[(id(c.node), c.prop)] = sig
+    finally:
+        STEPPING.reset(token)
     return out
 
 

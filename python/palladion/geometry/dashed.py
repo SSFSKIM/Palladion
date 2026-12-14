@@ -44,6 +44,7 @@ from palladion.ir import schema_fb as fb
 from palladion.ir.diagnostics import DiagnosticError
 from palladion.mobject import VMobject
 from palladion.mobject import manim_math as mm
+from palladion.mobject.stepping import CALL
 from palladion.mobject.frame import linear_of
 from palladion.mobject.values import constant, split_constant
 from palladion.mobject.vmobject import _identity
@@ -324,7 +325,8 @@ class _Dashed:
             raise ValueError(f"this {type(self).__name__}'s node.dash is a pattern of on and off lengths "
                              f"({dash.pattern}), which Manim's dash reads do not describe: they read a count "
                              "and ratio")
-        offset = constant(node.dash_offset, "a dash read")
+        # in a baked call, the frame's offset (`Node.current`); else the property as it reads
+        offset = constant(node.current("dash_offset") if CALL.get() is not None else node.dash_offset, "a dash read")
         pts = self._pts
         try:  # the path where it stands, if that is one answer
             if len(pts) and pts.dtype == object:
@@ -362,7 +364,8 @@ class _Dashed:
             return []
         node = self.node
         pieces = manim_dash_pieces(*placement)
-        c = np.array([split_constant(v)[1] for v in node.translation])
+        T = node.current("translation") if CALL.get() is not None else node.translation  # the frame's, in a call
+        c = np.array([split_constant(v)[1] for v in T])
         L = None if _identity(node) else linear_of(node).T
         return [(p if L is None else p @ L) + c for p in pieces]
 

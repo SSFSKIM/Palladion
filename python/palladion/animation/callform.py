@@ -125,6 +125,27 @@ class Call:
                                 "another clip animates before or within the bake's window; the bake records numbers "
                                 "each frame.", site)
 
+    def current(self, node, prop: str):
+        """`Node.current` inside the call: `prop` of `node` as the source serves it (`read`),
+        shaped as `Node.base` gives it."""
+        from palladion.core.nodes import Components
+
+        comps = self.read(node, prop)
+        return comps[0] if len(comps) == 1 else Components(comps)
+
+    def reached(self, node, prop: str, verb: str) -> None:
+        """A read or write of a node's property, or of its base, from inside the call: it
+        reaches the node behind the object, whose value is the compile's, not the frame's.
+        Refused by name, with the object's method where Manim has one."""
+        from . import bake
+
+        site = bake._author_site()
+        remedy = (_WRITE_REMEDY if verb == "writes" else _READ_REMEDY).get(prop)
+        self.refuse(UpdaterRefused(
+            f"{self.who()} at {_where(site) if site else 'an unknown line'} {verb} {prop} of {_node_text(node)} while "
+            "it steps, which reaches the node behind the object: the value the compile holds, not the frame's"
+            + (f". {remedy}" if remedy else ".")))
+
     def paint(self, h, name: str):
         from palladion.mobject.style import STROKE_WIDTH_UNIT
         from palladion.theme.colors import _computed
@@ -266,6 +287,15 @@ class Call:
                                    f"{name} while it steps, the value the compile holds, not the frame's. Read "
                                    "get_value() instead."))
 
+    def refuse_camera(self) -> None:
+        """A move of the camera's frame (`timeline.view.set_frame`) from inside the call."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(UpdaterRefused(f"{self.who()} at {_where(site) if site else 'an unknown line'} moves the camera's "
+                                   "frame while it runs, which the bake does not record yet; a bake records the "
+                                   "objects' own moves, turns, sizes and paint."))
+
     def refuse_members(self, h, old: list, new: list) -> None:
         from . import bake
 
@@ -277,11 +307,16 @@ class Call:
                                      "while it steps; a package has a fixed set of nodes.", site))
 
     def points(self, h) -> tuple:
-        """A path's points as the call has them in the scene's frame, `(points, (None,) * 3)` as
-        `VMobject._view` gives them: its own points, constant in its node's coordinates, under
-        the node's world transform as the source serves it, then the call's journalled edits.
-        Refused by name where a clip changes the points themselves (a warp, a trim), where they
-        are expressions, or where an owner above it was edited in the call."""
+        """A path's points as the call has them, `(points, (None,) * 3)` in the coordinates
+        `VMobject._view` gives them (its owner's, which `membership.to_scene` maps on; the
+        scene's for a path no owner holds): its own points, constant in its node's coordinates,
+        under the node's transform in that frame as the source serves it, then the call's
+        journalled edits. Refused by name where a clip changes the points themselves (a warp, a
+        trim), where they are expressions, where an owner above it was edited in the call, or
+        where a path an owner holds was moved in it (its journal is in the scene's
+        coordinates)."""
+        from palladion.mobject.membership import owner_of
+
         node = h.node
         if h._pts.dtype == object:
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, whose points are expressions, "
@@ -292,7 +327,11 @@ class Call:
         if any(ov._ops for ov in r._owner_views()):
             self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r} after an owner above it was moved "
                                        "in the same call, which the bake does not follow yet."))
-        w = self.reads.world(node)
+        owner = owner_of(h)
+        if owner is not None and r._ops:
+            self.refuse(UpdaterRefused(f"{self.who()} reads the points of {h!r}, which {owner!r} holds, after it was "
+                                       "moved in the same call, which the bake does not follow yet."))
+        w = self.reads.world(node, owner.node if owner is not None else None)
         if w is None:
             self.refuse(self._unserved(f"the points of {h!r}"))
         P = np.asarray(h._pts, dtype=float)
@@ -330,6 +369,28 @@ class Call:
             if got:
                 out.append((r._real, got))
         return out
+
+
+# the object's method that reaches what a node's property holds, where Manim has one
+_READ_REMEDY = {
+    "translation": "Read the object's get_center() instead.",
+    "fill_opacity": "Read the object's get_fill_opacity() instead.",
+    "fill_color": "Read the object's get_fill_color() instead.",
+    "stroke_opacity": "Read the object's get_stroke_opacity() instead.",
+    "stroke_color": "Read the object's get_stroke_color() instead.",
+    "stroke_width": "Read the object's get_stroke_width() instead.",
+    "z_index": "Read the object's z_index instead.",
+    "value": "Read the tracker's get_value() instead.",
+}
+_WRITE_REMEDY = {
+    "translation": "Move the object with move_to() instead.",
+    "fill_opacity": "Set it with the object's set_fill(opacity=...) instead.",
+    "fill_color": "Set it with the object's set_fill(color=...) instead.",
+    "stroke_opacity": "Set it with the object's set_stroke(opacity=...) instead.",
+    "stroke_color": "Set it with the object's set_stroke(color=...) instead.",
+    "stroke_width": "Set it with the object's set_stroke(width=...) instead.",
+    "value": "Set it with the tracker's set_value() instead.",
+}
 
 
 def _node_text(node) -> str:

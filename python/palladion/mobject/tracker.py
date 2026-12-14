@@ -104,6 +104,8 @@ class ValueTracker(Mobject):
         return self._apply(operator.pow, d_value)
 
     def __repr__(self) -> str:
+        if CALL.get() is not None:  # in a baked call: the frame's value, as the step has it
+            return f"{type(self).__name__}({self.get_value()!r})"
         return f"{type(self).__name__}({self.base!r})"
 
 

@@ -20,6 +20,7 @@ import math
 import operator
 import re
 from collections.abc import Callable, Mapping
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
@@ -34,6 +35,12 @@ P = fb.PropertyId
 # The join of each `Scene.compiling()` running now, called with (parent, child) before
 # `Node.add` links them: a transaction saves a child that enters a tree it holds.
 _JOINS: list[Callable] = []
+
+_STEPPING: ContextVar = ContextVar("palladion_node_stepping", default=None)
+"""The stepped bake's call in progress, set only by the bake, by a token, beside
+`mobject.stepping.CALL` (C3's M1, section 4.1); None outside one. Inside it a node's properties are reached through
+`Node.current`: a property read or write, and `Node.base`, reach the node behind the frame
+and are refused by name (`call.reached(node, name, verb)`). Outside, one check each."""
 
 
 class FromCurrent:
@@ -83,6 +90,8 @@ class Prop:
     def __get__(self, node, owner=None):
         if node is None:
             return self
+        if (call := _STEPPING.get()) is not None:
+            call.reached(node, self.name, "reads")
         if any(c.prop is self for c in node._clips):
             return Tracked(node, self)
         # An unset property reads as the value the evaluator gives it (UNSET);
@@ -93,6 +102,8 @@ class Prop:
         return v[0] if self.components == 1 else Components(v)
 
     def __set__(self, node, value):
+        if (call := _STEPPING.get()) is not None:
+            call.reached(node, self.name, "writes")
         node._props[self.pid] = coerce(value, self.components, f"{type(node).__name__}.{self.name}")
 
 
@@ -467,12 +478,25 @@ class Node:
 
     def base(self, prop: str):
         """The value authored for `prop` (a constant, an Expr, FROM_CURRENT), or its unset
-        value when none was: never evaluated, whatever clips animate it."""
+        value when none was: never evaluated, whatever clips animate it. Inside a stepped
+        bake's call (`_STEPPING`), refused by name: the frame's value is `current`'s."""
+        if (call := _STEPPING.get()) is not None:
+            call.reached(self, prop, "reads the base of")
         p = self._prop(prop)
         v = self._props.get(p.pid, UNSET[p.pid])
         if isinstance(v, FromCurrent):
             return v
         return v[0] if p.components == 1 else Components(v)
+
+    def current(self, prop: str):
+        """`prop` as the object has it now: inside a stepped bake's call (`_STEPPING`), the
+        frame's value as the call serves it, the call's own edits aside; outside one, `base`.
+        Read only by the SDK's state primitives and the lowering's checks (C3's M1 section
+        4.1)."""
+        call = _STEPPING.get()
+        if call is None:
+            return self.base(prop)
+        return call.current(self, prop)
 
     # -- what was authored, as stored (for the SDK: C3 reads the core through these) ----
     def stored(self, prop: str):

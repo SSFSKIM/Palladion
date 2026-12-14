@@ -231,18 +231,35 @@ def _sdk_stand_in():
     return ns["catch_then_escape"]
 
 
-def test_the_escaping_refusal_names_the_value_that_escaped_not_one_caught_before_it():
+def test_the_escaping_refusal_names_the_value_that_escaped_not_one_the_sdk_kept_symbolic():
+    from palladion.plot._values import constant
+
     d = dot("d")
-    sdk = _sdk_stand_in()
 
     def step(m):
-        m.set_x(sdk(m.get_x(), m.get_y()))  # x's read is caught inside, y's escapes
+        constant(m.get_x())  # the SDK's catch of x's refusal: not a constant, kept an expression
+        m.set_x(float(m.get_y()))  # y's escapes
 
     with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
     msg = str(e.value)
     assert "the updater step at test_bake.py:" in msg
     assert "anchor_box[1]" in msg and "anchor_box[0]" not in msg
+
+
+def test_a_catch_in_code_placed_beside_the_sdk_is_not_the_sdks_and_latches():
+    """Which catches are the SDK's is decided by code identity, not by the file a code says it
+    comes from: a function compiled under an SDK path that swallows x's refusal still fails the
+    call, naming x."""
+    d = dot("d")
+    sdk = _sdk_stand_in()
+
+    def step(m):
+        m.set_x(sdk(m.get_x(), 1.0))  # x's read is swallowed inside; nothing escapes
+
+    with pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    assert "anchor_box[0]" in str(e.value)
 
 
 def test_a_refusal_the_step_catches_fails_the_call_before_what_escapes_after():
