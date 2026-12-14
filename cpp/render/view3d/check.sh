@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# Only run the two validated native controls, never an inherited cost,
+# churn, sharded or software-executor selection.
+unset PALLADION_GPU_HANG_TESTS PALLADION_GPU_FRAME_CHURN PALLADION_GPU_PIPELINED_RATE \
+  PALLADION_GPU_NO_VALIDATION PALLADION_GPU_API_VALIDATION_ONLY PALLADION_GPU_COST \
+  MTL_DEBUG_LAYER MTL_SHADER_VALIDATION MTL_DEBUG_LAYER_ERROR_MODE
+for name in $(compgen -e); do
+  case "$name" in
+    VK_ADD_LAYER_PATH|VK_LAYER_PATH) ;;
+    GTEST_*|VK_*) unset "$name" ;;
+  esac
+done
+case "${PALLADION_GATE_HOST-}" in
+  l4) export PALLADION_BATTERY_EXECUTORS=vulkan ;;
+  mac) export PALLADION_BATTERY_EXECUTORS=metal ;;
+  *) echo "n4-view3d-pixels: expected l4 or mac" >&2; exit 2 ;;
+esac
+for test in LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards; do
+  export GTEST_FILTER="ViewControl.$test"
+  cpp/gpu/testkit/run_battery.sh "$1" "$2/$GTEST_FILTER" --gtest_repeat=1 --gtest_fail_if_no_test_selected |
+    awk -v test="$GTEST_FILTER" -v host="$PALLADION_BATTERY_EXECUTORS" '
+      /^== / { runs++; executor=$2 }
+      /^\[ +OK +\]/ && $4 == test && executor == host { ok++ }
+      { print }
+      END {
+        if (runs != 1 || ok != 1) {
+          print "n4-view3d-pixels: missing unique pass for " test " on " host
+          exit 1
+        }
+      }'
+done
