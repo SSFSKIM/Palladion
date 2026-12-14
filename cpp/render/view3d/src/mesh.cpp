@@ -2,6 +2,7 @@
 
 #include <flatbuffers/flatbuffers.h>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cmath>
@@ -84,8 +85,16 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
   const uint32_t count = smooth ? positions.size() / 3 : indices.size();
   Upload vb(device, count * (6 * sizeof(float)), label + ".vertices");
   Upload ib(device, indices.size() * sizeof(uint32_t), label + ".indices");
+  // Never read staging memory back. Bound exactly the floats being written.
+  regions::Box bounds;
+  bounds.lo.fill(std::numeric_limits<float>::max());
+  bounds.hi.fill(std::numeric_limits<float>::lowest());
   auto vertex = [&](uint32_t i, Vec3 p, Vec3 n) {
     const float v[] = {float(p[0]), float(p[1]), float(p[2]), float(n[0]), float(n[1]), float(n[2])};
+    for (int j = 0; j < 3; ++j) {
+      bounds.lo[j] = std::min(bounds.lo[j], v[j]);
+      bounds.hi[j] = std::max(bounds.hi[j], v[j]);
+    }
     std::memcpy(vb.dst + i * sizeof(v), v, sizeof(v));
   };
   if (smooth) {
@@ -105,7 +114,7 @@ std::shared_ptr<const ResidentMesh> upload(gpu::Device& device, const ir::Hash& 
       std::memcpy(ib.dst + i * sizeof(uint32_t), tri, sizeof(tri));
     }
   }
-  auto result = std::make_shared<ResidentMesh>(vb.range, ib.range, indices.size());
+  auto result = std::make_shared<ResidentMesh>(vb.range, ib.range, indices.size(), bounds);
   vb.finish();
   ib.finish();
   return result;
