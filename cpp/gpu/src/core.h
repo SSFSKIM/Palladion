@@ -311,10 +311,6 @@ struct SubmissionRec {
 
 class Core;
 
-// A backend's answer to a free (BackendImpl::free, unplaceTexture): what it was asked to free is held until teardown
-// (after a lost device, with no evidence that what it names has left the queue).
-constexpr Serial kHeldUntilTeardown = ~Serial(0);
-
 class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
@@ -331,9 +327,8 @@ public:
     }
     // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
     // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
-    // needs it and nothing was freed: the serial after whose delivery it may be asked again, or kHeldUntilTeardown
-    // (Vulkan: an image the head of a submission that does not hold it initialises, or memory under one; anything
-    // after a lost device, unless the timeline shows every submission it queued ended). Deciding and freeing are one
+    // needs it and nothing was freed: the serial after whose delivery it may be asked again (Vulkan: an image the head
+    // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
     // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
@@ -460,8 +455,6 @@ public:
     // call per completion, so a completion takes the device's lock once.
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
-    // The device is lost: every outstanding submission fails (Vulkan's lost device).
-    virtual void backendLost(const std::string& what) = 0;
     // A backend or validation error: counted against the submission this thread is making, else the recording whose
     // list this thread is recording, else every outstanding submission (and the next one if none is).
     virtual void raise(const std::string& what) = 0;

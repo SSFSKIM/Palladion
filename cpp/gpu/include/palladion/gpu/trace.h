@@ -67,9 +67,8 @@ public:
     bool complete(Serial serial = 0, bool failed = false, const std::string& what = {});
     // Completes every pending submission cleanly, in order.
     void completeAll();
-    // The device is lost: every outstanding submission fails, and the records of those submissions go (after the core
-    // has failed them, and with no lock of this device's held, as Vulkan's backend drops its lost flights).
-    void lose(const std::string& what);
+    // A device fault the driver reports outside a wait or a submission: the process ends (gpu.h, kDeviceLostExit).
+    [[noreturn]] void lose(const std::string& what);
     // A validation message raised on this thread: counted against the recording whose list this thread is recording,
     // else every outstanding submission, and the next one if none is.
     void raise(const std::string& what);
@@ -90,8 +89,7 @@ public:
     // A surface of these planes.
     std::shared_ptr<Surface> surface(std::vector<PlaneDesc> planes, std::string label);
 
-    // Every submission made, in the order made (marks are none: they reach no backend), but those a lost device failed:
-    // their records go when it is lost, as a real backend's do.
+    // Every submission made, in the order made (marks are none: they reach no backend).
     std::vector<Serial> submitted() const;
     // What submission `serial` carried, as the backend was given it (for tests that include the layer's internals).
     std::shared_ptr<const detail::SubmissionRec> submission(Serial serial) const;
@@ -108,9 +106,6 @@ public:
     std::string lastLifetimeViolation() const;
     // Native lists not yet destroyed, wherever they are held (a recording, a submission, a record this device keeps).
     uint64_t nativeListsAlive() const;
-    // Native memory freed and textures destroyed between a loss and the close: the loss rule's property (a) (gpu.h,
-    // Device::wait) says none; tests check it is zero.
-    uint64_t destroysAfterLoss() const;
     // The delivery watchdog the GPU backends always run, on from this call with `bound`: a submission made and not
     // delivered, with no delivery progress for the bound, aborts the process by name (gpu.h, "Nothing blocks without
     // bound"); and, where PALLADION_GPU_DELIVERY_LINES=1 asks, its periodic line every `every`. Once per device.

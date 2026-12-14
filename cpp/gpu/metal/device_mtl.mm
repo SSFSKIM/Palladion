@@ -137,6 +137,15 @@ FeedbackClass classifyFeedback(FeedbackDomain d, long code) {
     return {true, false, "an error of another domain"};
 }
 
+// A loss-class error ends the process on the thread that sees it (gpu.h, kDeviceLostExit); the domain and code always
+// printed.
+[[noreturn]] void metalLost(const char* name, FeedbackDomain d, long code, Serial serial, const char* detail) {
+    const char* domain = d == FeedbackDomain::Queue           ? "MTL4CommandQueueErrorDomain"
+                         : d == FeedbackDomain::CommandBuffer ? "MTLCommandBufferErrorDomain"
+                                                              : "other";
+    deviceLost("metal", name, domain, code, serial, detail);
+}
+
 // The suffix of a failure's text: when the error's feedback arrived after its commit, and that commit's GPU start and
 // end relative to the commit ("never started": no start reported), so a Timeout shows whether the system ended it
 // after seconds or at once, and whether it ever ran. A test hook's error has no feedback, and says so.
@@ -271,25 +280,8 @@ struct MtlTex {
     bool resident = false;  // in the residency set on its own (not placed in a heap, not memoryless)
 };
 
-// After a loss, a pipeline let go is not released: its objects are parked here until the backend's teardown releases
-// them (the queue may still run work that uses it).
-struct MtlPipeYard {
-    std::mutex m;
-    bool lost = false;
-    std::vector<id> parked;
-};
-
 class MtlPipe final : public Pipeline {
 public:
-    ~MtlPipe() override {
-        if (!yard) return;
-        std::lock_guard<std::mutex> l(yard->m);
-        if (!yard->lost) return;
-        if (compute) yard->parked.push_back(compute);
-        if (render) yard->parked.push_back(render);
-        if (depth) yard->parked.push_back(depth);
-    }
-    std::shared_ptr<MtlPipeYard> yard;
     const std::string& label() const override { return label_; }
     const ShaderModule& module() const override { return *module_; }
     uint32_t groupThreads() const override {
@@ -554,22 +546,8 @@ private:
         std::vector<Piece> head;
         uint32_t borrowed = 0;  // the head's first pieces: staged copies' command buffers, which ~MtlUpload gives back
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
-        bool committed = false;        // false: made after the device was lost, so never committed
     };
-    // After a loss nothing native is released or returned to a pool until teardown: a lost device's flights, kept
-    // whole (the graveyard), and what giveBack and the pipelines would give back (parked). The close waits for the
-    // queue once, up to the feedback's bound (reap), and releases all of it in one place. The graveyard is the
-    // completion thread's alone, and the close's after it is joined; `parked` is under m.
-    std::vector<Flight> graveyard;
-    std::vector<id> parked;
-    std::shared_ptr<MtlPipeYard> yard = std::make_shared<MtlPipeYard>();
-    void retire(Flight&&);   // gives a finished flight's pieces back, or keeps it in the graveyard; no lock held
-    void reap(bool wait);    // gives back the graveyard's ended flights (all of them, after a bounded wait, if `wait`)
-    void lose(const std::string& what);  // the completion thread's, on a feedback that means the device is lost
-    void abandon(Serial);                // under m
-    std::string lostWhat;  // under m, with `lost`
-    bool dropGives = false;  // under m: set by the close when a lost device's work outlived the bound (reap)
-    bool lost = false;     // under m: set as the completion thread learns of it; what is submitted after fails
+    void retire(Flight&&);   // gives a finished flight's pieces back; no lock held
     std::deque<Flight> flights;
     std::map<std::pair<Serial, uint32_t>, uint64_t> stampsDone;
     // The bracket check (src/brackets.h): each submission from its commit, with its timestamps' raw values (pass,
@@ -752,7 +730,6 @@ bool MtlBackend::init(const DeviceOptions& opt, std::string* error) {
 MtlBackend::~MtlBackend() {
     shutdown();
     @autoreleasepool {
-        reap(true);  // a lost device's flights whose work had not been seen to end
         // Serialised only when this device built a pipeline the archive it loaded lacked (with none loaded, every build
         // is a miss): each serialisation leaves a staging folder in Apple's cache that nothing reclaims (one a process,
         // the mini's PipelineCache.ASerialiseInAPrivateCacheFolderIsCounted), so an all-hit process writes nothing
@@ -770,13 +747,7 @@ MtlBackend::~MtlBackend() {
                              written ? long(errno) : err ? long(err.code) : 0L);
             }
         }
-        // Released inside this pool: their deallocation autoreleases. What a loss parked goes first, after reap's wait.
-        parked.clear();
-        {
-            std::lock_guard<std::mutex> yl(yard->m);
-            yard->parked.clear();
-            yard->lost = false;  // a pipeline that outlives the backend is released by its owner, as before
-        }
+        // Released inside this pool: their deallocation autoreleases.
         mems.clear();
         textures.clear();
         libraries.clear();
@@ -903,10 +874,6 @@ bool MtlBackend::allocateTexture(MemKind, const TextureDesc& d, Allocation& out)
 
 Serial MtlBackend::free(const Allocation& a) {
     Pool pool;
-    {
-        std::lock_guard<std::mutex> l(m);
-        if (lost) return kHeldUntilTeardown;  // after a loss nothing is released before the close
-    }
     if (a.texture) {
         std::unique_ptr<MtlTex> t;
         {
@@ -989,7 +956,6 @@ Serial MtlBackend::unplaceTexture(uint64_t id) {
     Pool pool;
     std::unique_ptr<MtlTex> t;  // released outside the lock
     std::lock_guard<std::mutex> l(m);
-    if (lost) return kHeldUntilTeardown;  // after a loss nothing is released before the close
     auto it = textures.find(id);
     if (it == textures.end()) return 0;
     t = std::move(it->second);
@@ -1118,7 +1084,6 @@ std::shared_ptr<Pipeline> MtlBackend::computePipeline(const ComputePipelineDesc&
         return nullptr;
     }
     auto p = std::make_shared<MtlPipe>();
-    p->yard = yard;
     p->module_ = d.module, p->label_ = d.label, p->compute = s;
     p->threads = MTLSizeMake(e->threads[0], e->threads[1], e->threads[2]);
     p->slots = entrySlots(*e);
@@ -1197,7 +1162,6 @@ std::shared_ptr<Pipeline> MtlBackend::renderPipeline(const RenderPipelineDesc& d
         dd.depthWriteEnabled = d.depthWrite;
     }
     auto p = std::make_shared<MtlPipe>();
-    p->yard = yard;
     p->module_ = d.module, p->label_ = d.label, p->render = s;
     p->depth = [device newDepthStencilStateWithDescriptor:dd];
     p->slots = entrySlots(*ve) | (fe != mod.entries.end() ? entrySlots(*fe) : 0u);
@@ -1250,22 +1214,9 @@ id<MTLBuffer> MtlBackend::takeChunk() {
 }
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
                           std::vector<id<MTLBuffer>>& chunks) {
-    std::vector<Piece> released;  // never committed, before a loss: released once m is let go, not reused
     std::lock_guard<std::mutex> l(m);
-    if (dropGives) return;  // the close, after a lost device's work did not signal: released by their holders, not kept
-    if (lost) {  // after a loss nothing goes back to be used again: parked until the close
-        if (a) parked.push_back(a);
-        for (Piece& p : pieces) parked.push_back(p.cmd);
-        if (t) parked.push_back(t);
-        for (id<MTLBuffer> c : chunks) parked.push_back(c);
-        return;
-    }
     if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
-        if (!p.committed) {
-            released.push_back(std::move(p));
-            continue;
-        }
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
         freeCommandBuffers.give(p.cmd);
     }
@@ -1319,10 +1270,11 @@ MtlList::~MtlList() {
         pieces.push_back({cmd, false});
     }
     // A command buffer never committed (a list refused or dropped, or a submitted list's empty piece, which submit
-    // skips) is not given back for reuse: giveBack releases it, as cpp/rhi reuses a command buffer only once committed
-    // (after a loss it is parked with the rest). When this backend reused dropped lists' ended, never committed command
-    // buffers, the next list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run
-    // 20261212-043330): the suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
+    // skips) is not given back: it is released here, before its allocator goes back, as cpp/rhi reuses a command buffer
+    // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
+    // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
+    // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
+    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
@@ -1675,17 +1627,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
     Flight f;
     f.serial = rec->serial;
     f.rec = rec;
-    {
-        // Nothing is committed to a lost device: the completion thread fails it. Whether Metal would fail a commit
-        // after a revocation is not observed; the layer makes it so by not committing.
-        std::lock_guard<std::mutex> l(m);
-        if (lost) {
-            lastSubmitted = rec->serial;
-            flights.push_back(std::move(f));
-            cv.notify_all();
-            return;
-        }
-    }
     // The head: the staged copies recorded at commit (NX3), attached in order; else the upload batch, on a compute
     // encoder of its own, and the producer barrier after it.
     bool hasHead = false;
@@ -1771,6 +1712,17 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
               std::lock_guard<std::mutex> l(fb->m);
               auto it = fb->pending.find(serial);
               if (it == fb->pending.end() || it->second.dropped) return;
+              if (NSError* e = r.error) {
+                  // A loss from any commit of the submission ends the process here, as it arrives, whatever an earlier
+                  // commit of it reported (gpu.h, kDeviceLostExit).
+                  const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
+                  const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
+                  const FeedbackDomain domain = queueErr    ? FeedbackDomain::Queue
+                                                : bufferErr ? FeedbackDomain::CommandBuffer
+                                                            : FeedbackDomain::Other;
+                  if (const FeedbackClass k = classifyFeedback(domain, long(e.code)); k.lost)
+                      metalLost(k.name, domain, long(e.code), serial, e.localizedDescription.UTF8String);
+              }
               if (NSError* e = r.error; e && it->second.error.empty()) {
                   it->second.error = e.localizedDescription.UTF8String;
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
@@ -1802,7 +1754,6 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         }
     }
     if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
-    f.committed = true;
     {
         std::lock_guard<std::mutex> l(m);
         lastSubmitted = serial;
@@ -1856,59 +1807,38 @@ void MtlBackend::complete() {
     for (;;) {
         Pool pool;
         Flight* f = nullptr;
-        bool isLost;
-        std::string why;
         {
             std::unique_lock<std::mutex> l(m);
             cv.wait(l, [&] { return stopping || !flights.empty(); });
             if (flights.empty()) return;
             f = &flights.front();
-            isLost = lost, why = lostWhat;
         }
-        reap(false);
         const Serial serial = f->serial;
-        if (isLost) {  // made after the loss (never committed), or committed as the loss was learned: failed
-            core->backendFinished(serial, true, why);
-            {
-                std::lock_guard<std::mutex> l(feedback->m);
-                feedback->pending.erase(serial);
-            }
-            Flight done;
-            {
-                std::lock_guard<std::mutex> l(m);
-                abandon(serial);
-                done = std::move(flights.front());
-                flights.pop_front();
-                doneSerial = serial;
-            }
-            retire(std::move(done));
-            cv.notify_all();
-            continue;
-        }
-        // A loss reported by any pending submission's feedback ends both waits: the queue is one, and a revoked queue
-        // may never signal the event (a revocation after the head's last commit leaves its own feedback clean). Under
-        // feedback->m; the map holds the submissions in flight.
-        const auto reportedLoss = [this]() -> const Feedback::Commits* {
-            for (const auto& [s, p] : feedback->pending)
-                if (classifyFeedback(p.domain, p.code).lost) return &p;
-            return nullptr;
+        // A loss reported by any pending submission's feedback (an injected one: the feedback handler ends the process
+        // on a real one as it arrives) ends the process here: the queue is one, and a revoked queue may never signal
+        // the event. Under feedback->m; the map holds the submissions in flight.
+        const auto endOnLoss = [this] {
+            for (const auto& [at, p] : feedback->pending)
+                if (const FeedbackClass k = classifyFeedback(p.domain, p.code); k.lost)
+                    metalLost(k.name, p.domain, p.code, at, p.error.c_str());
         };
         while (![event waitUntilSignaledValue:serial timeoutMS:100]) {
             std::lock_guard<std::mutex> l(feedback->m);
-            if (reportedLoss()) break;
+            endOnLoss();
         }
         // Its commits' feedback, up to the bound (cpp/rhi K2.g: a submission whose outcome is unknown is failed).
         // How long this wait holds the submission (and its frame's memory) after the event signalled: FeedbackHold.
         const auto signalled = std::chrono::steady_clock::now();
-        Feedback::Commits c, elsewhere;  // elsewhere: a later submission's feedback that reported a loss
+        Feedback::Commits c;
         bool late = false;
         {
             std::unique_lock<std::mutex> l(feedback->m);
             auto& p = feedback->pending[serial];
-            late = !feedback->cv.wait_for(l, kFeedbackBound,
-                                          [&] { return (p.left == 0 && !p.dropped) || reportedLoss(); });
+            late = !feedback->cv.wait_for(l, kFeedbackBound, [&] {
+                endOnLoss();
+                return p.left == 0 && !p.dropped;
+            });
             c = p;
-            if (const Feedback::Commits* x = reportedLoss()) elsewhere = *x;
             feedback->pending.erase(serial);
         }
         {
@@ -1920,13 +1850,7 @@ void MtlBackend::complete() {
         if (f->inject == Inject::Verdict)
             c.domain = FeedbackDomain::Queue, c.code = MTL4CommandQueueErrorInternal, c.injected = true,
             c.error = "injected by the test hook (testkit::Hook::FailSubmission)";
-        if (!classifyFeedback(c.domain, c.code).lost && classifyFeedback(elsewhere.domain, elsewhere.code).lost)
-            c = elsewhere;
         const FeedbackClass verdict = classifyFeedback(c.domain, c.code);
-        if (verdict.lost) {
-            lose(std::string("the Metal device was lost (") + verdict.name + ": " + c.error + ")" + errorTiming(c));
-            continue;
-        }
         std::string what;
         bool failed = false;
         if (verdict.failed || !c.error.empty())
@@ -2005,101 +1929,10 @@ void MtlBackend::complete() {
 }
 
 void MtlBackend::retire(Flight&& done) {
-    bool isLost;
-    {
-        std::lock_guard<std::mutex> l(m);
-        isLost = lost;
-    }
-    // After a loss, kept whole until teardown; before, kept while its work may still run: nothing of it is reused.
-    if (isLost || (done.committed && event.signaledValue < done.serial)) {
-        graveyard.push_back(std::move(done));
-        return;
-    }
     std::vector<id<MTLBuffer>> none;
     done.head.erase(done.head.begin(), done.head.begin() + done.borrowed);  // ~MtlUpload gives those back
     giveBack(done.headAllocator, done.head, nil, none);
     done.rec.reset();  // its lists: their allocators, command buffers, tables and chunks go back
-}
-
-void MtlBackend::reap(bool wait) {
-    if (graveyard.empty()) return;
-    // Taken off the graveyard first: retire puts a flight back on it (still running, or the device lost meanwhile),
-    // which must not grow the vector being walked.
-    std::vector<Flight> all;
-    all.swap(graveyard);
-    if (!wait) {  // after a loss nothing is given back before the close
-        bool isLost;
-        {
-            std::lock_guard<std::mutex> l(m);
-            isLost = lost;
-        }
-        for (Flight& x : all)
-            if (!isLost && event.signaledValue >= x.serial) retire(std::move(x));
-            else graveyard.push_back(std::move(x));
-        return;
-    }
-    // The close: the queue's work is waited for once, up to the feedback's bound, and every flight kept (a lost
-    // device's, or one whose work was still running) is released here, in one place, outside m, not through retire.
-    // Only a committed flight can signal: one made after the loss never reached the queue.
-    Serial last = 0;
-    for (const Flight& x : all)
-        if (x.committed) last = std::max(last, x.serial);
-    const auto until = std::chrono::steady_clock::now() + kFeedbackBound;
-    while (event.signaledValue < last && std::chrono::steady_clock::now() < until)
-        [event waitUntilSignaledValue:last timeoutMS:100];
-    size_t outlived = 0;
-    for (const Flight& x : all) outlived += x.committed && event.signaledValue < x.serial;
-    if (outlived) {
-        // Their work may still run: their command buffers, allocators, tables and chunks are released, never reset or
-        // pooled (giveBack gives nothing from here; only the close comes here, after the completion thread is joined).
-        std::fprintf(stderr,
-                     "[gpu][metal] the close waited %lld s for %zu submissions of a lost device that did not signal: "
-                     "their command buffers are released, not reused\n",
-                     (long long)kFeedbackBound.count(), outlived);
-        std::lock_guard<std::mutex> l(m);
-        dropGives = true;
-    }
-    all.clear();
-}
-
-// A failed submission's bracket entry, read no further (under m): nothing of a lost device's is given out.
-void MtlBackend::abandon(Serial serial) {
-    if (auto it = tracked.find(serial); it != tracked.end()) {
-        it->second.passes.clear(), it->second.values.clear();
-        it->second.sub.complete = true, it->second.settled = true;
-    }
-    settleBrackets();
-}
-
-// A feedback whose error ends the device (classifyFeedback): as Vulkan's VK_ERROR_DEVICE_LOST (device_vk.cpp). From
-// here every submission fails without being committed. The flights outstanding leave together and the core fails
-// every one of them at once (backendLost): nothing waits for a feedback that may never come, so the delivery watchdog
-// has nothing to end. Their command buffers are given back only once the shared event shows their work ended (the
-// graveyard): an injected loss's work still runs. A close after a real loss waits once, up to kFeedbackBound, for work
-// that may never signal, then releases the graveyard's command buffers whether or not the event signalled: right for a
-// revoked queue, and it rests on the classification taking only those three codes as a loss. Not observed by us: a
-// real revocation, whether Metal fails a commit made after one, and whether the shared event signals on a revoked
-// queue.
-void MtlBackend::lose(const std::string& what) {
-    std::deque<Flight> gone;
-    {
-        std::lock_guard<std::mutex> l(m);
-        lost = true, lostWhat = what;
-        doneSerial = lastSubmitted;
-        {
-            std::lock_guard<std::mutex> yl(yard->m);
-            yard->lost = true;
-        }
-        gone.swap(flights);
-        for (const Flight& x : gone) abandon(x.serial);
-    }
-    {
-        std::lock_guard<std::mutex> l(feedback->m);
-        for (const Flight& x : gone) feedback->pending.erase(x.serial);
-    }
-    core->backendLost(what);
-    for (Flight& x : gone) retire(std::move(x));
-    cv.notify_all();
 }
 
 void MtlBackend::watch() {

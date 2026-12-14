@@ -1155,7 +1155,6 @@ public:
 
     void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs, uint64_t gpuEndNs,
                          uint64_t hostEndNs) override;
-    void backendLost(const std::string& what) override;
     void raise(const std::string& what) override;
     std::shared_ptr<Surface> makeSurface(std::vector<PlaneDesc>, std::string label) override;
     std::span<std::byte> slotBytes(Recording&, uint32_t slot) override;
@@ -1177,7 +1176,7 @@ public:
         uint64_t placed = 0;                 // a placed texture object (a kept image)
         TableIndex entry = kNoTableIndex;    // a resident texture's table entry
         // The backend still held it when last asked (BackendImpl::free): not asked again before this serial is
-        // delivered (kHeldUntilTeardown: not before the device closes). 0: free it at the next step.
+        // delivered. 0: free it at the next step.
         Serial after = 0;
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
@@ -1205,25 +1204,16 @@ public:
     void freeAlloc(const Allocation& a) { retire({a}); }
     bool freesHere() const { return role() == Role::Other && framesInFlight_ == 0; }
     // The backend calls, in order: objects, entries, then memory. Each entry comes back, in order, with what the
-    // backend still holds of it and its `after` (0: all of it freed). After a loss nothing is asked: all of it comes
-    // back held until teardown.
+    // backend still holds of it and its `after` (0: all of it freed).
     std::vector<Retired> freeNow(const std::vector<Retired>& rs);
     bool takeable(const Retired& r) const { return r.after <= delivered_; }  // under the lock
     // Under the lock: an entry the backend held whose serial has been delivered (the step frees it now, idle or not).
     // Set by the delivery that reaches heldNext_ and by keepHeld for an answer already due; the step clears it as it
     // takes the list.
     bool dueHeld_ = false;
-    bool dueHeldLocked() const { return dueHeld_ && !lost_.load(); }  // nothing is freed after a loss
+    bool dueHeldLocked() const { return dueHeld_; }
     // Under the lock: a chunk of `root`'s pool the backend still holds, which can come back.
     bool heldChunkLocked(const BudgetImpl* root) const;
-    // After a loss, nothing native is freed or returned to a pool for reuse until teardown (gpu.h, Device::wait):
-    // what is let go is parked on the retire list, held until teardown. Set under the lock before backendLost pumps.
-    std::atomic<bool> lost_{false};
-    static constexpr const char* kLostAnswer = "the device was lost";
-    void park(Retired r) {  // under the lock
-        r.after = kHeldUntilTeardown;
-        retired_.push_back(r);
-    }
     void notePressure() {
         pressure_ = true;
         reclaimCv_.notify_all();
@@ -1460,7 +1450,6 @@ uint64_t BudgetImpl::roomEpoch() const {
 void BudgetImpl::whenRoom(uint64_t since, std::function<void()> fn) {
     DeviceLock l(dev_->m_);
     if (dev_->m_.closing()) dev_->m_.defer(std::move(fn));  // discarded: a closing device calls no waiter
-    else if (dev_->lost_.load()) dev_->m_.defer(std::move(fn));  // lost: at once (its admission says never)
     else if (epochLocked() == since) room_.push_back(std::move(fn)), ++root()->waitersInTree_;
     else dev_->m_.defer(std::move(fn));  // room came back since the refusal: called once this call unlocks
 }
@@ -1644,7 +1633,7 @@ std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
 
 std::span<std::byte> FrameImpl::streamOnce(uint32_t key, uint64_t bytes, Growth* need) {
     DeviceLock l(dev_->m_);
-    if (released_ || dev_->lost_.load()) return {};  // a lost device gives no stream memory
+    if (released_) return {};
     auto it = streams.find(key);
     Block* cur = it == streams.end() ? nullptr : it->second;
     // The current region when it is large enough; else a new one. A region no recording holds moves (it is
@@ -2886,7 +2875,7 @@ DeviceImpl::~DeviceImpl() {
     for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) {
         for (const auto& c : b->pool.idle.takeAll()) all.push_back({c.alloc});
     }
-    freeNow(all);  // after a loss this frees nothing: the backend destroys what it holds at its own teardown
+    freeNow(all);  // after wait(mark()): nothing is held by a submission any more
     // The core's state goes now: what the backend reports from here (a validation layer's findings at its own close)
     // reaches no core.
     backend_->core = nullptr;
@@ -2943,14 +2932,6 @@ bool DeviceImpl::makeChunk(const Growth& g) {
 
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
     if (!a.id) return;
-    if (lost_.load()) {  // not lent again: parked with the images kept in it, still the pool's
-        std::vector<Retired> images;
-        retireImagesOf(a.id, images);
-        for (const Retired& i : images) park(i);
-        Retired c{a};
-        c.pool = root;
-        return park(c);
-    }
     root->pool.idle.push(a, fresh);
     if (idleLocked()) reclaimCv_.notify_all();
 }
@@ -3014,11 +2995,6 @@ bool DeviceImpl::takeStaging(uint64_t size, Allocation& out) {
 
 void DeviceImpl::giveStaging(const Allocation& a) {
     if (!a.id) return;
-    if (lost_.load()) {  // not handed out again: parked, still held
-        Retired x{a};
-        x.staging = true;
-        return park(x);
-    }
     spare_.emplace(std::make_pair(int(MemKind::Staging), a.bytes), a);
     stagingIdle_ += a.bytes;
     if (idleLocked()) reclaimCv_.notify_all();
@@ -3028,7 +3004,6 @@ void DeviceImpl::giveStaging(const Allocation& a) {
 
 void DeviceImpl::retire(Retired r) {
     if (!r.alloc.id && !r.placed && r.entry == kNoTableIndex) return;
-    if (lost_.load()) return park(r);
     // At an idle point an owner's drop is freed at once, but once its hold of the lock is released (a freeing driver call
     // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
     // kept below and freed by the destructor.
@@ -3054,10 +3029,6 @@ void DeviceImpl::retire(Retired r) {
 std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>& rs) {
     RoleScope role_(Role::Reclaiming);
     std::vector<Retired> left = rs;  // each one's parts the backend still holds
-    if (lost_.load()) {
-        for (Retired& r : left) r.after = kHeldUntilTeardown;
-        return left;
-    }
     for (Retired& r : left) r.after = 0;  // asked again now: only this answer counts
     for (Retired& r : left)
         if (r.placed) {
@@ -3081,7 +3052,6 @@ bool DeviceImpl::heldChunkLocked(const BudgetImpl* root) const { return root->po
 // Under the lock: what the backend still held goes back on the retire list, asked again once its `after` is delivered.
 void DeviceImpl::keepHeld(const Retired& r) {
     retired_.push_back(r);
-    if (r.after == kHeldUntilTeardown) return;
     if (r.pool) ++r.pool->pool.backendHeld;
     if (r.after <= delivered_) {  // already due: the step frees it, idle or not
         dueHeld_ = true;
@@ -3091,7 +3061,6 @@ void DeviceImpl::keepHeld(const Retired& r) {
 }
 
 bool DeviceImpl::reclaimWorkLocked() const {
-    if (lost_.load()) return false;  // nothing is freed after a loss
     if (pressure_) return true;
     for (const Retired& r : retired_)
         if (takeable(r)) return true;
@@ -3115,18 +3084,13 @@ void DeviceImpl::reclaimStep(bool idle) {
         DeviceLock l(m_);
         const bool pressure = std::exchange(pressure_, false);
         idle = idle && idleLocked();
-        if (lost_.load()) {  // nothing is freed after a loss: what is let go stays parked until teardown
-            ++reclaimRuns_;
-            if (idle) idleStepDone_ = true;
-            return;
-        }
         // What the backend still holds stays (Retired::after) until its serial is delivered: one pass, which also finds
         // the next serial a held entry waits for (the delivery that reaches it marks the list due again).
         std::vector<Retired> stay;
         heldNext_ = 0, dueHeld_ = false;
         for (Retired& r : retired_) {
             if (!takeable(r)) {
-                if (r.after != kHeldUntilTeardown && (!heldNext_ || r.after < heldNext_)) heldNext_ = r.after;
+                if (!heldNext_ || r.after < heldNext_) heldNext_ = r.after;
                 stay.push_back(r);
                 continue;
             }
@@ -3342,12 +3306,6 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         out.what = foreign(budget);
         return out;
     }
-    if (lost_.load()) {  // a lost device admits nothing, and nothing will come back to wait for
-        Admission out;
-        out.never = true;
-        out.what = kLostAnswer;
-        return out;
-    }
     inst.admissions.fetch_add(1, std::memory_order_relaxed);
     auto counted = [](Admission a) {
         if (!a.frame && !a.never) inst.admissionsWaited.fetch_add(1, std::memory_order_relaxed);
@@ -3368,7 +3326,6 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
                        memKindName(need.kind);
             out.never = b->epochLocked() == since && !canComeBack(b);
-            if (lost_.load()) out.never = true, out.what = kLostAnswer;
             return counted(out);
         }
     }
@@ -3378,10 +3335,8 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
 // device then is a wait, not a refusal for good.
 bool DeviceImpl::canComeBack(BudgetImpl* b) const {
     if (b->root()->usedLocked() != 0 || !spare_.empty() || freesInProgress_) return true;
-    // What the reclaim step can free, and what the backend still holds until a submission ends (not what it holds
-    // until the device closes).
-    for (const Retired& r : retired_)
-        if (r.after != kHeldUntilTeardown) return true;
+    // What the reclaim step can free, and what the backend still holds until a submission ends.
+    if (!retired_.empty()) return true;
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
         if (!x->pool.idle.empty()) return true;
     return false;
@@ -3391,11 +3346,6 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
     DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked();
-    if (lost_.load()) {  // re-checked on every attempt: a loss while a chunk was made outside the lock lends nothing
-        out.never = true;
-        out.what = kLostAnswer;
-        return out;
-    }
     // Each kind is one chunk of the frame pool, of the part's size class (core.h, framepool), which the budget charges.
     const uint64_t parts[4] = {r.scratch ? framepool::chunkSize(r.scratch) : 0, r.stream ? framepool::chunkSize(r.stream) : 0,
                                r.readback ? framepool::chunkSize(r.readback) : 0,
@@ -3533,8 +3483,6 @@ std::shared_ptr<Recording> DeviceImpl::recordOnce(const std::shared_ptr<Frame>& 
             refuse(validate(g, labels));
         } else if (!r->frame || r->frame->released_) {
             refuse("the frame is released");
-        } else if (lost_.load()) {  // re-checked on a growth's retry too
-            refuse(kLostAnswer);
         } else {
             r->frame->recs_[r->id_] = r;
             r->segs.resize(g.segments.size());
@@ -4477,11 +4425,6 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
             r->refusal_ = foreign(budget);
             return r;
         }
-        if (lost_.load()) {
-            r->state_ = RangeState::Refused;
-            r->refusal_ = kLostAnswer;
-            return r;
-        }
         if (bytes == 0) {  // the budget would charge nothing for the device's smallest allocation
             r->state_ = RangeState::Refused;
             r->refusal_ = "range '" + r->label_ + "' has no bytes";
@@ -4500,13 +4443,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
     Allocation a;
     const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
     DeviceLock l(m_);
-    if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
-        retire({a});
-        b->credit(size);
-        r->charged = 0;
-        r->state_ = RangeState::Refused;
-        r->refusal_ = kLostAnswer;
-    } else if (ok) {
+    if (ok) {
         r->alloc = a;
     } else {
         notePressure();
@@ -4533,11 +4470,6 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
             r->refusal_ = foreign(budget);
             return r;
         }
-        if (lost_.load()) {
-            r->state_ = RangeState::Refused;
-            r->refusal_ = kLostAnswer;
-            return r;
-        }
         if (bytes == 0) {  // a texture of no texels: the budget would charge nothing for what the device allocates
             r->state_ = RangeState::Refused;
             r->refusal_ = "texture '" + r->label_ + "' has no bytes";
@@ -4556,13 +4488,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     const bool ok = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
     const TableIndex index = ok ? backend_->tableEntry(a) : kNoTableIndex;
     DeviceLock l(m_);
-    if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
-        retire({a, 0, index});
-        b->credit(size);
-        r->charged = 0;
-        r->state_ = RangeState::Refused;
-        r->refusal_ = kLostAnswer;
-    } else if (ok) {
+    if (ok) {
         r->alloc = a;
         r->index_ = index;
     } else {
@@ -4584,7 +4510,6 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         DeviceLock l(m_);
         // Another device's range: nothing to stage (its commit returns false), and no memory of this device's.
         if (!r || r->dev_ != this || r->state_ != RangeState::Allocated) return s;
-        if (lost_.load()) return s;  // a lost device stages nothing: no bytes, and the range stays Allocated
         // The budget counts the copy's bytes; the pool's memory is of a few sizes (stagingClass), its rounding no budget's.
         size = stagingClass(r->bytes_);
         const uint64_t charge = alignUp(r->bytes_);
@@ -4599,15 +4524,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     Deferred d;
     {
         DeviceLock l(m_);
-        if (ok && lost_.load()) {  // lost while it was made: parked, not lent, and the charge settled
-            a.kind = MemKind::Staging;
-            stagingHeld_ += size, ++stagingMade_;
-            Retired x{a};
-            x.staging = true;
-            park(x);
-            resident_->credit(s->charged);
-            s->charged = 0;
-        } else if (ok) {
+        if (ok) {
             a.kind = MemKind::Staging;
             s->alloc = a;
             stagingHeld_ += size, ++stagingMade_;
@@ -4669,12 +4586,12 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
         made.push_back(a);
     }
     DeviceLock l(m_);
-    if (made.size() != p->comps_.size() || lost_.load()) {
-        for (const Allocation& a : made) freeAlloc(a);  // parked after a loss
-        if (!lost_.load()) notePressure();
+    if (made.size() != p->comps_.size()) {
+        for (const Allocation& a : made) freeAlloc(a);
+        notePressure();
         b->credit(total);
         p->state_ = ProductState::Refused;
-        p->refusal_ = lost_.load() ? kLostAnswer : "refused by the device";
+        p->refusal_ = "refused by the device";
         return p;
     }
     for (size_t i = 0; i < made.size(); ++i) {
@@ -4698,11 +4615,6 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
     if (!b) {
         p->state_ = ProductState::Refused;
         p->refusal_ = foreign(budget);
-        return false;
-    }
-    if (lost_.load()) {
-        p->state_ = ProductState::Refused;
-        p->refusal_ = kLostAnswer;
         return false;
     }
     // A component of no bytes: the budget would charge nothing for the device's smallest allocation (256 bytes).
@@ -4818,25 +4730,6 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         if (failed || !what.empty()) countAgainst(*it->second, what);
     }
     parkAt(ParkPoint::Finished);  // testing: another deliverer may take this delivery in the gap
-    pump();
-}
-
-void DeviceImpl::backendLost(const std::string& what) {
-    RoleScope role_(Role::Delivering);
-    {
-        DeviceLock l(m_);
-        // Before the pump: what its deliveries let go is parked. On the first loss every waiter for room already
-        // registered is woken (run as this hold unlocks): nothing it waits for can come back, and its retry answers lost.
-        if (!lost_.exchange(true))
-            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
-        ++errors_;
-        for (auto& [serial, s] : subs_) {
-            if (s->rec->mark) continue;
-            s->finished = true;
-            s->failed = true;
-            countAgainst(*s, what, false);
-        }
-    }
     pump();
 }
 
