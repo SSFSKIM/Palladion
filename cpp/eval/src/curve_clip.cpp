@@ -265,21 +265,30 @@ bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, 
   return r.size() == 1 && r[0].closes;
 }
 
-/// Whether the straight chord from local `a` to local `b`, imaged through `m`, can reach the frame:
-/// false where both images lie on one edge of the box of half extents `half` or beyond it (within
-/// 2^-20 of the half extent, for a cut's rounding). The box is at least the frame plus twice the
-/// stroke's reach on each axis (curve_clip_half_extents), so such a chord's stroke, joins and
-/// antialiasing included, stays at least half a frame off it. A NaN image, or a box that is not
-/// finite on an axis, leaves it able to on that axis.
-bool chord_may_show(const Affine& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
-                    const std::array<double, 2>& half) {
-  const double ia[2] = {m.x(a[0], a[1]), m.y(a[0], a[1])}, ib[2] = {m.x(b[0], b[1]), m.y(b[0], b[1])};
+/// Whether the straight chord the stroker would close from local `a` to local `b` stays off the
+/// frame at a draw that writes each point less `q0` narrowed to float32 and places it through `m`
+/// re-based about q0 (its linear part, its translation m(q0)): both narrowed ends' images lie
+/// beyond `beyond` on one side of one axis, each by more than 2^-20 of the magnitudes its placement
+/// sums (the float32 arithmetic that places it and the narrowing of the transform's entries, with
+/// a margin). The caller's `beyond` is the frame's half plus the stroke's reach plus a quarter of
+/// the frame or more, so the chord's stroke, joins and antialiasing included, stays that quarter
+/// off it. False where an end less q0 does not hold in float32, an image is not finite, or `beyond`
+/// is not finite on an axis (nothing is beyond it there).
+bool chord_stays_off(const Affine& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                     const std::array<double, 2>& q0, const std::array<double, 2>& beyond) {
+  const double ax = a[0] - q0[0], ay = a[1] - q0[1], bx = b[0] - q0[0], by = b[1] - q0[1];
+  if (!f32(ax, ay) || !f32(bx, by)) return false;
+  const double na[2] = {double(float(ax)), double(float(ay))}, nb[2] = {double(float(bx)), double(float(by))};
+  const double lin[2][2] = {{m.a, m.c}, {m.b, m.d}}, t[2] = {m.x(q0[0], q0[1]), m.y(q0[0], q0[1])};
   for (int k = 0; k < 2; ++k) {
-    const double t = half[k] * (1 - 0x1p-20);
-    if (!std::isfinite(t)) continue;
-    if ((ia[k] >= t && ib[k] >= t) || (ia[k] <= -t && ib[k] <= -t)) return false;
+    if (!std::isfinite(beyond[k])) continue;
+    const double xa = lin[k][0] * na[0], ya = lin[k][1] * na[1], xb = lin[k][0] * nb[0], yb = lin[k][1] * nb[1];
+    const double ia = xa + ya + t[k], ib = xb + yb + t[k];
+    const double ta = beyond[k] + 0x1p-20 * (std::abs(xa) + std::abs(ya) + std::abs(t[k])) + 0x1p-140;
+    const double tb = beyond[k] + 0x1p-20 * (std::abs(xb) + std::abs(yb) + std::abs(t[k])) + 0x1p-140;
+    if ((ia >= ta && ib >= tb) || (ia <= -ta && ib <= -tb)) return true;
   }
-  return true;
+  return false;
 }
 
 /// The stroker's closure of the subpath of `path` from point `sub` to point `end` (exclusive) as the
@@ -537,8 +546,10 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     // The run the closed form ends with, where the closing makes it (SeamClosing::run_tested): its
     // start (the closing piece's, where that starts a run, else the open form's last run's) and its
     // end (the first run's, where it is joined to it, else the closing piece's). Where the stroker
-    // closes it, it would draw a chord between two cuts on the box: where that chord can reach the
-    // frame (chord_may_show), the subpath is written open.
+    // closes it, it would draw a chord between its ends: unless that chord stays off the frame as
+    // the plain draw places it (chord_stays_off: beyond three quarters of the box, which is the
+    // frame's half plus the reach plus a quarter frame or more, curve_clip_half_extents), the
+    // subpath is written open.
     const SeamClosing sc = seam_closing(r);
     if (sc.run_tested()) {
       const auto at = [&](std::size_t k) { return std::array<double, 2>{out->points[2 * k], out->points[2 * k + 1]}; };
@@ -550,7 +561,7 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
       } else {
         r.closed_run1 = r.closing1;
       }
-      r.closed_run_tested = chord_may_show(m, r.closed_run0, r.closed_run1, half);
+      r.closed_run_tested = !chord_stays_off(m, r.closed_run0, r.closed_run1, {0, 0}, {0.75 * half[0], 0.75 * half[1]});
       if (r.joined && r.closed_run_tested && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0}))
         r.joined = false;
     }
@@ -628,8 +639,39 @@ EvaluatedPath recut_seams(const EvaluatedPath& cut, std::span<const CutSeam> sea
 }
 
 bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const std::array<double, 2>& q0) {
-  return ends_close(s.first, s.last, scene_map, q0) &&
-         !(s.closed_run_tested && ends_close(s.closed_run0, s.closed_run1, scene_map, q0));
+  return ends_close(s.first, s.last, scene_map, q0);
+}
+
+bool rebased_seam_shows_chord(const EvaluatedPath& cut, const CutSeam& s, const Mat4& world,
+                              const std::array<double, 2>& box, const std::array<double, 2>& beyond,
+                              const curve::Affine& scene_map, const std::array<double, 2>& q0) {
+  const SeamClosing c = seam_closing(s);
+  if (!c.run_tested()) return false;
+  // The seam's closed form, from its form as written; then its tested run: the joined run, which
+  // the weld moves to the front, else the last run with the closing piece after it.
+  const auto b = std::ptrdiff_t(s.begin), e = std::ptrdiff_t(s.end);
+  std::vector<std::uint8_t> v(cut.verbs.begin() + b, cut.verbs.begin() + e);
+  std::vector<double> q(cut.points.begin() + 2 * b, cut.points.begin() + 2 * e);
+  if (!s.joined) close_seam(v, q, 0, s);
+  std::size_t from = c.welded ? 0 : c.last_run, to = v.size();
+  if (c.welded)
+    for (to = 1; to < v.size() && v[to] != std::uint8_t(S::PathVerb::MoveTo);) ++to;
+  EvaluatedPath run;
+  run.verbs.assign(v.begin() + std::ptrdiff_t(from), v.begin() + std::ptrdiff_t(to));
+  run.points.assign(q.begin() + std::ptrdiff_t(2 * from), q.begin() + std::ptrdiff_t(2 * to));
+  // The view cut decides each segment alone and each subpath apart, so what it leaves of this run is
+  // what it leaves of it within the closed form; the stroker tests each run it leaves by its ends.
+  const EvaluatedPath left = view_cut(run, world, box, ViewCut::Stroke);
+  const Affine m(world);
+  const auto at = [&](std::size_t k) { return std::array<double, 2>{left.points[2 * k], left.points[2 * k + 1]}; };
+  for (std::size_t k = 1, start = 0; k <= left.verbs.size(); ++k) {
+    if (k < left.verbs.size() && left.verbs[k] != std::uint8_t(S::PathVerb::MoveTo)) continue;
+    if (k - start >= 3 && ends_close(at(start), at(k - 1), scene_map, q0) &&
+        !chord_stays_off(m, at(start), at(k - 1), q0, beyond))
+      return true;
+    start = k;
+  }
+  return false;
 }
 
 static_assert(sizeof(CutSeam) == 128, "same_seams compares every field of CutSeam: add a new one there");

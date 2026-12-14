@@ -1569,15 +1569,23 @@ bool stroker_closes_chord(const Mat4& m, const std::array<double, 2>& a, const s
 }
 
 /// Whether the clip's guard takes the stroker's test on a closed run from local `a` to local `b`
-/// under `m` (curve_clip.h, the closure): unless both ends' images lie on one edge of the box `half`
-/// or beyond it, to 2^-20 of its half extent, where the chord between them stays off the frame.
+/// under `m` (curve_clip.h, the closure): unless both ends, narrowed to float32 and imaged through
+/// `m`, lie beyond three quarters of the box `half` on one side of one axis, each by more than
+/// 2^-20 of the magnitudes its image sums, where the chord between them stays off the frame.
 bool guard_tests_run(const Mat4& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
                      const std::array<double, 2>& half) {
-  const double ia[2] = {m[0] * a[0] + m[4] * a[1] + m[12], m[1] * a[0] + m[5] * a[1] + m[13]};
-  const double ib[2] = {m[0] * b[0] + m[4] * b[1] + m[12], m[1] * b[0] + m[5] * b[1] + m[13]};
+  for (double v : {a[0], a[1], b[0], b[1]})
+    if (!std::isfinite(float(v))) return true;
+  const double na[2] = {float(a[0]), float(a[1])}, nb[2] = {float(b[0]), float(b[1])};
   for (int k = 0; k < 2; ++k) {
-    const double t = half[k] * (1 - 0x1p-20);
-    if (std::isfinite(t) && ((ia[k] >= t && ib[k] >= t) || (ia[k] <= -t && ib[k] <= -t))) return false;
+    const double edge = 0.75 * half[std::size_t(k)];
+    if (!std::isfinite(edge)) continue;
+    const double r0 = m[std::size_t(k)], r1 = m[std::size_t(4 + k)], t = m[std::size_t(12 + k)];
+    const auto beyond = [&](const double* n, double side) {
+      const double x = r0 * n[0], y = r1 * n[1];
+      return side * (x + y + t) >= edge + 0x1p-20 * (std::abs(x) + std::abs(y) + std::abs(t)) + 0x1p-140;
+    };
+    if ((beyond(na, 1) && beyond(nb, 1)) || (beyond(na, -1) && beyond(nb, -1))) return false;
   }
   return true;
 }
@@ -1796,7 +1804,8 @@ void Sweep::run(const std::array<double, 2>& half, const std::string& size) {
             want = closed_form(*out, *C, c0 == 0, c1 == 0);
             // One run of three points (an end in the box): where the stroker closes its ends, two
             // cuts, and the chord between them can reach the frame, the clip writes the authored
-            // piece alone (curve_clip.h, the closure). Two cuts on one edge of the box keep it.
+            // piece alone (curve_clip.h, the closure). Two cuts on one edge of the box keep it,
+            // unless narrowing moves one off it (guard_tests_run).
             if (!out->verbs.empty() && !C->verbs.empty() && (c0 == 0 || c1 == 0)) {
               const std::array<double, 2> e0 = c0 == 0 ? std::array<double, 2>{C->points[0], C->points[1]}
                                                        : std::array<double, 2>{out->points[0], out->points[1]};
@@ -2845,7 +2854,7 @@ TEST(CurveClip, TheClosureGatePassesEverySubpathTheStrokerCanClose) {
             if (closes && seams.size() == 1) {
               // Written closed unless the run its closed form ends with (from the f side, three
               // points or more: the closed form's run from closed_run0 to closed_run1) closes too and
-              // its ends do not both lie on one edge of the box (the guard, curve_clip.h).
+              // its chord can reach the frame (the guard, curve_clip.h; guard_tests_run).
               const CutSeam& r = seams[0];
               const EvaluatedPath whole = recut_seams(*drawn, seams, {true});
               bool found = false;
@@ -2924,6 +2933,36 @@ bool segment_meets_box(const std::array<double, 2>& a, const std::array<double, 
   return t0 <= t1;
 }
 
+/// The first chord the stroker closes in re-based stroke draw `d` (decide_rebase's) that meets the
+/// box of half extents `h` about the frame's centre, described; empty where none does (or nothing
+/// is written). Each subpath is closed or not through the draw's scene map (`to_scene` composed with
+/// T(q0), narrowed, as the writer composes it), and its chord placed through `world` composed with
+/// T(q0), in double, on the points as written (narrowed, less q0).
+std::string rebased_chord_meeting(const RebaseDecision::Draw& d, const std::array<double, 6>& world,
+                                  const std::array<double, 6>& to_scene, double h) {
+  if (d.part != RebaseDecision::Part::Written) return {};
+  const std::array<double, 6> s = rebased_affine(to_scene, d.q0), w = rebased_affine(world, d.q0);
+  const curve::Affine map{float(s[0]), float(s[1]), float(s[2]), float(s[3]), float(s[4]), float(s[5])};
+  std::vector<curve::Verb> v(d.points.verbs.size());
+  std::vector<curve::Point> q(d.points.points.size());
+  for (std::size_t k = 0; k < v.size(); ++k) v[k] = curve::Verb(d.points.verbs[k]);
+  for (std::size_t k = 0; k < q.size(); ++k) q[k] = {d.points.points[k].x(), d.points.points[k].y()};
+  const auto image = [&](std::size_t k) {
+    const double x = q[k].x, y = q[k].y;
+    return std::array<double, 2>{w[0] * x + w[2] * y + w[4], w[1] * x + w[3] * y + w[5]};
+  };
+  for (const curve::SubpathClosure& r : curve::stroker_closures(curve::Path::from(v, q), map)) {
+    if (!r.closes) continue;
+    const std::array<double, 2> a = image(r.last), b = image(r.first);
+    if (!segment_meets_box(a, b, h)) continue;
+    char out[160];
+    std::snprintf(out, sizeof out, "a chord through the frame, from (%.9g, %.9g) to (%.9g, %.9g)", a[0], a[1], b[0],
+                  b[1]);
+    return out;
+  }
+  return {};
+}
+
 TEST(CurveClip, AJoinedRunTheStrokerWouldCloseIsNotWritten) {
   // The final review's case: a frame 4 across at a world scale of 1024, its scene 32768 and 131072
   // out, where the stroker's relative term passes ends a quarter unit apart in x and a whole one in
@@ -2966,7 +3005,18 @@ TEST(CurveClip, AJoinedRunTheStrokerWouldCloseIsNotWritten) {
   }
   ASSERT_EQ(seams.size(), 1u);
   EXPECT_FALSE(seams[0].joined);
-  EXPECT_FALSE(rebased_seam_closes(seams[0], to_scene, {0, 0}));
+  // Past the switch, re-based about the frame's centre: no chord the stroker closes meets the frame.
+  RebaseInput in;
+  in.world = affine2(m);
+  in.to_scene = affine2(lifted);
+  in.path = cut.get();
+  in.bounds = bounds_of(*cut);
+  in.seams = seams;
+  in.stroke = true;
+  in.frame_size = {4, 4};
+  in.form = RebaseForm::Rebased;
+  const RebaseDecision d = decide_rebase(in);
+  EXPECT_EQ(rebased_chord_meeting(d.stroke, in.world, in.to_scene, 2), "");
 }
 
 TEST(CurveClip, AJoinedRunWhoseChordStaysOffTheFrameIsWritten) {
@@ -3022,7 +3072,122 @@ TEST(CurveClip, AJoinedRunWhoseChordStaysOffTheFrameIsWritten) {
       // Half a frame and more beyond what the stroke can reach (the chord lies along the top edge).
       EXPECT_GE(std::min(last[1], first[1]) - reach - frame[1] / 2, frame[1] / 2);
     }
+    // Past the switch: what the view cut leaves of the run, where anything, keeps its chord off the
+    // frame too (with a reach of 300, a run whose ends lie on the stroke's box's top edge).
+    RebaseInput in;
+    in.world = affine2(m);
+    in.to_scene = affine2(lifted);
+    in.path = cut.get();
+    in.bounds = bounds_of(*cut);
+    in.seams = seams;
+    in.stroke = true;
+    in.reach = reach;
+    in.frame_size = frame;
+    in.form = RebaseForm::Rebased;
+    const RebaseDecision d = decide_rebase(in);
+    EXPECT_EQ(rebased_chord_meeting(d.stroke, in.world, in.to_scene, frame[1] / 2 + reach), "");
+    if (reach > 0) {
+      ASSERT_EQ(d.stroke.part, RebaseDecision::Part::Written);
+      EXPECT_EQ(std::count(d.stroke.points.verbs.begin(), d.stroke.points.verbs.end(), std::uint8_t(V::MoveTo)), 1);
+    }
   }
+}
+
+TEST(CurveClip, ANarrowedRunEndOnTheFrameIsTested) {
+  // The medium read's second case: a frame F = 2^-23 across, the plot at local y 256 placed 256
+  // down (its world, and so its scene map, translate y by -256, no zoom). The loop (-2, -128) ->
+  // (2, -128) -> (2, 256) -> (-2, 256) -> (-2, -128), times F, 256 added to y, leaves the box
+  // (2^7 F = 2^-16) through its top edge and comes back. Joined, its run ends at local y
+  // 256 + 2^-16, on that edge in double; but that is a tie in float32, which rounds it to 256, so
+  // the stroker would receive both ends at world y 0, on the frame, and close them (4F apart,
+  // inside the absolute tolerance) with a chord across it. The clip tests the narrowed ends: it
+  // writes the loop open, and no subpath it writes is closed with a chord that meets the frame.
+  const double F = 0x1p-23;
+  Mat4 m = kIdentity;
+  m[13] = -256;
+  const curve::Affine to_scene = narrowed_transform(m);
+  std::vector<std::array<double, 2>> pts;
+  for (const auto& [x, y] : std::vector<std::array<double, 2>>{{-2, -128}, {2, -128}, {2, 256}, {-2, 256}, {-2, -128}})
+    pts.push_back({x * F, y * F + 256});
+  const auto p = open_polyline(pts);
+  const double reach = F / 512;  // a stroke F/256 wide
+  const std::array<double, 2> half = curve_clip_half_extents({F, F}, reach);
+  ASSERT_EQ(half[1], 0x1p-16);
+  std::vector<CutSeam> seams;
+  const auto cut = clip_curve(p, bounds_of(*p), m, to_scene, half, nullptr, nullptr, &seams);
+  ASSERT_NE(cut, p);
+  ASSERT_EQ(seams.size(), 1u);
+  const CutSeam& s = seams[0];
+  // The premise: the run's ends lie on the box's top edge in double, at world y 0 narrowed, and
+  // the stroker closes them.
+  for (const auto& e : {s.closed_run0, s.closed_run1}) {
+    EXPECT_GE(e[1] - 256, half[1] * (1 - 0x1p-20));
+    EXPECT_EQ(float(e[1]), 256.0f);
+  }
+  EXPECT_TRUE(stroker_closes_chord(m, s.closed_run0, s.closed_run1));
+  EXPECT_TRUE(s.closed_run_tested);
+  EXPECT_FALSE(s.joined);
+  std::vector<curve::Verb> v(cut->verbs.size());
+  std::vector<curve::Point> q(cut->verbs.size());
+  for (std::size_t k = 0; k < v.size(); ++k) {
+    v[k] = curve::Verb(cut->verbs[k]);
+    q[k] = {float(cut->points[2 * k]), float(cut->points[2 * k + 1])};
+  }
+  for (const curve::SubpathClosure& r : curve::stroker_closures(curve::Path::from(v, q), to_scene)) {
+    if (!r.closes) continue;
+    const std::array<double, 2> last{q[r.last].x, q[r.last].y - 256.0}, first{q[r.first].x, q[r.first].y - 256.0};
+    EXPECT_FALSE(segment_meets_box(last, first, F / 2 + reach))
+        << "a chord through the frame, from (" << last[0] << ", " << last[1] << ") to (" << first[0] << ", "
+        << first[1] << ")";
+  }
+}
+
+TEST(CurveClip, PastTheSwitchAViewCutRunsChordIsTested) {
+  // The medium read's first case: a frame 16 across at a zoom of 1024 about (32768, 131072), the
+  // plot there, a stroke reaching 0.125. The loop (-15, 15) -> (32, 15) -> (32, 2304) ->
+  // (-32, 2304) -> (-32, -15) -> (-15, -15) -> (-15, 15), over 1024, leaves the box (2048) through
+  // its top edge and comes back: the clip joins it, its run's ends (+-32, 2048) on that edge, a
+  // chord the stroker closes off the frame. Past the switch the view cut, to the stroke's box
+  // (16.125), leaves of that run (-16.125, -15) -> (-15, -15) -> (-15, 15) -> (16.125, 15), whose
+  // ends the stroker closes too, with a diagonal through the frame's centre. decide_rebase tests
+  // the run the view cut leaves, and writes the seam open: no chord the stroker closes meets the
+  // frame (the open form's runs close off it, or along themselves).
+  Mat4 m = kIdentity;  // the view's zoom about the scene's point
+  m[0] = m[5] = 1024;
+  Mat4 lifted = kIdentity;  // the scene map, in double
+  lifted[12] = 32768, lifted[13] = 131072;
+  const curve::Affine to_scene = narrowed_transform(lifted);
+  std::vector<std::array<double, 2>> pts;
+  for (const auto& [x, y] : std::vector<std::array<double, 2>>{
+           {-15, 15}, {32, 15}, {32, 2304}, {-32, 2304}, {-32, -15}, {-15, -15}, {-15, 15}})
+    pts.push_back({x / 1024, y / 1024});
+  const auto p = open_polyline(pts);
+  const double reach = 0.125;
+  const std::array<double, 2> frame{16, 16};
+  std::vector<CutSeam> seams;
+  const auto cut = clip_curve(p, bounds_of(*p), m, to_scene, curve_clip_half_extents(frame, reach), nullptr, nullptr,
+                              &seams);
+  ASSERT_NE(cut, p);
+  ASSERT_EQ(seams.size(), 1u);
+  EXPECT_TRUE(seams[0].joined);  // the plain draw: its run's chord lies along the box's top edge
+  RebaseInput in;
+  in.world = affine2(m);
+  in.to_scene = affine2(lifted);
+  in.path = cut.get();
+  in.bounds = bounds_of(*cut);
+  in.stroke = true;
+  in.reach = reach;
+  in.frame_size = frame;
+  in.form = RebaseForm::Rebased;
+  // The premise: the cut as written (joined), re-based with no seam to decide, gives that chord.
+  const RebaseDecision joined = decide_rebase(in);
+  ASSERT_EQ(joined.stroke.part, RebaseDecision::Part::Written);
+  EXPECT_NE(rebased_chord_meeting(joined.stroke, in.world, in.to_scene, frame[1] / 2 + reach), "");
+  in.seams = seams;
+  const RebaseDecision d = decide_rebase(in);
+  ASSERT_EQ(d.stroke.part, RebaseDecision::Part::Written);
+  EXPECT_EQ(rebased_chord_meeting(d.stroke, in.world, in.to_scene, frame[1] / 2 + reach), "");
+  EXPECT_EQ(std::count(d.stroke.points.verbs.begin(), d.stroke.points.verbs.end(), std::uint8_t(V::MoveTo)), 2);
 }
 
 TEST(CurveClip, TheGateAllowsForACoefficientFloat32HoldsOnlyBelowItsNormalRange) {
