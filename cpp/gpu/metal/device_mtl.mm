@@ -1250,6 +1250,7 @@ id<MTLBuffer> MtlBackend::takeChunk() {
 }
 void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces, id<MTL4ArgumentTable> t,
                           std::vector<id<MTLBuffer>>& chunks) {
+    std::vector<Piece> released;  // never committed, before a loss: released once m is let go, not reused
     std::lock_guard<std::mutex> l(m);
     if (dropGives) return;  // the close, after a lost device's work did not signal: released by their holders, not kept
     if (lost) {  // after a loss nothing goes back to be used again: parked until the close
@@ -1261,6 +1262,10 @@ void MtlBackend::giveBack(id<MTL4CommandAllocator> a, std::vector<Piece>& pieces
     }
     if (a) freeAllocators.give(a);
     for (Piece& p : pieces) {
+        if (!p.committed) {
+            released.push_back(std::move(p));
+            continue;
+        }
         recycledUncommitted += !p.committed;  // testing (testkit::commandBuffersRecycledUncommitted): stays 0
         freeCommandBuffers.give(p.cmd);
     }
@@ -1314,11 +1319,10 @@ MtlList::~MtlList() {
         pieces.push_back({cmd, false});
     }
     // A command buffer never committed (a list refused or dropped, or a submitted list's empty piece, which submit
-    // skips) is not given back: it is released here, before its allocator goes back, as cpp/rhi reuses a command buffer
-    // only once committed. When this backend reused dropped lists' ended, never committed command buffers, the next
-    // list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run 20261212-043330): the
-    // suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
-    std::erase_if(pieces, [](const Piece& p) { return !p.committed; });
+    // skips) is not given back for reuse: giveBack releases it, as cpp/rhi reuses a command buffer only once committed
+    // (after a loss it is parked with the rest). When this backend reused dropped lists' ended, never committed command
+    // buffers, the next list's first commit ran zero-length and its timestamp read unwritten (the mini, gate run
+    // 20261212-043330): the suspected cause, which Timestamps.AListNeverSubmittedGivesItsEntriesBack confirms or refutes.
     b.giveBack(allocator, pieces, b.apiValidation ? nil : table, chunks);
     if (b.apiValidation && table) countDriver(DriverOp::Released, DriverClass::ValidationArgumentTable);
     // Its timestamp entries go back here, whether or not it was submitted: a list refused or dropped before submission
