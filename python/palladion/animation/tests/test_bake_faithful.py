@@ -891,14 +891,17 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
     """Manim's clock: e's resume, the instant edit of d, then an item calling f's updater: e's
     call stands at its own item, before the edit, so it reads d's x from before it (all the
     calling items' indices together straddled the edit, whose order was then not known). e reads
-    d at its resume call alone: after the edit the read is refused (the test above)."""
+    d at its resume call alone, the only one of its calls the finding is about: the instant's
+    calls after the edit read d's edited x, which the bake refuses (the test above)."""
     d, e, f = dot("d"), dot("e", 1.0), dot("f", 2.0)
     d.add_updater(shift_right)
     calls, seen = [], []
 
     def follow(m):
         calls.append(None)
-        if len(calls) == 3:  # e's calls: the two frames of the first wait, then its resume
+        # e's calls: two at frame 0, one each at frames 1 and 2, then at the instant after the
+        # suspended wait its resume (the fifth), two after the edit, and one each at frames 5, 6
+        if len(calls) == 5:
             seen.append(d.get_x())
             m.set_y(seen[-1])
 
@@ -914,6 +917,7 @@ def test_a_resume_before_an_instant_edit_stands_at_its_own_item_not_every_callin
     with bake.forced(s):
         got = baked(s)
     d_x = [t for t in got.tracks if t.prop == "translation" and t.frames[0] == 0 and t.values[0][0] != 1.0]
+    assert len(calls) == 9  # the resume is the fifth: e's calls as Manim makes them
     assert d_x and seen == [pytest.approx(d_x[0].values[-1][0])]  # d's x before the edit
 
 
