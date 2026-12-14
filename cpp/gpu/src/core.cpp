@@ -4054,8 +4054,16 @@ Serial DeviceImpl::submit(std::span<const SegmentRef> refs) {
     order.unlock();
     runAll(d);
     if (serial && rec && opts_.sync == SyncMode::Oracle) {
+        // Under Oracle submit waits for its submission's delivery, not only its end on the device: another deliverer
+        // (mark, a completion in the gap before its pump) may hold that delivery, and this pump then returns at once.
+        // Never on the delivering thread: such a submit was refused above.
         backend_->drain(serial);
         pump();
+        DeviceUniqueLock l(m_);
+        l.unlock();  // what this hold deferred runs before it waits
+        l.runTaken();
+        l.lock();
+        l.waitOn(cv_, [&] { return delivered_ >= serial; });
     }
     return serial;
 }
