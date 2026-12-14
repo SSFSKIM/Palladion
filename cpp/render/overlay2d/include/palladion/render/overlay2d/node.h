@@ -40,6 +40,13 @@ struct ResolvePush {
 };
 static_assert(sizeof(ResolvePush) == 96);
 
+/// The test-only prefill's pushed block (shaders/overlay2d/overlay2d_prefill_ids.slang).
+struct PrefillPush {
+  std::uint32_t width = 0, height = 0, pattern = 0, pad = 0;
+  std::uint64_t ids = 0;
+};
+static_assert(sizeof(PrefillPush) == 24);
+
 /// How the implementation is registered. Production takes the defaults.
 struct Options {
   /// D21's cut of each list. The harness forces Cut::Finest until N3's `Cost` / `Cut axis` / `dispatch_ns` rows land
@@ -54,6 +61,11 @@ struct Options {
   /// registration in one test registry gives none).
   const char* id = kImplementation;
   bool line = true;
+  /// Test-only (the poison test): a module with a "prefill_ids" entry, run in a pass of its own ordered before the
+  /// resolve where ids are demanded, writing `prefill_pattern` to every pixel of the ids texture, whose pushed block is
+  /// PrefillPush. Null in production.
+  std::shared_ptr<const gpu::ShaderModule> prefill;
+  std::uint32_t prefill_pattern = 0;
   /// Test-only: called by `record` with the arguments of each dispatch call, just before the call (the list, the
   /// pushed block, the grid), so a test sees what reached the encoder. Null in production.
   std::function<void(bool complex, const ResolvePush& push, std::uint32_t x, std::uint32_t y)> observe;

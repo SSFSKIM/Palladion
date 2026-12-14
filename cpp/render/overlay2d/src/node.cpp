@@ -25,14 +25,23 @@ static_assert(layout::gR::offset::u == offsetof(ResolvePush, u) && layout::gR::o
 static_assert(layout_ids::gR::offset::ids == offsetof(ResolvePush, ids));
 
 enum Use : std::uint32_t { kWords, kPaints, kMain, kIds };
-enum Pipe : std::uint32_t { kSimple, kComplex, kSimpleIds, kComplexIds };
+enum Pipe : std::uint32_t { kSimple, kComplex, kSimpleIds, kComplexIds, kPrefill };
 constexpr std::uint64_t kRecordBytes = 16;
 
-Fragment plan(std::span<const NodeShape> shapes, const PlanContext&) {
+constexpr char kPrefillPass[] = "overlay2d.prefill";
+
+Fragment plan(std::span<const NodeShape> shapes, const PlanContext&, const Options& o) {
   using enum gpu::Access;
   Fragment f;
   f.cpu = true;
   f.slots = {{"words", gpu::SlotKind::Bytes, gpu::Memory::Stream}, {"paints", gpu::SlotKind::Bytes, gpu::Memory::Stream}};
+  if (o.prefill && shapes.front().ids) {  // test-only: the ids texture written with a pattern before the resolve
+    PassTemplate q;
+    q.name = kPrefillPass;
+    q.kind = gpu::PassKind::Compute;
+    q.uses.push_back({SlotRef::output(Port::Ids), Write, gpu::kStageCompute});
+    f.passes.push_back(std::move(q));
+  }
   PassTemplate p;
   p.name = "overlay2d.resolve";
   p.kind = gpu::PassKind::Compute;
@@ -119,6 +128,14 @@ void cpu(const CpuContext& c) {
 }
 
 void record(RecordContext& c, const Options& o) {
+  if (c.tmpl.name == kPrefillPass) {
+    gpu::PassEncoder* e = c.open();
+    if (!e) return;
+    PrefillPush q{c.width, c.height, o.prefill_pattern, 0, e->handle(c.uses[0][0])};
+    e->dispatch(c.pipelines[kPrefill], &q, sizeof q, (c.width + 7) / 8, (c.height + 7) / 8);
+    e->end();
+    return;
+  }
   const regions::FrameContext& ctx = regions::FrameContext::from(c.frame);
   const Section* sec = frame_data(ctx).find(values(*c.nodes.front()).step);
   if (!sec || !sec->error.empty()) throw std::logic_error("overlay2d: a record of a section that was not sized");
@@ -193,7 +210,11 @@ void register_overlay2d(Registry& r, const Options& o) {
                       gpu::ComputePipelineDesc{plain, "resolve_complex", "overlay2d.resolve_complex"},
                       gpu::ComputePipelineDesc{with_ids, "resolve_simple_entity", "overlay2d.resolve_simple_ids"},
                       gpu::ComputePipelineDesc{with_ids, "resolve_complex_entity", "overlay2d.resolve_complex_ids"}};
-  i.exec.plan = plan;
+  if (o.prefill) {
+    i.exec.modules.push_back(o.prefill);
+    i.exec.pipelines.push_back(gpu::ComputePipelineDesc{o.prefill, "prefill_ids", "overlay2d.prefill_ids"});
+  }
+  i.exec.plan = [o](std::span<const NodeShape> shapes, const PlanContext& pc) { return plan(shapes, pc, o); };
   i.exec.sizes = [o](const SizeContext& c) { return sizes(c, o); };
   i.exec.cpu = cpu;
   i.exec.record = [o](RecordContext& c) { record(c, o); };

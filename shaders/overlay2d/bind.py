@@ -6,7 +6,7 @@ addresses of the words, the paints and the records, then the ids texture's handl
 sink stores to the ids texture at (pixel mod width, pixel div width). Every replacement must match
 exactly once, so the port cannot drift from the oracle: a change there fails this build.
 
-  bind.py <shaders/tier0> <out> [--perturb colour|bs|ids]
+  bind.py <shaders/tier0> <out> [--perturb colour|bs|ids|ids0]
 
 --perturb writes the harness's negative controls (the plan's Acceptance): one simple-tile pixel's
 colour or one sample alpha moved by one half-float step, or the entity store moved by one pixel.
@@ -80,6 +80,8 @@ def generate(old, out, perturb=None):
     store = "gR.ids.Store(uint2(pixel % gR.u.width, pixel / gR.u.width), entity);"
     if perturb == "ids":
         store = "gR.ids.Store(uint2((pixel + 1u) % gR.u.width, ((pixel + 1u) / gR.u.width) % gR.u.height), entity);"
+    if perturb == "ids0":  # a zero id is never stored: only the poison test's prefill shows it
+        store = "if (entity != 0u) gR.ids.Store(uint2(pixel % gR.u.width, pixel / gR.u.width), entity);"
     entity = replace(entity, "static void write(uint pixel, uint entity) { gE.entity[pixel] = entity; }",
                      "static void write(uint pixel, uint entity) { " + store + " }")
     prefix = "overlay2d_" if perturb is None else f"overlay2d_{perturb}_"
@@ -94,6 +96,6 @@ if __name__ == "__main__":
         k = args.index("--perturb")
         perturb = args[k + 1]
         del args[k:k + 2]
-        if perturb not in ("colour", "bs", "ids"):
+        if perturb not in ("colour", "bs", "ids", "ids0"):
             raise SystemExit(f"bind.py: unknown perturbation {perturb!r}")
     generate(Path(args[0]), Path(args[1]), perturb)

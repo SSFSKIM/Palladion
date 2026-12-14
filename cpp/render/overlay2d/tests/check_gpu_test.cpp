@@ -611,36 +611,60 @@ TEST(Overlay2dCheck, AnOverlayThatDrawsNothingWritesZeros) {
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
+namespace prefill_layout = controls::push::overlay2d_prefill_ids;
+static_assert(prefill_layout::gP::size == sizeof(PrefillPush) &&
+              prefill_layout::gP::offset::pattern == offsetof(PrefillPush, pattern) &&
+              prefill_layout::gP::offset::ids == offsetof(PrefillPush, ids));
+
 TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
   {
     // A probe of the executor, opened as every case opens its device (no device: the case fails or skips by name).
     PLD_GPU_OPEN(probe, tk::options());
     PLD_GPU_COMPARES_KERNEL_BYTES(*probe);
   }
+  ASSERT_EQ(gpu::pushBytesOf(*controls::overlay2d_prefill_ids(), "prefill_ids"), sizeof(PrefillPush));
   PathStore store;
   const auto all = fixtures(store);
-  const auto reg = harness_registry();
-  for (const Fixture& f : all) {
-    if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
-      continue;
-    bool equal = false;
-    const tk::Case run = [&](gpu::Device& dev) {
-      say_validation(dev);
-      std::string error;
-      const Planes p = run_node(dev, reg, f.d, [&](const ir::Hash& h) { return store(h); }, f.steps, 160, 90, error);
-      EXPECT_TRUE(error.empty()) << error;
-      tk::Captures c(2);
-      c[0].resize(p.y5.size() * 4);
-      std::memcpy(c[0].data(), p.y5.data(), c[0].size());
-      c[1].resize(p.ids.size() * 4);
-      std::memcpy(c[1].data(), p.ids.data(), c[1].size());
-      return c;
-    };
-    EXPECT_TRUE(tk::poisonRuns(run, equal)) << f.name;
-    EXPECT_TRUE(equal) << f.name << ": a byte of the product or the ids was not written";
-    std::printf("{\"arm\": \"poison\", \"entry\": \"fixture %s\", \"equal\": %d}\n", f.name.c_str(), int(equal));
-    std::fflush(stdout);
-  }
+  // Each run's poison reaches the frame-local memory the layer fills; the ids texture, private on Metal, is written with
+  // the run's own pattern by the ordered prefill pass, so a pixel the resolve does not store differs between the runs.
+  // The ids0 control stores no zero id and must be caught.
+  struct Arm {
+    const char* name;
+    std::shared_ptr<const gpu::ShaderModule> ids;
+    bool equal;
+  };
+  for (const Arm& arm : {Arm{"production", nullptr, true}, Arm{"ids0 control", controls::overlay2d_ids0_resolve_ids(), false}})
+    for (const Fixture& f : all) {
+      if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
+        continue;
+      bool equal = false;
+      int call = 0;
+      const tk::Case run = [&](gpu::Device& dev) {
+        say_validation(dev);
+        Options o;
+        o.ids = arm.ids;
+        o.prefill = controls::overlay2d_prefill_ids();
+        o.prefill_pattern = call++ == 0 ? 0xA5A5A5A5u : 0x5A5A5A5Au;
+        std::string error;
+        const Planes p = run_node(dev, harness_registry(o), f.d, [&](const ir::Hash& h) { return store(h); }, f.steps, 160,
+                                  90, error);
+        EXPECT_TRUE(error.empty()) << error;
+        tk::Captures c(2);
+        c[0].resize(p.y5.size() * 4);
+        std::memcpy(c[0].data(), p.y5.data(), c[0].size());
+        c[1].resize(p.ids.size() * 4);
+        std::memcpy(c[1].data(), p.ids.data(), c[1].size());
+        return c;
+      };
+      EXPECT_TRUE(tk::poisonRuns(run, equal)) << arm.name << " " << f.name;
+      EXPECT_EQ(call, 2) << "two runs, two patterns";
+      EXPECT_EQ(equal, arm.equal) << arm.name << " " << f.name
+                                  << (arm.equal ? ": a byte of the product or the ids was not written"
+                                                : ": the control's unstored zero ids were not caught");
+      std::printf("{\"arm\": \"poison\", \"modules\": \"%s\", \"entry\": \"fixture %s\", \"equal\": %d}\n", arm.name,
+                  f.name.c_str(), int(equal));
+      std::fflush(stdout);
+    }
 }
 
 // Each control moves one observable by one bounded step and must fail its own comparison only.

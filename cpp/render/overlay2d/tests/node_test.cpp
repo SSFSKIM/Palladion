@@ -14,6 +14,7 @@
 #include "palladion/gpu/trace.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/tier0/thread_pool.h"
+#include "palladion/shaders/pld_overlay2d_control_shaders.h"
 #include "palladion/shaders/pld_overlay2d_shaders.h"
 
 namespace palladion::render::overlay2d::test {
@@ -247,6 +248,36 @@ TEST(Overlay2dNode, TheCutReachesTheDispatchCalls) {
       EXPECT_EQ(next, base + tiles);
     }
   }
+}
+
+TEST(Overlay2dNode, TheTestOnlyPrefillIsAPassOfItsOwnBeforeTheResolveWhereIdsAreDemanded) {
+  PathStore res;
+  const auto d = one_step(res);
+  Options o;
+  o.prefill = controls::overlay2d_prefill_ids();
+  o.prefill_pattern = 0xA5A5A5A5u;
+  for (DeviceClass c : kClasses)
+    for (bool ids : {false, true}) {
+      auto dev = gpu::trace::TraceDevice::running(c);
+      FrameSetup f(*dev, registry(o), d, std::cref(res), ids);
+      ASSERT_TRUE(f.error.empty()) << f.error;
+      const Instantiated in = instantiate(f.ic);
+      ASSERT_TRUE(in.instance) << in.error;
+      const Unit& u = in.instance->units[0];
+      std::optional<std::size_t> prefill, resolve;
+      for (std::size_t p = 0; p < u.labels.passes.size(); ++p) {
+        if (u.labels.passes[p].find("overlay2d.prefill") != std::string::npos) prefill = p;
+        if (u.labels.passes[p].find("overlay2d.resolve") != std::string::npos) resolve = p;
+      }
+      ASSERT_TRUE(resolve);
+      EXPECT_EQ(bool(prefill), ids) << "a prefill exactly where ids are demanded";
+      if (prefill) EXPECT_LT(*prefill, *resolve);
+      Recorded r = record_unit(f, *in.instance, 0);
+      ASSERT_TRUE(r.error.empty()) << r.error;
+      dev->wait(dev->mark());
+      r.frame->release();
+      EXPECT_TRUE(gpu::testkit::noErrors(*dev));
+    }
 }
 
 TEST(Overlay2dNode, AnEmptySectionStillResolvesEveryWideTile) {

@@ -16,7 +16,7 @@ pld_gpu_shader_library(pld_overlay2d_shaders NAMESPACE palladion::render::overla
 
 # The harness's negative controls (test-only; never linked by a production target): one bounded perturbation each.
 set(_controls "")
-foreach(p colour bs ids)
+foreach(p colour bs ids ids0)
   set(_dir "${CMAKE_CURRENT_BINARY_DIR}/controls/${p}")
   add_custom_command(
     OUTPUT "${_dir}/overlay2d_${p}_resolve.slang" "${_dir}/overlay2d_${p}_resolve_ids.slang"
@@ -24,5 +24,7 @@ foreach(p colour bs ids)
     DEPENDS ${_sources} bind.py VERBATIM)
   list(APPEND _controls "${_dir}/overlay2d_${p}_resolve.slang" "${_dir}/overlay2d_${p}_resolve_ids.slang")
 endforeach()
+# ids0 stores no zero id, which only the poison test's ordered prefill of the ids texture (overlay2d_prefill_ids)
+# can show.
 pld_gpu_shader_library(pld_overlay2d_control_shaders NAMESPACE palladion::render::overlay2d::controls
-  SOURCES ${_controls})
+  SOURCES ${_controls} "${CMAKE_CURRENT_SOURCE_DIR}/overlay2d_prefill_ids.slang")
