@@ -312,7 +312,7 @@ bool Core::revocableAttempt(const Attempt& a) const {
   if (a.death != Death::None) return false;
   if (a.commitReq) return false;  // its commit is out: only its own answer decides
   if (a.phase == Phase::Eligible) return true;
-  if (!a.serials.empty() || a.phase >= Phase::Submitted) return false;
+  if (a.phase == Phase::Final || a.phase >= Phase::Committing || !a.serials.empty()) return false;
   // A submit step between its grant and its submit is still revocable: what it submits then drains (S4).
   for (const Round& r : a.rounds)
     for (const Unit& u : r.units)
@@ -1237,6 +1237,7 @@ void Core::onSerialFinal(const Event& e) {
     if (!a) continue;
     a->outstanding.erase(e.serial);
     liveDown(a->job);
+    if (a->death == Death::None) prec(*a).gpuDoneNs = e.ns;  // the GPU queue's completion, apart from the sink's
     if (a->surfaceBound && a->death != Death::None) {
       // A surface finished in a serial and never given goes back once that serial completed.
       bool more = false;
@@ -1385,9 +1386,6 @@ void Core::judge(Attempt& a) {
     pending_[m.req] = pd;
     emit(m);
   }
-  for (const Unit& u : r.units)
-    if (u.serial)
-      prec(a).gpuDoneNs = 0;  // filled by the world's timestamp on SerialFinal (the record); kept apart from the sink's
   finalCheck(a);
 }
 
