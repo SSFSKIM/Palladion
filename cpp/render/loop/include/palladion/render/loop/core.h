@@ -55,7 +55,7 @@ enum class Class : std::uint8_t { Edit = 0, Master = 1 };  // lower is ahead (S5
 // production; the core reads it only where the rule is.
 enum class Mutation : std::uint8_t {
   None,
-  SkipGate,                  // the commit check skips the gate                                     -> gate, stop
+  SkipGate,                  // the commit check skips the gate                                     -> gate
   StopOutsideLock,           // the stop is kept in the core and never reaches the commit check     -> stop
   CancelledCommits,          // the commit check skips "current and not cancelled"                  -> stale
   ReadBeforeTrust,           // a reader in another instance is admitted before its generation's trust -> trust
@@ -631,6 +631,7 @@ class Core {
   std::map<JobId, Job> jobs_;
   std::vector<Stream> streams_;
   std::map<AttemptId, Attempt> attempts_;
+  bool outsideLock_ = false;  // the mutant StopOutsideLock only
   std::vector<AttemptId> gone_;  // attempts done with, erased at the end of the step
   std::map<Key, Claim> claims_;
   std::map<RangeId, Range> ranges_;
@@ -651,7 +652,9 @@ class Core {
   std::vector<LogLine> log_;
   std::vector<ReaderCount> pastReaders_;
   bool flushOut_ = false;  // a drain-only flush is out
-  PositionRecord& prec(const Attempt& a) { return posRecords_[positionKey(a.job, a.stream, a.pos)]; }
+  // A position's key names its stream by its index in the job (streams_ is every job's streams).
+  std::uint64_t pkey(const Attempt& a) const { return positionKey(a.job, streams_[a.stream].index, a.pos); }
+  PositionRecord& prec(const Attempt& a) { return posRecords_[pkey(a)]; }
   void note(const Attempt& a, StageNote::Stage s, std::uint32_t unit, bool done, std::string reason = {});
   void cause(const Attempt& a, Cause c);
   void onDelivered(const Event&);

@@ -547,7 +547,7 @@ TEST(NamedCase, FitsOnlyCold) {
 
 // ---- The mutants (S1's list) -------------------------------------------------------------------------------------
 
-TEST(Mutant, SkipGate) { expectRed(countBeforeDelivery(), Mutation::SkipGate, "stop"); }
+TEST(Mutant, SkipGate) { expectRed(countBeforeDelivery(), Mutation::SkipGate, "gate"); }
 TEST(Mutant, StopOutsideLock) { expectRed(countBeforeDelivery(), Mutation::StopOutsideLock, "stop"); }
 TEST(Mutant, CancelledCommits) { expectRed(cancelThenStale(), Mutation::CancelledCommits, "stale"); }
 TEST(Mutant, ReadBeforeTrust) { expectRed(crossInstanceReader(2), Mutation::ReadBeforeTrust, "trust"); }

@@ -1,0 +1,501 @@
+// The frame loop end to end on the trace device (C12 N4, the frame loop plan, M1's "The trace device"): the same core
+// the model checks, driven by the engine's threads against the layer and N3's stand-in kinds, with the test playing the
+// GPU. Forced schedules: shuffled completion, a forced retry, the two-holds control, a counted error at k, a timeout at
+// k and every later timeout of k; and the sink's ring with each consumer (eager, withholding until drained, never).
+// Each run asserts the committed positions are a prefix in order, the job's end, and the record's fields. These are the
+// concurrency tests the thread-sanitize job runs (ci/jobs.d/n4-loop.toml).
+#include <gtest/gtest.h>
+
+#include <atomic>
+#include <cstdio>
+#include <chrono>
+#include <condition_variable>
+#include <cstring>
+#include <mutex>
+#include <random>
+#include <thread>
+
+#include "palladion/render/loop/engine.h"
+#include "support.h"
+
+namespace palladion::render::loop {
+namespace {
+
+using namespace std::chrono_literals;
+using graph::test::World;
+
+constexpr JobId kJob = 1;
+
+// ---- The sink -------------------------------------------------------------------------------------------------------
+
+enum class Consumer { Eager, Withhold, Never };
+
+class TestSink final : public Sink {
+ public:
+  TestSink(std::uint32_t ring, Consumer c) : ring_(ring), consumer_(c) {}
+  std::uint32_t ring() const override { return ring_; }
+  std::shared_ptr<gpu::Surface> surface(std::uint32_t) override { return nullptr; }  // the ring's surfaces are tokens
+  void onRelease(std::function<void(std::uint32_t)> wake) override {
+    std::lock_guard l(m_);
+    wake_ = std::move(wake);
+  }
+  void commit(const Output& o) override {
+    std::function<void(const Output&)> during;
+    {
+      std::lock_guard l(m_);
+      during = during_;
+    }
+    if (during) during(o);  // the commit's I/O (a test may hold it)
+    std::function<void(std::uint32_t)> wake;
+    {
+      std::lock_guard l(m_);
+      committed_.push_back(o.position);
+      if (o.surface >= 0) {
+        if (consumer_ == Consumer::Eager) wake = wake_;
+        else held_.push_back(std::uint32_t(o.surface));
+      }
+    }
+    if (wake) wake(std::uint32_t(o.surface));  // released at once, proved by the consumer
+  }
+  bool drain() override {
+    std::vector<std::uint32_t> held;
+    std::function<void(std::uint32_t)> wake;
+    {
+      std::lock_guard l(m_);
+      ++drains_;
+      if (consumer_ == Consumer::Never) return false;
+      held.swap(held_);
+      wake = wake_;
+    }
+    for (std::uint32_t i : held) wake(i);
+    return !held.empty();
+  }
+  std::uint32_t finish() override {
+    std::lock_guard l(m_);
+    finished_ = true;
+    return std::uint32_t(committed_.size());
+  }
+  void during(std::function<void(const Output&)> f) {
+    std::lock_guard l(m_);
+    during_ = std::move(f);
+  }
+  std::vector<std::uint32_t> committed() const {
+    std::lock_guard l(m_);
+    return committed_;
+  }
+  bool finished() const {
+    std::lock_guard l(m_);
+    return finished_;
+  }
+  std::uint32_t drains() const {
+    std::lock_guard l(m_);
+    return drains_;
+  }
+
+ private:
+  mutable std::mutex m_;
+  std::uint32_t ring_;
+  Consumer consumer_;
+  std::function<void(std::uint32_t)> wake_;
+  std::function<void(const Output&)> during_;
+  std::vector<std::uint32_t> committed_, held_;
+  std::uint32_t drains_ = 0;
+  bool finished_ = false;
+};
+
+// ---- The positions ------------------------------------------------------------------------------------------------
+
+// Every position is today's 3D frame at one step (N3's stand-ins: the view, the overlay, the composite, the encode
+// root), so every position reads one product key: the first attempt to resolve it publishes it, the rest read it.
+class TodaySource final : public JobSource {
+ public:
+  TodaySource(std::shared_ptr<const graph::Graph> g, std::shared_ptr<const graph::Canonical> c,
+         std::shared_ptr<const graph::Plan> p)
+      : g_(std::move(g)), c_(std::move(c)), p_(std::move(p)) {}
+  std::shared_ptr<const Described> describe(std::uint32_t, std::uint32_t pos) override {
+    auto d = std::make_shared<Described>();
+    d->context = std::make_shared<standin::FrameContext>();
+    d->graph = g_;
+    d->canonical = c_;
+    d->plan = p_;
+    d->frameKey = 1000 + pos;
+    return d;
+  }
+
+ private:
+  std::shared_ptr<const graph::Graph> g_;
+  std::shared_ptr<const graph::Canonical> c_;
+  std::shared_ptr<const graph::Plan> p_;
+};
+
+// ---- The GPU, played by the test ----------------------------------------------------------------------------------
+
+struct Decision {
+  bool fail = false;   // the device's verdict: failed, counted against this submission
+  bool raise = false;  // a validation message on no recording thread: counted against every outstanding submission
+  std::string what;
+  bool overflow = false;  // its judged readbacks report a pool that overflowed
+};
+
+class Gpu {
+ public:
+  explicit Gpu(gpu::trace::TraceDevice& td, std::uint32_t jitterUs = 0, std::uint32_t seed = 1)
+      : td_(td), jitter_(jitterUs), rng_(seed) {}
+  ~Gpu() { stop(); }
+  std::function<Decision(const std::vector<SubmittedSegment>&)> decide;
+  void submitted(gpu::Serial s, const std::vector<SubmittedSegment>& segs) {
+    std::lock_guard l(m_);
+    subs_[s] = segs;
+  }
+  void start() {
+    th_ = std::thread([this] { run(); });
+  }
+  void stop() {
+    stop_ = true;
+    if (th_.joinable()) th_.join();
+  }
+
+ private:
+  void run() {
+    while (!stop_) {
+      const std::vector<gpu::Serial> p = td_.pending();
+      if (p.empty()) {
+        std::this_thread::sleep_for(20us);
+        continue;
+      }
+      std::vector<SubmittedSegment> segs;
+      {
+        std::lock_guard l(m_);
+        auto it = subs_.find(p.front());
+        if (it == subs_.end()) {
+          // Made, and its maker has not yet said what it carries: wait for it.
+        } else {
+          segs = it->second;
+        }
+      }
+      if (segs.empty()) {
+        std::this_thread::sleep_for(10us);
+        continue;
+      }
+      // What the GPU would have written: every judged readback zeroed (no overflow), unless the schedule says so.
+      const Decision d = decide ? decide(segs) : Decision{};
+      for (const SubmittedSegment& s : segs)
+        for (std::uint32_t slot : s.readbacks) {
+          std::span<std::byte> b = td_.bytes(*s.recording, slot);
+          std::memset(b.data(), 0, b.size());
+          if (d.overflow && b.size() >= sizeof(gpu::BumpCounterWords)) {
+            const gpu::BumpCounterWords w{1024, 256, 64, 0};  // used past its capacity, 64 more refused
+            std::memcpy(b.data(), &w, sizeof w);
+          }
+        }
+      if (d.raise) td_.raise(d.what);
+      td_.complete(p.front(), d.fail, d.what);
+      if (jitter_) std::this_thread::sleep_for(std::chrono::microseconds(rng_() % jitter_));
+    }
+  }
+  gpu::trace::TraceDevice& td_;
+  std::uint32_t jitter_;
+  std::mt19937 rng_;
+  std::mutex m_;
+  std::map<gpu::Serial, std::vector<SubmittedSegment>> subs_;
+  std::atomic<bool> stop_{false};
+  std::thread th_;
+};
+
+bool carries(const std::vector<SubmittedSegment>& segs, std::uint32_t pos) {
+  for (const SubmittedSegment& s : segs)
+    if (s.pos == pos) return true;
+  return false;
+}
+
+// ---- The rig --------------------------------------------------------------------------------------------------------
+
+struct Rig {
+  World w{true};
+  std::shared_ptr<const graph::ResolvedPreset> preset;
+  std::shared_ptr<const graph::Graph> g;
+  std::shared_ptr<const graph::Canonical> canonical;
+  std::shared_ptr<const graph::Plan> plan;
+  std::unique_ptr<Gpu> gpu;
+  std::shared_ptr<TestSink> sink;
+  std::unique_ptr<Engine> engine;
+
+  explicit Rig(std::uint32_t jitterUs = 0, std::uint64_t shuffle = 0, std::uint32_t threads = 3) {
+    preset = std::make_shared<const graph::ResolvedPreset>(w.preset());
+    g = std::make_shared<const graph::Graph>(graph::test::built(graph::test::today_3d(*w.snapshot(), 1, false, false)));
+    graph::test::Planned p = graph::test::plan_of(*g, *preset, w.r);
+    EXPECT_TRUE(p.plan) << p.error;
+    canonical = std::make_shared<const graph::Canonical>(std::move(p.canonical));
+    plan = p.plan;
+    gpu = std::make_unique<Gpu>(*w.td, jitterUs, 7);
+    EngineOptions o;
+    o.poolThreads = threads;
+    o.shuffleSeed = shuffle;
+    o.onSubmitted = [this](gpu::Serial s, const std::vector<SubmittedSegment>& segs) { gpu->submitted(s, segs); };
+    engine = std::make_unique<Engine>(w.td->device(), std::move(o));
+  }
+  ~Rig() {
+    // Every job over and every submission delivered before the engine goes, then the device.
+    if (engine) engine->settle(10s);
+    gpu->stop();
+    w.td->completeAll();
+    engine.reset();
+  }
+  void start(std::uint32_t positions, std::uint32_t window, std::uint32_t ring = 0, Consumer c = Consumer::Eager) {
+    sink = std::make_shared<TestSink>(ring, c);
+    EngineJob j;
+    j.spec.id = kJob;
+    j.spec.window = window;
+    j.spec.streams.push_back(StreamSpec{positions, ring});
+    j.source = std::make_shared<TodaySource>(g, canonical, plan);
+    j.registry = w.snapshot();
+    j.preset = preset;
+    j.pipelines = w.pipelines();
+    j.sinks.push_back(sink);
+    gpu->start();
+    engine->add(std::move(j));
+  }
+  Failure end() {
+    EXPECT_TRUE(engine->wait(kJob, 30s)) << "the job did not end within its bound";
+    Failure f = Failure::None;
+    engine->read([&](const Core& c) { f = c.failure(kJob); });
+    return f;
+  }
+  std::string failureText() {
+    std::string t;
+    engine->read([&](const Core& c) { t = c.failureText(kJob); });
+    return t;
+  }
+};
+
+// The committed positions are a prefix of the stream, in order; and the record of each says so with two timestamps
+// kept apart (the GPU queue's completion of its last submission, its sink's completion), a source, and an attempt.
+void checkCommitted(Rig& r, std::uint32_t expected) {
+  const std::vector<std::uint32_t> got = r.sink->committed();
+  ASSERT_EQ(got.size(), expected);
+  for (std::uint32_t i = 0; i < got.size(); ++i) EXPECT_EQ(got[i], i) << "committed out of order";
+  r.engine->read([&](const Core& c) {
+    EXPECT_EQ(c.committed(kJob, 0), expected);
+    for (std::uint32_t p = 0; p < expected; ++p) {
+      auto it = c.positionRecords().find(Core::positionKey(kJob, 0, p));
+      ASSERT_NE(it, c.positionRecords().end()) << "position " << p;
+      const PositionRecord& pr = it->second;
+      EXPECT_EQ(pr.source, Source::Produced);
+      EXPECT_EQ(pr.end, End::Delivered) << "position " << p;
+      EXPECT_NE(pr.by, 0u);
+      EXPECT_GT(pr.gpuDoneNs, 0u) << "position " << p;
+      EXPECT_GT(pr.commitNs, 0u);
+      EXPECT_GE(pr.sinkDoneNs, pr.commitNs);
+      EXPECT_LE(pr.gpuDoneNs, pr.commitNs);
+      ASSERT_TRUE(c.attemptRecords().count(pr.by));
+      const AttemptRecord& ar = c.attemptRecords().at(pr.by);
+      EXPECT_EQ(ar.pos, p);
+      EXPECT_EQ(ar.job, kJob);
+      EXPECT_EQ(ar.cause, Cause::None);
+    }
+    for (std::uint32_t p = expected; p < 64; ++p) {
+      auto it = c.positionRecords().find(Core::positionKey(kJob, 0, p));
+      if (it != c.positionRecords().end()) EXPECT_TRUE(it->second.end == End::None || it->second.end == End::Abandoned);
+    }
+  });
+  EXPECT_TRUE(r.sink->finished());
+}
+
+// One line per run: what the schedule made happen (the report's evidence that each schedule was reached).
+void summary(Rig& r, const char* name) {
+  r.engine->read([&](const Core& c) {
+    const Core::Counters& k = c.counters();
+    std::uint32_t most = 0;
+    for (const ReaderCount& rc : c.readers()) most = std::max(most, rc.consumers);
+    std::printf("[trace] %-34s attempts %llu retries %llu cold %llu commits %llu drains %llu failClosed %llu "
+                "takeovers %llu readers/gen %u errors %llu attributed %llu events %llu submitted %zu end %s\n",
+                name, (unsigned long long)k.attempts, (unsigned long long)k.retries, (unsigned long long)k.cold,
+                (unsigned long long)k.commits, (unsigned long long)k.drains, (unsigned long long)k.failClosedStops,
+                (unsigned long long)k.takeovers, most, (unsigned long long)r.w.td->device().errorCount(),
+                (unsigned long long)c.attributed(), (unsigned long long)c.processed(), r.w.td->submitted().size(),
+                loop::name(c.failure(kJob)));
+    std::map<std::string, std::uint32_t> causes;
+    for (const auto& [id, ar] : c.attemptRecords()) ++causes[std::string(loop::name(ar.cause)) + (ar.cold ? "/cold" : "")];
+    std::printf("[trace] %-34s causes:", name);
+    for (const auto& [k2, n] : causes) std::printf(" %s=%u", k2.c_str(), n);
+    std::printf("\n");
+  });
+}
+
+std::uint32_t attemptsOf(Rig& r, std::uint32_t pos) {
+  std::uint32_t n = 0;
+  r.engine->read([&](const Core& c) {
+    for (const auto& [id, ar] : c.attemptRecords()) n += ar.job == kJob && ar.pos == pos;
+  });
+  return n;
+}
+
+// ---- The schedules ------------------------------------------------------------------------------------------------
+
+TEST(TraceLoop, ShuffledCompletion) {
+  const char* const kName = "ShuffledCompletion";
+  Rig r(/*jitterUs=*/300, /*shuffle=*/11, /*threads=*/4);
+  r.start(8, 3);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  checkCommitted(r, 8);
+  // One product generation, read across instances: the store counts its distinct consumers, not a list's arity.
+  std::uint32_t most = 0;
+  r.engine->read([&](const Core& c) {
+    for (const ReaderCount& rc : c.readers()) most = std::max(most, rc.consumers);
+  });
+  EXPECT_GE(most, 2u);
+}
+
+TEST(TraceLoop, ForcedRetry) {
+  const char* const kName = "ForcedRetry";
+  Rig r;
+  std::atomic<bool> forced{false};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    for (const SubmittedSegment& s : segs)
+      if (s.producer && !s.readbacks.empty() && !forced.exchange(true)) d.overflow = true;
+    return d;
+  };
+  r.start(4, 2);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  EXPECT_TRUE(forced.load());
+  checkCommitted(r, 4);
+  r.engine->read([&](const Core& c) { EXPECT_GE(c.counters().retries + c.counters().cold, 1u); });
+}
+
+// The two-holds control: position 0's commit I/O is held while position 1 completes and holds its own output; position
+// 1 waits behind it on the stream and commits after it, in order.
+TEST(TraceLoop, TwoHoldsControl) {
+  const char* const kName = "TwoHoldsControl";
+  Rig r;
+  std::mutex m;
+  std::condition_variable cv;
+  bool inside = false, open = false;
+  std::vector<std::uint32_t> seenDuring;
+  r.start(4, 3);
+  r.sink->during([&](const Output& o) {
+    if (o.position != 0) return;
+    std::unique_lock l(m);
+    inside = true;
+    cv.notify_all();
+    cv.wait_for(l, 10s, [&] { return open; });
+  });
+  {
+    std::unique_lock l(m);
+    ASSERT_TRUE(cv.wait_for(l, 20s, [&] { return inside; })) << "position 0 never reached its commit";
+  }
+  // While position 0's I/O is held: position 1 completes and holds its output (eligible, or its commit queued).
+  bool twoHolds = false;
+  for (int i = 0; i < 2000 && !twoHolds; ++i) {
+    r.engine->read([&](const Core& c) {
+      const AttemptId a1 = c.current(kJob, 0, 1);
+      const Phase ph = a1 ? c.phase(a1) : Phase::Gone;
+      auto p0 = c.positionRecords().find(Core::positionKey(kJob, 0, 0));
+      twoHolds = (ph == Phase::Eligible || ph == Phase::Committing) && p0 != c.positionRecords().end() &&
+                 p0->second.end == End::Committed;
+    });
+    if (!twoHolds) std::this_thread::sleep_for(5ms);
+  }
+  seenDuring = r.sink->committed();
+  {
+    std::lock_guard l(m);
+    open = true;
+  }
+  cv.notify_all();
+  EXPECT_TRUE(twoHolds) << "position 1 never held its output while position 0's commit was in its I/O";
+  EXPECT_TRUE(seenDuring.empty()) << "a position reached the sink while position 0's I/O was held";
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  checkCommitted(r, 4);
+}
+
+// A counted error at position k (a validation message while k's submission is outstanding): the job stops by the
+// incident; nothing at or after k is committed.
+TEST(TraceLoop, CountedErrorAtK) {
+  const char* const kName = "CountedErrorAtK";
+  Rig r;
+  constexpr std::uint32_t k = 2;
+  std::atomic<bool> raised{false};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    if (carries(segs, k) && !raised.exchange(true)) {
+      d.raise = true;
+      d.what = "a validation message (the test's)";
+    }
+    return d;
+  };
+  r.start(6, 2);
+  EXPECT_EQ(r.end(), Failure::Incident);
+  summary(r, kName);
+  EXPECT_TRUE(raised.load());
+  const std::uint32_t n = std::uint32_t(r.sink->committed().size());
+  EXPECT_LE(n, k);
+  checkCommitted(r, n);
+  r.engine->read([&](const Core& c) { EXPECT_EQ(c.attributed(), r.w.td->device().errorCount()); });
+}
+
+// A timeout at k (a device verdict on k's submission): interim, every counted error is terminal (S8's retriable timeout
+// waits for N2's incident record), so the job fails at the first, k is never produced again, and nothing at or after k
+// is committed. Every later submission of k would time out too: none is made.
+TEST(TraceLoop, TimeoutAtKAndAgain) {
+  const char* const kName = "TimeoutAtKAndAgain";
+  Rig r;
+  constexpr std::uint32_t k = 1;
+  std::atomic<std::uint32_t> timeouts{0};
+  r.gpu->decide = [&](const std::vector<SubmittedSegment>& segs) {
+    Decision d;
+    if (carries(segs, k)) {
+      d.fail = true;
+      d.what = "the command queue timed out (the test's)";
+      ++timeouts;
+    }
+    return d;
+  };
+  r.start(5, 2);
+  EXPECT_EQ(r.end(), Failure::Incident) << r.failureText();
+  summary(r, kName);
+  EXPECT_GE(timeouts.load(), 1u);
+  const std::uint32_t n = std::uint32_t(r.sink->committed().size());
+  EXPECT_LE(n, k);
+  checkCommitted(r, n);
+  EXPECT_EQ(attemptsOf(r, k), 1u) << "interim: a timeout is terminal, never retried";
+  r.engine->read([&](const Core& c) { EXPECT_EQ(c.counters().retries, 0u); });
+}
+
+// The sink's ring (S7's sinks): a consumer that releases at once, one that releases only when drained, and one that
+// never releases (the stream fails by name).
+TEST(TraceLoop, RingEagerConsumer) {
+  const char* const kName = "RingEagerConsumer";
+  Rig r;
+  r.start(5, 2, /*ring=*/2, Consumer::Eager);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  checkCommitted(r, 5);
+  EXPECT_EQ(r.sink->drains(), 0u);
+}
+
+TEST(TraceLoop, RingWithholdingConsumerIsDrained) {
+  const char* const kName = "RingWithholdingConsumerIsDrained";
+  Rig r;
+  r.start(5, 2, /*ring=*/2, Consumer::Withhold);
+  ASSERT_EQ(r.end(), Failure::None) << r.failureText();
+  summary(r, kName);
+  checkCommitted(r, 5);
+  EXPECT_GE(r.sink->drains(), 1u);
+}
+
+TEST(TraceLoop, RingConsumerThatNeverReleases) {
+  const char* const kName = "RingConsumerThatNeverReleases";
+  Rig r;
+  r.start(5, 2, /*ring=*/2, Consumer::Never);
+  EXPECT_EQ(r.end(), Failure::DrainFailed) << r.failureText();
+  summary(r, kName);
+  const std::uint32_t n = std::uint32_t(r.sink->committed().size());
+  EXPECT_LE(n, 2u);
+  checkCommitted(r, n);
+}
+
+}  // namespace
+}  // namespace palladion::render::loop

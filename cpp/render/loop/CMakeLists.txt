@@ -16,3 +16,16 @@ target_compile_options(pld_loop_model PRIVATE -Wall -Wextra ${_pld_loop_prefix_m
 # The model's worlds, its named cases and its mutants (M1).
 pld_test(pld_loop_model_test SOURCES tests/model_test.cpp DEPS pld_loop_model)
 target_compile_options(pld_loop_model_test PRIVATE ${_pld_loop_prefix_map})
+
+# The production driver (engine.h): the core on threads against the layer and N3's instances.
+find_package(Threads REQUIRED)
+pld_library(pld_loop_engine SOURCES src/engine.cpp PUBLIC_DEPS pld_loop pld_graph pld_gpu Threads::Threads)
+target_compile_options(pld_loop_engine PRIVATE ${_pld_loop_prefix_map})
+
+# The same core end to end on the trace device with N3's stand-in kinds (M1's trace-device runs): the concurrency tests
+# the thread-sanitize job runs.
+pld_test(pld_loop_trace_test SOURCES tests/trace_test.cpp
+  DEPS pld_loop_engine pld_graph_exec_kinds pld_graph_test_kinds pld_gpu_trace)
+target_include_directories(pld_loop_trace_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/graph/tests")
+target_compile_options(pld_loop_trace_test PRIVATE ${_pld_loop_prefix_map})
+set_tests_properties(pld_loop_trace_test PROPERTIES TIMEOUT 300)

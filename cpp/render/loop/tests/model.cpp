@@ -79,7 +79,10 @@ std::uint32_t World::streamOfJob(JobId j) const {
   return 0;
 }
 
-void World::post(Event e) { events.push_back(std::move(e)); }
+void World::post(Event e) {
+  e.ns = steps;  // the record's clock: no state (the digests leave it out)
+  events.push_back(std::move(e));
+}
 
 void World::absorb(std::vector<Effect>& out) {
   for (Effect& e : out) {
@@ -607,6 +610,8 @@ void World::execSched(Core& core, const Effect& e, bool earlyRoom) {
 
 void World::execPool(Core& core, const Effect& e) {
   switch (e.kind) {
+    case Effect::Kind::Guard:
+    case Effect::Kind::Stop: applyGuard(e); return;  // the mutant StopOutsideLock's writes, in no order
     case Effect::Kind::Describe: {
       Event d;
       d.kind = Event::Kind::Described;
@@ -742,7 +747,9 @@ void World::execPool(Core& core, const Effect& e) {
       auto it = frames.find(e.frame);
       const Inst& inst = insts[e.att];
       if (it == frames.end() || it->second.released) {
-        // The layer refuses a recording on a released frame, and counts it.
+        // The layer refuses a recording on a released frame, and counts it. The effect held its lease: the core
+        // released the frame under it.
+        if (violation.empty()) violation = "lease: a frame was released while a record effect held it";
         ++errorCount;
         r.refusal = Refusal::Counted;
         r.text = "the frame was released";
@@ -1392,6 +1399,19 @@ std::string World::checkFinal(const Core& core) const {
       case Failure::None:
         if (core.committed(j, 0) != jp.spec.streams[0].positions)
           return "progress: job " + std::to_string(j) + " finished without every position committed";
+        // The record: each position delivered by the attempt that committed it, its GPU completion, its commit check
+        // and its sink's completion three timestamps in that order.
+        for (std::uint32_t p = 0; p < jp.spec.streams[0].positions; ++p) {
+          const auto it = core.positionRecords().find(Core::positionKey(j, 0, p));
+          if (it == core.positionRecords().end()) return "record: a committed position has no record";
+          const PositionRecord& r = it->second;
+          if (r.end != End::Delivered || !r.by) return "record: a committed position does not end delivered";
+          if (!core.attemptRecords().count(r.by)) return "record: the committing attempt has no record";
+          if (!r.gpuDoneNs || r.gpuDoneNs > r.commitNs || r.commitNs > r.sinkDoneNs)
+            return "record: position " + std::to_string(p) + " of job " + std::to_string(j) +
+                   ": its GPU completion, commit and sink completion are out of order (" + std::to_string(r.gpuDoneNs) +
+                   ", " + std::to_string(r.commitNs) + ", " + std::to_string(r.sinkDoneNs) + ")";
+        }
         break;
       case Failure::Incident:
         if (!injected) return "progress: a job failed by an incident no world injected";
@@ -1638,6 +1658,14 @@ Result explore(const WorldConfig& config) {
       std::string end;
       for (const JobPlan& jp : config.jobs) end += std::string(name(child->core.failure(jp.spec.id))) + ";";
       res.witness.ends.insert(end);
+    }
+    if (depth >= config.maxDepth && !child->acts.empty() && !child->world.final(child->core)) {
+      // No legitimate run of these small worlds comes near the depth bound: one that reaches it is a cycle with no exit
+      // (each attempt id is new, so such a cycle never revisits a state).
+      res.ok = false;
+      res.violation = "progress: a run reached the depth bound (" + std::to_string(config.maxDepth) +
+                      " steps) without finishing\n" + child->world.describe(child->core) + replay(config, traceOf(a));
+      return res;
     }
     if (depth >= config.maxDepth || res.states >= config.maxStates) {
       if (!child->acts.empty()) res.complete = false;

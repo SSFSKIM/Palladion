@@ -252,6 +252,8 @@ void Core::emit(Effect e) {
     case Effect::Kind::Finish: e.lane = Lane::Stream; break;
     default: e.lane = Lane::Scheduler; break;
   }
+  // The mutant StopOutsideLock: a stop's guard writes leave the scheduler's order, so a commit check can pass after it.
+  if (outsideLock_ && (e.kind == Effect::Kind::Guard || e.kind == Effect::Kind::Stop)) e.lane = Lane::Pool;
   out_->push_back(std::move(e));
 }
 
@@ -381,7 +383,7 @@ std::vector<AttemptId> Core::priority() const {
 Resolved Core::resolve(AttemptId att, Key key) {
   Attempt* a = attempt(att);
   Claim& c = claims_[key];
-  const std::uint64_t pk = a ? positionKey(a->job, a->stream, a->pos) : 0;
+  const std::uint64_t pk = a ? pkey(*a) : 0;
   const auto claim = [&] {
     if (c.gen && c.state != ClaimState::Failed && c.state != ClaimState::Abandoned)
       ;  // a takeover: the generation moves below
@@ -464,6 +466,7 @@ void Core::releaseFrames(Attempt& a) {
 }
 
 void Core::kill(Attempt& a, Death d) {
+  if (d == Death::Cold && config_.mutation == Mutation::NoColdRoute) return;  // the mutant: the attempt keeps waiting
   if (a.death != Death::None) return;
   a.death = d;
   if (a.phase != Phase::Committed) a.phase = Phase::Draining;
@@ -561,12 +564,11 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
   j.failed = true;
   j.failure = f;
   j.text = text;
-  if (config_.mutation != Mutation::StopOutsideLock) {
-    Effect e;
-    e.kind = Effect::Kind::Stop;
-    e.job = j.spec.id;
-    emit(e);
-  }
+  outsideLock_ = config_.mutation == Mutation::StopOutsideLock;
+  Effect stop;
+  stop.kind = Effect::Kind::Stop;
+  stop.job = j.spec.id;
+  emit(stop);
   std::vector<AttemptId> ids;
   for (const auto& [id, a] : attempts_)
     if (a.job == j.spec.id) ids.push_back(id);
@@ -580,9 +582,10 @@ void Core::stopJob(Job& j, Failure f, const std::string& text) {
       Position& pos = streams_[s].positions[p];
       if (!pos.committed) {
         pos.stopped = true;
-        posRecords_[positionKey(j.spec.id, s, p)].end = End::Abandoned;
+        posRecords_[positionKey(j.spec.id, streams_[s].index, p)].end = End::Abandoned;
       }
     }
+  outsideLock_ = false;
 }
 
 void Core::unwindCold(Attempt& a) {
@@ -1319,7 +1322,7 @@ void Core::judge(Attempt& a) {
     if (auto it = submissions_.find(s); it != submissions_.end()) {
       errors += it->second.errors;
       const bool rejection = it->second.outcome != Outcome::Completed && it->second.errors == 0;
-      if (!(rejection && config_.keepCleanPackSegments))
+      if (!(rejection && (config_.keepCleanPackSegments || config_.mutation == Mutation::CommitAfterPackRejection)))
         failed |= it->second.outcome != Outcome::Completed && !(retry || reject);
     }
   if (errors) {
@@ -2385,7 +2388,7 @@ void Core::commitHeads() {
     Stream& st = streams_[si];
     if (st.committing || st.finished || st.finishing) continue;
     Job& j = jobs_.at(st.job);
-    if (j.stopped && config_.mutation != Mutation::StopOutsideLock) continue;
+    if (j.stopped) continue;
     if (st.head >= st.positions.size()) continue;
     Position& p = st.positions[st.head];
     Attempt* a = attempt(p.current);
