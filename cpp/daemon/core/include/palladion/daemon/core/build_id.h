@@ -10,8 +10,11 @@
 // the only dynamic libraries palladiond links.
 //
 // Two builds whose images are byte-identical share an id; anything that changes the
-// image changes it. Clients obtain it by running `palladiond --print-build-id`, every
-// time: no cached copy can go stale.
+// image changes it. Clients obtain it by running `palladiond --print-build-id`, or reuse
+// the id they remembered in the runtime directory for those same bytes: trusted only while
+// the binary's stat key is the one read before and after its hash and the binary was
+// settled before that hash (python/palladion/client/client.py, after build_id_of, states the
+// rule both clients follow and its accepted limits).
 #pragma once
 #include <array>
 #include <cstdint>
