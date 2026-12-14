@@ -1116,11 +1116,14 @@ def _animated_reads(who):
                                   f"{who()} at {_where(site)} uses {self._shown()} as a number ({what}) while it "
                                   f"steps, which reads {_reads_text(self)}, a value another clip animates before or "
                                   "within the bake's window; the bake records numbers each frame.", site)
-            _ESCAPING.expr = self  # SDK code's own use: root I1's refusal, which may escape the step
-        return real(self, what, hint)
+        try:
+            return real(self, what, hint)
+        except _diagnostic_error() as e:  # SDK code's own use: root I1's refusal, which may escape the step
+            if e.code == "TIME_VARYING_READ" and getattr(e, "bake_expr", None) is None:
+                e.bake_expr = self  # the value it refuses, carried by the refusal itself
+            raise
 
     Expr._concrete = concrete
-    _ESCAPING.expr = None
     try:
         yield
     except _diagnostic_error() as e:
@@ -1129,10 +1132,6 @@ def _animated_reads(who):
         raise _escaped(e, who) from e
     finally:
         Expr._concrete = real
-        _ESCAPING.expr = None
-
-
-_ESCAPING = threading.local()  # .expr: the value whose concrete use SDK code refused last in a step
 
 
 def _diagnostic_error():
@@ -1142,19 +1141,50 @@ def _diagnostic_error():
 
 
 def _escaped(e, who):
-    """Root I1's refusal escaping a baked call or a `Do` uncaught (a concrete use inside SDK
-    code the step called): the bake's `BAKE_ANIMATED_READ`, naming the updater, the author's
-    line, the value and what it reads."""
-    x = getattr(_ESCAPING, "expr", None)
-    site = (e.file, e.line) if e.file is not None else None
+    """Root I1's refusal escaping a baked call or a `Do` uncaught (a concrete use inside code
+    the step called, or a refusal raised outside root I1's guard of an expression): the bake's
+    `BAKE_ANIMATED_READ`, naming the updater, the author's line (`_escaped_site`), and the
+    value and what it reads where the refusal carries the value (`bake_expr`, set as it was
+    raised); one that carries none (a property with clips read as a number) is named by its
+    own facts."""
+    x = getattr(e, "bake_expr", None)
+    site = _escaped_site(e)
     at = _where(site) if site is not None else "an unknown line"
     if x is not None:
-        what = f"uses {x._shown()} as a number, in SDK code it calls, while it steps, which reads {_reads_text(x)}"
+        what = f"uses {x._shown()} as a number, in code it calls, while it steps, which reads {_reads_text(x)}"
     else:
-        what = f"uses a value that varies with time as a number, in SDK code it calls, while it steps ({e})"
+        what = f"meets root I1's refusal while it steps ({_facts(e)})"
     return _diagnostic("BAKE_ANIMATED_READ",
                        f"{who()} at {at} {what}, a value another clip animates before or within the bake's window; "
                        "the bake records numbers each frame.", site)
+
+
+def _escaped_site(e):
+    """The author's line of an escaping refusal: its own site where that is the author's file;
+    else the innermost frame of its traceback in an author's file (a conversion inside the
+    standard library, `statistics.fmean`'s, names the library's line); else its own site."""
+    from .updaters import _author_file
+
+    if e.file is not None and _author_file(e.file):
+        return e.file, e.line
+    best, tb = None, e.__traceback__
+    while tb is not None:
+        f = tb.tb_frame
+        if _author_file(f.f_code.co_filename):
+            best = (f.f_code.co_filename, tb.tb_lineno)
+        tb = tb.tb_next
+    if best is not None:
+        return best
+    return (e.file, e.line) if e.file is not None else None
+
+
+def _facts(e) -> str:
+    """A diagnostic's own message, without its site, code or remedy."""
+    text = str(e)
+    head = f"{e.code}: "
+    if head in text:
+        text = text[text.index(head) + len(head):]
+    return (text.rpartition(" Fix: ")[0] or text).rstrip(".")
 
 
 def _guard_files() -> frozenset:

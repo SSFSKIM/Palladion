@@ -203,9 +203,86 @@ def test_a_concrete_read_inside_an_sdk_method_the_step_calls_is_the_bakes_refusa
     with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
         bake.Builder(_Fixed({})).call(d, [(tint, None)], 0)
     msg = str(e.value)
-    assert "the updater tint at test_bake.py:" in msg and ", in SDK code it calls, while it steps, which reads " in msg
+    assert "the updater tint at test_bake.py:" in msg and ", in code it calls, while it steps, which reads " in msg
     assert "of Dot['d'], a value another clip animates before or within the bake's window" in msg
     assert isinstance(e.value.__cause__, DiagnosticError) and e.value.__cause__.code == "TIME_VARYING_READ"
+
+
+# SDK code that catches one of root I1's refusals and lets another escape, compiled under a
+# file name inside the package so the bake reads it as the SDK's (`updaters._internal`)
+_CATCH_THEN_ESCAPE = """
+def catch_then_escape(a, b):
+    from palladion.ir.diagnostics import DiagnosticError
+
+    try:
+        float(a)
+    except DiagnosticError:
+        pass
+    return float(b)
+"""
+
+
+def _sdk_stand_in():
+    import os
+
+    import palladion.animation as A
+
+    ns: dict = {}
+    exec(compile(_CATCH_THEN_ESCAPE, os.path.join(os.path.dirname(A.__file__), "_sdk_stand_in.py"), "exec"), ns)
+    return ns["catch_then_escape"]
+
+
+def test_the_escaping_refusal_names_the_value_that_escaped_not_one_caught_before_it():
+    d = dot("d")
+    sdk = _sdk_stand_in()
+
+    def step(m):
+        m.set_x(sdk(m.get_x(), m.get_y()))  # x's read is caught inside, y's escapes
+
+    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as e:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(e.value)
+    assert "the updater step at test_bake.py:" in msg
+    assert "anchor_box[1]" in msg and "anchor_box[0]" not in msg
+
+
+def test_an_escaping_refusal_that_carries_no_value_is_named_by_its_own_facts():
+    """The step catches root I1's refusal of x's read inside a colour's interpolate, then reads
+    a property with clips as a number, a refusal raised outside root I1's guard of an
+    expression, which carries no value: its own facts (the property) name it, never x."""
+    from palladion.core.nodes import Tracked
+    from palladion.theme.colors import ManimColor
+
+    d, e = dot("d"), dot("e")
+    red, blue = ManimColor("#ff0000"), ManimColor("#0000ff")
+    animated = Tracked(e.node, type(e.node).fill_opacity)  # e's opacity, which a clip writes
+
+    def step(m):
+        try:
+            red.interpolate(blue, m.get_x())
+        except DiagnosticError:
+            float(animated)
+
+    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(err.value)
+    assert "the updater step at test_bake.py:" in msg
+    assert "float() of Path.fill_opacity, which is animated" in msg and "anchor_box" not in msg
+
+
+def test_an_escaping_refusal_inside_the_standard_library_names_the_authors_line():
+    import statistics
+
+    d = dot("d")
+
+    def step(m):
+        m.set_x(statistics.fmean([m.get_x(), 0.0]))  # math.fsum converts it inside statistics.py
+
+    with bake._redirected([d]), pytest.raises(DiagnosticError, match="BAKE_ANIMATED_READ") as err:
+        bake.Builder(_Fixed({})).call(d, [(step, None)], 0)
+    msg = str(err.value)
+    line = step.__code__.co_firstlineno + 1
+    assert f"the updater step at test_bake.py:{line} " in msg and "statistics.py" not in msg
 
 
 def test_a_property_written_from_a_value_the_source_cannot_give_is_refused_by_name():
