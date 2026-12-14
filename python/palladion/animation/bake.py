@@ -1119,7 +1119,9 @@ class _Watch:
 
     def carried(self, carried) -> None:
         """The names the carry put on or took back from the handles (`_carry_in`, `_carry_back`),
-        read again: only those, so a change elsewhere stays one."""
+        read again: only those, so a change elsewhere stays one. The carry's names are undrawn
+        state and the style records (`_UNDRAWN`, `_RECORDS`), neither a container the watch
+        compares in place, so a swapped record is one more value read."""
         if self.values is None:
             return
         for h, put in carried:
@@ -1127,14 +1129,27 @@ class _Watch:
             if i is None:
                 continue
             d = self.dicts[i]
-            if len(d) != self.lens[i]:
-                return self._full()
+            if len(d) != self.lens[i]:  # the carry put a name the handle had not, or took it back
+                self._reslot(i, put)
+                continue
             for p in range(self.starts[i], self.starts[i] + len(d)):
-                n = self.names[p]
-                if n in put:
-                    if type(d[n]) in _CONTAINER and d[n] is not self.values[p]:
-                        return self._full()
-                    self.values[p] = d[n]
+                if self.names[p] in put:
+                    self.values[p] = d[self.names[p]]
+
+    def _reslot(self, i: int, put) -> None:
+        """Handle `i`'s names and values in the flat lists after the carry changed which names it
+        has: its other names keep the values as they were, so a change of them stays one (a name
+        gained elsewhere as absent before; one lost elsewhere kept, so the slot no longer matches
+        the handle and `end` or `settle` reads it by name)."""
+        a, k, d = self.starts[i], self.lens[i], self.dicts[i]
+        before = dict(zip(self.names[a:a + k], self.values[a:a + k], strict=True))
+        names = list(d.keys()) + [n for n in before if n not in d and n not in put]
+        values = [d[n] if n in put else before.get(n, _MISSING) for n in names]
+        self.names[a:a + k], self.values[a:a + k] = names, values
+        self.index[a:a + k] = [i] * len(names)
+        shift, self.lens[i] = len(names) - k, len(names)
+        for j in range(i + 1, len(self.starts)):
+            self.starts[j] += shift
 
     def end(self, call, near=(), whole: bool = True) -> list:
         """Puts back each change the call made (on an exception too), stages its undrawn state

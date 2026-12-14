@@ -1145,3 +1145,23 @@ def test_an_unserved_opacity_is_the_bakes_refusal_and_the_carry_is_put_back():
         b.call(d, [(lambda m: m.set_opacity(t.get_value()), None)], 1)
     assert d._background is mine  # the handle's own, not the carry's
     assert b.carried[id(d)][1]["_background"] == carried  # the refused call left nothing
+
+
+def test_a_change_the_call_did_not_reach_outlasts_the_carrys_swap_of_a_record():
+    """The carry swaps a handle's own style record for the one an earlier call left, and back:
+    re-reading that record is all the watch does, so a change elsewhere (a table the call scales
+    but does not journal) is still the frame's settle's to refuse, not taken as the new baseline."""
+    from palladion.geometry import Square
+    from palladion.table import MobjectTable
+
+    d, t = dot("d"), MobjectTable([[Square(), Square()]])
+    buffs = (t.h_buff, t.v_buff)
+    b = bake.Builder(bake._Working(None), handles=[d, t])
+    b.per_frame = True
+    b.call(d, [(lambda m: m.set_opacity(0.5), None)], 1)  # leaves its background record for later calls
+    b.settle(1)
+    assert id(d) in b.carried
+    with pytest.raises(UpdaterRefused, match=r"sets h_buff on .*, which the SDK keeps for the object itself"):
+        b.call(d, [(lambda m: t.scale(2.0, about_point=C.ORIGIN), None)], 2)
+        b.settle(2)
+    assert (t.h_buff, t.v_buff) == buffs
