@@ -982,10 +982,16 @@ def test_a_resume_on_the_handle_calls_in_manims_order(emitting, recursive):
     assert calls == (["c", "p", "c"] if recursive else ["p"])
 
 
+def _resume_edit(caller: str, target: str) -> str:
+    return (_clause(3) + rf"it calls (remove|clear)_updaters? on <Dot key='{target}'> at test_updater_emit\.py:\d+, "
+            rf"while resume_updating at test_updater_emit\.py:\d+ calls the updaters of <Dot key='{caller}'>: Manim "
+            r"honours that edit partway through the resume's calls")
+
+
 def test_an_updater_editing_the_schedule_during_a_resume_is_refused(emitting):
     """Manim calls `once` on the member's own resume, and it takes itself off before the
     parent's update reaches the member again; this build reads the resume's calls whole before
-    making them, so it would call `once` twice: refused, the edit named."""
+    making them, so it would call `once` twice: refused at the resume's line, the edit named."""
     p, c = dot("p"), dot("c")
     p.add(c)
 
@@ -995,11 +1001,30 @@ def test_an_updater_editing_the_schedule_during_a_resume_is_refused(emitting):
 
     c.add_updater(once)
     p.suspend_updating()
-    p.resume_updating()
-    _refused(scene(p, timeline=Sequential(Wait(1))), 3,
-             r"it calls remove_updater on <Dot key='c'> at test_updater_emit\.py:\d+, while resume_updating at "
-             r"test_updater_emit\.py:\d+ calls the updaters of <Dot key='p'>: Manim honours that edit partway "
-             r"through the resume's calls")
+    with pytest.raises(updaters.Inadmissible, match=_resume_edit("p", "c")):
+        p.resume_updating()
+
+
+def test_an_edit_of_another_handle_during_a_resume_off_the_scene_is_refused_at_the_line(emitting):
+    """The helper is never on the scene, so nothing the admission reads names it; the clear its
+    updater makes at the resume is refused at the resume's line, where Manim clears `d`'s mover
+    and this build would keep it."""
+    d, helper = dot("d"), dot("helper")
+    d.add_updater(mover())
+    helper.add_updater(lambda m: d.clear_updaters())
+    helper.suspend_updating()
+    with pytest.raises(updaters.Inadmissible, match=_resume_edit("helper", "d")):
+        helper.resume_updating()
+
+
+def test_a_resume_whose_updaters_edit_nothing_builds(emitting, steps):
+    d, helper = dot("d"), dot("helper")
+    d.add_updater(mover())
+    helper.add_updater(lambda m: m.set_x(d.get_x()))
+    helper.suspend_updating()
+    helper.resume_updating()
+    scene(d, timeline=Sequential(Wait(0.5))).to_wire()
+    assert len(on(steps, d.node)) == 1
 
 
 @pytest.mark.parametrize("where", ["Parallel", "Succession", "LaggedStart", ".at"])
