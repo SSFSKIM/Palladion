@@ -311,6 +311,15 @@ class RecordingReach {
   mutable std::string refusal_;  // a pin refused for want of a recording, by name (RecordContext::refusal)
 };
 
+/// A rectangle of a node's output raster, at frame coordinates: origin (x, y) and extent (width, height), in texels of
+/// that raster (the units of RecordContext::width and height: the frame's extent at the raster's grid scale, or its
+/// explicit extent), with (0, 0) its first texel of its first row. A package kernel's wrapper takes it as its region's
+/// origin and extent ("Package kernels", property 2).
+struct Region {
+  std::uint32_t x = 0, y = 0, width = 0, height = 0;
+  bool operator==(const Region&) const = default;
+};
+
 /// What a record callback is handed for one pass. Nothing in it creates or frees: the device is its read-only half (its
 /// class, facts, table address), and the pipelines are the ones made when the implementation was warmed.
 struct RecordContext {
@@ -331,6 +340,19 @@ struct RecordContext {
   const void* frame = nullptr;
   /// The recording being recorded, reached only through pin.
   RecordingReach recording{};
+  /// The rectangle of its node's output this pass computes. Outside a run of regional nodes it is the whole raster,
+  /// {0, 0, width, height}. Inside a run (L8; Executable::regional) it is a band of rows: x 0 and the raster's width, y
+  /// and height the band's rows of this stage (for a fused stage, of its last link's output), never empty. The pass
+  /// writes every texel of its main output, and of its ids where they are demanded, in that rectangle and no other row;
+  /// across the run each row of each product is written exactly once, by rows in order. It reads each input only within
+  /// its rows grown by the node's reach and clipped at the raster (main and ids alike); an input that an earlier stage
+  /// of the run writes has those rows complete when the pass runs (L5 checks it), and any other input is complete.
+  /// Own slots inside a run: a rectangle's passes write, then read, only that rectangle's rows; a node whose own
+  /// passes need a halo between them keeps it inside the node, or is not regional (Executable::regional). Its first
+  /// Write is partial and preserves other rows. Every rectangle of the node binds the same full-size own slot, as
+  /// `sizes` gave it, and nothing passes from one rectangle to the next through it; a Stream slot is written once, by
+  /// the instance's CPU work before any pass, and read whole by every rectangle.
+  Region region{};
   /// Opens the pass as declared: a Compute or Native pass; a Render pass with an attachment per target use, a Write
   /// clearing and a ReadWrite or Read loading. Copy, Fill: none (call list.copy / list.fill with `pass`).
   gpu::PassEncoder* open() const;
@@ -375,6 +397,19 @@ struct Executable {
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
   std::optional<Pointwise> pointwise;
+  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each input only
+  /// within that rectangle grown by the node's reach, with no judged point, render pass or repetition axis of its own.
+  /// It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
+  /// The lowering may then run a chain of consecutive regional nodes rectangle by rectangle (plan.h, Runs), handing
+  /// each pass its rectangle (RecordContext::region), and the bytes are those of the whole-extent lowering. Each of
+  /// its fragments is checked when it is lowered: every pass Compute, on no axis, no judged point, no use a part or an
+  /// accumulator, and one writer per product component: no two passes of the fragment write the same component of its
+  /// main or ids output (an in-place ReadWrite after the Write included), so each row of a product is written once; own
+  /// slots may be written by several passes. One that breaks it is refused by name. A fused form declares it of its
+  /// fused kernel. Own scratch is read only within the rectangle's rows, so a node whose own passes need a halo
+  /// between them (a separable pair inside one node, say) keeps that halo inside the node, or does not declare itself
+  /// regional.
+  bool regional = false;
   /// Every shader module its passes use; a fused form, and every member of each group it replaces, must carry the
   /// layer's noContract mark (fusion's fourth condition, checked when the fused form is registered).
   std::vector<std::shared_ptr<const gpu::ShaderModule>> modules;
