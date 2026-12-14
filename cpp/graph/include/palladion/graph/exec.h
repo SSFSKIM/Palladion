@@ -262,6 +262,13 @@ struct Sizes {
   std::vector<std::uint64_t> reserve;
   /// Per own texture slot (absent, or {0, 0}): its extent; otherwise the node's raster.
   std::vector<std::array<std::uint32_t, 2>> extents;
+  /// Per output port (Main, Ids), per component of its form: the bytes the instance laid out for the product this work
+  /// writes, summed over its parts (0 for a texture component; empty for a port the work does not write). It is a copy
+  /// of what was laid out, for CPU work and `record` to read, and never an input: the instance writes it once `sizes`
+  /// has returned, over anything the implementation put there. It takes in the learned capacities and a retry's
+  /// demands as `outputs` did. Since it is part of what a CPU call is handed, a work whose Stream bytes embed such a
+  /// size is run again whenever the size changes, even where nothing else about the work did.
+  std::vector<std::vector<std::uint64_t>> output_bytes;
   std::uint32_t bands = 1, tiles = 1;
   /// Non-empty: the node cannot be sized (a capacity past what one slot may hold with the smallest part); the frame
   /// fails by name.

@@ -378,6 +378,18 @@ class Build {
     w.sizes.extents.resize(w.fragment->slots.size(), {0, 0});
     w.sizes.bands = std::max<std::uint32_t>(1, w.sizes.bands);
     w.sizes.tiles = std::max<std::uint32_t>(1, w.sizes.tiles);
+    // What was laid out for the products it writes (its node's; a chain's last link's), for its CPU work and record.
+    const PlanNode& pn = ctx_.plan->nodes[w.node];
+    w.sizes.output_bytes.assign(2, {});
+    for (std::size_t port = 0; port < 2; ++port) {
+      const std::optional<std::uint32_t>& q = port == 0 ? pn.main : pn.ids;
+      if (!q || (port == 1 && !w.ids)) continue;
+      const Form* form = ctx_.registry->form(ctx_.plan->products[*q].form);
+      std::vector<std::uint64_t>& bytes = w.sizes.output_bytes[port];
+      bytes.assign(form ? form->components.size() : 0, 0);
+      for (const Piece& pc : pieces_of(*q, w.shadow))
+        if (pc.desc.kind == gpu::SlotKind::Bytes && pc.component < bytes.size()) bytes[pc.component] += pc.desc.bytes;
+    }
     return {};
   }
 

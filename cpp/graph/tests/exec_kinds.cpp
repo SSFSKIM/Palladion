@@ -455,7 +455,11 @@ void register_exec(Registry& r, const ExecOptions& o) {
 
 // ---- Stand-ins for today's kinds ------------------------------------------------------------------------------
 
-void register_standins(Registry& r, bool with_tuning) {
+void register_standins(Registry& r, bool with_tuning, const std::function<void(const std::string& id, Executable&)>& wrap) {
+  const auto add = [&](Registry& into, Implementation i) {
+    if (wrap) wrap(i.id, i.exec);
+    test::add(into, std::move(i));
+  };
   register_today_kinds(r);
   register_engine_forms(r);
   register_test_forms(r);

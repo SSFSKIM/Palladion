@@ -3441,5 +3441,242 @@ TEST(Sizing, AHitsRequestIsLaidOutFromItsOutputsAndLearnedCapacity) {
   EXPECT_GT(table.gets["engine.view3d"], 0);  // its layout reads the capacity
 }
 
+
+// ---- What CPU work is handed of its outputs ---------------------------------------------------------------------
+// Sizes::output_bytes: the bytes the instance laid out for a work's products, after learned capacities and demands. A
+// view whose stream data embeds its store's capacity (as Tier 1's report does) is run again when only that grew.
+
+/// The stand-ins with CPU work on the 3D view (its uniforms, a Stream slot, take its store's laid-out size) and on the
+/// composite (its uniforms, unchanged by any capacity): each call recorded with what it was handed.
+struct ViewCpu {
+  struct Call {
+    std::string implementation;
+    std::uint32_t step = 0;  // the view's step selector (the composite: none)
+    std::vector<std::vector<std::uint64_t>> output_bytes;
+  };
+  static constexpr std::uint32_t kNoStep = ~0u;
+  std::shared_ptr<std::vector<Call>> calls = std::make_shared<std::vector<Call>>();
+  ExecOptions options() const {
+    ExecOptions o;
+    o.wrap = [calls = calls](const std::string& id, Executable& x) {
+      if (id != "standin.abuf" && id != "standin.composite") return;
+      x.plan = [inner = x.plan](std::span<const NodeShape> s, const PlanContext& c) {
+        Fragment f = inner(s, c);
+        f.cpu = true;
+        return f;
+      };
+      x.cpu = [calls, id](const CpuContext& c) {
+        const bool view = id == "standin.abuf";
+        calls->push_back({id, view ? c.nodes.front()->params[2].u : kNoStep, c.sizes.output_bytes});
+        if (c.stream.empty() || c.stream[0].size() < sizeof(std::uint64_t)) return;
+        const std::uint64_t store = view && !c.sizes.output_bytes.empty() && c.sizes.output_bytes[0].size() > 4
+                                        ? c.sizes.output_bytes[0][4]
+                                        : 0;
+        std::memcpy(c.stream[0].data(), &store, sizeof store);
+      };
+    };
+    return o;
+  }
+  std::vector<Call> of(const std::string& implementation, std::size_t from = 0) const {
+    std::vector<Call> out;
+    for (std::size_t k = from; k < calls->size(); ++k)
+      if ((*calls)[k].implementation == implementation) out.push_back((*calls)[k]);
+    return out;
+  }
+};
+
+/// The bytes of a unit's slots for a view's store (its parts summed), by the view's canonical node; the shadow's apart.
+std::uint64_t store_bytes(const Unit& u, std::uint32_t view) {
+  const std::string label = "engine.view3d#" + std::to_string(view) + ".y10.v1.store";
+  std::uint64_t total = 0;
+  for (std::size_t s = 0; s < u.labels.slots.size(); ++s)
+    if (u.labels.slots[s].find(label) != std::string::npos) total += u.graph.slots[s].bytes;
+  return total;
+}
+
+/// The views of a unit's works (not shadow productions), by step: their work index.
+std::map<std::uint32_t, std::uint32_t> view_works(const Instance& I, const Unit& u) {
+  std::map<std::uint32_t, std::uint32_t> out;
+  for (std::uint32_t w : u.works)
+    if (I.works[w].implementation == "standin.abuf" && !I.works[w].shadow) out[I.works[w].nodes.front()->params[2].u] = w;
+  return out;
+}
+
+/// A world of `steps` views over the stand-ins with ViewCpu's CPU work, its plan, and the frame's instance under Keep.
+struct ViewWorld {
+  ViewCpu cpu;
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  ViewWorld(std::uint32_t steps, std::uint32_t extent = 64, std::vector<std::pair<std::string, std::uint64_t>> tuning = {})
+      : w(true, DeviceClass::VulkanCore, cpu.options()) {
+    w.width = w.height = extent;
+    pr = w.preset(tuning, steps);
+    g = views(*w.snapshot(), steps, {}, {}, false);
+    p = plan_of(g, pr, w.r);
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+  }
+  InstanceContext context(CapacityTable* t = nullptr) const { return w.context(g, p.canonical, *p.plan, pr, *res, nullptr, t); }
+  /// The judged segment of the view of step `k` in unit `u`, or null.
+  const JudgedSegment* judged(const Instance& I, const Unit& u, std::uint32_t k) const {
+    for (const JudgedSegment& j : u.judged)
+      if (I.works[j.work].implementation == "standin.abuf" && I.works[j.work].nodes.front()->params[2].u == k) return &j;
+    return nullptr;
+  }
+};
+
+TEST(OutputBytes, CpuWorkIsHandedTheBytesLaidOutAfterALearnedCapacity) {
+  // 160x160 under a 64 KiB slot limit with a learned store of 4000 records: the store is laid out in 4 parts, and the
+  // view's CPU work is handed their sum.
+  ViewWorld v(1, 160, {{"slot_bytes_limit", 65536}});
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  LocalCapacityTable table;
+  table.learn({"engine.view3d", "standin.abuf", "store", v.pr.key}, 4000);
+  const InstanceContext ctx = v.context(&table);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> views = view_works(*in.instance, u);
+  ASSERT_EQ(views.size(), 1u);
+  const Work& view = in.instance->works[views.at(0)];
+  EXPECT_EQ(store_bytes(u, view.node), 4000u * 64);
+  Runner run(*v.w.td);
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf");
+  ASSERT_EQ(calls.size(), 1u);
+  const std::vector<std::vector<std::uint64_t>> want{{0, 0, 0, 0, 4000u * 64}, {}};
+  EXPECT_EQ(calls[0].output_bytes, want);
+  EXPECT_EQ(view.sizes.output_bytes, want);  // what record is handed too
+  const std::vector<ViewCpu::Call> composite = v.cpu.of("standin.composite");
+  ASSERT_EQ(composite.size(), 1u);
+  EXPECT_EQ(composite[0].output_bytes, (std::vector<std::vector<std::uint64_t>>{{0}, {}}));  // a texture
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatGrowsOnlyAnOutputCapacityMakesTheCpuCallWithTheDemand) {
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));  // the store's pool alone
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_EQ(after.size(), 1u);
+  const Work &was = in.instance->works[before.at(0)], &now = rt.instance->works[after.at(0)];
+  EXPECT_EQ(now.sizes.slots, was.sizes.slots);  // only the output grew
+  EXPECT_EQ(store_bytes(r, now.node), 1524u * 64);
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  const std::vector<ViewCpu::Call> calls = v.cpu.of("standin.abuf", first);
+  ASSERT_EQ(calls.size(), 1u);  // written again: its stream embeds the store's size
+  ASSERT_EQ(calls[0].output_bytes.size(), 2u);
+  EXPECT_EQ(calls[0].output_bytes[0][4], 1524u * 64);
+  run.release();
+}
+
+TEST(OutputBytes, ARetryThatChangesNothingStillSkipsTheCpuCall) {
+  // The view's segment fails (no demand): the retry makes the view and the composite again, handed all the same, so
+  // neither CPU call is made again.
+  ViewWorld v(1);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 0);
+  ASSERT_TRUE(j);
+  Runner run(*v.w.td);
+  run.fail = [&](std::uint32_t, std::uint32_t seg) { return seg == j->segment; };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  const std::size_t first = v.cpu.calls->size();
+  ASSERT_EQ(first, 2u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  ASSERT_EQ(view_works(*rt.instance, rt.instance->units[0]).size(), 1u);  // made again
+  run.fail = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(v.cpu.calls->size(), first);
+  run.release();
+}
+
+TEST(OutputBytes, OnlyAnOutputCapacityGrownRewritesEachViewMadeAgainAndSkipsTheUnchangedComposite) {
+  // Three steps; the store's pool of step 1's view overflows (its node pool fits). The retry makes again the views from
+  // that step on, each sized as before but for its store, and the composite, unchanged: each view made again is
+  // handed, and uploads, its grown store, which is what its unit lays out; the composite's call is skipped.
+  ViewWorld v(3);
+  ASSERT_TRUE(v.p.plan) << v.p.error;
+  const InstanceContext ctx = v.context();
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment* j = v.judged(*in.instance, u, 1);
+  ASSERT_TRUE(j) << in.instance->print();
+  Runner run(*v.w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == j->segment) run.words(rec, j->readbacks[1], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(v.cpu.of("standin.abuf").size(), 3u);
+  ASSERT_EQ(v.cpu.of("standin.composite").size(), 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  const std::map<std::uint32_t, std::uint32_t> before = view_works(*in.instance, u), after = view_works(*rt.instance, r);
+  ASSERT_TRUE(after.count(1)) << rt.instance->print();
+  ASSERT_GE(after.size(), 2u) << rt.instance->print();  // a view that did not overflow is made again too
+  bool composite_again = false;
+  for (std::uint32_t w : r.works) composite_again |= rt.instance->works[w].implementation == "standin.composite";
+  ASSERT_TRUE(composite_again) << rt.instance->print();
+  for (const auto& [k, w] : after) {
+    EXPECT_EQ(rt.instance->works[w].sizes.slots, in.instance->works[before.at(k)].sizes.slots) << "step " << k;
+    EXPECT_EQ(store_bytes(r, rt.instance->works[w].node), 1524u * 64) << "step " << k;
+  }
+
+  const std::size_t first = v.cpu.calls->size();
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  std::set<std::uint32_t> rewritten;
+  for (const ViewCpu::Call& c : v.cpu.of("standin.abuf", first)) {
+    rewritten.insert(c.step);
+    ASSERT_EQ(c.output_bytes.size(), 2u);
+    EXPECT_EQ(c.output_bytes[0][4], store_bytes(r, rt.instance->works[after.at(c.step)].node)) << "step " << c.step;
+  }
+  std::set<std::uint32_t> made;
+  for (const auto& [k, w] : after) made.insert(k);
+  EXPECT_EQ(rewritten, made);
+  EXPECT_TRUE(v.cpu.of("standin.composite", first).empty());  // unchanged: skipped
+  run.release();
+}
+
 }  // namespace
 }  // namespace palladion::graph
