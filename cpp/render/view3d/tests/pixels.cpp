@@ -326,6 +326,12 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
 }
 
 TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
+  // Never compare a trace or a software executor with a native reference.
+#ifdef __APPLE__
+  ASSERT_EQ(tk::executor(), "metal");
+#else
+  ASSERT_EQ(tk::executor(), "vulkan");
+#endif
   PLD_GPU_OPEN(d, tk::options());
   ASSERT_TRUE(d->validationState().api);
   rhi::DeviceOptions options;
@@ -337,9 +343,11 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
   auto dev = rhi::createDevice(rhi::Backend::Metal, options);
 #else
   ASSERT_EQ(d->facts().backend, gpu::Backend::Vulkan);
+  options.adapter = d->facts().adapter.c_str();
   auto dev = rhi::createDevice(rhi::Backend::Vulkan, options);
 #endif
   ASSERT_TRUE(dev && dev->caps().validation);
+  ASSERT_EQ(dev->caps().adapter, d->facts().adapter);
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
   const auto settings = frame::testing::resolve(workload.preset(width, height, "AgX"), dev->caps(), "abuf_px_cs");
