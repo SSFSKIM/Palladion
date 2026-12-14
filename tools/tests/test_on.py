@@ -306,6 +306,42 @@ def test_a_publish_cut_short_leaves_nothing_the_next_one_does_not_prune(machine,
     assert not (live / "old_only.py").exists() and (live / ".pld-sync-commit").read_text() == "worktree\n"
 
 
+def test_a_publish_never_prunes_through_a_link_in_the_checkout(machine):
+    """The closure check's first regression: a file list a cut-short publish left can name a path under
+    a directory the checkout has as a link (pkg -> build); pruning it removed what lay past the link."""
+    sys.path.insert(0, str(REPO / "tools/lib"))
+    import on as on_lib
+    checkout, home, env, on = machine
+    live = home / "c1/wt"
+    (live / "build").mkdir()
+    (live / "build/data").write_text("a build's\n")
+    (live / "pkg").symlink_to("build")
+    rows = [[f"{(live / f).lstat().st_mode & 0o7777:o}", f] for f in (live / on_lib.MANIFEST).read_text().split()]
+    (live / on_lib.MANIFEST).write_text((live / on_lib.MANIFEST).read_text() + "pkg/data\n")  # the journal
+    stage = home / "c1/.stage.wt.next"
+    shutil.copytree(live, stage, symlinks=True)
+    on_lib.place(live, stage, rows, "worktree")
+    assert (live / "build/data").read_text() == "a build's\n"
+    assert "pkg/data" not in (live / on_lib.MANIFEST).read_text().split()
+
+
+def test_a_publish_of_another_versions_arity_changes_nothing(machine):
+    """The closure check's second regression: the earlier version's gate publish (a run id and an
+    attempt, no generation) was taken as a by-hand sync's, and installed unfenced."""
+    checkout, home, env, on = machine
+    live = home / "c1/wt"
+    stage = home / "c1/.stage.wt.old"
+    shutil.copytree(live, stage, symlinks=True)
+    (stage / "data.txt").write_text("unfenced\n")
+    files = (live / ".pld-sync-manifest").read_text().splitlines() + ["data.txt"]
+    listing = "".join(f"{(stage / f).lstat().st_mode & 0o7777:o} {f}\n" for f in sorted(set(files))).encode()
+    r = subprocess.run([sys.executable, str(stage / "tools/lib/on.py"), "--publish", str(live), str(stage),
+                        str(len(listing)), "worktree", "20261214-000000-wt-abc-9", "1"], input=listing,
+                       capture_output=True, env={**env, "HOME": str(home)})
+    assert r.returncode == 5 and b"another version of tools/on" in r.stderr, r.stderr
+    assert not (live / "data.txt").exists() and not stage.exists()
+
+
 def test_a_syncs_copy_keeps_its_connection_alive_as_the_gates_do(machine):
     checkout, home, env, on = machine
     assert on("fakehost", "true").returncode == 0

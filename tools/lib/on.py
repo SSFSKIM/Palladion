@@ -368,9 +368,14 @@ def publish(argv: list[str]) -> int:
     retire the attempts before it (should its first contact have found no checkout to retire them
     with), and record the generation. Then put the stage in place (place). The stage goes in every
     case."""
-    live, stage, size, commit = Path(argv[0]), Path(argv[1]), int(argv[2]), argv[3]
-    run_id, epoch, generation = (argv[4], int(argv[5]), int(argv[6])) if len(argv) >= 7 else ("", 0, 0)
+    stage = Path(argv[1]) if len(argv) > 1 else None
     try:
+        if len(argv) not in (4, 7):  # a by-hand sync's, or a gate run's: any other is another version's
+            print(f"tools/on: a publish takes 4 arguments (a sync's) or 7 (a gate run's), not {len(argv)}: the "
+                  "sync that sent it is another version of tools/on; nothing was changed", file=sys.stderr)
+            return PUBLISH_FENCED
+        live, size, commit = Path(argv[0]), int(argv[2]), argv[3]
+        run_id, epoch, generation = (argv[4], int(argv[5]), int(argv[6])) if len(argv) == 7 else ("", 0, 0)
         data = sys.stdin.buffer.read()
         if len(data) != size:
             print(f"tools/on: the file list arrived cut short ({len(data)} of {size} bytes); nothing was changed",
@@ -410,7 +415,16 @@ def publish(argv: list[str]) -> int:
             return PUBLISH_FENCED
         return 0
     finally:
-        shutil.rmtree(stage, ignore_errors=True)
+        if stage is not None:
+            shutil.rmtree(stage, ignore_errors=True)
+
+
+def through_link(live: Path, f: str) -> bool:
+    """Whether path `f` of the checkout `live` passes through a symbolic link below it (a file list
+    left by a publish cut short can name a path whose directory the checkout has as a link): what
+    lies past one is not the checkout's to prune."""
+    parts = f.split("/")[:-1]
+    return any(os.path.islink(live.joinpath(*parts[:i + 1])) for i in range(len(parts)))
 
 
 def place(live: Path, stage: Path, rows: list[list[str]], commit: str) -> None:
@@ -431,7 +445,7 @@ def place(live: Path, stage: Path, rows: list[list[str]], commit: str) -> None:
     tmp.write_text("".join(f + "\n" for f in sorted(new | set(old))))
     os.replace(tmp, live / MANIFEST)
     for f in old:
-        if f not in new:
+        if f not in new and not through_link(live, f):
             with contextlib.suppress(FileNotFoundError, IsADirectoryError, NotADirectoryError):
                 (live / f).unlink()
     for mode, f in rows:

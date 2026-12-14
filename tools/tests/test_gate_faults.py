@@ -107,6 +107,28 @@ def start_run(checkout, machines, env, rd, *extra):
     return p
 
 
+def stop(p) -> None:
+    """End a process this test started, with its group (it leads one), only while that Popen has not
+    been collected: once it has, its number may be another process's. Then collect it."""
+    if p is None or p.poll() is not None:
+        return
+    with contextlib.suppress(ProcessLookupError, PermissionError):
+        os.killpg(p.pid, signal.SIGKILL)
+    p.wait()
+
+
+def test_a_tests_cleanup_never_signals_a_process_it_has_collected(monkeypatch):
+    sent = []
+    real = os.killpg
+    monkeypatch.setattr(os, "killpg", lambda pgid, sig: (sent.append(pgid), real(pgid, sig)))
+    done = subprocess.Popen(["true"], start_new_session=True)
+    done.wait()
+    stop(done)
+    live = subprocess.Popen(["sleep", "60"], start_new_session=True)
+    stop(live)
+    assert sent == [live.pid] and live.returncode == -signal.SIGKILL
+
+
 def inject(machines, *rules):
     (machines / "inject.json").write_text(json.dumps(list(rules)))
 
@@ -244,8 +266,7 @@ def replay_cell(checkout, machines, env, line, rd, site):
         assert (machines / "main/c1/wt/data/value.txt").read_text() == "fresh\n", late
         out2, _ = p.communicate(timeout=600)
     finally:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(p.pid, signal.SIGKILL)
+        stop(p)
     s = json.loads((rd / "summary.json").read_text())
     ns = {(n["job"], n["host"]): n for n in s["nodes"]}
     assert p.returncode == 0 and ns[("use", "x")]["status"] == ns[("tail", "x")]["status"] == "pass", \
@@ -382,9 +403,7 @@ def test_the_fault_matrix_the_slot_is_the_nodes_alone_while_it_runs(matrix, tmp_
     finally:
         (machines / "barrier").touch()
         for x in (p, contender):
-            if x is not None:
-                with contextlib.suppress(ProcessLookupError, PermissionError):
-                    os.killpg(x.pid, signal.SIGKILL)
+            stop(x)
         end_nodes(machines)
         end_jobs(machines)
 
@@ -413,7 +432,6 @@ def test_the_fault_matrix_a_late_publish_of_the_same_attempt(matrix, tmp_path):
         assert settled(machines, line) == [], out
         assert not (machines / "overlap.log").exists(), (machines / "overlap.log").read_text()
     finally:
-        with contextlib.suppress(ProcessLookupError, PermissionError):
-            os.killpg(p.pid, signal.SIGKILL)
+        stop(p)
         end_nodes(machines)
         end_jobs(machines)
