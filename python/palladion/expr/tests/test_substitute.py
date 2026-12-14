@@ -267,17 +267,33 @@ def test_replacements_sharing_a_prefix_are_checked_once() -> None:
         root = p(0)
         for j in range(1, n):
             root = root + p(j)
-        start = clock.process_time()
-        (got,) = E.substitute([root], dict(enumerate(prefixes)))
-        took.append(clock.process_time() - start)
-        want = prefixes[0]
-        for j in range(1, n):
-            want = want + prefixes[j]
-        assert got is want
+        each = dict(enumerate(prefixes))
+        # The reference replaces param(0) alone, by the whole sum. Its check walks the same
+        # shared structure once, and with one replacement no regression to a walk per
+        # replacement can slow it. param(0) is root's deepest leaf, so it also rebuilds all
+        # of root's n - 1 sums, as the substitution timed against it does: the two differ
+        # only in n replacements against one.
+        whole = {0: prefixes[-1]}
+        for _ in range(3):
+            start = clock.process_time()
+            once = E.substitute([root], whole)
+            reference.append(clock.process_time() - start)
+            del once  # each result is freed outside the timing, so its nodes are built afresh
+            start = clock.process_time()
+            (got,) = E.substitute([root], each)
+            took.append(clock.process_time() - start)
+            want = prefixes[0]
+            for j in range(1, n):
+                want = want + prefixes[j]
+            assert got is want
+            del got, want
         return x
 
     took: list[float] = []
+    reference: list[float] = []
     E.loop(1, 0.0, body)
-    # The checks keep no count to read, so they are timed in this process's CPU time, which
-    # a loaded host does not stretch as it does wall time.
-    assert took[0] < 0.25  # one walk: some 25 ms of CPU; a walk per replacement: some 2 s
+    # The checks keep no count to read, so they are timed against the reference, in this
+    # process's CPU time and in the same traced loop: a loaded host stretches both alike.
+    # One walk costs about what the reference does; a walk per replacement some 80 times it.
+    # The least of three runs on each side keeps one late run from deciding.
+    assert min(took) < 10 * min(reference), f"{min(took):.4f} s of CPU against {min(reference):.4f} s"

@@ -292,7 +292,7 @@ def test_session_turn_before_its_grant_is_flushed(rt):
 def stall_the_reader(rt, release: Path, staller: Raw | None = None):
     """Stalls the daemon's loop (test.stall_loop's verifier runs in it) until `release` exists.
     A test timing a client's interval passes a `staller` connected beforehand: connecting and
-    the handshake (which hashes the daemon binary for its build id) would be the client's time."""
+    the handshake would be the client's time."""
     staller = staller or Raw(rt)
     staller.submit(1, "test.stall_loop", str(release).encode())
     wait_for(Path(str(release) + ".entered").exists, "the daemon's reader to stall")
