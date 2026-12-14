@@ -241,6 +241,7 @@ Each figure is labelled run or model, with the load stated, median of 3 per scen
 - **Rounds:** per scene, from the runner's report, by move.
 - **The refused:** per scene and per row and rule, on M1 stage 1's first translated bake scenes and then the registered ones.
 - **Build time, absorbed against traced,** at the owner's render rate, stated beside each figure: the per-call cost of an external call; the added build time per bake scene; Y's build time against X's modelled time.
+  - *Measured, the Python bake's own call path* (not Y's external step; C3, 2026-12-14, a run): about 1.6 to 1.7 ms per author updater call at 60 fps, flat across scenes; the M1 page's section 8 carries the figures and the consequence.
 
 ## 8. Lifts, ordered
 
