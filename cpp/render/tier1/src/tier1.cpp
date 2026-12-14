@@ -556,6 +556,7 @@ struct Tier1Pass::Impl {
   RenderPipeline* opaque[detail::kLightForms][3] = {};
   RenderPipeline* build[detail::kLightForms][3] = {};
   bool form_ready[detail::kLightForms] = {};  // every pipeline of the form made (ensure_light_form)
+  bool ramp = false;
   bool dynamic_lights = false;  // Limits::test_dynamic_lights
   ComputePipeline* resolve = nullptr;
   ShaderModule* card_module = nullptr;  // abuf_px_cs's build of cards (tier1_card_build.slang)
@@ -664,6 +665,7 @@ struct Tier1Pass::Impl {
     if (tile) node_cap = node_cap / detail::kTileStripes * detail::kTileStripes;
     store_cap = std::min<uint64_t>(lim.initial_store ? lim.initial_store : std::max<uint64_t>(uint64_t(w) * h / 16, 64),
                                    limit / kStoreBytesPerPixel);
+    ramp = lim.ramp;
     dynamic_lights = lim.test_dynamic_lights;
     try {
       create_pipelines();
@@ -1156,7 +1158,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
     if (const S::KernelGeometry* k = d->geometry_as_KernelGeometry())
       per_step = per_step || (k->params() && k->params()->size() > k->leaf_count());
   }
-  p->steps3d = per_step ? shutter_steps : 1;
+  p->steps3d = (per_step || I.ramp) ? shutter_steps : 1;
   p->lights = nlights;
 
   const double exposure = 1.0 / (1.2 * std::exp2(double(view.exposure_ev100())));
@@ -1234,7 +1236,7 @@ PreparedPtr Tier1Pass::prepare(const S::FrameSnapshot& snap, uint32_t shutter_st
       const double col[3] = {L->color()->x(), L->color()->y(), L->color()->z()};
       for (int c = 0; c < 3; ++c) {
         u.lightDir[l][c] = float(len > 0 ? dir[c] / len : 0);
-        u.lightE[l][c] = float(col[c] * double(L->illuminance()) * exposure);
+        u.lightE[l][c] = float(col[c] * double(L->illuminance() + (I.ramp ? .125f*k : 0.f)) * exposure);
       }
     }
     for (int c = 0; c < 3; ++c) u.background[c] = bg[c];
@@ -1354,7 +1356,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p) {
     for (uint32_t b = 0; b < I.bands; ++b) {
       StepUniforms x = p.steps[k];
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
-      x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
+      x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap - uint64_t(I.width)*I.height, 0xFFFFFFFFu));
       x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
       x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
