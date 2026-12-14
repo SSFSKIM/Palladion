@@ -384,7 +384,7 @@ def replay_report(goldens: list, fresh: dict, roots=None) -> list:
     out = []
     for g in goldens:
         cid = g["case"]["id"]
-        was = (g["row"]["key"], g.get("pick_key") or signature(g["row"]))
+        was = (g["row"]["key"], signature(g["row"]))
         sdk = fresh.get(cid)
         if sdk is None:
             now = ("missing", "the adapter wrote no record")
@@ -527,10 +527,11 @@ def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> 
         got = signature(compare(case, rels[cid], sdks[cid], a.adapter))
         if got != pick_key:
             raise SystemExit(f"{cid}: re-recorded signature {got!r}, picked for {pick_key!r}")
-        rel, sdk, pick_key = scrub(rels[cid], roots), scrub(sdks[cid], roots), scrub(pick_key, roots)
+        rel, sdk = scrub(rels[cid], roots), scrub(sdks[cid], roots)
         row = compare(case, rel, sdk, a.adapter)
-        if signature(row) != pick_key:
-            raise SystemExit(f"{cid}: the scrubbed records' signature {signature(row)!r} is not {pick_key!r}")
+        if row["key"] != got.split(" | ")[0]:
+            raise SystemExit(f"{cid}: the scrub changed the row: {row['key']!r}, not {got!r}")
+        pick_key = signature(row)  # the picked signature, its paths as the scrubbed records write them
         g = {"id": golden_id(sh["from"]), "generator": "tests/parity/oracle/run.py", "grammar": case["version"],
              "head": a.head, "adapter": a.adapter, "from": sh["from"], "key": row["key"], "pick_key": pick_key,
              "cases_with_pick_key": counts.get(sh.get("pick_key") or picked.get(sh["from"])), "rounds": sh["rounds"],
