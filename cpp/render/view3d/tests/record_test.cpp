@@ -49,6 +49,7 @@ void check_fold(const Instance& instance, const Plan& plan, bool replay) {
 }
 
 struct Pools {
+  bool edges_only;
   U failed = UINT32_MAX, nodes = 0, edges = 0;
 
   void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance,
@@ -92,13 +93,26 @@ struct Pools {
       EXPECT_EQ(uploads, 2u);
       ASSERT_GT(report[1], 0u);
       ASSERT_GT(report[5], 0u);
+      // The initial counter consumed by the GPU must describe the actual
+      // output allocation even when no private slot changes on a retry.
+      U stores = 0;
+      for (U i = 0; i < u.slots.size(); ++i) {
+        const auto& slot = u.slots[i];
+        if (slot.role == SlotSite::Role::Product && slot.node == work.node && slot.component == 4) {
+          ++stores;
+          EXPECT_EQ(u.graph.slots[i].bytes, std::uint64_t(report[5]) * sizeof(U)) << "edge store, step " << k;
+        }
+      }
+      ASSERT_EQ(stores, 1u);
       if (!replay && k == 3) {
         failed = j.segment;
-        report[0] = report[1];
-        report[2] = 24;  // three more fragments
+        if (!edges_only) {
+          report[0] = report[1];
+          report[2] = 24;  // three more fragments
+        }
         nodes = report[1] + report[2];
       }
-      if (!replay && k == 6) {
+      if (!replay && k == (edges_only ? 3u : 6u)) {
         report[4] = report[5];
         report[6] = 32;  // two more unresolved pixels
         edges = report[5] + report[6];
@@ -253,7 +267,7 @@ TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) 
   }
 }
 
-TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
+void check_replay(bool edges_only) {
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
   const perf::w3d::Workload workload;
   const auto bytes = workload.snapshot(17);
@@ -352,7 +366,7 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     ASSERT_EQ(inst.instance->units.size(), 1u);
     auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    Pools pools;
+    Pools pools{edges_only};
     for (bool replay : {false, true}) {
       SCOPED_TRACE(replay ? "replay" : "original");
       const auto& instance = *inst.instance;
@@ -376,7 +390,8 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
       EXPECT_EQ(attempt.view_stream_bytes, each * (replay ? 5 : 8) + (replay ? 0 : sizeof(U) * view.entities.size()));
       EXPECT_EQ(attempt.view_prepares, 0u);
       EXPECT_EQ(attempt.mesh_upload_bytes, 0u);
-      EXPECT_GT(attempt.composite_stream_bytes, 0u);
+      // The composite executes again, but its stream inputs have not changed.
+      EXPECT_EQ(attempt.composite_stream_bytes == 0, replay);
       auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
       ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
 
@@ -420,6 +435,14 @@ TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
     EXPECT_EQ(trace->lifetimeViolations(), 0u) << trace->lastLifetimeViolation();
     EXPECT_EQ(d.errorCount(), 0u);
   }
+}
+
+TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
+  check_replay(false);
+}
+
+TEST(View3dRecord, EdgeOnlyGrowthRewritesTheGuardWithoutResizingPrivateSlots) {
+  check_replay(true);
 }
 
 TEST(View3dRecord, GuardedDemandsAreReportedInRecordsNotWords) {
