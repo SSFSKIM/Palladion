@@ -17,6 +17,7 @@ set(PALLADION_DIRECTORIES
   cpp/rhi                                           # K2
   cpp/gpu                                           # N2
   cpp/graph                                         # N3 (C12)
+  cpp/render/regions                                # N4 motion (C12)
   cpp/curve cpp/render/tier0                        # K5
   cpp/render/tier1 cpp/render/frame                 # K6
   cpp/render/view3d                                 # N4 3D producer (C12)
@@ -31,6 +32,7 @@ set(PALLADION_DIRECTORIES
   shaders/graph                                     # N3 (C12)
   shaders/tier0                                     # K5
   shaders/tier1 shaders/frame                       # K6
+  shaders/regions                                   # N4 motion (C12)
   shaders/media                                     # K7
   shaders/view3d                                    # N4 3D producer (C12)
   shaders/expr                                      # K8
