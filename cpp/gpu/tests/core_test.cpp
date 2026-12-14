@@ -3129,10 +3129,12 @@ TEST(Errors, ALostDeviceKeepsTheNativeListsOfWhatWasOutstandingUntilItClosesAndD
     for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
 }
 
-// After a loss nothing comes back and nothing is lent again (gpu.h, Device::wait): an admission answers never at once,
-// a waiter for room is called at once, staging and stream memory are refused, and what is let go is parked (the
-// device's live memory does not fall, and the reclaim step frees none of it) until the close.
-TEST(Errors, ALostDeviceAdmitsNothingCallsWaitersAtOnceRefusesStagingAndStreamAndParksWhatIsLetGo) {
+// Property (b) of the loss rule (gpu.h, Device::wait): after a loss nothing is lent and no work starts. Every public
+// entry that hands out memory or begins work answers lost: an admission (never), a wait for room (called at once),
+// stage (no bytes), stream (none), a resident range, a texture and a product (refused), the start of a recording on a
+// frame admitted before the loss (refused), and a submission (delivered failed, never run). And property (a): what is
+// let go after the loss is parked, not destroyed, until the close.
+TEST(Errors, AfterALossEveryEntryThatLendsOrStartsWorkAnswersLost) {
     Fixture f;
     auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "let go");
     ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
@@ -3141,27 +3143,78 @@ TEST(Errors, ALostDeviceAdmitsNothingCallsWaitersAtOnceRefusesStagingAndStreamAn
     auto fr = f.admit(8 * KiB, 4 * KiB);
     ASSERT_TRUE(fr);
     ASSERT_FALSE(fr->stream(0, 256).empty()) << "no stream memory before the loss: the case is vacuous";
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto before = f.record(fr, g);  // recorded before the loss, submitted after it
     f.t->lose("VK_ERROR_DEVICE_LOST");
+    auto lostAnswer = [](const std::string& what) { return what.find("lost") != std::string::npos; };
     Reservation r;
     r.scratch = 8 * KiB;
     const Admission a = f.d().admit(f.d().frameBudget(), r);
     EXPECT_FALSE(a.frame);
     EXPECT_TRUE(a.never) << "an admission waited on a lost device: " << a.what;
-    EXPECT_NE(a.what.find("lost"), std::string::npos) << a.what;
+    EXPECT_TRUE(lostAnswer(a.what)) << a.what;
     bool called = false;
     f.d().frameBudget().whenRoom(f.d().frameBudget().roomEpoch(), [&] { called = true; });
     EXPECT_TRUE(called) << "a waiter for room on a lost device was not called at once";
     auto staged = f.d().stage(range);
     EXPECT_TRUE(staged->bytes().empty()) << "a lost device staged bytes";
     EXPECT_TRUE(fr->stream(1, 256).empty()) << "a lost device gave stream memory";
+    auto range2 = f.d().allocate(f.d().residentBudget(), 4 * KiB, "after");
+    EXPECT_EQ(range2->state(), RangeState::Refused) << "a lost device made a resident range";
+    EXPECT_TRUE(lostAnswer(range2->refusal())) << range2->refusal();
+    auto tex2 = f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "after");
+    EXPECT_EQ(tex2->state(), RangeState::Refused) << "a lost device made a texture";
+    auto p2 = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "after");
+    EXPECT_EQ(p2->state(), ProductState::Refused) << "a lost device made a product";
+    EXPECT_TRUE(lostAnswer(p2->refusal())) << p2->refusal();
+    auto late = f.d().record(fr, g);
+    EXPECT_EQ(late->state(), RecordingState::Refused) << "a recording started on a lost device";
+    EXPECT_TRUE(lostAnswer(late->refusal())) << late->refusal();
+    const Serial sub = f.submitAll(before);
+    ASSERT_NE(sub, 0u);
+    Completion done;
+    f.d().onComplete(sub, [&](const Completion& c) { done = c; });
+    f.t->completeAll();
+    EXPECT_EQ(done.outcome, Outcome::Failed) << "a submission after the loss was not delivered failed";
+    // (a): let go after the loss, parked until the close.
     const uint64_t live = f.t->liveBytes();
-    p.reset();
+    std::weak_ptr<ResidentRange> rangeHeld = range;
+    const uint64_t retiredBefore = detail::coreOf(f.d()).reclaimStats().retired;
+    staged.reset();  // first: a staging holds its range
     range.reset();
+    EXPECT_TRUE(rangeHeld.expired()) << "something still holds the range: its retirement is not exercised";
+    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, retiredBefore) << "the range's memory was not parked";
+    p.reset(), p2.reset(), range2.reset(), tex2.reset(), late.reset(), before.reset();
     fr->release();
     fr.reset();
     ASSERT_TRUE(f.d().reclaim());
     EXPECT_EQ(f.t->liveBytes(), live) << "memory let go after the loss was freed before the close";
-    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, 0u) << "nothing parked";
+    EXPECT_EQ(f.t->destroysAfterLoss(), 0u) << "a native object was destroyed between the loss and the close";
+}
+
+// Property (b) across an unlock: an admission whose new chunk is made outside the lock (parked there) while the
+// device is lost answers lost when it resumes; the chunk made for it is not lent.
+TEST(Errors, AnAdmissionGrowingThePoolAcrossALossAnswersLost) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 8 * KiB;
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    if (parked) f.t->lose("VK_ERROR_DEVICE_LOST");
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not grow the pool";
+    EXPECT_FALSE(got.frame) << "a lost device lent a frame";
+    if (got.frame) got.frame->release();
+    EXPECT_TRUE(got.never) << got.what;
+    EXPECT_NE(got.what.find("lost"), std::string::npos) << got.what;
 }
 
 // A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
@@ -4162,6 +4215,43 @@ TEST(FramePool, MemoryTheBackendStillHoldsIsMemoryThatCanComeBack) {
     a = f.d().admit(derived, want);
     EXPECT_TRUE(a.frame) << a.what;
     if (a.frame) a.frame->release();
+}
+
+// A waiter for room registered before a loss is called at the loss: nothing it waits for can come back (what is let
+// go after a loss is parked until the close), and the root it waits on may get no credit from the loss at all (here the
+// derived budget's free is held by the backend, and the failed frame credits only the frame budget). Its retry is
+// answered never.
+TEST(FramePool, AWaiterForRoomRegisteredBeforeALossIsCalledAtTheLoss) {
+    DeviceOptions o;
+    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 2 * MiB, {}, "component"}}, "held");
+    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto fr = f.admit();
+    const Serial s = f.submitAll(f.record(fr, g));
+    ASSERT_NE(s, 0u);
+    fr->release();
+    f.t->holdFrees(s);
+    p.reset();
+    ASSERT_TRUE(f.d().reclaim());  // the backend holds it until s is delivered
+    f.t->capMemory(f.t->liveBytes());
+    Budget& derived = f.d().derivedBudget();
+    Reservation want;
+    want.scratch = 1 * MiB;
+    const Admission a = f.d().admit(derived, want);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    bool called = false;
+    derived.whenRoom(a.roomEpoch, [&] { called = true; });
+    ASSERT_FALSE(called);
+    f.t->lose("VK_ERROR_DEVICE_LOST");
+    EXPECT_TRUE(called) << "a waiter registered before the loss was left waiting for room that cannot come";
+    const Admission retry = f.d().admit(derived, want);
+    EXPECT_FALSE(retry.frame);
+    EXPECT_TRUE(retry.never) << retry.what;
 }
 
 // A free the backend held comes due when its submission is delivered: the reclaim thread frees it then, though
