@@ -1308,7 +1308,8 @@ public:
         if (!k.armed.load(std::memory_order_acquire)) return;
         std::unique_lock<std::mutex> l(k.m);
         if (!k.armed) return;
-        if (p == ParkPoint::PipelineCreate && k.parked) return;  // only the first arrival is held there
+        // Only the first arrival is held at these: a test holds one creation outside the lock and goes on with the rest.
+        if ((p == ParkPoint::PipelineCreate || p == ParkPoint::Growth) && k.parked) return;
         k.parked = true;
         k.cv.notify_all();
         k.cv.wait(l, [&] { return !k.armed; });

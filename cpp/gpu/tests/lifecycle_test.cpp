@@ -1972,5 +1972,626 @@ TEST(Lifecycle, ARejectedSegmentBeforeAnEmptyOneMakesTheRecordingFailed) {
               "");
 }
 
+
+// ---- The pressure world -----------------------------------------------------------------------------------------------
+//
+// Every waiter is called when it should be, and only then (the coordinator's ruling on M3's pressure findings): an
+// admission told to wait (Budget::whenRoom), a growth told to wait (Frame::grow), a resident range the device refused
+// (whenRoom). Each world is a small root (far under the pools' floor, so an idle point frees nothing), a few agents with
+// fixed reservations, and an alphabet: admit; admit with the pool's growth held outside the lock (ParkPoint::Growth)
+// and resume it; grow; record and submit a one-pass graph; complete the oldest submission; release a frame; the reclaim
+// step; cap the device at its live bytes and lift the cap; allocate and release a resident range. Every sequence up to
+// the world's depth is replayed from a new trace device with no reclaim thread. Two invariants:
+//  (1) No stuck waiter. At the end of every sequence (every prefix is one), a drain resumes a held growth, releases
+//      every frame whose owner does not wait to grow, completes every submission, releases every range and runs the
+//      reclaim step, to a fixpoint: a waiter still uncalled then waited on nothing that could come back but what other
+//      waiters hold. And an admission answered never at the sequence's last operation, which the drain then admits
+//      (retried with the reclaim step between), was answered never while room could still come back.
+//  (2) No idle call. A waiter for room, or a waiting growth granted, is called only after a return since it sampled
+//      the epoch it waits from: a frame finished, a range released, memory the reclaim step freed, or a growth refused
+//      outside the lock that began before the waiter sampled (a rollback inside one operation, the caller's own
+//      included, returns nothing to anyone). A call that comes with none is a spin, or a call on a refusal that
+//      returned nothing to it.
+// Ranges are judged by (2) only: gpu.h gives a refused range no "never", so waiting for nothing is its owner's choice.
+// PALLADION_LIFECYCLE_DEPTH, _THREADS and _WORLDS apply as above (the pressure worlds are named "pressure-*").
+namespace pressure {
+
+enum class P : uint8_t { Admit, AdmitHeld, Resume, Grow, Submit, Release, Complete, Reclaim, Cap, Uncap, Range, ReleaseRange };
+const char* kPName[] = {"admit", "admit-held", "resume", "grow", "submit", "release", "complete", "reclaim", "cap",
+                        "uncap", "range", "release-range"};
+
+struct AgentSpec {
+    std::string name;
+    uint64_t scratch = 0, readback = 0;
+    int surface = -1;      // the world's surface its reservation names
+    uint64_t grow = 0;     // what its frame asks Frame::grow for
+    uint64_t range = 0;    // a resident range's bytes (a range agent admits nothing)
+    bool admitted = false;  // admitted as the world opens
+};
+
+struct PWorld {
+    std::string name;
+    uint64_t frameRoot = 64 * KiB, residentRoot = 64 * KiB;
+    int surfaces = 0;
+    std::vector<AgentSpec> agents;
+    std::vector<P> alphabet;
+    int depth = 4;
+    std::vector<std::string> mustReach;
+};
+
+struct POp {
+    P k;
+    int a = -1;
+};
+
+enum class Root : uint8_t { Frame, Resident, All };
+struct Return {
+    int op;
+    Root root;
+    int heldSince = -1;  // a growth refused outside the lock: the operation it began in
+};
+
+struct PShared {
+    std::atomic<uint64_t> sequences{0};
+    std::mutex m;
+    std::map<std::string, std::pair<size_t, std::string>> failures;  // kind -> (count, shortest)
+    std::map<std::string, std::pair<size_t, std::string>> reached;
+};
+
+class PRun {
+public:
+    PRun(const PWorld& w, PShared& sh) : w_(w), sh_(sh), st_(w.agents.size()) {
+        DeviceOptions o;
+        o.reclaimThread = false;  // sequences are replayed exactly: the reclaim step runs where an operation calls it
+        o.budgets.frame = w.frameRoot, o.budgets.resident = w.residentRoot;
+        o.budgets.derived = 256 * KiB, o.budgets.surface = 256 * KiB;
+        t_ = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+        if (w.surfaces) surfaces_ = t_->surfaces(Format::R8Unorm, 16, 16, uint32_t(w.surfaces));
+        Builder b;
+        b.fill(b.scratch(256));
+        graph_ = b.build();
+        for (size_t i = 0; i < w.agents.size(); ++i)
+            if (w.agents[i].admitted) {
+                const Admission a = d().admit(d().frameBudget(), reservation(int(i)));
+                if (!a.frame) fail("the world's opening admission of " + w.agents[i].name + " was refused: " + a.what, "the world's opening refused");
+                st_[i].frame = a.frame;
+            }
+        settle();
+    }
+    ~PRun() {
+        for (size_t i = 0; i < st_.size(); ++i)
+            if (st_[i].held) {
+                detail::coreOf(d()).releasePark(detail::Core::ParkPoint::Growth);
+                st_[i].th.join();
+            }
+        t_->completeAll();
+        for (auto& s : st_) {
+            if (s.frame) s.frame->release();
+            s.frame.reset();
+            s.range.reset();
+        }
+        surfaces_.clear();
+        t_.reset();  // waiters still registered are discarded by the close, uncalled
+    }
+
+    Device& d() { return t_->device(); }
+    bool failed() const { return !failure_.empty(); }
+    const std::string& failure() const { return failure_; }
+    const std::string& failureKind() const { return failureKind_; }
+    std::string sequence() const {
+        std::string s;
+        for (const std::string& n : names_) s += (s.empty() ? "" : " ") + n;
+        return s.empty() ? "(empty)" : s;
+    }
+    std::string opName(const POp& o) const {
+        return std::string(kPName[int(o.k)]) + (o.a >= 0 ? "(" + w_.agents[o.a].name + ")" : "");
+    }
+
+    std::vector<POp> candidates() const {
+        std::vector<POp> out;
+        bool anyHeld = false;
+        for (const auto& s : st_) anyHeld |= s.held;
+        for (P k : w_.alphabet) {
+            switch (k) {
+                case P::Complete:
+                    if (!pending_.empty()) out.push_back({k});
+                    break;
+                case P::Reclaim: out.push_back({k}); break;
+                case P::Cap:
+                    if (!capped_) out.push_back({k});
+                    break;
+                case P::Uncap:
+                    if (capped_) out.push_back({k});
+                    break;
+                default:
+                    for (int i = 0; i < int(st_.size()); ++i)
+                        if (enabled(k, i, anyHeld)) out.push_back({k, i});
+            }
+        }
+        return out;
+    }
+
+    void apply(const POp& o) {
+        names_.push_back(opName(o));
+        ++op_;
+        switch (o.k) {
+            case P::Admit: admit(o.a, false); break;
+            case P::AdmitHeld: admit(o.a, true); break;
+            case P::Resume: resume(o.a); break;
+            case P::Grow: grow(o.a); break;
+            case P::Submit: submit(o.a); break;
+            case P::Release: release(o.a); break;
+            case P::Complete: complete(); break;
+            case P::Reclaim: reclaim(); break;
+            case P::Cap:
+                t_->capMemory(t_->liveBytes());
+                capped_ = true;
+                break;
+            case P::Uncap:
+                t_->capMemory(~uint64_t(0));
+                capped_ = false;
+                break;
+            case P::Range: range(o.a); break;
+            case P::ReleaseRange: releaseRange(o.a); break;
+        }
+        settle();
+    }
+
+    // Invariant (1): see the section's head.
+    void drain() {
+        const int last = op_;
+        for (int round = 0; round < 64 && !failed(); ++round) {
+            bool progress = false;
+            auto step = [&](const POp& o) {
+                names_.push_back("[drain] " + opName(o));
+                ++op_;
+                progress = true;
+                switch (o.k) {
+                    case P::Resume: resume(o.a); break;
+                    case P::Release: release(o.a); break;
+                    case P::Complete: complete(); break;
+                    case P::ReleaseRange: releaseRange(o.a); break;
+                    default: break;
+                }
+                settle();
+            };
+            for (int i = 0; i < int(st_.size()); ++i)
+                if (st_[i].held) step({P::Resume, i});
+            for (int i = 0; i < int(st_.size()); ++i)
+                if (st_[i].frame && !st_[i].released && st_[i].wait != Wait::Growth) step({P::Release, i});
+            while (!pending_.empty() && !failed()) step({P::Complete});
+            for (int i = 0; i < int(st_.size()); ++i)
+                if (st_[i].range) step({P::ReleaseRange, i});
+            ++op_;
+            if (reclaim()) progress = true, names_.push_back("[drain] reclaim");
+            settle();
+            if (!progress) break;
+        }
+        if (failed()) return;
+        for (int i = 0; i < int(st_.size()); ++i) {
+            const St& s = st_[i];
+            if (s.wait == Wait::Growth)
+                return fail(w_.agents[i].name + "'s growth still waits with nothing outstanding but what other waiters hold",
+                            "(1) a growth left waiting");
+            if (s.wait == Wait::Room && w_.agents[i].range == 0)
+                return fail(w_.agents[i].name + "'s admission still waits for room with nothing outstanding but what " +
+                                "other waiters hold",
+                            "(1) an admission left waiting");
+        }
+        for (int i = 0; i < int(st_.size()); ++i) {
+            if (st_[i].neverOp != last || last == 0) continue;
+            for (int k = 0; k < 3; ++k) {
+                ++op_;
+                const Admission a = d().admit(d().frameBudget(), reservation(i));
+                if (a.frame) {
+                    a.frame->release();
+                    return fail(w_.agents[i].name + "'s admission was answered never (" + st_[i].neverWhat +
+                                    "), and the drain then admitted it",
+                                "(1) an admission answered never while room could come back");
+                }
+                if (a.never) break;
+                ++op_;
+                reclaim();
+            }
+            settle();
+        }
+    }
+
+    void reached(const std::string& what) {
+        std::lock_guard<std::mutex> l(sh_.m);
+        auto it = sh_.reached.find(what);
+        const std::string s = sequence();
+        if (it == sh_.reached.end()) sh_.reached[what] = {1, s};
+        else {
+            ++it->second.first;
+            if (s.size() < it->second.second.size()) it->second.second = s;
+        }
+    }
+
+private:
+    enum class Wait : uint8_t { None, Room, Growth };
+    enum class Call : uint8_t { Room, Granted, Refused };
+    struct St {
+        std::shared_ptr<Frame> frame;
+        bool released = false, finished = false;
+        int pending = 0;  // submissions of its frame not yet completed
+        Wait wait = Wait::None;
+        int since = -1;  // the operation its epoch was sampled in
+        int neverOp = -1;
+        std::string neverWhat;
+        bool held = false;  // its admission is held at the pool's growth
+        int heldOp = -1;
+        std::thread th;
+        Admission heldAnswer;
+        std::shared_ptr<std::atomic<bool>> heldDone = std::make_shared<std::atomic<bool>>(false);
+        std::shared_ptr<ResidentRange> range;
+    };
+
+    bool enabled(P k, int i, bool anyHeld) const {
+        const AgentSpec& a = w_.agents[i];
+        const St& s = st_[i];
+        const bool idle = !s.frame && !s.held && s.wait == Wait::None;
+        switch (k) {
+            case P::Admit: return a.range == 0 && idle;
+            case P::AdmitHeld: return a.range == 0 && idle && !anyHeld && a.surface < 0;
+            case P::Resume: return s.held;
+            case P::Grow: return a.grow && s.frame && !s.released && s.wait == Wait::None;
+            case P::Submit: return a.scratch >= 256 && s.frame && !s.released && s.wait == Wait::None && s.pending == 0;
+            case P::Release: return s.frame && !s.released;
+            case P::Range: return a.range && !s.range && s.wait == Wait::None;
+            case P::ReleaseRange: return bool(s.range);
+            default: return false;
+        }
+    }
+
+    Reservation reservation(int i) const {
+        const AgentSpec& a = w_.agents[i];
+        Reservation r;
+        r.scratch = a.scratch, r.readback = a.readback;
+        if (a.surface >= 0) r.surfaces.push_back(surfaces_[a.surface]);
+        return r;
+    }
+
+    void fail(const std::string& what, const std::string& kind) {
+        if (failed()) return;
+        failure_ = what;
+        failureKind_ = kind;
+    }
+
+    void logCall(int i, Call c) {
+        std::lock_guard<std::mutex> l(callsM_);
+        calls_.push_back({i, c});
+    }
+
+    void answer(int i, const Admission& a, int since) {
+        St& s = st_[i];
+        if (a.frame) {
+            s.frame = a.frame, s.released = false, s.finished = false, s.pending = 0;
+            reached("an admission granted");
+            return;
+        }
+        if (a.never) {
+            s.neverOp = op_, s.neverWhat = a.what;
+            reached("an admission answered never");
+            return;
+        }
+        reached(a.what.empty() ? "an admission told to wait (budget, surface or a waiting growth)"
+                               : a.what.find("bound") != std::string::npos ? "an admission told to wait at the pool's bound"
+                                                                         : "an admission told to wait on the device's refusal");
+        s.wait = Wait::Room, s.since = since;
+        d().frameBudget().whenRoom(a.roomEpoch, [this, i] { logCall(i, Call::Room); });
+    }
+
+    void admit(int i, bool hold) {
+        St& s = st_[i];
+        s.neverOp = -1;
+        if (!hold) return answer(i, d().admit(d().frameBudget(), reservation(i)), op_);
+        detail::Core& core = detail::coreOf(d());
+        core.armPark(detail::Core::ParkPoint::Growth);
+        s.heldDone->store(false);
+        const Reservation r = reservation(i);
+        auto done = s.heldDone;
+        Admission* out = &s.heldAnswer;
+        Device* dev = &d();
+        s.th = std::thread([dev, r, out, done] {
+            *out = dev->admit(dev->frameBudget(), r);
+            done->store(true);
+        });
+        bool parked = false;
+        for (int k = 0; k < 10000 && !parked && !done->load(); ++k)
+            parked = core.waitParked(detail::Core::ParkPoint::Growth, 1);
+        if (!parked) {
+            core.releasePark(detail::Core::ParkPoint::Growth);
+            s.th.join();
+            return answer(i, s.heldAnswer, op_);
+        }
+        s.held = true, s.heldOp = op_;
+        reached("an admission's growth held outside the lock");
+    }
+
+    void resume(int i) {
+        St& s = st_[i];
+        const uint64_t made = t_->framePool().made;
+        detail::coreOf(d()).releasePark(detail::Core::ParkPoint::Growth);
+        s.th.join();
+        s.held = false;
+        const bool heldMade = t_->framePool().made > made;
+        if (!heldMade) {
+            returns_.push_back({op_, Root::Frame, s.heldOp});
+            reached("a growth held outside the lock refused by the device");
+        }
+        // Its answer was decided at the attempt that asked for the held growth when that growth was refused (the epoch
+        // admitOnce sampled, kept), else at a retry in this operation.
+        answer(i, s.heldAnswer, heldMade ? op_ : s.heldOp);
+    }
+
+    void grow(int i) {
+        St& s = st_[i];
+        const Grow g = s.frame->grow(kWholeFrame, w_.agents[i].grow, [this, i](bool granted, const std::string&) {
+            logCall(i, granted ? Call::Granted : Call::Refused);
+        });
+        if (g == Grow::Waiting) {
+            s.wait = Wait::Growth, s.since = op_;
+            reached("a growth told to wait");
+        }
+    }
+
+    void submit(int i) {
+        St& s = st_[i];
+        auto rec = d().record(s.frame, graph_);
+        if (rec->state() != RecordingState::Recording) return fail("record refused: " + rec->refusal(), "record refused");
+        List* l = rec->list(0);
+        l->fill(0, 0, 16, 0);
+        l->end();
+        const SegmentRef ref{rec, 0};
+        if (!d().submit(std::span<const SegmentRef>(&ref, 1))) return fail("submit refused: " + rec->refusal(), "submit refused");
+        ++s.pending;
+        pending_.push_back(i);
+    }
+
+    void finishIfDone(int i) {
+        St& s = st_[i];
+        if (!s.released || s.finished || s.pending) return;
+        s.finished = true;
+        s.frame.reset();
+        returns_.push_back({op_, Root::Frame});
+    }
+
+    void release(int i) {
+        St& s = st_[i];
+        s.frame->release();
+        s.released = true;
+        if (s.pending) reached("a frame released with its submission in flight");
+        finishIfDone(i);
+    }
+
+    void complete() {
+        const int i = pending_.front();
+        pending_.pop_front();
+        t_->complete();
+        --st_[i].pending;
+        if (st_[i].released && !st_[i].pending) reached("a frame finished by its submission's delivery");
+        finishIfDone(i);
+    }
+
+    bool reclaim() {
+        const uint64_t before = t_->liveBytes();
+        d().reclaim();
+        if (t_->liveBytes() >= before) return false;
+        returns_.push_back({op_, Root::All});
+        reached("the reclaim step freed memory");
+        return true;
+    }
+
+    void range(int i) {
+        St& s = st_[i];
+        const uint64_t epoch = d().residentBudget().roomEpoch();
+        auto r = d().allocate(d().residentBudget(), w_.agents[i].range, w_.agents[i].name);
+        if (r->state() != RangeState::Refused) {
+            s.range = r;
+            return;
+        }
+        reached(r->refusal().find("device") != std::string::npos ? "a range refused by the device"
+                                                                  : "a range refused by its budget");
+        s.wait = Wait::Room, s.since = op_;
+        d().residentBudget().whenRoom(epoch, [this, i] { logCall(i, Call::Room); });
+    }
+
+    void releaseRange(int i) {
+        st_[i].range.reset();
+        returns_.push_back({op_, Root::Resident});
+    }
+
+    // The calls made during the operation, judged by invariant (2).
+    void settle() {
+        std::vector<std::pair<int, Call>> calls;
+        {
+            std::lock_guard<std::mutex> l(callsM_);
+            calls.swap(calls_);
+        }
+        for (const auto& [i, c] : calls) {
+            St& s = st_[i];
+            const std::string who = w_.agents[i].name;
+            if (s.wait == Wait::None)
+                return fail(who + "'s waiter was called with nothing waiting (a second call)", "(2) a waiter called twice");
+            if (c != Call::Refused) {
+                const Root root = w_.agents[i].range ? Root::Resident : Root::Frame;
+                bool returned = false;
+                for (const Return& r : returns_)
+                    returned |= (r.root == root || r.root == Root::All) && r.op >= s.since &&
+                                (r.heldSince < 0 || r.heldSince < s.since);
+                if (!returned)
+                    return fail(who + "'s " + (c == Call::Granted ? "waiting growth was granted" : "waiter for room was called") +
+                                    " with nothing returned since it sampled its epoch",
+                                c == Call::Granted ? "(2) a growth granted with nothing returned"
+                                                   : "(2) a waiter for room called with nothing returned");
+            }
+            if (c == Call::Refused) reached("a waiting growth refused");
+            s.wait = Wait::None;
+        }
+    }
+
+    const PWorld& w_;
+    PShared& sh_;
+    std::vector<St> st_;
+    std::vector<std::shared_ptr<Surface>> surfaces_;
+    PassGraph graph_;
+    std::deque<int> pending_;
+    std::vector<Return> returns_;
+    std::mutex callsM_;
+    std::vector<std::pair<int, Call>> calls_;
+    std::vector<std::string> names_;
+    std::string failure_, failureKind_;
+    int op_ = 0;
+    bool capped_ = false;
+    std::unique_ptr<TraceDevice> t_;  // last: closed first, while what its hooks reach is alive
+};
+
+std::vector<POp> visit(const PWorld& w, PShared& sh, const std::vector<POp>& prefix) {
+    PRun run(w, sh);
+    for (const POp& o : prefix) {
+        if (run.failed()) break;
+        run.apply(o);
+    }
+    std::vector<POp> next;
+    if (!run.failed()) {
+        next = run.candidates();
+        run.drain();
+    }
+    ++sh.sequences;
+    if (run.failed()) {
+        std::lock_guard<std::mutex> l(sh.m);
+        const std::string s = run.sequence();
+        if (const char* e = std::getenv("PALLADION_LIFECYCLE_ALL_FAILURES"); e && *e == '1')
+            std::printf("[pressure] failed: %s\n[pressure]   %s\n", s.c_str(), run.failure().c_str());
+        auto it = sh.failures.find(run.failureKind());
+        const std::string entry = s + "\n      " + run.failure();
+        if (it == sh.failures.end()) sh.failures[run.failureKind()] = {1, entry};
+        else {
+            ++it->second.first;
+            if (entry.size() < it->second.second.size()) it->second.second = entry;
+        }
+        return {};  // a failing sequence is not extended: its extensions fail the same way
+    }
+    return next;
+}
+
+void dfs(const PWorld& w, PShared& sh, std::vector<POp>& prefix, int depth) {
+    const std::vector<POp> next = visit(w, sh, prefix);
+    if (int(prefix.size()) >= depth) return;
+    for (const POp& o : next) {
+        prefix.push_back(o);
+        dfs(w, sh, prefix, depth);
+        prefix.pop_back();
+    }
+}
+
+void explore(const PWorld& w) {
+    if (!worldSelected(w.name)) GTEST_SKIP() << "not in PALLADION_LIFECYCLE_WORLDS";
+    const int depth = envDepth(w.depth);
+    const unsigned threads = envThreads();
+    PShared sh;
+    const auto t0 = std::chrono::steady_clock::now();
+    std::vector<std::vector<POp>> level{{}};
+    int lv = 0;
+    while (lv < depth && level.size() < size_t(threads) * 8) {
+        std::vector<std::vector<POp>> deeper;
+        for (const auto& p : level)
+            for (const POp& o : visit(w, sh, p)) {
+                deeper.push_back(p);
+                deeper.back().push_back(o);
+            }
+        level = std::move(deeper);
+        ++lv;
+    }
+    std::atomic<size_t> nextItem{0};
+    auto worker = [&]() {
+        for (size_t i; (i = nextItem.fetch_add(1)) < level.size();) {
+            std::vector<POp> p = level[i];
+            dfs(w, sh, p, depth);
+        }
+    };
+    std::vector<std::thread> pool;
+    for (unsigned i = 0; i < threads; ++i) pool.emplace_back(worker);
+    for (auto& t : pool) t.join();
+    const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    std::string alphabet;
+    for (P k : w.alphabet) alphabet += std::string(alphabet.empty() ? "" : " ") + kPName[int(k)];
+    std::printf("[pressure] world %s: operations {%s}; depth %d; %llu sequences in %.1f s on %u threads\n", w.name.c_str(),
+                alphabet.c_str(), depth, (unsigned long long)sh.sequences.load(), secs, threads);
+    for (const auto& [what, v] : sh.reached)
+        std::printf("[pressure]   reached (%zu sequences): %s\n[pressure]     shortest: %s\n", v.first, what.c_str(),
+                    v.second.c_str());
+    if (depth >= w.depth)
+        for (const std::string& want : w.mustReach)
+            EXPECT_TRUE(sh.reached.count(want)) << "world " << w.name << " never reached: " << want;
+    std::string kinds;
+    for (const auto& [k, v] : sh.failures)
+        kinds += "  " + std::to_string(v.first) + "x " + k + "\n    shortest: " + v.second + "\n";
+    std::fflush(stdout);
+    ::testing::Test::RecordProperty("sequences", int(sh.sequences.load()));
+    EXPECT_TRUE(sh.failures.empty()) << "world " << w.name << ": a waiter stuck or called idly:\n" << kinds;
+}
+
+// The frame pool at its bound: chunks of other sizes and kinds idle, a growth held outside the lock (an admission
+// beside it), the device refusing a growth.
+PWorld poolWorld() {
+    PWorld w;
+    w.name = "pressure-pool";
+    w.agents = {{"A", 56 * KiB}, {"B", 16 * KiB, 32 * KiB}, {"C", 8 * KiB}};
+    w.alphabet = {P::Admit, P::AdmitHeld, P::Resume, P::Release, P::Reclaim, P::Cap, P::Uncap};
+    w.depth = 5;
+    w.mustReach = {"an admission told to wait at the pool's bound", "an admission's growth held outside the lock",
+                   "a growth held outside the lock refused by the device", "the reclaim step freed memory",
+                   "an admission told to wait on the device's refusal", "an admission answered never"};
+    return w;
+}
+// Growths on one root: two frames of 30 KiB that ask for 8 KiB more and one of 4 KiB that submits, on 64 KiB.
+PWorld growthWorld() {
+    PWorld w;
+    w.name = "pressure-growths";
+    AgentSpec a{"A", 30 * KiB}, b{"B", 30 * KiB}, c{"C", 4 * KiB};
+    a.grow = b.grow = 8 * KiB, c.grow = 4 * KiB;
+    a.admitted = b.admitted = c.admitted = true;
+    w.agents = {a, b, c};
+    w.alphabet = {P::Grow, P::Submit, P::Release, P::Complete, P::Admit, P::Reclaim};
+    w.depth = 5;
+    w.mustReach = {"a growth told to wait", "a waiting growth refused", "a frame finished by its submission's delivery",
+                   "an admission told to wait (budget, surface or a waiting growth)"};
+    return w;
+}
+// Surfaces: frames that reserve one surface and nothing else, and one that reserves memory and the same surface.
+PWorld surfaceWorld() {
+    PWorld w;
+    w.name = "pressure-surfaces";
+    w.surfaces = 1;
+    AgentSpec x{"X"}, y{"Y"}, z{"Z", 8 * KiB};
+    x.surface = y.surface = z.surface = 0;
+    w.agents = {x, y, z};
+    w.alphabet = {P::Admit, P::Submit, P::Release, P::Complete, P::Reclaim};
+    w.depth = 4;
+    w.mustReach = {"an admission told to wait (budget, surface or a waiting growth)"};
+    return w;
+}
+// Resident ranges the device refuses after their budget reserved them.
+PWorld residentWorld() {
+    PWorld w;
+    w.name = "pressure-resident";
+    AgentSpec r1{"R1"}, r2{"R2"}, r3{"R3"};
+    r1.range = 32 * KiB, r2.range = 32 * KiB, r3.range = 48 * KiB;
+    w.agents = {r1, r2, r3};
+    w.alphabet = {P::Range, P::ReleaseRange, P::Reclaim, P::Cap, P::Uncap};
+    w.depth = 4;
+    w.mustReach = {"a range refused by the device", "a range refused by its budget"};
+    return w;
+}
+
+TEST(Pressure, ThePoolAtItsBound) { explore(poolWorld()); }
+TEST(Pressure, GrowthsOnOneRoot) { explore(growthWorld()); }
+TEST(Pressure, SurfacesAlone) { explore(surfaceWorld()); }
+TEST(Pressure, ResidentRangesTheDeviceRefuses) { explore(residentWorld()); }
+
+}  // namespace pressure
+
 }  // namespace
 }  // namespace palladion::gpu
