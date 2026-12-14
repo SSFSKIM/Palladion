@@ -554,6 +554,13 @@ private:
     uint32_t takeSlot();
     void writeSlot(uint32_t slot, VkDescriptorType, VkImageView);
     bool makeTexture(const TextureDesc&, VkDeviceMemory mem, uint64_t offset, VkTex& t);
+    // A texture makeTexture made and then refused (its view, or the table full): undone at once, or, when the caller
+    // holds a lock of the layer's (a placement inside the core's record), kept and undone at the backend's next free or
+    // at the close: no driver call is made under a layer lock that need not be, and its image goes before any memory
+    // is freed (the arena it is bound to among them).
+    void undoMade(VkTex& t);
+    void undoKept();  // without `m`: what undoMade kept
+    std::vector<VkTex> undoLater;  // under m
     void destroyTexture(VkTex&);
     void complete();  // the completion thread
     void watch();     // the watchdog thread
@@ -649,7 +656,8 @@ private:
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
-    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails
+    std::atomic<bool> armViewFail{false};  // testing (Hook::FailTextureView): the next view creation fails (a texture's
+                                           // or an attachment's)
     std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
@@ -1198,6 +1206,7 @@ void VkBackend::shutdown() {
         stopping = true;
     }
     cv.notify_all();
+    undoKept();  // a refused placement's image, before any memory goes
     if (completer.joinable()) completer.join();
     {
         std::lock_guard<std::mutex> wl(watchM);
@@ -1304,6 +1313,7 @@ bool VkBackend::allocate(MemKind kind, uint64_t bytes, Allocation& out) {
 // Deciding and taking it out of the maps are one hold of `m`: no submission can swap an image named here in between.
 // What is still named stays in the maps (its serial answered).
 Serial VkBackend::free(const Allocation& a) {
+    undoKept();  // first: a refused placement's image goes before the memory it is bound to
     if (a.texture) {
         std::unique_ptr<VkTex> t;
         {
@@ -1448,12 +1458,8 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
         if (vr != VK_SUCCESS) {  // refused before any descriptor names it: the image and its own memory undone
             t.view = VK_NULL_HANDLE;  // never the failed call's output
             noteRefusal(std::string("its view (vkCreateImageView returned ") + vkResultName(vr) + ")");
-            countDriver(DriverOp::Released, DriverClass::TextureView);
-            countDriver(DriverOp::Released, DriverClass::Texture);
-            countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
-            vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
-            if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
-            t.bound = VK_NULL_HANDLE;
+            countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
+            undoMade(t);
             return false;
         }
     }
@@ -1475,17 +1481,36 @@ bool VkBackend::makeTexture(const TextureDesc& d, VkDeviceMemory mem, uint64_t o
             if (storage) writeSlot(t.storageSlot, VK_DESCRIPTOR_TYPE_STORAGE_IMAGE, t.view);
         }
     }
-    if (!slots) {  // made by nothing else yet: undone here, as the failures above undo theirs
-        countDriver(DriverOp::Released, DriverClass::TextureView, t.view != VK_NULL_HANDLE);
-        countDriver(DriverOp::Released, DriverClass::Texture);
-        countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
-        if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
-        vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
-        if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
-        t.bound = VK_NULL_HANDLE;
+    if (!slots) {  // made by nothing else yet: undone, as the failures above undo theirs
+        undoMade(t);
         return false;
     }
     return true;  // its initialisation is published by the caller, with its map entry (pendingInit)
+}
+
+void VkBackend::undoMade(VkTex& t) {
+    if (layerLocksHeld()) {  // a placement under the core's lock: kept until a free or the close, made outside it
+        std::lock_guard<std::mutex> l(m);
+        undoLater.push_back(std::exchange(t, VkTex{}));
+        return;
+    }
+    countDriver(DriverOp::Released, DriverClass::TextureView, t.view != VK_NULL_HANDLE);
+    countDriver(DriverOp::Released, DriverClass::Texture);
+    countDriver(DriverOp::Released, DriverClass::Memory, t.own != VK_NULL_HANDLE);
+    if (t.view) vkDestroyImageView(dev, t.view, nullptr), t.view = VK_NULL_HANDLE;
+    vkDestroyImage(dev, t.image, nullptr), t.image = VK_NULL_HANDLE;
+    if (t.own) vkFreeMemory(dev, t.own, nullptr), t.own = VK_NULL_HANDLE;
+    t.bound = VK_NULL_HANDLE;
+}
+
+void VkBackend::undoKept() {
+    std::vector<VkTex> kept;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (undoLater.empty()) return;
+        kept.swap(undoLater);
+    }
+    for (VkTex& t : kept) undoMade(t);  // named by nothing: no submission can hold it
 }
 
 // Without `m`, once nothing in flight uses it (the core's rule for freeing memory) and it has left `textures`.
@@ -1577,7 +1602,9 @@ uint64_t VkBackend::textureHandle(uint64_t texture, bool storage) {
 }
 
 // The view is made with no lock of the backend's held (the driver may raise a validation message, which reaches the
-// core), then published under viewsM; a thread that lost the race destroys its own.
+// core), then published under viewsM; a thread that lost the race destroys its own. A view the driver refused is
+// neither cached nor returned: a lost device ends the process here; any other failure is noted (noteRefusal) and
+// answered with no view, and the core refuses the recording.
 VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     {
         std::lock_guard<std::mutex> l(viewsM);
@@ -1590,7 +1617,16 @@ VkImageView VkBackend::attachView(VkTex& t, uint32_t level, uint32_t layer) {
     vi.subresourceRange = {aspectOf(t.desc.format), level, 1, layer, 1};
     VkImageView made = VK_NULL_HANDLE;
     countDriver(DriverOp::Made, DriverClass::TextureView);
-    vkCreateImageView(dev, &vi, nullptr, &made);
+    // testing (FailTextureView): refused as a driver out of memory would be; the driver is not called.
+    const VkResult vr =
+        armViewFail.exchange(false) ? VK_ERROR_OUT_OF_DEVICE_MEMORY : vkCreateImageView(dev, &vi, nullptr, &made);
+    if (vr == VK_ERROR_DEVICE_LOST) lostOnError(vr, 0, "an attachment view's creation failed");
+    if (vr != VK_SUCCESS) {
+        countDriver(DriverOp::Released, DriverClass::TextureView);  // the view counted made above, never made
+        noteRefusal("the view of level " + std::to_string(level) + ", layer " + std::to_string(layer) +
+                    " it renders to (vkCreateImageView returned " + vkResultName(vr) + ")");
+        return VK_NULL_HANDLE;  // never the failed call's output
+    }
     VkImageView kept;
     {
         std::lock_guard<std::mutex> l(viewsM);
@@ -1869,6 +1905,7 @@ void VkList::open(const PassOpen& po) {
                 if (!t) continue;
                 VkRenderingAttachmentInfo ai{VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO};
                 ai.imageView = b.attachView(*t, a.att.level, a.att.layer);
+                if (!ai.imageView) return;  // refused (noted): nothing begun, and the core refuses the recording
                 ai.imageLayout = VK_IMAGE_LAYOUT_GENERAL;
                 if (a.att.load) ai.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
                 else if (a.att.discard && !a.poisonClear) ai.loadOp = VK_ATTACHMENT_LOAD_OP_DONT_CARE;

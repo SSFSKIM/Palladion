@@ -254,6 +254,8 @@ struct PassOpen {
 class NativeList {
 public:
     virtual ~NativeList() = default;
+    // A pass the backend cannot open (a driver refused what it needs, not a lost device) is noted (noteRefusal) and
+    // left unbegun; the core refuses the recording.
     virtual void open(const PassOpen&) = 0;
     virtual void dispatch(Pipeline&, const void* push, uint32_t pushBytes, uint32_t x, uint32_t y, uint32_t z) = 0;
     virtual void dispatchIndirect(Pipeline&, const void* push, uint32_t pushBytes, const SlotView& args,
@@ -414,8 +416,8 @@ public:
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
         LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
                           // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
-        FailTextureView,  // Vulkan: the next texture's view creation fails, as a driver out of memory would (the
-                          // texture is refused; not in testkit.h)
+        FailTextureView,  // Vulkan: the next view creation, a texture's or a render pass's attachment's, fails as a
+                          // driver out of memory would (the texture, or the recording, is refused; not in testkit.h)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.

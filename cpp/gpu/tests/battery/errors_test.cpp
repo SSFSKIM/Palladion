@@ -320,6 +320,76 @@ TEST(Errors, ATextureWhoseViewTheDeviceRefusesIsRefusedWhole) {
                 testkit::executor().c_str());
 }
 
+// A placed texture whose view the device refuses, inside the core's record (under the device's lock): the recording
+// is refused, and the image made for it is not destroyed there (no driver call that need not be is made under a layer
+// lock): it goes at the backend's next free or at the close, before any memory, and every texture made is released.
+TEST(Errors, APlacedTextureWhoseViewIsRefusedIsUndoneOutsideTheLock) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Builder b;
+    const uint32_t T = b.texture(kTexSampled | kTexStorage, Format::RGBA8Unorm, 64, 64);
+    b.compute({{T, W, kStageCompute}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    if (!detail::backendOf(*d).armNext(detail::BackendImpl::Hook::FailTextureView))
+        GTEST_SKIP() << "Vulkan's: no view refusal to inject on this backend";
+    testkit::resetDriverCounts();
+    auto r = d->record(f, g);
+    EXPECT_EQ(r->state(), RecordingState::Refused);
+    EXPECT_NE(r->refusal().find("the device refused its texture"), std::string::npos) << r->refusal();
+    const testkit::DriverCounts at = testkit::driverCounts();
+    EXPECT_EQ(at.releasedOnFramePath(testkit::DriverClass::Texture), 0u)
+        << "the refused placement's image was destroyed inside record, under the device's lock: " << at.describe();
+    r.reset();
+    f->release();
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(testkit::noErrors(*d));
+    d.reset();  // the close undoes what was kept
+    const testkit::DriverCounts end = testkit::driverCounts();
+    uint64_t made = 0, released = 0;
+    for (size_t role = 0; role < testkit::kRoles; ++role)
+        made += end.madeOf[size_t(testkit::DriverClass::Texture)][role],
+            released += end.releasedOf[size_t(testkit::DriverClass::Texture)][role];
+    EXPECT_EQ(made, released) << "a texture made was never released: " << end.describe();
+    std::printf("[gpu-battery] %s: a refused placement's image was undone outside the lock\n", testkit::executor().c_str());
+}
+
+// A render pass whose attachment view the device refuses (not a loss) refuses its recording by name, with nothing begun;
+// the failed view is not kept, so a later recording of the same target makes its own and renders.
+TEST(Errors, ARenderPassWhoseAttachmentViewIsRefusedRefusesItsRecording) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Builder b;
+    const uint32_t T = b.texture(kTexColorTarget, Format::RGBA8Unorm, 64, 64);
+    b.render({{T, W, kStageColorTarget}});
+    const PassGraph g = b.build();
+    auto f = testkit::admit(*d, g);
+    ASSERT_TRUE(f);
+    const auto clear = [](List& l, uint32_t p, Frame&) {
+        Attachment a;
+        PassEncoder* e = l.render(p, {&a, 1});
+        if (!e) return false;
+        e->end();
+        return true;
+    };
+    auto r = d->record(f, g);
+    if (!detail::backendOf(*d).armNext(detail::BackendImpl::Hook::FailTextureView))
+        GTEST_SKIP() << "Vulkan's: no view refusal to inject on this backend";
+    EXPECT_FALSE(recordList(*r, g, 0, *f, clear));
+    EXPECT_EQ(r->state(), RecordingState::Refused) << "a pass was begun on a view the device refused";
+    EXPECT_NE(r->refusal().find("refused by the device"), std::string::npos) << r->refusal();
+    EXPECT_NE(r->refusal().find("vkCreateImageView"), std::string::npos) << r->refusal();
+    r.reset();
+    auto again = d->record(f, g);
+    const Serial s = recordAndSubmit(*d, again, g, 0, *f, clear);
+    ASSERT_NE(s, 0u) << again->refusal();
+    EXPECT_EQ(outcomeOf(*d, s), Outcome::Completed);
+    again.reset();
+    f->release();
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    EXPECT_TRUE(testkit::noErrors(*d));
+    std::printf("[gpu-battery] %s: a refused attachment view refused its recording\n", testkit::executor().c_str());
+}
+
 // mark() completes after everything submitted before it, from any thread, at no GPU cost; drop() of a recording with a
 // segment in flight ends it, submits nothing more of it, and calls onDone after that segment's completion.
 TEST(Interface, MarkFollowsEverythingSubmittedBeforeAndDropWaitsForWhatIsInFlight) {
