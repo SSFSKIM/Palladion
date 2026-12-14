@@ -1,23 +1,41 @@
-// pld-overlay2d-check: engine.overlay2d's identity harness (D13a, D21's forced cut, the poison test and the negative
-// controls). On a GPU it compares, per logical step, the node's Y5 records and the opening ids, byte for byte, with
-// today's GpuResolve on the same physical device for the same frame; on the trace device (PALLADION_GPU_EXECUTOR=
-// trace-apple / trace-vulkan) it runs the node's whole flow and compares nothing (no kernel runs there).
+// pld-overlay2d-check: engine.overlay2d's identity harness (D13a, D8, D21's forced cut, the poison test and the
+// negative controls). On a GPU it compares, per logical step, the node's Y5 records and the opening ids, byte for
+// byte, with today's GpuResolve on the same physical device for the same frame; on the trace device
+// (PALLADION_GPU_EXECUTOR=trace-apple / trace-vulkan) it runs the node's whole flow and compares nothing (no kernel
+// runs there).
 //
-// Corpus: the multistep arm's fixtures (fixtures.h) and every frame of each package in PLD_OVERLAY2D_PACKAGES
-// ("<package>@<W>x<H>[,...]", built by strips_corpus.py), under PLD_OVERLAY2D_STEPS shutter steps ("1" in M1; "1,8"
-// with the multistep arm). Lines on stdout: per corpus entry, what it compared against what its descriptions say it
-// should (frames, logical steps, pixels, opening-id planes) and what differed (colour words, b_s words, ids).
-// Run through cpp/gpu/testkit/run_battery.sh (one process per executor, validated), as n4-motion's check is.
+// Corpus: the fixtures (fixtures.h) and the frames of each package in PLD_OVERLAY2D_PACKAGES ("<package>@<W>x<H>[,...]",
+// built by strips_corpus.py), under each shutter-step count of PLD_OVERLAY2D_STEPS ("1,8"). PLD_OVERLAY2D_FRAMES picks
+// the frames of each package entry:
+// - "all" (the default): every frame (the identity arms, run without validation once the covering battery passed);
+// - "cover": the covering subset (the validated battery). Each frame's shape signature is read on a trace device of
+//   the GPU's class: the passes its unit records, its section count and absent steps, and per section whether it has
+//   a command, whether it writes the ids, its dispatches' grid shapes (one- or two-dimensional, per list) and its
+//   chunk counts under the forced cut (in powers of two, per list), from `dispatches`, which is what `record` records.
+//   The subset is the first frame, the middle frame and the first frame of each distinct signature; its line gives
+//   both signature counts, and a subset that misses a signature fails.
+// Lines on stdout, each flushed: per entry, what it compared against what its descriptions say it should and what
+// differed (colour words, b_s words, ids), with the seconds spent in the node's runs, the oracle's and the comparison;
+// the first mismatches of each entry with their frame, step, pixel, word and both values; the validation as the
+// device reads it.
+// Run through cpp/gpu/testkit/run_battery.sh (one process per executor), as n4-motion's check is.
 #include <gtest/gtest.h>
 
+#include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <set>
 #include <sstream>
 
 #include "capture.h"
 #include "frame_fixture.h"
 #include "oracle.h"
 #include "palladion/gpu/testkit.h"
+#include "palladion/gpu/trace.h"
 #include "palladion/scene/frame_program.h"
 #include "palladion/shaders/pld_overlay2d_control_shaders.h"
 
@@ -30,13 +48,15 @@ namespace tk = gpu::testkit;
 /// The node's planes for one frame, through today's graph with the capture as its composite.
 Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
                 std::shared_ptr<const scene::FrameDescription> d, const Resources& resources, std::uint32_t steps,
-                std::uint32_t width, std::uint32_t height, std::string& error) {
+                std::uint32_t width, std::uint32_t height, std::string& error,
+                std::shared_ptr<const graph::Pipelines> warmed = {}) {
   Planes p;
   p.steps = steps;
   p.width = width;
   p.height = height;
   const std::uint64_t plane = std::uint64_t(width) * height;
-  FrameSetup f(dev, std::move(reg), std::move(d), resources, true, Answer::Keep, steps, width, height);
+  FrameSetup f(dev, std::move(reg), std::move(d), resources, true, Answer::Keep, steps, width, height, {},
+               std::move(warmed));
   if (!f.error.empty()) {
     error = f.error;
     return p;
@@ -92,28 +112,70 @@ Planes run_node(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg,
   return p;
 }
 
+using Clock = std::chrono::steady_clock;
+double since(Clock::time_point t) { return std::chrono::duration<double>(Clock::now() - t).count(); }
+
+/// The validation as the device reads it, once per process, beside what the run asked for.
+void say_validation(gpu::Device& d) {
+  static std::once_flag once;
+  std::call_once(once, [&] {
+    const gpu::ValidationState v = d.validationState();
+    std::printf("[overlay2d] validation as the device reads it: api %d, shader %d (%s); asked %d\n", int(v.api),
+                int(v.shader), v.detail.c_str(), int(tk::options().validation));
+    std::fflush(stdout);
+  });
+}
+
+struct Miss {
+  std::uint64_t frame = 0;
+  std::uint32_t step = 0, x = 0, y = 0, word = 0;
+  const char* what = "";
+  std::uint32_t node = 0, oracle = 0;
+};
+constexpr std::size_t kMisses = 4;  // the mismatches printed per entry
+
 struct Differences {
   std::uint64_t frames = 0, steps = 0, pixels = 0, id_planes = 0;  // compared
   std::uint64_t colour = 0, bs = 0, ids = 0;                       // differing 32-bit words (ids: pixels)
+  std::vector<Miss> first;
   std::uint64_t ok() const { return colour + bs + ids; }
 };
 
-void compare(const Planes& node, const Planes& oracle, Differences& r) {
+void compare(const Planes& node, const Planes& oracle, std::uint64_t frame, Differences& r) {
   const std::uint64_t plane = std::uint64_t(node.width) * node.height;
   ++r.frames;
   r.steps += node.steps;
   r.pixels += plane * node.steps;
   ++r.id_planes;
-  for (std::uint64_t i = 0; i < plane * node.steps; ++i) {
-    r.colour += (node.y5[4 * i] != oracle.y5[4 * i]) + (node.y5[4 * i + 1] != oracle.y5[4 * i + 1]);
-    r.bs += (node.y5[4 * i + 2] != oracle.y5[4 * i + 2]) + (node.y5[4 * i + 3] != oracle.y5[4 * i + 3]);
-  }
-  for (std::uint64_t i = 0; i < plane; ++i) r.ids += node.ids[i] != oracle.ids[i];
+  const auto miss = [&](const char* what, std::uint64_t i, std::uint32_t word, std::uint32_t a, std::uint32_t b) {
+    if (r.first.size() >= kMisses) return;
+    const std::uint64_t px = i % plane;
+    r.first.push_back({frame, std::uint32_t(i / plane), std::uint32_t(px % node.width), std::uint32_t(px / node.width),
+                       word, what, a, b});
+  };
+  for (std::uint64_t i = 0; i < plane * node.steps; ++i)
+    for (std::uint32_t w = 0; w < 4; ++w) {
+      const std::uint32_t a = node.y5[4 * i + w], b = oracle.y5[4 * i + w];
+      if (a == b) continue;
+      if (w < 2) {
+        ++r.colour;
+        miss("colour", i, w, a, b);
+      } else {
+        ++r.bs;
+        miss("bs", i, w, a, b);
+      }
+    }
+  for (std::uint64_t i = 0; i < plane; ++i)
+    if (node.ids[i] != oracle.ids[i]) {
+      ++r.ids;
+      miss("ids", i, 0, node.ids[i], oracle.ids[i]);
+    }
 }
 
 struct Entry {
   std::string name;
   std::vector<std::shared_ptr<const scene::FrameDescription>> frames;
+  std::vector<std::uint32_t> pick;  // the frames run, ascending: every one, or the covering subset
   std::uint32_t steps, width, height;
   Resources resources;
   std::shared_ptr<const void> keep;  // what the resources and descriptions pin
@@ -127,13 +189,111 @@ std::vector<std::uint32_t> steps_list() {
   return out;
 }
 
-/// The corpus: the fixtures, then every frame of each package at each step count.
-std::vector<Entry> corpus(PathStore& store) {
+bool covering() {
+  const char* v = std::getenv("PLD_OVERLAY2D_FRAMES");
+  const std::string m = v && *v ? v : "all";
+  if (m != "all" && m != "cover") ADD_FAILURE() << "PLD_OVERLAY2D_FRAMES is all or cover, not " << m;
+  return m == "cover";
+}
+
+std::shared_ptr<const RegistrySnapshot> harness_registry(const Options& o = {}) {
+  return registry(o, register_capture);
+}
+
+/// A chunk count's class: 0, or the least power of two at or above it.
+std::string chunk_class(std::size_t n) {
+  if (n == 0) return "0";
+  std::size_t b = 1;
+  while (b < n) b <<= 1;
+  return std::to_string(b);
+}
+
+/// Per list of a section's dispatches: "-" with none, else a character per dispatch, 1 or 2 by its grid's dimensions.
+std::string grid_shape(const std::vector<Dispatch>& ds, bool complex) {
+  std::string out;
+  for (const Dispatch& d : ds)
+    if (d.complex == complex) out += d.grid.y > 1 ? '2' : '1';
+  return out.empty() ? "-" : out;
+}
+
+/// A frame's shape signature (the file's comment), read on `trace` with the harness's registry.
+std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySnapshot>& reg,
+                      const std::shared_ptr<const graph::Pipelines>& warmed, const Entry& e,
+                      const std::shared_ptr<const scene::FrameDescription>& d, std::string& error) {
+  FrameSetup f(trace, reg, d, e.resources, true, Answer::Keep, e.steps, e.width, e.height, {}, warmed);
+  if (!f.error.empty()) {
+    error = f.error;
+    return {};
+  }
+  const Instantiated in = instantiate(f.ic);
+  if (!in.instance) {
+    error = in.error;
+    return {};
+  }
+  std::vector<std::string> passes;
+  for (const Unit& u : in.instance->units)
+    for (const std::string& l : u.labels.passes) {
+      std::string n;
+      for (char c : l)
+        if (!(c >= '0' && c <= '9')) n += c;
+        else if (n.empty() || n.back() != '#') n += '#';
+      passes.push_back(n);
+    }
+  std::sort(passes.begin(), passes.end());
+  std::uint32_t absent = 0;
+  std::vector<ir::Hash> seen;
+  std::vector<std::string> sections;
+  Options finest;
+  finest.cut = Cut::Finest;
+  for (std::size_t k = 0; k < d->overlay.size(); ++k) {
+    if (!d->overlay[k] || d->overlay[k]->draws.empty()) {
+      ++absent;
+      continue;
+    }
+    const ir::Hash& h = d->overlay[k]->hash;
+    if (std::find(seen.begin(), seen.end(), h) != seen.end()) continue;
+    seen.push_back(h);
+    const Section* sec = f.data->find(h);
+    if (!sec) {
+      error = "a section the instance did not build";
+      return {};
+    }
+    const std::vector<Dispatch> plain = dispatches(*sec, Options{}), fine = dispatches(*sec, finest);
+    const auto chunks = [&](bool complex) {
+      return std::size_t(std::count_if(fine.begin(), fine.end(), [&](const Dispatch& x) { return x.complex == complex; }));
+    };
+    sections.push_back(std::string(sec->strips.commands.empty() ? "empty" : "draws") + (k == 0 ? "+ids" : "") +
+                       " grid " + grid_shape(plain, false) + "/" + grid_shape(plain, true) + " chunks " +
+                       chunk_class(chunks(false)) + "/" + chunk_class(chunks(true)));
+  }
+  std::sort(sections.begin(), sections.end());
+  std::string out = "described " + std::to_string(d->overlay.size()) + " absent " + std::to_string(absent) +
+                    " sections " + std::to_string(sections.size()) + " passes [";
+  for (const std::string& p : passes) out += p + ";";
+  out += "]";
+  for (const std::string& t : sections) out += " {" + t + "}";
+  return out;
+}
+
+/// The corpus: the fixtures, then each package's frames at each step count; under "cover", each entry's frames are
+/// its covering subset, chosen from signatures read on a trace device of `cls`.
+std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
   std::vector<Entry> out;
   for (Fixture& f : fixtures(store))
-    out.push_back({"fixture " + f.name, {f.d}, f.steps, 160, 90, [&store](const ir::Hash& h) { return store(h); }, {}});
+    out.push_back({"fixture " + f.name, {f.d}, {0}, f.steps, 160, 90, [&store](const ir::Hash& h) { return store(h); }, {}});
   const char* v = std::getenv("PLD_OVERLAY2D_PACKAGES");
   std::stringstream ss(v ? v : "");
+  const bool cover = covering();
+  std::unique_ptr<gpu::Device> trace;
+  std::shared_ptr<const RegistrySnapshot> reg;
+  std::shared_ptr<const graph::Pipelines> warmed;
+  if (cover) {
+    trace = gpu::trace::TraceDevice::running(cls);
+    reg = harness_registry();
+    std::string error;
+    warmed = graph::Pipelines::warm(*reg, *trace, nullptr, &error);
+    if (!warmed) ADD_FAILURE() << "the trace device's pipelines: " << error;
+  }
   for (std::string item; std::getline(ss, item, ',');) {
     const std::size_t at = item.rfind('@'), x = item.rfind('x');
     const std::string path = item.substr(0, at);
@@ -146,7 +306,7 @@ std::vector<Entry> corpus(PathStore& store) {
       continue;
     }
     for (std::uint32_t n : steps_list()) {
-      Entry e{path + " steps " + std::to_string(n), {}, n, w, h,
+      Entry e{path + " steps " + std::to_string(n), {}, {}, n, w, h,
               [scene](const ir::Hash& k) -> std::span<const std::uint8_t> {
                 const auto r = scene->evaluator().resource(k);
                 return r ? *r : std::span<const std::uint8_t>{};
@@ -159,46 +319,95 @@ std::vector<Entry> corpus(PathStore& store) {
         if (!d) ADD_FAILURE() << path << " frame " << fr << " refused by N1";
         else e.frames.push_back(std::move(d));
       }
+      const std::uint32_t frames = std::uint32_t(e.frames.size());
+      if (!cover || !warmed) {
+        for (std::uint32_t i = 0; i < frames; ++i) e.pick.push_back(i);
+      } else if (frames) {
+        const auto t0 = Clock::now();
+        std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;  // signature -> (first frame, frames)
+        std::vector<std::string> of(frames);
+        for (std::uint32_t i = 0; i < frames; ++i) {
+          std::string error;
+          of[i] = signature(*trace, reg, warmed, e, e.frames[i], error);
+          if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
+          auto [it, fresh] = shapes.try_emplace(of[i], i, 0);
+          ++it->second.second;
+        }
+        std::set<std::uint32_t> pick{0, frames / 2};
+        for (const auto& [sig, firstAndCount] : shapes) pick.insert(firstAndCount.first);
+        e.pick.assign(pick.begin(), pick.end());
+        std::set<std::string> covered;
+        for (std::uint32_t i : e.pick) covered.insert(of[i]);
+        std::printf("{\"subset\": \"%s\", \"frames\": %u, \"signatures\": %zu, \"subset_frames\": %zu, "
+                    "\"subset_signatures\": %zu, \"seconds\": %.1f}\n",
+                    e.name.c_str(), frames, shapes.size(), e.pick.size(), covered.size(), since(t0));
+        for (const auto& [sig, firstAndCount] : shapes)
+          std::printf("{\"signature\": \"%s\", \"first\": %u, \"frames\": %u, \"shape\": \"%s\"}\n", e.name.c_str(),
+                      firstAndCount.first, firstAndCount.second, sig.c_str());
+        std::fflush(stdout);
+        EXPECT_EQ(covered.size(), shapes.size()) << e.name << ": the subset misses a signature";
+      }
       out.push_back(std::move(e));
     }
   }
   return out;
 }
 
-std::shared_ptr<const RegistrySnapshot> harness_registry(const Options& o = {}) {
-  return registry(o, register_capture);
-}
-
 /// Runs the corpus on `dev` with `reg`, against the oracle when there is one; returns the totals and prints a line per
-/// entry.
+/// entry, then its first mismatches.
 Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot> reg, Oracle* oracle, const char* arm) {
+  say_validation(dev);
   PathStore store;
   Differences total;
-  for (const Entry& e : corpus(store)) {
+  std::string error;
+  const auto warmed = graph::Pipelines::warm(*reg, dev, nullptr, &error);
+  if (!warmed) {
+    ADD_FAILURE() << "pipelines: " << error;
+    return total;
+  }
+  const auto start = Clock::now();
+  std::uint64_t run_total = 0;
+  for (const Entry& e : corpus(store, dev.deviceClass())) {
     Differences r;
-    std::uint64_t expected_frames = e.frames.size(), expected_steps = 0, frames_run = 0;
-    for (const auto& d : e.frames) {
-      std::string error;
-      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, error);
-      EXPECT_TRUE(error.empty()) << e.name << ": " << error;
-      if (!error.empty()) continue;
+    std::uint64_t expected_steps = 0, frames_run = 0;
+    double node_s = 0, oracle_s = 0, compare_s = 0;
+    for (std::uint32_t i : e.pick) {
+      const auto& d = e.frames[i];
+      std::string why;
+      auto t = Clock::now();
+      const Planes node = run_node(dev, reg, d, e.resources, e.steps, e.width, e.height, why, warmed);
+      node_s += since(t);
+      EXPECT_TRUE(why.empty()) << e.name << " frame " << i << ": " << why;
+      if (!why.empty()) continue;
       ++frames_run;  // recorded, submitted, completed and captured, compared or not
       expected_steps += e.steps;
       if (!oracle) continue;
-      compare(node, oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64), r);
+      t = Clock::now();
+      const Planes want = oracle->run(*d, e.steps, e.width, e.height, e.resources, tier0::Mode::Hybrid64);
+      oracle_s += since(t);
+      t = Clock::now();
+      compare(node, want, i, r);
+      compare_s += since(t);
     }
-    std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"frames_run\": %llu, \"frames\": %llu, \"frames_expected\": %llu, \"steps\": %llu, "
-                "\"steps_expected\": %llu, \"pixels\": %llu, \"pixels_expected\": %llu, \"id_planes\": %llu, "
-                "\"colour_words_differing\": %llu, \"bs_words_differing\": %llu, \"ids_differing\": %llu}\n",
-                arm, e.name.c_str(), (unsigned long long)frames_run, (unsigned long long)r.frames, (unsigned long long)expected_frames,
-                (unsigned long long)r.steps, (unsigned long long)(oracle ? expected_steps : 0),
+    run_total += frames_run;
+    std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"frames_run\": %llu, \"frames\": %llu, \"frames_expected\": %zu, "
+                "\"frames_in_entry\": %zu, \"steps\": %llu, \"steps_expected\": %llu, \"pixels\": %llu, "
+                "\"pixels_expected\": %llu, \"id_planes\": %llu, \"colour_words_differing\": %llu, "
+                "\"bs_words_differing\": %llu, \"ids_differing\": %llu, \"node_s\": %.2f, \"oracle_s\": %.2f, "
+                "\"compare_s\": %.2f}\n",
+                arm, e.name.c_str(), (unsigned long long)frames_run, (unsigned long long)r.frames, e.pick.size(),
+                e.frames.size(), (unsigned long long)r.steps, (unsigned long long)(oracle ? expected_steps : 0),
                 (unsigned long long)r.pixels,
                 (unsigned long long)(oracle ? expected_steps * std::uint64_t(e.width) * e.height : 0),
                 (unsigned long long)r.id_planes, (unsigned long long)r.colour, (unsigned long long)r.bs,
-                (unsigned long long)r.ids);
+                (unsigned long long)r.ids, node_s, oracle_s, compare_s);
+    for (const Miss& m : r.first)
+      std::printf("{\"arm\": \"%s\", \"entry\": \"%s\", \"mismatch\": \"%s\", \"frame\": %llu, \"step\": %u, \"x\": %u, "
+                  "\"y\": %u, \"word\": %u, \"node\": \"0x%08x\", \"oracle\": \"0x%08x\"}\n",
+                  arm, e.name.c_str(), m.what, (unsigned long long)m.frame, m.step, m.x, m.y, m.word, m.node, m.oracle);
     std::fflush(stdout);
     if (oracle) {
-      EXPECT_EQ(r.frames, expected_frames) << e.name << ": coverage";
+      EXPECT_EQ(r.frames, e.pick.size()) << e.name << ": coverage";
       EXPECT_EQ(r.steps, expected_steps) << e.name << ": coverage";
     }
     total.frames += r.frames;
@@ -209,21 +418,25 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
     total.bs += r.bs;
     total.ids += r.ids;
   }
+  std::printf("{\"arm\": \"%s\", \"frames_run\": %llu, \"seconds\": %.1f}\n", arm, (unsigned long long)run_total,
+              since(start));
+  std::fflush(stdout);
   return total;
 }
 
 std::unique_ptr<Oracle> oracle_for(gpu::Device& d) {
   if (!tk::runsKernels(d)) return nullptr;
   std::string why;
-  auto o = Oracle::open(tk::executor(), why);
+  auto o = Oracle::open(tk::executor(), tk::options().validation, why);
   if (!o) ADD_FAILURE() << why;
   return o;
 }
 
 TEST(Overlay2dCheck, NodeLevelIdentityWithTodaysResolve) {
   PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
   if (tk::runsKernels(*d)) {
-    ASSERT_TRUE(tk::options().validation && d->validationState().api);
+    ASSERT_EQ(d->validationState().api, tk::options().validation) << "the layer is as the run asked";
   }
   auto oracle = oracle_for(*d);
   const Differences r = run_corpus(*d, harness_registry(), oracle.get(), "node");
@@ -237,11 +450,45 @@ TEST(Overlay2dCheck, NodeLevelIdentityWithTodaysResolve) {
 
 TEST(Overlay2dCheck, AForcedCutToTheFinestChunkGivesEqualBytes) {
   PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
   auto oracle = oracle_for(*d);
   Options o;
   o.cut = Cut::Finest;
   const Differences r = run_corpus(*d, harness_registry(o), oracle.get(), "finest-cut");
   EXPECT_EQ(r.ok(), 0u);
+  EXPECT_TRUE(tk::noErrors(*d));
+}
+
+// D8: a section with no command writes zero records over every wide tile of its steps, and zero ids when it opens.
+TEST(Overlay2dCheck, AnOverlayThatDrawsNothingWritesZeros) {
+  PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
+  PLD_GPU_COMPARES_KERNEL_BYTES(*d);
+  PathStore store;
+  const auto reg = harness_registry();
+  std::uint32_t checked = 0;
+  for (const Fixture& f : fixtures(store)) {
+    std::vector<std::uint32_t> nothing;
+    if (f.name == "draws-nothing") nothing = {0};
+    else if (f.name == "draws-nothing-opening-and-middle") nothing = {0, 4};
+    else continue;
+    std::string error;
+    const Planes p = run_node(*d, reg, f.d, [&](const ir::Hash& h) { return store(h); }, f.steps, 160, 90, error);
+    ASSERT_TRUE(error.empty()) << f.name << ": " << error;
+    const std::uint64_t plane = std::uint64_t(p.width) * p.height;
+    std::uint64_t words = 0, ids = 0;
+    for (std::uint32_t k : nothing)
+      for (std::uint64_t i = plane * 4 * k; i < plane * 4 * (k + 1); ++i) words += p.y5[i] != 0;
+    for (std::uint32_t v : p.ids) ids += v != 0;
+    std::printf("{\"arm\": \"d8\", \"entry\": \"fixture %s\", \"steps_checked\": %zu, \"nonzero_words\": %llu, "
+                "\"nonzero_ids\": %llu}\n",
+                f.name.c_str(), nothing.size(), (unsigned long long)words, (unsigned long long)ids);
+    std::fflush(stdout);
+    EXPECT_EQ(words, 0u) << f.name;
+    EXPECT_EQ(ids, 0u) << f.name << ": the opening step draws nothing";
+    ++checked;
+  }
+  EXPECT_EQ(checked, 2u);
   EXPECT_TRUE(tk::noErrors(*d));
 }
 
@@ -251,9 +498,11 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
   const auto all = fixtures(store);
   const auto reg = harness_registry();
   for (const Fixture& f : all) {
-    if (f.name != "absent-opening-and-middle" && f.name != "one-step") continue;
+    if (f.name != "absent-opening-and-middle" && f.name != "one-step" && f.name != "draws-nothing-opening-and-middle")
+      continue;
     bool equal = false;
     const tk::Case run = [&](gpu::Device& dev) {
+      say_validation(dev);
       std::string error;
       const Planes p = run_node(dev, reg, f.d, [&](const ir::Hash& h) { return store(h); }, f.steps, 160, 90, error);
       EXPECT_TRUE(error.empty()) << error;
@@ -266,12 +515,15 @@ TEST(Overlay2dCheck, TwoPoisonPatternsGiveEqualProducts) {
     };
     EXPECT_TRUE(tk::poisonRuns(run, equal)) << f.name;
     EXPECT_TRUE(equal) << f.name << ": a byte of the product or the ids was not written";
+    std::printf("{\"arm\": \"poison\", \"entry\": \"fixture %s\", \"equal\": %d}\n", f.name.c_str(), int(equal));
+    std::fflush(stdout);
   }
 }
 
 // Each control moves one observable by one bounded step and must fail its own comparison only.
 TEST(Overlay2dCheck, EachNegativeControlFailsItsOwnComparisonOnly) {
   PLD_GPU_OPEN(d, tk::options());
+  say_validation(*d);
   auto oracle = oracle_for(*d);
   if (!oracle) GTEST_SKIP() << tk::kRunsNoKernels;
   struct Control {

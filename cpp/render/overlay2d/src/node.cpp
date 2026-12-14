@@ -132,27 +132,36 @@ void record(RecordContext& c, const Options& o) {
   p.paints = e->address(c.uses[kPaints][0]);
   p.overlay = e->address(c.uses[kMain][0]);
   if (ids) p.ids = e->handle(c.uses[kIds][0]);
-  const std::uint32_t tpg = sec->work.tiles_per_group;
-  for (bool complex : {false, true}) {
-    const CutPlan cp = cut(complex ? sec->work.complex : sec->work.simple, tpg, o.cut, o.coefficients, complex, o.bound_ns);
-    gpu::Pipeline* pipe = c.pipelines[ids ? (complex ? kComplexIds : kSimpleIds) : (complex ? kComplex : kSimple)];
+  for (const Dispatch& dp : dispatches(*sec, o)) {
+    gpu::Pipeline* pipe = c.pipelines[ids ? (dp.complex ? kComplexIds : kSimpleIds) : (dp.complex ? kComplex : kSimple)];
     ResolvePush q = p;
-    for (const Range& r : cp.ranges) {
-      if (complex) {
-        q.u.complex_base = p.u.complex_base + r.first;
-        q.u.complex_n = r.count;
-      } else {
-        q.u.simple_base = p.u.simple_base + r.first;
-        q.u.simple_n = r.count;
-      }
-      const Grid g = grid(r.count, tpg);
-      e->dispatch(pipe, &q, sizeof q, g.x, g.y);
+    if (dp.complex) {
+      q.u.complex_base = p.u.complex_base + dp.range.first;
+      q.u.complex_n = dp.range.count;
+    } else {
+      q.u.simple_base = p.u.simple_base + dp.range.first;
+      q.u.simple_n = dp.range.count;
     }
+    e->dispatch(pipe, &q, sizeof q, dp.grid.x, dp.grid.y);
   }
   e->end();
 }
 
 }  // namespace
+
+std::vector<Dispatch> dispatches(const Section& sec, const Options& o, std::string* error) {
+  std::vector<Dispatch> out;
+  const std::uint32_t tpg = sec.work.tiles_per_group;
+  for (bool complex : {false, true}) {
+    const CutPlan cp = cut(complex ? sec.work.complex : sec.work.simple, tpg, o.cut, o.coefficients, complex, o.bound_ns);
+    if (!cp.error.empty()) {
+      if (error) *error = cp.error;
+      return {};
+    }
+    for (const Range& r : cp.ranges) out.push_back({complex, r, grid(r.count, tpg)});
+  }
+  return out;
+}
 
 void ensure_overlay_form(Registry& r) {
   Component overlay;

@@ -190,6 +190,19 @@ inline std::vector<Fixture> fixtures(PathStore& res) {
     }
     one("camera-moving", std::move(s), 8, h);
   }
+  {
+    // D8: present steps whose draws leave no command (off the frame, or of zero alpha): a section with no command,
+    // which still resolves every wide tile to zero records and zero ids. One step alone, and as the opening and a
+    // middle step of eight.
+    const auto nothing = [](std::uint32_t e) {
+      return std::vector<Draw2>{fill(star(0.5f), {1, 0, 0, 1, 40.f, 40.f}, {1, 0, 0, 1}, 1, e + 1),
+                                fill(star(0.7f), {1, 0, 0, 1, 0.f, 0.f}, {1, 1, 1, 0}, 1, e + 2)};
+    };
+    one("draws-nothing", {nothing(10)}, 1);
+    std::vector<std::vector<Draw2>> s;
+    for (int k = 0; k < 8; ++k) s.push_back(k == 0 || k == 4 ? nothing(10) : scene_draws(res, 10, 0.05f * float(k)));
+    one("draws-nothing-opening-and-middle", std::move(s), 8);
+  }
   return out;
 }
 

@@ -57,9 +57,11 @@ struct FrameSetup {
   FrameSetup(gpu::Device& dev, std::shared_ptr<const graph::RegistrySnapshot> r,
              std::shared_ptr<const scene::FrameDescription> desc, overlay2d::Resources paths, bool ids = true,
              graph::Answer answer = graph::Answer::Keep, std::uint32_t steps = 1, std::uint32_t width = 160,
-             std::uint32_t height = 90, std::vector<std::pair<std::string, std::uint64_t>> tuning = {})
+             std::uint32_t height = 90, std::vector<std::pair<std::string, std::uint64_t>> tuning = {},
+             std::shared_ptr<const graph::Pipelines> warmed = {})
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
-    pipelines = graph::Pipelines::warm(*reg, device, nullptr, &error);
+    // `warmed`: the registry's pipelines on this device, warmed once by a caller that runs many frames.
+    pipelines = warmed ? std::move(warmed) : graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);
     if (!p) {

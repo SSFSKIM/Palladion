@@ -19,6 +19,8 @@
 #pragma once
 #include <cstdint>
 #include <memory>
+#include <string>
+#include <vector>
 
 #include "palladion/graph/registry.h"
 #include "palladion/render/overlay2d/cost.h"
@@ -52,6 +54,18 @@ struct Options {
   const char* id = kImplementation;
   bool line = true;
 };
+
+/// One dispatch of the resolve as `record` makes it: a list (simple or complex), its range of the list's tiles, and
+/// today's grid for it. The pipeline is the list's, with or without ids.
+struct Dispatch {
+  bool complex = false;
+  Range range;
+  Grid grid;
+};
+
+/// The dispatches `record` makes for `section` under `options`' cut, in order (simple, then complex; a list with no
+/// tile makes none). Empty with `error` set when the cut refuses (sizes has refused the node by then).
+std::vector<Dispatch> dispatches(const Section& section, const Options& options, std::string* error = nullptr);
 
 /// The form motion.overlay.v1 exactly as engine.composite registers it (regions::register_composite), registered when
 /// the registry has none; refused, by a throw, when it has another form under that id.

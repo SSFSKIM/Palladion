@@ -27,10 +27,11 @@ struct Planes {
 
 class Oracle {
  public:
-  /// The cpp/rhi device of `executor` ("metal", "kosmickrisp", "vulkan", "lavapipe"), validated; null with `why`.
-  static std::unique_ptr<Oracle> open(const std::string& executor, std::string& why) {
+  /// The cpp/rhi device of `executor` ("metal", "kosmickrisp", "vulkan", "lavapipe"), validated when `validation`; null
+  /// with `why`.
+  static std::unique_ptr<Oracle> open(const std::string& executor, bool validation, std::string& why) {
     rhi::DeviceOptions o;
-    o.validation = true;
+    o.validation = validation;
     o.onError = [](const char* m) { std::fprintf(stderr, "oracle backend error: %s\n", m); };
     if (executor == "lavapipe") o.adapter = "llvmpipe";
     const rhi::Backend b = executor == "metal" ? rhi::Backend::Metal : rhi::Backend::Vulkan;
