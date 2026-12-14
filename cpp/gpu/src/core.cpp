@@ -1331,7 +1331,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[4];  // by ParkPoint
+    Park parks_[5];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     std::multimap<std::pair<int, uint64_t>, Allocation> spare_;  // idle staging and kept resident ranges, by (kind, bytes)
@@ -4619,6 +4619,7 @@ void DeviceImpl::backendFinished(Serial serial, bool failed, const std::string& 
         if (failed) it->second->failed = true;
         if (failed || !what.empty()) countAgainst(*it->second, what);
     }
+    parkAt(ParkPoint::Finished);  // testing: another deliverer may take this delivery in the gap
     pump();
 }
 

@@ -65,10 +65,12 @@ enum class K : uint8_t {
     ReleaseProduct,  // a: product: the owner's handle
     Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
     Lose,            // the device is lost (TraceDevice::lose), once
+    CompleteByMark,  // the oldest pending submission, cleanly, delivered by mark() while its completing thread waits in
+                     // the gap before its own delivery (Core::ParkPoint::Finished): a second deliverer
 };
 const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "submit-both", "complete",
                        "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
-                       "reject", "lose"};
+                       "reject", "lose", "complete-by-mark"};
 
 struct Op {
     K k;
@@ -390,9 +392,10 @@ World segmentsWorld(sc::Api api) {
         b.lists({1}).segments({1});
         w.graphs.push_back(makeGraph("read-p|fill", b, {{0, 0}, {-1, -1}}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitBoth, K::Drop, K::Complete, K::Fail, K::Reject};
+    w.alphabet = {K::Record, K::Submit, K::SubmitBoth, K::Drop, K::Complete, K::Fail, K::Reject, K::CompleteByMark};
     w.depth = 6;
-    w.mustReach = {"an empty segment with segments left: its recording Refused, no error counted",
+    w.mustReach = {"a completion delivered by mark() while its completing thread waited before its own delivery",
+                   "an empty segment with segments left: its recording Refused, no error counted",
                    "empty through an earlier empty segment of the same submission",
                    "onDone of a recording with a rejected segment and a later empty one",
                    "a reader of a generation Failed in the product's state, not replaced: empty"};
@@ -603,6 +606,7 @@ public:
             if (has(K::Complete)) c.push_back({K::Complete});
             if (has(K::Fail)) c.push_back({K::Fail});
             if (has(K::Reject)) c.push_back({K::Reject});
+            if (has(K::CompleteByMark)) c.push_back({K::CompleteByMark});
         }
         if (has(K::Lose) && !lost_) c.push_back({K::Lose});
         if (has(K::ReleaseFrame))
@@ -628,6 +632,7 @@ public:
             case K::Fail:
             case K::Reject:
             case K::Lose:
+            case K::CompleteByMark:
             case K::Reclaim: return s;
             case K::ReleaseFrame: return s + "(" + std::to_string(o.a) + ")";
             case K::Resize:
@@ -661,6 +666,7 @@ public:
             case K::Complete: complete(false); break;
             case K::Fail: complete(true); break;
             case K::Reject: complete(false, true); break;
+            case K::CompleteByMark: complete(false, false, true); break;
             case K::Lose: lose(); break;
             case K::Drop: drop(o.a, false); break;
             case K::Release: drop(o.a, true); break;
@@ -899,6 +905,7 @@ private:
                 // (the test's complete() delivers); "on the completion thread, never the submitter's" is asserted on
                 // the threaded trace device and on hardware (battery/errors_test.cpp, EmptySubmissions).
                 if (detail::role() != detail::Role::Delivering || inSubmit_) c->notDelivering = true;
+                if (byMark_ && std::this_thread::get_id() != markThread_) notByMark_ = true;
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
@@ -1370,13 +1377,33 @@ private:
         stopped(r);
     }
 
-    void complete(bool fail, bool reject = false) {
+    void complete(bool fail, bool reject = false, bool byMark = false) {
         // trace.h, TraceDevice::lose: what is submitted after the loss fails (one error each, as a device's verdict).
         if (lost_) fail = true;
         const MSub sub = mpending_.front();
         mpending_.pop_front();
         rejectArmed_ = reject;
-        h_->complete(fail, fail ? "the device's verdict" : "");
+        if (byMark) {
+            // K::CompleteByMark: the completing thread is held after marking the submission finished, before it pumps;
+            // mark() on this thread delivers it (every hook here), and the held thread then finds nothing to deliver.
+            detail::Core& core = detail::coreOf(h_->d());
+            core.armPark(detail::Core::ParkPoint::Finished);
+            std::thread completer([&] { h_->complete(fail, fail ? "the device's verdict" : ""); });
+            const bool parked = core.waitParked(detail::Core::ParkPoint::Finished, 10000);
+            if (parked) {
+                markThread_ = std::this_thread::get_id();
+                byMark_ = true;
+                h_->d().mark();
+                byMark_ = false;
+            }
+            core.releasePark(detail::Core::ParkPoint::Finished);
+            completer.join();
+            if (!parked) return disagree("the completing thread never reached the gap before its delivery");
+            if (notByMark_) return disagree("a hook of a submission mark() took ran on its completing thread");
+            reached("a completion delivered by mark() while its completing thread waited before its own delivery");
+        } else {
+            h_->complete(fail, fail ? "the device's verdict" : "");
+        }
         rejectArmed_ = false;
         // gpu.h, trace.h: a failed completion is "counted as one error against it".
         if (fail) ++errors_;
@@ -1732,6 +1759,10 @@ private:
     bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
     bool lost_ = false;         // K::Lose: the device was lost
     bool inSubmit_ = false;     // inside Device::submit: no hook runs there under Derived
+    // K::CompleteByMark: mark() on this thread is delivering; a hook seen elsewhere meanwhile is a delivery the held
+    // completer made.
+    std::atomic<bool> byMark_{false}, notByMark_{false};
+    std::thread::id markThread_;
     uint64_t allowed_ = ~uint64_t(0);
     std::string fail_;
 };

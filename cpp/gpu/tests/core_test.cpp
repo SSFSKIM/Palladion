@@ -11,6 +11,7 @@
 
 #include <array>
 #include <atomic>
+#include <condition_variable>
 #include <cstdio>
 #include <chrono>
 #include <mutex>
@@ -1546,6 +1547,67 @@ TEST(Submit, ABlockingSubmitOnTheDeliveringThreadIsRefusedByName) {
     ASSERT_NE(f.submitAll(reader), 0u) << reader->refusal();
     EXPECT_EQ(fromEmpty, 0u) << "a submit from an empty segment's hook was not refused";
     EXPECT_NE(fourth->refusal().find("delivering thread"), std::string::npos) << fourth->refusal();
+}
+
+// Under Oracle a submit returns once its submission is delivered, its hooks returned, even when another deliverer takes
+// that delivery: here a mark() made in the gap between the submission's end and the submitter's own pump (the park
+// point Finished, in backendFinished) delivers it and is held inside its hook while the submitter goes on.
+TEST(Submit, UnderOracleASubmitReturnsAfterItsDeliveryWhenAnotherDelivererTakesIt) {
+    for (bool emptyOne : {false, true}) {
+        SCOPED_TRACE(emptyOne ? "empty segments alone" : "a segment that runs");
+        DeviceOptions o;
+        o.sync = SyncMode::Oracle;
+        Fixture f(DeviceClass::VulkanCore, o);
+        auto frame = f.admit();
+        Builder w;
+        const uint32_t k = w.scratch(256, 9);
+        w.slot(k).kept = true;
+        w.compute({{k, W, kStageCompute}});
+        auto writer = f.record(frame, w.build());
+        Builder rd;
+        const uint32_t c = rd.scratch(256, 9);
+        rd.slot(c).carried = true;
+        rd.compute({{c, R, kStageCompute}, {rd.scratch(256, 1), W, kStageCompute}});
+        if (!emptyOne) ASSERT_NE(f.submitAll(writer), 0u);
+        auto reader = f.record(frame, rd.build());
+        ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
+        if (emptyOne) writer->drop();
+        std::mutex m;
+        std::condition_variable cv;
+        bool inHook = false, open = false;
+        std::atomic<bool> hookReturned{false}, returned{false}, settledAtReturn{false};
+        reader->onSegment([&](SegmentEvent&) {
+            std::unique_lock<std::mutex> l(m);
+            inHook = true;
+            cv.notify_all();
+            cv.wait(l, [&] { return open; });
+            hookReturned = true;
+        });
+        auto& core = detail::coreOf(f.d());
+        core.armPark(detail::Core::ParkPoint::Finished);
+        std::thread submitter([&] {
+            EXPECT_NE(f.submitAll(reader), 0u);
+            settledAtReturn = reader->settled(0) && hookReturned.load();
+            returned = true;
+        });
+        ASSERT_TRUE(core.waitParked(detail::Core::ParkPoint::Finished, 5000)) << "the submission's end did not park";
+        std::thread marker([&] { f.d().mark(); });  // delivers the finished submission, held in its hook
+        {
+            std::unique_lock<std::mutex> l(m);
+            ASSERT_TRUE(cv.wait_for(l, std::chrono::seconds(5), [&] { return inHook; })) << "the mark did not deliver it";
+        }
+        core.releasePark(detail::Core::ParkPoint::Finished);
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        EXPECT_FALSE(returned.load()) << "submit returned while its hook, on another deliverer, had not";
+        {
+            std::lock_guard<std::mutex> l(m);
+            open = true;
+            cv.notify_all();
+        }
+        submitter.join();
+        marker.join();
+        EXPECT_TRUE(settledAtReturn.load()) << "submit returned before its segment was settled";
+    }
 }
 
 // Under Oracle a submit of no segments from a hook would wait for itself as any other: it gives zero, and counts nothing
