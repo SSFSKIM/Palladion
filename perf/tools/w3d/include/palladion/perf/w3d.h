@@ -22,6 +22,7 @@
 namespace palladion::perf::w3d {
 
 struct Options {
+  bool freeze = false;
   std::uint32_t frames = 120;  // S3's range: two seconds at 60 frames a second
   std::uint32_t fps = 60;
   std::uint32_t steps = 8;     // shutter steps a frame

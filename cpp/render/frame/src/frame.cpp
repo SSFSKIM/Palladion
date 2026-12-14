@@ -567,13 +567,16 @@ struct FrameRenderer::Impl {
     for (BindGroup* g : s.groups) dev.destroy(g);
     s.groups.clear();
     if (s.stats.tier1) tier1->begin(index, *s.prepared);
+    s.stats.composites = s.stats.views = 0;
     Tier1Timer timer(*this, s.stamps);
     for (uint32_t k = 0; k < steps; ++k) {
       if (s.stats.tier1 && k < s.stats.steps_3d) {
         const size_t step = open(enc, s.stamps, Pass::Step3D);
+        ++s.stats.views;
         tier1->record(enc, index, *s.prepared, k, passes ? &timer : nullptr);
         close(enc, s.stamps, step);
       }
+      ++s.stats.composites;
       composite(enc, s, k);
       if (s.capture) {
         CaptureEncoder ce(enc, s.stamps.written, [&] { return capture_room(s.stamps); });

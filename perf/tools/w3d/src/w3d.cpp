@@ -360,6 +360,7 @@ std::vector<std::uint8_t> Workload::snapshot(std::uint32_t frame) const {
   const std::uint32_t n = opt_.steps;
   std::vector<double> t(n);
   for (std::uint32_t k = 0; k < n; ++k) t[k] = (double(frame) + opt_.shutter * double(k) / n) / opt_.fps;
+  if (opt_.freeze) std::fill(t.begin(), t.end(), 37.0 / opt_.fps);
   const V3 origin = camera_eye(t[0]);
   const M4 to_view_relative = translate(V3{0, 0, 0} - origin);
   // A per-step vector of Mat4f, collapsed to one entry when every step's is bit-identical.
@@ -393,6 +394,7 @@ std::vector<std::uint8_t> Workload::snapshot(std::uint32_t frame) const {
   {
     std::vector<M4> views;
     for (std::uint32_t k = 0; k < n; ++k) views.push_back(look_at(camera_eye(t[k]) - origin, kTarget - origin, {0, 0, 1}));
+    if (opt_.freeze) views.resize(1);
     for (const M4& v : views) {
       auto cam = std::make_unique<S::CameraStepT>();
       cam->view_from_world = std::make_unique<S::Mat4f>(mat(v));
@@ -486,6 +488,16 @@ std::vector<std::uint8_t> Workload::snapshot(std::uint32_t frame) const {
     for (size_t g = 0; g < sc.title.size(); ++g) step->draws.push_back(draw2d(sc.title[g], {1, 1, 1, 1}, first_overlay_entity + 1));
     const double progress = (double(frame) + (double(k) + 0.5) / n) / opt_.frames;
     step->draws.push_back(rect(40, 1040, float(40 + 1840 * progress), 1048, {1, 0.8f, 0.1f, 1}, first_overlay_entity + 2));
+    // Cross the geometry with the actual title and its translucent panel.
+    for (size_t g = 0; g <= sc.title.size(); ++g) {
+      auto& d = step->draws[g];
+      auto a = *d->transform;
+      float m[6];
+      std::memcpy(m, &a, sizeof m);
+      m[4] += float(34.625 * (double(frame) - 26.0 + opt_.shutter * k / n));
+      m[5] -= 442.375f;
+      d->transform = std::make_unique<S::Affine2f>(flatbuffers::span<const float, 6>(m));
+    }
     snap.overlay->steps.push_back(std::move(step));
   }
   return pack(snap);
