@@ -47,6 +47,16 @@ step() {
       $TS cmake --build --preset release --target $TARGETS -- -j$JOBS -l 48 > "$OUT/scene-build.log" 2>&1
       rc=$?; echo "  rc $rc"; grep -c "warning:" "$OUT/scene-build.log" | sed 's/^/  warning lines: /'
       [ $rc = 0 ] || { grep -E "error:|FAILED" "$OUT/scene-build.log" | head -30; return 1; } ;;
+    retake-prep)  # before the retake, untimed: the packages it reads hashed (compared by hand with the
+      # build hosts' and the MacBook's), C3's five checked present, and the lever binary built
+      log "retake-prep: packages in ${M3C_PK:-../c12-n1-m3c/.m3c/pk} and ../c12-n1-m3b/pk-m3b/cc"
+      (cd "${M3C_PK:-../c12-n1-m3c/.m3c/pk}" && sha256sum *.pldn) > "$OUT/retake-pk-sha256.txt"; wc -l < "$OUT/retake-pk-sha256.txt"
+      for n in cost_plotscut_still cost_plotscut_pan cost_plotsxcut_still cost_plotsxcut_pan create_plot_sampled; do
+        f=../c12-n1-m3b/pk-m3b/cc/$n.pldn; [ -s "$f" ] && sha256sum "$f" || echo "  MISSING: $f"
+      done | tee -a "$OUT/retake-pk-sha256.txt"
+      gate; log "retake-prep: pld-scene"
+      { [ -f build/release/build.ninja ] || $TS cmake --preset release > "$OUT/release-configure.log" 2>&1; } &&
+      $TS cmake --build --preset release --target pld-scene -- -j$JOBS -l 48 > "$OUT/retake-build.log" 2>&1; echo "  rc $?" ;;
     scene-test)  # N1's tests, the self-check off then on
       gate; log "scene-test"
       (cd build/release && $TS ctest -R "pld_scene" -LE gpu -j$JOBS --output-on-failure) > "$OUT/scene-test.log" 2>&1
