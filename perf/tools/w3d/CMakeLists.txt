@@ -31,4 +31,7 @@ set_target_properties(pld-upstream PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_
 
 # Experiment only: build the CPU planner here until the N4 cut assigns the directory.
 add_subdirectory("${CMAKE_SOURCE_DIR}/cpp/render/regions" "${CMAKE_BINARY_DIR}/cpp/render/regions")
-target_link_libraries(pld_render_tier1 PRIVATE pld_regions)
+# These three tests also include the renderer's private mesh header.
+foreach(t pld_render_tier1 pld_render_tier1_test pld_render_tier1_half_encode pld_render_tier1_card_depth_gpu)
+  target_link_libraries(${t} PRIVATE pld_regions)
+endforeach()
