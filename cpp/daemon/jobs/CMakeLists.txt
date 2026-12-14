@@ -70,6 +70,12 @@ pld_test(pld_daemon_jobs_gpu_test SOURCES tests/jobs_gpu_test.cpp tests/cache_jo
   DEPS pld_daemon_jobs pld_ir_build pld_typeset pld_media LABELS gpu)
 target_include_directories(pld_daemon_jobs_gpu_test PRIVATE "${CMAKE_SOURCE_DIR}/cpp/eval/tests"
   "${CMAKE_SOURCE_DIR}/cpp/render/delegate/tests" "${CMAKE_CURRENT_SOURCE_DIR}/src")  # encode_seam.h
+# cmake/gpu_test_guard.cpp's additions to every GPU test binary (#342), checked without a GPU: a binary
+# that links the guard as the gpu-labelled ones do, with the load guard's variables cleared (it is
+# not a GPU program, so the machine's load limits do not apply to it).
+pld_test(pld_daemon_gpu_test_guard_test SOURCES tests/gpu_test_guard_test.cpp)
+target_link_libraries(pld_daemon_gpu_test_guard_test PRIVATE pld_gpu_test_guard)
+set_tests_properties(pld_daemon_gpu_test_guard_test PROPERTIES ENVIRONMENT "PALLADION_LOAD_CEILING=;PALLADION_LOAD_STOP=")
 if(APPLE)
   set_tests_properties(pld_daemon_jobs_gpu_test PROPERTIES ENVIRONMENT
     "MTL_DEBUG_LAYER=1;MTL_SHADER_VALIDATION=1;MTL_DEBUG_LAYER_ERROR_MODE=assert")
