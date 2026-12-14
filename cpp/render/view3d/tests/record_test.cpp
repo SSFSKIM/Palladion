@@ -17,7 +17,86 @@ namespace {
 using namespace graph;
 using U = std::uint32_t;
 
-TEST(View3dRecord, W3dStepsFeedTheCompositeAndRetireOnlyAfterCompletion) {
+// The prefix survives as complete Y10 inputs, not as the previous accumulator.
+// Check what each pass actually reads, not just the logical graph's wiring.
+void check_fold(const Instance& instance, const Plan& plan, bool replay) {
+  const auto& u = instance.units.front();
+  const auto& views = plan.nodes[plan.picture].wiring.front();
+  ASSERT_EQ(views.size(), 8u);
+  U next = 0;
+  for (U i = 0; i < u.passes.size(); ++i) {
+    const auto& pass = u.passes[i];
+    if (pass.kind != PassSite::Kind::Work || instance.works[pass.work].node != plan.picture) continue;
+    ASSERT_LT(next, views.size());
+    EXPECT_EQ(pass.tmpl, next);
+    U mask = 0;
+    const auto& desc = u.graph.passes[i];
+    for (U j = 0; j < desc.useCount; ++j) {
+      const auto& use = u.graph.uses[desc.firstUse + j];
+      const auto& slot = u.slots[use.slot];
+      if (slot.role != SlotSite::Role::Product || plan.products[slot.index].form != kY10) continue;
+      EXPECT_EQ(use.access, gpu::Access::Read);
+      EXPECT_EQ(slot.node, views[next].node) << "step " << next;
+      EXPECT_EQ(u.graph.slots[use.slot].carried, replay && next < 3);
+      mask |= 1u << slot.component;
+    }
+    EXPECT_EQ(mask, 0b10111u);  // OW, S, edge and store, not depth
+    ++next;
+  }
+  EXPECT_EQ(next, 8u);
+}
+
+struct Pools {
+  U failed = UINT32_MAX, nodes = 0, edges = 0;
+
+  void inject(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& instance, bool replay) {
+    const auto& u = instance.units.front();
+    // Trace does not execute shaders. Start each report with the actual uploaded headers.
+    // Overflow different pools in two segments of the same submission. Both demands
+    // must reach the retry, which must use them in the GPU's units (words).
+    std::array<bool, 8> rendered{};
+    for (const auto& j : u.judged) {
+      const auto& work = instance.works[j.work];
+      const U k = work.nodes.front()->params[2].u;
+      ASSERT_LT(k, rendered.size());
+      EXPECT_FALSE(rendered[k]);
+      rendered[k] = true;
+      ASSERT_EQ(j.readbacks.size(), 1u);
+      auto b = trace.bytes(rec, j.readbacks.front());
+      std::array<U, 10> report{};
+      ASSERT_GE(b.size(), sizeof report);
+      for (U i = 0; i < u.slots.size(); ++i) {
+        const auto& slot = u.slots[i];
+        if (slot.role != SlotSite::Role::Own || slot.index != j.work ||
+            work.fragment->slots[slot.component].role != "initial") continue;
+        const auto initial = trace.bytes(rec, i);
+        ASSERT_EQ(initial.size(), sizeof report);
+        std::memcpy(report.data(), initial.data(), sizeof report);
+      }
+      ASSERT_GT(report[1], 0u);
+      ASSERT_GT(report[5], 0u);
+      if (!replay && k == 3) {
+        failed = j.segment;
+        report[0] = report[1];
+        report[2] = 24;  // three more fragments
+        nodes = report[1] + report[2];
+      }
+      if (!replay && k == 6) {
+        report[4] = report[5];
+        report[6] = 32;  // two more unresolved pixels
+        edges = report[5] + report[6];
+      }
+      if (replay) {
+        EXPECT_EQ(report[1], nodes);
+        EXPECT_EQ(report[5], edges);
+      }
+      std::memcpy(b.data(), report.data(), sizeof report);
+    }
+    for (U k = 0; k < rendered.size(); ++k) EXPECT_EQ(rendered[k], !replay || k >= 3) << k;
+  }
+};
+
+TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
   const perf::w3d::Workload workload;
   const auto bytes = workload.snapshot(17);
@@ -48,6 +127,10 @@ TEST(View3dRecord, W3dStepsFeedTheCompositeAndRetireOnlyAfterCompletion) {
   s.output_height = 180;
   s.shutter_steps = 8;
   s.view_transform = "AgX";
+  auto stream = std::make_unique<schema::TuningEntryT>();
+  stream->name = "stream_steps";
+  stream->value = 1;
+  preset->tuning->entries.push_back(std::move(stream));
   const auto built = build_today(*desc, *registry, {.encode = {}, .cache_write = true, .ids = true});
   ASSERT_TRUE(built.graph) << built.errors.front().to_string();
   const auto canon = canonical(*built.graph);
@@ -77,40 +160,64 @@ TEST(View3dRecord, W3dStepsFeedTheCompositeAndRetireOnlyAfterCompletion) {
     ctx.frame = frame->context();
     ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
     ASSERT_TRUE(ctx.pipelines) << why;
-    const auto inst = instantiate(ctx);
+    auto inst = instantiate(ctx);
     ASSERT_TRUE(inst.instance) << inst.error;
     ASSERT_EQ(inst.instance->units.size(), 1u);
-    const auto& u = inst.instance->units.front();
-    ASSERT_EQ(u.judged.size(), 8u);
-    auto a = d.admit(d.frameBudget(), u.reservation);
+    auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
     ASSERT_TRUE(a.frame) << a.what;
-    ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
-    auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
-    ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
-    // The trace does not execute shaders. Populate only the GPU's verdict readback.
-    for (const auto& j : u.judged) {
-      ASSERT_EQ(j.readbacks.size(), 1u);
-      auto b = trace->bytes(*rec, j.readbacks.front());
-      ASSERT_GE(b.size(), 40u);
-      std::memset(b.data(), 0, b.size());
-      const gpu::BumpCounterWords pool{0, 16, 0, 0};
-      for (U pos : {0u, 16u}) std::memcpy(b.data() + pos, &pool, sizeof pool);
+    Pools pools;
+    for (bool replay : {false, true}) {
+      SCOPED_TRACE(replay ? "replay" : "original");
+      const auto& instance = *inst.instance;
+      const auto& u = instance.units.front();
+      ASSERT_EQ(u.judged.size(), replay ? 5u : 8u);
+      if (replay) {
+        ASSERT_EQ(u.continues, 0u);
+        if (auto more = growth(u, *a.frame)) {
+          ASSERT_EQ(a.frame->grow(0, more, nullptr), gpu::Grow::Granted);
+        }
+      }
+      ASSERT_TRUE(prepare(instance, 0, *a.frame, ctx, &why)) << why;
+      auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
+      ASSERT_TRUE(record(instance, 0, *rec, d, ctx, &why)) << why;
+
+      ASSERT_NO_FATAL_FAILURE(check_fold(instance, *ctx.plan, replay));
+      ASSERT_NO_FATAL_FAILURE(pools.inject(*trace, *rec, instance, replay));
+      std::vector<gpu::SegmentRef> refs;
+      for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
+      UnitOutcome out(refs.size(), {false, gpu::Outcome::Completed, {}});
+      rec->onSegment([&](gpu::SegmentEvent& event) {
+        const auto k = event.segment();
+        out[k] = {true, event.completion().outcome, judge(instance, 0, k, *rec)};
+      });
+      auto serial = d.submit(refs);
+      ASSERT_NE(serial, 0u) << rec->refusal();
+      if (replay) {
+        cache.clear();
+        frame.reset();
+        EXPECT_GT(d.residentBudget().used(), 0u);
+      }
+      trace->completeAll();
+      d.wait(serial);
+      for (const auto& o : out) {
+        ASSERT_TRUE(o.submitted);
+        ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
+        EXPECT_FALSE(o.verdict.reject);
+      }
+      if (replay) {
+        EXPECT_FALSE(cutoff(out));
+      } else {
+        ASSERT_EQ(cutoff(out), pools.failed);
+        auto again = retry(instance, std::span(&out, 1), ctx);
+        ASSERT_TRUE(again.instance) << again.error;
+        ASSERT_EQ(again.instance->units.size(), 1u);
+        rec.reset();
+        refs.clear();
+        inst = std::move(again);
+      }
     }
-    std::vector<gpu::SegmentRef> refs;
-    for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
-    bool retry = false;
-    rec->onSegment([&](gpu::SegmentEvent& event) {
-      retry |= judge(*inst.instance, 0, event.segment(), *rec).retry;
-    });
-    auto serial = d.submit(refs);
-    ASSERT_NE(serial, 0u) << rec->refusal();
-    cache.clear();
-    frame.reset();
-    EXPECT_GT(d.residentBudget().used(), 0u);
-    trace->completeAll();
-    d.wait(serial);
     a.frame->release();
-    EXPECT_FALSE(retry);
+    EXPECT_EQ(d.residentBudget().used(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u) << trace->lastLifetimeViolation();
     EXPECT_EQ(d.errorCount(), 0u);
   }
