@@ -703,6 +703,18 @@ def _typed(main_file: str) -> str | None:
                 None)
 
 
+# Checks every wire passes, in two stages (`_Emitter.emit`, which `to_wire` and
+# `timing_wire` reach). The SDK registers its own (C3 V3: `mobject.constant_points`).
+# - `WIRE_CHECKS`: `check(scene)` before anything is written, refusing by raising. It may
+#   return a function, called once the wire is written or not, which only disarms what the
+#   check armed: it refuses nothing.
+# - `WRITTEN_CHECKS`: `check(scene, wire, node_index)` once the wire's bytes are written and
+#   before they are returned, with the index each node has in the wire (by `id(node)`),
+#   refusing by raising: what it checks is the bytes themselves.
+WIRE_CHECKS: list = []
+WRITTEN_CHECKS: list = []
+
+
 class _Emitter:
     def __init__(self, scene: Scene):
         self.s = scene
@@ -1136,6 +1148,21 @@ class _Emitter:
 
     # -- the package ---------------------------------------------------------------
     def emit(self) -> bytes:
+        """The wire: the one place one is written. Every check of `WIRE_CHECKS` passes over
+        the scene first, and every check of `WRITTEN_CHECKS` over the bytes written before
+        they are returned. What a `WIRE_CHECKS` check returns only disarms what it armed: it
+        is called once the wire is written or not, each one whatever another raises."""
+        with contextlib.ExitStack() as stack:
+            for check in WIRE_CHECKS:
+                done = check(self.s)
+                if done is not None:
+                    stack.callback(done)
+            wire = self._emit()
+            for check in WRITTEN_CHECKS:
+                check(self.s, wire, self.node_index)
+            return wire
+
+    def _emit(self) -> bytes:
         s, b = self.s, self.b
         stack = [(s.root, -1)]
         order: list[tuple[N.Node, int]] = []

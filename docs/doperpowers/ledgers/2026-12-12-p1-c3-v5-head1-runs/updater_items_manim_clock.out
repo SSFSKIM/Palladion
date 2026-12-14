@@ -1,0 +1,10 @@
+1. the ratchet's reading
+  exported Animation classes named *Updater*: ['AddUpdater', 'ClearUpdaters', 'RemoveUpdater']
+  AddUpdater(a, noop): footprint alone ['a']; read in the build (not read); the build under frame_clock='manim': builds
+  RemoveUpdater(a, noop): footprint alone ['a']; read in the build (not read); the build under frame_clock='manim': builds
+  ClearUpdaters(a): footprint alone ['a']; read in the build (not read); the build under frame_clock='manim': builds
+  AddUpdater(a, noop), Wait(0.5): footprint alone ['a']; read in the build (not read); the build under frame_clock='manim': builds
+2. an updater under frame_clock='manim'
+  Compiler.frame_clock: <property object at 0x7c9a9968e110>
+  attached by a call, Sequential(Wait(0.5), [AddUpdater,] Wait(0.5)): builds; step clips [('d', 'translation')]; x per frame [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0]
+  attached by AddUpdater, Sequential(Wait(0.5), [AddUpdater,] Wait(0.5)): builds; step clips [('d', 'translation')]; x per frame [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.4, 0.8, 1.2, 1.6, 2.0]

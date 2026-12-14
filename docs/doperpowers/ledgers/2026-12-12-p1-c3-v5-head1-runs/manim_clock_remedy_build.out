@@ -1,0 +1,7 @@
+1. under frame_clock='manim', each Wait written frozen_frame=False
+  refused: the updater move on <Dot key='d'> would run under Manim's frame clock (frame_clock='manim'), whose zero steps, boundary calls and first-frame call this build does not write for updaters. Build the scene without frame_clock='manim', and drop frozen_frame=... from each Wait at manim_clock_remedy_build.py:52 and manim_clock_remedy_build.py:52.
+2. the remedy as worded: Scene(fps=10), Sequential(Wait(0.5), Wait(0.5))
+  builds; step clips [('d', 'translation')]
+  x per frame [0.0, 0.4, 0.8, 1.2, 1.6, 2.0, 2.4, 2.8, 3.2, 3.6, 4.0]
+  the release's x per frame [0.0, 0.4, 0.8, 1.2, 1.6, 1.6, 2.0, 2.4, 2.8, 3.2]
+  frames that differ: [5, 6, 7, 8, 9]

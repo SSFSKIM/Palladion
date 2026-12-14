@@ -63,22 +63,23 @@ public uint unorm8Code(float x) {
 }
 
 // The float a load of code k gives: k / 255 rounded to nearest even, built exactly from integers (division is not
-// correctly rounded on every GPU, and a constant 1/255 times k is not k / 255). For 1 <= k <= 254 the exponent is
-// -s with s = 8 - firstbithigh(k) (so 255 <= k * 2^s < 510), and the significand with its leading bit is
-// k * 2^(s + 23) / 255 rounded to nearest: t = k * 2^s fits in 9 bits, t * 2^23 below 2^32, and the remainder r of
-// the division by 255 rounds up when 2r > 255 (255 being odd, there is no tie). The result is what the formats' rule of
-// conversion gives (Vulkan's and Metal's c / (2^8 - 1)) when the device rounds it correctly; whether it does is what
-// the fusion arm shows.
+// correctly rounded on every GPU, and a constant 1/255 times k is not k / 255), with no division: 1/255 is
+// 2^-8 + 2^-16 + 2^-24 + ..., so for 1 <= k <= 254 the binary expansion of k / 255 is the byte k repeated without end.
+// Its first 32 bits are k * 0x01010101; shifted left by z, the leading zeros of k in its byte (z <= 7), into n, the
+// leading bit sits at bit 31, the value is in [2^-(z+1), 2^-z), and n's bits 31..8 are the 24-bit significand with its
+// leading bit. Bit 7 is the first bit dropped, still one of k's own (z <= 7); the bits after it are not all zero (the
+// byte repeats without end), so there is no tie and rounding to nearest adds bit 7. No carry out of the significand:
+// its 24 bits are all ones only for k = 255. The result is what the formats' rule of conversion gives (Vulkan's and
+// Metal's c / (2^8 - 1)) when the device rounds it correctly; whether it does is what the fusion arm shows. The
+// division form it replaced gives the same bits at every code (check_test's
+// Unorm8ValueWithoutTheDivisionGivesTheSameBits). Straight-line: the ends are selected, not branched to.
 public float unorm8Value(uint k) {
-    if (k == 0u) return 0.0;
-    if (k >= 255u) return 1.0;
-    const uint s = 8u - uint(firstbithigh(k));
-    const uint t = k << s;
-    const uint n = t << 23;
-    const uint q = n / 255u;
-    const uint r = n - q * 255u;
-    const uint m = q + (2u * r > 255u ? 1u : 0u);
-    return asfloat(((127u - s) << 23) | (m - (1u << 23)));
+    const uint c = clamp(k, 1u, 254u);
+    const uint z = 8u - uint(firstbithigh((c << 1) | 1u));  // never of 0, so no compiler adds a case for it
+    const uint n = (c * 0x01010101u) << z;
+    const uint m = (n >> 8) + ((n >> 7) & 1u);
+    const float v = asfloat(((126u - z) << 23) + (m - (1u << 23)));
+    return k == 0u ? 0.0 : (k >= 255u ? 1.0 : v);
 }
 
 // A float as the value an 8-bit unsigned normalized format holds and loads back.

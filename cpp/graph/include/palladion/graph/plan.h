@@ -119,7 +119,8 @@ struct PlanNode {
   bool operator==(const PlanNode&) const = default;
 };
 
-/// A fused form's match: its chain, the products it elides (each link's but the last), and of those the ones of
+/// A fused form's match: its chain (for a reduction, the ordered producers then their consumer),
+/// the products it elides (each link's but the last), and of those the ones of
 /// `shared` storage, which the instance must keep for the match to be taken.
 struct PlanChain {
   std::string id;                    // the fused form
