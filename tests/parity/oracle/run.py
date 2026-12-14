@@ -544,7 +544,7 @@ def write_goldens(a, goldens_dir: Path = GOLDENS, manifest: Path = MANIFEST) -> 
     lo, hi = (int(x) for x in a.seeds.split("-"))
     run_ = {"seeds": [lo, hi], "grammar": cases[next(iter(cases))]["version"], "head": a.head, "adapter": a.adapter,
             "rows": json.load(open(a.tally)) if a.tally else {}}
-    m["seeds_run"] = [r for r in m.get("seeds_run", []) if r.get("seeds") != [lo, hi] or r.get("head") != a.head]
+    m["seeds_run"] = [r for r in m.get("seeds_run", []) if (r.get("seeds"), r.get("head"), r.get("grammar")) != ([lo, hi], a.head, run_["grammar"])]
     m["seeds_run"].append({k: v for k, v in run_.items() if k != "rows"})
     m["counts"] = {**m.get("counts", {}), f"{run_['grammar']} {a.head} {a.adapter} seeds {lo}-{hi}": run_["rows"]}
     m["goldens"] = sorted({g["file"]: g for g in m.get("goldens", []) + made}.values(), key=lambda g: g["file"])
