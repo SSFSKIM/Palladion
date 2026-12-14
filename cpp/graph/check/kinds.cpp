@@ -713,6 +713,7 @@ void register_check(Registry& r, const ModuleOf& module_of) {
     k.conversion = Conversion::OutputEncode;
     k.inputs = {port("picture", display())};
     k.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, test::frame_raster()});
+    k.frame_cache = true;  // a cache write roots it (`roots`)
     g.kind(std::move(k));
     Implementation i;
     i.kind = i.id = "g.encode";
