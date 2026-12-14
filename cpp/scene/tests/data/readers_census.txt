@@ -44,12 +44,12 @@ cpp/scene/src/math_identity.cpp 0
 cpp/scene/src/memo.h 0
 cpp/scene/src/open.cpp 0
 cpp/scene/src/program.h 0
-cpp/scene/src/readers.cpp 0
-cpp/scene/src/readers.h 12
+cpp/scene/src/readers.cpp 4
+cpp/scene/src/readers.h 18
 cpp/scene/src/scene_cache.cpp 0
 cpp/scene/src/varies.cpp 11
 cpp/scene/src/verify.cpp 0
 cpp/scene/src/view_forms.cpp 14
 cpp/scene/src/worker.cpp 11
-cpp/scene/src/writer.cpp 36
+cpp/scene/src/writer.cpp 47
 cpp/scene/src/writer.h 0

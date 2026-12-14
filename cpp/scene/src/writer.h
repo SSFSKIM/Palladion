@@ -260,6 +260,11 @@ class Writer {
   const NodeRecords& resident_records(std::uint32_t i);
   const ResidentOverlay& resident_overlay();
   const RunRecords& resident_run(std::uint32_t run);
+  /// D19: a resident node's plain form, and a run's form, made without any record (each published
+  /// once, as the records are); a node's records are then realized when a step first draws it plain.
+  const PlainForm& resident_form(std::uint32_t i);
+  const RunForm& resident_run_form(std::uint32_t run);
+  bool inexact_resident(std::uint32_t i) const { return !o_.inexact.empty() && o_.inexact[i]; }
   const ConstantGeometry& constant_geometry(const NodeRef& r);
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
@@ -328,6 +333,7 @@ class Writer {
   };
   std::unordered_map<std::uint32_t, Cut> cuts_;
   std::vector<std::pair<const Scene*, detail::HeaderRange>> header_range_;  // header_in_range's answers, by scene
+  bool form_only_ = false;       // draws() stops at the plain form (resident_form)
   bool drew_by_range_ = false;   // the last draws() wrote a draw in view own at exceptional values
   bool step_header_ok_ = true;   // the step overlay_step writes: its header within its budget
   // K5.d's form, read once a frame as Realizer reads it (the tests alone change it).

@@ -400,10 +400,15 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   auto made = std::make_unique<NodeRecords>();
   const Scene& rs = *ctx_.resident_view;
   const std::size_t u = unresolved_.size();
-  if (!o_.inexact.empty() && o_.inexact[i]) {  // D19: the plain form, decided per step
+  if (inexact_resident(i)) {  // D19: the plain form's draws (its form is resident_form's)
     PlainForm pf;
     draws(at(rs, i), rs.time, made->draws, &rs, kResident, nullptr, &pf);
-    made->plain = pf;
+    if (ctx_.check) {
+      const PlainForm& f = resident_form(i);
+      if (f.per_step != pf.per_step || f.switches != pf.switches || !same_bits(f.q, pf.q) ||
+          f.has_below != pf.has_below || !same_bits(f.below, pf.below))
+        known_differs(i, kResident, "plain form, made without its draws,");
+    }
   } else {
     draws(at(rs, i), rs.time, made->draws, &rs, kResident);
   }
@@ -417,6 +422,53 @@ const NodeRecords& Writer::resident_records(std::uint32_t i) {
   return realize(slot, std::move(made), count, paths);
 }
 
+const PlainForm& Writer::resident_form(std::uint32_t i) {
+  Slot<PlainForm>& slot = ctx_.resident->forms[i];
+  if (const PlainForm* f = slot.get()) return *f;
+  // draws() up to the form: what decides it per step, without the geometry, its narrowing or any
+  // record (form_only_), so nothing of the draws' own state (unresolved_) is touched.
+  auto made = std::make_unique<PlainForm>();
+  const Scene& rs = *ctx_.resident_view;
+  std::vector<Draw2> none;
+  form_only_ = true;
+  draws(at(rs, i), rs.time, none, &rs, kResident, nullptr, made.get());
+  form_only_ = false;
+  bool won = false;
+  const PlainForm* out = slot.publish(std::move(made), won);
+  if (won) ctx_.resident->forms_made.fetch_add(1, std::memory_order_relaxed);
+  ++ctx_.counts->plain_forms_made;
+  return *out;
+}
+
+const RunForm& Writer::resident_run_form(std::uint32_t run) {
+  Slot<RunForm>& slot = ctx_.resident->run_forms[run];
+  if (const RunForm* f = slot.get()) return *f;
+  auto made = std::make_unique<RunForm>();
+  for (std::uint32_t at = o_.run_starts[run]; at < o_.run_starts[run + 1]; ++at) {
+    const std::uint32_t i = o_.run_nodes[at];
+    if (!inexact_resident(i)) continue;
+    const PlainForm& pf = resident_form(i);
+    const std::uint32_t x = at - o_.run_starts[run];
+    made->inexact.push_back(x);
+    if (pf.per_step) {
+      made->per_step.push_back(x);
+    } else if (pf.switches) {
+      auto& st = made->stretches;
+      if (st.empty() || x >= st.back().from + kStretch) st.push_back({x, x, {}});
+      st.back().to = x + 1;
+      for (std::size_t j = 0; j < 4; ++j) {  // a NaN is kept: it never certifies
+        double& m = st.back().q[j];
+        const double v = pf.q[j];
+        m = std::isnan(m) || std::isnan(v) ? std::numeric_limits<double>::quiet_NaN() : std::max(m, v);
+      }
+    }
+  }
+  bool won = false;
+  const RunForm* out = slot.publish(std::move(made), won);
+  if (won) ctx_.resident->forms_made.fetch_add(1, std::memory_order_relaxed);
+  return *out;
+}
+
 const RunRecords& Writer::resident_run(std::uint32_t run) {
   Slot<RunRecords>& slot = ctx_.resident->runs[run];
   if (const RunRecords* r = slot.get()) {
@@ -425,28 +477,12 @@ const RunRecords& Writer::resident_run(std::uint32_t run) {
   }
   auto made = std::make_unique<RunRecords>();
   for (std::uint32_t at = o_.run_starts[run]; at < o_.run_starts[run + 1]; ++at) {
-    const std::uint32_t i = o_.run_nodes[at];
-    const NodeRecords& r = resident_records(i);
+    const NodeRecords& r = resident_records(o_.run_nodes[at]);
     if (r.unresolved) made->unresolved.push_back(at - o_.run_starts[run]);
     made->finite = made->finite && r.finite;
     for (const Draw2& d : r.draws) made->draws.push_back(&d);
     made->ends.push_back(std::uint32_t(made->draws.size()));
     made->view_ends.push_back((made->view_ends.empty() ? 0 : made->view_ends.back()) + (r.in_view ? 1 : 0));
-    if (!r.plain) continue;
-    const std::uint32_t x = at - o_.run_starts[run];
-    made->inexact.push_back(x);
-    if (r.plain->per_step) {
-      made->per_step.push_back(x);
-    } else if (r.plain->switches) {
-      auto& st = made->stretches;
-      if (st.empty() || x >= st.back().from + kStretch) st.push_back({x, x, {}});
-      st.back().to = x + 1;
-      for (std::size_t j = 0; j < 4; ++j) {  // a NaN is kept: it never certifies
-        double& m = st.back().q[j];
-        const double v = r.plain->q[j];
-        m = std::isnan(m) || std::isnan(v) ? std::numeric_limits<double>::quiet_NaN() : std::max(m, v);
-      }
-    }
   }
   return realize(slot, std::move(made), 0, 0);  // its records are counted in their nodes' slots
 }
@@ -647,6 +683,7 @@ void Writer::draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out,
                       (kind == NodeGeometry::Kind::Path || kind == NodeGeometry::Kind::PathResource ||
                        kind == NodeGeometry::Kind::Trail);
     if (plain->switches) plain->q = switch_q(r, *scene);
+    if (form_only_) return;  // resident_form: the form alone
   } else if (scene && prep(i).in_view && !keeps_plain(r, transform(Reader::W1))) {
     const float width = f32(stroke_width(r, Reader::W2));
     if (rebased_draws(r, transform(Reader::W2), out, *scene, k,
@@ -1254,24 +1291,24 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
     bool all = false;
     std::vector<char> failing;  // by stretch
   };
-  auto plan_of = [&](const RunRecords& r) {
+  auto plan_of = [&](const RunForm& f) {
     RunPlan plan;
-    if (r.inexact.empty()) return plan;
+    if (f.inexact.empty()) return plan;
     if (!step_header_ok_) {
       plan.all = true;
       return plan;
     }
-    plan.failing.assign(r.stretches.size(), 1);
+    plan.failing.assign(f.stretches.size(), 1);
     if (!ctx_.stretch_bound) return plan;
     const std::span<const double, 16> header = world(at(sc, e_.view_group), Reader::W8);
-    for (std::size_t g = 0; g < r.stretches.size(); ++g) {
-      const bool certified = certifies_plain(header, r.stretches[g].q);
+    for (std::size_t g = 0; g < f.stretches.size(); ++g) {
+      const bool certified = certifies_plain(header, f.stretches[g].q);
       ++(certified ? counts.stretches_certified : counts.stretches_tested);
       plan.failing[g] = !certified;
     }
     return plan;
   };
-  // Nodes [from, to) of run `run` (by their place in it), appended as one stretch.
+  // Nodes [from, to) of run `run` (by their place in it), appended as one stretch of its records.
   auto run_part = [&](std::uint32_t run, const RunRecords& r, std::uint32_t from, std::uint32_t to) {
     if (from == to) return;
     const std::uint32_t d0 = from ? r.ends[from - 1] : 0, d1 = r.ends[to - 1];
@@ -1287,41 +1324,67 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       walked.insert(walked.end(), o_.run_nodes.begin() + o_.run_starts[run] + from,
                     o_.run_nodes.begin() + o_.run_starts[run] + to);
   };
+  // Nodes [from, to) of a run drawn plain. A run without D19's exceptions, a run whose records are
+  // realized, and a span of at least kStretch places (or the whole run) go as one stretch of the run's
+  // records, realized whole if they are not yet. A shorter span among exceptions goes node by node,
+  // each node's records realized when first drawn so (a deep zoom draws few of them plain, and the
+  // narrowing of the others is never made).
+  auto plain_part = [&](std::uint32_t run, const RunForm& f, std::uint32_t from, std::uint32_t to) {
+    if (from == to) return;
+    const std::uint32_t base = o_.run_starts[run], n = o_.run_starts[run + 1] - base;
+    if (const RunRecords* r = ctx_.resident->runs[run].get(); r || f.inexact.empty() || to - from >= kStretch ||
+                                                              (from == 0 && to == n))
+      return run_part(run, r ? *r : resident_run(run), from, to);
+    for (std::uint32_t x = from; x < to; ++x) {
+      const std::uint32_t i = o_.run_nodes[base + x];
+      const NodeRecords& nr = resident_records(i);
+      if (nr.unresolved) unresolved_.emplace_back(i, times_[k]);
+      finite_ = finite_ && nr.finite;
+      piece(i, 0, nr.draws.size());
+      for (const Draw2& d : nr.draws) list.push_back(&d);
+      in_view = in_view || nr.in_view;
+      if (ctx_.check) walked.push_back(i);
+      ++counts.run_nodes_appended;
+    }
+    resident = true;
+    ++counts.presence_reads;
+  };
   // Nodes [from, to) of run `run`, each place this step does not draw as its plain form says drawn
   // from its exact values where it is decided, in order: those decided per step (or every place not
   // exact, under a header out of range), and in a stretch its bound did not certify, each node tested
   // on its own bound and then on its exact world. Nothing is kept per place between the decision and
-  // the draw.
-  auto run_span = [&](std::uint32_t run, const RunRecords& r, const RunPlan& plan, std::uint32_t from,
+  // the draw, and a node is read only through its form until it is drawn plain.
+  auto run_span = [&](std::uint32_t run, const RunForm& f, const RunPlan& plan, std::uint32_t from,
                       std::uint32_t to) {
     const std::uint32_t base = o_.run_starts[run];
     std::uint32_t cur = from;  // the first place not yet appended
     auto exception = [&](std::uint32_t x, const PlainForm& pf, std::optional<ExactValues>* made) {
-      run_part(run, r, cur, x);
+      plain_part(run, f, cur, x);
       const std::uint32_t i = o_.run_nodes[base + x];
       if (ctx_.check) walked.push_back(i);
       emit_exact(i, pf, made);
       cur = x + 1;
     };
-    auto form = [&](std::uint32_t x) -> const PlainForm& { return *resident_records(o_.run_nodes[base + x]).plain; };
+    auto form = [&](std::uint32_t x) -> const PlainForm& { return resident_form(o_.run_nodes[base + x]); };
     if (plan.all) {
-      for (auto x = std::lower_bound(r.inexact.begin(), r.inexact.end(), from); x != r.inexact.end() && *x < to; ++x)
+      for (auto x = std::lower_bound(f.inexact.begin(), f.inexact.end(), from); x != f.inexact.end() && *x < to; ++x)
         exception(*x, form(*x), nullptr);
-    } else if (!r.inexact.empty()) {
-      auto ps = std::lower_bound(r.per_step.begin(), r.per_step.end(), from);
-      auto st = std::partition_point(r.stretches.begin(), r.stretches.end(),
-                                     [&](const RunRecords::Stretch& g) { return g.to <= from; });
+    } else if (!f.inexact.empty()) {
+      auto ps = std::lower_bound(f.per_step.begin(), f.per_step.end(), from);
+      auto st = std::partition_point(f.stretches.begin(), f.stretches.end(),
+                                     [&](const RunForm::Stretch& g) { return g.to <= from; });
       std::uint32_t y = from;  // the first place not yet decided
       for (;;) {
-        const std::uint32_t next = ps != r.per_step.end() && *ps < to ? *ps : to;
+        const std::uint32_t next = ps != f.per_step.end() && *ps < to ? *ps : to;
         // The failing stretches' places in [y, next), node by node.
-        for (; st != r.stretches.end() && st->from < next; ++st) {
-          if (plan.failing[std::size_t(st - r.stretches.begin())])
+        for (; st != f.stretches.end() && st->from < next; ++st) {
+          if (plan.failing[std::size_t(st - f.stretches.begin())])
             for (std::uint32_t x = std::max(y, st->from); x < std::min(next, st->to); ++x) {
-              const NodeRecords& nr = resident_records(o_.run_nodes[base + x]);
-              if (!nr.plain || nr.plain->per_step || !nr.plain->switches) continue;
-              if (std::optional<ExactValues> made; exceptional(o_.run_nodes[base + x], k, *nr.plain, false, &made))
-                exception(x, *nr.plain, &made);
+              const std::uint32_t i = o_.run_nodes[base + x];
+              if (!inexact_resident(i)) continue;
+              const PlainForm& pf = resident_form(i);
+              if (pf.per_step || !pf.switches) continue;
+              if (std::optional<ExactValues> made; exceptional(i, k, pf, false, &made)) exception(x, pf, &made);
             }
           if (st->to > next) break;  // the stretch goes on past the next place decided per step
         }
@@ -1331,7 +1394,7 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
         ++ps;
       }
     }
-    run_part(run, r, cur, to);
+    plain_part(run, f, cur, to);
   };
 
   // Where each mover goes (D6), in order: by segment, skeleton position, deeper parent first, then
@@ -1404,7 +1467,8 @@ std::shared_ptr<const OverlayStep> Writer::overlay_step(std::size_t k) {
       place(item.at);
       ++counts.paint_visits;
       if (item.kind == W::Run) {
-        const RunRecords& r = resident_run(item.index);
+        const RunForm& r = resident_run_form(item.index);
+        if (ctx_.resident->runs[item.index].get()) ++counts.resident_reads;  // its records, read (once an item)
         const RunPlan plan = plan_of(r);
         const std::uint32_t base = o_.run_starts[item.index], n = o_.run_starts[item.index + 1] - base;
         const std::uint32_t* pos = o_.run_pos.data() + base;

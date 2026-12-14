@@ -8,6 +8,7 @@
 #include <cstring>
 #include <limits>
 #include <numbers>
+#include <set>
 #include <thread>
 
 #include "compare.h"
@@ -888,6 +889,114 @@ TEST(SceneCarry, WorkersTakeTheirFirstFrameAtOnceAndASharedRecordIsNeverWritten)
       });
     for (std::thread& t : threads) t.join();
   }
+  const RealizedSlots after = o->realized();
+  ASSERT_EQ(after.draws, before.draws);  // the same records, at the same addresses
+  for (std::size_t r = 0; r < before.draws.size(); ++r) EXPECT_EQ(draw2_encoding(*before.draws[r]), encodings[r]);
+}
+
+// -- the deep zoom: records realized when first drawn plain ------------------------------------
+
+/// 300 squares under a view group zoomed out from 20,000 to 1 over 12 frames: at the first frames
+/// most of them are past K5.d's switch (their exact draws culled or re-based) and the few near the
+/// centre are drawn plain; as the zoom comes back every one goes from its exact draw to its plain
+/// records, between frames and between shutter steps.
+std::unique_ptr<Built> deep_zoom() {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  s.tween(view, P::Scale, span(0, 12), constant({20000, 20000, 1}), constant({1, 1, 1}));
+  for (int k = 0; k < 300; ++k) {
+    const auto q = s.path(view, unit_square());
+    styled(s, q, 0.01);
+    s.base(q, P::Scale, constant({0.02, 0.02, 1}));
+    s.base(q, P::Translation, constant({0.01 * (k % 30) - 0.15, 0.01 * (k / 30) - 0.05, 0}));
+  }
+  span.finish(12);
+  return build(s);
+}
+
+/// The deep zoom's every mode, its nodes going from their exact draws to their plain records (a node's
+/// exact draws are a piece of their own, so the list's groups over them are hashed again when its plain
+/// records take their place); and the narrowing skipped for every record a step never draws plain: at
+/// the deepest frame only the nodes drawn plain have their records realized, every node's form made.
+TEST(SceneCarry, ADeepZoomRealizesOnlyTheRecordsItDrawsPlain) {
+  const auto b = deep_zoom();
+  ASSERT_TRUE(b);
+  expect_same("carry-deep-zoom", *b);
+  Quiet quiet;
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  ASSERT_EQ(o->counts().carry, OpenCounts::Carry::On) << o->counts().carry_why;
+  ASSERT_EQ(o->counts().inexact_nodes, 300u);
+  Worker w(o);
+  ir::Diagnostics x;
+  ASSERT_TRUE(w.describe(0, 1, x)) << messages(x);
+  const WorkerCounts& c = w.counts();
+  ASSERT_GT(c.exact_written, 150u);  // most of them past the switch
+  ASSERT_LT(c.exact_written, 300u);  // and some drawn plain
+  EXPECT_EQ(c.plain_forms_made, 300u);
+  // Two records (fill and stroke) for each node drawn plain, and none for the others.
+  EXPECT_EQ(o->realized().draws.size(), 2 * (300 - c.exact_written));
+  EXPECT_GT(c.run_nodes_appended, 0u);
+  // At the last frame every node is drawn plain, its records realized then.
+  ASSERT_TRUE(w.describe(11, 1, x)) << messages(x);
+  EXPECT_EQ(o->realized().draws.size(), 600u);
+}
+
+/// Condition (c) after a deep stretch: workers take the deep frames first (each realizing the forms,
+/// and the records of the few nodes drawn plain), then all at once a frame where every node is drawn
+/// plain, realizing the rest of the run's records late. Every record a description holds is one the
+/// generation published (a worker never draws from a copy it made and lost, nor from one it has not
+/// published), and a published record is never written after: the same records at the same addresses,
+/// with the same encodings, after many more frames of every worker. The ThreadSanitizer set runs this.
+TEST(SceneCarry, WorkersRealizeADeepRunsRecordsLateAtOnceFromWhatIsPublished) {
+  const auto b = deep_zoom();
+  ASSERT_TRUE(b);
+  Quiet quiet;
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  constexpr int kWorkers = 6;
+  std::vector<Worker> workers;
+  for (int k = 0; k < kWorkers; ++k) workers.emplace_back(o);
+  auto at_once = [&](auto&& each) {
+    std::vector<std::thread> threads;
+    for (int k = 0; k < kWorkers; ++k) threads.emplace_back([&, k] { each(k); });
+    for (std::thread& t : threads) t.join();
+  };
+  at_once([&](int k) {
+    for (std::int64_t f = 0; f < 3; ++f) {
+      ir::Diagnostics x;
+      EXPECT_TRUE(workers[std::size_t(k)].describe(f, 8, x)) << messages(x);
+    }
+  });
+  const std::size_t deep = o->realized().draws.size();
+  EXPECT_LT(deep, 600u);
+  std::vector<std::shared_ptr<const FrameDescription>> late(kWorkers);
+  at_once([&](int k) {
+    ir::Diagnostics x;
+    late[std::size_t(k)] = workers[std::size_t(k)].describe(11, 8, x);
+  });
+  const RealizedSlots before = o->realized();
+  ASSERT_EQ(before.draws.size(), 600u);
+  const std::set<const Draw2*> published(before.draws.begin(), before.draws.end());
+  for (const auto& f : late) {
+    ASSERT_TRUE(f);
+    EXPECT_EQ(f->digest, late[0]->digest);
+    for (const auto& step : f->overlay)
+      for (const Draw2* r : step->draws) EXPECT_TRUE(published.contains(r)) << "a record the generation did not publish";
+  }
+  std::vector<Bytes> encodings;
+  for (const Draw2* r : before.draws) encodings.push_back(draw2_encoding(*r));
+  at_once([&](int k) {
+    for (std::int64_t f = 0; f < 12; ++f) {
+      ir::Diagnostics x;
+      EXPECT_TRUE(workers[std::size_t(k)].describe((f + k) % 12, 8, x));
+    }
+  });
   const RealizedSlots after = o->realized();
   ASSERT_EQ(after.draws, before.draws);  // the same records, at the same addresses
   for (std::size_t r = 0; r < before.draws.size(); ++r) EXPECT_EQ(draw2_encoding(*before.draws[r]), encodings[r]);

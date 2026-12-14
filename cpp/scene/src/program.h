@@ -160,12 +160,14 @@ struct PlainForm {
   bool has_below = false;
 };
 
+/// A resident node's records. D19: for a node whose world is not exact these are its plain form's
+/// draws, realized only when a step first draws it plain; its form, which every step's decision reads,
+/// is realized apart (Resident::forms), without the narrowing.
 struct NodeRecords {
   std::vector<Draw2> draws;
   bool unresolved = false;
   bool finite = true;
   bool in_view = false;  // a draw of them is in view (Writer::header_of)
-  std::optional<PlainForm> plain;  // D19: the node's world is not exact, and these are its plain form
 };
 
 /// The whole overlay when nothing of it can vary (one step whatever the shutter steps), with the
@@ -177,8 +179,24 @@ struct ResidentOverlay {
   bool in_view = false;  // a draw of it is in view (Writer::header_of)
 };
 
+/// D19's half of a run of resident nodes (the run's nodes whose world is not exact): their places in
+/// the run; of them, those decided per step; and the stretches (D19's kept stretches) of at most
+/// kStretch consecutive places, each with the entry-wise largest q of its nodes the switch applies
+/// to, which certifies them all at once. Made from the nodes' forms when a frame first reaches the
+/// run, before any of its records: a step whose decisions draw few of its nodes plain realizes only
+/// theirs (Writer::run_span).
+struct RunForm {
+  std::vector<std::uint32_t> inexact, per_step;
+  struct Stretch {
+    std::uint32_t from = 0, to = 0;
+    std::array<double, 4> q{};
+  };
+  std::vector<Stretch> stretches;
+};
+
 /// A run of resident nodes the static paint walk always draws together (OpenedScene::Impl::walk):
-/// their records' draws in paint order, realized when a frame first reaches the run.
+/// their records' draws in paint order, realized when a frame first reaches the run (D19: when a
+/// step first draws a long span of it plain).
 struct RunRecords {
   std::vector<const Draw2*> draws;  // into the generation's NodeRecords
   std::vector<std::uint32_t> ends;  // per node of the run: the draws up to and including its own
@@ -187,15 +205,6 @@ struct RunRecords {
   std::vector<std::uint32_t> unresolved;
   bool finite = true;
   std::vector<std::uint32_t> view_ends;  // per node of the run: its nodes up to and including it with a draw in view
-  /// D19 (the run's nodes whose world is not exact): their places in the run; of them, those decided
-  /// per step; and the stretches (D19's kept stretches) of at most kStretch consecutive places, each
-  /// with the entry-wise largest q of its nodes the switch applies to, which certifies them all at once.
-  std::vector<std::uint32_t> inexact, per_step;
-  struct Stretch {
-    std::uint32_t from = 0, to = 0;
-    std::array<double, 4> q{};
-  };
-  std::vector<Stretch> stretches;
 };
 inline constexpr std::uint32_t kStretch = 512;
 
@@ -237,14 +246,18 @@ class Slot {
 /// references (B13).
 struct Resident {
   Resident(std::size_t nodes, std::size_t runs)
-      : records(new Slot<NodeRecords>[nodes]), geometry(new Slot<ConstantGeometry>[nodes]),
-        runs(new Slot<RunRecords>[runs]), count(nodes) {}
+      : records(new Slot<NodeRecords>[nodes]), forms(new Slot<PlainForm>[nodes]),
+        geometry(new Slot<ConstantGeometry>[nodes]), runs(new Slot<RunRecords>[runs]),
+        run_forms(new Slot<RunForm>[runs]), count(nodes) {}
   std::unique_ptr<Slot<NodeRecords>[]> records;        // per node with record_resident
+  std::unique_ptr<Slot<PlainForm>[]> forms;            // D19: per such node whose world is not exact
   std::unique_ptr<Slot<ConstantGeometry>[]> geometry;  // per node with constant_geometry
   std::unique_ptr<Slot<RunRecords>[]> runs;            // per run of OpenedScene::Impl::walk
+  std::unique_ptr<Slot<RunForm>[]> run_forms;          // D19: per such run
   Slot<ResidentOverlay> overlay;
   std::size_t count = 0;
   std::atomic<std::uint64_t> made{0}, dropped{0}, draws{0}, paths{0};
+  std::atomic<std::uint64_t> forms_made{0};  // D19's forms and run forms published (not counted in `made`)
 };
 
 /// The resident scene as a worker and the writer read it (D6): a view that owns no node over the

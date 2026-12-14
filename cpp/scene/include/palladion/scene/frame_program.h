@@ -204,6 +204,10 @@ struct WorkerCounts {
   std::uint64_t records_kept = 0;  // Draw2 records of nodes that can vary taken from the worker's previous instant (D17)
   std::uint64_t scene_maps_kept = 0;  // scene maps taken from the previous instant, not made again
   std::uint64_t resident_reads = 0;  // resident realizations read from their slots
+  /// D19: plain forms made without their records (a resident node's whose world is not exact), and
+  /// resident nodes appended one by one in a run whose records are not realized whole (a short span
+  /// a step draws plain among its exceptions).
+  std::uint64_t plain_forms_made = 0, run_nodes_appended = 0;
   std::uint64_t overlay_ns = 0;       // steady-clock time making overlay steps (walk, list and hash), untimed figures
   std::uint64_t overlay_hash_ns = 0;  // of which the overlay steps' hashes over their leaves
   std::uint64_t overlay_groups = 0;         // the overlay steps' leaf groups (L2), all of them

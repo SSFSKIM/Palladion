@@ -132,7 +132,7 @@ step() {
       $TS cmake --build build/tsan --target pld_scene_corpus_test -- -j16 -l 32 > "$OUT/tsan-build.log" 2>&1 || { log "tsan build failed"; return 1; }
       gate; log "tsan run"
       $TS env PALLADION_SELF_CHECK=1 TSAN_OPTIONS="halt_on_error=1 second_deadlock_stack=1" \
-        build/tsan/cpp/scene/pld_scene_corpus_test --gtest_filter='SceneGenerators.*:SceneCarry.WorkersTakeTheirFirstFrameAtOnce*' > "$OUT/tsan.log" 2>&1
+        build/tsan/cpp/scene/pld_scene_corpus_test --gtest_filter='SceneGenerators.*:SceneCarry.WorkersTakeTheirFirstFrameAtOnce*:SceneCarry.WorkersRealizeADeepRun*' > "$OUT/tsan.log" 2>&1
       echo "  rc $?"; grep -E "PASSED|FAILED|WARNING: ThreadSanitizer" "$OUT/tsan.log" | sort | uniq -c ;;
   esac
 }
