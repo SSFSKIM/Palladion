@@ -13,6 +13,8 @@ trap 'rm -rf "$tmp"' EXIT
 cat > "$tmp/fake" <<'EOF'
 #!/bin/sh
 echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
+[ -n "${PALLADION_GPU_RULE_CANDIDATE:-}" ] && echo "candidate $PALLADION_GPU_RULE_CANDIDATE on $PALLADION_GPU_EXECUTOR"
+[ -n "${MTL_DEBUG_LAYER:-}" ] && echo "validated $PALLADION_GPU_EXECUTOR"
 [ "${PALLADION_GPU_EXECUTOR_RUNS_KERNELS:-}" = 1 ] && echo "told $PALLADION_GPU_EXECUTOR runs kernels"
 [ -n "${PALLADION_GPU_COST:-}" ] && echo "cost arguments $*"
 for a in "$@"; do
@@ -108,6 +110,37 @@ expect 1 "$gpu runs kernels, and 1 case\(s\) skipped as on a device that runs no
 expect_not "skipped as on a device that runs none" PALLADION_BATTERY_EXECUTORS=$gpu
 # ... and says so to the battery (Executor.SaysItRunsKernels checks the device's statement against it).
 expect 0 "^told $gpu runs kernels$" PALLADION_BATTERY_EXECUTORS=$gpu
+# The pipelined rate alone (gpu-pipelined-rate): on the host's GPU executor a validated pass of PipelinedRate.*, then the
+# timed run of them without validation, five repetitions, with the environment handed through; none after a failed
+# validated pass; no other case runs.
+if [ "$(uname -s)" = Darwin ]; then rateHw=(PALLADION_BATTERY_EXECUTORS=metal); else rateHw=(PALLADION_BATTERY_EXECUTORS=vulkan); fi
+ABSENT='BumpCost|EncoderCost|SteadyFrame' expect 0 "^ran $gpu cost$" PALLADION_GPU_PIPELINED_RATE=1 "${rateHw[@]}"
+expect 0 "^cost arguments --gtest_filter=PipelinedRate\.\* --gtest_repeat=5" PALLADION_GPU_PIPELINED_RATE=1 "${rateHw[@]}"
+expect 0 "^candidate today\+compute-src on $gpu$" PALLADION_GPU_PIPELINED_RATE=1 PALLADION_GPU_RULE_CANDIDATE=today+compute-src "${rateHw[@]}"
+expect 1 "skipped PipelinedRate\.\*: the validated pass failed on $gpu" PALLADION_GPU_PIPELINED_RATE=1 FAKE_FAIL_VALIDATED=1 "${rateHw[@]}"
+expect_not "^ran $gpu cost$" PALLADION_GPU_PIPELINED_RATE=1 FAKE_FAIL_VALIDATED=1 "${rateHw[@]}"
+if [ "$(uname -s)" = Darwin ]; then
+  expect 0 "^validated metal$" PALLADION_GPU_PIPELINED_RATE=1 PALLADION_BATTERY_EXECUTORS=metal
+  expect 0 "^ran kosmickrisp cost$" PALLADION_GPU_PIPELINED_RATE=1 PALLADION_BATTERY_EXECUTORS=kosmickrisp \
+    PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
+fi
+# The job's line hands the binary its mode: run with a stand-in that prints what reached it.
+if ! rateLine="$(python3 -c 'import sys, tomllib
+print(next(j["run"] for j in tomllib.load(open(sys.argv[1], "rb"))["job"] if j["name"] == "gpu-pipelined-rate"))' \
+  "$(cd "$here/../../.." && pwd)/ci/jobs.d/n2.toml")"; then
+  echo "FAIL: no job gpu-pipelined-rate in ci/jobs.d/n2.toml" >&2
+  fail=1
+else
+  rateLine="${rateLine//cpp\/gpu\/testkit\/run_battery.sh/$here/run_battery.sh}"
+  rateLine="${rateLine//build\/release\/cpp\/gpu\/tests\/pld_gpu_battery/$tmp/fake}"
+  out="$(env -u GTEST_FILTER -u PALLADION_GPU_HANG_TESTS -u PALLADION_GPU_FRAME_CHURN -u PALLADION_LAVAPIPE_ICD \
+    "${rateHw[@]}" PALLADION_ARTIFACTS="$tmp/out" TMPDIR="$tmp" bash -c "$rateLine" 2>&1)"
+  if [ "$?" != 0 ] || ! grep -qE "^cost arguments --gtest_filter=PipelinedRate\.\* --gtest_repeat=5" <<<"$out"; then
+    echo "FAIL: gpu-pipelined-rate's line does not run the pipelined rate's timed repetitions; output:" >&2
+    sed 's/^/  /' <<<"$out" >&2
+    fail=1
+  fi
+fi
 # The job gpu-driver-cases (ci/jobs.d/n2.toml) sets what its cases need in its own line, since the gate carries no
 # environment: its line, run with a stand-in binary that prints what reached it, must hand it the variable and the filter.
 root="$(cd "$here/../../.." && pwd)"

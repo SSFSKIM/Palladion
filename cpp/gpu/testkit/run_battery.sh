@@ -11,6 +11,11 @@
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
 # refused under a selection without metal. PALLADION_GPU_FRAME_CHURN=1 runs the FrameChurn case alone instead
 # (gpu-frame-churn): Metal under the validated pass's switches, macOS only, the exit the binary's own status.
+# PALLADION_GPU_PIPELINED_RATE=1 runs the PipelinedRate cases alone instead (gpu-pipelined-rate, timed): on each
+# executor of the host but lavapipe, one pass of them under its validation, then, only if that passed, the cost run of
+# them without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), PALLADION_GPU_RATE_REPEATS repetitions
+# (5 by default). The environment reaches the test process, PALLADION_GPU_RATE_* and a rule candidate's variable
+# included.
 # PALLADION_LAVAPIPE_ICD adds lavapipe when it names a file (below).
 # PALLADION_BATTERY_EXECUTORS (a comma-separated list of metal, kosmickrisp, vulkan, lavapipe) runs only those, so a
 # job on a host with no GPU runs lavapipe alone and its exit is that arm's; unset, every executor of the host runs.
@@ -148,6 +153,44 @@ if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
   rm -f "$lock"
   echo "run_battery.sh: FrameChurn on metal exited with status $status"
   exit "$status"
+fi
+
+if [ "${PALLADION_GPU_PIPELINED_RATE:-}" = 1 ]; then
+  rate='PipelinedRate.*'
+  repeats="${PALLADION_GPU_RATE_REPEATS:-5}"
+  # rated <executor> <validation variables...> -- <executor variables...>: the validated pass, then the timed run.
+  rated() {
+    local executor="$1"
+    shift
+    local validation=() common=()
+    while [ "$#" -gt 0 ] && [ "$1" != "--" ]; do validation+=("$1"); shift; done
+    [ "$#" -gt 0 ] && shift
+    common=("$@")
+    run "$executor" ${common[@]+"${common[@]}"} ${validation[@]+"${validation[@]}"} -- --gtest_filter="$rate"
+    if [ "$last" != 0 ]; then
+      echo "== $executor PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1: skipped $rate: the validated pass failed on" \
+        "$executor"
+      rc=1
+      return
+    fi
+    run "$executor" ${common[@]+"${common[@]}"} PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1 -- \
+      --gtest_filter="$rate" --gtest_repeat="$repeats"
+  }
+  if [ "$(uname -s)" = Darwin ]; then
+    want metal && rated metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert --
+    if want kosmickrisp; then
+      if [ -n "${PALLADION_KOSMICKRISP_ICD:-}" ]; then
+        rated kosmickrisp -- VK_DRIVER_FILES="$PALLADION_KOSMICKRISP_ICD"
+      else
+        echo "run_battery.sh: PALLADION_KOSMICKRISP_ICD is not set: the pre-flight cannot run" >&2
+        rc=1
+      fi
+    fi
+  elif want vulkan; then
+    rated vulkan --
+  fi
+  [ "$runs" -gt 0 ] || { echo "run_battery.sh: no executor ran" >&2; exit 2; }
+  exit "$rc"
 fi
 
 if [ "$(uname -s)" = Darwin ]; then
