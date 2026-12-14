@@ -329,6 +329,28 @@ void check_pressure(U draws, U sheets, bool learned) {
   });
 }
 
+TEST(View3dRecord, ASparseMeshCannotHideADeepStackByExpandingItsBounds) {
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::AppleTile);
+  testing::with_pressure(trace->device(), 3840, 2160, 1, 512, false, 0, [&](InstanceContext& ctx) {
+    const auto inst = instantiate(ctx);
+    if (inst.instance) {
+      const auto& u = inst.instance->units.front();
+      const auto& work = inst.instance->works[u.judged.front().work];
+      const auto& counts = work.sizes.counts;
+      const auto visits = std::ranges::find(counts, "visits", &Count::name);
+      ASSERT_NE(visits, counts.end());
+      for (const auto& site : u.passes) {
+        if (site.kind != PassSite::Kind::Work || site.work != u.judged.front().work ||
+            work.fragment->passes.at(site.tmpl).name != "resolve") continue;
+        std::cout << "visits " << *visits->worst << " rows " << site.chunk.begin << ".." << site.chunk.end
+                  << " estimate " << site.estimate_ps / 1000 << " ns\n";
+      }
+    }
+    ASSERT_FALSE(inst.instance);
+    EXPECT_NE(inst.error.find("resolve"), std::string::npos) << inst.error;
+  }, true);
+}
+
 TEST(View3dRecord, PressureRejectsAPartialResolveEvenWithTheRightPeakAndCenter) {
   constexpr U w = 320, h = 180;
   std::vector<U> ids(w * h);

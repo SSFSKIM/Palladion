@@ -19,7 +19,8 @@ struct PressureShot {
   std::vector<std::uint8_t> mesh;
 };
 
-inline PressureShot pressure(std::uint32_t width, std::uint32_t height, std::uint32_t draws, std::uint32_t sheets) {
+inline PressureShot pressure(std::uint32_t width, std::uint32_t height, std::uint32_t draws, std::uint32_t sheets,
+                             bool sparse = false) {
   using U = std::uint32_t;
   constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
   scene::View view;
@@ -37,6 +38,12 @@ inline PressureShot pressure(std::uint32_t width, std::uint32_t height, std::uin
     const double z = i / 1024.;
     positions.insert(positions.end(), {-56,-56,z, 56,-56,z, 56,56,z, -56,56,z});
     for (U k : {0,1,2,0,2,3}) indices.push_back(4 * i + k);
+  }
+  if (sparse) {
+    // Same visible stack and camera. One *indexed* offscreen triangle
+    // belongs to this mesh too, so the overall bounds are much larger.
+    positions.insert(positions.end(), {4096,4096,0, 4097,4096,0, 4096,4097,0});
+    for (U k : {0,1,2}) indices.push_back(4 * sheets + k);
   }
   flatbuffers::FlatBufferBuilder fb;
   fb.Finish(schema::CreateMeshDataDirect(fb, &positions, nullptr, nullptr, &indices));

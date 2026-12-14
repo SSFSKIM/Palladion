@@ -35,10 +35,10 @@ struct PressureEvidence {
 
 template<class Inspect>
 void with_pressure(gpu::Device& device, std::uint32_t width, std::uint32_t height, std::uint32_t draws,
-                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect) {
+                   std::uint32_t sheets, bool learned, std::uint32_t bound_ns, Inspect inspect, bool sparse = false) {
   using namespace graph;
   TestStore store(device);
-  const auto shot = pressure(width, height, draws, sheets);
+  const auto shot = pressure(width, height, draws, sheets, sparse);
   const auto& desc = shot.frame;
   ASSERT_FALSE(scene::validate_description(*desc, 1).has_errors());
   const ResourceFn resources = [&](const ir::Hash&) { return std::span<const std::uint8_t>(shot.mesh); };
