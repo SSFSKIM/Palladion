@@ -37,7 +37,7 @@ int main() {
     auto out=r.render(in);
     const auto reference=r.read(out);
     std::map<unsigned,std::vector<double>> samples;
-    std::vector<unsigned> counts{0,1,8,64,65,4096};
+    std::vector<unsigned> counts{0,1,8,9,64,65,256,257,4096};
     for(int j=-2;j<16;j++) {
       std::rotate(counts.begin(),counts.begin()+1,counts.end());
       for(auto n:counts) {
