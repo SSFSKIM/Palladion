@@ -358,8 +358,10 @@ public:
     // image; Metal: nothing more than the first use's load action, a clear or a discard, NX4 rule 3).
     virtual void reuseTexture(uint64_t) {}
     // The table entry of a resident texture (TableIndex: the Vulkan descriptor index; on Metal an entry of the layer's
-    // table of resource ids), released when the texture's memory is.
-    virtual TableIndex tableEntry(const Allocation&) { return tableNext_++; }
+    // table of resource ids), released when the texture's memory is. Called outside the core's lock, from any thread
+    // allocating a resident texture at once with others: a backend hands each entry out once (under its own lock, or
+    // atomically). kNoTableIndex: none left (a full table), and the core refuses the texture.
+    virtual TableIndex tableEntry(const Allocation&) { return tableNext_.fetch_add(1, std::memory_order_relaxed); }
     virtual void releaseTableEntry(TableIndex) {}
     // Where a shader reads a TableIndex's handle (Device::tableAddress).
     virtual uint64_t tableAddress() const { return 0; }
@@ -385,6 +387,8 @@ public:
                                   // testkit.h)
         ThrowSubmissionAfterCommit,  // Metal: the next submit throws after its commits, before their completion signal
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
+        LoseCounterRead,  // the next read of the completion counter outside a wait fails, nothing outstanding (Vulkan:
+                          // the stall watchdog's, every 250 ms; the trace device: at once): a fault outside a wait
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
     // is refused (and warned of, -Wswitch) until a backend names it.
@@ -419,6 +423,8 @@ public:
     virtual std::vector<std::pair<double, double>> commitTimes(Serial) const { return {}; }
     // The submissions it has recorded timing work for (Vulkan: a submission's own timestamp writes; testkit.h).
     virtual uint64_t submissionTimingWork() const { return 0; }
+    // Objects removed from the residency set and still held by the backend (Metal, item G; testkit.h).
+    virtual uint64_t removalsHeld() const { return 0; }
     // Command buffers it put back for reuse that were never committed (Metal; testkit.h): 0 unless a defect.
     virtual uint64_t commandBuffersRecycledUncommitted() const { return 0; }
     // The message id of each validation error the backend raised, in the order raised, the first 16 kept (Vulkan's
@@ -448,7 +454,7 @@ public:
     DeliveryProgress delivery;
 
 private:
-    TableIndex tableNext_ = 0;
+    std::atomic<TableIndex> tableNext_{0};
 };
 
 // Why a device with these options is not made before any backend opens (a mutation outside the battery's script), or

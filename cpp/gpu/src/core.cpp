@@ -4623,18 +4623,23 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         r->charged = size;
     }
     Allocation a;
-    const bool ok = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
-    const TableIndex index = ok ? backend_->tableEntry(a) : kNoTableIndex;
+    const bool made = create(MemKind::Resident, SlotKind::Texture, bytes, t, a);
+    const TableIndex index = made ? backend_->tableEntry(a) : kNoTableIndex;
     DeviceLock l(m_);
-    if (ok) {
+    if (made && index != kNoTableIndex) {
         r->alloc = a;
         r->index_ = index;
     } else {
+        // A texture with no table entry (the table full) has no name long-lived data could hold: refused like one the
+        // device did not make, its memory freed (named by nothing yet: at once, outside the lock, or at the reclaim
+        // step), and the reclaim step asked to run, as the entries it frees are what a later texture needs.
+        if (made) freeAlloc(a);
         notePressure();
         b->credit(size);
         r->charged = 0;
         r->state_ = RangeState::Refused;
-        r->refusal_ = "refused by the device";
+        r->refusal_ = made ? "texture '" + r->label_ + "' refused: the device's resource table is full"
+                           : "refused by the device";
     }
     return r;
 }

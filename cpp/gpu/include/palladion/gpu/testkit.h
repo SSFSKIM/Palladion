@@ -134,9 +134,11 @@ const char* hazardProofStateName(HazardProof::State);
 // loss-class error). LoseDeviceUnknownResult: the same, learned from a wait whose result is an error other than the
 // device's loss by name (Vulkan: VK_ERROR_UNKNOWN). RefuseSubmission: the queue refuses the next submission's batch,
 // as a driver out of memory would. LoseObservedEnd: the end-time observer's next wait fails (Vulkan, with the
-// observer on; the trace device: at once, on a thread of its own).
+// observer on; the trace device: at once, on a thread of its own). LoseCounterRead: the next read of the device's
+// completion counter outside any wait fails, with nothing outstanding (Vulkan: the stall watchdog's read; the trace
+// device: at once, on a thread of its own), a fault outside a wait or a submission.
 enum class Hook : uint8_t { FailSubmission, LoseCompletionSignal, DropFeedback, LoseDevice, LoseDeviceUnknownResult,
-                            RefuseSubmission, LoseObservedEnd };
+                            RefuseSubmission, LoseObservedEnd, LoseCounterRead };
 bool armNext(Device&, Hook);                   // the next submission; false where the backend has no such hook
 // The instrumented arm: the device reports when each submission ended on it, in the host's clock, while a hook runs too
 // (Vulkan: a thread of its own that waits on the completion signal and stamps the clock; Metal and the trace device
@@ -283,6 +285,9 @@ uint64_t submissionTimingWork(Device&);
 // The command buffers the device put back for reuse that were never committed (Metal; 0 elsewhere): a reused one that
 // was never committed runs its next commit zero-length.
 uint64_t commandBuffersRecycledUncommitted(Device&);
+// Objects removed from the residency set that the device still holds (Metal, item G; 0 elsewhere): released once the
+// work submitted before their removal's commit has completed, at once when none was in flight.
+uint64_t removalsHeld(Device&);
 
 // Vulkan: the objects a Native pass records against (the validation control's classic descriptor set). Null on Metal.
 struct VulkanObjects {

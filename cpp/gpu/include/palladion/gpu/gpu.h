@@ -230,7 +230,9 @@ struct Completion {
 //  - a failed wait: the completion thread's wait for a submission fails (Vulkan: any result but success or timeout)
 //    (AFailedWaitEndsTheProcess);
 //  - a queue that refuses or fails a batch (Vulkan: any error of vkQueueSubmit2) (ARefusedBatchEndsTheProcess);
-//  - a device fault the driver reports outside a wait or a submission (ADeviceFaultEndsTheProcess);
+//  - a device fault the driver reports outside a wait or a submission (Vulkan: any error of a completion-counter read,
+//    the stall watchdog's or the observer's, of a timestamp query's results, or of the close's idle wait), on whichever
+//    thread reads it, idle device included (ADeviceFaultEndsTheProcess);
 //  - the end-time observer's error (Vulkan: its wait fails) (AnObserverErrorEndsTheProcess);
 //  - Metal's loss errors: a commit's feedback, or a command buffer's error, of a loss class, from any commit of a
 //    submission split over several (AMetalLossErrorEndsTheProcess);
@@ -504,10 +506,15 @@ public:
     // region. Empty when the frame's reservation cannot hold it: grow first.
     virtual std::span<std::byte> stream(uint32_t key, uint64_t bytes) = 0;
     // Asks for `bytes` more of the frame's reservation, for the slot or stream region under `key` (CPU-built stream
-    // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting (then `done(granted,
-    // why)` is called on the completion thread when served or refused), or Refused at once (larger than the budget
-    // could ever hold). A refusal leaves the frame with what it had, and makes every live recording of the frame whose
-    // Stream slot of `key` is not yet bound Refused at once (none for kWholeFrame). `done` may be null.
+    // data that outgrew its estimate, a pool regrown after an overflow). Granted at once, Waiting, or Refused at once
+    // (larger than the budget could ever hold). A Waiting growth's `done(granted, why)` is called once, outside every
+    // lock of the layer's, by the thread whose call served or refused it (the holder runs what its hold decided): the
+    // completion thread when completed work ends another frame and frees its room; a thread that releases another
+    // frame with nothing in flight, and so grants it (or refuses it, as below); or the grower's own thread,
+    // synchronously, before grow() returns Waiting, when the wait would close a circle of frames waiting on each other
+    // and the youngest's growth is refused. So `done` may run before grow() returns, on any of those threads. A refusal
+    // leaves the frame with what it had, and makes every live recording of the frame whose Stream slot of `key` is not
+    // yet bound Refused at once (none for kWholeFrame). `done` may be null.
     virtual Grow grow(uint32_t key, uint64_t bytes, std::function<void(bool granted, const std::string& why)> done) = 0;
     // The frame's owner is done with it: its memory returns when its last recording is done.
     virtual void release() = 0;

@@ -242,6 +242,26 @@ TEST(DeviceLoss, AnObserverErrorEndsTheProcess) {
     std::printf("[gpu-battery] %s: the observer's error ended the process with its line\n", testkit::executor().c_str());
 }
 
+// A device fault the driver reports outside a wait or a submission, on an idle device: nothing outstanding, nothing
+// submitted after, so no stall bound could ever trip. Vulkan: the stall watchdog's read of the completion counter
+// returns VK_ERROR_DEVICE_LOST, and the watchdog's thread ends the process at once, not reading it as "nothing ended".
+void counterReadLoses() {
+    std::string why;
+    auto d = testkit::open(testkit::options(), &why);
+    if (!d) return;
+    if (!testkit::armNext(*d, testkit::Hook::LoseCounterRead)) return;
+    std::this_thread::sleep_for(std::chrono::seconds(10));
+}
+TEST(DeviceLoss, ADeviceFaultEndsTheProcess) {
+    PLD_GPU_OPEN(d, testkit::options());
+    if (d->facts().backend == Backend::Metal) GTEST_SKIP() << "Metal reads no counter outside its feedback";
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(counterReadLoses(), ::testing::ExitedWithCode(kDeviceLostExit),
+                std::string(kLossLine) + "unknown: the watchdog's read of the completion counter");
+    std::printf("[gpu-battery] %s: a fault on an idle device ended the process with its line\n",
+                testkit::executor().c_str());
+}
+
 // Metal: a loss-class error in a submission's feedback (injected: AccessRevoked, as a revoked queue reports it).
 TEST(DeviceLoss, AMetalLossErrorEndsTheProcess) {
     PLD_GPU_OPEN(d, testkit::options());
