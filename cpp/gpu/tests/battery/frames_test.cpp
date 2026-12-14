@@ -372,16 +372,25 @@ TEST(Uploads, AReaderRecordedWhileItsCopyIsQueuedReadsTheNewBytes) {
 //    eviction), the removal committed with the next submission;
 //  - here (M3): the frame pool takes chunks of 8 sizes per doubling, and the reclaim step after each frame frees the
 //    idle ones past its floor of 16 MiB, so heaps and buffers are removed and the removals committed there, all along.
-// Asserts that every frame completed with no error and that the reclaim step freed heaps. Prints a flushed progress line every 8 frames and a last line:
+// Two arms (run_battery.sh, the job gpu-frame-churn): validated, where Metal takes a fresh command buffer for each list
+// (device_mtl.mm, the validation layer's fault on a reused one), and unvalidated, the pooled command buffers, which
+// validation can no longer exercise, run with zombies on. Each arm asserts its command buffers' path: validated, fresh
+// ones made and none pooled; unvalidated, none fresh and the pooled ones made fewer than the frames (reused).
+// Asserts that every frame completed with no error, that the reclaim step freed heaps, and that device memory was
+// freed (so zombies kept no heap's memory). Prints a flushed progress line every 8 frames and a last line:
 // frames, GiB, the frame pool's chunks made, freed and reused (of made and freed, the heaps), device memory made and
 // freed and residency changes and commits as the driver calls count them. The 180 s assertion bounds the loop between
 // frames; a hang inside a frame is the delivery watchdog's (it aborts by name). Only when PALLADION_GPU_FRAME_CHURN=1
-// (not one of the battery's own passes) and under validation.
-TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
+// (not one of the battery's own passes), and on a Metal device that runs kernels: elsewhere it is skipped, saying so.
+TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDevice) {
     const char* on = std::getenv("PALLADION_GPU_FRAME_CHURN");
-    if (!on || std::string(on) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_FRAME_CHURN=1, validated";
-    if (!testkit::options().validation) GTEST_SKIP() << "the validated pass only";
+    if (!on || std::string(on) != "1") GTEST_SKIP() << "a run of its own: PALLADION_GPU_FRAME_CHURN=1 (gpu-frame-churn)";
     PLD_GPU_OPEN(d, testkit::options());
+    if (d->facts().backend != Backend::Metal || !testkit::runsKernels(*d))
+        GTEST_SKIP() << testkit::executor() << ": the case is Metal's (its command buffers, under validation and without)";
+    if (const char* nv = std::getenv("PALLADION_GPU_NO_VALIDATION"); nv && std::string(nv) == "1")
+        ASSERT_TRUE(testkit::unvalidated(*d));
+    const bool validated = d->validationState().on();
     constexpr uint64_t KiB = 1024, MiB = KiB * KiB, kTotal = uint64_t(5) << 30;
     testkit::resetDriverCounts();
     const auto t0 = std::chrono::steady_clock::now();
@@ -395,14 +404,21 @@ TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
             residency += c.residency[role];
         }
         const testkit::FramePool pool = testkit::framePool(*d);
-        std::printf("[gpu-battery] %s: %s; frame churn %s: %u frames, %.2f GiB in %.1f s; the frame pool made %llu "
-                    "chunks (%llu heaps), freed %llu (%llu heaps), reused %llu; device memory made %llu, freed %llu; "
-                    "residency changes and commits %llu\n",
-                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(), what, frames,
+        uint64_t freshCmd = 0, pooledCmd = 0;
+        for (size_t role = 0; role < testkit::kRoles; ++role) {
+            freshCmd += c.madeOf[size_t(testkit::DriverClass::ValidationCommandBuffer)][role];
+            pooledCmd += c.madeOf[size_t(testkit::DriverClass::CommandBuffer)][role];
+        }
+        std::printf("[gpu-battery] %s: %s; frame churn, %s arm, %s: %u frames, %.2f GiB in %.1f s; the frame pool made "
+                    "%llu chunks (%llu heaps), freed %llu (%llu heaps), reused %llu; device memory made %llu, freed %llu; "
+                    "residency changes and commits %llu; command buffers made fresh %llu, pooled %llu\n",
+                    testkit::executor().c_str(), testkit::validationTag(*d).c_str(),
+                    validated ? "validated" : "unvalidated", what, frames,
                     double(passed) / double(uint64_t(1) << 30), seconds(), (unsigned long long)pool.made,
                     (unsigned long long)pool.textureMade, (unsigned long long)pool.freed,
                     (unsigned long long)pool.textureFreed, (unsigned long long)pool.reused, (unsigned long long)made,
-                    (unsigned long long)released, (unsigned long long)residency);
+                    (unsigned long long)released, (unsigned long long)residency, (unsigned long long)freshCmd,
+                    (unsigned long long)pooledCmd);
         std::fflush(stdout);
     };
     uint64_t passed = 0;
@@ -440,6 +456,22 @@ TEST(FrameChurn, VariedFramesPastTheSpareBoundOnOneDeviceUnderValidation) {
     }
     line("done", frames, passed);
     EXPECT_GT(testkit::framePool(*d).textureFreed, 0u) << "the reclaim step freed no heap: the case has no power on M3";
+    const testkit::DriverCounts c = testkit::driverCounts();
+    uint64_t freshCmd = 0, pooledCmd = 0, freed = 0;
+    for (size_t role = 0; role < testkit::kRoles; ++role) {
+        freshCmd += c.madeOf[size_t(testkit::DriverClass::ValidationCommandBuffer)][role];
+        pooledCmd += c.madeOf[size_t(testkit::DriverClass::CommandBuffer)][role];
+        freed += c.releasedOf[size_t(testkit::DriverClass::Memory)][role];
+    }
+    EXPECT_GT(freed, 0u) << "no device memory was freed: the arm has no power";
+    if (validated) {
+        EXPECT_GT(freshCmd, 0u) << "validated, and no fresh command buffer was made";
+        EXPECT_EQ(pooledCmd, 0u) << "validated, and a command buffer was pooled";
+    } else {
+        EXPECT_EQ(freshCmd, 0u) << "unvalidated, and a fresh command buffer was made";
+        EXPECT_GT(pooledCmd, 0u);
+        EXPECT_LT(pooledCmd, uint64_t(frames)) << "unvalidated, and the pooled command buffers were not reused";
+    }
     EXPECT_TRUE(testkit::noErrors(*d));
 }
 

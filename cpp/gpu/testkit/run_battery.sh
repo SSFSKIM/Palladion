@@ -10,7 +10,9 @@
 # assertion is undefined behaviour on the GPU without it.
 # PALLADION_GPU_HANG_TESTS=1 runs the GpuHang cases alone instead (gpu-hang): Metal without validation, macOS only,
 # refused under a selection without metal. PALLADION_GPU_FRAME_CHURN=1 runs the FrameChurn case alone instead
-# (gpu-frame-churn): Metal under the validated pass's switches, macOS only, the exit the binary's own status.
+# (gpu-frame-churn), macOS only: a validated arm (Metal under the validated pass's switches, zombies off), then an
+# unvalidated arm (the switches cleared, NSZombieEnabled as the job line sets it); the exit is the first non-zero status
+# of the two, each printed.
 # PALLADION_GPU_PIPELINED_RATE=1 runs the PipelinedRate cases alone instead (gpu-pipelined-rate, timed): on each
 # executor of the host but lavapipe, one pass of them under its validation, then, only if that passed, the cost run of
 # them without validation (PALLADION_GPU_COST=1 PALLADION_GPU_NO_VALIDATION=1), PALLADION_GPU_RATE_REPEATS repetitions
@@ -187,21 +189,31 @@ if [ "${PALLADION_GPU_FRAME_CHURN:-}" = 1 ]; then
   [ "$(uname -s)" = Darwin ] || { echo "run_battery.sh: the FrameChurn case is Metal's (macOS only)" >&2; exit 2; }
   want metal || { echo "run_battery.sh: the FrameChurn case is Metal's, and PALLADION_BATTERY_EXECUTORS='$selected'" \
                        "does not select it" >&2; exit 2; }
-  # As run does, but the exit is the process's own status (a signal's 128 + n), and it is printed: a crash under
-  # the debug layer leaves that line, after the case's last flushed one, in the log.
-  echo "== metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert"
-  : > "$out/.started-churn"
-  env PALLADION_GPU_EXECUTOR=metal MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert \
-    "$bin" --gtest_filter='FrameChurn.*' "$@" &
-  pid=$!
-  echo "$pid" > "$lock"
-  status=0
-  wait "$pid" || status=$?
-  rm -f "$lock"
-  echo "run_battery.sh: FrameChurn on metal exited with status $status"
-  crash_report metal "$pid" "$status" "$out/.started-churn"
-  rm -f "$out/.started-churn"
-  exit "$status"
+  # Two arms, each run as run does but with the exit the process's own status (a signal's 128 + n), printed: a crash
+  # leaves that line, after the case's last flushed one, in the log. The validated arm (the battery's validated
+  # switches; Metal takes a fresh command buffer for each list there), with zombies off; then the unvalidated arm (the
+  # pooled command buffers), with the validation switches cleared and NSZombieEnabled as the job line sets it, so a
+  # message to a released object faults by name. Both always run; the exit is the first non-zero status.
+  extra=("$@")  # the script's gtest arguments, for both arms
+  churn() {
+    local arm="$1"
+    shift
+    echo "== metal, FrameChurn's $arm arm: $*"
+    : > "$out/.started-churn"
+    env "$@" PALLADION_GPU_EXECUTOR=metal "$bin" --gtest_filter='FrameChurn.*' ${extra[@]+"${extra[@]}"} &
+    local pid=$!
+    echo "$pid" > "$lock"
+    local status=0
+    wait "$pid" || status=$?
+    rm -f "$lock"
+    echo "run_battery.sh: FrameChurn's $arm arm on metal exited with status $status"
+    crash_report metal "$pid" "$status" "$out/.started-churn"
+    rm -f "$out/.started-churn"
+    [ "$rc" != 0 ] || rc=$status
+  }
+  churn validated -u NSZombieEnabled MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1 MTL_DEBUG_LAYER_ERROR_MODE=assert
+  churn unvalidated -u MTL_DEBUG_LAYER -u MTL_SHADER_VALIDATION -u MTL_DEBUG_LAYER_ERROR_MODE PALLADION_GPU_NO_VALIDATION=1
+  exit "$rc"
 fi
 
 if [ "${PALLADION_GPU_PIPELINED_RATE:-}" = 1 ]; then

@@ -7,7 +7,7 @@ here="$(cd "$(dirname "$0")" && pwd)"
 tmp="$(mktemp -d "${TMPDIR:-/tmp}/pld-run-battery-test.XXXXXX")"
 trap 'rm -rf "$tmp"' EXIT
 # The stand-in prints "ran <executor>", with " cost" for a cost run, and a cost run's arguments, and "told <executor>
-# runs kernels" when the script says it does; FAKE_FAIL_VALIDATED=1
+# runs kernels" when the script says it does, and which validation and zombie switches reached it; FAKE_FAIL_VALIDATED=1
 # fails its validated runs; FAKE_NO_KERNELS=1 reports, in the gtest report it is asked for, a case skipped as on a
 # device that runs no kernels.
 cat > "$tmp/fake" <<'EOF'
@@ -15,6 +15,9 @@ cat > "$tmp/fake" <<'EOF'
 echo "ran $PALLADION_GPU_EXECUTOR${PALLADION_GPU_COST:+ cost}"
 [ -n "${PALLADION_GPU_RULE_CANDIDATE:-}" ] && echo "candidate $PALLADION_GPU_RULE_CANDIDATE on $PALLADION_GPU_EXECUTOR"
 [ -n "${MTL_DEBUG_LAYER:-}" ] && echo "validated $PALLADION_GPU_EXECUTOR"
+[ -n "${PALLADION_GPU_NO_VALIDATION:-}" ] && echo "unvalidated $PALLADION_GPU_EXECUTOR"
+[ -n "${PALLADION_GPU_NO_VALIDATION:-}" ] && [ -n "${MTL_DEBUG_LAYER:-}${MTL_SHADER_VALIDATION:-}" ] && echo "unvalidated, validation set"
+[ -n "${NSZombieEnabled:-}" ] && echo "zombies on $PALLADION_GPU_EXECUTOR${MTL_DEBUG_LAYER:+ validated}"
 [ "${PALLADION_GPU_EXECUTOR_RUNS_KERNELS:-}" = 1 ] && echo "told $PALLADION_GPU_EXECUTOR runs kernels"
 [ -n "${PALLADION_GPU_COST:-}" ] && echo "cost arguments $*"
 for a in "$@"; do
@@ -81,10 +84,18 @@ if [ "$(uname -s)" = Darwin ]; then
   expect 0 '^ran metal$' PALLADION_BATTERY_EXECUTORS=metal
   expect 0 '^ran kosmickrisp$' PALLADION_BATTERY_EXECUTORS=kosmickrisp PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
   expect 0 '^ran metal$' PALLADION_GPU_HANG_TESTS=1 PALLADION_BATTERY_EXECUTORS=metal
-  # FrameChurn runs alone on metal, and its exit is the process's own.
-  ABSENT='^ran kosmickrisp|cost' expect 0 'FrameChurn on metal exited with status 0' PALLADION_GPU_FRAME_CHURN=1 \
-    PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
-  expect 1 'FrameChurn on metal exited with status 1' PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
+  # FrameChurn runs alone on metal, a validated arm and an unvalidated one, each exit the process's own; the job's
+  # zombies reach the unvalidated arm only, and the validation switches the validated arm only.
+  ABSENT='^ran kosmickrisp|cost|zombies on metal validated' expect 0 \
+    "FrameChurn's validated arm on metal exited with status 0" PALLADION_GPU_FRAME_CHURN=1 NSZombieEnabled=YES \
+    MTL_DEBUG_LAYER=1 PALLADION_KOSMICKRISP_ICD="$tmp/icd.json"
+  ABSENT='unvalidated, validation set' expect 0 "FrameChurn's unvalidated arm on metal exited with status 0" \
+    PALLADION_GPU_FRAME_CHURN=1 NSZombieEnabled=YES MTL_DEBUG_LAYER=1 MTL_SHADER_VALIDATION=1
+  expect 0 '^zombies on metal$' PALLADION_GPU_FRAME_CHURN=1 NSZombieEnabled=YES
+  expect 0 '^unvalidated metal$' PALLADION_GPU_FRAME_CHURN=1
+  # The exit is the first non-zero status; the unvalidated arm runs after a failed validated one.
+  expect 1 "FrameChurn's validated arm on metal exited with status 1" PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
+  expect 1 "FrameChurn's unvalidated arm on metal exited with status 0" PALLADION_GPU_FRAME_CHURN=1 FAKE_FAIL_VALIDATED=1
   expect 2 'FrameChurn' PALLADION_GPU_FRAME_CHURN=1 PALLADION_BATTERY_EXECUTORS=lavapipe PALLADION_LAVAPIPE_ICD="$tmp/icd.json"
   # After a Metal process's non-zero exit, the newest crash report for its pid written since it started is copied,
   # user paths and the machine's report identifiers cut, into <out>/metal/crash-reports/; the log names the copy and
