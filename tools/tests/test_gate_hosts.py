@@ -1390,10 +1390,17 @@ def test_a_loss_while_fetching_the_runs_only_node_exits_as_a_loss(world, tmp_pat
 # every other suite's stand-ins on the machine.
 STANDIN = """#!/usr/bin/env bash
 # as palladiond does: detached, its socket in the run's runtime directory, re-executed through a
-# file named exe (argv[0] its own file, command name "exe"), and still running a shell's child
+# file named exe (argv[0] its own file, command name "exe"), and still running a shell's child.
+# And as palladion's clients start it, the job goes on only once it has left the job's session:
+# what is still in a job's process group when the job ends is the job's, and the gate ends it
+# with the job (end_job). Its mark is made after its setsid.
 mkdir -p bin && cp "$(command -v bash)" bin/palladiond && ln -sf palladiond bin/exe
-(setsid bash -c 'exec -a "$1" bin/exe -c "sleep 600; :" k0-standin --socket "$2"' _ \\
-  "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" > /dev/null 2>&1 < /dev/null &)
+mark="$PWD/bin/detached.$$"
+rm -f "$mark"
+(setsid bash -c 'touch "$3"; exec -a "$1" bin/exe -c "sleep 600; :" k0-standin --socket "$2"' _ \\
+  "$PWD/bin/palladiond" "$PALLADION_RUNTIME_DIR/palladiond-x.sock" "$mark" > /dev/null 2>&1 < /dev/null &)
+for _ in $(seq 600); do [ -e "$mark" ] && break; sleep 0.05; done
+rm -f "$mark"
 """
 
 
