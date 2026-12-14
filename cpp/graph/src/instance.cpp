@@ -533,7 +533,9 @@ class Build {
       if (in_run.count(w) || !by_rows(W)) continue;
       const std::uint32_t rows = cut_rows(W);
       if (rows >= W.height) continue;
-      bool whole = whole_pieces(*P.nodes[W.node].main);
+      // A shadow production writes the main product at this frame's own split (pieces_of), which the stored one's may
+      // not be; ids keep their usual layout.
+      bool whole = whole_pieces(*P.nodes[W.node].main, W.shadow);
       if (W.ids)
         for (std::uint32_t x : W.links)
           if (P.nodes[x].ids) whole = whole && whole_pieces(*P.nodes[x].ids);
@@ -1109,8 +1111,8 @@ class Build {
 
   // ---- The runs a unit takes (L8): each plan run's consecutive stages that are works of the unit, regional, written
   // here and in one slot per component; two or more make a run.
-  bool whole_pieces(std::uint32_t q) const {
-    for (const Piece& pc : layout_[q])
+  bool whole_pieces(std::uint32_t q, bool shadow = false) const {
+    for (const Piece& pc : pieces_of(q, shadow))
       if (pc.parts != 1) return false;
     return true;
   }

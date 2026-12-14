@@ -1257,6 +1257,85 @@ TEST(DispatchBound, ARegionalWorkInPartsIsRefusedOnlyWhereTheTimeRuleWouldCutIt)
   }
 }
 
+// An ids-only production (a shadow: the main product is read, its ids are still demanded) writes the main product at
+// this frame's own split, not the stored product's: whether the time rule may cut it by rows is judged on that split.
+// Stored whole (its capacity at 16, 4 KiB), read by a frame that counts 64 (16 KiB under a 4 KiB slot limit): the
+// shadow's own main product is in four parts, so it is not cut into a run of one node, and the bound it cannot hold is
+// reported.
+TEST(DispatchBound, AShadowProductionIsJudgedInPartsAtItsOwnSplitNotTheStoredOne) {
+  Runs w;
+  NodeKind k = reaching("t.rshadow");
+  k.params = {};
+  k.reach = nullptr;
+  k.reuse = Reuse::Shared;
+  k.ids = true;
+  w.r.add_kind(std::move(k));
+  Implementation i = impl("t.rshadow", "t.rshadow", "", {"t.readback8", "t.ids", {}},
+                          [](std::span<const NodeShape> s, const PlanContext& c) {
+                            Fragment f = generic(s, c);
+                            f.passes[0].cost = Cost{1'000'000, 1'000'000, {}};  // 1 us and 1 us a row
+                            f.capacities = {"n"};
+                            return f;
+                          });
+  i.exec.regional = true;
+  i.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{c.learned[0].value_or(16) * 256}, {0}};
+  };
+  add(w.r, std::move(i));
+  line(w.r, "t.rshadow", {"t.rshadow"});
+  const auto graph = [&](bool ids) {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef x = b.add("t.rshadow", {}, {{Input::of(b.add("t.fill", den1()))}});
+    b.picture(x);
+    if (ids) b.root(RootKind::Ids, x);
+    return built(b.build());
+  };
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  // Produced and stored whole, with no bound.
+  const Graph g0 = graph(false);
+  const ResolvedPreset p0 = w.preset({{"slot_bytes_limit", 4096}});
+  const Planned pl0 = plan_of(g0, p0, w.r);
+  ASSERT_TRUE(pl0.plan) << pl0.error;
+  const InstanceContext c0 = w.context(g0, pl0.canonical, *pl0.plan, p0, res);
+  const Instantiated made = instantiate(c0);
+  ASSERT_TRUE(made.instance) << made.error;
+  LocalCapacityTable big;
+  for (const CapacityId& id : made.instance->capacities)
+    if (id.kind == "t.rshadow" && id.role == "n") big.learn(id, 64);
+  ASSERT_EQ(big.size(), 1u);
+  Runner run(*w.td);
+  std::string e;
+  ASSERT_FALSE(run.run(*made.instance, c0, &e).empty()) << e;
+  // Read, with its ids demanded, under the same slot limit and a bound that wants rows of 16.
+  const Graph g1 = graph(true);
+  const ResolvedPreset p1 = w.preset({{"slot_bytes_limit", 4096}, {"dispatch_ns", 17'000}});
+  const Planned pl1 = plan_of(g1, p1, w.r);
+  ASSERT_TRUE(pl1.plan) << pl1.error;
+  const Instantiated read = instantiate(w.context(g1, pl1.canonical, *pl1.plan, p1, res, nullptr, &big));
+  ASSERT_TRUE(read.instance) << read.error;
+  const Instance& I = *read.instance;
+  std::optional<std::uint32_t> node;
+  for (std::uint32_t v = 0; v < pl1.plan->nodes.size(); ++v)
+    if (pl1.plan->nodes[v].shape.kind == "t.rshadow") node = v;
+  ASSERT_TRUE(node);
+  ASSERT_EQ(I.answers[*pl1.plan->nodes[*node].main].answer, Answer::Read) << I.print();
+  const Unit& u = I.units.back();
+  std::optional<std::uint32_t> shadow;
+  for (std::uint32_t wk : u.works)
+    if (I.works[wk].node == *node && I.works[wk].shadow) shadow = wk;
+  ASSERT_TRUE(shadow) << I.print();
+  std::size_t own_parts = 0;
+  for (std::size_t sl = 0; sl < u.labels.slots.size(); ++sl)
+    if (u.labels.slots[sl].find("t.rshadow#" + std::to_string(*node) + ".shadow.t.readback8") != std::string::npos) ++own_parts;
+  EXPECT_EQ(own_parts, 4u) << "the shadow's main product, at this frame's split\n" << I.print();
+  for (const RunSite& x : u.runs)
+    EXPECT_EQ(std::count(x.works.begin(), x.works.end(), *shadow), 0) << "no rows over parts\n" << I.print();
+  bool reported = false;
+  for (const std::string& r : I.reports) reported |= r.find("t.rshadow") != std::string::npos && r.find("in parts") != std::string::npos;
+  EXPECT_TRUE(reported) << I.print();
+  run.release();
+}
+
 TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
   Runs apple(DeviceClass::AppleTile), vulkan;
   const Graph g = chain(*apple.snapshot(), {{"t.nocost", reach(0)}});
