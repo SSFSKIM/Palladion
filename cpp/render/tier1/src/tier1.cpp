@@ -750,7 +750,7 @@ struct Tier1Pass::Impl {
     r.bindGroupLayouts = resolve_layouts;
     r.label = "tier1.abuf_px_cs.resolve";
     if (!(resolve = dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: resolve pipeline");
-    if(deep) {
+    if(false) {
       r.compute = {resolve_module,"csDeep"};
       r.label="tier1.deep";
       if(!(spill=dev.createComputePipeline(r))) throw std::runtime_error("Tier1Pass: spill pipeline");

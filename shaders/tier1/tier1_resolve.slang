@@ -79,7 +79,7 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spil
         return layers;
     }
     spilled=true;
-#ifdef SPLIT
+#if defined(SPLIT) || defined(ROLL)
     // Let all four samples of this pixel retire together. Nothing is stored from a partial result.
     return 0;
 #else
@@ -109,7 +109,7 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spil
 #endif
 }
 
-#ifdef SPLIT
+#if defined(SPLIT) || defined(ROLL)
 // Each lane owns its ordered page. Fill the closest 16 remaining fragments in one walk.
 // Continue only if this page overflowed. Entries at the same depth and key as the last
 // accepted fragment of the previous page have already contributed, even across pages.
@@ -118,7 +118,11 @@ uint more(uint head,uint s,inout Acc acc,out bool cut) {
     uint layers=0;
     Frag last;
     last.z=2.0; last.id=0xffffffffu; last.rg=0xffffffffu; last.ba=0xffffffffu;
+#ifdef ROLL
+    static const int N=8;
+#else
     static const int N=16;
+#endif
     for(int page=0;page<kMaxWalk/N;++page) {
         Frag a[N];
         [ForceUnroll] for(int k=0;k<N;++k) a[k]=last;
@@ -173,6 +177,9 @@ void onePixel<let Slow : bool>(int2 p) {
     }
 #else
     layers=compositeList(gRes.heads[pix],s,acc,cut,spilled);
+#ifdef ROLL
+    if(spilled)layers=more(gRes.heads[pix],s,acc,cut);
+#endif
 #endif
 #ifdef CENSUS
     uint mask = WaveActiveBallot(spilled).x;
