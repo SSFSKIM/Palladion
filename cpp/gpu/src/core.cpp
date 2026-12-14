@@ -3013,6 +3013,7 @@ void DeviceImpl::retire(Retired r) {
 std::vector<DeviceImpl::Retired> DeviceImpl::freeNow(const std::vector<Retired>& rs) {
     RoleScope role_(Role::Reclaiming);
     std::vector<Retired> left = rs;  // each one's parts the backend still holds
+    for (Retired& r : left) r.after = 0;  // asked again now: only this answer counts
     for (Retired& r : left)
         if (r.placed) {
             r.after = backend_->unplaceTexture(r.placed);
