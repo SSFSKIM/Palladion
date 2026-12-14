@@ -312,6 +312,21 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
   std::vector<std::uint32_t> pass_of(g.uses.size());
   for (std::uint32_t p = 0; p < g.passes.size(); ++p)
     for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) pass_of[i] = p;
+  // A pass whose timestamp pair opens right before it (time_each_dispatch's per dispatch, `timed`'s per node) gets its
+  // fills before that opening stamp, in the same list, so the pair's interval never holds a fill. Stamps open and close
+  // alternately in pass order.
+  std::vector<std::uint32_t> target(g.passes.size());
+  {
+    std::vector<std::uint32_t> list_of(g.passes.size());
+    for (std::uint32_t l = 0; l < g.lists.size(); ++l)
+      for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) list_of[p] = l;
+    std::vector<std::uint8_t> opens(g.passes.size());
+    bool open = false;
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+      if (u.passes[p].kind == PassSite::Kind::Timestamp) opens[p] = open = !open;
+    for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+      target[p] = p > 0 && opens[p - 1] && list_of[p - 1] == list_of[p] ? p - 1 : p;
+  }
   std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
   bool any = false;
   for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
@@ -319,7 +334,7 @@ void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const st
     if (lifetimes[s].size() < 2 || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Scratch || d.bytes < 4)
       continue;
     std::sort(lifetimes[s].begin(), lifetimes[s].end());
-    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[pass_of[lifetimes[s][k]]].push_back({s, k});
+    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[target[pass_of[lifetimes[s][k]]]].push_back({s, k});
     any = true;
   }
   if (!any) return;

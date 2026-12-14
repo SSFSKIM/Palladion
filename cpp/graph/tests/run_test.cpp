@@ -1294,6 +1294,50 @@ TEST(CutWrite, ABumpOnASharedCutWriteSlotIsRefusedAndEachLifetimeIsFilled) {
   }
 }
 
+// Under time_each_dispatch and the per-lifetime fill together, a dispatch that begins a reused lifetime keeps a
+// timestamp pair of its own: its fill goes before its opening stamp, in the same list, so the interval holds the
+// dispatch alone (dispatch_times' rule: a stamp right before and right after each dispatch).
+TEST(CutWrite, UnderTimeEachDispatchALifetimesFillGoesBeforeItsDispatchsOpeningStamp) {
+  Runs w(DeviceClass::AppleTile);
+  for (const std::uint64_t lists : {1u, 4u}) {
+    SCOPED_TRACE("lists_per_frame " + std::to_string(lists));
+    auto m = make(w, chain(*w.snapshot(), {{"t.list", items(100)}, {"t.list", items(100)}}),
+                  {{"dispatch_ns", 330'000}, {"lists_per_frame", lists}});
+    ASSERT_TRUE(m->in.instance);
+    m->ctx.time_each_dispatch = true;
+    m->ctx.lifetime_fill = 1;
+    m->in = instantiate(m->ctx);
+    ASSERT_TRUE(m->in.instance) << m->in.error;
+    const Unit& u = frame_unit(*m);
+    const auto stamp = [&](std::size_t q) { return q < u.passes.size() && u.passes[q].kind == PassSite::Kind::Timestamp; };
+    std::size_t fills = 0, dispatches = 0;
+    for (std::size_t q = 0; q < u.passes.size(); ++q) {
+      if (u.passes[q].kind == PassSite::Kind::LifetimeFill) {
+        ++fills;
+        EXPECT_FALSE(q > 0 && stamp(q - 1) && !stamp(q + 1)) << u.labels.passes[q] << " inside a pair";
+        ASSERT_TRUE(stamp(q + 1)) << u.labels.passes[q] << " is followed by " << u.labels.passes[q + 1];
+        EXPECT_NE(u.labels.passes[q + 2].find(".items<0>"), std::string::npos) << u.labels.passes[q + 2];
+      }
+      if (u.passes[q].kind == PassSite::Kind::Work && u.graph.passes[q].kind != gpu::PassKind::Copy &&
+          u.graph.passes[q].kind != gpu::PassKind::Fill) {
+        ++dispatches;
+        EXPECT_TRUE(q > 0 && stamp(q - 1) && stamp(q + 1)) << u.labels.passes[q] << ": no timestamp pair of its own";
+      }
+    }
+    EXPECT_EQ(fills, 2u);
+    EXPECT_GT(dispatches, 8u);
+    EXPECT_EQ(gpu::validate(u.graph, u.labels), "");
+    EXPECT_EQ(check_unit(u, w.cls), "");
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(m->instance(), m->ctx, &e);
+    ASSERT_FALSE(out.empty()) << e;
+    for (const UnitOutcome& o : out)
+      for (const SegmentOutcome& so : o) EXPECT_TRUE(so.submitted && so.outcome == gpu::Outcome::Completed);
+    run.release();
+  }
+}
+
 TEST(DispatchBound, APassOnAnAxisOfItsOwnIsCutAtMultiplesOfItsFinestChunkAndItsCombineIsHandedTheCount) {
   Runs w;
   // 100 items at 1 us + 10 us an item <= 330 us: 32 items a chunk (a multiple of 8), so four chunks.

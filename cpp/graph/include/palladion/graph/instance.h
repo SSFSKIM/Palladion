@@ -279,7 +279,9 @@ struct InstanceContext {
   /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
   /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
   /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
-  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot). A read of a word its own lifetime never
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot); where that use's pass has a timestamp pair
+  /// opening right before it (time_each_dispatch, `timed`), before the opening stamp, so no interval holds a fill. A
+  /// read of a word its own lifetime never
   /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
   /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
   std::uint32_t lifetime_fill = 0;
