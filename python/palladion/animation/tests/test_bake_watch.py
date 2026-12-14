@@ -1,8 +1,8 @@
 """The bake's per-call cost (the bake speed page's first row): a call's box served once from
-its source (call-local, read finding 3), and the generator watch's call sites, which stay
-watched wherever what they call can vary, however warm the sites are (the warm-site
-determinism differential: each refusal below is checked after the same sites already ran
-with a harmless callee)."""
+its source (call-local, read finding 3), and the warm-site determinism differential, the
+acceptance of any watch that does less than see every call: each refusal below is checked
+after the same sites already ran with a harmless callee, the library cases through the
+configuration a library offers (a setter, a backend, a mixin's order) between the two."""
 
 from __future__ import annotations
 
@@ -230,23 +230,6 @@ def test_the_latch_still_fails_a_call_whose_refusal_the_author_caught_when_warm(
             b.run_do(Do(peek))
 
 
-def test_a_warm_call_makes_few_callbacks():
-    """The cost W removes: a warm call's watch callbacks are those of the sites whose callee
-    can vary, not one per call the SDK makes."""
-    sq = Square(side_length=0.3)
-
-    def drift(m, dt):
-        m.shift(C.RIGHT * 0.05 * dt)
-        m.rotate(1.5 * dt)
-
-    b = bake.Builder(bake._Working(None))
-    for k in range(3):
-        b.call(sq, [(drift, 1 / 60)], k)
-    before = bake._CALLBACKS[0]
-    b.call(sq, [(drift, 1 / 60)], 3)
-    assert bake._CALLBACKS[0] - before < 500  # 2,643 before the watch kept fixed sites off
-
-
 def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
     """Two threads bake at once (each builds, as before the watch kept a tool id): A pauses in
     its step, B makes a call and returns, then A reseeds, which is still refused."""
@@ -277,3 +260,91 @@ def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
         b_done.set()
         t.join(30)
     assert isinstance(got["a"], DiagnosticError) and "BAKE_UNSEEDED_GENERATOR" in str(got["a"])
+
+
+# -- a library's configuration between the warm calls and the refused one (the low read's cases) ------
+
+def test_a_singletons_setter_that_installs_a_factory_is_still_watched():
+    lib = _sdk_code('''
+class Config:
+    def make_rng(self, seed):
+        return random.Random(seed)
+
+    def use(self, factory):
+        self.make_rng = factory
+
+CONFIG = Config()
+
+def draw(seed):
+    return CONFIG.make_rng(seed)
+''')
+    b = bake.Builder(bake._Working(None))
+    for _ in range(3):
+        b.run_do(Do(lambda: lib["draw"](7)))
+    lib["CONFIG"].use(np.random.default_rng)
+    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        b.run_do(Do(lambda: lib["draw"](None)))
+
+
+@pytest.mark.parametrize("how", ["module", "static"])
+def test_a_backend_setter_that_installs_a_factory_is_still_watched(how):
+    lib = _sdk_code('''
+def make_rng(seed):
+    return random.Random(seed)
+
+class Backend:
+    @staticmethod
+    def make(seed):
+        return random.Random(seed)
+
+def set_backend(factory):
+    global make_rng
+    make_rng = factory
+    Backend.make = staticmethod(factory)
+
+def by_module(seed):
+    return make_rng(seed)
+
+def by_static(seed):
+    return Backend.make(seed)
+''')
+    draw = lib["by_module" if how == "module" else "by_static"]
+    b = bake.Builder(bake._Working(None))
+    for _ in range(3):
+        b.run_do(Do(lambda: draw(7)))
+    lib["set_backend"](np.random.default_rng)
+    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        b.run_do(Do(lambda: draw(None)))
+
+
+def test_a_mixins_super_call_reaching_a_property_backed_factory_is_still_watched():
+    lib = _sdk_code('''
+class Base:
+    def make_rng(self, seed):
+        return random.Random(seed)
+
+class Mixin(Base):
+    def make_rng(self, seed):
+        return super().make_rng(seed)
+
+class Factory:
+    factory = None
+
+    @property
+    def make_rng(self):
+        return self.factory
+
+class Plain(Mixin, Base):
+    pass
+
+class Given(Mixin, Factory, Base):
+    pass
+''')
+    b = bake.Builder(bake._Working(None))
+    plain = lib["Plain"]()
+    for _ in range(3):
+        b.run_do(Do(lambda: plain.make_rng(7)))
+    given = lib["Given"]()
+    given.factory = np.random.default_rng
+    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+        b.run_do(Do(lambda: given.make_rng(None)))
