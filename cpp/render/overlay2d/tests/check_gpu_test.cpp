@@ -217,6 +217,25 @@ std::string grid_shape(const std::vector<Dispatch>& ds, bool complex) {
   return out.empty() ? "-" : out;
 }
 
+/// The composite variants today's FrameRenderer records for `d` at `steps` shutter steps (frame.cpp's step_kind: one
+/// step, one[_entity]; several, run_entity or run at step 0, run in the middle, last at the end; 3d where the frame
+/// has 3D), each marked "+o" where the step has an overlay to read and "-o" where it has none. The capture composite
+/// records only copies, so this is read from the description and the request, not from the capture's recording.
+std::vector<std::string> composite_variants(const scene::FrameDescription& d, std::uint32_t steps, bool entity) {
+  const bool three = !d.scene3->draws.empty() || !d.scene3->cards.empty();
+  std::vector<std::string> out;
+  for (std::uint32_t k = 0; k < steps; ++k) {
+    const char* kind = steps == 1 ? (entity ? "one_entity" : "one")
+                       : k + 1 == steps ? "last"
+                       : k == 0 && entity ? "run_entity"
+                                          : "run";
+    const std::size_t at = d.overlay.size() == 1 ? 0 : k;
+    const bool overlay = at < d.overlay.size() && d.overlay[at] && !d.overlay[at]->draws.empty();
+    out.push_back(std::string("composite_") + (three ? "3d_" : "2d_") + kind + (overlay ? "+o" : "-o"));
+  }
+  return out;
+}
+
 /// A frame's shape signature (the file's comment), read on `trace` with the harness's registry.
 std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySnapshot>& reg,
                       const std::shared_ptr<const graph::Pipelines>& warmed, const Entry& e,
@@ -271,6 +290,8 @@ std::string signature(gpu::Device& trace, const std::shared_ptr<const RegistrySn
   std::string out = "described " + std::to_string(d->overlay.size()) + " absent " + std::to_string(absent) +
                     " sections " + std::to_string(sections.size()) + " passes [";
   for (const std::string& p : passes) out += p + ";";
+  out += "] composite [";
+  for (const std::string& v : composite_variants(*d, e.steps, true)) out += v + ";";
   out += "]";
   for (const std::string& t : sections) out += " {" + t + "}";
   return out;
@@ -368,7 +389,10 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
         const auto t0 = Clock::now();
         std::map<std::string, std::pair<std::uint32_t, std::uint32_t>> shapes;  // signature -> (first frame, frames)
         std::vector<std::string> of(frames);
+        std::set<std::string> with_ids, without_ids;  // the composite variants the entry reaches, by the ids request
         for (std::uint32_t i = 0; i < frames; ++i) {
+          for (const std::string& v : composite_variants(*e.frames[i], n, true)) with_ids.insert(v);
+          for (const std::string& v : composite_variants(*e.frames[i], n, false)) without_ids.insert(v);
           std::string error;
           of[i] = signature(*trace, reg, warmed, e, e.frames[i], error);
           if (!error.empty()) ADD_FAILURE() << e.name << " frame " << i << ": its signature: " << error;
@@ -386,6 +410,13 @@ std::vector<Entry> corpus(PathStore& store, gpu::DeviceClass cls) {
         for (const auto& [sig, firstAndCount] : shapes)
           std::printf("{\"signature\": \"%s\", \"first\": %u, \"frames\": %u, \"shape\": \"%s\"}\n", e.name.c_str(),
                       firstAndCount.first, firstAndCount.second, sig.c_str());
+        const auto list = [](const std::set<std::string>& v) {
+          std::string o;
+          for (const std::string& t : v) o += (o.empty() ? "" : ",") + t;
+          return o;
+        };
+        std::printf("{\"composite_variants\": \"%s\", \"with_ids\": \"%s\", \"without_ids\": \"%s\"}\n",
+                    e.name.c_str(), list(with_ids).c_str(), list(without_ids).c_str());
         std::fflush(stdout);
         EXPECT_EQ(covered.size(), shapes.size()) << e.name << ": the subset misses a signature";
       }
