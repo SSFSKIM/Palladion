@@ -1041,6 +1041,26 @@ static_assert(!std::is_constructible_v<StrokeValues, double>);
 static_assert(std::is_convertible_v<const EvaluatedNode&, StrokeValues>);
 static_assert(sizeof(StrokeValues) == 2 * sizeof(double),
               "a value added to StrokeValues is set by both its constructors, and this count follows");
+// Nor a braced one-value form, which would reach the node conversion through EvaluatedNode's
+// aggregate initialisation (a matrix holding the value), nor a node by another type.
+template <class V>
+constexpr bool braced_one = requires { V{{0.3}}; };
+template <class V>
+constexpr bool plain_one = requires { V{0.3}; };
+static_assert(!braced_one<StrokeValues> && !plain_one<StrokeValues>);
+struct DerivedNode : EvaluatedNode {};
+struct ConvertsToNode {
+  operator EvaluatedNode() const { return {}; }  // NOLINT(google-explicit-constructor)
+};
+static_assert(!std::is_constructible_v<StrokeValues, const DerivedNode&>);
+static_assert(!std::is_constructible_v<StrokeValues, const ConvertsToNode&>);
+static_assert(!std::is_convertible_v<const DerivedNode&, StrokeValues>);
+
+TEST(SceneEvaluation, ABracedPairIsTheTwoValueView) {
+  const StrokeValues v{{0.3, 1.5}};  // the copy of StrokeValues(0.3, 1.5), its one meaning
+  EXPECT_EQ(v.width, 0.3);
+  EXPECT_EQ(v.scale, 1.5);
+}
 
 TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
   // Every stroke value off its default: StrokeWidth, a StrokeScale on the node and on its

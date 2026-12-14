@@ -65,6 +65,7 @@
 // a Surface, DisplayReferred for 2D content and in-world cards.
 #pragma once
 #include <array>
+#include <concepts>
 #include <cstdint>
 #include <limits>
 #include <memory>
@@ -217,8 +218,12 @@ bool stroke_shows(double stroke_width, double stroke_opacity);
 /// function here that comes to read another value of a node adds it here, and every caller
 /// that builds the view by hand then fails to compile until it supplies it.
 struct StrokeValues {
+  /// From an EvaluatedNode itself, implicitly; never from a braced list (EvaluatedNode is an
+  /// aggregate, so `{w}` would build a node whose matrix holds w), nor from a type derived
+  /// from or convertible to a node: T is deduced, and must be EvaluatedNode.
+  template <std::same_as<EvaluatedNode> T>
   // NOLINTNEXTLINE(google-explicit-constructor): a node converts to its stroke values whole.
-  StrokeValues(const EvaluatedNode& n) : width(n[schema::PropertyId::StrokeWidth][0]), scale(n.stroke_scale) {}
+  StrokeValues(const T& n) : width(n[schema::PropertyId::StrokeWidth][0]), scale(n.stroke_scale) {}
   StrokeValues(double stroke_width, double stroke_scale) : width(stroke_width), scale(stroke_scale) {}
   const double width;  // StrokeWidth's value
   const double scale;  // EvaluatedNode::stroke_scale
