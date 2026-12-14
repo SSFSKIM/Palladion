@@ -454,8 +454,9 @@ REPO = HERE.parents[2]
 # path of two segments or more after a boundary (a space, a quote, a backtick, a bracket, `=`, `:`, `,`, `;`), a
 # home-relative one, a file:// URI. A ratio `a/b` or a URL's `//host/...` is not one.
 _LEAK = re.compile(r"(?:(?:^|(?<=[\s\"'`(\[{=:,;]))(?:/[^\s/\"'`]+/|~/)[^\s\"'`]*)|file://[^\s\"'`]*"
-                   # quoted or backticked: an absolute path to the closing delimiter, spaces and one segment included
-                   r"|\"/[^\"\n]+\"|'/[^'\n]+'|`/[^`\n]+`", re.M)
+                   # quoted or backticked: an absolute path to the closing delimiter, spaces and one segment included;
+                   # the opening delimiter follows a boundary (so `'dir'/f` is not one) and a `//host` URL is not one
+                   r"|(?:^|(?<=[\s\"'`(\[{=:,;]))(?:\"/(?!/)[^\"\n]+\"|'/(?!/)[^'\n]+'|`/(?!/)[^`\n]+`)", re.M)
 _SEG = r"(?:[^\s/\"'()]+/)*?"  # a path's leading segments (no spaces: a root with spaces is named in `roots`)
 _START = r"(?:(?<![\w.~/-])/|^)"  # a path's start, or the text's start where a diagnostic was cut from its front
 _GENERIC = [

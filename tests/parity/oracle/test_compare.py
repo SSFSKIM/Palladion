@@ -377,12 +377,16 @@ def test_the_host_path_check_passes_ordinary_text(text) -> None:
     'File "/Example Root/person/file.py", line 3',
     "at `/Custom Root/alice/x.py`",
     "'/scene.py' is missing",
+    "it's '/x'",
 ])
 def test_a_quoted_absolute_path_is_a_leak_whatever_its_spaces(text) -> None:
     assert run.host_path(run.scrub(text)) is not None
 
 
-@pytest.mark.parametrize("text", ["3/4 of the way", "N/N", "see https://example.org/a/b", "<tmp>/s.wire", "/s"])
+@pytest.mark.parametrize("text", [
+    "3/4 of the way", "N/N", "see https://example.org/a/b", "<tmp>/s.wire", "/s",
+    "`//example.org/a/b`", "'//example.org/a/b'", "'dir'/file.py: missing 'x'", "expected 'N'/N, got 'x'",
+])
 def test_ordinary_text_is_no_leak(text) -> None:
     assert run.host_path(run.scrub(text)) is None
 
