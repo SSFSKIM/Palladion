@@ -72,6 +72,7 @@ struct Conn {
   int fd = -1;
   bool greeted = false;
   std::optional<std::uint64_t> request;  // queued or running, not yet answered
+  bool withdrew = false;  // a Withdraw of `request` has been read (the cancel is admitted once in a session)
   bool closing = false;  // after a protocol error or refusal: read nothing more, close once flushed
   ipc::FrameReader reader;
   Bytes out;
@@ -227,6 +228,7 @@ void Server::dispatch(std::uint64_t id, Conn& c, Pending p) {
     }
   }
   c.request = p.request;
+  c.withdrew = false;
   const std::uint64_t request = p.request;
   if (job->calls == Calls::Yes) c.session = std::make_shared<SessionChannel>(id, request, [this] { wake(); });
   const std::uint32_t ahead = jobs_.push(QueuedJob{id, request, std::move(p.job), job, std::move(p.roots),
@@ -267,9 +269,22 @@ void Server::on_message(std::uint64_t id, Conn& c, const wire::Message& m) {
     return;
   }
   if (const wire::Withdraw* w = m.body_as_Withdraw()) {
+    // While the client holds a session's turn, only that turn and the session's own Withdraw
+    // (the cancel, which may race the job's start) are admitted, the cancel once (C12's ruling).
+    // Anything else is refused by name and ends that session's job alone. So nothing a client
+    // sends can keep its socket from emptying while it computes, and the per-call clock credits
+    // its turn no earlier than the loop last saw the socket empty (Y8), whatever else it sends.
+    const bool own = c.request && *c.request == w->request();
+    if (c.session && c.session->holds_turn() && (!own || c.withdrew)) {
+      c.session->end("refused " + std::string(own ? "a second Withdraw" : "a Withdraw") + " of request " +
+                     std::to_string(w->request()) + " while its client holds the turn (only the turn and one "
+                     "Withdraw of the session's own request are admitted then)");
+      return;
+    }
+    if (own) c.withdrew = true;
     // Decided under the queue's lock: a request still queued never runs; one already
     // admitted is not withdrawn and answers as usual.
-    if (c.request && *c.request == w->request() && jobs_.withdraw(id, w->request())) {
+    if (own && jobs_.withdraw(id, w->request())) {
       c.request.reset();
       c.session.reset();
       send_result(c, w->request(), wire::JobStatus::Withdrawn, "withdrawn before it started", nullptr);

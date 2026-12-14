@@ -96,6 +96,8 @@ class SessionChannel final : public Session {
   // Ends the session (idempotent; the first reason stands). The job's wait throws.
   void end(const std::string& reason);
   bool ended() const;
+  // Whether the client holds the turn: a grant is outstanding and the session has not ended.
+  bool holds_turn() const;
 
  private:
   enum class Phase { Working, Waiting, Serving };
