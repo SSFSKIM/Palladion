@@ -117,6 +117,9 @@ if(CMAKE_HOST_APPLE)
 else()
   find_program(PALLADION_CLANG clang-20 REQUIRED)
   find_program(PALLADION_CLANGXX clang++-20 REQUIRED)
+  # The linker: lld-20, which the lock installs beside clang-20. clang links with GNU ld unless told,
+  # and CMAKE_LINKER does not reach the driver; Palladion.cmake hands this one to every link.
+  find_program(PALLADION_LLD ld.lld-20 REQUIRED)
   set(CMAKE_C_COMPILER "${PALLADION_CLANG}")
   set(CMAKE_CXX_COMPILER "${PALLADION_CLANGXX}")
   set(PALLADION_COMPILER "${PALLADION_CLANGXX}" CACHE INTERNAL "")  # for the check after the build
