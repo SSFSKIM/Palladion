@@ -1023,7 +1023,10 @@ public:
     // Closing. The owner closes a device after wait(mark()) has returned, with no call into it in flight on any thread
     // and no recording left (every handle let go). A submission not yet delivered, or a recording still alive, is fatal
     // at the close, by name, in every build; a call still in flight on another thread is the caller's error, which no
-    // check sees. The close calls no room waiter and runs nothing deferred.
+    // check sees. Every other object the device made (frames and the answers that hold them, ranges, products, staged
+    // copies, surfaces and budgets) is let go before the device too: one that outlives it is the caller's error, which
+    // no check sees, and a held room answer (an Admission's frame) is the usual way one does. The close calls no room
+    // waiter and runs nothing deferred.
     virtual ~Device() = default;
     // Opens a device of a class (Metal or Vulkan; M2). Null, with `error`, when none meets a class.
     static std::unique_ptr<Device> create(const DeviceOptions&, std::string* error = nullptr);
