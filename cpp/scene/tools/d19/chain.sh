@@ -88,7 +88,11 @@ step() {
   case "$1" in
     scene-build)  # N1's targets only, incremental (the first run configures)
       gate; build scene-build.log $TARGETS || return 2
-      for b in $P build/release/cpp/scene/pld_scene_corpus_test; do [ -x "$b" ] && stamp "$b"; done ;;
+      local t
+      for t in $TARGETS; do  # each requested output (pld-scene in bin/, the tests under cpp/scene/)
+        if [ "$t" = pld-scene ]; then stamp $P; elif [ -x "build/release/cpp/scene/$t" ]; then stamp "build/release/cpp/scene/$t"; fi
+      done
+      return 0 ;;
     retake-prep)  # before the retake, untimed: every package the retake reads present in its directory
       # and hashed (compared by hand with the build hosts' and the MacBook's). The retake builds its binaries.
       local pk=${M3C_PK:-$ROOT/.m3c/pk} missing=0 n
