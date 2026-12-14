@@ -791,9 +791,9 @@ def test_the_sdks_own_replacements_are_trusted_and_read_once() -> None:
 
 
 # -- the written stage checks what the renderer applies (C3's ruling) ---------------------------
-def _trail_scene(edit, *, parent=None):
-    """A core scene whose trail's resolver runs `edit(line, parent)` after the proof, while
-    the wire is written, with a read of the line."""
+def _trail_scene(edit):
+    """A core scene whose trail's resolver runs `edit(line)` after the proof, while the
+    wire is written (before the line's node is), with a read of the line."""
     from palladion.core import Scene as CoreScene
     from palladion.core import StepTrail, Tracker
 
@@ -801,7 +801,6 @@ def _trail_scene(edit, *, parent=None):
     span = s.beat(0.5)
     s.timeline = span
     a = P.Line(P.LEFT, P.RIGHT)
-    owner = parent(a) if parent is not None else None  # the node above the line's
 
     def read():
         return a.live.get_end()
@@ -811,16 +810,16 @@ def _trail_scene(edit, *, parent=None):
     t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
 
     def resolver(fps):
-        edit(a, owner, span)
+        edit(a)
         return 1
 
     s.add(StepTrail(t, t, resolver=resolver))  # written before the line: its resolver runs first
-    s.add(owner if owner is not None else a.node, d.node)
+    s.add(a.node, d.node)
     return s, read
 
 
 def test_a_trim_set_after_the_proof_is_refused_from_the_bytes() -> None:
-    def edit(a, _owner, _span):
+    def edit(a):
         a.node.trim_end = 0.5
 
     s, read = _trail_scene(edit)
@@ -863,50 +862,65 @@ def _trim_owner(owner, span):
     owner.tween("trim_end", to=0.5, during=span)
 
 
-def _group_of(a):
-    from palladion.core import Group as CoreGroup
-
-    return CoreGroup().add(a.node)
-
-
-@pytest.mark.parametrize("parent, edit, what", [
-    (_group_of, _warp_owner, "the Group above it has a track of its geometry written"),
-    (lambda a: P.Line(P.DOWN, P.UP).add(a).node, _trim_owner, "the Line above it has a track of its trim_end written"),
-], ids=["warp on a group", "trim on a path"])
-def test_a_geometry_track_on_the_parent_added_after_the_proof_is_refused(parent, edit, what) -> None:
-    s, read = _trail_scene(lambda a, owner, span: edit(owner, span), parent=parent)
-    with pytest.raises(NotImplementedError, match=what) as raised:
-        s.to_wire()
-    _at_line(str(raised.value), "get_end", read)
-
-
-def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_ir, tmp_path) -> None:
-    """A track the allow-list keeps (the parent's translation and angle), added after the
-    proof: the dot that follows the read stays on the drawn end at every frame."""
+def _parented(edit):
+    """A core scene where a check of the wire's first stage, after the proof, runs
+    `edit(parent node, span)` on the path above a read line, and the read's function."""
     from palladion.core import Scene as CoreScene
-    from palladion.core import StepTrail, Tracker
 
     s = CoreScene(fps=10)
     span = s.beat(1.0)
     s.timeline = span
-    a = P.Line(P.LEFT, P.RIGHT, key="line")
-    g = _group_of(a)
-    d = P.Dot(key="dot").move_to(a.live.get_end())
-    t = Tracker()
-    t.step("value", lambda st: (st.value[0] + st.dt, 0.0), during=span)
+    a, above = P.Line(P.LEFT, P.RIGHT, key="line"), P.Line(P.DOWN, P.UP)
+    above.node.add(a.node)
 
-    def resolver(fps):
-        g.tween("translation", to=(1.0, 0.5, 0.0), during=span)
-        g.tween("angle", to=1.0, during=span)
-        return 1
+    def read():
+        return a.live.get_end()
 
-    s.add(StepTrail(t, t, resolver=resolver))
-    s.add(g, d.node)
-    ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    d = P.Dot(key="dot").move_to(read())
+    s.add(above.node, d.node)
+
+    def late(_scene):
+        edit(above.node, span)
+
+    return s, read, late
+
+
+@pytest.mark.parametrize("edit, what", [
+    (_warp_owner, "the Line above it has a track of its geometry written"),
+    (_trim_owner, "the Line above it has a track of its trim_end written"),
+], ids=["warp", "trim"])
+def test_a_geometry_track_on_the_parent_added_after_the_proof_is_refused(edit, what) -> None:
+    from palladion.core import scene as core_scene
+
+    s, read, late = _parented(edit)
+    core_scene.WIRE_CHECKS.append(late)
+    try:
+        with pytest.raises(NotImplementedError, match=what) as raised:
+            s.to_wire()
+    finally:
+        core_scene.WIRE_CHECKS.remove(late)
+    _at_line(str(raised.value), "get_end", read)
+
+
+def test_a_transform_track_on_the_parent_added_after_the_proof_is_followed(pld_ir, tmp_path) -> None:
+    """Tracks the allow-list keeps (the parent's translation and angle), added after the
+    proof: the dot that follows the read stays on the drawn end at every frame."""
+    from palladion.core import scene as core_scene
+
+    def move(above, span):
+        above.tween("translation", to=(1.0, 0.5, 0.0), during=span)
+        above.tween("angle", to=1.0, during=span)
+
+    s, _read, late = _parented(move)
+    core_scene.WIRE_CHECKS.append(late)
+    try:
+        ev = golden.Evaluated(pld_ir.exe, s, tmp_path)
+    finally:
+        core_scene.WIRE_CHECKS.remove(late)
     assert len(ev.frames) >= 10
     moved = False
     for k in range(len(ev.frames)):
         end = ev.points("line", k)[-1]
         np.testing.assert_allclose(_centre(ev, "dot", k)[:2], end[:2], rtol=0, atol=1e-9, err_msg=f"frame {k}")
         moved |= not np.allclose(end[:2], [1.0, 0.0])
-    assert moved  # the parent's track moved the line, and the dot with it
+    assert moved  # the parent's tracks moved the line, and the dot with it
