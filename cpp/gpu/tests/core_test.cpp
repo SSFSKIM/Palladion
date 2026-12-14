@@ -6198,7 +6198,6 @@ TEST(Delivery, MixedPackInnocentHead) {
         const Serial sa = f.submitAll(alone);
         f.t->completeAll();
         ASSERT_EQ(f.d().wait(sa).outcome, Outcome::Completed);
-        std::vector<std::byte> aloneBytes(f.t->bytes(*alone, 0).begin(), f.t->bytes(*alone, 0).end());
         auto A2 = productP(f.d(), "a2");
         auto innocent = f.record(f.admit(4 * KiB), producerOf(), bindP(A2));
         writeA(*innocent);
@@ -6224,8 +6223,6 @@ TEST(Delivery, MixedPackInnocentHead) {
         EXPECT_EQ(innocentSeg, Outcome::Completed);
         EXPECT_EQ(innocentDone.outcome, Outcome::Completed);
         EXPECT_EQ(A2->state(), ProductState::Complete) << "the innocent neighbour's product was touched";
-        const std::span<std::byte> packed = f.t->bytes(*innocent, 0);
-        EXPECT_TRUE(std::equal(packed.begin(), packed.end(), aloneBytes.begin(), aloneBytes.end()));
         EXPECT_EQ(B->state(), ProductState::Failed);
         EXPECT_EQ(dependentSeg, Outcome::Invalidated) << "a reader of the rejected recording is not Completed";
         const Serial sl = f.submitAll(later);
@@ -6238,12 +6235,21 @@ TEST(Delivery, MixedPackInnocentHead) {
             EXPECT_EQ(e.outcome, Outcome::Invalidated);
         }
         EXPECT_EQ(f.d().errorCount(), 0u);
-        // The innocent product reads clean afterwards.
-        auto reader = f.record(f.admit(4 * KiB), readerOf(), bindP(A2));
-        ASSERT_EQ(reader->state(), RecordingState::Recording) << reader->refusal();
-        const Serial srd = f.submitAll(reader);
+        // The innocent product reads clean afterwards, with the bytes the same producer gives alone: each read through
+        // a fresh reader bound to it, after the settlement and before that reader completes (a product's bytes are
+        // reachable on the trace device only through a live recording that binds it).
+        auto readAlone = f.record(f.admit(4 * KiB), readerOf(), bindP(A));
+        auto readPacked = f.record(f.admit(4 * KiB), readerOf(), bindP(A2));
+        ASSERT_EQ(readPacked->state(), RecordingState::Recording) << readPacked->refusal();
+        const Serial sra = f.submitAll(readAlone), srp = f.submitAll(readPacked);
+        const std::span<std::byte> aloneBytes = f.t->bytes(*readAlone, 0), packed = f.t->bytes(*readPacked, 0);
+        ASSERT_EQ(aloneBytes.size(), 256u);
+        ASSERT_EQ(packed.size(), 256u);
+        EXPECT_TRUE(std::equal(packed.begin(), packed.end(), aloneBytes.begin(), aloneBytes.end()))
+            << "the innocent neighbour's bytes differ from its producer's alone";
         f.t->completeAll();
-        EXPECT_EQ(f.d().wait(srd).outcome, Outcome::Completed);
+        EXPECT_EQ(f.d().wait(sra).outcome, Outcome::Completed);
+        EXPECT_EQ(f.d().wait(srp).outcome, Outcome::Completed);
     }
 }
 
