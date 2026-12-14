@@ -1715,8 +1715,10 @@ DeviceImpl::Answer DeviceImpl::admissionAnswer(const Need& n) {
 }
 
 void DeviceImpl::decide() {
-    // Its cost: the registered waiters times their chain's depth (an admission's dry run looks up its parts' shapes
-    // and its surfaces), and the frames whose growth waits; never the frames, the flights or the pools' chunks.
+    // Its cost, with G frames whose growth waits and A admissions waiting: G squared plus A times G (serving the
+    // growths and deciding their circles walks the waiting growths against each other; each admission's dry run walks
+    // them for one sharing its chain), each times a chain's depth, plus the other waiters (and an admission's parts'
+    // shapes and its surfaces); never the frames, the flights or the pools' chunks.
     if (waiters_.empty() && waiting_.empty()) return;
     Deferred d;
     serveGrowths(d);
