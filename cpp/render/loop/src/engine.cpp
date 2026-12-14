@@ -174,6 +174,18 @@ struct Engine::RangeRt {
 // one gpu::Product per generation. A product the derived budget refused is never handed out (binding it is a counted
 // error): the instantiation fails by its name instead.
 class Engine::Resolver final : public graph::Resolver {
+  static bool sameLayout(const gpu::Product& p, const std::vector<std::uint32_t>& split,
+                         const graph::ProductRequest& r) {
+    if (p.components() != r.components.size() || split != r.split) return false;
+    for (std::size_t i = 0; i < r.components.size(); ++i) {
+      const gpu::ComponentDesc& a = p.component(i);
+      const gpu::ComponentDesc& b = r.components[i];
+      if (a.kind != b.kind || a.bytes != b.bytes) return false;
+      if (a.kind != gpu::SlotKind::Bytes && !(a.texture == b.texture)) return false;
+    }
+    return true;
+  }
+
  public:
   Resolver(Engine& e, AttemptId att) : e_(e), att_(att) {}
   std::string refused;  // set when a product was refused; the instantiation then fails by it
@@ -191,7 +203,16 @@ class Engine::Resolver final : public graph::Resolver {
       const std::uint64_t gen = e_.core_.claims().at(k).gen;
       std::lock_guard el(e_.eM_);
       auto& held = e_.products_[{k, gen}];
-      if (res == Resolved::Publish || !held.first) {
+      // A reader can ask for a generation before its publisher does (a winner that took a claim over owns the
+      // generation before it re-instantiates): the reader's product is then the generation's, and the publisher
+      // binds that same product. One whose layout is not the publisher's cannot be rewritten under its bound readers,
+      // so the publisher's instantiation fails by name instead (a retry resolves again).
+      if (res == Resolved::Publish && held.first && !sameLayout(*held.first, held.second, r)) {
+        if (refused.empty())
+          refused = "product '" + r.label + "' of this generation was bound by a reader at another layout";
+        return {graph::Answer::Keep, nullptr, {}};
+      }
+      if (!held.first) {
         held.first = e_.dev_.product(e_.dev_.derivedBudget(), r.components, r.label);
         held.second = r.split;
       }

@@ -45,6 +45,8 @@ std::uint64_t stateBound() {
 // n4-loop-model-long) runs them to closure; at the default bound they are explored as far as the bound, must break
 // nothing and must show their witness, and are reported BOUNDED.
 bool longRun() { return stateBound() >= 100'000'000; }
+std::string walk(std::vector<std::uint32_t> firstPositions, Core& core, World& world);
+
 // Such a world explores a million states in the unit runs (their time bound), its full space in the long job.
 WorldConfig& longWorld(WorldConfig& w) {
   if (!longRun()) w.maxStates = 1'000'000;
@@ -661,6 +663,17 @@ WorldConfig winnerOnRunningProducer() {
   return w;
 }
 TEST(NamedCase, WinnerOnRunningProducer) {
+  {
+    // The walk: position 1 instantiates first and holds its whole round before the head resolves; the head waits on it
+    // before its submit, revokes nothing, and the run completes.
+    WorldConfig w = winnerOnRunningProducer();
+    Core core(w.core);
+    World world(w);
+    EXPECT_EQ(walk({1}, core, world), "");
+    EXPECT_GT(core.counters().runnableWaits, 0u);
+    EXPECT_EQ(core.counters().takeovers, 0u);
+    EXPECT_EQ(core.counters().revocations, 0u);
+  }
   const Result r = run(winnerOnRunningProducer());
   ASSERT_TRUE(r.ok) << r.violation;
   EXPECT_TRUE(r.complete);
@@ -844,6 +857,28 @@ TEST(NamedCase, SharedRangeMaker) {
     expectClosed(r, cancel);
     EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
   }
+}
+
+// winner-on-two-neighbours (the fourth review): the head needs A and B; position 1 produces A, position 2 produces B;
+// their admissions alternate with the head's restarts. A winner that took a claim over keeps every claim it holds
+// across its restarts, so the run ends.
+WorldConfig winnerOnTwoNeighbours() {
+  WorldConfig w = world("winner-on-two-neighbours", 3);
+  JobPlan j = job(1, 3, 1, 0, 3);
+  j.positions[0].reads = {kK, kK + 1};
+  j.positions[1].reads = {kK};
+  j.positions[2].reads = {kK + 1};
+  w.jobs.push_back(j);
+  w.products[kK] = UnitPlan{1, 1, 1};
+  w.products[kK + 1] = UnitPlan{1, 1, 1};
+  return w;
+}
+TEST(NamedCase, WinnerOnTwoNeighbours) {
+  WorldConfig w = winnerOnTwoNeighbours();
+  const Result r = run(longWorld(w));
+  ASSERT_TRUE(r.ok) << r.violation;
+  expectClosed(r, true);
+  EXPECT_EQ(r.witness.ends, std::set<std::string>{"none;"});
 }
 
 // fits-only-cold: a head that fits the device only without its carry.

@@ -399,7 +399,9 @@ Resolved Core::resolve(AttemptId att, Key key) {
     return Resolved::Publish;
   };
   if (!c.gen || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) return claim();
-  if (c.producer == att && a && a->adopted.erase(key)) return Resolved::Publish;  // a claim it took over: produce it
+  // A claim it took over: produce it. The adoption stands until an instance of it stands (onInstantiated), so a
+  // restart of the winner never gives the claim back.
+  if (c.producer == att && a && a->adopted.count(key)) return Resolved::Publish;
   if (c.producer == att) {
     // A retry of the producer itself: the product its earlier round published is read while it stands.
     if (a) a->ownReads.emplace_back(key, c.gen);
@@ -531,6 +533,9 @@ void Core::kill(Attempt& a, Death d) {
         r.state = Range::State::Absent;
         r.stagingHeld = 0;
         r.maker = 0;
+        r.waiting = false;  // its old request's waiter, when it runs, is stale (onRoom drops it)
+        r.roomSeen = false;
+        r.req = 0;
       }
     }
   }
@@ -853,6 +858,22 @@ void Core::onInstantiated(const Event& e) {
     a->phase = Phase::Candidate;
     return;
   }
+  // Its adoptions are ordinary claims now; one the instance does not publish (its graph reads it instead) is given up:
+  // abandoned, its readers woken.
+  for (Key key : a->adopted) {
+    bool published = false;
+    for (const Unit& u : a->rounds.back().units) published |= u.spec.publishes && *u.spec.publishes == key;
+    if (published) continue;
+    Claim& c = claims_[key];
+    if (c.producer == a->id && c.state != ClaimState::Abandoned && c.state != ClaimState::Failed &&
+        c.state != ClaimState::Trusted) {
+      c.state = ClaimState::Abandoned;
+      ++counters_.abandoned;
+      wakeWaiters(c);
+    }
+    std::erase_if(a->claims, [&](const auto& kg) { return kg.first == key; });
+  }
+  a->adopted.clear();
   a->phase = a->reads.empty() ? Phase::Admitting : Phase::WaitingClaims;
 }
 
@@ -1826,6 +1847,8 @@ void Core::onRangeAnswer(const Event& e) {
         emit(x);
         r.state = Range::State::Absent;
         r.maker = 0;
+        r.waiting = false;
+        r.roomSeen = false;
       }
     }
     return;
@@ -2566,7 +2589,9 @@ void Core::winnerClaims() {
     if (c.state == ClaimState::Trusted || c.state == ClaimState::Failed || c.state == ClaimState::Abandoned) continue;
     const Attempt* p = attempt(c.producer);
     if (!p || p->death != Death::None) continue;  // its abandonment wakes the winner
-    if (producerRunnable(*p, key)) {
+    // Its last write is submitted (in whatever round wrote it; a verdict asking for it again fails the claim): wait.
+    if (c.state == ClaimState::Submitted) continue;
+    if (producerRunnable(*p, key)) {  // runnable before its submit: the case the rule keeps from a takeover
       if (!w->waitedRunnable) ++counters_.runnableWaits;
       w->waitedRunnable = true;
       continue;
@@ -2598,6 +2623,8 @@ void Core::winnerClaims() {
       w->claims.emplace_back(key, c.gen);
       w->adopted.insert(key);
     }
+    // It restarts to produce what it took over, keeping every claim it holds: a restart never hands one back.
+    for (const auto& [key, gen] : w->claims) w->adopted.insert(key);
     w->reresolve = true;
   }
 }
