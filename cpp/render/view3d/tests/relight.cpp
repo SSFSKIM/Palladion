@@ -72,17 +72,28 @@ struct Shading {
   std::vector<Sample> samples;
 };
 
-Shading evaluate(Visibility& v, const PreparedView& p, std::vector<Colour> colours = {}) {
+enum class Part { Full, Direction, Ambient };
+Shading evaluate(Visibility& v, const PreparedView& p, std::vector<Colour> colours = {}, Part part = Part::Full) {
   auto step = std::bit_cast<StepUniforms_0>(p.steps.front());
   std::vector<DrawRec_0> records;
   for (uint32_t i = 0; i < p.draw_count; ++i) records.push_back(std::bit_cast<DrawRec_0>(p.records[i]));
   SceneParams_0 scene{&step, {records.data(), records.size()}};
   bool shade = colours.empty();
-  if (shade) colours.resize(v.hits.size());
-  std::vector<Sample> samples(v.offsets.size() - 1);
+  if (shade) colours.resize(part == Part::Ambient ? p.draw_count : v.hits.size());
+  std::vector<Sample> samples(part == Part::Full ? v.offsets.size() - 1 : 0);
   GlobalParams_0 params{&scene, {v.hits.data(), v.hits.size()}, {colours.data(), colours.size()},
                         {v.offsets.data(), v.offsets.size()}, {v.refs.data(), v.refs.size()}, {samples.data(), samples.size()}};
   ComputeVaryingInput grid{{0, 0, 0}, {uint32_t(colours.size()), 1, 1}};
+  if (part == Part::Direction) {
+    directional(&grid, nullptr, &params);
+    return {std::move(colours), {}};
+  }
+  if (part == Part::Ambient) {
+    grid.endGroupID.x = p.draw_count;
+    ambientDraw(&grid, nullptr, &params);
+    colours.resize(p.draw_count);
+    return {std::move(colours), {}};
+  }
   if (shade) relight(&grid, nullptr, &params);
   grid.endGroupID.x = uint32_t(samples.size());
   composite(&grid, nullptr, &params);
@@ -307,6 +318,41 @@ TEST(View3dRelight, W3dLightOnlyEditsMustReshadeBeforeRounding) {
   std::cout << "unit-response shortcut: float_hits_changed=" << raw << " samples_changed=" << packed << '\n';
   EXPECT_GT(raw, 0u);
   EXPECT_GT(packed, 0u);
+  // Cache the unscaled BRDF and cosine separately. Preserve the original
+  // multiply/add order and recompute the per-draw ambient before packing.
+  ASSERT_EQ(base.p.lights, 1u);
+  const auto factors = evaluate(cache, base.p, {}, Part::Direction).colours;
+  auto replay = [&](const PreparedView& edited) {
+    const auto ambient = evaluate(cache, edited, {}, Part::Ambient).colours;
+    std::vector<Colour> shade(factors.size());
+    for (size_t i = 0; i < shade.size(); ++i) {
+      Colour L = ambient.at(cache.hits[i].face_0 >> 1);
+      for (int k = 0; k < 3; ++k) {
+        if (factors[i].w > 0.f) L[k] += factors[i][k] * edited.steps[0].lightE[0][k] * factors[i].w;
+        shade[i][k] = L[k] * L.w;
+      }
+      shade[i].w = L.w;
+    }
+    return evaluate(cache, edited, std::move(shade));
+  };
+  auto verify = [&](const char* name, const PreparedView& edited) {
+    const auto fresh = evaluate(cache, edited);
+    const auto split = replay(edited);
+    const auto raw = differences(fresh.colours, split.colours);
+    const auto packed = differences(fresh.samples, split.samples);
+    std::cout << name << ": split_float=" << raw << " split_packed=" << packed << '\n';
+    EXPECT_EQ(raw, 0u);
+    EXPECT_EQ(packed, 0u);
+  };
+  verify("intensity", brighter.p);
+  s.lights[0].color = {.15f, .5f, .82f};
+  s.environment = {.08f,.6f,.25f};
+  verify("colour+env", prepare(view,s).p);
+  s.lights[0].direction = {0,1,0};
+  const auto turn = prepare(view,s);
+  auto wrong = differences(replay(turn.p).samples, evaluate(cache, turn.p).samples);
+  std::cout << "wrong direction: split_stale=" << wrong << '\n';
+  EXPECT_GT(wrong, 0u);
   s = *d->scene3;
   s.environment = {0.04f, 0.15f, 0.3f};
   check("environment");

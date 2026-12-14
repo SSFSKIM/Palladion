@@ -20,7 +20,7 @@ set(relight_header "${CMAKE_CURRENT_BINARY_DIR}/relight_cpu.h")
 add_custom_command(OUTPUT "${relight_header}"
   COMMAND "${PLD_SLANGC}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/relight.slang"
     -I "${CMAKE_SOURCE_DIR}/shaders/tier1" -I "${CMAKE_SOURCE_DIR}/shaders/common"
-    -target cpp -entry relight -entry composite -o "${relight_header}" -depfile "${relight_header}.d"
+    -target cpp -entry relight -entry composite -entry directional -entry ambientDraw -o "${relight_header}" -depfile "${relight_header}.d"
   DEPENDS tests/relight.slang DEPFILE "${relight_header}.d" VERBATIM)
 add_executable(pld-view3d-relight EXCLUDE_FROM_ALL tests/relight.cpp "${relight_header}")
 set_target_properties(pld-view3d-relight PROPERTIES CXX_STANDARD 20)
