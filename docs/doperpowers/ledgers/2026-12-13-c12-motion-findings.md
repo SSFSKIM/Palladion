@@ -1,12 +1,29 @@
 # C12: moving overlays and moving translucent geometry
 
-**Prioritize sparse overlays and ordered composition alongside view reuse.** At 4K, retaining a static view alone removed 19 ms of 72 on the mini and 9 ms of 52 on the L4. Keeping that view, combining the eight composites, packing overlay tiles and building the steps concurrently brought the same frames to 9.7 and 9.0 ms, without depending on any previous final picture. Reusing untouched parts of a completed target too brought them to 3.9 and 8.1 ms. With moving geometry the eight views still cost real work: the applicable subset saved 9% and 14% of render time.
+**Prioritize ordered composition and sparse overlays even when the view cannot be reused.** With a moving title over static geometry at 4K, rendering a fresh view and picking IDs every frame took 72.2 → 28.3 ms on the mini and 51.3 → 17.9 ms on the L4. With moving translucent geometry, eight views still had to be made. The applicable subset saved 9% and 14% of render time.
 
 This tests physical choices **inside the existing frame renderer** on W-3d. It is neither the synthetic graph check nor a C12 port. It measures snapshot-to-finished-frame latency and synchronous colour-plus-ID readback, not package evaluation, concurrent frames, encoding or throughput through a sink. The N4/N5 three-way comparison remains open. No renderer default changes.
 
 ## Native measurements
 
 Each cell is **GPU / render / through readback**, medians in ms. Render starts just before `FrameRenderer::render` and ends when it returns, including CPU preparation, submission and waiting. The GPU interval is the frame's timestamp pair, not per-pass brackets. The last figure starts at the same point as render and ends after `read` has copied both full planes into host vectors. These are nested intervals, not costs to add.
+
+### Moving overlay, fresh IDs (the conservative N4 target)
+
+Render the 3D view once per frame, never across frames. Vary the entity numbers of the meshes and cards each frame without changing their appearance. The production and optimized runs both regenerate the complete picture and ID plane. The variants combine eight composites over that one view into one dispatch (fold), compact the overlay (tiles) and schedule CPU strip work across steps (tasks). The 4K render ranges for production → all three: mini 71.59–73.36 → 28.25–28.70 ms; L4 50.76–51.83 → 17.23–19.39 ms.
+
+| Fresh 3D and IDs | mini 1080p | mini 4K | L4 1080p | L4 4K |
+|---|---:|---:|---:|---:|
+| production | 19.497 / 23.001 / 23.815 | 67.238 / 72.172 / 75.091 | 10.704 / 16.711 / 22.193 | 41.266 / 51.274 / 108.969 |
+| fresh + fold | 10.953 / 14.467 / 15.270 | 33.396 / 38.210 / 40.958 | 4.716 / 10.598 / 15.919 | 18.234 / 28.373 / 86.255 |
+| fresh + fold + tiles | 9.061 / 12.676 / 13.496 | 25.567 / 30.444 / 33.204 | 2.705 / 8.707 / 14.060 | 9.228 / 19.444 / 77.315 |
+| fresh + fold + tiles + tasks | 9.053 / 10.879 / 11.714 | 25.567 / 28.306 / 31.058 | 2.659 / 6.169 / 11.448 | 9.882 / 17.864 / 75.481 |
+
+An ID-only edit on the first frame left the colour hash and all RGBA bytes unchanged while changing the ID plane (4,628,400 visible 3D pixels at 4K on each host). Every subsequent reference also contained current 3D IDs and no stale ones. This is why **none of the retain rows below should be budgeted as a C12 picking latency**. A still backdrop with no demand for IDs is a natural reuse candidate; colour-only timing is not measured here.
+
+### Fixed numbering: how much reuse buys, and what survives moving geometry
+
+At 4K, retaining a static view alone removed 19 ms of 72 on the mini and 9 ms of 52 on the L4. With fold, tiles and tasks, the same frames took 9.7 and 9.0 ms, without depending on any previous final picture. Reusing untouched parts of a completed target too brought them to 3.9 and 8.1 ms. The moving case never reuses a view or target. Compare each experiment against its own production row.
 
 | Motion | Configuration | mini 1080p | mini 4K | L4 1080p | L4 4K |
 |---|---|---:|---:|---:|---:|
@@ -48,4 +65,6 @@ W-3d's title and translucent panel move across the geometry; its progress bar gr
 
 Validation used 640×360. Timings used 1920×1080 and 3840×2160, one slot, two blocks in opposite arm order, two warm-ups per arm per block then frames 34–41, 16 samples per arm and size. Snapshots and independent production references were prepared outside timing so all timed CPU outputs have the same lifetime. Every warm-up and measured frame compared equal to the same-device reference in every RGBA8 byte and uint32 ID. No measured retries or counted device errors. The check is not cross-device equality.
 
-Final gate holds (UTC, 2026-12-14): validation `20261214-010929-hold-c12-advisor-stream-66475` (L4), `20261214-011055-hold-c12-advisor-stream-67579` (mini); timed `20261214-010956-hold-c12-advisor-stream-66711` (L4, uptime token recorded in its log, load 0.56) and `20261214-011113-hold-c12-advisor-stream-67747` (mini, load 1.97). All comparisons for each device are within its single timed hold.
+Fixed-numbering gate holds (UTC, 2026-12-14): validation `20261214-010929-hold-c12-advisor-stream-66475` (L4), `20261214-011055-hold-c12-advisor-stream-67579` (mini); timed `20261214-010956-hold-c12-advisor-stream-66711` (L4, uptime token recorded in its log, load 0.56) and `20261214-011113-hold-c12-advisor-stream-67747` (mini, load 1.97). All comparisons for each device are within its single timed hold.
+
+Fresh-ID control: [9151eaaaa](https://github.com/SSFSKIM/Palladion/tree/9151eaaaa0dce1058cc1ea2e4eb4af41f8cf0745), same branch, protocol and checks, with `pld-motion ids` for validation and `pld-motion ids time` for timing. Validation holds `20261214-011619-hold-c12-advisor-stream-70930` (L4) and `20261214-011712-hold-c12-advisor-stream-71282` (mini); timed `20261214-011645-hold-c12-advisor-stream-71093` (L4, same uptime token, load 0.38) and `20261214-011723-hold-c12-advisor-stream-71425` (mini, load 2.26).
