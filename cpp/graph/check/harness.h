@@ -34,7 +34,9 @@ struct Exec {
   /// The trace device's: completes every pending submission (the test plays the GPU). Empty on a GPU: the runner waits.
   std::function<void()> settle;
   bool kernels = false;  // the device runs kernels, so the bytes mean something
-  std::shared_ptr<const RegistrySnapshot> registry;  // when extending world() and its warmed set
+  /// The snapshot `pipelines` was warmed from, which the runs are planned against; null: world(). graph-cost's warming
+  /// arms set their salted copy of the world (salt.h).
+  std::shared_ptr<const RegistrySnapshot> registry;
 };
 /// Warms the world's pipelines on `device` (null, with `error`, when one cannot be made).
 std::optional<Exec> make_exec(gpu::Device& device, bool kernels, std::function<void()> settle, std::string* error);

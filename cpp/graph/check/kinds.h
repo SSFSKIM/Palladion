@@ -39,6 +39,7 @@
 #pragma once
 #include <array>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -88,10 +89,12 @@ Threads threads_1d(const std::shared_ptr<const gpu::ShaderModule>& m, std::strin
 // ---- Registration ------------------------------------------------------------------------------------------------
 
 /// The forms, kinds, implementations (each declaring its pipelines, Executable::pipelines), fused forms, preset lines
-/// and graph tuning fields above, on the builder. Throws on a refusal.
-void register_check(Registry& r);
-/// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
-void register_shutter(Registry& r);
+/// and graph tuning fields above, on the builder. Throws on a refusal. `module_of`, when given, maps each module a
+/// pipeline is declared from to the one declared in its place (graph-cost's salted copy of the class: salt.h); every
+/// other part of the registration is the same.
+using ModuleOf =
+    std::function<std::shared_ptr<const gpu::ShaderModule>(const std::shared_ptr<const gpu::ShaderModule>&)>;
+void register_check(Registry& r, const ModuleOf& module_of = {});
 
 /// The fused forms of the fusion arm, each with its chain's kinds, in link order.
 struct Chain {
@@ -103,6 +106,9 @@ struct Chain {
   std::string hw8, hw16;
 };
 const std::vector<Chain>& chains();
+
+/// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
+void register_shutter(Registry& r);
 
 /// A seeded value for a link's 8 floats, in the ranges that keep each operation's result in [0, 1).
 std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed);

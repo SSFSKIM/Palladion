@@ -199,6 +199,7 @@ struct PipelineDecl {
 
 struct Reg {
   Registry& r;
+  const ModuleOf& module_of;
   void kind(NodeKind k) {
     std::string e;
     if (!r.add_kind(std::move(k), &e)) throw std::runtime_error("graph-check kind: " + e);
@@ -207,10 +208,11 @@ struct Reg {
     std::string e;
     if (!r.add_form(std::move(f), &e)) throw std::runtime_error("graph-check form: " + e);
   }
-  static void declare(Executable& x, const std::vector<PipelineDecl>& pipes) {
+  void declare(Executable& x, const std::vector<PipelineDecl>& pipes) const {
     for (const PipelineDecl& d : pipes) {
-      if (std::find(x.modules.begin(), x.modules.end(), d.module) == x.modules.end()) x.modules.push_back(d.module);
-      x.pipelines.push_back(gpu::ComputePipelineDesc{d.module, d.entry, d.module->id + "." + d.entry});
+      const std::shared_ptr<const gpu::ShaderModule> m = module_of ? module_of(d.module) : d.module;
+      if (std::find(x.modules.begin(), x.modules.end(), m) == x.modules.end()) x.modules.push_back(m);
+      x.pipelines.push_back(gpu::ComputePipelineDesc{m, d.entry, m->id + "." + d.entry});
     }
   }
   void impl(Implementation i, const std::vector<PipelineDecl>& pipes) {
@@ -320,8 +322,8 @@ std::array<float, 8> link_params(const std::string& kind, std::uint32_t seed) {
   return p;
 }
 
-void register_check(Registry& r) {
-  Reg g{r};
+void register_check(Registry& r, const ModuleOf& module_of) {
+  Reg g{r, module_of};
   auto kinds = sh::kinds();
 
   g.form({"g.f32", {tex("rgba", gpu::Format::RGBA32Float)}, "exact", false});
@@ -952,7 +954,7 @@ void register_check(Registry& r) {
 }
 
 void register_shutter(Registry& r) {
-  Reg g{r};
+  Reg g{r, {}};
   const auto module = sh::shutter();
   // Each template has its own pipeline, in order. A source writes its only use; the others read then write.
   const auto record = [](const std::vector<PipelineDecl>& pipes) {

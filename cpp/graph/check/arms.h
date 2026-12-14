@@ -31,7 +31,7 @@
 namespace palladion::graph::check {
 
 /// The shutter arm extends the base registry and pipeline set, leaving the cold-cost snapshot unchanged.
-/// Append its pictures when the whole job runs under the oracle and poison.
+/// Append its pictures after the base runs when the whole job runs under the oracle and poison.
 void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures = nullptr);
 void fusion_arm(const Exec& ex);
 void insertion_arm(const Exec& ex);
@@ -53,7 +53,7 @@ std::vector<Run> acceptance_runs();
 /// none dispatched g.lerp.u8 or g.over.h16. Per run, by name: whether its words equal the model's (with ex.kernels;
 /// without, every run is false and nothing is compared).
 std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor);
-/// The captures of the base runs then the shutter extension, each in root order; a run that failed or captured anything
+/// The captures of every acceptance run in order, each run's in its root order; a run that failed or captured anything
 /// but one picture of the picture's size adds a test failure.
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex);
 
