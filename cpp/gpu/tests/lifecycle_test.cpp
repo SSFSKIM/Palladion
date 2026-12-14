@@ -3539,8 +3539,10 @@ TEST(Pressure, L2AHeldChunkWakesNoEmptyReclaimSteps) {
 }
 
 TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
+    std::atomic<int> calls{0};  // before the device: a call the reclaim thread makes late (a timeout) finds it alive
     DeviceOptions o;
     o.budgets.frame = 64 * KiB, o.budgets.resident = 64 * KiB;
+    o.reclaimIdleMs = 60000;  // no idle step in the window: the step seen below is the refusal's pressure step
     auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
     Device& d = t->device();
     detail::Core& core = detail::coreOf(d);
@@ -3555,13 +3557,12 @@ TEST(Pressure, F2AKeptRangeIsFreedForADeviceWaitWhileAFrameStaysOpen) {
     const Admission a = d.admit(d.frameBudget(), r);
     ASSERT_FALSE(a.frame);
     ASSERT_FALSE(a.never) << "D13: the range under another root can come back";
-    std::atomic<int> calls{0};
-    d.frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+    d.frameBudget().whenRoom(a.roomEpoch, [&calls] { ++calls; });
     auto waitFor = [](auto pred) {
         for (int k = 0; k < 400 && !pred(); ++k) std::this_thread::sleep_for(std::chrono::milliseconds(5));
         return pred();
     };
-    EXPECT_TRUE(waitFor([&] { return core.reclaimStats().runs > runs; })) << "the reclaimer took the refusal's pressure";
+    ASSERT_TRUE(waitFor([&] { return core.reclaimStats().runs > runs; })) << "the reclaimer took the refusal's pressure";
     range.reset();  // kept (spare_), the frame still open
     EXPECT_TRUE(waitFor([&] { return calls.load() == 1; })) << "the admission was never called: its room sits kept";
     const Admission retry = d.admit(d.frameBudget(), r);
