@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import os
 import signal
+import struct
 import threading
 import time
 from pathlib import Path
@@ -358,13 +359,22 @@ def test_session_timeout_is_cumulative(rt):
     staller.close()
 
 
+def padded_withdraw(request: int, pad: int) -> bytes:
+    """A valid Withdraw frame whose body carries `pad` bytes past its FlatBuffer (which a
+    verifier admits)."""
+    frame = protocol.withdraw(request)
+    length, kind = struct.unpack_from("<II", frame)
+    return struct.pack("<II", length + pad, kind) + frame[8:] + bytes(pad)
+
+
 def test_session_admits_only_its_turn_and_one_cancel_while_the_client_holds_the_turn(rt):
     """Session.OnlyTurnsWhileGranted (C12's ruling on #2's first ship-with of #338): while a grant
     is outstanding, the daemon admits from that connection only turns echoing it and the Withdraw
     of the session's own request; any other frame is refused by name and ends that session's job
-    alone. The cancel is admitted once: a second Withdraw is refused, so no stream of frames can
-    keep the socket from emptying and hide the client's time from the per-call clock."""
-    rt.started_daemon()
+    alone. The cancel is admitted once, and small: a second Withdraw, or one padded past a few
+    hundred bytes, is refused, so no stream of bytes can keep the socket from emptying and hide
+    the client's time from the per-call clock."""
+    pid = rt.started_daemon()
 
     # A Withdraw of another request: refused by name, before the turn after it is served.
     raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
@@ -387,6 +397,11 @@ def test_session_admits_only_its_turn_and_one_cancel_while_the_client_holds_the_
     raw.send(protocol.withdraw(1) + protocol.withdraw(1) + query(1, c1, 0, R1, A))
     refused(raw, 1, "a second Withdraw of request 1", "holds the turn")
 
+    # A Withdraw of its own request padded to many reads: refused by name.
+    raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
+    raw.send(padded_withdraw(1, 1 << 20) + query(1, c1, 0, R1, A))
+    refused(raw, 1, "a Withdraw of 1048", "holds the turn")
+
     # Frames streamed to keep the socket busy while the client computes past its budget: the
     # second ends the session, so the time cannot go uncharged.
     raw, c1 = session(rt, script("timeout_ms 1000", STATES, *serve_lines((R1, A)), "call 01"))
@@ -398,9 +413,10 @@ def test_session_admits_only_its_turn_and_one_cancel_while_the_client_holds_the_
         pass
     refused(raw, 1, "a second Withdraw of request 1")
 
-    # Each refusal ended only its own session: the daemon serves the next one.
+    # Each refusal ended only its own session: the same daemon serves the next one.
     other = rt.client()
     assert transcript(other.call("test.session", script("call 01"), deadline=60.0, on_call=answering()).payload)
+    assert other.pid == pid
 
 
 def test_session_late_wakeup_is_not_charged(rt):

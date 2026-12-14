@@ -35,6 +35,9 @@ using Clock = std::chrono::steady_clock;
 // charged that much; never more.
 constexpr auto kSessionSample = std::chrono::milliseconds(10);
 constexpr auto kWakeSlack = std::chrono::milliseconds(2);
+// The largest Withdraw admitted while a client holds a session's turn: a canonical one is under
+// 64 bytes.
+constexpr std::size_t kMaxSessionWithdraw = 256;
 
 int g_signal_pipe = -1;
 
@@ -351,6 +354,15 @@ void Server::on_frame(std::uint64_t id, Conn& c, ipc::Frame& f) {
   std::string error;
   const wire::Message* m = ipc::verify_message(f.body, error);
   if (!m) return protocol_error(id, c, error);
+  // The one cancel admitted while the client holds a session's turn (on_message) is one small
+  // frame: a Withdraw padded to many reads would keep the socket from emptying as a stream would.
+  if (m->body_type() == wire::Body::Withdraw && f.body.size() > kMaxSessionWithdraw && c.session &&
+      c.session->holds_turn()) {
+    c.session->end("refused a Withdraw of " + std::to_string(f.body.size()) +
+                   " bytes while its client holds the turn (a Withdraw then is at most " +
+                   std::to_string(kMaxSessionWithdraw) + " bytes)");
+    return;
+  }
   on_message(id, c, *m);
 }
 
