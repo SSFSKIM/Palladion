@@ -11,6 +11,7 @@ the pid the kernel names for its connection).
 
 from __future__ import annotations
 
+import functools
 import os
 import re
 import select
@@ -28,6 +29,16 @@ from palladion.client import Roots, build_id_of, protocol, socket_path
 from palladion.client.client import Client
 
 DAEMON = Path(os.environ["PALLADION_DAEMON"]).resolve()
+
+
+@functools.cache
+def daemon_build_id() -> str:
+    """DAEMON's build id, hashed once per process. Hashing a sanitizer build of the daemon can
+    take a second on a loaded runner; done inside a timed window (between a Raw's connect and its
+    Hello, which the daemon's idle limit does not count as activity) it fails the test."""
+    return build_id_of(DAEMON)
+
+
 WAIT = 120.0
 TEST_JOBS = ("--idle-exit", "900")
 
@@ -90,7 +101,7 @@ class Runtime:
 
     def __init__(self, directory: Path):
         self.dir = directory
-        self.socket = socket_path(build_id_of(DAEMON), directory)
+        self.socket = socket_path(daemon_build_id(), directory)
         self.log = self.socket.with_name(self.socket.name + ".log")
 
     def path(self, name: str) -> str:
@@ -143,10 +154,12 @@ class Raw:
     """A builder that speaks frames itself: Hello, then Submits and Turns of its choosing."""
 
     def __init__(self, rt: Runtime, path: Path | None = None):
+        # Built before connecting, so that the Hello follows the connect at once.
+        hello = protocol.hello(daemon_build_id(), "session test raw builder")
         self.sock = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         self.sock.connect(str(path or rt.socket))
         self.buf = bytearray()
-        self.send(protocol.hello(build_id_of(DAEMON), "session test raw builder"))
+        self.send(hello)
         assert isinstance(self.recv(), protocol.Welcome)
 
     def send(self, data: bytes) -> None:
@@ -338,7 +351,7 @@ class FakeDaemon:
     def __init__(self, rt: Runtime, mode: str):
         self.path = rt.dir / f"fake-{mode}.sock"
         env = dict(os.environ)
-        self.proc = subprocess.Popen([sys.executable, "-c", FAKE, str(self.path), build_id_of(DAEMON), mode],
+        self.proc = subprocess.Popen([sys.executable, "-c", FAKE, str(self.path), daemon_build_id(), mode],
                                      stdout=subprocess.PIPE, text=True, env=env)
         assert self.line() == "ready"
 
