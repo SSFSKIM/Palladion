@@ -931,3 +931,70 @@ def test_the_native_client_starts_the_daemon_with_the_machines_idle_limit(rt, mo
     assert p.returncode == 0, p.stderr
     [line] = started(json.loads(p.stdout))
     assert line.endswith(", idle exit 300 s (PALLADION_DAEMON_IDLE_EXIT)"), line
+
+
+# ------------------------------------------------------- the remembered build id (Y8)
+
+
+def test_the_two_clients_remember_build_ids_by_one_rule_in_one_format(rt, monkeypatch):
+    """Each client accepts the entry the other wrote, writes the very bytes the other writes,
+    rewrites on a miss an entry the other then accepts, and remembers nothing of a binary changed
+    within the margin (client.py, after build_id_of, states the rule). The margin is the real one:
+    the test waits it out once."""
+    from palladion.client import client as py
+
+    runtime = rt.dir / "bid"
+    runtime.mkdir(mode=0o700)
+    monkeypatch.setenv("PALLADION_RUNTIME_DIR", str(runtime))
+    the_id = "c" * 64
+    exe, calls = rt.dir / "fake palladiond", rt.dir / "calls"  # a space: the path ends the entry's line
+    exe.write_text(f'#!/bin/sh\necho run >> "{calls}"\nprintf "%s\\n" {the_id}\n')
+    exe.chmod(0o755)
+    entry = py._entry_path(exe.resolve(), runtime)
+
+    def runs() -> int:
+        return len(calls.read_text().splitlines()) if calls.exists() else 0
+
+    def native() -> str:
+        out = subprocess.run([PROBE, "--build-id-of", str(exe)], capture_output=True, text=True, check=True,
+                             env={**os.environ, "PALLADION_RUNTIME_DIR": str(runtime)}, timeout=WAIT)
+        return out.stdout.strip()
+
+    def settle() -> None:
+        probe = rt.dir / "now"
+        while True:
+            probe.write_bytes(b"")
+            st = exe.stat()
+            if probe.stat().st_ctime_ns > max(st.st_mtime_ns, st.st_ctime_ns) + py.RACY_MARGIN_NS:
+                return
+            time.sleep(0.05)
+
+    def corrupt() -> None:
+        entry.write_text(entry.read_text().replace(the_id, the_id.upper()))
+
+    # just written: neither remembers it
+    assert native() == the_id and build_id_of(exe) == the_id and runs() == 2
+    assert not entry.exists()
+    settle()
+    # Python writes, C++ reads
+    assert build_id_of(exe) == the_id and runs() == 3
+    written_by_python = entry.read_bytes()
+    assert native() == the_id and runs() == 3
+    # C++ writes the same bytes, Python reads
+    entry.unlink()
+    assert native() == the_id and runs() == 4
+    assert entry.read_bytes() == written_by_python
+    assert build_id_of(exe) == the_id and runs() == 4
+    # a miss in either rewrites an entry the other accepts
+    corrupt()
+    assert native() == the_id and runs() == 5
+    assert build_id_of(exe) == the_id and runs() == 5
+    corrupt()
+    assert build_id_of(exe) == the_id and runs() == 6
+    assert native() == the_id and runs() == 6
+    # a rebuild in place: each hashes again, and neither remembers the fresh binary
+    with open(exe, "ab") as f:
+        f.write(b"# rebuilt\n")
+    assert native() == the_id and runs() == 7
+    assert build_id_of(exe) == the_id and runs() == 8
+    assert entry.read_bytes() == written_by_python  # the stale entry stays, refused by its key
