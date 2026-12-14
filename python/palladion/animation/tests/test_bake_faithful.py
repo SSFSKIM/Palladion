@@ -97,6 +97,27 @@ def test_an_updater_runs_from_the_frame_its_object_comes_on(pld_ir):
     assert frames[0] == 3 and values[0] == pytest.approx(0.1)
 
 
+def test_a_removal_and_reattachment_at_one_point_stay_two_windows_cut_to_the_lists(pld_ir):
+    """An off-scene object's updater removed and attached again at one point: two attachment
+    windows, each cut to the lists, so the updater first runs where the object comes on, its
+    stateful count starting there (never over the span before it, as one merged window cut
+    to nothing would give)."""
+    st = SimpleNamespace(k=0)
+
+    def count(m):
+        st.k += 1
+        m.set_x(0.1 * st.k)
+
+    d = dot("d")
+    d.add_updater(count)
+    s = Scene(fps=FPS)
+    s.timeline = Sequential(Wait(0.2), RemoveUpdater(d, count), AddUpdater(d, count), Wait(0.2), Add(d), Wait(0.2))
+    with bake.forced(s):
+        got = baked(s)
+    frames, values = xs(got)
+    assert frames == (4, 6) and values == pytest.approx([0.1, 0.2, 0.3])
+
+
 # -- an ancestor whose own updating is suspended -------------------------------------------------
 
 _BLOCKED = (r"is under <VGroup.*>, whose own updating the suspend_updating at test_bake_faithful\.py:\d+ leaves "
