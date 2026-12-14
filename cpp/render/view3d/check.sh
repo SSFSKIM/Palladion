@@ -21,6 +21,7 @@ suite=ViewControl
 case "${3-pixels}" in
   pixels) cases=(LegacyOverlayAfterOverlayFree FourMoversWithFixedCameraAndCards DeepColourAndOpeningPick) ;;
   cycle) cases=(RecycledViews) ;;
+  learn) cases=(LearnedViews) ;;
   pressure|timing)
     cases=(PressureManyDraws PressureOneMesh)
     if [[ $3 == timing ]]; then

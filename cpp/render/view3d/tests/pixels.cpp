@@ -23,6 +23,7 @@
 #include "palladion/graph/today.h"
 #include "palladion/perf/w3d.h"
 #include "palladion/render/regions/reference.h"
+#include "palladion/render/regions/counters.h"
 #include "palladion/render/regions/worker.h"
 #include "palladion/render/view3d/view.h"
 #include "palladion/scene/bridge.h"
@@ -38,6 +39,8 @@ constexpr U width = 320, height = 180, count = width * height, steps = 8;
 constexpr char output[] = "control.rgba8-and-linear";
 
 struct Result : frame::CpuFrame {
+  regions::ProducerCounts work;
+  U attempts = 0;
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
 
@@ -79,8 +82,8 @@ struct Capture {
 
 enum class Shot { Workload, NoOverlay, Movers, Frozen };
 
-std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot) {
-  auto bytes = scene.snapshot(17);
+std::vector<std::uint8_t> snapshot(const perf::w3d::Workload& scene, Shot shot, U frame = 17) {
+  auto bytes = scene.snapshot(frame);
   if (shot == Shot::Workload) return bytes;
   std::unique_ptr<schema::FrameSnapshotT> snap(flatbuffers::GetRoot<schema::FrameSnapshot>(bytes.data())->UnPack());
   if (shot == Shot::Movers || shot == Shot::Frozen) {
@@ -290,108 +293,171 @@ void register_short_view(Registry& r, U step) {
   }
 }
 
-void overflow_view(gpu::Device& d, gpu::trace::TraceDevice* trace, const InstanceContext& ctx, Instantiated& inst,
-                   const std::shared_ptr<gpu::Frame>& frame, Result& result, U step) {
-  const auto& u = inst.instance->units.front();
-  std::string why;
-  ASSERT_TRUE(prepare(*inst.instance, 0, *frame, ctx, &why)) << why;
-  auto rec = d.record(frame, u.graph, u.bindings, u.labels);
-  ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
-  if (trace) {
-    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, *inst.instance, *ctx.plan, false));
-    // Trace executes no shader. Simulate a demand for 101 nodes against
-    // the one-record pool; the native case reads only real GPU reports.
-    for (const auto& j : u.judged) {
-      const auto& w = inst.instance->works[j.work];
-      if (w.nodes.front()->params[2].u != step) continue;
-      const std::array<U, 4> words{8, 8, 800, 0};
-      auto data = trace->bytes(*rec, j.readbacks.at(0));
-      ASSERT_GE(data.size(), sizeof words);
-      std::memcpy(data.data(), words.data(), sizeof words);
+struct Cycle {
+  bool enabled = false;
+  U fail = UINT32_MAX;  // force just this view's node overflow
+  LocalCapacityTable* history = nullptr;  // instead, start cold and learn across frames
+};
+
+A node_capacity(const Work& w) {
+  const auto& slots = w.fragment->slots;
+  const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
+  return w.sizes.slots.at(nodes - slots.begin()) / 32;
+}
+
+// No shaders on the trace device. For the learning control the complete
+// list reveals a ticket demand that could not be trusted on the first try.
+// Use actual capacities, so both retry growth and next-frame learning matter.
+void trace_demand(gpu::trace::TraceDevice& trace, gpu::Recording& rec, const Instance& inst, Cycle cycle) {
+  for (const auto& j : inst.units.front().judged) {
+    const auto& w = inst.works[j.work];
+    if (w.nodes.front()->params[2].u != (cycle.history ? 3 : cycle.fail)) continue;
+    const U nodes = U(node_capacity(w)), need = cycle.history ? count + 100 : 101;
+    const U tickets = U(w.sizes.counts.at(0).total);
+    std::array<U, 26> report{0, 8 * nodes, 0, 0, 0, 16, 0, 0, 0, 0, 0, 2 * tickets};
+    if (nodes < need) {
+      report[0] = report[1];
+      report[2] = 8 * (need - nodes);
+    } else if (cycle.history && tickets < 2000) {
+      report[10] = report[11];
+      report[12] = 2 * (2000 - tickets);
     }
+    auto b = trace.bytes(rec, j.readbacks.at(0));
+    ASSERT_EQ(b.size(), sizeof report);
+    std::memcpy(b.data(), report.data(), b.size());
   }
-  UnitOutcome out(u.graph.segments.size());
-  std::vector<gpu::SegmentRef> refs;
-  for (U k = 0; k < out.size(); ++k) refs.push_back({rec, k});
-  std::vector<U> ids(count);
-  U id_segment = UINT32_MAX;
+}
+
+// Only a successful attempt may supply the picture. An opening pick
+// already copied in an earlier attempt survives only on explicit carry.
+void submit_attempt(gpu::Device& d, gpu::trace::TraceDevice* trace, const InstanceContext& ctx,
+                    const Instance& inst, const std::shared_ptr<gpu::Frame>& frame, bool overlay,
+                    Cycle cycle, Result& result, UnitOutcome& out, U& id_segment) {
+  const auto& u = inst.units.front();
+  if (cycle.enabled) {
+    U pieces = 0;
+    for (const auto& slot : u.slots)
+      if (slot.role == SlotSite::Role::Product && ctx.plan->products[slot.index].form == kY10) ++pieces;
+    ASSERT_EQ(pieces, 5u) << "recycling not selected";
+  }
+  regions::ProducerCounts work;
+  regions::CounterScope charging(&work);
+  std::string why;
+  ASSERT_TRUE(prepare(inst, 0, *frame, ctx, &why)) << why;
+  auto rec = d.record(frame, u.graph, u.bindings, u.labels);
+  ASSERT_TRUE(record(inst, 0, *rec, d, ctx, &why)) << why;
+  if (trace) {
+    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, inst, *ctx.plan, overlay));
+    ASSERT_NO_FATAL_FAILURE(trace_demand(*trace, *rec, inst, cycle));
+  }
+  result.work += work;
+  ++result.attempts;
+  result.width = width;
+  result.height = height;
+  result.rgba8.resize(count * 4);
+  result.linear.resize(count * 4);
+  U copied = result.entity.empty() ? 0u : 2u;
+  const bool carried = !result.entity.empty();
+  result.entity.resize(count);
+  out.assign(u.graph.segments.size(), {false, gpu::Outcome::Completed, {}});
   rec->onSegment([&](gpu::SegmentEvent& event) {
-    const auto k = event.segment();
-    out[k].submitted = true;
-    out[k].outcome = event.completion().outcome;
+    const U k = event.segment();
+    out[k] = {true, event.completion().outcome, {}};
     if (out[k].outcome != gpu::Outcome::Completed) return;
-    out[k].verdict = judge(*inst.instance, 0, k, *rec);
+    out[k].verdict = judge(inst, 0, k, *rec);
     for (U i = 0; i < u.slots.size(); ++i) {
       const auto& slot = u.slots[i];
-      if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(k) ||
-          ctx.plan->products[slot.index].form != regions::kPicking) continue;
+      if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(k)) continue;
+      const auto& form = ctx.plan->products[slot.index].form;
+      if (form != output && form != regions::kPicking) continue;
       const auto b = rec->readback(i);
-      if (b.size() != count * sizeof(U)) continue;
-      std::memcpy(ids.data(), b.data(), b.size());
-      id_segment = k;
+      if (b.size() != count * (form == output ? 20 : 4)) continue;
+      if (form == output) {
+        std::memcpy(result.rgba8.data(), b.data(), count * 4);
+        std::memcpy(result.linear.data(), b.data() + count * 4, count * 16);
+        copied |= 1;
+      } else {
+        std::memcpy(result.entity.data(), b.data(), b.size());
+        id_segment = k;
+        copied |= 2;
+      }
     }
   });
+  std::vector<gpu::SegmentRef> refs;
+  for (U k = 0; k < out.size(); ++k) refs.push_back({rec, k});
   const auto serial = d.submit(refs);
   ASSERT_NE(serial, 0u) << rec->refusal();
   if (trace) trace->completeAll();
   const auto done = d.wait(serial);
   ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
   ASSERT_EQ(d.errorCount(), 0u);
-  const auto failed = cutoff(out);
-  ASSERT_TRUE(failed) << "one-node pool did not overflow";
-  U bad = 0;
+  for (const auto& o : out) {
+    ASSERT_TRUE(o.submitted);
+    ASSERT_EQ(o.outcome, gpu::Outcome::Completed);
+    ASSERT_FALSE(o.verdict.reject);
+  }
+  ASSERT_EQ(copied, 3u);
+  ASSERT_EQ(id_segment == UINT32_MAX, carried);
+  std::cout << "attempt=" << result.attempts << " recycle=" << cycle.enabled << " views=" << u.judged.size()
+            << " draws=" << work.view_draws << " triangles=" << work.view_triangles
+            << " stream=" << work.view_stream_bytes << " charge=" << frame->reserved()
+            << " overflow=" << bool(cutoff(out)) << "\n";
+}
+
+void replay(const InstanceContext& ctx, Instantiated& inst, const std::shared_ptr<gpu::Frame>& frame,
+            const UnitOutcome& out, Cycle cycle, Result& result, U id_segment) {
+  const auto failed = *cutoff(out);
+  const auto& u = inst.instance->units.front();
+  U bad = 0, first = steps;
   for (const auto& j : u.judged) {
-    const auto& work = inst.instance->works[j.work];
+    const auto& w = inst.instance->works[j.work];
     const auto& verdict = out[j.segment].verdict;
-    ASSERT_EQ(out[j.segment].outcome, gpu::Outcome::Completed);
-    ASSERT_FALSE(verdict.reject);
     if (!verdict.retry) continue;
     ++bad;
-    ASSERT_EQ(j.segment, *failed);
-    ASSERT_EQ(work.nodes.front()->params[2].u, step);
+    const U step = w.nodes.front()->params[2].u;
+    if (j.segment == failed) first = step;
+    if (cycle.history) continue;
+    ASSERT_EQ(step, cycle.fail);
     ASSERT_EQ(verdict.count, 1u);
-    ASSERT_EQ(verdict.demands[0].first, work.capacities.front());
+    ASSERT_EQ(verdict.demands[0].first, w.capacities.front());
     ASSERT_GT(verdict.demands[0].second, 1u);
   }
-  ASSERT_EQ(bad, 1u);
+  ASSERT_LT(first, steps);
+  if (!cycle.history) ASSERT_EQ(bad, 1u);
   auto retrying = retry(*inst.instance, std::span(&out, 1), ctx);
   ASSERT_TRUE(retrying.instance) << retrying.error;
   ASSERT_EQ(retrying.instance->units.size(), 1u);
   const auto& next = retrying.instance->units.front();
   ASSERT_EQ(next.continues, 0u);
-  ASSERT_EQ(next.judged.size(), steps);
-  A rebuilt = 0;
+  const U prefix = cycle.enabled ? 0 : first;
+  ASSERT_EQ(next.judged.size(), steps - prefix);
+  std::array<bool, steps> seen{};
   for (const auto& j : next.judged) {
     const auto& w = retrying.instance->works.at(j.work);
-    if (w.nodes.front()->params[2].u != step) continue;
-    const auto& slots = w.fragment->slots;
-    const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
-    ASSERT_NE(nodes, slots.end());
-    rebuilt = w.sizes.slots.at(nodes - slots.begin()) / 32;
+    const U k = w.nodes.front()->params[2].u;
+    ASSERT_GE(k, prefix);
+    ASSERT_FALSE(seen.at(k));
+    seen[k] = true;
+    if (k == cycle.fail) ASSERT_EQ(node_capacity(w), out.at(failed).verdict.demands[0].second);
   }
-  ASSERT_EQ(rebuilt, out.at(*failed).verdict.demands[0].second);
-  // Never accept an ID result from the condemned suffix. Only an earlier
-  // successful segment with a carried pick can survive into this attempt.
+  bool carry_pick = false;
   for (U i = 0; i < next.slots.size(); ++i) {
     const auto& slot = next.slots[i];
     if (slot.role != SlotSite::Role::Product || !next.graph.slots[i].carried) continue;
-    ASSERT_NE(ctx.plan->products[slot.index].form, kY10);
-    if (ctx.plan->products[slot.index].form == regions::kPicking) {
-      ASSERT_LT(id_segment, *failed);
-      result.entity = std::move(ids);
-    }
+    const auto& form = ctx.plan->products[slot.index].form;
+    if (cycle.enabled) ASSERT_NE(form, kY10);
+    if (form == regions::kPicking) carry_pick = true;
   }
-  refs.clear();
-  rec.reset();
+  if (carry_pick) {
+    // No write here means the previous attempt already carried the pick.
+    if (id_segment != UINT32_MAX) ASSERT_LT(id_segment, failed);
+  } else {
+    result.entity.clear();
+  }
   if (const auto more = growth(next, *frame))
     ASSERT_EQ(frame->grow(gpu::kWholeFrame, more, nullptr), gpu::Grow::Granted);
   inst = std::move(retrying);
 }
-
-struct Cycle {
-  bool enabled = false;
-  U fail = UINT32_MAX;
-};
 
 void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
                const std::shared_ptr<const scene::FrameDescription>& source,
@@ -406,7 +472,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   if (cycle.enabled)
     ASSERT_TRUE(r.add_tuning({"recycle_views", [](const gpu::DeviceFacts&, gpu::DeviceClass) { return 1ull; }, {0, 1}}));
   if (cycle.fail != UINT32_MAX) {
-    ASSERT_TRUE(cycle.enabled && cycle.fail < steps);
+    ASSERT_TRUE(!cycle.history && cycle.fail < steps);
     ASSERT_NO_FATAL_FAILURE(register_short_view(r, cycle.fail));
   } else if (control) {
     ASSERT_NE(trace, nullptr);
@@ -472,7 +538,7 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ctx.registry = registry;
   ctx.preset = &*resolved;
   ctx.resolver = &resolver;
-  ctx.capacities = &capacities;
+  ctx.capacities = cycle.history ? cycle.history : &capacities;
   ctx.device = &d;
   ctx.frame = view.context();
   ctx.pipelines = Pipelines::warm(*registry, d, nullptr, &why);
@@ -482,16 +548,8 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   ASSERT_EQ(inst.instance->units.size(), 1u);
   auto a = d.admit(d.frameBudget(), inst.instance->units.front().reservation);
   ASSERT_TRUE(a.frame) << a.what;
-  result.entity.clear();
-  if (cycle.fail != UINT32_MAX)
-    ASSERT_NO_FATAL_FAILURE(overflow_view(d, trace, ctx, inst, a.frame, result, cycle.fail));
+  result = {};
   const auto& u = inst.instance->units.front();
-  if (cycle.enabled) {
-    U pieces = 0;
-    for (const auto& slot : u.slots)
-      if (slot.role == SlotSite::Role::Product && ctx.plan->products[slot.index].form == kY10) ++pieces;
-    ASSERT_EQ(pieces, 5u) << "recycling not selected";
-  }
   ASSERT_EQ(u.judged.size(), scene::scene3_steps(desc));
   {
     U split = 0;
@@ -529,52 +587,25 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace,
   }
   std::cout << "composite: " << view.active() << " active tiles, " << view.run_bytes()
             << " run bytes, unit reservation " << u.reservation.total() << "\n";
-  if (trace) ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, cycle.fail == UINT32_MAX ? 1u : 2u));
-  ASSERT_TRUE(prepare(*inst.instance, 0, *a.frame, ctx, &why)) << why;
-  auto rec = d.record(a.frame, u.graph, u.bindings, u.labels);
-  ASSERT_TRUE(record(*inst.instance, 0, *rec, d, ctx, &why)) << why;
-  if (trace) {
-    ASSERT_NO_FATAL_FAILURE(trace_inputs(*trace, *rec, *inst.instance, *plan.plan, !y.records.empty()));
-  }
-  result.width = width;
-  result.height = height;
-  result.rgba8.resize(count * 4);
-  result.linear.resize(count * 4);
-  U copied = result.entity.empty() ? 0u : 2u, judged = 0;
-  result.entity.resize(count);
-  bool failed = false;
-  rec->onSegment([&](gpu::SegmentEvent& ev) {
-    if (ev.completion().outcome != gpu::Outcome::Completed) { failed = true; return; }
-    failed |= judge(*inst.instance, 0, ev.segment(), *rec).retry;
-    ++judged;
-    for (U i = 0; i < u.slots.size(); ++i) {
-      const auto& slot = u.slots[i];
-      if (slot.role != SlotSite::Role::Product || slot.last_segment != std::int32_t(ev.segment())) continue;
-      const auto& form = ctx.plan->products[slot.index].form;
-      if (form != output && form != regions::kPicking) continue;
-      auto b = rec->readback(i);
-      if (b.size() != count * (form == output ? 20 : 4)) { failed = true; continue; }
-      if (form == output) {
-        std::memcpy(result.rgba8.data(), b.data(), count * 4);
-        std::memcpy(result.linear.data(), b.data() + count * 4, count * 16);
-        copied |= 1;
-      } else {
-        std::memcpy(result.entity.data(), b.data(), b.size());
-        copied |= 2;
-      }
+  for (;;) {
+    const auto& unit = inst.instance->units.front();
+    if (trace) {
+      const U sizes = cycle.fail != UINT32_MAX && unit.judged.size() > 1 ? 2 : 1;
+      ASSERT_NO_FATAL_FAILURE(testing::check_scratch(*inst.instance, control, sizes));
     }
-  });
-  std::vector<gpu::SegmentRef> refs;
-  for (U k = 0; k < u.graph.segments.size(); ++k) refs.push_back({rec, k});
-  const auto serial = d.submit(refs);
-  ASSERT_NE(serial, 0u) << rec->refusal();
-  if (trace) trace->completeAll();
-  auto done = d.wait(serial);
+    UnitOutcome out;
+    U id_segment = UINT32_MAX;
+    ASSERT_NO_FATAL_FAILURE(submit_attempt(d, trace, ctx, *inst.instance, a.frame, !y.records.empty(),
+                                          cycle, result, out, id_segment));
+    if (!cutoff(out)) break;
+    ASSERT_TRUE(cycle.history || cycle.fail != UINT32_MAX) << "pre-sized control overflowed";
+    ASSERT_LT(result.attempts, cycle.history ? 8u : 2u) << "unexpected repeated overflow";
+    ASSERT_NO_FATAL_FAILURE(replay(ctx, inst, a.frame, out, cycle, result, id_segment));
+  }
   a.frame->release();
-  ASSERT_EQ(done.outcome, gpu::Outcome::Completed) << done.what;
-  ASSERT_FALSE(failed);
-  ASSERT_EQ(judged, refs.size());
-  ASSERT_EQ(copied, 3u);
+  if (cycle.fail != UINT32_MAX) ASSERT_EQ(result.attempts, 2u) << "one-node pool did not overflow";
+  if (cycle.history)
+    for (const auto& [key, n] : inst.instance->demands) cycle.history->learn(key, n);
 }
 
 // The producer still renders all eight 3D views. Change only how their
@@ -666,30 +697,102 @@ TEST(ViewControlTrace, FourMoversWithFixedCameraAndCards) {
   }
 }
 
-TEST(ViewControlTrace, RecycledViews) {
+void exact(const Result& reference, const Result& next) {
+  ASSERT_EQ(reference.linear, next.linear);
+  ASSERT_EQ(reference.rgba8, next.rgba8);
+  ASSERT_EQ(reference.entity, next.entity);
+}
+
+void check_cycles(gpu::Device& d, gpu::trace::TraceDevice* trace) {
   const perf::w3d::Workload workload;
   const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  const auto bytes = snapshot(workload, Shot::Movers);
   ir::Diagnostics diagnostics;
-  auto desc = scene::describe_snapshot(bytes, diagnostics);
+  auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers), diagnostics);
   ASSERT_TRUE(desc);
+  ASSERT_EQ(scene::scene3_steps(*desc), steps);
+  TestStore cache(d);
+  ShapeCache shapes;
+  Result stored;
+  ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, stored));
+  ASSERT_EQ(d.errorCount(), 0u);
+  ASSERT_GT(stored.work.view_draws, 0u);
+  ASSERT_GT(stored.work.view_triangles, 0u);
+  if (!trace) ASSERT_TRUE(std::ranges::any_of(stored.entity, [](U id) { return id != 0; }));
+  for (auto fold : {Fold::Whole, Fold::Swept}) {
+    for (int k = -1; k < int(steps); ++k) {
+      SCOPED_TRACE(k);
+      for (bool recycle : {false, true}) {
+        SCOPED_TRACE(recycle);
+        Result actual;
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
+                                          fold, Arithmetic::Pinned, false, false, {recycle, U(k)}));
+        ASSERT_EQ(d.errorCount(), 0u);
+        const U views = steps + (k < 0 ? 0 : recycle ? steps : steps - U(k));
+        ASSERT_EQ(actual.attempts, k < 0 ? 1u : 2u);
+        ASSERT_EQ(actual.work.view_draws * steps, stored.work.view_draws * views);
+        ASSERT_EQ(actual.work.view_triangles * steps, stored.work.view_triangles * views);
+        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(stored, actual));
+      }
+    }
+  }
+}
+
+// Learn only from completed frames, never from a generous reference or
+// from the other schedule. Compare moving frames, then replay the same
+// sequence with the learned capacities but no picture cache.
+void check_learning(gpu::Device& d, gpu::trace::TraceDevice* trace) {
+  const perf::w3d::Workload workload;
+  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
+  TestStore cache(d);
+  ShapeCache shapes;
+  std::array<LocalCapacityTable, 2> tables;
+  constexpr U frames = 4;
+  std::array<Result, frames> expected;
+  for (U lap : {0u, 1u}) {
+    std::array<U, 2> retried{}, extra{};
+    for (U i = 0; i < frames; ++i) {
+      SCOPED_TRACE(i);
+      ir::Diagnostics diagnostics;
+      auto desc = scene::describe_snapshot(snapshot(workload, Shot::Movers, 17 + i), diagnostics);
+      ASSERT_TRUE(desc);
+      ASSERT_EQ(scene::scene3_steps(*desc), steps);
+      if (!lap) ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, expected[i]));
+      for (U arm : {i % 2, 1u - i % 2}) {
+        SCOPED_TRACE(arm);
+        Result actual;
+        ASSERT_NO_FATAL_FAILURE(run_graph(d, trace, desc, resources, cache, shapes, {}, actual,
+            Fold::Swept, Arithmetic::Pinned, false, false, {arm != 0, UINT32_MAX, &tables[arm]}));
+        ASSERT_EQ(d.errorCount(), 0u);
+        if (lap) ASSERT_EQ(actual.attempts, 1u) << "unexpected retry after learning the identical sequence";
+        if (!trace) ASSERT_NO_FATAL_FAILURE(exact(expected[i], actual));
+        retried[arm] += actual.attempts > 1;
+        extra[arm] += actual.attempts - 1;
+      }
+    }
+    for (U arm : {0u, 1u}) {
+      std::cout << "learn lap=" << lap << " recycled=" << arm << " frames=" << frames
+                << " overflow_frames=" << retried[arm] << " retries=" << extra[arm] << "\n";
+      // The trace models two dependent overflows on the first frame.
+      if (trace && !lap) {
+        ASSERT_EQ(retried[arm], 1u);
+        ASSERT_EQ(extra[arm], 2u);
+        ASSERT_EQ(tables[arm].size(), 2u);
+      }
+    }
+  }
+}
+
+using Control = void (*)(gpu::Device&, gpu::trace::TraceDevice*);
+void traced(Control check) {
   for (auto cls : {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore}) {
     auto trace = gpu::trace::TraceDevice::create(cls);
-    auto& d = trace->device();
-    TestStore cache(d);
-    ShapeCache shapes;
-    for (U k : {UINT32_MAX, 0u, 1u, 7u}) {
-      SCOPED_TRACE(k);
-      Result actual;
-      ASSERT_NO_FATAL_FAILURE(run_graph(d, trace.get(), desc, resources, cache, shapes, {}, actual,
-                                        Fold::Whole, Arithmetic::Pinned, false, false, {true, k}));
-    }
-    EXPECT_EQ(d.errorCount(), 0u);
+    ASSERT_NO_FATAL_FAILURE(check(trace->device(), trace.get()));
+    EXPECT_EQ(trace->device().errorCount(), 0u);
     EXPECT_EQ(trace->lifetimeViolations(), 0u);
   }
 }
 
-TEST(ViewControl, RecycledViews) {
+void validated(Control check) {
 #ifdef __APPLE__
   ASSERT_EQ(tk::executor(), "metal");
 #else
@@ -699,29 +802,14 @@ TEST(ViewControl, RecycledViews) {
   ASSERT_EQ(d->facts().executor, gpu::Executor::Hardware);
   ASSERT_TRUE(tk::runsKernels(*d) && d->validationState().api);
   if (d->facts().backend == gpu::Backend::Metal) ASSERT_TRUE(d->validationState().shader);
-  const perf::w3d::Workload workload;
-  const ResourceFn resources = [&](const ir::Hash& h) -> std::span<const std::uint8_t> { return workload.resources().at(h); };
-  const auto bytes = snapshot(workload, Shot::Movers);
-  ir::Diagnostics diagnostics;
-  auto desc = scene::describe_snapshot(bytes, diagnostics);
-  ASSERT_TRUE(desc);
-  ASSERT_EQ(scene::scene3_steps(*desc), steps);
-  TestStore cache(*d);
-  ShapeCache shapes;
-  Result stored;
-  ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, stored));
-  ASSERT_TRUE(tk::noErrors(*d));
-  for (int k = -1; k < int(steps); ++k) {
-    SCOPED_TRACE(k);
-    Result actual;
-    ASSERT_NO_FATAL_FAILURE(run_graph(*d, nullptr, desc, resources, cache, shapes, {}, actual,
-                                      Fold::Whole, Arithmetic::Pinned, false, false, {true, U(k)}));
-    ASSERT_TRUE(tk::noErrors(*d));
-    ASSERT_EQ(stored.linear, actual.linear);
-    ASSERT_EQ(stored.rgba8, actual.rgba8);
-    ASSERT_EQ(stored.entity, actual.entity);
-  }
+  ASSERT_NO_FATAL_FAILURE(check(*d, nullptr));
+  EXPECT_TRUE(tk::noErrors(*d));
 }
+
+TEST(ViewControlTrace, RecycledViews) { traced(check_cycles); }
+TEST(ViewControl, RecycledViews) { validated(check_cycles); }
+TEST(ViewControlTrace, LearnedViews) { traced(check_learning); }
+TEST(ViewControl, LearnedViews) { validated(check_learning); }
 
 TEST(ViewControl, FourMoversWithFixedCameraAndCards) {
   ASSERT_TRUE(tk::executor() == "metal" || tk::executor() == "vulkan");
