@@ -444,6 +444,68 @@ std::vector<Run> pointwise_runs() {
 
 // ---- The arms ------------------------------------------------------------------------------------------------------
 
+// Red behind blue on opaque green. Count area in quarters and opacity in sixteenths; the shutter's
+// increasing weights (odd integers summing to steps squared) make the order of the list observable.
+void shutter_arm(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures) {
+  Registry reg(*(base.registry ? base.registry : world()));
+  register_shutter(reg);
+  Exec ex = base;
+  ex.registry = reg.freeze();
+  std::string error;
+  ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  for (std::uint32_t steps : {1u, 8u}) {
+    const auto graph = [steps](const RegistrySnapshot& r) {
+      GraphBuilder b(r);
+      std::vector<Input> layers;
+      for (std::uint32_t i = 0; i < steps; ++i) layers.push_back(Input::of(b.add("g.layers", {Value::u32((i * 5) % steps)})));
+      encode(b, b.add("g.shutter", {}, {layers}));
+      return b.build();
+    };
+    const auto reference = [steps](int x, int y) {
+      int red = 0, blue = 0;
+      for (int i = 0; i < int(steps); ++i) {
+        const int phase = (i * 5) % int(steps);  // deliberately not the sample's index
+        const int r = 3 * std::clamp(97 + 36 * phase - 4 * x, 0, 4);
+        const int b = 2 * std::clamp(387 - 28 * phase - 4 * y, 0, 4);
+        red += (2 * i + 1) * r * (16 - b);
+        blue += (2 * i + 1) * b * 16;
+      }
+      const float scale = 1.0f / float(256 * steps * steps);
+      return std::array<float, 4>{red * scale, 1 - (red + blue) * scale, blue * scale, 1};
+    };
+    std::vector<std::uint8_t> control;
+    for (const std::string mode : {"private", "reuse", "stream", "fused"}) {
+      const bool fused = mode == "fused";
+      Run r = run("shutter." + std::to_string(steps) + "." + mode, graph,
+                  {{"unfused", !fused}, {"lists_per_frame", 4}, {"stream_steps", mode == "stream"}});
+      r.shutter_steps = steps;
+      r.reuse_scratch = mode != "private";
+      SCOPED_TRACE(r.name);
+      const Outcome o = go(ex, r);
+      ASSERT_TRUE(o.error.empty());
+      EXPECT_EQ(o.own_textures, fused ? 0u : (base.reuse_scratch && mode != "private") ? 1u : steps);
+      EXPECT_EQ(o.count(".resolve"), fused ? 0u : steps);
+      if (fused) {
+        EXPECT_EQ(o.chains, std::vector<std::string>{steps == 1 ? "g.fuse.shutter" : "g.fold.shutter"});
+        EXPECT_EQ(o.count(steps == 1 ? ".singleton" : ".fold"), 1u);
+      } else {
+        EXPECT_TRUE(o.chains.empty());
+      }
+      const auto* bytes = picture(o, r.name);
+      ASSERT_NE(bytes, nullptr);
+      if (captures) captures->push_back(*bytes);
+      if (!ex.kernels) continue;
+      if (mode == "private") {
+        control = *bytes;
+        EXPECT_EQ(picture_differs(control, reference), 0u) << first_against(control, reference);
+      } else {
+        EXPECT_EQ(differing(control, *bytes), 0u) << "shutter bytes changed";
+      }
+    }
+  }
+}
+
 void fusion_arm(const Exec& ex) {
   const Outcomes o = go_all(ex, fusion_runs());
   // The source's integers against the CPU's.
@@ -773,13 +835,34 @@ std::vector<Run> acceptance_runs() {
   return out;
 }
 
-std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor) {
+std::vector<Run> coverage_runs() {
+  std::vector<Run> out;
+  for (const Chain& ch : chains())
+    for (const std::string* kind : {&ch.hw8, &ch.hw16})
+      if (!kind->empty()) out.push_back(run("coverage." + *kind, whole_chain_graph(ch, *kind, 1)));
+  return out;
+}
+
+std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::string& executor, bool required) {
   std::map<std::string, bool> equal;
   const Outcomes o = go_all(ex, pointwise_runs());
   for (const Chain& alone : pointwise_alone()) {
     const std::string n = "coverage." + alone.links[0];
     equal[n] = false;
     const Outcome& r = at(o, n);
+    if (!required) {
+      const auto* b = r.error.empty() ? r.find(RootKind::Output) : nullptr;
+      if (!b || !ex.kernels || b->size() != kPictureBytes) continue;
+      const std::vector<std::array<float, 8>> p = chain_params(alone, 1);
+      bool eq = true;
+      for (std::uint32_t y = 0; eq && y < kH; ++y)
+        for (std::uint32_t x = 0; eq && x < kW; ++x) {
+          const std::array<float, 4> g = texel(*b, x, y), w = chain_texel(alone, p, x, y, 1);
+          eq = std::memcmp(g.data(), w.data(), 16) == 0;
+        }
+      equal[n] = eq;
+      continue;
+    }
     EXPECT_EQ(r.error, "") << executor << ", " << n << ": the run did not complete";
     EXPECT_NE(std::find(r.kinds.begin(), r.kinds.end(), alone.links[0]), r.kinds.end())
         << executor << ", " << n << ": " << alone.links[0] << " was not dispatched";
@@ -818,6 +901,7 @@ std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
     if (!picture(o, r.name)) continue;
     for (const Capture& c : o.captures) out.push_back(c.bytes);
   }
+  shutter_arm(ex, &out);
   return out;
 }
 

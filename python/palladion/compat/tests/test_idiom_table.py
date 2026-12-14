@@ -65,7 +65,7 @@ def test_the_diagnosed_methods_of_ad3():
     s = Scene()
     _raises(lambda: s.play(palladion.FadeIn(sq)), "scene.timeline = Sequential(")
     _raises(lambda: s.wait(1), "scene.timeline = Sequential(")
-    _raises(lambda: sq.add_updater(lambda m: m), "expression")
+    _raises(lambda: sq.get_updaters(), "expression")
     _raises(lambda: palladion.always_redraw(lambda: sq), "tracker.value")
     _raises(lambda: sq.generate_target(), "mob.animate")
     _raises(lambda: sq.save_state(), "mob.animate")
@@ -89,10 +89,10 @@ def test_a_diagnosed_name_is_absent_to_a_probe():
     import inspect
 
     sq = VMobject()
-    assert not hasattr(sq, "add_updater") and getattr(sq, "add_updater", 7) == 7
+    assert not hasattr(sq, "get_updaters") and getattr(sq, "get_updaters", 7) == 7
     with pytest.raises(AttributeError):
-        sq.add_updater
-    assert not hasattr(VMobject, "add_updater") and "add_updater" not in dir(VMobject)
+        sq.get_updaters
+    assert not hasattr(VMobject, "get_updaters") and "get_updaters" not in dir(VMobject)
     assert dict(inspect.getmembers(sq))["shift"] == sq.shift
     with pytest.raises(AttributeError, match="no attribute 'nothing_of_manims'"):
         sq.nothing_of_manims

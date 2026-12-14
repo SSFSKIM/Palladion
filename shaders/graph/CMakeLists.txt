@@ -11,7 +11,8 @@
 # replace).
 pld_gpu_shader_library(pld_graph_shaders NAMESPACE palladion::graph::shaders NO_CONTRACT
   SOURCES ops.slang fused.slang kinds.slang pkg_texel.slang pkg_texel_h16.slang pkg_effect.slang pkg_grain.slang
-          pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang run_ops.slang)
+          pkg_filter.slang effect_encode.slang grain_encode.slang cost.slang unorm8_check.slang shutter.slang
+          run_ops.slang)
 
 # The unpinned build of the same fused kernels, test-only and in no graph: graph-cost's pin pair (what the pin costs) and
 # the build-time reading's own control (pld_graph_pin_test: the reading sees the marks missing and Metal contracting).
@@ -32,3 +33,28 @@ pld_gpu_shader_library(pld_graph_hw_shaders NAMESPACE palladion::graph::hw NO_CO
 pld_gpu_shader_library(pld_graph_probe_shaders NAMESPACE palladion::graph::probe NO_CONTRACT
   SOURCES probe.slang store_probe.slang)
 pld_gpu_shader_library(pld_graph_probe_free_shaders NAMESPACE palladion::graph::probe_free SOURCES probe.slang)
+
+# graph-cost's salted copy of the warmed class (the twelve modules graph-check's registry declares pipelines from), in
+# no graph and in nothing graph-check runs: cost_salt.py copies this directory into the build and rewrites the copy's
+# compute entries to pass their thread position through costSalted, whose sentinel the cost case replaces at load
+# with each arm's salt (cpp/graph/check/salt.h), so every arm compiles code no cache has held. The shipped modules
+# above are built from the unchanged sources.
+set(_pld_graph_salted kinds ops fused fused_hw8 fused_hw16 pkg_texel pkg_texel_h16 pkg_effect pkg_grain pkg_filter
+    effect_encode grain_encode)
+set(_pld_graph_salt_dir "${CMAKE_CURRENT_BINARY_DIR}/cost_salt")
+file(GLOB_RECURSE _pld_graph_slang CONFIGURE_DEPENDS "${CMAKE_CURRENT_SOURCE_DIR}/*.slang")
+set(_pld_graph_salt_outputs "${_pld_graph_salt_dir}/cost_salt.slang")
+foreach(f IN LISTS _pld_graph_slang)
+  file(RELATIVE_PATH rel "${CMAKE_CURRENT_SOURCE_DIR}" "${f}")
+  list(APPEND _pld_graph_salt_outputs "${_pld_graph_salt_dir}/${rel}")
+endforeach()
+add_custom_command(OUTPUT ${_pld_graph_salt_outputs}
+  COMMAND "${PLD_PYTHON}" "${CMAKE_CURRENT_SOURCE_DIR}/cost_salt.py" --src "${CMAKE_CURRENT_SOURCE_DIR}"
+          --out "${_pld_graph_salt_dir}" ${_pld_graph_salted}
+  DEPENDS ${_pld_graph_slang} "${CMAKE_CURRENT_SOURCE_DIR}/cost_salt.py"
+  COMMENT "cost_salt.py: graph-cost's salted copy of the warmed class"
+  VERBATIM)
+list(TRANSFORM _pld_graph_salted PREPEND "${_pld_graph_salt_dir}/" OUTPUT_VARIABLE _pld_graph_salted_sources)
+list(TRANSFORM _pld_graph_salted_sources APPEND ".slang")
+pld_gpu_shader_library(pld_graph_cost_salt_shaders NAMESPACE palladion::graph::cost_salt NO_CONTRACT
+  SOURCES ${_pld_graph_salted_sources})

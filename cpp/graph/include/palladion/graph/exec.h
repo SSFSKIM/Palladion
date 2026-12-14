@@ -111,7 +111,7 @@ struct NodeShape {
   std::vector<std::vector<InputShape>> inputs;       // per port, per element
   ProductType type;
   bool ids = false;         // its ids port is demanded (its main port always is)
-  std::uint32_t steps = 1;  // the longest list port's length, at least 1: the count of the Step axis
+  std::uint32_t steps = 1;  // Step axis: longest list, at least 1; a composite spans the preset shutter
   /// A shape parameter by name, or null.
   const Value* param(std::string_view name) const;
   bool operator==(const NodeShape&) const = default;
@@ -418,7 +418,7 @@ struct PortForms {
 /// chose those groups. Nothing is composed at run time; a fused form is compiled with the engine or a package.
 struct ChainLink {
   std::string kind, group;
-  std::uint32_t port = 0;  // links after the first: the single port that reads the previous link's main
+  std::uint32_t port = 0;  // links after the first: port reading the previous main (list: one step or reduction)
   bool operator==(const ChainLink&) const = default;
 };
 struct FusedForm {
@@ -427,6 +427,11 @@ struct FusedForm {
   std::vector<gpu::DeviceClass> classes;
   bool ids = false;  // writes the ids port of each link that has one, when it is demanded
   Executable exec;
+  /// Nonzero: an ordered reduction, not a chain. Two declarations (producer, consumer);
+  /// the port is the consumer's same-frame list. Only this exact arity (>=2) matches.
+  /// All callbacks see one link per producer in list order, then the consumer. Every
+  /// producer must be elidable; otherwise the ordinary stored lowering runs.
+  std::uint32_t reduction_steps = 0;
   bool runs_on(gpu::DeviceClass c) const;
 };
 

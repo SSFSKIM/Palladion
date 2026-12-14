@@ -255,6 +255,78 @@ std::size_t step_index(std::uint32_t node, EvalStep::Kind kind, S::PropertyId pr
   }
 }
 
+std::optional<std::string> read_entry_invalid(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel,
+                                              S::PropertyId property, std::uint32_t component, std::uint32_t frame) {
+  const std::uint32_t nodes = comp.nodes() ? comp.nodes()->size() : 0;
+  if (node >= nodes) return "node " + std::to_string(node) + " does not exist";
+  if (channel > S::ReadChannel::MAX) return "an unknown channel";
+  if (property > S::PropertyId::MAX) return "an unknown property";
+  if (channel != S::ReadChannel::Property && property != S::PropertyId::Translation)
+    return "only a Property read names a property (Translation otherwise)";
+  const std::uint32_t n = read_components(channel, property);
+  if (component >= n) return "component " + std::to_string(component) + " of " + std::to_string(n);
+  if (frame == kWorldFrame) return std::nullopt;
+  const std::string at =
+      frame < nodes ? node_name(comp, frame) : "node " + std::to_string(frame) + ", which does not exist";
+  if (channel == S::ReadChannel::Property)
+    return "a Property read of " + node_name(comp, node) + " names a frame (" + at +
+           "); only a World or box read answers in a frame";
+  // Parents precede children (checked before a read is): the walk ends.
+  for (std::int32_t m = std::int32_t(node); m >= 0; m = comp.nodes()->Get(std::uint32_t(m))->parent())
+    if (std::uint32_t(m) == frame) return std::nullopt;
+  return "its frame (" + at + ") is not " + node_name(comp, node) + " or an ancestor of it";
+}
+
+std::vector<std::size_t> read_dependencies(const S::Composition& comp, std::uint32_t node, S::ReadChannel channel,
+                                           S::PropertyId property, std::uint32_t frame,
+                                           std::span<const std::vector<std::uint32_t>> children,
+                                           std::span<const char> unplaced) {
+  using K = EvalStep::Kind;
+  std::vector<std::size_t> out;
+  auto parent_of = [&](std::uint32_t m) { return comp.nodes()->Get(m)->parent(); };
+  // What a node's local transform is made of (scene.cpp local_of): its transform
+  // properties, and a Glyph's Choice, whose item's placement is in it.
+  auto local_props = [&](std::uint32_t m) {
+    for (S::PropertyId p : kTransformProps) out.push_back(step_index(m, K::Property, p));
+    if (is_glyph(*comp.nodes()->Get(m))) out.push_back(step_index(m, K::Property, S::PropertyId::Choice));
+  };
+  // What R(m) of a read in a frame is made of: the local transforms of each node from
+  // `m` up to below `frame` (scene.cpp relative), and no transform step.
+  auto in_frame = [&](std::uint32_t m0) {
+    for (std::int32_t m = std::int32_t(m0); std::uint32_t(m) != frame; m = parent_of(std::uint32_t(m)))
+      local_props(std::uint32_t(m));
+  };
+  switch (channel) {
+    case S::ReadChannel::Property:
+      out = {step_index(node, K::Property, property)};
+      // A morph's style with its progress: a walk that follows a tracked property's reads
+      // only (captures.cpp) then still runs the progress first.
+      if (morph_style(*comp.nodes()->Get(node), property))
+        out.push_back(step_index(node, K::Property, S::PropertyId::MorphProgress));
+      break;
+    case S::ReadChannel::World:
+      if (frame == kWorldFrame)
+        out = {step_index(node, K::Transform)};
+      else
+        in_frame(node);
+      break;
+    default: {
+      std::vector<std::uint32_t> sub;
+      subtree(node, children, sub);
+      for (std::uint32_t m : sub) out.push_back(step_index(m, K::Geometry));  // each after its transform, but unplaced
+      if (frame == kWorldFrame) {
+        for (std::uint32_t m : sub)
+          if (!unplaced.empty() && unplaced[m]) out.push_back(step_index(m, K::Transform));
+      } else {
+        for (std::uint32_t m : sub)  // R(m): the locals below the frame, the frame's own not
+          if (m != frame) local_props(m);
+        if (node != frame) in_frame(std::uint32_t(parent_of(node)));
+      }
+    }
+  }
+  return out;
+}
+
 std::uint32_t read_components(S::ReadChannel channel, S::PropertyId property) {
   switch (channel) {
     case S::ReadChannel::Property: {
@@ -320,7 +392,7 @@ namespace {
 /// sampling stretch above it and a warp's captured transform. facts_through_reads and read_sources
 /// both walk it, so a diagnostic names what the binding times found.
 template <class Value, class Geometry, class Placed>
-void each_source(const S::Composition& comp, const S::Read& e, std::span<const std::vector<std::uint32_t>> children,
+void each_source(const S::Composition& comp, const ReadAt& e, std::span<const std::vector<std::uint32_t>> children,
                  std::span<const std::uint32_t> warped, Value&& value, Geometry&& geometry, Placed&& placed) {
   const auto* nodes = comp.nodes();
   const auto of_property = [&](std::uint32_t node, S::PropertyId p) {
@@ -336,16 +408,16 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
       placed(std::uint32_t(m));
     }
   };
-  switch (e.channel()) {
+  switch (e.channel) {
     case S::ReadChannel::Property:
-      of_property(e.node(), e.property());
+      of_property(e.node, e.property);
       return;
     case S::ReadChannel::World:
-      of_world(e.node(), e.frame());
+      of_world(e.node, e.frame);
       return;
     default: {
       std::vector<std::uint32_t> sub;
-      subtree(e.node(), children, sub);
+      subtree(e.node, children, sub);
       bool curve = false;
       for (std::uint32_t m : sub) {
         for (S::PropertyId p : kGeometryProps) of_property(m, p);
@@ -353,7 +425,7 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
         // only with its placement, which a read in its own frame leaves out).
         if (is_glyph(*nodes->Get(m))) of_property(m, S::PropertyId::Choice);
         geometry(m);
-        of_world(m, e.frame());
+        of_world(m, e.frame);
         curve = curve || is_curve(*nodes->Get(m));
         // A warp's points went through the transform into its embedding it captured
         // (a curve's too: that placement is not its sampling's linear part).
@@ -361,8 +433,8 @@ void each_source(const S::Composition& comp, const S::Read& e, std::span<const s
       }
       // A curve's points in a frame follow the linear part above it too (a Glyph's is
       // its chosen item's, glyph_nodes.h).
-      if (curve && e.frame() != kWorldFrame)
-        for (std::int32_t m = std::int32_t(e.frame()); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
+      if (curve && e.frame != kWorldFrame)
+        for (std::int32_t m = std::int32_t(e.frame); m >= 0; m = nodes->Get(std::uint32_t(m))->parent()) {
           for (S::PropertyId p : kLinearProps) of_property(std::uint32_t(m), p);
           if (is_glyph(*nodes->Get(std::uint32_t(m)))) of_property(std::uint32_t(m), S::PropertyId::Choice);
         }
@@ -378,10 +450,54 @@ std::vector<ReadSource> read_sources(const S::Composition& comp, std::uint32_t r
   const auto children = children_of(comp);
   const std::vector<std::uint32_t> warped = warp_frames(comp);
   each_source(
-      comp, *comp.reads()->Get(read), children, warped,
+      comp, ReadAt::of(*comp.reads()->Get(read)), children, warped,
       [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
       [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
   return out;
+}
+
+std::vector<ReadSource> read_sources(const S::Composition& comp, const ReadAt& read) {
+  std::vector<ReadSource> out;
+  if (!comp.nodes() || read.node >= comp.nodes()->size()) return out;
+  const auto children = children_of(comp);
+  const std::vector<std::uint32_t> warped = warp_frames(comp);
+  each_source(
+      comp, read, children, warped, [&](std::uint32_t node, S::PropertyId p) { out.push_back({node, p}); },
+      [&](std::uint32_t node) { out.push_back({node, std::nullopt}); }, [](std::uint32_t) {});
+  return out;
+}
+
+struct ReadInputs::Impl {
+  const S::Composition* comp = nullptr;
+  std::unique_ptr<Roots> roots;
+  std::vector<std::vector<std::uint32_t>> children;
+  std::vector<std::uint32_t> warped;
+  std::vector<NodeFacts> facts;
+};
+
+ReadInputs::ReadInputs(const S::ScenePackage& pkg, std::vector<NodeFacts> facts) : impl_(std::make_unique<Impl>()) {
+  impl_->comp = pkg.composition();
+  if (!impl_->comp) return;
+  impl_->roots = std::make_unique<Roots>(*impl_->comp);
+  impl_->children = children_of(*impl_->comp);
+  impl_->warped = warp_frames(*impl_->comp);
+  impl_->facts = std::move(facts);
+}
+ReadInputs::~ReadInputs() = default;
+
+bool ReadInputs::carries(const ReadAt& read) const {
+  const Impl& m = *impl_;
+  if (!m.comp || !m.comp->nodes() || read.node >= m.comp->nodes()->size()) return false;
+  // facts_through_reads' taint of a read, its input half: what its sources' expressions carry,
+  // those facts already carrying their own reads' (a placement or a track moves only time).
+  bool input = false;
+  auto of_roots = [&](std::span<const std::uint32_t> rs) {
+    for (std::uint32_t o : rs) input = input || (o < m.facts.size() && m.facts[o].has_runtime_input);
+  };
+  each_source(
+      *m.comp, read, m.children, m.warped, [&](std::uint32_t node, S::PropertyId p) { of_roots(m.roots->of(node, p)); },
+      [&](std::uint32_t node) { of_roots(m.roots->of_geometry(node)); }, [](std::uint32_t) {});
+  return input;
 }
 
 std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage& pkg, const Graph& graph,
@@ -404,25 +520,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
   }
   for (std::uint32_t r = 0; r < count; ++r) {
     const S::Read& e = *reads->Get(r);
-    const std::string at = "Composition.reads[" + std::to_string(r) + "]";
-    if (e.node() >= nodes) return invalid(at + ": node " + std::to_string(e.node()) + " does not exist");
-    if (e.channel() > S::ReadChannel::MAX) return invalid(at + ": an unknown channel");
-    if (e.channel() != S::ReadChannel::Property && e.property() != S::PropertyId::Translation)
-      return invalid(at + ": only a Property read names a property (Translation otherwise)");
-    const std::uint32_t n = read_components(e.channel(), e.property());
-    if (e.component() >= n)
-      return invalid(at + ": component " + std::to_string(e.component()) + " of " + std::to_string(n));
-    if (e.frame() == kWorldFrame) continue;
-    const std::string frame = e.frame() < nodes ? node_name(*comp, e.frame())
-                                                : "node " + std::to_string(e.frame()) + ", which does not exist";
-    if (e.channel() == S::ReadChannel::Property)
-      return invalid(at + ": a Property read of " + node_name(*comp, e.node()) + " names a frame (" + frame +
-                     "); only a World or box read answers in a frame");
-    bool ancestor = false;  // parents precede children (checked above): the walk ends
-    for (std::int32_t m = std::int32_t(e.node()); m >= 0 && !ancestor; m = comp->nodes()->Get(std::uint32_t(m))->parent())
-      ancestor = std::uint32_t(m) == e.frame();
-    if (!ancestor)
-      return invalid(at + ": its frame (" + frame + ") is not " + node_name(*comp, e.node()) + " or an ancestor of it");
+    if (auto why = read_entry_invalid(*comp, e.node(), e.channel(), e.property(), e.component(), e.frame()))
+      return invalid("Composition.reads[" + std::to_string(r) + "]: " + *why);
   }
   for (std::uint32_t i = 0; i < graph.nodes.size(); ++i)
     if (graph.nodes[i].op == ExprOp::Read && graph.nodes[i].index >= count)
@@ -489,7 +588,8 @@ std::optional<std::vector<NodeFacts>> facts_through_reads(const S::ScenePackage&
     for (std::uint32_t r = 0; r < count; ++r) {
       Taint t;
       each_source(
-          *comp, *reads->Get(r), children, warped, [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
+          *comp, ReadAt::of(*reads->Get(r)), children, warped,
+          [&](std::uint32_t node, S::PropertyId p) { of_own(node, p, t); },
           [&](std::uint32_t node) {
             of_roots(roots.of_geometry(node), t);
             // A StepTrail's range moves with time over its clips (trail.h), with no expression of its own.
@@ -528,7 +628,15 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (const S::Track* tr : *tracks) warps = warps || tr->property() == S::PropertyId::Geometry;
   bool morphs = false;  // a Morph path: its style steps come after its progress's, a later property
   for (std::uint32_t i = 0; i < count && !morphs; ++i) morphs = is_morph(*comp->nodes()->Get(i));
-  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs) {  // node by node, as without reads
+  // An external StepClip (step_bake.h): the stage asks for reads the package does not
+  // declare, through the steps' dependencies (read_dependencies).
+  bool external = false;
+  if (const auto* tracks = comp ? comp->tracks() : nullptr)
+    for (const S::Track* tr : *tracks)
+      for (std::uint32_t c = 0; tr->clips() && c < tr->clips()->size() && !external; ++c)
+        if (const auto* st = tr->clips()->Get(c)->content_as_StepClip())
+          external = st->source() != S::StepSource::Traced;
+  if ((reads == nullptr || reads->size() == 0) && !warps && !morphs && !external) {  // node by node, as without reads
     out.order = std::move(natural);
     return out;
   }
@@ -556,7 +664,6 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
   auto geometry = [](std::uint32_t node) { return std::size_t(node) * kStepsPerNode + kProps + 2; };
   std::vector<std::vector<std::uint32_t>> deps(steps);
   std::vector<std::vector<std::size_t>> read_deps(read_count);
-  auto parent_of = [&](std::uint32_t node) { return comp->nodes()->Get(node)->parent(); };
   // The nodes under a box read in a frame whose geometry steps need not wait for their
   // transforms: their points do not follow their current placement (not a curve; a
   // warp's capture waits for its own, warp_waits).
@@ -569,48 +676,9 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
     for (std::uint32_t m : sub) out.unplaced[m] = !is_curve(*comp->nodes()->Get(m));
   }
   auto unplaced = [&](std::uint32_t node) { return !out.unplaced.empty() && out.unplaced[node]; };
-  // What a node's local transform is made of (scene.cpp local_of): its transform
-  // properties, and a Glyph's Choice, whose item's placement is in it.
-  auto local_props = [&](std::uint32_t m, std::vector<std::size_t>& into) {
-    for (S::PropertyId p : kTransformProps) into.push_back(prop(m, p));
-    if (is_glyph(*comp->nodes()->Get(m))) into.push_back(prop(m, S::PropertyId::Choice));
-  };
-  // What R(m) of a read in a frame is made of: the local transforms of each node from
-  // `node` up to below `frame` (scene.cpp relative), and no transform step.
-  auto in_frame = [&](std::uint32_t node, std::uint32_t frame, std::vector<std::size_t>& into) {
-    for (std::int32_t m = std::int32_t(node); std::uint32_t(m) != frame; m = parent_of(std::uint32_t(m)))
-      local_props(std::uint32_t(m), into);
-  };
   for (std::uint32_t r = 0; r < read_count; ++r) {
     const S::Read& e = *reads->Get(r);
-    switch (e.channel()) {
-      case S::ReadChannel::Property:
-        read_deps[r] = {prop(e.node(), e.property())};
-        // A morph's style with its progress: a walk that follows a tracked property's reads
-        // only (captures.cpp) then still runs the progress first.
-        if (morph_style(*comp->nodes()->Get(e.node()), e.property()))
-          read_deps[r].push_back(prop(e.node(), S::PropertyId::MorphProgress));
-        break;
-      case S::ReadChannel::World:
-        if (e.frame() == kWorldFrame)
-          read_deps[r] = {transform(e.node())};
-        else
-          in_frame(e.node(), e.frame(), read_deps[r]);
-        break;
-      default: {
-        std::vector<std::uint32_t> sub;
-        subtree(e.node(), children, sub);
-        for (std::uint32_t m : sub) read_deps[r].push_back(geometry(m));  // each after its transform, but unplaced
-        if (e.frame() == kWorldFrame) {
-          for (std::uint32_t m : sub)
-            if (unplaced(m)) read_deps[r].push_back(transform(m));
-        } else {
-          for (std::uint32_t m : sub)  // R(m): the locals below the frame, the frame's own not
-            if (m != e.frame()) local_props(m, read_deps[r]);
-          if (e.node() != e.frame()) in_frame(std::uint32_t(parent_of(e.node())), e.frame(), read_deps[r]);
-        }
-      }
-    }
+    read_deps[r] = read_dependencies(*comp, e.node(), e.channel(), e.property(), e.frame(), children, out.unplaced);
   }
   for (std::uint32_t i = 0; i < count; ++i) {
     for (S::PropertyId p : kTransformProps) deps[transform(i)].push_back(std::uint32_t(prop(i, p)));
@@ -688,9 +756,10 @@ std::optional<ReadGraph> read_graph(const S::ScenePackage& pkg, const Graph& gra
       if (placed[i] == kWorldFrame) {
         out.warp_waits[i].push_back(out.position[transform(i)]);
       } else {
-        std::vector<std::size_t> into;
-        in_frame(i, placed[i], into);
-        for (std::size_t dep : into) out.warp_waits[i].push_back(out.position[dep]);
+        // R(i) in its frame: what a World read of it there waits for.
+        for (std::size_t dep :
+             read_dependencies(*comp, i, S::ReadChannel::World, S::PropertyId::Translation, placed[i], children, {}))
+          out.warp_waits[i].push_back(out.position[dep]);
       }
     }
     return out;

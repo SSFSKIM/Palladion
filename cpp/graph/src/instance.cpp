@@ -154,6 +154,92 @@ struct Pending {
   std::string label;
 };
 
+// Colour lifetimes only after pass order is fixed. Reuse one slot, not two
+// bindings to the same memory: N2 sees the WAR/WAW edges even across lists.
+// A temporary starting with a read or part write stays separate so a previous
+// lifetime can never mask an L5 initialization error.
+void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
+  auto& g = u.graph;
+  const auto candidate = [&](std::uint32_t s) {
+    const auto& d = g.slots[s];
+    return u.slots[s].role == SlotSite::Role::Own && d.own == gpu::Ownership::FrameLocal &&
+           !d.kept && !d.carried && d.memory == gpu::Memory::Scratch && !(d.texture.usage & gpu::kTexTransient);
+  };
+  unsigned count = 0;
+  for (std::uint32_t s = 0; s < g.slots.size() && count < 2; ++s) count += candidate(s);
+  if (count < 2) return;
+
+  using Id = std::uint32_t;
+  const auto descriptor = [&](Id s) {
+    const auto& d = g.slots[s];
+    const auto& t = d.texture;
+    return std::tuple(d.kind, d.bytes, t.format, t.width, t.height, t.layers, t.levels, t.samples, t.usage);
+  };
+  std::map<decltype(descriptor(0)), std::vector<Id>> free;
+  std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
+  // A bump header is identified by (slot, offset) for the whole recording,
+  // not just until its last use. Bumps require a ReadWrite byte use; isolate
+  // all such slots until a fragment distinguishes headers from other updates.
+  std::vector<bool> isolated(g.slots.size());
+  for (Id s = 0; s < g.slots.size(); ++s) physical[s] = s;
+  for (Id i = 0; i < g.uses.size(); ++i) {
+    const Id s = g.uses[i].slot;
+    if (first[s] == kNone) first[s] = i;
+    last[s] = i;
+    const auto& use = g.uses[i];
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite) isolated[s] = true;
+    // #343: until Vulkan widens transfer-only sources, do not introduce a write
+    // after a copy read. The copy need not be the last of several independent readers.
+    if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
+      isolated[s] = true;
+  }
+  bool changed = false;
+  for (const auto& pass : g.passes) {
+    const Id end = pass.firstUse + pass.useCount;
+    for (Id i = pass.firstUse; i < end; ++i) {
+      const Id s = g.uses[i].slot;
+      if (first[s] != i || isolated[s] || !candidate(s) || g.uses[i].access != gpu::Access::Write || u.parts[i].parts) continue;
+      auto& pool = free[descriptor(s)];
+      if (pool.empty()) continue;
+      physical[s] = pool.back();
+      pool.pop_back();
+      u.slots[physical[s]].last_segment = u.slots[s].last_segment;
+      u.labels.slots[physical[s]] += " | " + u.labels.slots[s];
+      changed = true;
+    }
+    // Release after all assignments: even the last read and first write within
+    // one pass overlap.
+    for (Id i = pass.firstUse; i < end; ++i) {
+      const Id s = g.uses[i].slot;
+      if (last[s] == i && !isolated[s] && candidate(s)) free[descriptor(s)].push_back(physical[s]);
+    }
+  }
+  if (!changed) return;
+
+  // A physical slot retains its first user's key and all its diagnostic names. The
+  // program's slot order can differ from first-use order, so remap in two passes.
+  std::vector<Id> compact(g.slots.size());
+  Id n = 0;
+  for (Id s = 0; s < g.slots.size(); ++s) {
+    if (s != physical[s]) continue;
+    compact[s] = n;
+    if (n != s) {
+      g.slots[n] = g.slots[s];
+      u.slots[n] = u.slots[s];
+      u.bindings.slots[n] = std::move(u.bindings.slots[s]);
+      u.labels.slots[n] = std::move(u.labels.slots[s]);
+    }
+    ++n;
+  }
+  g.slots.resize(n);
+  u.slots.resize(n);
+  u.bindings.slots.resize(n);
+  u.labels.slots.resize(n);
+  for (auto& use : g.uses) use.slot = compact[physical[use.slot]];
+  for (auto& j : u.judged)
+    for (auto& s : j.readbacks) s = compact[s];
+}
+
 class Build {
  public:
   Build(const InstanceContext& c, const Carry* carry) : ctx_(c), carry_(carry) {}
@@ -1335,6 +1421,19 @@ class Build {
           late[j] |= late[p];
         }
       }
+      // Within each precedence class, consume a ready step before starting
+      // more producers. The accumulator's ReadWrite edges serialize the sum.
+      if (P.context.tuning_value("stream_steps")) {
+        for (std::size_t i = 0; i < n; ++i) {
+          const auto& f = *I_.works[work_of_pass[i]].fragment;
+          const auto& pt = f.passes[prog[i].site.tmpl];
+          // Never open a judged fold ahead of a later step's judged producer:
+          // the producer's boundary could split the fold's readback.
+          const bool fold = f.judged.empty() && pt.repeat == Axis::Step &&
+                            std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
+          late[i] = 2 * late[i] + !fold;
+        }
+      }
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
       const bool apple = cls_ == gpu::DeviceClass::AppleTile;
       // A judged work, once started, finishes writing its judged readbacks before another judged work's pass is taken,
@@ -1562,12 +1661,13 @@ class Build {
                " capacities, past the " + std::to_string(kMaxCapacitiesPerSegment) +
                " a verdict holds without allocating (kMaxCapacitiesPerSegment)";
     }
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_);
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
     u.reservation.stream = 0;
     std::set<gpu::Surface*> bound;
-    for (std::uint32_t s = 0; s < a.slots.size(); ++s) {
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
       const gpu::SlotDecl& d = g.slots[s];
       if (d.own == gpu::Ownership::FrameLocal && !d.carried && d.kind == gpu::SlotKind::Bytes && d.memory == gpu::Memory::Stream)
         u.reservation.stream += align256(u.slots[s].reserve);

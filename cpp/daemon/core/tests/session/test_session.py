@@ -9,8 +9,12 @@ process's exit); where time must pass (a clock under test), the test waits a mar
 
 from __future__ import annotations
 
+import fcntl
 import os
 import signal
+import struct
+import sys
+import termios
 import threading
 import time
 from pathlib import Path
@@ -264,7 +268,15 @@ def test_session_old_turn_cannot_advance(rt):
 def test_session_turn_before_its_grant_is_flushed(rt):
     """Session.OldTurnCannotAdvance, a turn formed before its grant's frame was all written: a
     builder that has read only the front of a large Call (its grant among the bytes read) and
-    answers is refused by name, since nothing it formed can follow the whole call."""
+    answers is refused by name, since nothing it formed can follow the whole call.
+
+    The builder reads no more of the Call until the daemon has read its turn: another
+    connection's Welcome proves that, and the bytes still unwritten prove the Call was not all
+    written then. The proof rests on a property of the daemon's loop (Server::run in
+    cpp/daemon/core/src/server.cpp): each pass reads every connection its poll found readable,
+    the turn's among them, before it writes what that pass queued, the Welcome included. A loop
+    that wrote first would break this test by name. Draining the Call first would let a daemon whose reader ran
+    late finish writing it before reading the turn, which it then rightly accepts."""
     rt.started_daemon()
     raw = Raw(rt)
     raw.submit(1, "test.session", script("timeout_ms 600000", "call @4194304"))
@@ -281,6 +293,11 @@ def test_session_turn_before_its_grant_is_flushed(rt):
     call.Init(t.Bytes, t.Pos)
     assert (call.Request(), call.Call()) == (1, 1) and call.Grant()
     raw.send(protocol.turn(1, 1, call.Grant(), writes()))
+    Raw(rt).sock.close()  # its Welcome: the daemon has read the turn
+    queued = bytearray(4)
+    fcntl.ioctl(raw.sock, termios.FIONREAD, queued)
+    held = len(raw.buf) + int.from_bytes(queued, sys.byteorder)
+    assert held < 8 + length, f"the whole Call ({8 + length} bytes) was written before the turn was read"
     whole = raw.recv()  # the rest of the Call, then the refusal
     assert isinstance(whole, protocol.Call) and whole.grant == call.Grant(), whole
     refused(raw, 1, "a turn before the daemon's frame granting it was all written")
@@ -356,6 +373,66 @@ def test_session_timeout_is_cumulative(rt):
     release.write_text("go")
     refused(raw, 1, "past the per-call timeout")
     staller.close()
+
+
+def padded_withdraw(request: int, pad: int) -> bytes:
+    """A valid Withdraw frame whose body carries `pad` bytes past its FlatBuffer (which a
+    verifier admits)."""
+    frame = protocol.withdraw(request)
+    length, kind = struct.unpack_from("<II", frame)
+    return struct.pack("<II", length + pad, kind) + frame[8:] + bytes(pad)
+
+
+def test_session_admits_only_its_turn_and_one_cancel_while_the_client_holds_the_turn(rt):
+    """Session.OnlyTurnsWhileGranted (C12's ruling on #2's first ship-with of #338): while a grant
+    is outstanding, the daemon admits from that connection only turns echoing it and the Withdraw
+    of the session's own request; any other frame is refused by name and ends that session's job
+    alone. The cancel is admitted once, and small: a second Withdraw, or one padded past a few
+    hundred bytes, is refused, so no stream of bytes can keep the socket from emptying and hide
+    the client's time from the per-call clock."""
+    pid = rt.started_daemon()
+
+    # A Withdraw of another request: refused by name, before the turn after it is served.
+    raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
+    raw.send(protocol.withdraw(7) + query(1, c1, 0, R1, A))
+    refused(raw, 1, "a Withdraw of request 7", "holds the turn")
+
+    # The session's own Withdraw (a cancel racing the job's start) is admitted, and the job goes
+    # on: the client's turn after it is served and the job answers as usual.
+    raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
+    raw.send(protocol.withdraw(1) + query(1, c1, 0, R1, A))
+    v = raw.recv()
+    assert isinstance(v, protocol.Value), v
+    raw.send(answer(1, v, writes(b"w")))
+    done = raw.recv()
+    assert isinstance(done, protocol.Result) and done.status == 0, done
+    assert transcript(done.payload)[0] == "call 1 answer 77 queries 1"
+
+    # A second Withdraw of its own request while it holds the turn: refused by name.
+    raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
+    raw.send(protocol.withdraw(1) + protocol.withdraw(1) + query(1, c1, 0, R1, A))
+    refused(raw, 1, "a second Withdraw of request 1", "holds the turn")
+
+    # A Withdraw of its own request padded to many reads: refused by name.
+    raw, c1 = session(rt, script("timeout_ms 60000", STATES, *serve_lines((R1, A)), "call 01"))
+    raw.send(padded_withdraw(1, 1 << 20) + query(1, c1, 0, R1, A))
+    refused(raw, 1, "a Withdraw of 1048", "holds the turn")
+
+    # Frames streamed to keep the socket busy while the client computes past its budget: the
+    # second ends the session, so the time cannot go uncharged.
+    raw, c1 = session(rt, script("timeout_ms 1000", STATES, *serve_lines((R1, A)), "call 01"))
+    stop = time.monotonic() + 1.5
+    try:
+        while time.monotonic() < stop:
+            raw.send(protocol.withdraw(1))
+    except (BrokenPipeError, ConnectionResetError):
+        pass
+    refused(raw, 1, "a second Withdraw of request 1")
+
+    # Each refusal ended only its own session: the same daemon serves the next one.
+    other = rt.client()
+    assert transcript(other.call("test.session", script("call 01"), deadline=60.0, on_call=answering()).payload)
+    assert other.pid == pid
 
 
 def test_session_late_wakeup_is_not_charged(rt):

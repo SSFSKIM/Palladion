@@ -45,6 +45,8 @@ from palladion.ir.schema_fb import ExprOp
 
 from .animation import _STAND_INS, Animation, Change, Hold, Item, Parallel, Sequential, TimePoint, Wait, played
 from .composition import AnimationGroup, Succession, _finish_of
+from .replacements import _ACTIVE as _REPLACEMENTS
+from .replacements import Replacements
 from . import owners
 from . import solve
 from .presence import PresenceMixin, _Event, _name
@@ -143,8 +145,10 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     (`Compiler.order_route` would be "windows")."""
     token = _STAND_INS.set({})  # one stand-in per wrapper for the whole compile (`played`)
     view = scene.__dict__.get("_view")  # the camera's view group, before any hook may make it (`view.py`)
+    replaced = None
     try:
         compiler = Compiler(scene, arm, for_build=for_build)
+        replaced = _REPLACEMENTS.set(compiler.replacements)  # presence's one answer per item (`replacements`)
         core = scene.core
         made = scene.__dict__.get("_view")  # as the indexing left it: a hook may have made or set it
         with core.compiling(also=compiler.outside() + ([made] if made is not None else [])):
@@ -159,6 +163,8 @@ def wire(scene, arm=None, *, for_build: bool = False) -> bytes:
     except _Rollback as done:
         return done.wire
     finally:
+        if replaced is not None:
+            _REPLACEMENTS.reset(replaced)
         scene._view = view  # a group made during the compile, its indexing included, goes with it
         _STAND_INS.reset(token)
 
@@ -191,6 +197,10 @@ class Compiler(PresenceMixin):
         self.stood: dict[int, Item] = {}  # a wrapper's id -> the stand-in played in its place (`played`)
         if self.root_item is not None:
             self._index(self.root_item, None, 0)
+        # Each item's replacements, resolved once for the compile and judged as the SDK's own
+        # or not (`replacements`): presence and the proof of the live reads of points read it.
+        self.replacements = Replacements(core=self.core)
+        self.replacements.admit([*self.items, *self.__dict__.get("_wrappers", ())])
         self.intervals: dict[int, T.Interval] = {}
         self.cues: dict[tuple, T.Cue] = {}
         self.brief: set[int] = set()  # intervals of a fixed length that rounds to no frames
@@ -543,6 +553,9 @@ class Compiler(PresenceMixin):
         self.extra_exprs: list = []  # expressions of the clips written, for the trackers they read
         if root is None:  # a still scene: what it reads must still be on it
             self._emit_base_warps()
+            from palladion.mobject import constant_points
+
+            constant_points.check(self)  # the live reads of points served as constant geometry (V3)
             self._settle_forms()
             self._check_conditioning()
             self.trackers()
@@ -609,6 +622,10 @@ class Compiler(PresenceMixin):
         self._check_stretches()
         self._check_tilts()
         self._hooks("_check")
+        self._check_following()
+        from palladion.mobject import constant_points
+
+        constant_points.check(self)  # the live reads of points served as constant geometry (V3)
         self._settle_forms()
         self._check_conditioning()
         self.presence_items: list = []
@@ -2810,6 +2827,15 @@ class Compiler(PresenceMixin):
             settle = getattr(h, "_settle_form", None)
             if settle is not None:
                 settle(self)
+
+    def _check_following(self) -> None:
+        """What the following numbers' slots refuse of the timeline, once every animation's
+        `_check` has run and `writers` is known (`tex.changing.check_following`: a slot
+        animated apart from its number, a per-glyph reveal a write of the value may
+        precede). Every compile asks it: the writer may be any animation, step or clip."""
+        from palladion.tex.changing import check_following
+
+        check_following(self)
 
     def _check_conditioning(self) -> None:
         """The scene's generated requests' conditioning frames against the timeline (anchors

@@ -13,6 +13,9 @@
 #include "corpus.h"
 #include "palladion/scene/bridge.h"
 #include "palladion/scene/hashes.h"
+#include "palladion/scene/leaf4.h"
+#include "palladion/scene/compose.h"
+#include "palladion/curve/stroke.h"
 #include "hand_glyphs.h"
 #include "view_group_scene.h"
 
@@ -357,7 +360,13 @@ std::vector<std::pair<std::string, std::unique_ptr<Built>>> rich() {
   return out;
 }
 
+/// Under the sanitizer the whole grid runs (every worker count, deal, memo setting and step count)
+/// with the self-check off: the sanitizer's value is in those paths, and each run still compares
+/// every frame with production's bytes. The self-check's walk over these fixtures, under the
+/// sanitizer, is TwoWorkersMakeTheSamePath32BytesForOneInput's (every frame at 8 steps on two
+/// threads); release runs the grid with it on.
 TEST(SceneGenerators, AnyNumberOfWorkersInAnyOrderGiveTheSameBytes) {
+  const SelfCheckAs check(modes_self_check());
   const std::uint32_t cores = std::max(2u, std::thread::hardware_concurrency());
   using O = VerifyMode::Order;
   using D = VerifyMode::Deal;
@@ -433,23 +442,25 @@ TEST(SceneGenerators, TwoWorkersMakeTheSamePath32BytesForOneInput) {
 
 // -- the resident slots under their control -----------------------------------------------------------
 
-/// L2's incremental path (the plan's Contracts, Hashes): 701 still paths (1,402 records, three
-/// groups), one in the middle blinking, so that a draw enters and leaves the middle of the list and
-/// every later group shifts, and one near the end whose colour moves in every frame, so that its
-/// group is hashed again in place. Each frame's overlay hash is the one made from scratch; a frame
-/// whose list keeps its pieces hashes again only the groups holding records written again, a frame
-/// where the blinker enters or leaves hashes every group; and every mode is the oracle's bytes, with the self-check comparing each
-/// incremental hash with one made from scratch.
+/// L2's incremental path (the plan's Contracts, Hashes): 2,101 still paths (4,202 records, three
+/// groups of 512 leaves of four), one in the middle blinking, so that a draw enters and leaves the
+/// middle of the list and every later group shifts, and one near the end whose colour moves in
+/// every frame, so that its group is hashed again in place. Each frame's overlay hash is the one
+/// made from scratch; a frame whose list keeps its pieces hashes again only the groups holding
+/// records written again, a frame where the blinker enters or leaves hashes every group from the
+/// blinker's on and not the first, which the common prefix holds (form A: D6); and every mode is
+/// the oracle's bytes, with the self-check comparing each incremental hash with one made from
+/// scratch.
 TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterGroup) {
   Package s;
   Spans span{s, {}};
   std::uint32_t late = 0;
-  for (int k = 0; k < 701; ++k) {
+  for (int k = 0; k < 2101; ++k) {
     const auto n = s.path(0, unit_square());
     styled(s, n);
     s.base(n, P::Translation, constant({(k % 40) * 0.2 - 4, (k / 40) * 0.2 - 2, 0}));
-    if (k == 300) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
-    if (k == 690) late = n;
+    if (k == 1100) s.base(n, P::Visible, expr({lt(sin(s.b.time() * 20.0), s.b.constant(0.0)).id}));
+    if (k == 2090) late = n;
   }
   s.tween(late, P::FillColor, span(0, 24), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
   span.finish(24);
@@ -465,17 +476,24 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
     const auto desc = w.describe(f, 1, d);
     ASSERT_TRUE(desc) << messages(d);
     const OverlayStep& step = *desc->overlay[0];
-    EXPECT_EQ(step.hash, overlay_step_hash(step.draws)) << "frame " << f;
+    EXPECT_EQ(step.list, overlay_list_hash(step.draws)) << "frame " << f;
+    EXPECT_EQ(step.hash, overlay_step_hash(step.header, step.list)) << "frame " << f;
     const std::uint64_t hashed = w.counts().overlay_groups_hashed - before.overlay_groups_hashed;
+    const std::uint64_t leaves = w.counts().overlay_leaves_hashed - before.overlay_leaves_hashed;
     const std::size_t size = step.draws.size();
-    ASSERT_GT(size, 1024u);
+    ASSERT_GT(size, 4096u);
     if (f > 0 && size == previous) {
       // The coloured path's group, and the blinker's while it shows (its paint step reads time, so
       // its records are written again in every frame).
-      EXPECT_EQ(hashed, size == 1402 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      EXPECT_EQ(hashed, size == 4202 ? 2u : 1u) << "frame " << f << ": the same pieces";
+      // Each of those groups keeps its leaves (Kept::leaves): only the leaf of each record
+      // written again is made, not its group's 512.
+      EXPECT_EQ(leaves, size == 4202 ? 2u : 1u) << "frame " << f << ": the same pieces";
       ++in_place;
     } else {
-      EXPECT_EQ(hashed, leaf_groups(size)) << "frame " << f;
+      // The blinker's records are draws 2200 and 2201, in the second group (of 2,048 records).
+      const std::size_t groups = leaf_groups(leaf4_count(size));
+      EXPECT_EQ(hashed, f == 0 ? groups : groups - 1) << "frame " << f;
       shifted += f > 0;
     }
     previous = size;
@@ -483,6 +501,475 @@ TEST(SceneGenerators, ADrawEnteringAndLeavingTheMiddleOfTheListShiftsEveryLaterG
   EXPECT_GT(in_place, 0u);
   EXPECT_GT(shifted, 0u) << "the blinker never entered or left";
   expect_same("draw-enters-the-middle", *b);
+}
+
+/// D18: an overlay step carries a header exactly when the composition has a view group: the
+/// group's world transform as a 2D affine and its inherited stroke scale, binary64, per shutter
+/// step. A still camera over a list that holds still (the resident overlay) and a panned one (a
+/// varying list) both carry it, and the panned header follows the tween's ends.
+TEST(SceneGenerators, AnOverlayStepCarriesTheViewGroupsTransformAndStrokeScale) {
+  for (bool pan : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto outer = s.group();
+    s.base(outer, P::StrokeScale, constant({0.75}));
+    const auto view = s.group(outer);
+    s.pkg->composition->view_group = view;
+    s.base(view, P::Scale, constant({1.5, 1.5, 1}));
+    s.base(view, P::StrokeScale, constant({0.5}));
+    if (pan)
+      s.tween(view, P::Translation, span(0, 12), constant({2, -1, 0}), constant({-3, 0.25, 0}));
+    else
+      s.base(view, P::Translation, constant({2, -1, 0}));
+    for (int k = 0; k < 3; ++k) {
+      const auto n = s.path(view, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k - 1.0, 0, 0}));
+    }
+    span.finish(12);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    for (std::int64_t f : {0, 11}) {
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << messages(d);
+      ASSERT_EQ(desc->overlay.size(), 1u);
+      const OverlayStep& step = *desc->overlay[0];
+      ASSERT_TRUE(step.header) << "frame " << f << (pan ? ", panned" : ", still");
+      const double tx = pan && f == 11 ? -3 : 2, ty = pan && f == 11 ? 0.25 : -1;
+      if (!pan || f == 0) {
+        EXPECT_EQ(step.header->transform, (Affine2d{1.5, 0, 0, 1.5, tx, ty})) << "frame " << f;
+      } else {  // the tween's last frame is at most one frame short of its end
+        EXPECT_NE(step.header->transform[4], 2.0);
+      }
+      EXPECT_EQ(step.header->stroke_scale, 0.75 * 0.5) << "frame " << f;
+      EXPECT_EQ(step.hash, overlay_step_hash(step.header, step.list));
+    }
+    expect_same(pan ? "header-panned" : "header-still", *b);
+  }
+  // No view group: no header.
+  Package s;
+  const auto n = s.path(0, unit_square());
+  styled(s, n);
+  s.t().root = s.frames(4);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto desc = w.describe(0, 1, d);
+  ASSERT_TRUE(desc) << messages(d);
+  EXPECT_FALSE(desc->overlay[0]->header);
+}
+
+/// A 2D camera as the SDK emits one (D18): the view group zooms (frames 2 to 10) and then pans
+/// (10 to 18), its stroke scale read live from its scale (python/palladion/timeline/view.py,
+/// stroke_scale_of), over fills and strokes directly under it and under a group of their own;
+/// optionally one node in view tweens its own transform throughout. A frame where only the camera
+/// moves writes no record, and its list hash is the previous frame's: the camera is the header's.
+/// What a record in view reads rewrites it: a node tweening its own transform is written again in
+/// every frame and nothing else is; a group below the view group moving rewrites its 12 children's
+/// records (24 draws); the view group's opacity moving rewrites every record (48 draws); a path in
+/// view whose points follow time is written again by its geometry step in every frame (2 draws).
+enum class Also { Nothing, OwnMove, InnerMove, GroupOpacity, TimePath };
+std::unique_ptr<Built> camera(Also also, std::uint32_t& mover) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(2, 8), constant({1, 1, 1}), constant({3, 3, 1}));
+  s.tween(view, P::Translation, span(10, 8), constant({0, 0, 0}), constant({-2, 1, 0}));
+  s.base(view, P::StrokeScale, expr({s.b.op(eval::ExprOp::Abs, read(s, view, C::Property, 0, P::Scale)).id}));
+  const auto inner = s.group(view);
+  s.base(inner, P::Translation, constant({0.5, -0.25, 0}));
+  s.base(inner, P::StrokeScale, constant({0.5}));
+  for (int k = 0; k < 24; ++k) {
+    const auto n = s.path(k % 2 ? inner : view, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({(k % 6) * 0.7 - 2, (k / 6) * 0.6 - 1, 0}));
+    if (k == 5) mover = n;
+  }
+  if (also == Also::OwnMove) s.tween(mover, P::Translation, span(0, 24), constant({-1, 1, 0}), constant({1, -1, 0}));
+  if (also == Also::InnerMove) s.tween(inner, P::Translation, span(0, 24), constant({0, 0, 0}), constant({1, 1, 0}));
+  if (also == Also::GroupOpacity) s.tween(view, P::Opacity, span(0, 24), constant({1}), constant({0.5}));
+  if (also == Also::TimePath) {  // a path in view whose points follow time: its geometry step runs every frame
+    const E v = time(s);
+    const E zero = s.b.constant(0), one = s.b.constant(1);
+    styled(s, s.expr_path(view, eval::test::path_verbs({V::MoveTo, V::LineTo, V::LineTo, V::Close}),
+                          {zero, zero, cos(v), zero, one, sin(v)}));
+  }
+  span.finish(24);
+  return build(s);
+}
+
+TEST(SceneGenerators, AFrameWhereOnlyTheCameraMovesWritesNoRecord) {
+  for (Also also : {Also::Nothing, Also::OwnMove, Also::InnerMove, Also::GroupOpacity, Also::TimePath}) {
+    std::uint32_t mover = 0;
+    const auto b = camera(also, mover);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    Worker w(o);
+    ir::Hash list;
+    for (std::int64_t f = 0; f < 24; ++f) {
+      const WorkerCounts before = w.counts();
+      const auto desc = w.describe(f, 1, d);
+      ASSERT_TRUE(desc) << messages(d);
+      const OverlayStep& step = *desc->overlay[0];
+      ASSERT_TRUE(step.header);
+      for (const Draw2* x : step.draws) EXPECT_EQ(x->place, Place::InView) << "frame " << f;
+      const std::uint64_t made = w.counts().records_made - before.records_made;
+      if (f > 0) {
+        const std::uint64_t want = also == Also::OwnMove || also == Also::TimePath ? 2
+                                   : also == Also::InnerMove                      ? 24
+                                   : also == Also::Nothing                        ? 0
+                                                                                  : 48;
+        EXPECT_EQ(made, want) << "frame " << f << ", case " << int(also);
+        if (also == Also::Nothing) EXPECT_EQ(step.list, list) << "frame " << f;
+      }
+      list = step.list;
+    }
+    expect_same("camera-" + std::to_string(int(also)), *b);
+  }
+}
+
+/// D18's second figure (view_form_counts) on the camera fixture: every square drawn in view is
+/// counted at each instant, a fill's six values and a stroke's six and its width; near the origin
+/// none takes another form of K5.d's decision under header times placement.
+TEST(SceneGenerators, TheSecondFigureCountsEachDrawInViewBothWays) {
+  for (Also also : {Also::Nothing, Also::InnerMove}) {
+    std::uint32_t mover = 0;
+    const auto b = camera(also, mover);
+    ASSERT_TRUE(b);
+    for (std::uint32_t steps : {1u, 8u}) {
+      ir::Diagnostics d;
+      const auto c = view_form_counts(b->file, steps, 0, -1, d);
+      ASSERT_TRUE(c) << messages(d);
+      EXPECT_EQ(c->frames, 24u);
+      EXPECT_EQ(c->instants, 24u * steps);
+      EXPECT_EQ(c->draws, 24u * c->instants);
+      EXPECT_EQ(c->values + c->not_finite, 13u * c->draws);
+      EXPECT_EQ(c->not_finite, 0u);
+      EXPECT_EQ(c->past_switch_world, 0u);
+      EXPECT_EQ(c->other_form, 0u);
+      // One node deep, the group's world times one placement is the world bit for bit; two deep, a
+      // translation's cancellation can leave a few ulps of its terms near zero.
+      if (also == Also::Nothing) EXPECT_EQ(c->values_differ, 0u);
+      EXPECT_LE(c->largest_ulps, 1u);
+      ::testing::Test::RecordProperty("view_forms_camera_" + std::to_string(int(also)) + "_s" + std::to_string(steps),
+                                      std::to_string(c->values_differ) + " of " + std::to_string(c->values) +
+                                          " values differ, " + std::to_string(c->values_at_zero) + " at zero");
+    }
+  }
+  ir::Diagnostics d;
+  Package none;  // no view group: nothing counted
+  styled(none, none.path(0, unit_square()));
+  none.t().root = none.frames(2);
+  const auto plain = build(none);
+  ASSERT_TRUE(plain);
+  const auto c = view_form_counts(plain->file, 1, 0, -1, d);
+  ASSERT_TRUE(c) << messages(d);
+  EXPECT_EQ(c->draws, 0u);
+}
+
+/// The second figure counts only what the writer writes: a trail before its first held segment and
+/// a plot past K5.d's switch whose parts are all culled are no draws, so per frame its count of
+/// draws in view equals the nodes the description writes in view or own.
+TEST(SceneGenerators, TheSecondFigureCountsOnlyWhatTheWriterWrites) {
+  auto emitted = [](const Built& b, std::int64_t frames) {
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(b.file, d);
+    EXPECT_TRUE(o) << messages(d);
+    if (!o) return std::uint64_t(0);
+    Worker w(o);
+    std::uint64_t n = 0;
+    for (std::int64_t f = 0; f < frames; ++f) {
+      const auto desc = w.describe(f, 1, d);
+      EXPECT_TRUE(desc) << messages(d);
+      if (!desc) continue;
+      std::set<std::uint32_t> nodes;
+      for (const Draw2* r : desc->overlay[0]->draws)
+        if (r->place != Place::Direct) nodes.insert(r->entity);
+      n += nodes.size();
+    }
+    return n;
+  };
+  {  // the trails before their first clip (frame 0), under a panning view group
+    auto b = trailed(3, nullptr, false, true);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto c = view_form_counts(b->file, 1, 0, 1, d);
+    ASSERT_TRUE(c) << messages(d);
+    EXPECT_EQ(c->draws, emitted(*b, 1));
+  }
+  {  // a stroke-only plot past the switch, culled (out of the view), beside a square
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    s.tween(view, P::Translation, span(0, 4), constant({0, 0, 0}), constant({0.25, 0, 0}));
+    const E t = s.b.param(0);
+    const auto plot = s.curve(view, t, sin(t * 3.0), -1, 1);
+    styled(s, plot, 0.03, 0);
+    s.base(plot, P::Translation, constant({3000, 0, 0}));
+    styled(s, s.path(view, unit_square()));
+    span.finish(4);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    ir::Diagnostics d;
+    const auto c = view_form_counts(b->file, 1, 0, 4, d);
+    ASSERT_TRUE(c) << messages(d);
+    EXPECT_EQ(c->draws, emitted(*b, 4));
+    EXPECT_EQ(c->draws, 4u);  // the square alone
+  }
+}
+
+/// Presence (D18): the description decides a stroke in view on its width below the group, and a
+/// stroke that does not show after composing is dropped by trunk's stroke_shows on the composed
+/// width; the draws to_snapshot composes are production's, draw for draw. The group's stroke scale
+/// reaches 0 at frame 8 and stays there (outside the header's scale budget, compare.h: every stroke
+/// in view written own, and production's width of 0 shows none), and below the group an infinite
+/// StrokeWidth and an infinite StrokeScale (outside the record's width budget: written own, its
+/// infinite width shown), and a StrokeWidth that reads NaN on frames 4 to 7 (0/0 there): a NaN
+/// width writes no stroke, as production's NaN width shows none.
+TEST(SceneGenerators, TheStrokesThatShowAfterComposingAreProductionsDrawForDraw) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::StrokeScale, span(0, 8), constant({1}), constant({0}));
+  const auto wide = s.group(view);
+  s.base(wide, P::StrokeScale, constant({std::numeric_limits<double>::infinity()}));
+  for (int k = 0; k < 6; ++k) {
+    const auto n = s.path(k < 3 ? view : wide, unit_square());
+    styled(s, n, k == 1 ? std::numeric_limits<double>::infinity() : 0.05);
+    s.base(n, P::Translation, constant({k - 2.5, 0, 0}));
+  }
+  const auto nan_node = s.path(view, unit_square());
+  s.base(nan_node, P::FillColor, constant({0.2, 0.4, 0.8}));
+  s.base(nan_node, P::FillOpacity, constant({1}));
+  s.base(nan_node, P::StrokeColor, constant({0.9, 0.9, 0.9}));
+  s.base(nan_node, P::StrokeOpacity, constant({1}));
+  s.base(nan_node, P::Translation, constant({0, 2, 0}));
+  // NaN on frames 4 to 7: inf - inf there (exp(1000 + t) twice), 0.05 elsewhere.
+  {
+    const E t = time(s);
+    const E big = s.b.op(eval::ExprOp::Exp, s.b.constant(1000.0) + t);
+    const double period = double(s.frame) / double(eval::kFlicksPerSecond);  // time() is in seconds
+    const E inside = s.b.op(eval::ExprOp::And, s.b.op(eval::ExprOp::Lt, s.b.constant(period * 3.5), t),
+                            s.b.op(eval::ExprOp::Lt, t, s.b.constant(period * 7.5)));
+    s.base(nan_node, P::StrokeWidth, expr({s.b.op(eval::ExprOp::Select, inside, big - big, s.b.constant(0.05)).id}));
+  }
+  span.finish(12);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  auto e = eval::SceneEvaluator::create(*b->container, d);
+  ASSERT_TRUE(e) << messages(d);
+  Worker w(o);
+  std::size_t frames = 0;
+  for (std::int64_t f = 0; f < 12; ++f) {
+    ir::Diagnostics x, y;
+    const auto desc = w.describe(f, 1, x);
+    const auto want = e->snapshot(f, 1, y);
+    ASSERT_EQ(!desc, !want) << "frame " << f << "\n" << messages(x) << messages(y);
+    if (!desc) continue;
+    ++frames;
+    const std::vector<std::uint8_t> mine = to_snapshot(*desc);
+    const auto* a = flatbuffers::GetRoot<S::FrameSnapshot>(mine.data())->overlay()->steps()->Get(0)->draws();
+    const auto* c = flatbuffers::GetRoot<S::FrameSnapshot>(want->data())->overlay()->steps()->Get(0)->draws();
+    ASSERT_EQ(a->size(), c->size()) << "frame " << f;
+    for (flatbuffers::uoffset_t j = 0; j < a->size(); ++j) {
+      EXPECT_EQ(a->Get(j)->entity(), c->Get(j)->entity()) << "frame " << f << ", draw " << j;
+      EXPECT_EQ(!a->Get(j)->stroke(), !c->Get(j)->stroke()) << "frame " << f << ", draw " << j;
+    }
+    // Every stroke in view is in the description while the group's scale is not 0 (in view, or own
+    // where a factor is infinite), but the one whose width is NaN. A group stroke scale of exactly 0
+    // writes every stroke in view own, so absent, as production draws none.
+    std::size_t strokes = 0;
+    for (const Draw2* r : desc->overlay[0]->draws) strokes += r->stroke.has_value();
+    EXPECT_EQ(strokes, f >= 8 ? 0u : f >= 4 ? 6u : 7u) << "frame " << f;
+  }
+  EXPECT_GT(frames, 0u);
+  expect_same("presence", *b);
+}
+
+/// The two directions in which the description's key is finer than production's with a view group
+/// (D18), as the composite names them: a camera that moves by less than a float32 step of every
+/// transform, where production's frames share one key and the description's differ (its header),
+/// a split that verify counts apart and allows; and a group whose content moves opposite to it, so
+/// that every world holds still. The second is not finer: production's draws carry their scene
+/// maps, which move with the content, so its key changes with the description's. Nothing merges.
+TEST(SceneGenerators, WithAViewGroupTheKeyIsFinerWhereTheCameraMovesUnseen) {
+  for (bool opposite : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    const auto view = s.group();
+    s.pkg->composition->view_group = view;
+    const auto content = s.group(view);
+    if (opposite) {
+      s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({1, 0, 0}));
+      s.tween(content, P::Translation, span(0, 8), constant({0, 0, 0}), constant({-1, 0, 0}));
+    } else {
+      s.tween(view, P::Translation, span(0, 8), constant({3, 0, 0}), constant({3 + 1e-9, 0, 0}));
+    }
+    for (int k = 0; k < 3; ++k) {
+      const auto n = s.path(content, unit_square());
+      styled(s, n);
+      s.base(n, P::Translation, constant({k - 1.0, 0, 0}));
+    }
+    span.finish(8);
+    auto b = build(s);
+    ASSERT_TRUE(b);
+    const std::vector<VerifyResult> r = expect_same(opposite ? "opposite" : "unseen-camera", *b);
+    std::uint64_t split = 0;
+    for (const VerifyResult& x : r) {
+      EXPECT_TRUE(x.view_group);
+      EXPECT_EQ(x.merged, 0u) << summary(x);
+      split += x.split_view;
+    }
+    if (opposite)
+      EXPECT_EQ(split, 0u) << "opposite: the scene maps move, so production's key moves";
+    else
+      EXPECT_GT(split, 0u) << "unseen-camera: no finer key shown";
+  }
+}
+
+/// A view group the camera pans while every draw lies outside it (a HUD over an empty view): no
+/// step holds a draw in view, so none carries a header, and the description's key is production's,
+/// with no split of either kind; every frame has one digest.
+TEST(SceneGenerators, AHudOnlyOverlayUnderAPanningCameraKeysAsProductionDoes) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({2, 1, 0}));
+  for (int k = 0; k < 2; ++k) {
+    const auto n = s.path(0, unit_square());
+    styled(s, n);
+    s.base(n, P::Translation, constant({k * 2.0 - 1, 0, 0}));
+  }
+  span.finish(8);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  for (const VerifyResult& x : expect_same("hud-only", *b)) {
+    EXPECT_FALSE(x.view_group) << summary(x);
+    EXPECT_EQ(x.split, 0u) << summary(x);
+    EXPECT_EQ(x.split_view, 0u) << summary(x);
+    EXPECT_EQ(x.merged, 0u) << summary(x);
+  }
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  std::set<Hash> digests;
+  for (std::uint32_t steps : {1u, 8u})
+    for (std::int64_t f = 0; f < 8; ++f) {
+      const auto desc = w.describe(f, steps, d);
+      ASSERT_TRUE(desc) << messages(d);
+      for (const auto& st : desc->overlay) EXPECT_FALSE(st->header) << "frame " << f << " at " << steps;
+      digests.insert(desc->digest);
+    }
+  EXPECT_EQ(digests.size(), 1u);
+}
+
+/// Whether a step carries a header is read from what the walk visits (D6): a resident node's or
+/// run's presence of a draw in view is made with its records, so a HUD-only overlay under a panning
+/// camera reads as many draws for it at 100 copies as at 1,000; whole (every copy resident) and
+/// with one HUD node varying.
+TEST(SceneGenerators, AStepsHeaderPresenceIsReadFromWhatTheWalkVisits) {
+  for (const bool varying : {false, true}) {
+    std::vector<std::uint64_t> reads;
+    for (const int copies : {100, 1000}) {
+      Package s;
+      Spans span{s, {}};
+      const auto view = s.group();
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({2, 1, 0}));
+      for (int k = 0; k < copies; ++k) {
+        const auto n = s.path(0, unit_square());
+        styled(s, n);
+        s.base(n, P::Translation, constant({k * 0.01, 0, 0}));
+      }
+      if (varying) {
+        const auto m = s.path(0, unit_square());
+        styled(s, m);
+        s.tween(m, P::Translation, span(0, 8), constant({0, 0, 0}), constant({1, 0, 0}));
+      }
+      span.finish(8);
+      auto b = build(s);
+      ASSERT_TRUE(b);
+      ir::Diagnostics d;
+      const auto o = OpenedScene::open(b->file, d);
+      ASSERT_TRUE(o) << messages(d);
+      Worker w(o);
+      for (std::int64_t f = 0; f < 2; ++f) ASSERT_TRUE(w.describe(f, 8, d)) << messages(d);
+      const std::uint64_t before = w.counts().presence_reads;
+      for (std::int64_t f = 2; f < 8; ++f) {
+        const auto desc = w.describe(f, 8, d);
+        ASSERT_TRUE(desc) << messages(d);
+        for (const auto& st : desc->overlay) EXPECT_FALSE(st->header);
+      }
+      reads.push_back(w.counts().presence_reads - before);
+    }
+    EXPECT_EQ(reads[0], reads[1]) << (varying ? "one node varying" : "every copy resident");
+  }
+}
+
+/// The scene-unit map (D18, the composite's 4.3): the same bits at two zooms of one package, and
+/// so the stroke's coincidence test (cpp/curve's manim_points_equal_2d on a subpath's ends in scene
+/// units) joins the same subpaths. A path whose ends lie about 5e-7 apart is one closed subpath in
+/// scene units at a zoom of 1 and of 100 with the camera centred on it; through the composed
+/// transform (camera included) its ends would lie about 5e-5 apart near the origin at the second
+/// zoom, which the test would not join.
+TEST(SceneGenerators, TheSceneUnitMapAndTheJoinsAreTheSameAtTwoZooms) {
+  Package s;
+  Spans span{s, {}};
+  const auto view = s.group();
+  s.pkg->composition->view_group = view;
+  s.tween(view, P::Scale, span(0, 8), constant({1, 1, 1}), constant({100, 100, 1}));
+  s.tween(view, P::Translation, span(0, 8), constant({0, 0, 0}), constant({-125, -50, 0}));
+  const std::vector<double> pts = {1, 0, 2, 0, 2, 1, 1 + 5e-7, 0};
+  const auto n = s.path(view, path_data({V::MoveTo, V::LineTo, V::LineTo, V::LineTo}, pts));
+  styled(s, n);
+  s.base(n, P::Translation, constant({0.25, 0.5, 0}));
+  span.finish(9);
+  auto b = build(s);
+  ASSERT_TRUE(b);
+  ir::Diagnostics d;
+  const auto o = OpenedScene::open(b->file, d);
+  ASSERT_TRUE(o) << messages(d);
+  Worker w(o);
+  const auto near = w.describe(0, 1, d), far = w.describe(8, 1, d);
+  ASSERT_TRUE(near && far) << messages(d);
+  ASSERT_EQ(near->overlay[0]->draws.size(), far->overlay[0]->draws.size());
+  const auto joins = [&](const Affine2& m) {
+    const auto at = [&](std::size_t p) {
+      const double x = pts[2 * p], y = pts[2 * p + 1];
+      const float fx = static_cast<float>(x), fy = static_cast<float>(y);
+      return std::pair{double(m[0]) * fx + double(m[2]) * fy + double(m[4]), double(m[1]) * fx + double(m[3]) * fy + double(m[5])};
+    };
+    const auto [x0, y0] = at(0);
+    const auto [x1, y1] = at(3);
+    return curve::manim_points_equal_2d(x0, y0, x1, y1);
+  };
+  for (std::size_t j = 0; j < near->overlay[0]->draws.size(); ++j) {
+    const Draw2& a = *near->overlay[0]->draws[j];
+    const Draw2& c = *far->overlay[0]->draws[j];
+    ASSERT_EQ(a.place, Place::InView);
+    EXPECT_EQ(scene_units_map(a), scene_units_map(c)) << "draw " << j;
+    EXPECT_TRUE(joins(scene_units_map(a)));
+    EXPECT_TRUE(joins(scene_units_map(c)));
+    EXPECT_FALSE(joins(composed_transform(c, far->overlay[0]->header))) << "the camera would have reached the test";
+  }
+  expect_same("two-zooms", *b);
 }
 
 TEST(SceneGenerators, SlotsEmptiedWhileWorkersDescribeGiveTheSameBytesAndFreeNothingHeld) {

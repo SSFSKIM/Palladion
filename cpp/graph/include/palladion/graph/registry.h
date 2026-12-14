@@ -153,9 +153,9 @@ class Registry : public RegistryContent {
   bool add_form(Form f, std::string* error = nullptr);
   /// A fused form: refused when its id is empty or taken, its chain has fewer than two links, a link names a kind not
   /// registered or a group with no member, it runs on no class, a link after the first names a port its kind has not or
-  /// a list port, it declares a pipeline from a module that is not one of its modules, or any shader module of it or of
-  /// a member of a group it replaces lacks the layer's noContract mark (fusion's fourth condition: a module from any
-  /// builder but the layer's shader tool has none). Register it after the members of the groups it replaces.
+  /// a port reading other frames (same-frame lists need one step or an explicit reduction), it declares a pipeline from
+  /// outside its modules, or a shader module of it or a member it replaces lacks the layer's noContract mark
+  /// (fusion's fourth condition). Register it after the members of the groups it replaces.
   bool add_fused(FusedForm f, std::string* error = nullptr);
 
  private:

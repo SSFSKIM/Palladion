@@ -109,6 +109,145 @@ TEST(Instances, ValidOverEveryTuningFieldsSweepAndRunThroughTheTraceBackend) {
   EXPECT_GT(runs, 600u);
 }
 
+// Eight views are separate logical producers, but once a view has resolved, its private
+// attachments and fragment pool can serve the next view. Kept products and the judged
+// readbacks still belong to their original steps.
+TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
+  for (DeviceClass cls : {DeviceClass::VulkanCore, DeviceClass::AppleTile}) {
+    World w(true, cls);
+    w.width = 3840;
+    w.height = 2160;
+    const Graph g = built(today_3d(*w.snapshot(), 8));
+    const ResolvedPreset pr = w.preset({{"lists_per_frame", 4}, {"stream_steps", 1}}, 8);
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), Answer::Keep);
+    InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+    ctx.reuse_scratch = false;
+    const Instantiated control = instantiate(ctx);
+    ASSERT_TRUE(control.instance) << control.error;
+    ctx.reuse_scratch = true;
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& ref = control.instance->units.back();
+    const Unit& u = in.instance->units.back();
+    const auto& a = ref.reservation;
+    const auto& b = u.reservation;
+    EXPECT_GE(a.textures, b.textures + 7ull * 3840 * 2160 * 4 * (8 + 4 + 4));
+    EXPECT_GE(a.scratch, b.scratch + 7ull * 3840 * 2160 * 16);
+    EXPECT_EQ(a.stream, b.stream);
+    EXPECT_EQ(a.readback, b.readback);
+    std::set<std::uint32_t> readbacks;
+    for (const auto& j : u.judged)
+      for (auto s : j.readbacks) {
+        ASSERT_LT(s, u.graph.slots.size());
+        EXPECT_EQ(u.graph.slots[s].memory, gpu::Memory::Readback);
+        EXPECT_TRUE(readbacks.insert(s).second);
+      }
+    EXPECT_EQ(u.judged.size(), 8u);
+    // Compare each pass with its unpooled counterpart, including the last readers.
+    // A shared slot must not be reused until its earlier value has no remaining use.
+    ASSERT_EQ(u.labels.passes.size(), ref.labels.passes.size());
+    std::map<std::uint32_t, std::uint32_t> remap, owner;
+    unsigned views = 0, consumed = 0;
+    for (std::size_t i = 0; i < u.passes.size(); ++i) {
+      const std::string& label = u.labels.passes[i];
+      if (label.ends_with(".opaque")) ++views;
+      if (label.find(".composite[") != std::string::npos) {
+        EXPECT_EQ(u.passes[i].repetition, consumed);
+        EXPECT_EQ(views, ++consumed) << label;
+      }
+      const auto it = std::find(ref.labels.passes.begin(), ref.labels.passes.end(), label);
+      ASSERT_NE(it, ref.labels.passes.end());
+      const auto& x = ref.graph.passes[it - ref.labels.passes.begin()];
+      const auto& y = u.graph.passes[i];
+      ASSERT_EQ(x.useCount, y.useCount);
+      std::set<std::uint32_t> distinct;
+      for (unsigned k = 0; k < x.useCount; ++k) {
+        const auto& before = ref.graph.uses[x.firstUse + k];
+        const auto& after = u.graph.uses[y.firstUse + k];
+        EXPECT_TRUE(distinct.insert(after.slot).second);
+        auto [pos, fresh] = remap.emplace(before.slot, after.slot);
+        EXPECT_EQ(pos->second, after.slot);
+        if (fresh) owner[after.slot] = before.slot;
+        EXPECT_EQ(owner.at(after.slot), before.slot) << label;
+        EXPECT_EQ(before.access, after.access);
+        EXPECT_EQ(before.stages, after.stages);
+      }
+    }
+    EXPECT_EQ(consumed, 8u);
+  }
+}
+
+// The layer tracks a bump pool's capacity and invocation count by (slot, offset)
+// across the entire recording. Each header needs its own identity even after reset.
+TEST(ShutterStorage, BumpHeadersWithDifferentCapacitiesRecordSeparately) {
+  ExecOptions opts;
+  opts.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = c.open()) {
+        enc->bump({.use = 0, .capacity = c.nodes[0]->params[0].u, .maxRequest = 1});
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, opts);
+  const auto pr = w.preset();
+  const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}, {"t.pool", seed(512)}});
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const auto in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string error;
+  const auto out = run.run(*in.instance, ctx, &error);
+  EXPECT_EQ(out.size(), 1u) << error;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+}
+
+TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
+  ExecOptions opts;
+  opts.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.stack") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("status", gpu::Memory::Readback)};
+      f.passes = {pass("accumulate", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0, SlotRef::kStep), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC, 0, true),
+                        use(SlotRef::own(0), gpu::Access::Write, kC, UseTemplate::kPerRepetition)}, Axis::Step)};
+      f.judged = {{"check", {0}}};
+      return f;
+    });
+  };
+  World w(false, DeviceClass::VulkanCore, opts);
+  const auto pr = w.preset({{"stream_steps", 1}});
+  const auto g = three_segments(*w.snapshot());
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const auto in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->units.back().judged.size(), 3u);
+}
+
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
 /// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.
