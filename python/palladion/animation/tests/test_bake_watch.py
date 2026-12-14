@@ -98,6 +98,11 @@ def test_the_read_case_a_do_of_nothing_then_random_seed_is_refused():
         b.run_do(Do(random.seed))
 
 
+# the refusal names the factory the configuration installed: a fixture that stopped routing to
+# it would meet random.Random(None) instead, refused under the same code
+_FACTORY = r"BAKE_UNSEEDED_GENERATOR.*numpy\.random\.default_rng"
+
+
 def _sdk_code(src: str) -> dict:
     """Functions compiled as if in a file of the SDK (not the author's), to stand for library
     code that calls what it is given."""
@@ -182,7 +187,7 @@ def test_a_method_call_on_self_stays_watched_when_an_instance_holds_a_factory():
     for _ in range(3):
         b.run_do(Do(lambda: plain.reset(7)))
     given = _DISPATCH["Maker"](np.random.default_rng)
-    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+    with pytest.raises(DiagnosticError, match=_FACTORY):
         b.run_do(Do(lambda: given.reset(None)))
 
 
@@ -232,7 +237,9 @@ def test_the_latch_still_fails_a_call_whose_refusal_the_author_caught_when_warm(
 
 def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
     """Two threads bake at once (each builds, as before the watch kept a tool id): A pauses in
-    its step, B makes a call and returns, then A reseeds, which is still refused."""
+    its step, B makes a call and returns, then A reseeds, which is still refused. A is released
+    only once B's call has returned (its guards restored), and only by this thread, on every
+    path; the join is then checked, so no worker or patched class outlives the test."""
     import threading
 
     a_in, b_done = threading.Event(), threading.Event()
@@ -241,7 +248,7 @@ def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
 
     def step_a(m):
         a_in.set()
-        assert b_done.wait(20)
+        b_done.wait()  # set below on every path, after B's call returned
         random.seed()
 
     def run_a():
@@ -253,16 +260,21 @@ def test_a_bake_in_another_thread_leaves_this_ones_watch_in_place():
 
     t = threading.Thread(target=run_a)
     t.start()
-    assert a_in.wait(20)
+    started = False
     try:
-        bake.Builder(bake._Working(None)).call(sb, [(lambda m: m.shift(C.RIGHT), None)], 0)  # B builds
+        started = a_in.wait(60)
+        if started:  # B, in this thread, while A is inside its step
+            bake.Builder(bake._Working(None)).call(sb, [(lambda m: m.shift(C.RIGHT), None)], 0)
     finally:
         b_done.set()
-        t.join(30)
+        t.join(60)
+    assert not t.is_alive(), "A did not finish after B's call returned"
+    assert started, "A never reached its step"
     assert isinstance(got["a"], DiagnosticError) and "BAKE_UNSEEDED_GENERATOR" in str(got["a"])
 
 
 # -- a library's configuration between the warm calls and the refused one (the low read's cases) ------
+
 
 def test_a_singletons_setter_that_installs_a_factory_is_still_watched():
     lib = _sdk_code('''
@@ -282,7 +294,7 @@ def draw(seed):
     for _ in range(3):
         b.run_do(Do(lambda: lib["draw"](7)))
     lib["CONFIG"].use(np.random.default_rng)
-    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+    with pytest.raises(DiagnosticError, match=_FACTORY):
         b.run_do(Do(lambda: lib["draw"](None)))
 
 
@@ -313,7 +325,7 @@ def by_static(seed):
     for _ in range(3):
         b.run_do(Do(lambda: draw(7)))
     lib["set_backend"](np.random.default_rng)
-    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+    with pytest.raises(DiagnosticError, match=_FACTORY):
         b.run_do(Do(lambda: draw(None)))
 
 
@@ -346,5 +358,5 @@ class Given(Mixin, Factory, Base):
         b.run_do(Do(lambda: plain.make_rng(7)))
     given = lib["Given"]()
     given.factory = np.random.default_rng
-    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
+    with pytest.raises(DiagnosticError, match=_FACTORY):
         b.run_do(Do(lambda: given.make_rng(None)))
