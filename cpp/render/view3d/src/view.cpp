@@ -12,11 +12,30 @@
 
 namespace palladion::render::view3d {
 
+// Resolve meshes once, before building the composite's CPU-only footprint.
+// The callback runs synchronously, before these inputs move into the frame.
+struct ViewFrame::Inputs {
+  PreparedView view;
+  std::vector<std::shared_ptr<const ResidentMesh>> meshes;
+
+  Inputs(PreparedView&& v, MeshCache& cache, const ResourceFn& resources) : view(std::move(v)) {
+    meshes.reserve(view.meshes.size());
+    for (const auto& hash : view.meshes) meshes.push_back(cache.get(hash, resources));
+  }
+};
+
 ViewFrame::ViewFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s, const ResourceFn& resources,
-                     MeshCache& meshes, ShapeCache& shapes)
-    : CompositeFrame(d, s), description(d), view3d(prepare_view(d, s, resources, shapes)) {
-  for (const auto& hash : view3d.meshes) meshes_.push_back(meshes.get(hash, resources));
-}
+                     MeshCache& meshes, ShapeCache& shapes, Fold fold)
+    : ViewFrame(d, s, Inputs{prepare_view(d, s, resources, shapes), meshes, resources}, fold) {}
+
+ViewFrame::ViewFrame(const scene::FrameDescription& d, const schema::PresetSettingsT& s, Inputs&& in, Fold fold)
+    : CompositeFrame(d, s, [&](std::size_t draw, std::uint32_t step) {
+        const auto& record = in.view.records.at(std::size_t(step) * in.view.record_count + draw);
+        scene::Mat4 clip;
+        std::copy_n(record.mvp, clip.size(), clip.begin());
+        return regions::project({&in.meshes.at(draw)->bounds, 1}, clip, s.output_width, s.output_height);
+      }, fold == Fold::Swept),
+      description(d), view3d(std::move(in.view)), meshes_(std::move(in.meshes)) {}
 
 namespace {
 using namespace graph;

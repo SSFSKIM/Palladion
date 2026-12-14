@@ -181,6 +181,67 @@ void check_pick(gpu::trace::TraceDevice& trace, const InstanceContext& input, co
   }
 }
 
+TEST(View3dRecord, SweptFoldUsesPackedVerticesAndEveryProjectedPoseOnCacheHits) {
+  // An orthographic 8 x 4 view at 32 pixels per unit. The camera translation
+  // cancels the mesh's local x offset and lifts its triangle above mid-frame.
+  constexpr scene::Mat4 identity{1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1};
+  scene::View view;
+  view.frame_size = {8, 4};
+  auto& cam = view.steps.emplace_back();
+  cam.view_from_world = identity;
+  cam.view_from_world[12] = -.5f;
+  cam.view_from_world[13] = .5f;
+  cam.view_from_world[14] = -5;
+  cam.projection = schema::Projection::Orthographic;
+  cam.ortho_height = 4;
+  cam.near = 1;
+  cam.far = 9;
+  schema::PresetSettingsT settings;
+  settings.output_width = 256;
+  settings.output_height = 128;
+  settings.shutter_steps = 3;
+  settings.samples_3d = 4;
+  auto trace = gpu::trace::TraceDevice::create(gpu::DeviceClass::VulkanCore);
+  MeshCache cache(trace->device());
+  ShapeCache shapes;
+  for (bool smooth : {false, true}) {
+    SCOPED_TRACE(smooth);
+    flatbuffers::FlatBufferBuilder fb;
+    const std::vector<double> positions{.5,0,0, 1.5,0,0, .5,.5,0};
+    const std::vector<double> normals{0,0,1, 0,0,1, 0,0,1};
+    const std::vector<U> indices{0,1,2};
+    fb.Finish(schema::CreateMeshDataDirect(fb, &positions, smooth ? &normals : nullptr, nullptr, &indices));
+    const std::span<const std::uint8_t> bytes(fb.GetBufferPointer(), fb.GetSize());
+    scene::DescriptionBuilder b;
+    b.view(view);
+    scene::Draw3 draw;
+    draw.mesh = ir::blake3(bytes);
+    draw.model = {identity};
+    b.draw3(draw);  // same mesh, different draw: not part of the change
+    draw.model.assign(3, identity);
+    draw.model[0][12] = -3.5f;
+    draw.model[1][12] = -1;
+    draw.model[2][12] = 2.5f;
+    b.draw3(draw);
+    b.overlay_step({});
+    const auto desc = b.finish();
+    ASSERT_FALSE(scene::validate_description(*desc, 3).has_errors());
+    const ViewFrame whole(*desc, settings, [&](const ir::Hash&) { return bytes; }, cache, shapes);
+    const ViewFrame swept(*desc, settings, {}, cache, shapes, Fold::Swept);
+    ASSERT_FALSE(whole.local());
+    ASSERT_TRUE(swept.local());
+    EXPECT_LT(swept.run_bytes(), whole.run_bytes() / 4);
+    auto active = [&](U x, U y) { return swept.tiles()[y / 8 * 32 + x / 8] != 0; };
+    for (U left : {16u, 96u, 208u}) {
+      EXPECT_TRUE(active(left + 2, 34));
+      EXPECT_TRUE(active(left + 26, 47));
+      EXPECT_FALSE(active(left + 2, 90));
+    }
+    EXPECT_FALSE(active(72, 40));
+    EXPECT_FALSE(active(152, 40));
+  }
+}
+
 TEST(View3dRecord, W3dReplaysTheViewSuffixAndRestartsTheWholeComposite) {
   // Drop only the screen overlay (N5); keep the actual 3D cards and glyphs.
   const perf::w3d::Workload workload;

@@ -5,6 +5,7 @@
 #include <mutex>
 
 #include "palladion/gpu/gpu.h"
+#include "palladion/render/regions/regions.h"
 #include "palladion/render/view3d/resources.h"
 
 namespace palladion::render::view3d {
@@ -14,6 +15,7 @@ struct ResidentMesh {
   std::shared_ptr<gpu::ResidentRange> vertices;  // float3 position, float3 normal (stride 24)
   std::shared_ptr<gpu::ResidentRange> indices;   // uint32 triangles
   std::uint32_t index_count;
+  regions::Box bounds;  // local float positions as packed, including any unused smooth vertices
 };
 
 // One per device, shared by workers. The device outlives the cache and every returned mesh.
