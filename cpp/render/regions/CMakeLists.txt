@@ -18,3 +18,7 @@ add_test(NAME pld_motion_check_script_test COMMAND bash "${CMAKE_CURRENT_SOURCE_
 add_executable(pld-finished-tiles EXCLUDE_FROM_ALL tests/finished_tiles.cpp)
 target_link_libraries(pld-finished-tiles PRIVATE pld_perf_pdl)
 target_compile_options(pld-finished-tiles PRIVATE -Wall -Wextra)
+
+add_executable(pld-hold-probe EXCLUDE_FROM_ALL tests/hold.cpp)
+target_link_libraries(pld-hold-probe PRIVATE pld_render_tier0_overlay pld_graph)
+target_compile_options(pld-hold-probe PRIVATE -Wall -Wextra)
