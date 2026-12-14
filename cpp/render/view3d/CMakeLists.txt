@@ -10,10 +10,16 @@ pld_library(pld_view3d SOURCES src/view.cpp PUBLIC_DEPS pld_motion_composite pld
   DEPS pld_view3d_shaders)
 pld_test(pld_view3d_record_test SOURCES tests/record_test.cpp DEPS pld_view3d pld_perf_w3d pld_gpu_trace)
 
-# Only the comparison executable links the RHI. Even CPU preparation by
+# Only test executables link the RHI. Even CPU preparation by
 # Tier1Pass needs a validated native device. Run explicitly, not in CPU ctest.
 add_executable(pld-view3d-compare tests/compare.cpp)
 target_include_directories(pld-view3d-compare PRIVATE ../tier1/src)
 target_link_libraries(pld-view3d-compare PRIVATE pld_view3d_prepare pld_perf_w3d pld_render_tier1
   GTest::gtest_main pld_gpu_test_guard)
 set_target_properties(pld-view3d-compare PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
+
+# Explicit wiring control, no production target links either the fixture or the legacy renderer.
+add_executable(pld-view3d-pixels tests/pixels.cpp)
+target_link_libraries(pld-view3d-pixels PRIVATE pld_view3d pld_view3d_control_shaders pld_gpu_testkit
+  pld_gpu_trace pld_perf_w3d pld_render_frame_testing GTest::gtest_main pld_gpu_test_guard)
+set_target_properties(pld-view3d-pixels PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/bin")
