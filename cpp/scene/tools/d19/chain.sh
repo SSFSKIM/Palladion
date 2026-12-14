@@ -4,7 +4,7 @@
 # each printing its line), and the mini's preparation for the measured line. Data, packages and
 # logs go under the checkout's .m3c/ (not tracked); M3C_OUT names the output directory.
 # Usage, inside tools/env, launched detached through tools/on --no-sync:
-#   nohup setsid nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>... > .m3c/chainN.log 2>&1 < /dev/null &
+#   bash cpp/scene/tools/d19/detach.sh .m3c/chainN.log nice -n 10 bash cpp/scene/tools/d19/chain.sh <step>...
 # Steps: base (M3b's pld-scene at 09983751b in ../c12-n1-m3c-base), release, packages (M3b's set,
 # copied read-only from ../c12-n1-m3b/pk-m3b), regimes, open, cost, allmodes, sanitize, tsan;
 # mini-build and tilings on the mini.
@@ -56,17 +56,24 @@ step() {
         $TS cmake --build --preset release --target pld-scene -- -j16 -l 32 > "$OUT/base-build.log" 2>&1); echo "  rc $?"
       ls -la ../c12-n1-m3c-base/build/release/bin/pld-scene ;;
     mini-build)
+      # Resumable: a stop by pid loses nothing. Configure only where no build.ninja is (an interrupted
+      # configure leaves none), and the builds are incremental: nothing is cleaned or removed.
       gate; log "mini: pld-scene and the sparse test here, pld-scene in the base"
-      $TS cmake --preset release > "$OUT/release-configure.log" 2>&1 &&
-      $TS cmake --build --preset release --target pld-scene pld_scene_sparse_test -- -j4 > "$OUT/release-build.log" 2>&1; echo "  rc $?"
-      (cd ../c12-n1-m3c-base && cmake --preset release > "$OUT/base-configure.log" 2>&1 &&
-        cmake --build --preset release --target pld-scene -- -j4 > "$OUT/base-build.log" 2>&1); echo "  base rc $?" ;;
+      { [ -f build/release/build.ninja ] || $TS cmake --preset release > "$OUT/release-configure.log" 2>&1; } &&
+      $TS cmake --build --preset release --target pld-scene pld_scene_sparse_test -- -j4 >> "$OUT/release-build.log" 2>&1; echo "  rc $?"
+      (cd ../c12-n1-m3c-base && { [ -f build/release/build.ninja ] || cmake --preset release > "$OUT/base-configure.log" 2>&1; } &&
+        cmake --build --preset release --target pld-scene -- -j4 >> "$OUT/base-build.log" 2>&1); echo "  base rc $?" ;;
     tilings)
+      have=1; for t in vpan_715 vpan_7143 vzoom_715 vzoom_7143; do [ -s "$PK/glyph_tiling_$t.pldn" ] || have=0; done
+      if [ $have = 1 ]; then log "tilings: the line's four already in the package directory: skipped"; ls "$PK"; return 0; fi
       gate; log "tilings: written by the sparse test at this head into the package directory"
       mkdir -p "$ROOT/.m3c/pk-new" "$PK" &&
       PLD_SPARSE_WRITE="$ROOT/.m3c/pk-new" build/release/cpp/scene/pld_scene_sparse_test --gtest_also_run_disabled_tests \
-        --gtest_filter=SceneSparse.DISABLED_WriteSparsePackages > "$OUT/tilings.log" 2>&1; echo "  rc $?"
-      cp "$ROOT"/.m3c/pk-new/glyph_tiling_vpan_*.pldn "$ROOT"/.m3c/pk-new/glyph_tiling_vzoom_*.pldn "$PK"/ && ls "$PK" ;;
+        --gtest_filter=SceneSparse.DISABLED_WriteSparsePackages > "$OUT/tilings.log" 2>&1; rc=$?; echo "  rc $rc"
+      [ $rc = 0 ] || return 1
+      for f in "$ROOT"/.m3c/pk-new/glyph_tiling_vpan_*.pldn "$ROOT"/.m3c/pk-new/glyph_tiling_vzoom_*.pldn; do  # whole files only
+        cp "$f" "$PK/.$(basename "$f").part" && mv "$PK/.$(basename "$f").part" "$PK/$(basename "$f")"
+      done; ls "$PK" ;;
     regimes)
       gate; log "regimes: the tilings written by the sparse test at this head"
       mkdir -p "$ROOT/.m3c/pk-new" &&
@@ -116,6 +123,14 @@ step() {
       echo "  rc $?"; grep -E "PASSED|FAILED|WARNING: ThreadSanitizer" "$OUT/tsan.log" | sort | uniq -c ;;
   esac
 }
+# The run's pid (a stop is by it: `kill -- -PID` ends its session, which setsid made, and nothing
+# else), its start, and a flag 15 minutes in while it still runs; the watcher is stopped at the end.
+case "$1" in mini-build) PIDFILE=$ROOT/.m3c/mini-prep.pid ;; *) PIDFILE=$ROOT/.m3c/chain.pid ;; esac
+echo $$ > "$PIDFILE"
+log "chain start: $* (pid $$)"
+( trap 'kill $SP 2>/dev/null; exit 0' TERM; sleep 900 & SP=$!; wait $SP; log "chain: still running 15 minutes in: $*" ) &
+WATCH=$!
 for s in "$@"; do step "$s"; done
+kill "$WATCH" 2>/dev/null
 log "chain done: $*"
 touch "$OUT/done-$(echo "$*" | tr ' ' '-')"

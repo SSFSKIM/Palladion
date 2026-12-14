@@ -1,6 +1,6 @@
 #!/bin/bash
 # D19's (C12 N1 M3c) measured line. Usage, from the checkout inside tools/env, detached:
-#   nohup setsid bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds> > .m3c/line-<host>.log 2>&1 < /dev/null &
+#   bash cpp/scene/tools/d19/detach.sh .m3c/line-<host>.log bash cpp/scene/tools/d19/line.sh cpu|mini <base-checkout> <rounds>
 # One cost process at a time, each under tools/measure behind its own gate (palladion-cpu: one-minute
 # load below 16; mini: below 4), self-check off, own runtime directory, one describing worker (cost's
 # own; its timed second worker takes the frames in turn, as at M3b). M3c's binary is this checkout's

@@ -1392,6 +1392,20 @@ Under A, B, C, D, F, G and H, every fixture not listed for that mutation passes.
   - The other 27 are off as `no_view_group`. None is off for any other reason.
   - Packages animating Opacity or Visible at `G` or above: 0.
   - `perf/workloads/step_clip` has no package in this set, as at M3b.
+  - **The rest of the scenes** (MacBook, at `ce06d6f57`, the same `pld-scene open … --frames 0:1 --steps 1` printout, packages built inside `tools/env` under the load check into the untracked `.m3c/e/`):
+
+    | package | how it was built | D19 | Opacity or Visible at `G` or above |
+    |---|---|---|---|
+    | `walking_skeleton` (in `examples/`, not in `SUPPORTED`) | `scene.py --build` | off, `no_view_group` | no (no group) |
+    | `step_clip`, default arm (1 clip, 300 frames, plan 1) | `step_clip.py`, then `pld-ir build` | off, `no_view_group` | no (no group) |
+    | `step_clip`, 16 clips, 3,000 frames, plan 32 | the same | off, `no_view_group` | no (no group) |
+    | `step_clip`, 1 clip among 10^4 unrelated trackers | the same | off, `no_view_group` | no (no group) |
+    | `step_clip`, `--no-steps` | the same | off, `no_view_group` | no (no group) |
+
+    - The five `SUPPORTED` examples are already among the 44.
+    - `perf/tools/w3d`'s W-3d is built inside `pld-w3d`, a GPU program, and writes no package, so it is not counted. `perf/tools/pdl` reads display lists, not scenes.
+    - No scene failed to build, and none needed the materializer or paid assets. The first `walking_skeleton` build was refused only because the socket path under the checkout was longer than the platform allows; it was rebuilt with a shorter runtime directory.
+    - **Over all 49 packages:** D19 is on for 17 and off for 32, all as `no_view_group`. 0 animate Opacity or Visible at `G` or above.
 - **The traps.**
   - The death test above.
   - The census tests.
