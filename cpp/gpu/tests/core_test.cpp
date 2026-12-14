@@ -6533,5 +6533,39 @@ TEST(Delivery, ABudgetsLimitMovesUnderItsHolders) {
     held->release();
     EXPECT_EQ(fb.used(), 0u);
 }
+// The completion window is published with the delivery it belongs to: inside the onDone of the submission whose
+// serial takes an old one's slot, that old serial still answers as itself (its own outcome, never the newer one's),
+// from a completion waiter and from a wait on another thread. (The fix wave's finding 1: the window's slot was written
+// before onDone ran, while answer() still read it by the old delivered serial.)
+TEST(Delivery, AnOldSerialAnswersAsItselfInsideTheOnDoneOfTheSerialTakingItsSlot) {
+    Fixture f;
+    const Serial first = f.d().submit({});
+    ASSERT_TRUE(f.t->complete(first, true, "a fault"));
+    for (uint32_t i = 0; i + 2 < completions::kWindow + 1; ++i) f.d().mark();  // serials 2 .. kWindow
+    const PassGraph g = oneCompute();
+    auto r = f.record(f.admit(), g);
+    Serial seenSerial = 0;
+    Outcome seenOutcome = Outcome::Completed;
+    bool threw = false, completedInstead = false;
+    r->onDone([&](const Completion&) {
+        f.d().onComplete(first, [&](const Completion& c) { seenSerial = c.serial, seenOutcome = c.outcome; });
+        std::thread([&] {
+            try {
+                completedInstead = f.d().wait(first).outcome == Outcome::Completed;
+            } catch (const SubmissionFailed&) {
+                threw = true;
+            }
+        }).join();
+    });
+    const Serial s = f.submitAll(r);
+    ASSERT_EQ(s % completions::kWindow, first % completions::kWindow) << "the case needs the slot shared";
+    ASSERT_TRUE(f.t->complete(s));
+    f.d().wait(f.d().mark());
+    EXPECT_EQ(seenSerial, first);
+    EXPECT_EQ(seenOutcome, Outcome::Failed);
+    EXPECT_TRUE(threw) << "a wait on the failed serial did not throw";
+    EXPECT_FALSE(completedInstead);
+}
+
 }  // namespace
 }  // namespace palladion::gpu

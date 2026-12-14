@@ -5068,7 +5068,6 @@ void DeviceImpl::pump() {
             c.incidents.insert(c.incidents.end(), st.incidents.begin(), st.incidents.end());
         }
         std::sort(c.incidents.begin(), c.incidents.end());
-        keep(c);
         s.settled = true;
         // Its recordings' onDone, after the final settlement and before the submission counts as delivered (wait's
         // return means they have returned), with no lock held.
@@ -5083,6 +5082,9 @@ void DeviceImpl::pump() {
         std::unique_ptr<SubmissionState> gone = std::move(it->second);
         subs_.erase(it);
         if (idleLocked()) becameIdle();
+        // The completion is published with the delivery, in the hold that moves delivered_: before it, answer() reads
+        // the window by the old delivered serial, and this serial's slot is still an older one's (inside onDone above).
+        keep(c);
         delivered_ = serial;
         if (heldNext_ && serial >= heldNext_) {  // the backend lets go of what it held until here: the step may free it
             heldNext_ = 0;  // found again by the step's pass over the list
