@@ -79,6 +79,7 @@ class Item {
     u8(bool(k.output)).u8(k.ids).u8(k.identity.has_value()).u32(k.identity ? std::uint32_t(k.identity->input) : 0);
     u8(bool(k.reach)).u8(k.entity.has_value()).u8(k.entity ? std::uint8_t(*k.entity) : 0);
     u8(std::uint8_t(k.reuse)).u8(k.stochastic);
+    if (k.frame_cache) u8(1);  // only when declared, so no other kind's item moves
     return *this;
   }
   Item& exec(const Executable& e) {
@@ -139,6 +140,12 @@ bool Registry::add_implementation(Implementation i, std::string* error) {
   for (const auto& port : i.forms.inputs)
     for (const std::string& f : port)
       if (!form(f)) return fail(error, who + " reads form '" + f + "', which is not registered");
+  for (std::size_t p = 0; p < i.forms.inputs.size(); ++p)
+    if (k.inputs[p].structure == Structure::Records)
+      for (const std::string& f : i.forms.inputs[p])
+        if (!bytes_only(*form(f)))
+          return fail(error, who + " reads form '" + f + "' on port '" + k.inputs[p].name +
+                                 "', which reads Records: a table is stored in byte components only");
   for (const auto& xp : implementations_)
     if (const Implementation& x = *xp; x.kind == i.kind && x.group_id() == i.group_id() && !(x.forms == i.forms))
       return fail(error, who + " declares other forms than '" + x.id + "', a member of its identity group '" +

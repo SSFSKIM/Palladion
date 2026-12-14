@@ -87,6 +87,15 @@ struct Form {
   bool operator==(const Form&) const = default;
 };
 
+/// Whether every component of a form is bytes (no texture, no surface plane): the only forms a Records product is
+/// stored in or read from (types.h).
+inline bool bytes_only(const Form& f) {
+  if (f.surface || f.components.empty()) return false;
+  for (const Component& c : f.components)
+    if (c.kind != gpu::SlotKind::Bytes) return false;
+  return true;
+}
+
 // ---- What a plan fragment sees ------------------------------------------------------------------------------------
 
 /// One element of an input port, as shape.
@@ -100,6 +109,11 @@ struct InputShape {
   /// fragment that names the ids of an element without it is refused when lowered; on the Step axis such an element's
   /// ids are bound to nothing.
   bool ids_read = true;
+  /// For an input element of its own frame that a node produces, the index of the first element of the same port with
+  /// the same producer (its own index when none earlier has it); an absent or other-frame element is its own. Derived
+  /// from the canonical wiring, so it enters no key, hash or plan print; a fragment may lower a view broadcast across
+  /// a list's elements once.
+  std::uint32_t first_same = 0;
   bool operator==(const InputShape&) const = default;
 };
 

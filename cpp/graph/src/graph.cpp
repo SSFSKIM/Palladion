@@ -421,7 +421,9 @@ BuildResult GraphBuilder::build() const {
         c.error("T2", port.name,
                 std::string(k.conversion == Conversion::None ? "a kind that converts nothing" : "this conversion") +
                     " turns " + name(port.domain) + " into " + name(out.domain));
-      if (coarseness(out.structure) > coarseness(port.structure)) {
+      // Records is outside the order of structures: a table is no coarser or finer than a raster.
+      if (port.structure != Structure::Records && out.structure != Structure::Records &&
+          coarseness(out.structure) > coarseness(port.structure)) {
         const bool own_resolve = k.conversion == Conversion::View3d;
         const bool composite = k.conversion == Conversion::Composite && out.domain == Domain::DisplayLinear;
         if (!own_resolve && !composite)
@@ -444,7 +446,9 @@ BuildResult GraphBuilder::build() const {
     // T6: every image input shares the node's raster. A rendered image reaches another raster only through a
     // render-to-texture kind, whose product is Data (T2), read on a port declared resampled; on a Data port not so
     // declared, a render-to-texture product is held to the node's raster, and any other Data product is read by
-    // coordinates the kernel chooses, at whatever raster it has.
+    // coordinates the kernel chooses, at whatever raster it has. A table of records (Records) has no raster: none is
+    // compared on a Records edge, nor with the raster of a node that writes Records (a resampled port still wants a
+    // render-to-texture kind on its edge, which compares no raster).
     for (std::size_t p = 0; p < a.inputs.size(); ++p) {
       const PortDecl& port = k.inputs[p];
       for (std::size_t e = 0; e < a.inputs[p].size(); ++e) {
@@ -456,6 +460,9 @@ BuildResult GraphBuilder::build() const {
           if (!rtt) c.error("T6", port.name, "a resampled port with no render-to-texture kind on the edge");
           continue;
         }
+        if (in_types[p][e]->structure == Structure::Records || port.structure == Structure::Records ||
+            out.structure == Structure::Records)
+          continue;
         const Raster& r = in_types[p][e]->raster;
         if (port.domain == Domain::Data) {
           const bool rtt = from && kinds[alias[*from]]->conversion == Conversion::RenderToTexture;
@@ -483,7 +490,10 @@ BuildResult GraphBuilder::build() const {
 
     // T11: a node that moves or spreads pixels says what it does to ids.
     const std::uint32_t reach = k.reach && params_ok ? k.reach(a.params) : 0;
-    if (reach != 0 && !k.entity)
+    // Reach is in pixels of the output's raster, and a node that writes Records has none.
+    if (reach != 0 && out.structure == Structure::Records)
+      c.error("T11", {}, "a reach of " + std::to_string(reach) + " pixels, and the node writes Records, which has no pixels");
+    else if (reach != 0 && !k.entity)
       c.error("T11", {}, "a reach of " + std::to_string(reach) + " pixels and no entity rule");
 
     // T9: at its identity the node is absent and its consumers read its identity input, which must be there to read
@@ -606,9 +616,11 @@ BuildResult GraphBuilder::build() const {
   for (const Root& r : g.roots_) order.u8(std::uint8_t(r.kind)).u32(r.node);
   g.order_key_ = order.u32(g.picture_).done();
   // The roots hang off the picture, so that the frame key (the picture's hash) covers every byte a root can carry: the
-  // picture is display-linear per pixel, an output root's encode reads the picture itself, a cache write is of the
-  // picture, and an ids root is on a node with an ids port. Checked on the built graph (identities removed, equal nodes
-  // merged), once T1 to T12 hold.
+  // picture is display-linear per pixel; an output root is on a node of an output kind (stage 7, an output encode)
+  // whose only input is the picture; a cache write is on such a node whose kind declares the frame cache's layout
+  // (NodeKind::frame_cache); and an ids root is on a node with an ids port. Which outputs a frame asks for is then
+  // outside the frame key and the render key. Checked on the built graph (identities removed, equal nodes merged), once
+  // T1 to T12 hold.
   {
     const Node& pic = g.nodes_[g.picture_];
     const auto refuse = [&](const Node& n, std::string m) {
@@ -618,15 +630,34 @@ BuildResult GraphBuilder::build() const {
       refuse(pic, "the picture node writes " + to_string(pic.type) + ", not a display-linear picture per pixel");
     for (const Root& r : g.roots_) {
       const Node& n = g.nodes_[r.node];
-      if (r.kind == RootKind::CacheWrite && r.node != g.picture_) refuse(n, "a cache write on a node that is not the picture");
-      if (r.kind == RootKind::Ids && !n.kind->ids) refuse(n, "an ids root on a node with no ids port");
-      if (r.kind != RootKind::Output) continue;
+      if (r.kind == RootKind::Ids) {
+        if (!n.kind->ids) refuse(n, "an ids root on a node with no ids port");
+        continue;
+      }
+      const char* what = r.kind == RootKind::Output ? "an output root" : "a cache write";
+      if (n.kind->stage != Stage::Output || n.kind->conversion != Conversion::OutputEncode) {
+        refuse(n, std::string(what) + " on a node that is no output kind (stage 7, an output encode)");
+        continue;
+      }
+      if (r.kind == RootKind::CacheWrite && !n.kind->frame_cache)
+        refuse(n, "a cache write on an output kind that does not declare the frame cache's layout");
+      std::size_t read = 0;
       for (const auto& port : n.inputs)
-        for (const Input& in : port)
-          if (in.from == Input::From::Node && in.node.index != g.picture_)
-            refuse(n, "an output encode that reads node " + std::to_string(first_added[in.node.index]) + " (" +
-                          g.nodes_[in.node.index].kind->id + "), not the picture (node " +
+        for (const Input& in : port) {
+          // Another frame's product, present or not, is outside the picture's hash and so outside the frame key.
+          if (in.from == Input::From::OtherFrame) {
+            refuse(n, std::string(what) + " on a node that reads another frame's product (at " +
+                          std::to_string(in.offset) + "), not the picture alone");
+            continue;
+          }
+          if (in.from != Input::From::Node) continue;
+          ++read;
+          if (in.node.index != g.picture_)
+            refuse(n, std::string(what) + " on a node that reads node " + std::to_string(first_added[in.node.index]) +
+                          " (" + g.nodes_[in.node.index].kind->id + "), not the picture (node " +
                           std::to_string(first_added[g.picture_]) + ")");
+        }
+      if (read == 0) refuse(n, std::string(what) + " on a node that reads no picture");
     }
   }
   if (!errors.empty()) return result;

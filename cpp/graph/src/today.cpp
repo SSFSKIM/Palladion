@@ -77,16 +77,25 @@ void register_today_kinds(Registry& r) {
   composite.ids = true;
   r.add_kind(std::move(composite));
 
-  NodeKind encode;
-  encode.id = "engine.encode";
-  encode.stage = Stage::Output;
-  encode.conversion = Conversion::OutputEncode;
-  encode.inputs = {port_of("picture", picture(), false, false)};
-  ParamDecl sink = param("sink", ParamType::Enum, 1, true);
-  sink.values = {std::uint32_t(SinkKind::Frames), std::uint32_t(SinkKind::Video), std::uint32_t(SinkKind::Readback)};
-  encode.params = {sink};
-  encode.output = fixed(encoded());
-  r.add_kind(std::move(encode));
+  for (OutputKind o : {OutputKind::Rgba8, OutputKind::Nv12, OutputKind::Surface}) {
+    NodeKind out;
+    out.id = output_kind_id(o);
+    out.stage = Stage::Output;
+    out.conversion = Conversion::OutputEncode;
+    out.inputs = {port_of("picture", picture(), false, false)};
+    out.output = fixed(encoded());
+    out.frame_cache = o == OutputKind::Rgba8;
+    r.add_kind(std::move(out));
+  }
+}
+
+const char* output_kind_id(OutputKind k) {
+  switch (k) {
+    case OutputKind::Rgba8: return "engine.out.rgba8";
+    case OutputKind::Nv12: return "engine.out.nv12";
+    case OutputKind::Surface: return "engine.out.surface";
+  }
+  return "?";
 }
 
 BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
@@ -132,8 +141,10 @@ BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot
   const NodeRef comp = b.add("engine.composite", {Value::f32s(view.background), Value::f32s(view.frame_size)},
                              {std::move(view_in), std::move(overlay_in)});
   b.picture(comp);
-  if (roots.encode) b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(*roots.encode))}, {{Input::of(comp)}}));
-  if (roots.cache_write) b.root(RootKind::CacheWrite, comp);
+  // One node per output asked for, each reading the picture; the cache write roots the rgba8 node, the frames output's
+  // when both are asked (one node: equal hashes merge).
+  for (OutputKind o : roots.outputs) b.root(RootKind::Output, b.add(output_kind_id(o), {}, {{Input::of(comp)}}));
+  if (roots.cache_write) b.root(RootKind::CacheWrite, b.add(output_kind_id(OutputKind::Rgba8), {}, {{Input::of(comp)}}));
   if (roots.ids) b.root(RootKind::Ids, comp);
   return b.build();
 }
