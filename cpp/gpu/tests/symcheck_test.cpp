@@ -20,8 +20,10 @@
 #include "palladion/gpu/trace.h"
 
 #include "../src/core.h"
+#include "battery/differential.h"
 #include "builder.h"
 #include "random_graph.h"
+#include "symcheck_harness.h"
 #include "sync_model.h"
 
 #include <gtest/gtest.h>
@@ -32,399 +34,16 @@
 #include <random>
 #include <set>
 #include <string>
+#include <tuple>
 
 namespace palladion::gpu {
 namespace {
 
 namespace sc = symcheck;
 using namespace testing;
+using namespace symharness;
 using trace::TraceDevice;
 
-constexpr uint64_t KiB = 1024;
-
-struct Config {
-    sc::Api api = sc::Api::Vulkan;
-    bool transfer = false;
-    Mutation mutation = Mutation::None;
-    SyncMode sync = SyncMode::Derived;
-};
-const Config kVulkan{sc::Api::Vulkan, false}, kVulkanTransfer{sc::Api::Vulkan, true}, kMetal{sc::Api::Metal, false};
-const char* nameOf(const Config& c) {
-    return c.api == sc::Api::Metal ? "metal" : c.transfer ? "vulkan-transfer-queue" : "vulkan";
-}
-
-// ---- The mappings: how a backend encodes a dependency, in the model's bits ----------------------------------------
-
-uint32_t vkStages(uint32_t s) {
-    uint32_t v = 0;
-    if (s & kStageCompute) v |= sc::vk::ComputeShader;
-    if (s & kStageVertex) v |= sc::vk::VertexShader;
-    if (s & (kStageFragment | kStageTile)) v |= sc::vk::FragmentShader;
-    if (s & kStageColorTarget) v |= sc::vk::ColorAttachmentOutput;
-    if (s & kStageDepthTarget) v |= sc::vk::EarlyFragmentTests | sc::vk::LateFragmentTests;
-    if (s & kStageCopy) v |= sc::vk::Copy | sc::vk::Clear;  // copies at COPY, fills (vkCmdFillBuffer) at CLEAR
-    if (s & kStageIndirect) v |= sc::vk::DrawIndirect;
-    if (s & detail::kStageHost) v |= sc::vk::Host;
-    return v;
-}
-uint32_t vkAccess(uint32_t a) {
-    uint32_t v = 0;
-    if (a & detail::kAccShaderRead) v |= sc::vk::ShaderSampledRead | sc::vk::ShaderStorageRead;
-    if (a & detail::kAccShaderWrite) v |= sc::vk::ShaderStorageWrite;
-    if (a & detail::kAccColorRead) v |= sc::vk::ColorAttachmentRead;
-    if (a & detail::kAccColorWrite) v |= sc::vk::ColorAttachmentWrite;
-    if (a & detail::kAccDepthRead) v |= sc::vk::DepthStencilRead;
-    if (a & detail::kAccDepthWrite) v |= sc::vk::DepthStencilWrite;
-    if (a & detail::kAccCopyRead) v |= sc::vk::TransferRead;
-    if (a & detail::kAccCopyWrite) v |= sc::vk::TransferWrite;
-    if (a & detail::kAccIndirectRead) v |= sc::vk::IndirectCommandRead;
-    if (a & detail::kAccHostRead) v |= sc::vk::HostRead;
-    return v;
-}
-uint32_t mtlStages(uint32_t s) {
-    uint32_t m = 0;
-    if (s & kStageCompute) m |= sc::mtl::Dispatch;
-    if (s & kStageVertex) m |= sc::mtl::Vertex;
-    if (s & (kStageFragment | kStageColorTarget | kStageDepthTarget)) m |= sc::mtl::Fragment;
-    if (s & kStageCopy) m |= sc::mtl::Blit;
-    if (s & kStageIndirect) m |= sc::mtl::Dispatch | sc::mtl::Vertex;
-    if (s & kStageTile) m |= sc::mtl::Tile;
-    return m;
-}
-
-// ---- The harness ----------------------------------------------------------------------------------------------------
-
-class Harness {
-public:
-    Harness(const Config& c, uint32_t seed, bool allRun = false) : cfg_(c), rng_(seed), allRun_(allRun) {
-        DeviceOptions o;
-        o.mutation = c.mutation;
-        o.sync = c.sync;
-        o.transferQueue = c.transfer;
-        o.budgets.frame = 1024 * KiB, o.budgets.resident = 256 * KiB, o.budgets.derived = 256 * KiB;
-        o.budgets.surface = 256 * KiB;
-        const DeviceClass cls = c.api == sc::Api::Metal ? DeviceClass::AppleTile : DeviceClass::VulkanCore;
-        DeviceFacts facts = trace::factsFor(cls);
-        facts.transferQueue = c.transfer;
-        if (c.mutation != Mutation::None) setenv("PALLADION_GPU_MUTATIONS", "1", 1);
-        t_ = TraceDevice::create(cls, facts, o);
-        if (c.mutation != Mutation::None) unsetenv("PALLADION_GPU_MUTATIONS");
-    }
-    ~Harness() { EXPECT_EQ(t_->badFrees(), 0u) << "the core freed an allocation that was not alive"; }
-    Device& d() { return t_->device(); }
-    TraceDevice& trace() { return *t_; }
-
-    std::shared_ptr<Frame> admit(std::vector<std::shared_ptr<Surface>> surfaces = {}) {
-        Reservation r;
-        r.scratch = 16 * KiB, r.stream = 4 * KiB, r.readback = 8 * KiB, r.textures = 16 * KiB, r.surfaces = surfaces;
-        Admission a = d().admit(d().frameBudget(), r);
-        EXPECT_TRUE(a.frame) << a.what;
-        return a.frame;
-    }
-    // Records every pass of every list (attachments as the uses say), with the stream regions the graph names.
-    std::shared_ptr<Recording> record(const std::shared_ptr<Frame>& f, const PassGraph& g, const Bindings& b = {}) {
-        for (const SlotDecl& s : g.slots)
-            if (s.own == Ownership::FrameLocal && s.kind == SlotKind::Bytes && s.memory == Memory::Stream)
-                EXPECT_FALSE(f->stream(s.key, s.bytes).empty());
-        auto r = d().record(f, g, b);
-        ++graphs_;
-        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-        for (uint32_t l = 0; l < g.lists.size() && r->state() == RecordingState::Recording; ++l) {
-            List* list = r->list(l);
-            for (uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
-                const PassDecl& pd = g.passes[p];
-                switch (pd.kind) {
-                    case PassKind::Compute: list->compute(p)->end(); break;
-                    // The checker runs nothing: its Native passes are declared mutation-safe so a mutated Apple
-                    // device records them (the hang rule's refusal is core_test's).
-                    case PassKind::Native: list->native(p, NativeSafety::MutationSafe)->end(); break;
-                    case PassKind::Render: {
-                        std::vector<Attachment> atts;
-                        for (uint32_t i = 0; i < pd.useCount; ++i) {
-                            const UseDecl& u = g.uses[pd.firstUse + i];
-                            if (!(u.stages & (kStageColorTarget | kStageDepthTarget))) continue;
-                            Attachment a;
-                            a.use = i, a.load = u.access != Access::Write, a.store = u.access != Access::Read;
-                            atts.push_back(a);
-                        }
-                        list->render(p, atts)->end();
-                        break;
-                    }
-                    case PassKind::Copy: list->copy(p, 0, 0, 16); break;
-                    case PassKind::Fill: list->fill(p, 0, 16, 0); break;
-                    case PassKind::HandOff: list->handOff(p); break;
-                    case PassKind::Timestamp: list->timestamp(p); break;
-                }
-            }
-            list->end();
-        }
-        EXPECT_EQ(r->state(), RecordingState::Recording) << r->refusal();
-        return r;
-    }
-    Serial submit(std::vector<SegmentRef> refs) {
-        const Serial s = d().submit(refs);
-        EXPECT_NE(s, 0u);
-        for (const SegmentRef& r : refs) EXPECT_NE(r.recording->state(), RecordingState::Refused) << r.recording->refusal();
-        noteSubmissions();
-        return s;
-    }
-    // Completes the oldest pending submission: the host observes it.
-    bool complete() {
-        noteSubmissions();
-        const auto pending = t_->pending();
-        if (pending.empty()) return false;
-        t_->complete(pending.front());
-        observed_.push_back({int(order_.size()), pending.front()});
-        lastObserved_ = std::max(lastObserved_, pending.front());
-        return true;
-    }
-    void completeAll() {
-        while (complete()) {
-        }
-    }
-    std::shared_ptr<ResidentRange> upload(const std::string& label) {
-        auto r = d().allocate(d().residentBudget(), 256, label);
-        auto s = d().stage(r);
-        EXPECT_FALSE(s->bytes().empty());
-        EXPECT_TRUE(s->commit());
-        noteSubmissions();  // the transfer queue's submission is made at once
-        return r;
-    }
-    Serial flush() {
-        const Serial s = d().flushUploads();
-        noteSubmissions();
-        return s;
-    }
-
-    sc::Program program();
-    std::vector<sc::Violation> check() { return sc::check(program()); }
-    int graphs() const { return graphs_; }
-
-private:
-    void noteSubmissions() {
-        for (Serial s : t_->submitted())
-            if (s > lastNoted_) order_.push_back(s), lastNoted_ = s;
-        // Under the oracle, submit waits for its submission: the host has seen it, and all before it, complete.
-        if (cfg_.sync == SyncMode::Oracle)
-            for (Serial s = lastObserved_ + 1; s <= t_->device().finished() && s <= lastNoted_; ++s)
-                if (std::find(order_.begin(), order_.end(), s) != order_.end())
-                    observed_.push_back({int(order_.size()), s}), lastObserved_ = s;
-    }
-    int resource(uint64_t buffer, uint64_t offset) {
-        auto [it, fresh] = resources_.emplace(std::make_pair(buffer, offset), int(resources_.size()) + 1);
-        return it->second;
-    }
-    bool chance(int percent) { return allRun_ || int(std::uniform_int_distribution<int>(0, 99)(rng_)) < percent; }
-    void passOps(std::vector<sc::Command>& out, const detail::SegmentRec& seg, uint32_t pass, int passId,
-                 const std::vector<uint64_t>& pinned);
-    void op(std::vector<sc::Command>& out, int res, uint32_t stage, bool write, uint32_t family, int passId);
-    std::vector<int> hostReads(Serial serial);
-
-    Config cfg_;
-    std::mt19937 rng_;
-    bool allRun_;
-    std::unique_ptr<TraceDevice> t_;
-    std::vector<Serial> order_;                     // submissions in the order made
-    std::vector<std::pair<int, Serial>> observed_;  // (submissions made before it, serial seen complete)
-    Serial lastNoted_ = 0, lastObserved_ = 0;
-    std::map<std::pair<uint64_t, uint64_t>, int> resources_;
-    int graphs_ = 0;
-    bool fill_ = false;  // the pass being laid out is a fill (vkCmdFillBuffer runs at CLEAR)
-    std::set<std::pair<uint64_t, uint32_t>> writtenInGraph_;  // (recording, slot) whose first write was laid out
-};
-
-// The op of one access, at a layer stage bit, in the model's stage and access types. `family`: what a shader reaches it
-// as (0 bytes, 1 a sampled or storage texture); a target stage is an attachment, a copy stage a transfer.
-void Harness::op(std::vector<sc::Command>& out, int res, uint32_t stage, bool write, uint32_t family, int passId) {
-    sc::Command c;
-    c.kind = sc::Command::Access;
-    c.op.resource = res, c.op.write = write, c.op.pass = passId;
-    if (cfg_.api == sc::Api::Metal) {
-        c.op.stage = stage == kStageIndirect ? sc::mtl::Dispatch : mtlStages(stage);
-    } else {
-        switch (stage) {
-            case kStageCompute: c.op.stage = sc::vk::ComputeShader; break;
-            case kStageVertex: c.op.stage = sc::vk::VertexShader; break;
-            case kStageFragment:
-            case kStageTile: c.op.stage = sc::vk::FragmentShader; break;
-            case kStageColorTarget: c.op.stage = sc::vk::ColorAttachmentOutput; break;
-            case kStageDepthTarget: c.op.stage = chance(50) ? sc::vk::EarlyFragmentTests : sc::vk::LateFragmentTests; break;
-            case kStageCopy: c.op.stage = fill_ ? sc::vk::Clear : sc::vk::Copy; break;
-            case kStageIndirect: c.op.stage = sc::vk::DrawIndirect; break;
-            default: break;
-        }
-        if (stage == kStageColorTarget) c.op.access = write ? sc::vk::ColorAttachmentWrite : sc::vk::ColorAttachmentRead;
-        else if (stage == kStageDepthTarget) c.op.access = write ? sc::vk::DepthStencilWrite : sc::vk::DepthStencilRead;
-        else if (stage == kStageCopy) c.op.access = write ? sc::vk::TransferWrite : sc::vk::TransferRead;
-        else if (stage == kStageIndirect) c.op.access = sc::vk::IndirectCommandRead;
-        else c.op.access = write ? sc::vk::ShaderStorageWrite : family ? sc::vk::ShaderSampledRead : sc::vk::ShaderStorageRead;
-    }
-    out.push_back(c);
-}
-
-void Harness::passOps(std::vector<sc::Command>& out, const detail::SegmentRec& seg, uint32_t p, int passId,
-                      const std::vector<uint64_t>& pinned) {
-    const PassGraph& g = *seg.graph;
-    const PassDecl& pd = g.passes[p];
-    if (pd.kind == PassKind::HandOff || pd.kind == PassKind::Timestamp) return;
-    // What ran. A render pass instance always runs its attachments' loads and stores; its draws may run no vertex,
-    // and its vertices may produce no fragment. A dispatch or a native pass may run nothing; a shader may skip an
-    // access. Copies and fills always run.
-    const bool fixed = pd.kind == PassKind::Copy || pd.kind == PassKind::Fill;
-    fill_ = pd.kind == PassKind::Fill;
-    const bool ran = fixed || chance(85);
-    const bool vertices = pd.kind == PassKind::Render ? chance(85) : ran;
-    const bool fragments = vertices && chance(75);
-    std::vector<sc::Command> reads, writes;
-    for (uint32_t i = pd.firstUse; i < pd.firstUse + pd.useCount; ++i) {
-        const UseDecl& u = g.uses[i];
-        const Location& place = seg.slotPlace[u.slot];
-        if (!place.buffer) continue;  // memoryless
-        const int res = resource(place.buffer, place.offset);
-        const uint32_t family = g.slots[u.slot].kind == SlotKind::Texture ? 1 : 0;
-        const bool r = u.access != Access::Write, w = u.access != Access::Read;
-        // Rule 3's claim, which is the lowering's: a slot whose contents are dead when the graph starts (frame-local and
-        // not carried, a product produced here, a surface) is read only where the graph wrote it, so its first writing
-        // use does write.
-        const SlotDecl& sd = g.slots[u.slot];
-        const bool dead = (sd.own == Ownership::FrameLocal && !sd.carried && sd.memory != Memory::Stream) ||
-                          (sd.own == Ownership::SharedDerived && sd.produced) || sd.own == Ownership::EncoderSurface;
-        const bool firstWrite = w && dead && writtenInGraph_.insert({seg.recording, u.slot}).second;
-        bool forced = false;
-        for (uint32_t bit = 1; bit <= kStageTile; bit <<= 1) {
-            if (!(u.stages & bit)) continue;
-            bool runs = ran;
-            bool optional = true;  // a shader's access may be skipped
-            if (firstWrite && !forced && bit != kStageIndirect) {
-                forced = true;
-                if (r) op(reads, res, bit, false, family, passId);
-                op(writes, res, bit, true, family, passId);
-                continue;
-            }
-            if (bit == kStageColorTarget || bit == kStageDepthTarget) {
-                runs = pd.kind == PassKind::Render ? true : ran;  // a render pass instance's loads and stores
-                optional = false;
-            }
-            if (bit == kStageVertex) runs = pd.kind == PassKind::Render ? vertices : ran;
-            if (bit == kStageFragment || bit == kStageTile) runs = pd.kind == PassKind::Render ? fragments : ran;
-            if (bit == kStageIndirect) runs = pd.kind == PassKind::Render ? vertices : ran, optional = false;
-            if (bit == kStageCopy) runs = true, optional = false;
-            if (!runs) continue;
-            if (r && (!optional || chance(80))) op(reads, res, bit, false, family, passId);
-            if (w && bit != kStageIndirect && (!optional || chance(80))) op(writes, res, bit, true, family, passId);
-        }
-    }
-    // Resident memory the recording pinned, read by some of its passes that ran shaders.
-    if (ran && (pd.kind == PassKind::Compute || pd.kind == PassKind::Render || pd.kind == PassKind::Native))
-        for (uint64_t range : pinned)
-            if (chance(40)) {
-                const uint32_t stage = pd.kind == PassKind::Render ? (fragments && chance(50) ? kStageFragment : kStageVertex)
-                                                                   : kStageCompute;
-                if (pd.kind == PassKind::Render && !vertices) continue;
-                op(reads, resource(range, 0), stage, false, 0, passId);
-            }
-    out.insert(out.end(), reads.begin(), reads.end());
-    out.insert(out.end(), writes.begin(), writes.end());
-    fill_ = false;
-}
-
-// The Readback slots whose last write lies in a segment of submission `serial`: what the host reads in that segment's
-// hook once it has seen the submission complete.
-std::vector<int> Harness::hostReads(Serial serial) {
-    std::vector<int> out;
-    auto rec = t_->submission(serial);
-    if (!rec) return out;
-    for (const detail::SegmentRec& seg : rec->segments) {
-        const PassGraph& g = *seg.graph;
-        for (uint32_t s = 0; s < g.slots.size(); ++s) {
-            const SlotDecl& sd = g.slots[s];
-            if (sd.own != Ownership::FrameLocal || sd.memory != Memory::Readback || !seg.slotPlace[s].buffer) continue;
-            int32_t last = -1;
-            for (uint32_t si = 0; si < g.segments.size(); ++si)
-                for (uint32_t l = g.segments[si].firstList; l < g.segments[si].firstList + g.segments[si].listCount; ++l)
-                    for (uint32_t pi = g.lists[l].firstPass; pi < g.lists[l].firstPass + g.lists[l].passCount; ++pi)
-                        for (uint32_t u = 0; u < g.passes[pi].useCount; ++u) {
-                            const UseDecl& use = g.uses[g.passes[pi].firstUse + u];
-                            if (use.slot == s && use.access != Access::Read) last = int32_t(si);
-                        }
-            if (last == int32_t(seg.segment)) out.push_back(resource(seg.slotPlace[s].buffer, seg.slotPlace[s].offset));
-        }
-    }
-    return out;
-}
-
-sc::Program Harness::program() {
-    noteSubmissions();
-    sc::Program p;
-    p.api = cfg_.api;
-    std::map<Serial, int> eventOf;
-    size_t nextObserve = 0;
-    int passIds = 0;
-    auto barrier = [&](const detail::Barrier& b, std::vector<sc::Command>& out) {
-        sc::Command c;
-        c.kind = sc::Command::Sync;
-        if (cfg_.api == sc::Api::Vulkan) {
-            c.barrier.kind = sc::Barrier::Pipeline;
-            c.barrier.srcStages = vkStages(b.dep.srcStages), c.barrier.dstStages = vkStages(b.dep.dstStages);
-            c.barrier.srcAccess = vkAccess(b.dep.srcAccess), c.barrier.dstAccess = vkAccess(b.dep.dstAccess);
-        } else {
-            c.barrier.kind = b.kind == detail::Barrier::Consumer ? sc::Barrier::Consumer
-                             : b.kind == detail::Barrier::Producer ? sc::Barrier::Producer
-                                                                   : sc::Barrier::Encoder;
-            c.barrier.srcStages = mtlStages(b.dep.srcStages), c.barrier.dstStages = mtlStages(b.dep.dstStages);
-            c.barrier.flush = true;  // the layer encodes every barrier with MTL4VisibilityOptionDevice
-        }
-        if (c.barrier.srcStages && c.barrier.dstStages) out.push_back(c);
-    };
-    for (size_t i = 0; i < order_.size(); ++i) {
-        while (nextObserve < observed_.size() && size_t(observed_[nextObserve].first) <= i) {
-            sc::Event e;
-            e.kind = sc::Event::Observe;
-            e.observe.through = eventOf.at(observed_[nextObserve].second);
-            e.observe.reads = hostReads(observed_[nextObserve].second);
-            p.events.push_back(e);
-            ++nextObserve;
-        }
-        auto rec = t_->submission(order_[i]);
-        sc::Event e;
-        e.kind = sc::Event::Submit;
-        e.submission.queue = int(rec->queue);
-        for (const detail::SubmissionRec::Wait& w : rec->waits)
-            e.submission.waits.push_back({eventOf.at(w.serial), vkStages(w.stages)});
-        auto& cmds = e.submission.commands;
-        auto lay = [&](const std::vector<detail::Command>& list, const detail::SegmentRec* seg) {
-            for (const detail::Command& c : list) {
-                if (c.kind == detail::Command::BeginEncoder) {
-                    sc::Command b;
-                    b.kind = sc::Command::BeginEncoder;
-                    cmds.push_back(b);
-                } else if (c.kind == detail::Command::Barrier) {
-                    barrier(c.barrier, cmds);
-                } else if (c.kind == detail::Command::Upload) {
-                    op(cmds, resource(rec->uploads[c.pass].range, 0), kStageCopy, true, 0, ++passIds);
-                } else {
-                    passOps(cmds, *seg, c.pass, ++passIds, seg->pinned);
-                }
-            }
-        };
-        lay(rec->head, nullptr);
-        for (const detail::SegmentRec& seg : rec->segments) {
-            for (const auto& list : seg.lists) lay(list, &seg);
-            lay(seg.end, &seg);
-        }
-        eventOf[order_[i]] = int(p.events.size());
-        p.events.push_back(std::move(e));
-    }
-    while (nextObserve < observed_.size()) {
-        sc::Event e;
-        e.kind = sc::Event::Observe;
-        e.observe.through = eventOf.at(observed_[nextObserve].second);
-        e.observe.reads = hostReads(observed_[nextObserve].second);
-        p.events.push_back(e);
-        ++nextObserve;
-    }
-    return p;
-}
 
 // ---- The scenario ---------------------------------------------------------------------------------------------------
 
@@ -443,16 +62,33 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         // A recording whose kept Readback slot this one carries: its segments settle first (the CPU reads the slot in
         // their hooks; a write of it is refused before then).
         std::shared_ptr<Recording> settledFirst;
+        // Per segment: (recording, n), that recording's first n segments go first. A successive graph's segment that
+        // uses a carried slot waits for the earlier graph's last writer of it, and one that writes it for every earlier
+        // graph of the frame whole (its readers); its other segments may go between the earlier graph's.
+        std::vector<std::vector<std::pair<std::shared_ptr<Recording>, uint32_t>>> segAfter = {};
     };
     std::vector<Unit> units;
+    auto submittedOf = [&](const std::shared_ptr<Recording>& r) {
+        for (const Unit& o : units)
+            if (o.rec == r) return o.next;
+        return 0u;
+    };
+    // A recording that stopped (dropped, as an abandoned producer is) submits nothing more: nothing waits for it.
+    auto segReady = [&](const Unit& u, uint32_t seg) {
+        if (seg >= u.segAfter.size()) return true;
+        for (auto& [r, n] : u.segAfter[seg])
+            if (r->state() == RecordingState::Recording && submittedOf(r) < n) return false;
+        return true;
+    };
     auto ready = [&](const Unit& u) {
         if (u.next >= u.rec->segments() || u.rec->state() != RecordingState::Recording) return false;
         if (u.settledFirst && u.settledFirst->state() == RecordingState::Submitted) return false;
         for (auto& a : u.after) {
             for (const Unit& o : units)
-                if (o.rec == a && o.next < o.rec->segments()) return false;
+                if (o.rec == a && o.next < o.rec->segments() && o.rec->state() == RecordingState::Recording)
+                    return false;
         }
-        return true;
+        return segReady(u, u.next);
     };
     auto submitSome = [&]() {
         std::vector<size_t> can;
@@ -466,7 +102,9 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         for (size_t i : can) {
             if (refs.size() >= n) break;
             Unit& u = units[i];
-            const uint32_t k = 1 + pick(std::min<uint32_t>(2, u.rec->segments() - u.next));
+            uint32_t k = 1 + pick(std::min<uint32_t>(2, u.rec->segments() - u.next));
+            for (uint32_t s = 1; s < k; ++s)
+                if (!segReady(u, u.next + s)) k = s;
             for (uint32_t s = 0; s < k; ++s) refs.push_back({u.rec, u.next + s});
             u.next += k;
             taken.push_back(i);
@@ -515,8 +153,29 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         for (uint32_t c = 0; c < components; ++c) b.slots[c] = {p, c, nullptr, 0};
         auto r = h.record(frame, gg.graph, b);
         units.push_back({r, 0, {}, nullptr});
-        products.push_back({p, r, components});
         frame->release();
+        // Now and then the producer is abandoned with its first segment in flight, and a retry follows at once (the
+        // retry is a producer graph of its own, over the same memory), sometimes after a retry recorded and dropped
+        // without submitting anything: what a frame loop's single-flight producer does when it judges a frame wrong.
+        if (gg.graph.segments.size() > 1 && coin(30)) {
+            h.submit({{r, 0}});
+            units.back().next = 1;
+            r->drop();
+            // Failed when its final write was in a later segment; otherwise it completes as it is, and is not retried.
+            for (int retry = p->state() != ProductState::Failed ? 0 : coin(40) ? 2 : 1; retry > 0; --retry) {
+                GenGraph rg = randomGraph(rng, o);
+                auto rf = h.admit();
+                producerFrames.push_back(rf);
+                Bindings rb;
+                rb.slots.resize(rg.graph.slots.size());
+                for (uint32_t c = 0; c < components; ++c) rb.slots[c] = {p, c, nullptr, 0};
+                r = h.record(rf, rg.graph, rb);
+                rf->release();
+                if (retry == 2) r->drop();
+                else units.push_back({r, 0, {}, nullptr});
+            }
+        }
+        products.push_back({p, r, components});
         churn();
     }
     // Uploads, some now and some later.
@@ -547,6 +206,10 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         std::vector<KeptKey> keptKeys;
         std::set<uint32_t> readbackKeys;  // kept keys whose memory is a Readback slot's
         std::shared_ptr<Recording> previous;
+        const PassGraph* previousGraph = nullptr;
+        std::vector<std::shared_ptr<Recording>> earlierGraphs;  // the frame's graphs so far
+        std::vector<PassGraph> frameGraphs;
+        frameGraphs.reserve(graphs);
         for (uint32_t gi = 0; gi < graphs; ++gi) {
             GenOptions o;
             o.metal = metal, o.surfaces = false, o.indirectFromStreamOnly = streamIndirect;
@@ -584,7 +247,50 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             b.slots.resize(gg.graph.slots.size());
             size_t readIndex = 0;
             std::vector<std::shared_ptr<Recording>> after;
-            if (previous) after.push_back(previous);
+            // A carried Readback slot is written only after its writer's hooks have run (settledFirst): that graph
+            // goes whole first.
+            if (previous && carriesReadback) after.push_back(previous);
+            // What each segment waits for of the frame's earlier graphs (the carried slots' rules, Unit::segAfter).
+            std::vector<std::vector<std::pair<std::shared_ptr<Recording>, uint32_t>>> segAfter(gg.graph.segments.size());
+            if (previous) {
+                const PassGraph& pg = *previousGraph;
+                for (uint32_t s = 0; s < gg.graph.slots.size(); ++s) {
+                    if (!gg.graph.slots[s].carried) continue;
+                    // The previous graph's last segment writing the key, or all of it when it wrote none.
+                    uint32_t through = uint32_t(pg.segments.size());
+                    for (uint32_t ps = 0; ps < pg.slots.size(); ++ps)
+                        if (pg.slots[ps].kept && pg.slots[ps].key == gg.graph.slots[s].key) {
+                            int32_t last = -1;
+                            for (uint32_t seg = 0; seg < pg.segments.size(); ++seg)
+                                for (uint32_t l = pg.segments[seg].firstList;
+                                     l < pg.segments[seg].firstList + pg.segments[seg].listCount; ++l)
+                                    for (uint32_t pp = pg.lists[l].firstPass;
+                                         pp < pg.lists[l].firstPass + pg.lists[l].passCount; ++pp)
+                                        for (uint32_t u = pg.passes[pp].firstUse;
+                                             u < pg.passes[pp].firstUse + pg.passes[pp].useCount; ++u)
+                                            if (pg.uses[u].slot == ps && pg.uses[u].access != Access::Read)
+                                                last = int32_t(seg);
+                            if (last >= 0) through = uint32_t(last) + 1;
+                        }
+                    for (uint32_t seg = 0; seg < gg.graph.segments.size(); ++seg) {
+                        bool uses = false, writes = false;
+                        for (uint32_t l = gg.graph.segments[seg].firstList;
+                             l < gg.graph.segments[seg].firstList + gg.graph.segments[seg].listCount; ++l)
+                            for (uint32_t pp = gg.graph.lists[l].firstPass;
+                                 pp < gg.graph.lists[l].firstPass + gg.graph.lists[l].passCount; ++pp)
+                                for (uint32_t u = gg.graph.passes[pp].firstUse;
+                                     u < gg.graph.passes[pp].firstUse + gg.graph.passes[pp].useCount; ++u)
+                                    if (gg.graph.uses[u].slot == s) {
+                                        uses = true;
+                                        writes |= gg.graph.uses[u].access != Access::Read;
+                                    }
+                        if (writes)
+                            for (auto& e : earlierGraphs) segAfter[seg].push_back({e, e->segments()});
+                        else if (uses)
+                            segAfter[seg].push_back({previous, through});
+                    }
+                }
+            }
             for (uint32_t s = 0; s < gg.slots.size(); ++s) {
                 if (gg.slots[s].role == GenSlot::ProductRead) {
                     const Prod& pr = products[reads[readIndex++]];
@@ -597,7 +303,7 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             // Pins: some of the uploaded ranges.
             for (auto& range : ranges)
                 if (coin(50)) EXPECT_TRUE(r->pin(range).ok());
-            units.push_back({r, 0, after, carriesReadback ? previous : nullptr});
+            units.push_back({r, 0, after, carriesReadback ? previous : nullptr, segAfter});
             keptKeys.clear();
             for (uint32_t s = 0; s < gg.graph.slots.size(); ++s)
                 if (gg.graph.slots[s].kept)
@@ -608,6 +314,9 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
             for (const KeptKey& k : keptKeys)
                 if (k.readback) readbackKeys.insert(k.key);
             previous = r;
+            frameGraphs.push_back(gg.graph);
+            previousGraph = &frameGraphs.back();
+            earlierGraphs.push_back(r);
             if (coin(30)) ranges.push_back(h.upload("late range"));
             churn();
             // A retry that writes the surface again waits for the earlier hand-off's completion.
@@ -624,6 +333,11 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         churn();
     }
     drain();
+    // Every live recording submitted whole: a scheduler that left one waiting would judge less than it counts.
+    for (const Unit& u : units)
+        EXPECT_FALSE(u.rec->state() == RecordingState::Recording && u.next < u.rec->segments())
+            << "seed " << seed << ": recording " << u.rec->id() << " left with segments unsubmitted (" << u.next << " of "
+            << u.rec->segments() << ")";
     for (auto& s : surfaces)
         if (s->state() == SurfaceState::Finished || s->state() == SurfaceState::ConsumerHeld) {
             s->give();
@@ -631,12 +345,6 @@ void runScenario(Harness& h, uint32_t seed, bool metal, bool streamIndirect) {
         }
 }
 
-std::string firstFindings(const Config& c, uint32_t seed, const sc::Program& p, const std::vector<sc::Violation>& v) {
-    std::string s = std::string(nameOf(c)) + " seed " + std::to_string(seed) + ":\n";
-    for (size_t i = 0; i < v.size() && i < 5; ++i) s += "  " + v[i].what + "\n";
-    s += sc::describe(p);
-    return s;
-}
 
 constexpr uint32_t kSeeds = 3000;
 
@@ -748,6 +456,164 @@ TEST(SymCheckHost, TheLoweringEndsAReadbacksSegmentWithTheHostBarrier) {
                 if (c[i].kind == sc::Command::Sync && (c[i].barrier.dstStages & sc::vk::Host)) c.erase(c.begin() + long(i));
         }
     EXPECT_FALSE(sc::check(q).empty()) << sc::describe(q);
+}
+
+Config mutated(Config c, Mutation m);
+
+// The battery's mutation arm (battery/mutations_test.cpp) runs the differential generator's graphs in packs: segment k
+// of each graph of a pack in one submission. On the L4 on 2026-12-12, with GPU-written indirect arguments, which the
+// hang rule now keeps from every mutated device, it stalled at the pack of seeds 1041 to 1043 (its second submission)
+// with the arm at 128 seeds. Here the derivation, unmutated, orders every hazard of those graphs' first 128 seeds, each
+// alone and that pack as the arm submitted it, the edges into and out of an Args kernel's slot among them; and under
+// either mutation the pack has an open hazard on memory an indirect use reads, which a dispatch then sizes itself by.
+// The limits are the checker's (sync_model.h).
+uint32_t gpuWrittenIndirectUses(const battery::GenGraph& G) {
+    uint32_t n = 0;
+    for (const battery::Op& a : G.ops)
+        if (a.kind == battery::Op::Args)
+            for (const battery::Op& u : G.ops) n += u.kind != battery::Op::Args && u.args == a.dst;
+    return n;
+}
+
+// The graphs recorded on frames of their own and submitted as the arm's packs are: segment k of each in one submission.
+void runPack(Harness& h, const std::vector<battery::GenGraph>& graphs) {
+    std::vector<std::shared_ptr<Recording>> recs;
+    size_t steps = 0;
+    for (const battery::GenGraph& G : graphs) {
+        Admission a = h.d().admit(h.d().frameBudget(), h.d().need(G.g));
+        ASSERT_TRUE(a.frame) << a.what;
+        recs.push_back(h.record(a.frame, G.g));
+        steps = std::max(steps, G.g.segments.size());
+    }
+    for (uint32_t step = 0; step < steps; ++step) {
+        std::vector<SegmentRef> refs;
+        for (size_t i = 0; i < graphs.size(); ++i)
+            if (step < graphs[i].g.segments.size()) refs.push_back({recs[i], step});
+        h.submit(refs);
+    }
+    h.completeAll();
+}
+
+// Hazards the checker leaves open on memory some indirect use the harness laid out reads.
+uint32_t onIndirectMemory(const Harness& h, const std::vector<sc::Violation>& v) {
+    const std::set<int>& args = h.indirectResources();
+    return uint32_t(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return args.count(x.earlier.resource); }));
+}
+
+TEST(SymCheck, TheMutationArmsGraphsAreOrderedUnmutated) {
+    battery::GenOptions go;
+    go.width = 64, go.maxIters = 64, go.gpuArgs = true;  // the arm's options on a Vulkan executor before the hang rule
+    std::vector<battery::GenGraph> pack;
+    for (uint32_t s = 1041; s <= 1043; ++s) pack.push_back(battery::generate(s, go));
+    for (const Config& c : {kVulkan, kMetal}) {
+        uint32_t uses = 0;
+        for (uint32_t s = 0; s < 128; ++s) {
+            const battery::GenGraph G = battery::generate(1000 + s, go);
+            uses += gpuWrittenIndirectUses(G);
+            Harness h(c, 1000 + s, true);
+            runPack(h, {G});
+            const sc::Program p = h.program();
+            const auto v = sc::check(p);
+            EXPECT_TRUE(v.empty()) << firstFindings(c, 1000 + s, p, v);
+        }
+        EXPECT_GT(uses, 0u) << "no GPU-written indirect use: the seeds would not test the Args kernels' edges";
+        Harness h(c, 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        const auto v = sc::check(p);
+        EXPECT_TRUE(v.empty()) << firstFindings(c, 1041, p, v);
+    }
+    for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+        Harness h(mutated(kVulkan, m), 1041, true);
+        runPack(h, pack);
+        const sc::Program p = h.program();
+        EXPECT_GT(onIndirectMemory(h, sc::check(p)), 0u) << mutationName(m) << " left the pack's indirect memory ordered";
+    }
+}
+
+// The mutation arm as it runs since the hang rule binds every executor (battery/mutations_test.cpp, generatorShows: no
+// GPU-written arguments), at its seeds (PALLADION_MUTATION_SEEDS, default 16, from 1000), one list a graph or not, in its
+// packs (packSeed 1): no graph of no pass, no GPU-written indirect use, and under either mutation no open hazard on
+// memory an indirect use reads, Stream slots' included, on a device of either class. Before the rule, at the default
+// seeds, the in-list arm had such hazards in 7 seeds and the earlier-list arm in 7.
+TEST(SymCheck, TheMutationArmHasNoHazardOnIndirectMemory) {
+    const uint32_t seeds = battery::envOr("PALLADION_MUTATION_SEEDS", 16);
+    for (bool oneList : {false, true}) {
+        battery::GenOptions go;
+        go.width = 64, go.maxIters = 64, go.gpuArgs = false, go.oneList = oneList;
+        std::vector<battery::GenGraph> graphs;
+        for (uint32_t s = 0; s < seeds; ++s) {
+            graphs.push_back(battery::generate(1000 + s, go));
+            EXPECT_FALSE(graphs.back().g.passes.empty()) << "seed " << 1000 + s << " has no pass";
+            EXPECT_EQ(gpuWrittenIndirectUses(graphs.back()), 0u) << "seed " << 1000 + s;
+        }
+        for (const Config& c : {kVulkan, kMetal})
+            for (Mutation m : {Mutation::InList, Mutation::EarlierList}) {
+                Harness h(mutated(c, m), 1, true);
+                std::mt19937 rng(1);  // runPacks' packing: PackOptions::packSeed 1, maxPack 4
+                for (size_t next = 0; next < graphs.size();) {
+                    const size_t n = std::min<size_t>(1 + rng() % 4, graphs.size() - next);
+                    runPack(h, std::vector<battery::GenGraph>(graphs.begin() + next, graphs.begin() + next + n));
+                    next += n;
+                }
+                const sc::Program p = h.program();
+                EXPECT_EQ(onIndirectMemory(h, sc::check(p)), 0u)
+                    << nameOf(c) << " under " << mutationName(m) << ", oneList " << oneList;
+            }
+    }
+}
+
+// gpu-fuzz's precheck (ci/jobs.d/n2.toml): the graphs the job runs, ordered by the derivation before a GPU runs them, since
+// a fault on an edge into indirect arguments shows on a GPU as a dispatch sized by stale words (on an Apple GPU, a GPU
+// held long after the process ends), not as a differing capture. The job's window by the job's own variables
+// (PALLADION_DIFFERENTIAL_FIRST_SEED, default 25, and PALLADION_DIFFERENTIAL_SEEDS, default 1000); per seed the graphs
+// Differential.DerivedEqualsOracle* run (seedGraphs, which drops a graph of no pass as the job does), at the generator's
+// defaults (GPU-written arguments on) under each of the options the battery sets per device (vertex stores or not, one
+// list a graph or not), on a device of each class, in Differential's packs (packSeed the seed). It fails, as the job
+// does, when more than one graph and more than 1 in 100 are dropped. The limits of the check are the checker's
+// (sync_model.h).
+TEST(SymCheck, TheDifferentialsSeedWindowIsOrdered) {
+    const uint32_t first = battery::envOr("PALLADION_DIFFERENTIAL_FIRST_SEED", 25),
+                   count = battery::envOr("PALLADION_DIFFERENTIAL_SEEDS", 1000);
+    for (bool vertexWrites : {false, true})
+        for (bool oneList : {false, true}) {
+            battery::GenOptions go;
+            go.vertexWrites = vertexWrites, go.oneList = oneList;
+            uint64_t graphs = 0, uses = 0;
+            uint32_t dropped = 0;
+            std::string droppedAt;
+            for (const Config& c : {kVulkan, kMetal})
+                for (uint32_t seed = first; seed < first + count; ++seed) {
+                    SCOPED_TRACE(std::string(nameOf(c)) + ", seed " + std::to_string(seed) + ", vertexWrites " +
+                                 std::to_string(vertexWrites) + ", oneList " + std::to_string(oneList));
+                    uint32_t here = 0;
+                    const std::vector<battery::GenGraph> all = battery::seedGraphs(seed, go, here);
+                    if (c.api == sc::Api::Vulkan) {
+                        dropped += here;
+                        if (here) droppedAt += " " + std::to_string(seed);
+                    }
+                    Harness h(c, seed, true);
+                    std::mt19937 rng(seed);  // runPacks' packing: PackOptions::packSeed = seed, maxPack 4
+                    for (size_t next = 0; next < all.size();) {
+                        const size_t n = std::min<size_t>(1 + rng() % 4, all.size() - next);
+                        std::vector<battery::GenGraph> pack;
+                        for (size_t i = next; i < next + n; ++i) pack.push_back(all[i]), uses += gpuWrittenIndirectUses(all[i]);
+                        next += n, graphs += n;
+                        runPack(h, pack);
+                    }
+                    const sc::Program p = h.program();
+                    const auto v = sc::check(p);
+                    ASSERT_TRUE(v.empty()) << firstFindings(c, seed, p, v);
+                    ASSERT_EQ(h.graphs(), int(all.size())) << "a graph was not recorded";
+                }
+            std::printf("[symcheck] seeds %u to %u, vertexWrites %d, oneList %d: %llu graphs ordered over both classes, "
+                        "%llu GPU-written indirect uses among them; %u of %u generated graphs dropped (no pass)%s%s\n",
+                        first, first + count - 1, vertexWrites, oneList, (unsigned long long)graphs,
+                        (unsigned long long)uses, dropped, count * 6, droppedAt.empty() ? "" : ", seeds", droppedAt.c_str());
+            EXPECT_GT(uses, 0u);
+            EXPECT_FALSE(dropped > 1 && uint64_t(dropped) * 100 > uint64_t(count) * 6)
+                << "more than 1 graph in 100 of the window has no pass";
+        }
 }
 
 // ---- The mutations ----------------------------------------------------------------------------------------------------
@@ -904,6 +770,264 @@ TEST(SymCheckWitness, Upload) {
 TEST(SymCheckWitness, TransferWait) { witness(kVulkanTransfer, Mutation::TransferWait, uploadRead, kRAW); }
 TEST(SymCheckWitness, CompletionAsVisibility) {
     witness(kMetal, Mutation::CompletionAsVisibility, productReadAfterCompletion, kRAW);
+}
+
+// ---- Schedules of successive and retried graphs (item E of M3: three findings of the review of the #343 fix) ---------
+// Each scenario is a schedule a frame loop makes and the random scenarios do not: an overwrite submitted between a
+// carried slot's write and its read, a producer abandoned with its first segment in flight and retried at once, and a
+// retry dropped before it submitted anything. Each must be refused by name or come out ordered.
+
+// What a scenario ends with: the refusal the layer gave (empty when it accepted everything).
+using Schedule = std::string (*)(Harness&);
+
+// Graph A fills a kept slot in segment 0 and copies it to a readback slot in segment 1; graph B, the frame's next,
+// carries the slot and overwrites it in compute. One submission takes A's segment 0, B's segment 0 and A's segment 1, in
+// that order: B's write comes before A's copy reads what A wrote.
+struct CarriedPair {
+    std::shared_ptr<Recording> a, b;
+};
+CarriedPair carriedPair(Harness& h) {
+    Builder a;
+    const uint32_t k = a.scratch(256, 7), rb = a.readback(256);
+    a.slot(k).kept = true;
+    a.fill(k);
+    a.copy(k, rb);
+    a.lists({1}).segments({1});
+    Builder b;
+    const uint32_t c = b.scratch(256, 7);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    auto f = h.admit();
+    CarriedPair p;
+    p.a = h.record(f, a.build());
+    p.b = h.record(f, b.build());
+    return p;
+}
+std::string carriedOverwriteBeforeItsReader(Harness& h) {
+    const CarriedPair p = carriedPair(h);
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{p.a, 0}, {p.b, 0}, {p.a, 1}});
+    h.completeAll();
+    EXPECT_EQ(s, 0u) << "the overwrite before the earlier graph's reader was accepted";
+    EXPECT_EQ(p.b->state(), RecordingState::Refused);
+    const std::string reader = "writes carried slot 0 before segment 1 of recording " + std::to_string(p.a->id()) +
+                               ", which reads what the slot holds, is submitted";
+    EXPECT_NE(p.b->refusal().find(reader), std::string::npos) << p.b->refusal();
+    return p.b->refusal();
+}
+// The same pair in the legal order, in one submission: A's write, A's reader, then B's overwrite.
+std::string carriedOverwriteAfterItsReader(Harness& h) {
+    const CarriedPair p = carriedPair(h);
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{p.a, 0}, {p.a, 1}, {p.b, 0}});
+    EXPECT_NE(s, 0u) << p.b->refusal();
+    h.completeAll();
+    return s ? std::string() : p.b->refusal();
+}
+
+// The pipelined shape of the same pair: graph A's segment 0 writes the kept slot and is in flight, and A is abandoned
+// by the release of its last handle before its reader (segment 1) is submitted, as a frame loop cancels a frame; graph
+// B, the frame's next, overwrites the carried slot. A's reader never runs, so B's overwrite is accepted at once.
+std::string carriedOverwriteAfterAnAbandonedReader(Harness& h) {
+    Builder a;
+    const uint32_t k = a.scratch(256, 7), rb = a.readback(256);
+    a.slot(k).kept = true;
+    a.fill(k);
+    a.copy(k, rb);
+    a.lists({1}).segments({1});
+    Builder b;
+    const uint32_t c = b.scratch(256, 7);
+    b.slot(c).carried = true;
+    b.compute({{c, W, kStageCompute}});
+    auto f = h.admit();
+    auto r1 = h.record(f, a.build());
+    auto r2 = h.record(f, b.build());
+    EXPECT_NE(h.d().submit(std::vector<SegmentRef>{{r1, 0}}), 0u);
+    r1.reset();  // its last handle: A is dropped, its segment 0 still in flight
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{r2, 0}});
+    EXPECT_NE(s, 0u) << r2->refusal();
+    const std::string why = s != 0 ? std::string() : r2->refusal();
+    h.completeAll();
+    return why;
+}
+
+// A producer fills its product and reads it in compute in segment 0, and fills it again in segment 1. Segment 0 is
+// submitted, the recording dropped before segment 1, and a retry of the same graph produces the same allocation at once,
+// while segment 0's read is still running.
+std::string producerReadThenRetry(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "retried product");
+    Builder pb;
+    const uint32_t q = pb.product(true), out = pb.scratch();
+    pb.fill(q);
+    pb.compute({{q, R, kStageCompute}, {out, W, kStageCompute}});
+    pb.fill(q);
+    pb.lists({2}).segments({1});
+    const PassGraph g = pb.build();
+    Bindings mb;
+    mb.slots = {{prod, 0, nullptr, 0}, {}};
+    auto f1 = h.admit();
+    auto first = h.record(f1, g, mb);
+    h.submit({{first, 0}});
+    first->drop();
+    auto f2 = h.admit();
+    auto retry = h.record(f2, g, mb);
+    if (retry->state() != RecordingState::Recording) return retry->refusal();
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}, {retry, 1}});
+    EXPECT_NE(s, 0u) << retry->refusal();
+    h.completeAll();
+    return s != 0 ? std::string() : retry->refusal();
+}
+
+// A producer writes its product in compute in segment 0 and drops before its final writing segment; a retry that fills
+// it is recorded and dropped without submitting anything; a second retry fills it before the first producer's write
+// has finished.
+std::string abandonedRetryThenRetry(Harness& h) {
+    auto prod = h.d().product(h.d().derivedBudget(), {{SlotKind::Bytes, 256, {}, "c"}}, "retried product");
+    Builder ab;
+    const uint32_t q = ab.product(true);
+    ab.compute({{q, W, kStageCompute}});
+    ab.compute({{q, W, kStageCompute}});
+    ab.lists({1}).segments({1});
+    Bindings mb;
+    mb.slots = {{prod, 0, nullptr, 0}};
+    auto f1 = h.admit();
+    auto first = h.record(f1, ab.build(), mb);
+    h.submit({{first, 0}});
+    first->drop();
+    Builder rb;
+    const uint32_t rq = rb.product(true);
+    rb.fill(rq);
+    const PassGraph fillOnly = rb.build();
+    auto f2 = h.admit();
+    auto dropped = h.record(f2, fillOnly, mb);
+    if (dropped->state() != RecordingState::Recording) return dropped->refusal();
+    dropped->drop();
+    auto f3 = h.admit();
+    auto retry = h.record(f3, fillOnly, mb);
+    if (retry->state() != RecordingState::Recording) return retry->refusal();
+    const Serial s = h.d().submit(std::vector<SegmentRef>{{retry, 0}});
+    EXPECT_NE(s, 0u) << retry->refusal();
+    h.completeAll();
+    return s != 0 ? std::string() : retry->refusal();
+}
+
+// The schedule on each lowering: refused when `refused` (the schedule asserts the serial, the state and the exact
+// refusal), otherwise accepted (the schedule asserts its serials); and in both, no hazard open in what ran.
+void ordered(Schedule schedule, bool refused = false) {
+    for (const Config& c : {kVulkan, kVulkanTransfer, kMetal}) {
+        SCOPED_TRACE(nameOf(c));
+        Harness h(c, 1, true);
+        const std::string why = schedule(h);
+        EXPECT_EQ(!why.empty(), refused) << (why.empty() ? "accepted" : "refused: " + why);
+        const sc::Program p = h.program();
+        const auto v = sc::check(p);
+        EXPECT_TRUE(v.empty()) << firstFindings(c, 0, p, v);
+    }
+}
+
+TEST(SymCheckSchedule, ACarriedSlotIsNotOverwrittenBeforeTheEarlierGraphsReaderIsSubmitted) {
+    ordered(carriedOverwriteBeforeItsReader, true);
+    ordered(carriedOverwriteAfterItsReader);
+}
+TEST(SymCheckSchedule, AnOverwriteAfterAnAbandonedGraphsReaderIsAcceptedWhileItsWriterIsInFlight) {
+    ordered(carriedOverwriteAfterAnAbandonedReader);
+}
+TEST(SymCheckSchedule, ARetryOfAProducerIsOrderedAfterTheDroppedProducersOwnRead) { ordered(producerReadThenRetry); }
+TEST(SymCheckSchedule, ARetryIsOrderedAfterAnAbandonedProducersWriteThroughADroppedRetry) {
+    ordered(abandonedRetryThenRetry);
+}
+
+// ---- The edges of GPU-written indirect arguments --------------------------------------------------------------------
+// The negative control of these edges lives here. A mutated device refuses indirect arguments a pass wrote on every
+// executor (the hang rule, gpu.h, Mutation), since with one of these edges dropped a dispatch sizes itself by stale
+// words, which no count of wrong pixels shows; so the battery's mutation arm runs none, and each edge stands on its
+// witness below: the mutation that drops exactly that edge, in its in-list form and its earlier-list form, leaves one
+// open hazard, of that kind, on the arguments' slot, and nothing else; unmutated, none. (One form cannot isolate its
+// edge, and says so: (iii)'s earlier-list form, below.)
+
+constexpr int kWAW = int(sc::Violation::WriteAfterWrite);
+
+// The arguments are scratch slot 0 and a dispatch's output slot 1; `build` adds the passes and the list cuts, and the
+// graph is recorded and submitted as one segment. `indirectEnd`: which end of the hazard is the indirect read (1 the
+// earlier, 2 the later, 0 neither), checked on Vulkan, whose stages name it. `plusWaw`: the mutation also leaves a
+// write-after-write on the arguments' slot, neither end indirect, beside the hazard of `kind`.
+void indirectEdge(const Config& c, Mutation m, void (*build)(Builder&), int kind, int indirectEnd, bool plusWaw = false) {
+    auto run = [&](const Config& cc) {
+        Harness h(cc, 1, true);
+        Builder b;
+        EXPECT_EQ(b.scratch(), 0u);
+        EXPECT_EQ(b.scratch(), 1u);
+        build(b);
+        auto r = h.record(h.admit(), b.build());
+        h.submit({{r, 0}});
+        h.completeAll();
+        const sc::Program p = h.program();
+        // The arguments' slot is the graph's one use at kStageIndirect: its resource, as the harness numbered it.
+        const std::set<int>& args = h.indirectResources();
+        EXPECT_EQ(args.size(), 1u) << "the graph's uses at kStageIndirect are not on one slot";
+        return std::tuple{p, sc::check(p), args.empty() ? 0 : *args.begin()};
+    };
+    {
+        const auto [p, v, args] = run(c);
+        EXPECT_TRUE(v.empty()) << nameOf(c) << " unmutated:\n" << sc::describe(p);
+    }
+    const auto [p, v, args] = run(mutated(c, m));
+    ASSERT_EQ(v.size(), plusWaw ? 2u : 1u) << nameOf(c) << " under " << mutationName(m) << ":\n" << sc::describe(p);
+    for (const sc::Violation& x : v) {
+        EXPECT_EQ(x.earlier.resource, args) << "not on the arguments' slot (resource " << args << "): " << x.what;
+        const bool main = int(x.kind) == kind;  // plusWaw is used only with a kind other than WAW
+        EXPECT_TRUE(main || int(x.kind) == kWAW) << x.what;
+        if (c.api != sc::Api::Vulkan) continue;
+        const bool earlier = x.earlier.stage & sc::vk::DrawIndirect, later = x.later.stage & sc::vk::DrawIndirect;
+        EXPECT_EQ(earlier, main && indirectEnd == 1) << x.what;
+        EXPECT_EQ(later, main && indirectEnd == 2) << x.what;
+    }
+    EXPECT_EQ(std::count_if(v.begin(), v.end(), [&](const sc::Violation& x) { return int(x.kind) == kind; }), 1)
+        << nameOf(c) << " under " << mutationName(m);
+}
+
+constexpr U kArgsWrite{0, W, kStageCompute}, kArgsRead{0, R, kStageIndirect}, kOutWrite{1, W, kStageCompute};
+
+// (i) The argument write before its indirect use: a kernel writes the arguments, a dispatch reads them.
+TEST(SymCheckIndirect, TheArgumentWriteBeforeItsIndirectUse) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite});
+        }, kRAW, 2);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kRAW, 2);
+    }
+}
+
+// (ii) A write that must land before the argument write: an earlier pass writes the arguments' slot, then the kernel
+// writes the arguments into it, which a dispatch of a later list reads (that edge kept). One slot written twice: in the
+// pack that stalled on the L4 on 2026-12-12, seed 1043's indirect dispatch wrote its output to the slot the generator
+// then gave its Args kernel (one buffer and offset in the checker). This is the in-list device's one open hazard on
+// indirect memory in that pack, so the stall may have been this edge; the earlier-list device's there are edge (i),
+// and the logs do not say which device stalled.
+TEST(SymCheckIndirect, AnEarlierWriteLandsBeforeTheArgumentWrite) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({2});
+        }, kWAW, 0);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.lists({1});
+        }, kWAW, 0);
+    }
+}
+
+// (iii) A later write that must not overtake the indirect read: the arguments written (that edge kept), read by a
+// dispatch, then written again. In the earlier-list form the later write's list follows both the argument write and the
+// read, so the mutation also drops the write-after-write from the argument write: lists are contiguous, and no cut
+// keeps that edge while dropping this one.
+TEST(SymCheckIndirect, ALaterWriteDoesNotOvertakeTheIndirectRead) {
+    for (const Config& c : {kVulkan, kMetal}) {
+        indirectEdge(c, Mutation::InList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({1});
+        }, kWAR, 1);
+        indirectEdge(c, Mutation::EarlierList, [](Builder& b) {
+            b.compute({kArgsWrite}), b.compute({kArgsRead, kOutWrite}), b.compute({kArgsWrite}), b.lists({2});
+        }, kWAR, 1, true);
+    }
 }
 
 // The sweep finds each mutation: seeds of the random scenarios have findings on the mutated device (how many is

@@ -79,6 +79,10 @@ public:
         listStarts_.assign(starts);
         return *this;
     }
+    Builder& lists(const std::vector<uint32_t>& starts) {
+        listStarts_ = starts;
+        return *this;
+    }
     Builder& segments(std::initializer_list<uint32_t> starts) {
         segStarts_.assign(starts);
         return *this;

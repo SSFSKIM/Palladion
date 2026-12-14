@@ -6,8 +6,9 @@ over the arms of path_reveal.py.
 Each `--pld-ir label=<tree>/build/release/cpp/ir/pld-ir` names a tree: its own SDK writes each
 arm's wire and its own palladiond builds the package (typeset and layout included), under a
 runtime directory of this run's own, so a tree's binary reads the package its tree wrote. The
-wires are compared with schema_version's four bytes zeroed (`wire_identical`), and two trees
-that built the same package bytes must give the same snapshot hashes at every frame.
+wires are compared with schema_version's four bytes zeroed (`wire_identical`; an arm in
+WIRE_CHANGED may differ, for its stated reason), and two trees that built the same package bytes
+must give the same snapshot hashes at every frame.
 
 Per frame is (median over runs of the time of frames 0..F - median over runs of the time of
 frame 0 alone) / F, a difference of medians (static_paths' method), F being the reveal's frames
@@ -39,6 +40,12 @@ ROOT = Path(__file__).resolve().parents[3]
 SCENE = Path(__file__).with_name("path_reveal.py")
 sys.path.insert(0, str(SCENE.parent))
 from path_reveal import ARMS  # noqa: E402  (the arm names; this imports the running checkout's SDK, which writes nothing)
+
+# Arms whose wire a head changes on purpose, with the reason: their wires may differ apart from
+# schema_version, and the row says so (`wire_exempt`). The plot reveal (C3 V7, head B) writes a
+# traced plot's reveal as its node's trim, where trunk wrote a tracker whose range the curve read.
+WIRE_CHANGED = {"create_plot_traced": "the plot reveal: a traced plot's reveal is its node's trim, not a tracker's "
+                                      "range"}
 
 
 def tree_env(pld_ir: Path) -> dict:
@@ -108,7 +115,7 @@ def checks(builds: dict, arms: tuple, built: dict, info: dict, shift: int = 0) -
     for arm in arms:
         labels = list(builds)
         wires = {info[k, arm]["versionless_sha256"] for k in labels}
-        row = {"arm": arm, "wire_identical": len(wires) == 1,
+        row = {"arm": arm, "wire_identical": len(wires) == 1, "wire_exempt": WIRE_CHANGED.get(arm),
                "schema_version": {k: info[k, arm]["schema_version"] for k in labels},
                "frames": {k: info[k, arm]["frames"] for k in labels}, "same_snapshots": []}
         pairs = [(a, b) for i, a in enumerate(labels) for b in labels[i + 1:]
@@ -125,7 +132,7 @@ def checks(builds: dict, arms: tuple, built: dict, info: dict, shift: int = 0) -
         row.update({k: first[k] for k in ("trimmed_resources", "trimmed_curves", "changing", "dashed", "typeset_calls")})
         rows.append(row)
         print(json.dumps(row), flush=True)
-        if not row["wire_identical"]:
+        if not row["wire_identical"] and not row["wire_exempt"]:
             failures.append(f"{arm}: the wires differ apart from schema_version: "
                             + ", ".join(f"{k} {info[k, arm]['versionless_sha256'][:16]}" for k in labels))
         if len(set(row["frames"].values())) != 1:

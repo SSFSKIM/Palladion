@@ -1,0 +1,156 @@
+after      0: 40 curves, max |engine - release| 2.22e-14
+after      1: 40 curves, max |engine - release| 2.44e-14
+after      2: 40 curves, max |engine - release| 6.62e-14
+after      3: 40 curves, max |engine - release| 3.35e-14
+after      4: 40 curves, max |engine - release| 3.02e-14
+after      5: 40 curves, max |engine - release| 6.57e-14
+after      6: 40 curves, max |engine - release| 6.48e-14
+after      7: 40 curves, max |engine - release| 6.44e-14
+after      8: 40 curves, max |engine - release| 6.08e-14
+after      9: 40 curves, max |engine - release| 6.04e-14
+after     10: 40 curves, max |engine - release| 6.08e-14
+after     11: 40 curves, max |engine - release| 4.09e-14
+after     12: 40 curves, max |engine - release| 5.82e-14
+after     13: 40 curves, max |engine - release| 2.75e-14
+after     14: 40 curves, max |engine - release| 1.95e-14
+after     15: 40 curves, max |engine - release| 3.02e-14
+after     16: 40 curves, max |engine - release| 3.29e-14
+after     17: 40 curves, max |engine - release| 4.53e-14
+after     18: 40 curves, max |engine - release| 4.17e-14
+after     19: 40 curves, max |engine - release| 4.49e-14
+after     20: 40 curves, max |engine - release| 6.57e-14
+after     21: 40 curves, max |engine - release| 5.77e-14
+after     22: 40 curves, max |engine - release| 5.73e-14
+after     23: 40 curves, max |engine - release| 4.97e-14
+after     24: 40 curves, max |engine - release| 5.42e-14
+after     25: 40 curves, max |engine - release| 4.75e-14
+after     26: 40 curves, max |engine - release| 6.71e-14
+after     27: 40 curves, max |engine - release| 5.55e-14
+after     28: 40 curves, max |engine - release| 6.13e-14
+after     29: 40 curves, max |engine - release| 6.48e-14
+after     30: 40 curves, max |engine - release| 0
+after     31: 39 curves, max |engine - release| 4.44e-16
+after     32: 38 curves, max |engine - release| 0
+after     33: 36 curves, max |engine - release| 0
+after     34: 35 curves, max |engine - release| 2.22e-16
+after     35: 34 curves, max |engine - release| 0
+after     36: 32 curves, max |engine - release| 0
+after     37: 31 curves, max |engine - release| 2.22e-16
+after     38: 30 curves, max |engine - release| 1.11e-16
+after     39: 28 curves, max |engine - release| 0
+after     40: 27 curves, max |engine - release| 5.55e-17
+after     41: 26 curves, max |engine - release| 0
+after     42: 24 curves, max |engine - release| 0
+after     43: 23 curves, max |engine - release| 6.94e-18
+after     44: 22 curves, max |engine - release| 1.39e-17
+after     45: 20 curves, max |engine - release| 0
+after     46: 19 curves, max |engine - release| 1.39e-17
+after     47: 18 curves, max |engine - release| 2.78e-17
+after     48: 16 curves, max |engine - release| 0
+after     49: 15 curves, max |engine - release| 5.55e-17
+after     50: 14 curves, max |engine - release| 5.55e-17
+after     51: 12 curves, max |engine - release| 0
+after     52: 11 curves, max |engine - release| 1.11e-16
+after     53: 10 curves, max |engine - release| 1.11e-16
+after     54:  8 curves, max |engine - release| 2.22e-16
+after     55:  7 curves, max |engine - release| 2.22e-16
+after     56:  6 curves, max |engine - release| 2.22e-16
+after     57:  4 curves, max |engine - release| 5.55e-17
+after     58:  3 curves, max |engine - release| 0
+after     59:  2 curves, max |engine - release| 5.55e-17
+after     60: the engine draws nothing (the release's remover takes it off)
+== after: 61 frames, max 6.71e-14, frames beyond 1e-9: []
+beside     0:  1 curves, max |engine - release| 0
+beside     1:  1 curves, max |engine - release| 0.00399
+beside     2:  1 curves, max |engine - release| 0.00952
+beside     3:  1 curves, max |engine - release| 0.0172
+beside     4:  1 curves, max |engine - release| 0.0277
+beside     5:  2 curves, max |engine - release| 0.0422
+beside     6:  2 curves, max |engine - release| 0.0619
+beside     7:  3 curves, max |engine - release| 0.0886
+beside     8:  4 curves, max |engine - release| 0.124
+beside     9:  5 curves, max |engine - release| 0.171
+beside    10:  7 curves, max |engine - release| 0.231
+beside    11:  9 curves, max |engine - release| 0.307
+beside    12: 11 curves, max |engine - release| 0.399
+beside    13: 14 curves, max |engine - release| 0.506
+beside    14: 17 curves, max |engine - release| 0.624
+beside    15: 20 curves, max |engine - release| 0.75
+beside    16: 24 curves, max |engine - release| 0.876
+beside    17: 27 curves, max |engine - release| 0.994
+beside    18: 30 curves, max |engine - release| 1.1
+beside    19: 32 curves, max |engine - release| 1.19
+beside    20: 34 curves, max |engine - release| 1.27
+beside    21: 36 curves, max |engine - release| 1.33
+beside    22: 37 curves, max |engine - release| 1.38
+beside    23: 38 curves, max |engine - release| 1.41
+beside    24: 39 curves, max |engine - release| 1.44
+beside    25: 39 curves, max |engine - release| 1.46
+beside    26: 40 curves, max |engine - release| 1.47
+beside    27: 40 curves, max |engine - release| 1.48
+beside    28: 40 curves, max |engine - release| 1.49
+beside    29: 40 curves, max |engine - release| 1.5
+beside    30: 40 curves, max |engine - release| 1.5
+== beside: 31 frames, max 1.5, frames beyond 1e-9: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27, 28, 29, 30]
+on a part  0:  1 curves, max |engine - release| 0
+on a part  1:  1 curves, max |engine - release| 4.44e-16
+on a part  2:  2 curves, max |engine - release| 4.44e-16
+on a part  3:  2 curves, max |engine - release| 0
+on a part  4:  3 curves, max |engine - release| 4.44e-16
+on a part  5:  4 curves, max |engine - release| 2.22e-16
+on a part  6:  4 curves, max |engine - release| 0
+on a part  7:  5 curves, max |engine - release| 2.22e-16
+on a part  8:  6 curves, max |engine - release| 2.22e-16
+on a part  9:  6 curves, max |engine - release| 0
+on a part 10:  7 curves, max |engine - release| 0
+on a part 11:  8 curves, max |engine - release| 2.22e-16
+on a part 12:  8 curves, max |engine - release| 0
+on a part 13:  9 curves, max |engine - release| 2.22e-16
+on a part 14: 10 curves, max |engine - release| 1.11e-16
+on a part 15: 10 curves, max |engine - release| 0
+on a part 16: 11 curves, max |engine - release| 1.11e-16
+on a part 17: 12 curves, max |engine - release| 0
+on a part 18: 12 curves, max |engine - release| 0
+on a part 19: 13 curves, max |engine - release| 1.11e-16
+on a part 20: 14 curves, max |engine - release| 0
+on a part 21: 14 curves, max |engine - release| 0
+on a part 22: 15 curves, max |engine - release| 5.55e-17
+on a part 23: 16 curves, max |engine - release| 5.55e-17
+on a part 24: 16 curves, max |engine - release| 0
+on a part 25: 17 curves, max |engine - release| 5.55e-17
+on a part 26: 18 curves, max |engine - release| 2.78e-17
+on a part 27: 18 curves, max |engine - release| 0
+on a part 28: 19 curves, max |engine - release| 1.39e-17
+on a part 29: 20 curves, max |engine - release| 6.94e-18
+on a part 30: 20 curves, max |engine - release| 2.18e-14
+on a part 31: 20 curves, max |engine - release| 2.44e-14
+on a part 32: 20 curves, max |engine - release| 6.62e-14
+on a part 33: 20 curves, max |engine - release| 3.35e-14
+on a part 34: 20 curves, max |engine - release| 2.82e-14
+on a part 35: 20 curves, max |engine - release| 6.57e-14
+on a part 36: 20 curves, max |engine - release| 6.48e-14
+on a part 37: 20 curves, max |engine - release| 6.44e-14
+on a part 38: 20 curves, max |engine - release| 2.6e-14
+on a part 39: 20 curves, max |engine - release| 6.04e-14
+on a part 40: 20 curves, max |engine - release| 5.91e-14
+on a part 41: 20 curves, max |engine - release| 2.89e-14
+on a part 42: 20 curves, max |engine - release| 5.82e-14
+on a part 43: 20 curves, max |engine - release| 2.31e-14
+on a part 44: 20 curves, max |engine - release| 1.93e-14
+on a part 45: 20 curves, max |engine - release| 1.42e-14
+on a part 46: 20 curves, max |engine - release| 1.7e-14
+on a part 47: 20 curves, max |engine - release| 2.11e-14
+on a part 48: 20 curves, max |engine - release| 1.3e-14
+on a part 49: 20 curves, max |engine - release| 2.4e-14
+on a part 50: 20 curves, max |engine - release| 2.18e-14
+on a part 51: 20 curves, max |engine - release| 2.24e-14
+on a part 52: 20 curves, max |engine - release| 1.22e-14
+on a part 53: 20 curves, max |engine - release| 9.44e-15
+on a part 54: 20 curves, max |engine - release| 8.88e-15
+on a part 55: 20 curves, max |engine - release| 7.88e-15
+on a part 56: 20 curves, max |engine - release| 6.94e-15
+on a part 57: 20 curves, max |engine - release| 7.72e-15
+on a part 58: 20 curves, max |engine - release| 6.44e-15
+on a part 59: 20 curves, max |engine - release| 4.39e-15
+on a part 60: 20 curves, max |engine - release| 0
+== on a part: 61 frames, max 6.62e-14, frames beyond 1e-9: []

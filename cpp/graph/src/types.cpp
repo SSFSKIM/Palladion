@@ -171,6 +171,14 @@ std::function<ProductType(const TypeArgs&)> fixed(ProductType t) {
   return [t](const TypeArgs&) { return t; };
 }
 
+bool reads_ids(const PortDecl& port, std::uint32_t e) {
+  switch (port.ids_reads) {
+    case IdsRead::All: return true;
+    case IdsRead::First: return e == 0;
+  }
+  return true;
+}
+
 bool well_formed(const NodeKind& k, std::string* error) {
   const auto fail = [&](const std::string& m) {
     if (error) *error = "kind '" + k.id + "': " + m;
@@ -196,6 +204,10 @@ bool well_formed(const NodeKind& k, std::string* error) {
       return fail("parameter '" + p.name + "' has " + std::to_string(p.count) + " floats");
     if (p.type == ParamType::Enum && p.values.empty()) return fail("enum parameter '" + p.name + "' lists no value");
   }
+  for (const PortDecl& port : k.inputs)
+    if (port.other_frames && port.ids_reads != IdsRead::All)
+      return fail("port '" + port.name +
+                  "' reads other frames and declares which elements' ids it reads; ids are frame-local");
   if (k.identity) {
     if (!k.identity->holds) return fail("an identity with no predicate");
     if (k.identity->input >= k.inputs.size()) return fail("an identity reading no port");
