@@ -141,6 +141,26 @@ def test_a_still_scene_proves_its_reads() -> None:
         scene.to_wire()
 
 
+def test_a_node_with_equality_and_no_hash_is_named_by_identity() -> None:
+    """The proof looks up every node a wire writes: a core node that defines `__eq__`
+    without a hash breaks neither the scene nor the read it serves."""
+    from palladion.core import Group
+    from palladion.mobject import Mobject
+
+    class Same(Group):
+        def __eq__(self, other):
+            return isinstance(other, Same)
+
+        __hash__ = None
+
+    line = _line()
+    dot = P.Dot().move_to(line.live.get_end())
+    scene = Scene(fps=10)
+    scene.add(dot, line, Mobject(Same(key="a")), Mobject(Same(key="b")))
+    scene.timeline = Sequential(P.Rotate(line, 1.2, run_time=1))
+    scene.to_wire()
+
+
 def test_a_node_drawn_through_another_handle_is_proved() -> None:
     """The proof follows the node the read took: a second handle on the same node that a
     reveal trims refuses the read made through the first."""

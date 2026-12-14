@@ -114,11 +114,55 @@ def _implementations(method: str) -> tuple:
 
 FAMILY_WIDE = frozenset(("get_center_of_mass",))  # served only on a handle with no members
 
+class _ByIdentity:
+    """A map held weakly and keyed by identity: a node may define `__eq__` without a hash,
+    which a `WeakKeyDictionary` cannot key, and every wire asks this of each node it writes."""
+
+    def __init__(self):
+        self._d: dict = {}  # id -> (weak reference, value)
+
+    def _entry(self, k):
+        e = self._d.get(id(k))
+        return e if e is not None and e[0]() is k else None
+
+    def _forget(self, i, r) -> None:
+        if self._d.get(i, (None,))[0] is r:
+            del self._d[i]
+
+    def __contains__(self, k) -> bool:
+        return self._entry(k) is not None
+
+    def get(self, k, default=None):
+        e = self._entry(k)
+        return default if e is None else e[1]
+
+    def __setitem__(self, k, v) -> None:
+        i = id(k)
+        self._d[i] = (weakref.ref(k, lambda r, i=i: self._forget(i, r)), v)
+
+    def setdefault(self, k, default):
+        e = self._entry(k)
+        if e is not None:
+            return e[1]
+        self[k] = default
+        return default
+
+    def pop(self, k, default=None):
+        e = self._entry(k)
+        if e is None:
+            return default
+        del self._d[id(k)]
+        return e[1]
+
+    def keys(self) -> list:
+        return [k for r, _ in list(self._d.values()) if (k := r()) is not None]
+
+
 # node -> [Read]: what each served read took of the node, proved where the wire is written.
 # Keyed by the node the World reads name; a record holds no strong reference to a handle.
-_READS: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_READS = _ByIdentity()
 # core scene -> what its timeline's compile hands the wire's proof (`check`)
-_COMPILED: weakref.WeakKeyDictionary = weakref.WeakKeyDictionary()
+_COMPILED = _ByIdentity()
 _WRITING = [0]  # wires being written now: a read made meanwhile is refused (`serve`)
 _MISSING = object()
 
@@ -328,8 +372,10 @@ def check_wire(scene):
     """The proof, where the wire of the core scene `scene` is written: refuses each served
     read of a node in the tree written that the scene may draw otherwise. Returns what
     ends the writing (until then, a live read of points refuses)."""
+    from palladion.timeline import replacements
+
     done = _COMPILED.pop(scene, None)
-    if done is None and scene._compiling:
+    if done is None and replacements.active() is not None:
         done = _MISSING  # a compile that handed nothing: every read in the tree is refused
     _prove_tree(scene.root, done)
     _WRITING[0] += 1
@@ -565,9 +611,8 @@ def _at(x) -> str:
 
 def _change(node, done, morphed: set) -> str | None:
     """What may change `node`'s path in this scene, in words; None where nothing can."""
-    names = type(node)._prop_names()
     for clip in node.clips():
-        prop = names.get(clip.prop.pid, "?")
+        prop = getattr(clip.prop, "name", "?")
         if prop in KEEPS_GEOMETRY:
             continue
         by = done.authors.get((id(node), prop), ()) if isinstance(done, _Compiled) else ()

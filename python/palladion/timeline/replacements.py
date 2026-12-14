@@ -135,6 +135,11 @@ class Replacements:
         return pairs
 
 
+def active():
+    """The table of the compile running now (`compile.wire`), or None outside one."""
+    return _ACTIVE.get()
+
+
 def of(item) -> tuple:
     """`item`'s pairs from the compile running now (`Replacements.of`); outside one, its own
     `replaces()` read now."""
@@ -144,4 +149,4 @@ def of(item) -> tuple:
     return tuple(tuple(p) for p in item.replaces())
 
 
-__all__ = ["TRUSTED", "Replacements", "judge", "of"]
+__all__ = ["TRUSTED", "Replacements", "active", "judge", "of"]
