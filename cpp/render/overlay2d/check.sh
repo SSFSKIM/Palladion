@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # The n4-2d job (C12 N4's 2D nodes): run from the checkout root, inside tools/env.
-#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity]
+#   cpp/render/overlay2d/check.sh <artifacts> [cpu|cover|identity|gpu] [scenes|wmath]
 #   (cover runs part 2's (a) alone; identity its (b) alone, which is launched only once (a)'s result at the same head
 #   has been read as passed on every executor; no argument runs both, (b) gated on (a) per executor.)
 # 1. The CPU part, on every host: every supported scene built into a package (the daemon's build job: no GPU) and the
@@ -17,10 +17,20 @@
 #    Each run must list, run once and pass every case it names, and the harness checks the scenes it ran against
 #    examples/SUPPORTED less the skips. On lavapipe, where today's resolve may not open, the harness falls back to the
 #    node's determinism and says so.
+#   The corpus is examples/SUPPORTED's scenes (`scenes`, the default), or W-math (`wmath`: D20's descriptions of the
+#   capture the gate puts at $PALLADION_GATE_BLOBS/W-math.pdl, 1080p and 4K, one step; its artifacts under wmath/): the
+#   strips at each scale (part 1) and the batteries over it with the fixtures (part 2).
 set -euo pipefail
 out=${1:?missing artifact directory}
 mode=${2:-gpu}
+scope=${3:-scenes}
 case $mode in gpu|cpu|cover|identity) ;; *) echo "n4-2d: unknown mode $mode" >&2; exit 2 ;; esac
+case $scope in scenes|wmath) ;; *) echo "n4-2d: unknown corpus $scope" >&2; exit 2 ;; esac
+if [[ $scope == wmath ]]; then
+  out=$out/wmath
+  pdl=${PALLADION_GATE_BLOBS-}/W-math.pdl
+  [[ -n ${PALLADION_GATE_BLOBS-} && -f $pdl ]] || { echo 'n4-2d: no W-math capture in the gate blobs' >&2; exit 1; }
+fi
 bin=build/release/bin
 blobs=0
 case "${PALLADION_GATE_HOST-}" in
@@ -38,8 +48,12 @@ mkdir -p "$out"
 require=()
 [[ $blobs == 1 ]] && require=(--require-all)
 set +e
-python3 cpp/render/overlay2d/tests/strips_corpus.py --out "$scratch" --steps 1,8 --widths 8,16,32,64 ${require[@]+"${require[@]}"} \
-  | sed -e "s|$scratch|<scratch>|g" | tee "$out/n4-2d-strips.jsonl"
+if [[ $scope == wmath ]]; then
+  "$bin/pld-overlay2d-strips" --pdl "$pdl" --scales 1,2 --widths 8,16,32,64 | tee "$out/n4-2d-strips.jsonl"
+else
+  python3 cpp/render/overlay2d/tests/strips_corpus.py --out "$scratch" --steps 1,8 --widths 8,16,32,64 \
+    ${require[@]+"${require[@]}"} | sed -e "s|$scratch|<scratch>|g" | tee "$out/n4-2d-strips.jsonl"
+fi
 strips=${PIPESTATUS[0]}
 set -e
 [[ $strips -eq 0 ]] || { echo "n4-2d: the strip comparison failed (exit $strips)" >&2; exit 1; }
@@ -48,7 +62,7 @@ set -e
 # The scenes: every one examples/SUPPORTED lists; each has its package, or (only where no blobs are) a skip the corpus
 # driver printed, by name and reason.
 scenes="" packages="" skipped=""
-while read -r line; do
+[[ $scope == wmath ]] || while read -r line; do
   name=${line%%#*}; set -- $name
   [[ $# -gt 0 ]] || continue
   size=640x360
@@ -63,7 +77,7 @@ while read -r line; do
   echo "n4-2d: $1 skipped: $reason"
   skipped+="${skipped:+;}$1:$reason"
 done < examples/SUPPORTED
-[[ -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
+[[ $scope == wmath || -n $packages ]] || { echo 'n4-2d: no package to run' >&2; exit 1; }
 if [[ $executors == lavapipe ]]; then
   [[ -f ${PALLADION_LAVAPIPE_ICD-} ]] || { echo 'n4-2d: missing lavapipe manifest' >&2; exit 1; }
 fi
@@ -82,6 +96,8 @@ for name in $(compgen -e); do
 done
 export PLD_OVERLAY2D_PACKAGES="$packages" PLD_OVERLAY2D_STEPS=1,8 PLD_OVERLAY2D_SCENES="$scenes" \
   PLD_OVERLAY2D_SKIPPED="$skipped"
+unset PLD_OVERLAY2D_PDL PLD_OVERLAY2D_PDL_SCALES
+[[ $scope == wmath ]] && export PLD_OVERLAY2D_PDL="$pdl" PLD_OVERLAY2D_PDL_SCALES=1,2
 
 suite=Overlay2dCheck
 covering="$suite.NodeLevelIdentityWithTodaysResolve,$suite.AForcedCutToTheFinestChunkGivesEqualBytes,$suite.EveryWideTileWidthGivesEqualBytes,$suite.AnOverlayThatDrawsNothingWritesZeros,$suite.TwoPoisonPatternsGiveEqualProducts,$suite.EachNegativeControlFailsItsOwnComparisonOnly"
