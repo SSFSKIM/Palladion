@@ -1983,6 +1983,107 @@ TEST(Submit, AnAllEmptySubmissionIsDeliveredAtItsCompletionNotInsideSubmitExcept
 // is the case that stranded the wake: a two-segment producer whose first segment is in flight is dropped before its
 // final write, its failed product resized, and the completion frees and credits the old memory with no other call
 // after it. PLD_WAKE_SEEDS sets how many random sequences run. The threaded arm is below.
+// A device's refusal gives back only what the caller itself reserved: a waiter registered with the epoch sampled before
+// the call is not called at once (it would retry and be refused again, without end, under a refusing device), for a
+// range, a texture, a product, a staging buffer and a surface. Memory coming back calls it.
+TEST(Budget, ADeviceRefusalDoesNotCallItsOwnCallerAtOnce) {
+    Fixture f;
+    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "staged");
+    ASSERT_EQ(range->state(), RangeState::Allocated);
+    auto keep = f.d().allocate(f.d().residentBudget(), 4 * KiB, "comes back");
+    ASSERT_EQ(keep->state(), RangeState::Allocated);
+    f.t->capMemory(f.t->liveBytes());
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    struct Try {
+        const char* what;
+        Budget& budget;
+        std::function<bool()> refused;  // true: the device refused it
+    };
+    std::vector<Try> tries = {
+        {"range", f.d().residentBudget(),
+         [&] { return f.d().allocate(f.d().residentBudget(), 4 * KiB, "r")->state() == RangeState::Refused; }},
+        {"texture", f.d().residentBudget(),
+         [&] {
+             return f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "t")
+                        ->state() == RangeState::Refused;
+         }},
+        {"product", f.d().derivedBudget(),
+         [&] {
+             return f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "c"}}, "p")->state() ==
+                    ProductState::Refused;
+         }},
+        {"staging", f.d().residentBudget(), [&] { return f.d().stage(range)->bytes().empty(); }},
+        {"surface", f.d().surfaceBudget(), [&] { return f.t->surface({y}, "s") == nullptr; }},
+    };
+    std::vector<int> calls(tries.size(), 0);
+    for (size_t i = 0; i < tries.size(); ++i) {
+        const uint64_t since = tries[i].budget.roomEpoch();
+        ASSERT_TRUE(tries[i].refused()) << tries[i].what << " was not refused by the device";
+        tries[i].budget.whenRoom(since, [&calls, i] { ++calls[i]; });
+        EXPECT_EQ(calls[i], 0) << "the " << tries[i].what << "'s own refusal called its waiter";
+    }
+    keep.reset();  // the resident budget's memory comes back (its root's waiters are called)
+    for (size_t i = 0; i < tries.size(); ++i)
+        if (&tries[i].budget == &f.d().residentBudget()) EXPECT_EQ(calls[i], 1) << tries[i].what;
+}
+
+// The rollback still calls a caller its reservation refused: with a reservation's memory held in the making, a second
+// call the budget refuses for its bytes waits, and is called when the device refuses the first.
+TEST(Budget, ARefusedReservationCallsWhomItsBytesRefused) {
+    DeviceOptions o;
+    o.budgets.resident = 8 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    f.t->capMemory(f.t->liveBytes());  // the first one's memory is refused when it is made
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Create);
+    std::shared_ptr<ResidentRange> first;
+    std::thread maker([&] { first = f.d().allocate(f.d().residentBudget(), 8 * KiB, "first"); });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Create, 5000);
+    bool called = false;
+    if (parked) {
+        const uint64_t since = f.d().residentBudget().roomEpoch();
+        auto second = f.d().allocate(f.d().residentBudget(), 8 * KiB, "second");
+        EXPECT_EQ(second->state(), RangeState::Refused) << "the budget held the first one's bytes";
+        f.d().residentBudget().whenRoom(since, [&] { called = true; });
+        EXPECT_FALSE(called);
+    }
+    core.releasePark(detail::Core::ParkPoint::Create);
+    maker.join();
+    ASSERT_TRUE(parked);
+    EXPECT_EQ(first->state(), RangeState::Refused);
+    EXPECT_TRUE(called) << "the first one's rollback left the call it refused waiting";
+}
+
+// A frame of surfaces only reserves no bytes: released with its surface unused, it credits nothing, and an admission
+// waiting for that surface is called all the same. A null surface in a reservation is refused by name, for good.
+TEST(Budget, ASurfaceOnlyFrameReleasedUnusedCallsTheAdmissionWaitingForItsSurface) {
+    Fixture f;
+    const PlaneDesc y{SlotKind::Texture, 0, {Format::R8Unorm, 16, 16, 1, 1, 1, kTexStorage | kTexColorTarget}};
+    auto s = f.t->surface({y}, "s");
+    ASSERT_TRUE(s);
+    auto first = f.admit(0, 0, 0, 0, {s});
+    ASSERT_TRUE(first);
+    Reservation r;
+    r.surfaces = {s};
+    const Admission second = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(second.frame);
+    ASSERT_FALSE(second.never) << second.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(second.roomEpoch, [&] { called = true; });
+    ASSERT_FALSE(called);
+    first->release();
+    EXPECT_TRUE(called) << "the surface came back Free and the admission waiting for it was not called";
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(retry.frame) << retry.what;
+    if (retry.frame) retry.frame->release();
+    Reservation null;
+    null.surfaces = {nullptr};
+    const Admission none = f.d().admit(f.d().frameBudget(), null);
+    EXPECT_FALSE(none.frame);
+    EXPECT_TRUE(none.never) << none.what;
+    EXPECT_NE(none.what.find("null surface"), std::string::npos) << none.what;
+}
+
 TEST(Budget, ARoomWaiterIsCalledByTheCallThatMadeRoomAndNeverUnderTheLock) {
     const char* env = std::getenv("PLD_WAKE_SEEDS");
     const int seeds = env ? std::atoi(env) : 300;
@@ -2990,6 +3091,39 @@ TEST(Budget, AGrowthsCallbackIsNeverCopiedUnderALock) {
         a->release(), b->release();
     }
     EXPECT_EQ(underLock.load(), 0) << "a copy of a growth callback's capture was destroyed under a layer lock";
+}
+
+// The circle is decided again when the last frame that did not wait finishes on delivery, not only at a release: C,
+// released while its submission is in flight, still holds memory as A and B ask to grow, so neither ask closes the
+// circle; C's delivery then finishes it, its 4 KiB serves neither growth, and the youngest growth is refused there.
+// Before, nothing decided the circle on that path: both growers and every later admission waited for good.
+TEST(Budget, TheCircleIsDecidedWhenTheLastFrameNotWaitingFinishesOnDelivery) {
+    Fixture f;
+    auto a = f.admit(30 * KiB), b = f.admit(30 * KiB), c = f.admit(4 * KiB);
+    ASSERT_TRUE(a && b && c);
+    Builder g;
+    g.compute({{g.scratch(), W, kStageCompute}});
+    const PassGraph graph = g.build();
+    {
+        auto r = f.record(c, graph);
+        ASSERT_NE(f.submitAll(r), 0u);
+    }
+    c->release();  // in flight: it finishes on delivery
+    int granted = 0, refused = 0;
+    std::string why;
+    const auto done = [&](bool ok, const std::string& w) {
+        if (ok) ++granted;
+        else ++refused, why = w;
+    };
+    ASSERT_EQ(a->grow(1, 8 * KiB, done), Grow::Waiting);
+    ASSERT_EQ(b->grow(1, 8 * KiB, done), Grow::Waiting);
+    EXPECT_EQ(refused + granted, 0) << "the circle closed while C still held memory";
+    f.t->completeAll();  // C's delivery finishes it
+    EXPECT_EQ(refused, 1) << "C finished on delivery, and nothing decided the circle";
+    EXPECT_NE(why.find("waits to grow"), std::string::npos) << why;
+    b->release();  // the refused younger one goes: its memory serves the older growth
+    EXPECT_EQ(granted, 1) << "the older growth was not granted when the younger frame went";
+    a->release();
 }
 
 // A product or surface of another device is refused by name: its state is guarded by that device's lock.
@@ -4378,6 +4512,41 @@ TEST(FramePool, ARefusedGrowthDoesNotCallItsOwnWaiterAtOnce) {
     EXPECT_EQ(calls, 1) << "the frame holding memory went, and the waiter was not called";
 }
 
+// A growth refused outside the lock, beside which another admission was told to wait, calls that admission and not
+// its own grower (P1, the pressure world): the grower's answer keeps the epoch admitOnce sampled before the growth, so
+// the call its refusal makes for the other would otherwise reach it at once, with nothing returned to it.
+TEST(FramePool, ARefusedGrowthCallsTheAdmissionBesideItAndNotItsGrower) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission grown;
+    std::thread grower([&] {
+        Reservation r;
+        r.scratch = 56 * KiB;
+        grown = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Admission beside;
+    int besideCalls = 0;
+    if (parked) {
+        Reservation r;
+        r.scratch = 16 * KiB;  // at the bound beside the growth: told to wait
+        beside = f.d().admit(f.d().frameBudget(), r);
+        if (!beside.frame && !beside.never) f.d().frameBudget().whenRoom(beside.roomEpoch, [&] { ++besideCalls; });
+        f.t->capMemory(f.t->liveBytes());  // the held growth is refused
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    grower.join();
+    ASSERT_TRUE(parked) << "the first admission did not grow the pool";
+    ASSERT_FALSE(grown.frame);
+    ASSERT_FALSE(beside.frame || beside.never) << beside.what;
+    EXPECT_EQ(besideCalls, 1) << "the admission told to wait beside the refused growth was not called";
+    int growerCalls = 0;
+    if (!grown.never) f.d().frameBudget().whenRoom(grown.roomEpoch, [&] { ++growerCalls; });
+    EXPECT_EQ(growerCalls, 0) << "the refused grower was called at once by the call its own refusal made for the other";
+    f.t->capMemory(~uint64_t(0));
+}
+
 // The mark that an admission waited beside a growth goes with the growths it stood for: once the last one is made, a
 // later grower's own refusal calls no one (its waiter waits for memory to come back).
 TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
@@ -4415,6 +4584,31 @@ TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
     EXPECT_EQ(calls, 0) << "a refusal called a waiter for a growth already made";
     first.frame->release();
     EXPECT_EQ(calls, 1);
+}
+
+// An admission refused at the pool's bound after taking a larger idle chunk for one part (and none serving the next)
+// gives it back idle and marks pressure: the reclaim step frees it, below the floor it keeps at an idle point, and the
+// waiter is called. Without the mark the sole idle chunk stays under the floor and no credit is owed: a wait for good.
+TEST(FramePool, AnAdmissionRolledBackAtTheBoundMarksPressureAndIsCalled) {
+    DeviceOptions o;
+    o.budgets.frame = 1 * MiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto whole = f.admit(1 * MiB);
+    ASSERT_TRUE(whole);
+    whole->release();  // its 1 MiB scratch chunk is idle
+    Reservation r;
+    r.scratch = 512 * KiB, r.readback = 512 * KiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    bool called = false;
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { called = true; });
+    ASSERT_FALSE(called);
+    ASSERT_TRUE(f.d().reclaim());
+    EXPECT_TRUE(called) << "the reclaim step kept the idle chunk the rolled-back admission needs freed";
+    const Admission retry = f.d().admit(f.d().frameBudget(), r);
+    EXPECT_TRUE(retry.frame) << retry.what;
+    if (retry.frame) retry.frame->release();
 }
 
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {

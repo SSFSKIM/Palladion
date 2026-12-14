@@ -553,10 +553,14 @@ public:
     uint64_t roomEpoch() const override;
     void whenRoom(uint64_t since, std::function<void()> fn) override;
 
-    // Under the device's lock.
+    // Under the device's lock. A call refused while a temporary reservation is in flight under the root is marked
+    // (refusedBesideTemp_): that reservation's rollback owes it a call.
     bool fits(uint64_t bytes) const {
         for (const BudgetImpl* b = this; b; b = b->parent_)
-            if (b->used_ + bytes > b->limit_) return false;
+            if (b->used_ + bytes > b->limit_) {
+                if (root()->tempReservations_) root()->refusedBesideTemp_ = true;
+                return false;
+            }
         return true;
     }
     bool everFits(uint64_t bytes) const {
@@ -579,6 +583,28 @@ public:
     // what is charged is a core bug: it aborts a build with assertions, and is counted (budgetUnderruns) and clamped
     // otherwise.
     void credit(uint64_t bytes);
+    void creditQuiet(uint64_t bytes);  // credit's accounting, with no call: room the caller itself had reserved
+    // A temporary reservation (allocate, allocateTexture, stage, product, makeSurface): charged under the lock, its
+    // memory made outside it, then kept or rolled back. A rollback gives back only what the caller itself reserved,
+    // so it moves no epoch the caller sampled (Budget::whenRoom would call the caller at once, again and again under a
+    // refusing device); it calls the waiters only when a call was refused while a reservation was in flight, since
+    // that one may have been refused for this one's bytes.
+    void reserveTemp(uint64_t bytes) {
+        charge(bytes);
+        beginTemp();
+    }
+    void beginTemp() { ++root()->tempReservations_; }  // for a charge made before it was known to be temporary
+    void keepTemp() { endTemp(); }
+    void endTemp() {
+        BudgetImpl* r = root();
+        if (--r->tempReservations_ == 0) r->refusedBesideTemp_ = false;
+    }
+    void rollbackTemp(uint64_t bytes) {
+        const bool owed = root()->refusedBesideTemp_;
+        creditQuiet(bytes);
+        endTemp();
+        if (owed) roomCameBack();
+    }
     // Room came back under the root (memory, or a surface its consumer released): the epoch moves and every waiter
     // under the root is called, deferred to the hold that made the room.
     void roomCameBack();
@@ -643,6 +669,11 @@ private:
     std::vector<std::unique_ptr<BudgetImpl>> children_;
     std::vector<std::function<void()>> room_;
     uint64_t epoch_ = 0;  // a root's: Budget::roomEpoch
+    // A root's: temporary reservations in flight under it, and whether a call was refused while one was (reserveTemp).
+    // The mark goes when the last one ends.
+    mutable uint64_t tempReservations_ = 0;
+    mutable bool refusedBesideTemp_ = false;
+
 };
 
 // ---------------------------------------------------------------------------------------------------------------------
@@ -1213,6 +1244,7 @@ public:
     // result under it after (on a refusal: notePressure, and the reservation credited back).
     bool create(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
         assert(layerLocksHeld() == 0 && "a creating driver call under a lock of the layer's");
+        parkAt(ParkPoint::Create);  // testing: a reservation held while its memory is made
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
         if (ok) out.kind = k;
         return ok;
@@ -1268,7 +1300,8 @@ public:
     // frame's chunk goes idle. Only the reclaim step frees an idle chunk.
     static constexpr int kGrowthRetries = 8;  // then a call makes its chunk under the lock (another took them each time)
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need = nullptr);
-    bool makeChunk(const Growth& g);
+    // `woke`: set when its refusal called the waiters told to wait beside it (the epoch moved once for them).
+    bool makeChunk(const Growth& g, bool* woke = nullptr);
     Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need);
     std::shared_ptr<Recording> recordOnce(const std::shared_ptr<Frame>&, const PassGraph&, const Bindings&,
                                           const GraphLabels&, Growth* need);
@@ -1368,7 +1401,7 @@ public:
         std::atomic<bool> armed{false};
         bool parked = false;
     };
-    Park parks_[7];  // by ParkPoint
+    Park parks_[8];  // by ParkPoint
     // The reclaim step's state (under the lock).
     std::vector<Retired> retired_;
     Serial heldNext_ = 0;  // the smallest `after` of what the backend held (0: none): its delivery wakes the reclaim step
@@ -1436,6 +1469,12 @@ thread_local uint64_t tlCredits = 0;  // creditsOnThisThread (testing)
 
 void BudgetImpl::credit(uint64_t bytes) {
     if (!bytes) return;
+    creditQuiet(bytes);
+    roomCameBack();
+}
+
+void BudgetImpl::creditQuiet(uint64_t bytes) {
+    if (!bytes) return;
     ++tlCredits;
     for (BudgetImpl* b = this; b; b = b->parent_) {
         if (bytes > b->used_) {
@@ -1448,7 +1487,6 @@ void BudgetImpl::credit(uint64_t bytes) {
         }
         b->used_ -= std::min(bytes, b->used_);
     }
-    roomCameBack();
 }
 
 void BudgetImpl::roomCameBack() {
@@ -1623,13 +1661,18 @@ void FrameImpl::maybeFinish(Deferred& d) {
     for (Arena& a : arenas) dev_->giveChunk(budget_->root(), a.alloc);
     arenas.clear();
     physical_ = 0;
+    bool surfaceBack = false;
     for (auto& s : surfaces)
         if (s->state_ == SurfaceState::Held || s->state_ == SurfaceState::Finished) {
             s->state_ = SurfaceState::Free;
             s->frame = nullptr;
             s->finisher = {};
+            surfaceBack = true;
         }
     surfaces.clear();
+    // A surface back to Free is room for an admission that waits for it, whether or not bytes are credited below (a
+    // frame of surfaces only reserves none): as SurfaceImpl::released, the frame budget's waiters are called.
+    if (surfaceBack) dev_->frame_->roomCameBack();
     if (waiting) {
         setWaiting(false);
         // Moved, never copied: a copy of what it captured would be destroyed here, under the lock.
@@ -1640,6 +1683,9 @@ void FrameImpl::maybeFinish(Deferred& d) {
     budget_->credit(reserved_);
     reserved_ = 0;
     dev_->serveGrowths(d);  // its memory may be what a waiting growth needs
+    // It no longer holds memory: the circle is decided again at every finish (a delivery, a last list's drain, a
+    // destruction), not only at an explicit release, since its holding may have been all that kept the circle open.
+    dev_->checkGrowthCircle(budget_, d);
 }
 
 std::span<std::byte> FrameImpl::stream(uint32_t key, uint64_t bytes) {
@@ -1790,6 +1836,7 @@ void DeviceImpl::serveGrowths(Deferred& d) {
 }
 
 void DeviceImpl::checkGrowthCircle(BudgetImpl* budget, Deferred& d) {
+    if (waiting_.empty()) return;  // no growth waits: no circle (and no budget walked at a finish)
     // For each budget on the chain: when every frame holding memory under it waits to grow, none can release, and the
     // youngest waiter's growth is refused for good. The frames holding memory are counted by budget (the tallies); the
     // waiting ones are the waiting list's, so the check walks only waiters.
@@ -3006,7 +3053,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     return false;
 }
 
-bool DeviceImpl::makeChunk(const Growth& g) {
+bool DeviceImpl::makeChunk(const Growth& g, bool* woke) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);
@@ -3018,7 +3065,10 @@ bool DeviceImpl::makeChunk(const Growth& g) {
         notePressure();
         // An admission told to wait beside this growth (canComeBack): the room it reserved came back. A growth made
         // needs no call: its chunk is the grower's, and comes back as that frame goes.
-        if (std::exchange(p.waitedOnGrowth, false)) g.root->roomCameBack();
+        if (std::exchange(p.waitedOnGrowth, false)) {
+            g.root->roomCameBack();
+            if (woke) *woke = true;
+        }
         return false;
     }
     // Made: an admission told to wait beside it waits for the grower's frame, whose going calls it. With no growth left
@@ -3416,12 +3466,15 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         Growth need;
         Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr);
         if (!need) return counted(out);
-        if (!makeChunk(need)) {
+        bool woke = false;
+        if (!makeChunk(need, &woke)) {
             DeviceLock l(m_);
             // What was made for it stays idle, and the reclaim step frees it under the pressure the refusal marked.
             // The wait keeps admitOnce's epoch: room that came back while the chunk was asked for outside the lock is
             // not missed (whenRoom calls at once), and it is no reason to answer never.
-            const uint64_t since = out.roomEpoch;
+            // The call its own refusal made for the admissions beside it is not room come back for this one: the
+            // epoch it waits from is one past it (a return by anyone else meanwhile moved it further, and calls at once).
+            const uint64_t since = out.roomEpoch + (woke ? 1 : 0);
             out = {};
             out.roomEpoch = since;
             out.what = std::string("the device refused ") + std::to_string(need.size) + " bytes of " +
@@ -3460,7 +3513,11 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
         return out;
     }
     for (size_t i = 0; i < r.surfaces.size(); ++i) {
-        if (!r.surfaces[i]) return out;
+        if (!r.surfaces[i]) {  // nothing would ever free it: refused for good, by name
+            out.never = true;
+            out.what = "the reservation names a null surface (surface " + std::to_string(i) + ")";
+            return out;
+        }
         if (std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->dev_ != this) {  // its state is under its device's lock
             out.never = true;
             out.what = "surface '" + std::static_pointer_cast<SurfaceImpl>(r.surfaces[i])->label_ + "' is another device's";
@@ -3500,6 +3557,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
             // under the root); never when nothing could then wake the waiter.
             out.never = !canComeBack(b);
             if (!out.never && b->root()->pool.growing) b->root()->pool.waitedOnGrowth = true;
+            // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
+            // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.
+            if (bound && !b->root()->pool.idle.empty()) notePressure();
             return out;
         }
         a.free[0] = a.alloc.bytes;  // a larger idle chunk served at the bound: the frame may use all of it
@@ -4577,15 +4637,17 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocate(Budget& budget, uint64_t byt
         b->charge(size);
         r->charged = size;
         if (takeSpare(MemKind::Resident, bytes, r->alloc)) return r;
+        b->beginTemp();  // charged above, and no kept range of the size: made outside the lock
     }
     Allocation a;
     const bool ok = create(MemKind::Resident, SlotKind::Bytes, bytes, {}, a);
     DeviceLock l(m_);
     if (ok) {
+        b->keepTemp();
         r->alloc = a;
     } else {
         notePressure();
-        b->credit(size);
+        b->rollbackTemp(size);
         r->charged = 0;
         r->state_ = RangeState::Refused;
         r->refusal_ = "refused by the device";
@@ -4619,7 +4681,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
                           std::to_string(size) + " asked)";
             return r;
         }
-        b->charge(size);
+        b->reserveTemp(size);
         r->charged = size;
     }
     Allocation a;
@@ -4627,6 +4689,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
     const TableIndex index = made ? backend_->tableEntry(a) : kNoTableIndex;
     DeviceLock l(m_);
     if (made && index != kNoTableIndex) {
+        b->keepTemp();
         r->alloc = a;
         r->index_ = index;
     } else {
@@ -4635,7 +4698,7 @@ std::shared_ptr<ResidentRange> DeviceImpl::allocateTexture(Budget& budget, const
         // step), and the reclaim step asked to run, as the entries it frees are what a later texture needs.
         if (made) freeAlloc(a);
         notePressure();
-        b->credit(size);
+        b->rollbackTemp(size);
         r->charged = 0;
         r->state_ = RangeState::Refused;
         r->refusal_ = made ? "texture '" + r->label_ + "' refused: the device's resource table is full"
@@ -4660,6 +4723,7 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
         resident_->charge(charge);
         s->charged = charge;
         if (takeStaging(size, s->alloc)) return s;  // from the staging pool
+        resident_->beginTemp();  // charged above, and none of the pool's: made outside the lock
     }
     // A size the pool has none of idle: made outside the lock, and the pool's from now.
     Allocation a;
@@ -4668,12 +4732,13 @@ std::unique_ptr<Staged> DeviceImpl::stage(const std::shared_ptr<ResidentRange>& 
     {
         DeviceLock l(m_);
         if (ok) {
+            resident_->keepTemp();
             a.kind = MemKind::Staging;
             s->alloc = a;
             stagingHeld_ += size, ++stagingMade_;
         } else {
             notePressure();
-            resident_->credit(s->charged);
+            resident_->rollbackTemp(s->charged);
             s->charged = 0;
         }
     }
@@ -4758,11 +4823,12 @@ std::shared_ptr<Product> DeviceImpl::product(Budget& budget, std::vector<Compone
     if (made.size() != p->comps_.size()) {
         for (const Allocation& a : made) freeAlloc(a);
         notePressure();
-        b->credit(total);
+        b->rollbackTemp(total);
         p->state_ = ProductState::Refused;
         p->refusal_ = "refused by the device";
         return p;
     }
+    b->keepTemp();
     for (size_t i = 0; i < made.size(); ++i) {
         const ComponentDesc& c = p->comps_[i];
         p->mem.push_back(std::make_shared<OwnedAlloc>(this, made[i]));
@@ -4798,7 +4864,7 @@ bool DeviceImpl::reserveProduct(ProductImpl& pr, BudgetImpl* b, Budget& budget, 
         p->refusal_ = "refused by budget '" + b->name() + "'";
         return false;
     }
-    b->charge(total);
+    b->reserveTemp(total);  // kept or rolled back by product, its one caller
     return true;
 }
 
@@ -4809,7 +4875,7 @@ std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, 
     {
         DeviceLock l(m_);
         if (!surface_->fits(total)) return nullptr;
-        surface_->charge(total);
+        surface_->reserveTemp(total);
     }
     std::vector<Allocation> made;
     for (const PlaneDesc& p : planes) {
@@ -4821,9 +4887,10 @@ std::shared_ptr<Surface> DeviceImpl::makeSurface(std::vector<PlaneDesc> planes, 
     if (made.size() != planes.size()) {
         for (const Allocation& a : made) freeAlloc(a);
         notePressure();
-        surface_->credit(total);
+        surface_->rollbackTemp(total);
         return nullptr;
     }
+    surface_->keepTemp();
     auto sf = std::make_shared<SurfaceImpl>(this, std::move(planes), std::move(label));
     for (const Allocation& a : made) sf->allocs.push_back(a), sf->memIds.push_back(nextMemId());
     sf->charged = total;
