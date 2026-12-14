@@ -184,27 +184,30 @@ def test_an_os_urandom_captured_before_the_call_reads_the_system():
     assert _drawn(lambda: captured(8)) != _drawn(lambda: captured(8))
 
 
-# -- concurrency: two threads, each in a baked call with its own key ------------------------------------
+# -- concurrency: two threads, each with a call open under its own key -----------------------------------
 
 _THREADS = '''
-import json, os, random, sys, threading
+import json, os, random, threading
 import numpy as np
-from palladion import Square
-from palladion.animation import bake
-from palladion.theme import constants as C
+from palladion.animation import entropy
 
-before = (random._urandom, os.urandom, random.Random.seed.__code__)
+def patched():
+    return (random._urandom, os.urandom, random.Random.seed.__code__)
+
+before = patched()
 gate = threading.Barrier(2, timeout=60)
-got = {}
+got, inside = {}, {}
+
+def draws():
+    return [np.random.default_rng().random() for _ in range(3)] + [random.Random().random(), os.urandom(4).hex()]
 
 def run(name):
-    sq = Square(side_length=0.3)
-    def step(m, dt):
-        gate.wait()  # both calls open at once, the patches in force for both
-        got[name] = [np.random.default_rng().random() for _ in range(3)] + [random.Random().random()]
+    with entropy.serving(("scene:" + name, 1, "p", 0, 0)):
+        gate.wait()  # both calls open at once: the patches in force for both
+        got[name] = draws()
         gate.wait()
-        m.shift(C.RIGHT * dt)
-    bake.Builder(bake._Working(None), seed="scene:" + name).call(sq, [(step, 0.1)], 1, place="p")
+        inside[name] = patched() != before
+    gate.wait()  # the other's call may still be open: this one's exit restores nothing yet
 
 threads = [threading.Thread(target=run, args=(n,), daemon=True) for n in ("A", "B")]
 for t in threads:
@@ -214,12 +217,10 @@ for t in threads:
 alive = [t.name for t in threads if t.is_alive()]
 alone = {}
 for name in ("A", "B"):  # each key alone, in this thread, after both
-    def step(m, dt, name=name):
-        alone[name] = [np.random.default_rng().random() for _ in range(3)] + [random.Random().random()]
-    bake.Builder(bake._Working(None), seed="scene:" + name).call(Square(side_length=0.3), [(step, 0.1)], 1, place="p")
-after = (random._urandom, os.urandom, random.Random.seed.__code__)
-print(json.dumps({"alive": alive, "got": got, "alone": alone,
-                  "restored": all(a is b for a, b in zip(before, after))}))
+    with entropy.serving(("scene:" + name, 1, "p", 0, 0)):
+        alone[name] = draws()
+print(json.dumps({"alive": alive, "got": got, "alone": alone, "inside": inside,
+                  "restored": all(a is b for a, b in zip(before, patched()))}))
 '''
 
 
@@ -232,6 +233,7 @@ def test_two_threads_each_draw_from_their_own_key_and_the_patches_are_restored(t
     assert out.returncode == 0, out.stderr[-2000:]
     r = json.loads(out.stdout.strip().splitlines()[-1])
     assert r["alive"] == []
+    assert r["inside"] == {"A": True, "B": True}
     assert r["got"]["A"] == r["alone"]["A"] and r["got"]["B"] == r["alone"]["B"]
     assert r["got"]["A"] != r["got"]["B"]
     assert r["restored"]
