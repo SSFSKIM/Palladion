@@ -115,11 +115,12 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spil
 // accepted fragment of the previous page have already contributed, even across pages.
 uint more(uint head,uint s,inout Acc acc,out bool cut) {
     cut=false;
+    if(head==0)return 0;
     uint layers=0;
     Frag last;
     last.z=2.0; last.id=0xffffffffu; last.rg=0xffffffffu; last.ba=0xffffffffu;
 #ifdef ROLL
-    static const int N=4;
+    static const int N=8;
 #else
     static const int N=16;
 #endif
@@ -176,9 +177,10 @@ void onePixel<let Slow : bool>(int2 p) {
         }
     }
 #else
-    layers=compositeList(gRes.heads[pix],s,acc,cut,spilled);
 #ifdef ROLL
-    if(spilled)layers=more(gRes.heads[pix],s,acc,cut);
+    layers=more(gRes.heads[pix],s,acc,cut);
+#else
+    layers=compositeList(gRes.heads[pix],s,acc,cut,spilled);
 #endif
 #endif
 #ifdef CENSUS
