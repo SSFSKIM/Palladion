@@ -881,6 +881,7 @@ private:
             ++c->done;
             c->doneOutcome = int(x.outcome);
             hookCheck("in " + recName(r) + "'s onDone");
+            markWitness();
         });
         // Inside the hook, where an owner reads a Readback slot to give its verdict (gpu.h, Recording::readback), the
         // slots whose last write lies in this segment are read.
@@ -905,7 +906,7 @@ private:
                 // (the test's complete() delivers); "on the completion thread, never the submitter's" is asserted on
                 // the threaded trace device and on hardware (battery/errors_test.cpp, EmptySubmissions).
                 if (detail::role() != detail::Role::Delivering || inSubmit_) c->notDelivering = true;
-                if (byMark_ && std::this_thread::get_id() != markThread_) notByMark_ = true;
+                markWitness();
                 if (!lastWrites[s].empty()) {
                     c->readable[s] = 1;
                     for (uint32_t sl : lastWrites[s]) c->readable[s] &= !raw->readback(sl).empty();
@@ -1386,20 +1387,25 @@ private:
         if (byMark) {
             // K::CompleteByMark: the completing thread is held after marking the submission finished, before it pumps;
             // mark() on this thread delivers it (every hook here), and the held thread then finds nothing to deliver.
+            // Every hook from here until the completer is joined is the witness's: one on another thread is a
+            // delivery the completer made, and mark() must have delivered (a hook on this thread) before it returns.
             detail::Core& core = detail::coreOf(h_->d());
+            markThread_ = std::this_thread::get_id();
+            hooksByMark_ = 0, notByMark_ = false, byMark_ = true;
             core.armPark(detail::Core::ParkPoint::Finished);
             std::thread completer([&] { h_->complete(fail, fail ? "the device's verdict" : ""); });
             const bool parked = core.waitParked(detail::Core::ParkPoint::Finished, 10000);
+            uint64_t byMark = 0;
             if (parked) {
-                markThread_ = std::this_thread::get_id();
-                byMark_ = true;
                 h_->d().mark();
-                byMark_ = false;
+                byMark = hooksByMark_;
             }
             core.releasePark(detail::Core::ParkPoint::Finished);
             completer.join();
+            byMark_ = false;
             if (!parked) return disagree("the completing thread never reached the gap before its delivery");
-            if (notByMark_) return disagree("a hook of a submission mark() took ran on its completing thread");
+            if (!byMark) return disagree("mark() returned without delivering the finished submission (no hook on it)");
+            if (notByMark_) return disagree("a hook of the submission mark() was to take ran on its completing thread");
             reached("a completion delivered by mark() while its completing thread waited before its own delivery");
         } else {
             h_->complete(fail, fail ? "the device's verdict" : "");
@@ -1762,7 +1768,13 @@ private:
     // K::CompleteByMark: mark() on this thread is delivering; a hook seen elsewhere meanwhile is a delivery the held
     // completer made.
     std::atomic<bool> byMark_{false}, notByMark_{false};
+    std::atomic<uint64_t> hooksByMark_{0};
     std::thread::id markThread_;
+    void markWitness() {  // every hook, onSegment and onDone
+        if (!byMark_) return;
+        if (std::this_thread::get_id() == markThread_) ++hooksByMark_;
+        else notByMark_ = true;
+    }
     uint64_t allowed_ = ~uint64_t(0);
     std::string fail_;
 };
