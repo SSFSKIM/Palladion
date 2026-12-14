@@ -80,7 +80,12 @@ PLD_ARM(EntityRule, entity_arm)
 PLD_ARM(Tuning, tuning_arm)
 
 // L8 at the author's sizes: 1440p and 4K (arms.h, runs).
-void runs_at_sizes(const Exec& ex) { runs_arm(ex, {{2560, 1440}, {3840, 2160}}); }
+// With them the cut-Write rule on real kernels at the picture's size: a whole Write dispatch_ns cuts into chunks, its
+// scratch shared under reuse, equal bytes with reuse off under two per-lifetime fills (cut_write_arm).
+void runs_at_sizes(const Exec& ex) {
+  runs_arm(ex, {{2560, 1440}, {3840, 2160}});
+  cut_write_arm(ex);
+}
 PLD_ARM(Runs, runs_at_sizes)
 
 // The bound on one dispatch (case f): each single-pass node's GPU interval against its estimate, at 1440p and 4K. Its
