@@ -86,6 +86,14 @@ const char* vkResultName(VkResult r) {
 [[noreturn]] void vkLost(VkResult r, Serial serial, const char* detail) {
     deviceLost("vulkan", vkResultName(r), "VkResult", long(r), serial, detail);
 }
+// The one check of a result from a call that can report a lost device outside a wait or a submission (a counter read,
+// a query's results, the close's idle wait): an error ends the process here, on the detecting thread, before the
+// caller's fallback or anything of the core (gpu.h, kDeviceLostExit, a device fault). A status (VK_SUCCESS,
+// VK_NOT_READY) is returned for the caller to read.
+VkResult lostOnError(VkResult r, Serial serial, const char* detail) {
+    if (r < 0) vkLost(r, serial, detail);
+    return r;
+}
 
 // A driver call that must be made under a backend lock (vkUpdateDescriptorSets: the table's set is externally
 // synchronised) may raise a validation message on this thread, and a message reaches the core, which takes the
@@ -1146,7 +1154,7 @@ VkBackend::~VkBackend() {
         if (instance) vkDestroyInstance(instance, nullptr);
         return;
     }
-    vkDeviceWaitIdle(dev);
+    lostOnError(vkDeviceWaitIdle(dev), 0, "the close's wait for the device to go idle failed");
     if (cache && !cachePath.empty()) {
         size_t size = 0;
         vkGetPipelineCacheData(dev, cache, &size, nullptr);
@@ -2143,8 +2151,9 @@ void VkBackend::complete() {
                     auto& vl = static_cast<VkList&>(*n);
                     for (auto [pass, q] : vl.timestamps) {
                         uint64_t v = 0;
-                        if (vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
-                                                  VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+                        if (lostOnError(vkGetQueryPoolResults(dev, vl.set.queries, q, 1, sizeof v, &v, sizeof v,
+                                                              VK_QUERY_RESULT_64_BIT),
+                                        serial, "reading a pass's timestamp failed") == VK_SUCCESS)
                             stamps[{serial, pass}] = uint64_t(double(v) * tsPeriod);
                     }
                 }
@@ -2157,7 +2166,8 @@ void VkBackend::complete() {
         uint64_t start = 0, end = 0;
         if (f->timing && !failed) {
             uint64_t v[2] = {};
-            if (vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT) == VK_SUCCESS)
+            if (lostOnError(vkGetQueryPoolResults(dev, f->timing, 0, 2, sizeof v, v, sizeof v[0], VK_QUERY_RESULT_64_BIT),
+                            serial, "reading the submission's timestamps failed") == VK_SUCCESS)
                 start = uint64_t(double(v[0]) * tsPeriod), end = uint64_t(double(v[1]) * tsPeriod);
         }
         uint64_t hostEnd = 0;
@@ -2197,7 +2207,9 @@ void VkBackend::observe() {
                                           std::chrono::steady_clock::now().time_since_epoch())
                                           .count());
         uint64_t value = next;
-        if (vkGetSemaphoreCounterValue(dev, timeline, &value) != VK_SUCCESS || value < next) value = next;
+        lostOnError(vkGetSemaphoreCounterValue(dev, timeline, &value), 0,
+                    "the end-time observer's read of the completion counter failed");
+        if (value < next) value = next;
         for (Serial s = next; s <= value; ++s) endStamps.put(s, now);
         next = value + 1;
     }
@@ -2213,7 +2225,8 @@ void VkBackend::watch() {
         uint64_t ended = 0;
         VkResult r = vkGetSemaphoreCounterValue(dev, timeline, &ended);
         if (armCounterLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseCounterRead
-        if (r != VK_SUCCESS) ended = 0;
+        // A loss here ends the process now: on an idle device nothing outstanding would ever trip the stall bound.
+        lostOnError(r, 0, "the watchdog's read of the completion counter failed");
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();

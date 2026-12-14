@@ -230,7 +230,9 @@ struct Completion {
 //  - a failed wait: the completion thread's wait for a submission fails (Vulkan: any result but success or timeout)
 //    (AFailedWaitEndsTheProcess);
 //  - a queue that refuses or fails a batch (Vulkan: any error of vkQueueSubmit2) (ARefusedBatchEndsTheProcess);
-//  - a device fault the driver reports outside a wait or a submission (ADeviceFaultEndsTheProcess);
+//  - a device fault the driver reports outside a wait or a submission (Vulkan: any error of a completion-counter read,
+//    the stall watchdog's or the observer's, of a timestamp query's results, or of the close's idle wait), on whichever
+//    thread reads it, idle device included (ADeviceFaultEndsTheProcess);
 //  - the end-time observer's error (Vulkan: its wait fails) (AnObserverErrorEndsTheProcess);
 //  - Metal's loss errors: a commit's feedback, or a command buffer's error, of a loss class, from any commit of a
 //    submission split over several (AMetalLossErrorEndsTheProcess);
