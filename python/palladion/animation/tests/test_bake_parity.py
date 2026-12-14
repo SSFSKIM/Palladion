@@ -13,11 +13,15 @@ import sys
 import numpy as np
 import pytest
 
+import palladion as P
 from palladion.animation import bake
+from palladion.mobject import Mobject
+from palladion.theme import constants as C
+from palladion.timeline import Sequential, Wait
 
 from . import golden
 from .test_bake_frame_clock import REFUSED
-from .test_schedule_golden import BUILDS, CASES, _decode
+from .test_schedule_golden import BUILDS, CASES, _decode, scene
 
 COLUMNS = ["cx", "cy", "cz", "width", "height", "fill_r", "fill_g", "fill_b", "fill_a", "stroke_r", "stroke_g",
            "stroke_b", "stroke_a", "stroke_width", "in_family"]
@@ -39,10 +43,46 @@ def _built(build):
         s = build()
     finally:
         sys.setprofile(None)
-    names = {k.lower(): v for k, v in seen.items() if hasattr(v, "node")}
+    names = {k.lower(): v for k, v in seen.items() if isinstance(v, Mobject)}
     for name, m in zip("pcg", seen.get("mobs") or ()):
         names.setdefault(name, m)
     return s, names
+
+
+def row9(variant):
+    """Row 9 as the release's generator writes it (`tests/parity/generators/updater_calls.py`):
+    each follower adds the x it reads to its own sum and sets its x to the sum. The calls
+    golden's builders (`test_schedule_golden.py`) copy the release's calls, not its writes:
+    theirs sets the x it reads. Every other baked case's updaters write as the generator's
+    (`shift_x`, `set_x`); row 11's `n` (the generator writes `m.n`, the builder shifts x) is
+    refused by the bake today."""
+    a, b, c = P.Dot(2 * C.LEFT), P.Dot(C.DOWN), P.Dot(3 * C.RIGHT)
+    acc = {"b": 0.0, "b2": 0.0}
+
+    def counter(m, dt):
+        m.set_x(m.get_x() + 1)
+
+    def follower(m, dt):
+        acc["b"] += a.get_x()
+        m.set_x(acc["b"])
+
+    a.add_updater(counter)
+    b.add_updater(follower)
+    listed = [a, b]
+    if variant == "three handles":
+        b2 = P.Dot(2 * C.DOWN)
+
+        def follower2(m, dt):
+            acc["b2"] += b.get_x()
+            m.set_x(acc["b2"])
+
+        b2.add_updater(follower2)
+        listed.append(b2)
+    if variant == "the follower listed first":
+        listed.reverse()
+    sc = scene(*listed, c)
+    sc.timeline = Sequential(P.Indicate(c, run_time=0.1), Wait(0.1))
+    return sc
 
 
 def _keyed(name, m) -> list:
@@ -57,7 +97,10 @@ def _keyed(name, m) -> list:
 
 
 def _state(ev, keys, f: int) -> np.ndarray:
-    """The release's 15 columns of a watched object at frame `f`, from the evaluated package."""
+    """The release's 15 columns of a watched object at frame `f`, from the evaluated package
+    (an object the package has no node of is not drawn)."""
+    if keys[0][1] not in ev.ids:
+        return np.array([np.nan] * 14 + [0.0])
     pts = [ev.points(k, f) for x, k in keys if len(getattr(x, "_pts", ())) and ev.visible(k, f)]
     if pts:
         a = np.concatenate(pts)
@@ -69,7 +112,8 @@ def _state(ev, keys, f: int) -> np.ndarray:
     return np.array([*box, *ev.style(painted, f), float(ev.visible(keys[0][1], f))])
 
 
-BAKED = [(n, b) for n, b, _ in BUILDS if n not in REFUSED]
+BAKED = [(n, (lambda v=n.partition(": ")[2]: row9(v)) if n.startswith("follower: ") else b)
+         for n, b, _ in BUILDS if n not in REFUSED]
 
 
 @pytest.mark.parametrize("name,build", [pytest.param(n, b, id=n[:70]) for n, b in BAKED])
@@ -77,9 +121,9 @@ def test_a_golden_case_the_bake_builds_draws_the_releases_frames(pld_ir, tmp_pat
     s, objects = _built(build)
     case = CASES[name]
     state = case["state"]
-    missing = sorted(set(state["objects"]) - {n.lower() for n in objects} - set(objects))
+    missing = sorted(n for n in state["objects"] if n.lower() not in objects)
     assert not missing, f"{name}: no object of the case's build is named {missing}"
-    keys = {n: _keyed(n, objects[n.lower()]) for n in state["objects"]}
+    keys = {n: _keyed(n.lower(), objects[n.lower()]) for n in state["objects"]}
     with bake.forced(s):
         samples = bake.record(s)
     bake.provide(s, samples)
