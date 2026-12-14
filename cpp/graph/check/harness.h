@@ -34,6 +34,10 @@ struct Exec {
   std::shared_ptr<const Pipelines> pipelines;
   /// The trace device's: completes every pending submission (the test plays the GPU). Empty on a GPU: the runner waits.
   std::function<void()> settle;
+  /// Each submission's Completion by its serial, read after the run's wait; empty: device->wait. The GPU interval is
+  /// taken from it, never from a segment hook's completion, which carries none (the core fills a submission's
+  /// interval after its hooks have run). A seam for the trace tests, which time nothing.
+  std::function<gpu::Completion(gpu::Serial)> completion;
   /// Off forces separate slots for every run, including the shutter extension (poison control).
   bool reuse_scratch = true;
   bool kernels = false;  // the device runs kernels, so the bytes mean something

@@ -357,6 +357,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     // then the recording and the frame let go.
     std::shared_ptr<gpu::Recording> rec;
     gpu::Serial last = 0;
+    std::vector<gpu::Serial> serials;  // this unit's submissions, whose waited Completions carry the GPU intervals
     bool finished = false;
     const auto finish = [&](std::string m) {
       finished = true;
@@ -386,8 +387,7 @@ Outcome execute(const Exec& ex, const Run& run) {
     // The hook copies each wanted slot's bytes once readable (the segment holding its last write, or a later one).
     struct Taken {
       std::mutex m;
-      std::uint64_t gpu_start = 0, gpu_end = 0, gpu_sum = 0;  // the unit's segments' intervals (submissionTiming)
-      std::uint32_t segments = 0, timed = 0;
+      std::uint32_t segments = 0;
       std::vector<std::vector<std::vector<std::uint8_t>>> bytes;  // per want, per slot
     };
     auto taken = std::make_shared<Taken>();
@@ -396,14 +396,9 @@ Outcome execute(const Exec& ex, const Run& run) {
     gpu::Recording* raw = rec.get();
     rec->onSegment([taken, raw, wants](gpu::SegmentEvent& ev) {
       std::lock_guard<std::mutex> l(taken->m);
-      const gpu::Completion& c = ev.completion();
+      // No interval here: the hook's completion carries none (the core fills a submission's interval after its hooks
+      // have run), so the GPU time is read from each submission's waited Completion below.
       ++taken->segments;
-      if (c.gpuEndNs > c.gpuStartNs) {
-        ++taken->timed;
-        taken->gpu_sum += c.gpuEndNs - c.gpuStartNs;
-        if (!taken->gpu_start || c.gpuStartNs < taken->gpu_start) taken->gpu_start = c.gpuStartNs;
-        taken->gpu_end = std::max(taken->gpu_end, c.gpuEndNs);
-      }
       for (std::size_t k = 0; k < wants.size(); ++k)
         for (std::size_t s = 0; s < wants[k].slots.size(); ++s) {
           if (!taken->bytes[k][s].empty()) continue;
@@ -448,6 +443,7 @@ Outcome execute(const Exec& ex, const Run& run) {
       const gpu::Serial serial = dev.submit({&ref, 1});
       if (!serial) return fail(finish("segment " + std::to_string(s) + " was not submitted: " + rec->refusal()));
       last = serial;
+      serials.push_back(serial);
     }
     std::string waited;
     if (ex.settle) {
@@ -460,15 +456,25 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
     if (!waited.empty()) return fail(finish(waited));
+    // Each submission's GPU interval (DeviceOptions::submissionTiming) from the Completion its wait returns, by serial:
+    // all have completed, so each wait returns at once.
+    for (const gpu::Serial sv : serials) {
+      gpu::Completion c;
+      try {
+        c = ex.completion ? ex.completion(sv) : dev.wait(sv);
+      } catch (const gpu::SubmissionFailed& f) {
+        return fail(finish(std::string("submission ") + gpu::outcomeName(f.outcome) + ": " + f.what()));
+      }
+      if (c.gpuEndNs > c.gpuStartNs) {
+        ++out.segments_timed;
+        out.gpu_ns += c.gpuEndNs - c.gpuStartNs;
+        if (!gpu_start || c.gpuStartNs < gpu_start) gpu_start = c.gpuStartNs;
+        gpu_end = std::max(gpu_end, c.gpuEndNs);
+      }
+    }
     {
       std::lock_guard<std::mutex> l(taken->m);
-      if (taken->gpu_end) {
-        if (!gpu_start || taken->gpu_start < gpu_start) gpu_start = taken->gpu_start;
-        gpu_end = std::max(gpu_end, taken->gpu_end);
-      }
-      out.gpu_ns += taken->gpu_sum;
       out.segments_run += taken->segments;
-      out.segments_timed += taken->timed;
       for (std::size_t k = 0; k < wants.size(); ++k) {
         Capture c{wants[k].kind, wants[k].node, {}};
         for (const auto& part : taken->bytes[k]) {

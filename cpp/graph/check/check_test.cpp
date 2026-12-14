@@ -202,6 +202,30 @@ TEST_P(Trace, PublishedRunsTakeEachUnitsOwnRows) {
   EXPECT_EQ(o.segments_timed, 0u) << "the trace device times nothing";
   EXPECT_GT(o.segments_run, 0u);
 }
+// The GPU time is each submission's interval from the Completion its wait returns, not the segment hook's, which
+// carries none: a waited Completion given an interval (the trace device times nothing) is summed, every segment counted
+// as timed, and the span runs from the first start to the last end.
+TEST_P(Trace, TheGpuIntervalIsTheWaitedCompletions) {
+  std::string e;
+  Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  gpu::Device* dev = rx.device;
+  std::vector<gpu::Serial> asked;
+  rx.completion = [dev, &asked](gpu::Serial s) {
+    gpu::Completion c = dev->wait(s);
+    asked.push_back(s);
+    c.gpuStartNs = 1000 * s, c.gpuEndNs = 1000 * s + 250;
+    return c;
+  };
+  const RunChain& ch = run_chains()[4];  // the published chain: two units, so more than one submission
+  const Outcome o = execute(rx, run_of(ch, "published.waited", 200, 150, {{"band_bytes", 200ull * 96 * 10}}));
+  ASSERT_EQ(o.error, "");
+  ASSERT_GT(o.segments_run, 1u);
+  EXPECT_EQ(asked.size(), o.segments_run) << "each submission's Completion is asked for by its serial";
+  EXPECT_EQ(o.segments_timed, o.segments_run);
+  EXPECT_EQ(o.gpu_ns, 250ull * o.segments_run);
+  if (!asked.empty()) EXPECT_EQ(o.gpu_span_ns, 1000 * (asked.back() - asked.front()) + 250);
+}
 // The recorded hardware rounding runs its graphs; the trace device runs no kernel, so nothing is compared or printed.
 TEST_P(Trace, HardwareRoundingRecorded) {
   const std::string report = hardware_rounding_record(ex_);
