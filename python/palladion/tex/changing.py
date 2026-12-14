@@ -70,6 +70,7 @@ class _ValueChange(ManimAnimation):
         (Manim's suspension freezes updaters, and its `set_value` here is no updater)."""
         super()._plan(compiler)
         number = self.mobjects[0]
+        self._refuse_lost_write(number)
         for g in number._glyphs or ():
             for prop in ("choice", "translation"):
                 compiler.live(g.node, prop, self)
@@ -78,19 +79,43 @@ class _ValueChange(ManimAnimation):
                         compiler.live(g.node, prop, x)
 
 
+    def _refuse_lost_write(self, number) -> None:
+        """Refuses, before the change is emitted, what would make its write of the value
+        show nothing: the number following another tracker than the one the animation
+        writes, or its tracker's base made a live expression after the animation was made
+        (`number.set_value(time())`, `number.value_tracker.set_value(...)`), which holds
+        over any change."""
+        from palladion.timeline.composition import _reads_live
+
+        where = f"{_at(self)}: {type(self).__name__} of {number!r}"
+        tracker = number.value_tracker
+        if tracker is not self.tracker:
+            raise NotImplementedError(f"{where} writes {self.tracker!r}, and the number follows {tracker!r} now: make "
+                                      "the animation after the number takes its value tracker")
+        base = tracker.node.base("value")[0]
+        if isinstance(base, Expr) and (_reads_live([base]) or base.has_runtime_input):
+            raise NotImplementedError(
+                f"{where}: its value was set to follow {base!r} after the animation was made, and a value that "
+                "follows an expression at every frame holds over the change: animate the tracker the expression "
+                "reads, or set a number")
+
+
 def check_following(compiler) -> None:
     """The compile's check of the following numbers the scene reaches (`Compiler`'s fixed
     call after every animation's `_check`, when every clip is written and `writers` is
     known). Each refusal names the animation, at its line, and the number:
-    - an animation that names a slot of a following number apart from the number
-      (`number[i]`, a `LaggedStartMap` over it): a following number's members are its
-      slots, every glyph some value may show, not the characters of Manim's number, so
-      an index or a lag over them is not Manim's;
-    - a per-glyph reveal (`Write`, `Create`, `Unwrite`, ...: what trims the slots) that
-      a write of the number's value tracker may precede (an animation, a step, a clip):
-      the reveal is laid out for the slots the base value shows and draws no other. It
-      is built where every writer is proved to start once the reveal has ended, or the
-      value it starts at is known at compile and shows the same slots."""
+    - an animation whose subject holds a slot of a following number but not the number
+      (`number[i]`, a group of slots, a `LaggedStartMap` over it), whatever it writes: a
+      following number's members are its slots, every glyph some value may show, not the
+      characters of Manim's number, so an index or a lag over them is not Manim's;
+    - once anything writes the value tracker, an edit Manim's `set_value` would undo: a
+      slot painted or placed apart from the number, a member added to it (Manim rebuilds
+      the characters from the number's paint and drops what was added);
+    - an animation of the whole number that writes only the slots its base value shows
+      (a reveal, a lagged fade, a paint walk over the drawn glyphs): refused where a
+      write of the tracker may precede it, unless the value it starts at is known at
+      compile and shows the same slots; where one may follow it, unless it leaves those
+      slots as it found them; and where it writes the tracker itself."""
     from palladion.mobject.membership import reachable
 
     from .numbers import _SlotGlyph
@@ -103,6 +128,9 @@ def check_following(compiler) -> None:
         n = h._equation if isinstance(h, _SlotGlyph) else h
         if isinstance(n, DecimalNumber) and n._follow is not None and n._glyphs:
             found.setdefault(id(n), n)
+    if not found:
+        return
+    _check_subjects(compiler)
     for n in found.values():
         _check_number(compiler, n)
 
@@ -121,6 +149,34 @@ def _name(w) -> str:
     return type(w).__name__
 
 
+def _apart(w, slot) -> NotImplementedError:
+    return NotImplementedError(
+        f"{_at(w)}: {_name(w)} animates {slot!r} apart from the number: a number whose value changes or follows an "
+        "expression has a slot for every glyph some value may show, not Manim's characters, so a slot named alone "
+        "(an index, a group of slots, a LaggedStartMap over it) is not the glyph Manim's would be: animate the "
+        "whole number")
+
+
+def _check_subjects(compiler) -> None:
+    """Every animation of the tree, each lagged group's member alone: a slot of a following
+    number in its subject's family without the number is refused, written or not (a slot
+    showing nothing at the base value writes nothing a `Write` of it could be caught by)."""
+    from palladion.timeline.animation import Animation
+    from palladion.timeline.composition import AnimationGroup
+
+    from .numbers import _SlotGlyph
+
+    for w in compiler.items:
+        if not isinstance(w, Animation) or isinstance(w, AnimationGroup):
+            continue  # a group's members are asked each
+        for m in getattr(w, "mobjects", None) or ():
+            family = m.get_family()
+            ids = {id(f) for f in family}
+            for f in family:
+                if isinstance(f, _SlotGlyph) and id(f._equation) not in ids:
+                    raise _apart(w, f)
+
+
 def _names_number(w, number) -> bool:
     """Whether animation `w` animates `number` whole (it, or a group holding it)."""
     return any(m is number or any(f is number for f in m.get_family()) for m in getattr(w, "mobjects", None) or ())
@@ -132,31 +188,71 @@ def _check_number(compiler, number) -> None:
     follow = number._follow
     changes = compiler.writers(tracker.node, "value")
     unwritten = len(tracker.node.clips("value")) != len(compiler.written.get((id(tracker.node), "value"), ()))
+    step = "a clip on its value tracker that no animation of the timeline wrote (a step)"
+    if changes or unwritten:
+        number._refuse_visible_change(f"{_name(changes[0])} at {_at(changes[0])}" if changes else step)
     shown = _shown_slots(follow, tracker.node.base("value")[0])
+    wrote: dict = {}  # animation -> {property: the slot nodes it writes}
     for (nid, prop), authors in compiler.authors.items():
         if nid not in slots or prop in ("choice", "translation"):
             continue
         for w in dict.fromkeys(authors):
             if not _names_number(w, number):
-                raise NotImplementedError(
-                    f"{_at(w)}: {_name(w)} animates {slots[nid]!r} apart from the number: a number whose value "
-                    "changes or follows an expression has a slot for every glyph some value may show, not Manim's "
-                    "characters, so a slot named alone (an index, a LaggedStartMap over it) is not the glyph Manim's "
-                    "would be: animate the whole number")
-            if prop not in ("trim_start", "trim_end") or w in changes:
-                continue
-            first = next((c for c in changes if not compiler.before(w, c)), None)
-            if first is None and not unwritten:
-                continue
-            held = compiler.held(tracker.node, "value", at=w)
-            if held is not None and shown is not None and _shown_slots(follow, held[0]) == shown:
-                continue
-            earlier = (f"{_name(first)} at {_at(first)}" if first is not None else
-                       "a clip on its value tracker that no animation of the timeline wrote (a step)")
+                raise _apart(w, slots[nid])
+            wrote.setdefault(w, {}).setdefault(prop, set()).add(nid)
+    for w, props in wrote.items():
+        if all(len(nids) == len(slots) for nids in props.values()):
+            continue  # every slot alike: the whole number, whatever it shows
+        where = f"{_at(w)}: {_name(w)} draws {number!r} glyph by glyph (the glyphs its base value shows)"
+        if w in changes:
             raise NotImplementedError(
-                f"{_at(w)}: {_name(w)} reveals {number!r} glyph by glyph, and {earlier} may change its value "
-                "before: the reveal draws the slots its base value shows, not those of the value it plays at. Reveal "
-                "the number first, then change its value (ChangeDecimalToValue), or bring it in whole (FadeIn)")
+                f"{where} and writes its value tracker itself, so the value may show other slots while it plays: "
+                "change the value in an animation of its own (ChangeDecimalToValue), before or after it")
+        first = next((c for c in changes if not compiler.before(w, c)), None)
+        if first is not None or unwritten:
+            held = compiler.held(tracker.node, "value", at=w)
+            if held is None or shown is None or _shown_slots(follow, held[0]) != shown:
+                earlier = f"{_name(first)} at {_at(first)}" if first is not None else step
+                raise NotImplementedError(
+                    f"{where}, and {earlier} may change its value before: it draws the slots the base value shows, "
+                    "not those of the value it plays at. Animate the number first, then change its value "
+                    "(ChangeDecimalToValue), or animate it whole (FadeIn)")
+        if not _leaves_as_found(compiler, w, props, slots):
+            later = next((c for c in changes if not compiler.before(c, w)), None)
+            if later is not None or unwritten:
+                after = f"{_name(later)} at {_at(later)}" if later is not None else step
+                raise NotImplementedError(
+                    f"{where} and leaves them apart from the other slots, and {after} may change its value after: "
+                    "the glyphs other values show would not have its change. Change the whole number (set_color, "
+                    "set_opacity), or change its value first")
+
+
+def _leaves_as_found(compiler, w, props, slots) -> bool:
+    """Whether each slot property `w` writes ends, at a value known at compile, as the
+    slot's base: the slots it does not write are then like those it does once it ends."""
+    from palladion.timeline.compile import _numbers
+
+    for prop, nids in props.items():
+        for nid in nids:
+            node = slots[nid].node
+            k = getattr(type(node), prop).components
+            base = _numbers(node.base(prop), k)
+            value = compiler.held(node, prop, at=w)
+            recs = [r for r in compiler.written.get((nid, prop), ()) if r[0] is w or w in r[1]]
+            if base is None or value is None or not recs:
+                return False
+            for _, _, end, _ in recs:
+                if end is None:
+                    return False
+                try:
+                    value = _numbers(end(value), k)
+                except (TypeError, ValueError, AttributeError, ArithmeticError):
+                    return False
+                if value is None:
+                    return False
+            if any(abs(a - b) > 1e-9 for a, b in zip(value, base, strict=True)):
+                return False
+    return True
 
 
 def _shown_slots(follow, value):

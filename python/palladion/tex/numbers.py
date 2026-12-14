@@ -20,8 +20,8 @@ every glyph its slots can show, typeset once at build, and one glyph node per sl
 draws the item its `Choice` selects where its `Translation` puts it, both expressions over
 `Tracker` registers. Its value is its value tracker (`value_tracker`), the one key of the
 value: `set_value` before the timeline writes the tracker's base, every animation of the
-value writes the tracker (`ChangeDecimalToValue`, `ChangingDecimal`, `.animate.set_value`;
-a constant subject becomes a following number at the author's line), and `get_value()`
+value writes the tracker (`ChangeDecimalToValue`, `ChangingDecimal`, the tracker's own
+`.animate.set_value`; the number's `.animate.set_value` is refused; a constant subject becomes a following number at the author's line), and `get_value()`
 reads it. Given to the constructor, the expression is laid out as Manim's constructor lays
 out the value, at every frame; `set_value(expr)` on a constant keeps the critical point of
 `edge_to_fix`. Its members are its slots, in reading order (not Manim's characters of the
@@ -326,8 +326,8 @@ class DecimalNumber(SingleStringMathTex):
     def value_tracker(self) -> ValueTracker | None:
         """The one key of a following number's value: the tracker whose `value`
         (component 0) every slot follows. `set_value` before the timeline, every animation
-        of the value (`ChangeDecimalToValue`, `ChangingDecimal`, `.animate.set_value`) and a
-        step's `set_value` write it, and `get_value()` reads it. None for a constant number."""
+        of the value (`ChangeDecimalToValue`, `ChangingDecimal`, the tracker's own
+        `.animate.set_value`) and a step's `set_value` write it, and `get_value()` reads it. None for a constant number."""
         follow = self.__dict__.get("_follow")
         return None if follow is None else follow.value
 
@@ -588,8 +588,8 @@ class DecimalNumber(SingleStringMathTex):
             raise NotImplementedError(
                 f"{type(self).__name__} showing {self._describe()}: its value is set after the timeline took "
                 f"{'it' if taken is self else repr(taken)}, which would show the new value from the first frame: "
-                "change it on the timeline (ChangeDecimalToValue(number, v), number.animate.set_value(v), "
-                "ChangingDecimal), or set its value before the timeline names it")
+                "change it on the timeline (ChangeDecimalToValue(number, v), or ChangingDecimal), or set its value "
+                "before the timeline names it")
         if self.__dict__.get("_follow") is not None:  # the value tracker's base
             if is_taken(self._follow.value):
                 raise NotImplementedError(
