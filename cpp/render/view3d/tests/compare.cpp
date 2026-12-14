@@ -57,7 +57,18 @@ TEST(View3dCompare, AllPreparedShaderRecordsAndEntitiesMatchTier1) {
       ASSERT_TRUE(desc);
       const auto actual = prepare_view(*desc, settings, resources, shapes);
       ASSERT_EQ(expected->steps3d, 8u);
+      ASSERT_EQ(expected->steps3d, actual.steps3d);
+      ASSERT_EQ(expected->draw_count, actual.draw_count);
+      ASSERT_EQ(expected->lights, actual.lights);
       ASSERT_EQ(expected->record_count, actual.record_count);
+      ASSERT_EQ(actual.double_sided.size(), expected->draw_count);
+      ASSERT_EQ(expected->cards.size(), actual.cards.size());
+      for (std::size_t i = 0; i < actual.cards.size(); ++i) {
+        SCOPED_TRACE(::testing::Message() << "card " << i);
+        ASSERT_EQ(expected->cards[i].draw, actual.cards[i].draw);
+        ASSERT_EQ(expected->cards[i].first_glyph, actual.cards[i].first_glyph);
+        ASSERT_EQ(expected->cards[i].glyphs, actual.cards[i].glyphs);
+      }
       ASSERT_NO_FATAL_FAILURE(identical("steps", expected->steps, actual.steps));
       ASSERT_NO_FATAL_FAILURE(identical("draws, planes and glyph maps", expected->records, actual.records));
       ASSERT_NO_FATAL_FAILURE(identical("glyphs", expected->glyphs, actual.glyphs));
