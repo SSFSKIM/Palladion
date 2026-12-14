@@ -4187,6 +4187,45 @@ TEST(FramePool, ARefusedGrowthDoesNotCallItsOwnWaiterAtOnce) {
     EXPECT_EQ(calls, 1) << "the frame holding memory went, and the waiter was not called";
 }
 
+// The mark that an admission waited beside a growth goes with the growths it stood for: once the last one is made, a
+// later grower's own refusal calls no one (its waiter waits for memory to come back).
+TEST(FramePool, AGrowthMadeLeavesNoCallForALaterRefusal) {
+    DeviceOptions o;
+    o.budgets.frame = 128 * KiB;
+    Fixture f(DeviceClass::VulkanCore, o);
+    auto& core = detail::coreOf(f.d());
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission first;
+    std::thread grower([&] {
+        Reservation r;
+        r.scratch = 64 * KiB;
+        first = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    Admission beside;
+    if (parked) {
+        Reservation r;
+        r.scratch = 128 * KiB;  // at the bound beside the growth: told to wait
+        beside = f.d().admit(f.d().frameBudget(), r);
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    grower.join();
+    ASSERT_TRUE(parked);
+    ASSERT_TRUE(first.frame) << first.what;
+    EXPECT_FALSE(beside.frame || beside.never) << beside.what;
+    f.t->capMemory(f.t->liveBytes());
+    Reservation r;
+    r.scratch = 32 * KiB;
+    const Admission later = f.d().admit(f.d().frameBudget(), r);  // grows, and the device refuses
+    ASSERT_FALSE(later.frame);
+    ASSERT_FALSE(later.never) << later.what;
+    int calls = 0;
+    f.d().frameBudget().whenRoom(later.roomEpoch, [&] { ++calls; });
+    EXPECT_EQ(calls, 0) << "a refusal called a waiter for a growth already made";
+    first.frame->release();
+    EXPECT_EQ(calls, 1);
+}
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);

@@ -533,7 +533,8 @@ struct FramePool {
     // Chunks counted in `held` while they are made outside the lock (makeChunk): room that can come back (canComeBack),
     // as the grower's frame goes, or at once if the device refuses the chunk. `waitedOnGrowth`: an admission was told
     // to wait while one was in progress, so a refused growth calls the waiters (the grower itself is not one: its own
-    // refusal moving the epoch would call it at once, again and again).
+    // refusal moving the epoch would call it at once, again and again). Cleared by the refusal that calls them, and
+    // when the last growth outstanding is made (makeChunk).
     uint64_t growing = 0;
     bool waitedOnGrowth = false;
     uint64_t made = 0, freed = 0, reused = 0;
@@ -2980,6 +2981,9 @@ bool DeviceImpl::makeChunk(const Growth& g) {
         if (std::exchange(p.waitedOnGrowth, false)) g.root->roomCameBack();
         return false;
     }
+    // Made: an admission told to wait beside it waits for the grower's frame, whose going calls it. With no growth left
+    // outstanding the mark stands for nothing, and a later refusal must not call anyone for it.
+    if (!p.growing) p.waitedOnGrowth = false;
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
     p.idle.push(a, true);
