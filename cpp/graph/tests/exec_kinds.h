@@ -49,7 +49,8 @@ void line(Registry& r, const std::string& kind, std::initializer_list<std::strin
 /// output written; with `ids`, each link's ids written where they are demanded, from its other inputs' ids), throwing
 /// on a refusal; or the registry's error when `error` is given.
 bool fused(Registry& r, std::string id, std::vector<ChainLink> chain, bool no_contract = true, std::string* error = nullptr,
-           bool ids = false, bool regional = false);
+           bool ids = false, bool regional = false,
+           const std::function<void(const std::string& id, Executable&)>& wrap = {});
 
 /// Test forms:
 ///   t.rgba16      RGBA16Float, rounding roundHalf          t.rgba16.raw  the same, with no rounding function
@@ -88,6 +89,9 @@ struct ExecOptions {
   bool regional_fused = true;
   /// For a kind it answers, the implementation registered in place of the usual one (a seeded bad implementation).
   std::function<std::optional<Implementation>(const std::string& kind)> replace;
+  /// Called with the id and the executable of each implementation and fused form register_exec registers, before it is
+  /// registered: a test wraps its functions (counting the calls of `sizes`, say) and keeps the fused forms.
+  std::function<void(const std::string& id, Executable&)> wrap;
 };
 
 /// The test forms, the kinds of test_kinds.h and register_exec_kinds, their implementations (registered for both

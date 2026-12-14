@@ -290,10 +290,12 @@ class Build {
   }
 
  private:
-  /// A work before it is committed: sized, with its capacities' ids not yet in Instance::capacities.
+  /// A work before it is committed, unsized, with its capacities' ids not yet in Instance::capacities; a node's own
+  /// draft also holds its implementation's output layout (Executable::outputs), which lays its products out.
   struct Draft {
     Work w;
     std::vector<CapacityId> caps;
+    std::vector<std::vector<std::uint64_t>> outputs;
   };
 
   static Instantiated fail(std::string m) { return {std::nullopt, std::move(m)}; }
@@ -324,25 +326,45 @@ class Build {
     return std::nullopt;
   }
 
-  /// Sizes a draft whose fragment, executable, links and implementation are set.
-  std::string size(Draft& d, const std::string& kind_name) {
+  /// Completes a draft whose fragment, executable, links and implementation are set: its nodes, frame, raster and
+  /// capacities' ids. Nothing is sized or looked up here.
+  void place(Draft& d, const std::string& kind_name) {
     Work& w = d.w;
     w.nodes.clear();
     for (std::uint32_t v : w.links) w.nodes.push_back(gnode(v));
     w.frame = frame_of(ctx_.plan->nodes[w.node].frame);
     std::tie(w.width, w.height) = raster(w.node);
     d.caps.clear();
-    std::vector<std::optional<std::uint64_t>> learned;
-    for (const std::string& role : w.fragment->capacities) {
-      CapacityId id{kind_name, w.implementation, role, ctx_.preset->key};
-      std::optional<std::uint64_t> l;
-      if (auto it = I_.demands.find(id); it != I_.demands.end()) l = it->second;
-      else if (caps_on_ && ctx_.capacities) l = ctx_.capacities->get(id);
-      learned.push_back(l);
-      d.caps.push_back(std::move(id));
-    }
-    SizeContext sc{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, learned, w.frame};
-    w.sizes = w.exec->sizes ? w.exec->sizes(sc) : Sizes{};
+    for (const std::string& role : w.fragment->capacities) d.caps.push_back({kind_name, w.implementation, role, ctx_.preset->key});
+  }
+
+  /// A capacity's learned value: what a retry asked for, else (with `capacities` on) the table's, read once per
+  /// instance so a node's layout and its sizes see the same.
+  std::optional<std::uint64_t> learned(const CapacityId& id) {
+    if (auto it = I_.demands.find(id); it != I_.demands.end()) return it->second;
+    if (!caps_on_ || !ctx_.capacities) return std::nullopt;
+    auto it = looked_.find(id);
+    if (it == looked_.end()) it = looked_.emplace(id, ctx_.capacities->get(id)).first;
+    return it->second;
+  }
+
+  SizeContext size_context(const Work& w, std::vector<std::optional<std::uint64_t>>& l, std::span<const CapacityId> caps) {
+    l.clear();
+    for (const CapacityId& id : caps) l.push_back(learned(id));
+    return SizeContext{w.nodes, *w.fragment, w.width, w.height, limit_, dispatch_, l, w.frame};
+  }
+
+  /// Sizes a recorded work, once: called for each work a unit holds, after every answer, so a node under a hit is never
+  /// sized and one that cannot be sized fails the frame only where it is produced.
+  std::string sized(std::uint32_t wi) {
+    if (sized_.size() < I_.works.size()) sized_.resize(I_.works.size(), 0);
+    if (sized_[wi]) return {};
+    sized_[wi] = 1;
+    Work& w = I_.works[wi];
+    std::vector<CapacityId> caps;
+    for (std::uint32_t c : w.capacities) caps.push_back(I_.capacities[c]);
+    std::vector<std::optional<std::uint64_t>> l;
+    w.sizes = w.exec->sizes ? w.exec->sizes(size_context(w, l, caps)) : Sizes{};
     if (!w.sizes.error.empty())
       return who(w.node) + ", implementation '" + w.implementation + "' cannot be sized: " + w.sizes.error;
     w.sizes.slots.resize(w.fragment->slots.size(), 256);
@@ -369,7 +391,8 @@ class Build {
     if (std::string e = warmed(d.w, pn.shape.kind, impl->id, ctx_.pipelines ? ctx_.pipelines->of(*impl) : nullptr);
         !e.empty())
       return who(i) + ": " + e;
-    return size(d, pn.shape.kind);
+    place(d, pn.shape.kind);
+    return {};
   }
 
   std::string draft_chain(std::uint32_t c, bool with_ids, Draft& d) {
@@ -390,7 +413,8 @@ class Build {
     if (std::string e = warmed(d.w, "", ch.id, ctx_.pipelines ? ctx_.pipelines->of(*F) : nullptr); !e.empty()) return e;
     std::string kind_name;
     for (std::uint32_t v : ch.nodes) kind_name += (kind_name.empty() ? "" : "+") + P.nodes[v].shape.kind;
-    return size(d, kind_name);
+    place(d, kind_name);
+    return {};
   }
 
   /// The work's pipelines from the instance's set (`p`: what the set made for this very registered item): an
@@ -424,9 +448,9 @@ class Build {
     return std::uint32_t(I_.works.size() - 1);
   }
 
-  // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work sized and its products'
-  // pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or produces it
-  // for ids). A node under a read is never needed.
+  // ---- A node's pick (the chooser, among the plan's members whose needs hold), its own work drafted (unsized) and its
+  // products' pieces: once, the first time the instance needs the node (it binds or asks for a product of it, or
+  // produces it for ids). A node under a read is never needed.
   std::string ensure(std::uint32_t i) {
     if (drafted_[i]) return {};
     drafted_[i] = 1;
@@ -460,7 +484,13 @@ class Build {
         return who(i) + ": the chooser picked member " + std::to_string(pick) + " of " + std::to_string(candidates.size());
       I_.picks[i] = index[pick];
     }
-    if (std::string e = draft_node(i, false, draft_[i]); !e.empty()) return e;
+    Draft& d = draft_[i];
+    if (std::string e = draft_node(i, false, d); !e.empty()) return e;
+    d.outputs.clear();
+    if (d.w.exec->outputs) {
+      std::vector<std::optional<std::uint64_t>> l;
+      d.outputs = d.w.exec->outputs(size_context(d.w, l, d.caps));
+    }
     for (const std::optional<std::uint32_t>& q : {pn.main, pn.ids})
       if (q)
         if (std::string e = layout(*q); !e.empty()) return e;
@@ -468,14 +498,14 @@ class Build {
   }
 
   // ---- A product's pieces as this frame produces it: its form's components, a byte component cut into parts of at
-  // most slot_bytes_limit, as its node's own work sizes them (a fused form computes the same product). A product read
-  // from the store takes the stored one's instead (adopt).
+  // most slot_bytes_limit, as its node's own implementation lays them out (Executable::outputs; a fused form computes
+  // the same product). A product read from the store takes the stored one's instead (adopt).
   std::string layout(std::uint32_t q) {
     const PlanProduct& pp = ctx_.plan->products[q];
     const Form* form = ctx_.registry->form(pp.form);
     if (!form) return "form '" + pp.form + "' is not registered";
-    const Work& w = draft_[pp.node].w;
-    const std::uint32_t rw = w.width, rh = w.height;
+    const Draft& d = draft_[pp.node];
+    const std::uint32_t rw = d.w.width, rh = d.w.height;
     const std::size_t port = std::size_t(pp.port);
     layout_[q].clear();
     for (std::uint32_t c = 0; c < form->components.size(); ++c) {
@@ -491,8 +521,7 @@ class Build {
         continue;
       }
       std::uint64_t bytes = std::uint64_t(comp.record_bytes) * rw * rh;
-      if (port < w.sizes.outputs.size() && c < w.sizes.outputs[port].size() && w.sizes.outputs[port][c])
-        bytes = w.sizes.outputs[port][c];
+      if (port < d.outputs.size() && c < d.outputs[port].size() && d.outputs[port][c]) bytes = d.outputs[port][c];
       bytes = std::max<std::uint64_t>(bytes, comp.record_bytes);
       const std::uint32_t parts = parts_of(bytes, comp.record_bytes, limit_);
       const std::uint64_t per = parts > 1 ? std::max<std::uint64_t>(limit_ / comp.record_bytes, 1) * comp.record_bytes : bytes;
@@ -864,6 +893,8 @@ class Build {
                                                             : "the unit of product " + std::to_string(want.id) + ": ";
       if (u.kind == Unit::Kind::Frame)
         if (std::string e = ids_side(u.works); !e.empty()) return where + e;
+      for (std::uint32_t w : u.works)
+        if (std::string e = sized(w); !e.empty()) return where + e;
       std::sort(u.works.begin(), u.works.end(), [&](std::uint32_t a, std::uint32_t b) {
         const Work &x = I_.works[a], &y = I_.works[b];
         return std::tie(x.node, x.shadow, a) < std::tie(y.node, y.shadow, b);
@@ -1691,8 +1722,10 @@ class Build {
   std::uint32_t width_ = 0, height_ = 0;  // the preset's output size: every frame's extent
   std::map<std::int32_t, const void*> frames_;
   std::map<std::string_view, const std::vector<std::string>*> runnable_;
-  std::vector<Draft> draft_;             // per node: its own work, sized (where drafted_)
-  std::vector<std::uint8_t> drafted_;    // per node: picked, sized and its products laid out
+  std::vector<Draft> draft_;             // per node: its own work, unsized (where drafted_)
+  std::vector<std::uint8_t> drafted_;    // per node: picked, drafted and its products laid out
+  std::vector<std::uint8_t> sized_;      // per work of I_.works: sized (`sized`)
+  std::map<CapacityId, std::optional<std::uint64_t>> looked_;  // the capacity table's answers, read once each
   std::vector<std::uint8_t> reached_;    // per node: a unit holds it (its main product is produced by a unit)
   std::vector<std::int32_t> covered_;    // per node: the match taken over it, or -1
   std::vector<std::uint8_t> elided_;     // per product: a match taken elides it

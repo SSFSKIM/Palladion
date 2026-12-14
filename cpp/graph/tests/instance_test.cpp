@@ -2388,5 +2388,250 @@ TEST(IdsRead, ACompositeThatReadsAnUndeclaredElementsIdsIsRefusedByName) {
   EXPECT_TRUE(r.plan) << r.error;
 }
 
+
+// ---- Sizing after the answer ------------------------------------------------------------------------------------
+// The instance lays a node's products out and asks for them from the form, the raster and the implementation's optional
+// `outputs`; an implementation's `sizes` runs once per work the instance records, after the resolver has answered.
+
+/// Counts the calls of `sizes`, by implementation or fused-form id, of a world built with its options.
+struct SizeCounts {
+  std::shared_ptr<std::map<std::string, int>> calls = std::make_shared<std::map<std::string, int>>();
+  ExecOptions options(ExecOptions o = {}) const {
+    o.wrap = [c = calls](const std::string& id, Executable& x) {
+      x.sizes = [c, id, inner = x.sizes](const SizeContext& sc) {
+        ++(*c)[id];
+        return inner ? inner(sc) : Sizes{};
+      };
+    };
+    return o;
+  }
+  int operator[](const std::string& id) const {
+    auto it = calls->find(id);
+    return it == calls->end() ? 0 : it->second;
+  }
+  void reset() const { calls->clear(); }
+};
+
+/// A capacity table that counts its lookups, by kind.
+class CountingTable final : public CapacityTable {
+ public:
+  std::optional<std::uint64_t> get(const CapacityId& id) const override {
+    ++gets[id.kind];
+    return inner.get(id);
+  }
+  void learn(const CapacityId& id, std::uint64_t demand) override { inner.learn(id, demand); }
+  mutable std::map<std::string, int> gets;
+  LocalCapacityTable inner;
+};
+
+TEST(Sizing, AHitIsNeverSizedAndItsCapacitiesAreNeverLookedUp) {
+  // fill -> pool (shared, judged on its capacity "pool") -> blur (the picture) -> encode.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.blur", amount(1)}});
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    CountingTable table;
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res, nullptr, &table));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    const int want = a == Answer::Read ? 0 : 1;
+    EXPECT_EQ(n["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(table.gets["t.pool_shared"], want) << name(a);
+    EXPECT_EQ(n["t.fill"], want) << name(a);  // under the hit, or produced once
+    EXPECT_EQ(n["t.blur"], 1) << name(a);
+    EXPECT_EQ(n["t.encode"], 1) << name(a);
+  }
+}
+
+TEST(Sizing, ANodeWhoseIdsAreDemandedIsSizedOncePerWorkThatWritesIt) {
+  // fill -> ids_shared (A) -> blur (the picture) -> encode, with an ids root on A. Kept: A's work writes its ids, sized
+  // once. Read: only A's shadow production is, once (and the fill's, which it reads). Published: A's producer and the
+  // frame's shadow production, once each.
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    SizeCounts n;
+    World w(false, DeviceClass::VulkanCore, n.options());
+    const ResolvedPreset pr = w.preset();
+    GraphBuilder b(*w.snapshot());
+    const NodeRef f = b.add("t.fill", den1());
+    const NodeRef ids = b.add("t.ids_shared", tint(0.3f), {{Input::of(f)}});
+    const NodeRef bl = b.add("t.blur", amount(1), {{Input::of(ids)}});
+    b.picture(bl);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(bl)}}));
+    b.root(RootKind::Ids, ids);
+    const Graph g = built(b.build());
+    const Planned p = plan_of(g, pr, w.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(in.instance) << name(a) << ": " << in.error;
+    EXPECT_EQ(n["t.ids_shared"], a == Answer::Publish ? 2 : 1) << name(a);
+    EXPECT_EQ(n["t.fill"], a == Answer::Publish ? 2 : 1) << name(a);
+  }
+}
+
+TEST(Sizing, AHashAskedAgainIsSizedByItsProducerAloneAndAgainOnceEvicted) {
+  // fill -> tint (shared) -> blur -> encode, three times against one resolver: the first publishes the tint, the second
+  // reads it, the third, after it was evicted, publishes it again.
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  std::uint32_t q = 0;
+  for (const PlanNode& pn : p.plan->nodes)
+    if (pn.shape.kind == "t.tint_shared") q = *pn.main;
+  LocalResolver res(w.td->device(), w.td->device().derivedBudget());
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  std::string e;
+
+  const Instantiated first = instantiate(ctx);
+  ASSERT_TRUE(first.instance) << first.error;
+  EXPECT_EQ(first.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 1);
+  Runner run(*w.td);
+  ASSERT_FALSE(run.run(*first.instance, ctx, &e).empty()) << e;
+  run.release();
+
+  const Instantiated second = instantiate(ctx);
+  ASSERT_TRUE(second.instance) << second.error;
+  EXPECT_EQ(second.instance->answers[q].answer, Answer::Read);
+  EXPECT_EQ(n["t.tint_shared"], 1);  // the second asked and read it: not sized
+  EXPECT_EQ(n["t.fill"], 1);
+
+  res.forget(first.instance->answers[q].key);
+  const Instantiated third = instantiate(ctx);
+  ASSERT_TRUE(third.instance) << third.error;
+  EXPECT_EQ(third.instance->answers[q].answer, Answer::Publish);
+  EXPECT_EQ(n["t.tint_shared"], 2);
+  EXPECT_EQ(n["t.fill"], 2);
+  Runner again(*w.td);
+  const std::vector<UnitOutcome> out = again.run(*third.instance, ctx, &e);
+  ASSERT_FALSE(out.empty()) << e;
+  EXPECT_EQ(all_completed(out), "");
+  again.release();
+}
+
+TEST(Sizing, ARetrySizesWhatItProducesAgainFromTheDemand) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.pool_shared", seed(1)}, {"t.offset", amount(0.5f)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Publish);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(n["t.pool_shared"], 1);
+  const Unit& producer = in.instance->units[0];
+  ASSERT_EQ(producer.kind, Unit::Kind::Producer);
+  ASSERT_EQ(producer.judged.size(), 1u);
+  Runner run(*w.td);
+  run.pipelined = true;  // the host's segments are in flight when the producer's is judged
+  run.before = [&](std::uint32_t ui, std::uint32_t seg, gpu::Recording& rec) {
+    if (ui == 0 && seg == 0) run.words(rec, producer.judged[0].readbacks[0], over(1024, 1));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 2u) << e;
+  ASSERT_TRUE(out[0][0].verdict.retry);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_EQ(n["t.pool_shared"], 2);  // produced again: sized again, from the demand
+  std::uint32_t v = 0;
+  for (std::uint32_t i = 0; i < p.plan->nodes.size(); ++i)
+    if (p.plan->nodes[i].shape.kind == "t.pool_shared") v = i;
+  const std::int64_t pool = slot_of(rt.instance->units[0], "t.pool_shared#" + std::to_string(v) + ".pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(rt.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1025);
+  run.release();
+}
+
+TEST(Sizing, ATakenChainIsSizedOnceAsItsFusedFormAndItsLinksNever) {
+  SizeCounts n;
+  World w(false, DeviceClass::VulkanCore, n.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint", tint(0.2f)}, {"t.offset", amount(0.5f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Instance& I = *in.instance;
+  ASSERT_FALSE(I.chains.empty());
+  std::set<std::uint32_t> linked;
+  for (std::uint32_t c : I.chains) {
+    const PlanChain& ch = p.plan->chains[c];
+    EXPECT_EQ(n[ch.id], 1) << ch.id;
+    linked.insert(ch.nodes.begin(), ch.nodes.end());
+  }
+  for (std::uint32_t v = 0; v < p.plan->nodes.size(); ++v) {
+    const PlanNode& pn = p.plan->nodes[v];
+    EXPECT_EQ(n[pn.members[I.picks[v]]], linked.count(v) ? 0 : 1) << "node " << v << " (" << pn.shape.kind << ")";
+  }
+}
+
+TEST(Sizing, ANodeThatCannotBeSizedFailsTheFrameOnlyWhereItIsProduced) {
+  ExecOptions o;
+  o.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.tint_shared") return std::nullopt;
+    Implementation i = impl("t.tint_shared", "t.tint_shared", "", {"t.rgba16", "", {}}, generic);
+    i.exec.sizes = [](const SizeContext&) {
+      Sizes s;
+      s.error = "its pool is past every slot";
+      return s;
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, o);
+  const ResolvedPreset pr = w.preset();
+  const Graph g = chain(*w.snapshot(), {{"t.tint_shared", tint(0.2f)}, {"t.blur", amount(1)}});
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  for (Answer a : {Answer::Read, Answer::Keep, Answer::Publish}) {
+    FixedResolver res(w.td->device(), a);
+    const Instantiated in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+    if (a == Answer::Read) {
+      EXPECT_TRUE(in.instance) << in.error;
+      continue;
+    }
+    EXPECT_FALSE(in.instance) << name(a);
+    EXPECT_NE(in.error.find("(t.tint_shared), implementation 't.tint_shared' cannot be sized: its pool is past every slot"),
+              std::string::npos)
+        << name(a) << ": " << in.error;
+  }
+}
+
+TEST(Sizing, AHitsRequestIsLaidOutFromItsOutputsAndLearnedCapacity) {
+  // The 3D view's store is a byte component its implementation lays out from its learned capacity: read, the view is
+  // asked for with this frame's layout of it, 4000 records of 64 bytes in 4 parts, and is not sized.
+  SplitWorld s;
+  ASSERT_TRUE(s.p.plan) << s.p.error;
+  CountingTable table;
+  {
+    FixedResolver probe(s.w.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, probe));
+    ASSERT_TRUE(in.instance) << in.error;
+    for (const CapacityId& id : in.instance->capacities)
+      if (id.kind == "engine.view3d" && id.role == "store") table.learn(id, 4000);
+  }
+  FixedResolver res(s.w.td->device(), Answer::Read);
+  const Instantiated in = instantiate(s.w.context(s.g, s.p.canonical, *s.p.plan, s.pr, res, nullptr, &table));
+  ASSERT_TRUE(in.instance) << in.error;
+  const ir::Hash key = in.instance->answers[s.q].key;
+  const auto it = std::find_if(res.asked.begin(), res.asked.end(), [&](const ProductRequest& r) { return r.key == key; });
+  ASSERT_NE(it, res.asked.end());
+  ASSERT_EQ(it->split.size(), 5u);
+  EXPECT_EQ(it->split[4], 4u);
+  std::uint64_t store = 0;
+  for (std::size_t k = 4; k < it->components.size(); ++k) store += it->components[k].bytes;
+  EXPECT_EQ(store, 4000u * 64);
+  EXPECT_GT(table.gets["engine.view3d"], 0);  // its layout reads the capacity
+}
+
 }  // namespace
 }  // namespace palladion::graph
