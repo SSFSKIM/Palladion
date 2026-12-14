@@ -36,6 +36,7 @@ float sampleDepthAt(float centre, float2 slope, uint s) {
 
 struct { std::vector<uint> nodes; } gRes;
 uint groupWords[4096];
+uint tailKeys[5 * 4096 * 2];
 #define TAIL_ACC Acc&
 #include "tail_order.slang"
 #include "tail_route.slang"
@@ -70,7 +71,7 @@ void check(uint n, uint limit, uint seed, bool coincident) {
   limit = tailExtent(count);
   ASSERT_EQ(limit, std::bit_ceil(n));
   for (uint i = 0; i < limit; ++i) {
-    if (i < count) tailDepths(groupWords[i]);
+    if (i < count) tailDepths(i, n > 512 ? 5 * 4096 : 0);
     else groupWords[i] = 0;
   }
   for (uint s = 0; s < 4; ++s) {
@@ -86,6 +87,7 @@ void check(uint n, uint limit, uint seed, bool coincident) {
     want.erase(std::unique(want.begin(), want.end(), sameKey), want.end());
     ASSERT_EQ(layers, want.size()) << "sample " << s;
     ASSERT_EQ(acc.seen, want) << "sample " << s;
+    ASSERT_EQ(gRes.nodes, before) << "node pool is read-only during resolve";
   }
 }
 
@@ -201,6 +203,19 @@ TEST(ViewTail, EmptyAndTooExpensiveClassesNeverGenerateUnboundedPages) {
   const auto unbounded = tail::reserve(rate, 0, 32, {2, 0, 0, 65});
   EXPECT_EQ(unbounded.bands(), 4u);
   EXPECT_EQ(unbounded.max_ps, 6500u);
+}
+
+TEST(ViewTail, LargestGroupsCannotReachTicketsEvenOnATinyRaster) {
+  namespace tail = palladion::render::view3d::tail;
+  const tail::Rates cost{100, {10, 30, 100, 200}};
+  for (uint pixels : {1, 100, 10239, 10240, 10241, 320 * 180, 3840 * 2160}) {
+    const auto start = tail::scratch_words(pixels);
+    const auto plan = tail::reserve(cost, 0, 65535, {0, 0, 0, 1000}, false, uint(start / tail::key_words));
+    ASSERT_GE(start, 2ull * pixels);
+    ASSERT_GT(plan.quantum[3], 0u);
+    ASSERT_LE(5ull * 4096 * plan.quantum[3], start);
+    EXPECT_EQ(plan.tickets[3], 1000u);
+  }
 }
 
 TEST(ViewTail, RefuseBeforeDestructiveReuse) {

@@ -8,6 +8,11 @@ using U = std::uint32_t;
 using Time = std::uint64_t;
 using Counts = std::array<U, 4>;
 
+// One start per ticket queue, following two pixel planes. On a very
+// small raster allow at least one large-class group to use those words.
+inline constexpr std::uint64_t key_words = 5 * 4096;
+inline std::uint64_t scratch_words(std::uint64_t pixels) { return std::max(2 * pixels, key_words); }
+
 struct Rates {
   Time fixed;
   std::array<Time, 4> group;
@@ -47,11 +52,13 @@ struct Reservation {
 // request is then observable at judgement, even when no ticket fit.
 // Only Apple has a hard limit. With an advisory bound, keep at least
 // one group per live class so N3 reports an overage but can still run.
-inline Reservation reserve(const Rates& rates, Time bound, U device_limit, Counts requested, bool hard = true) {
+inline Reservation reserve(const Rates& rates, Time bound, U device_limit, Counts requested,
+                           bool hard = true, U large_limit = UINT32_MAX) {
   Reservation r;
   r.max_ps = rates.fixed;
   for (U k = 0; k < requested.size(); ++k) {
     U q = std::min(device_limit, requested[k]);
+    if (k == 3) q = std::min(q, large_limit);
     if (bound) {
       const Time available = bound > rates.fixed ? bound - rates.fixed : 0;
       q = U(std::min<Time>(q, std::max<Time>(hard ? 0 : 1, available / rates.group[k])));

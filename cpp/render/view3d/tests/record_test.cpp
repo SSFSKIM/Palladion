@@ -449,6 +449,7 @@ TEST(View3dRecord, ConcentratedAndHiddenStacksUseBoundedIndirectPages) {
 void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
   const auto& unit = instance.units.front();
   ASSERT_FALSE(unit.judged.empty());
+  U pool = UINT32_MAX;
   for (const auto& judge : unit.judged) {
     const auto& work = instance.works[judge.work];
     ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
@@ -476,6 +477,16 @@ void check_rows(const Instance& instance, std::uint64_t bound_ps, bool split) {
           continue;
         }
         EXPECT_EQ(site.chunk.begin, row);
+        if (!chunks) {
+          const U idx = U(&site - unit.passes.data());
+          const auto slot = unit.graph.uses.at(unit.graph.passes.at(idx).firstUse + site.uses.at(3).at(0)).slot;
+          const auto& slots = work.fragment->slots;
+          const auto nodes = std::ranges::find(slots, "nodes", &SlotTemplate::role);
+          ASSERT_NE(nodes, slots.end());
+          ASSERT_EQ(unit.graph.slots.at(slot).bytes, work.sizes.slots.at(nodes - slots.begin()));
+          if (pool == UINT32_MAX) pool = slot;
+          ASSERT_EQ(slot, pool) << "the next view kept another private node pool";
+        }
         EXPECT_EQ(site.chunk.index, chunks++);
         EXPECT_GT(site.chunk.end, row);
         longest = std::max(longest, site.chunk.end - row);
@@ -606,6 +617,8 @@ void check_replay(Fault fault, Schedule schedule = Schedule::Default) {
       ASSERT_EQ(inst.instance->units.front().judged.size(), 8u);
       const bool apple = cls == gpu::DeviceClass::AppleTile;
       ASSERT_NO_FATAL_FAILURE(check_rows(*inst.instance, apple ? 8'000'000'000ull : 0, apple));
+      std::cout << "4K cold W3d 8 views " << gpu::className(cls) << " trace reservation "
+                << inst.instance->units.front().reservation.total() << " bytes\n";
       continue;
     }
     ASSERT_NO_FATAL_FAILURE(check_pick(*trace, ctx, *desc));

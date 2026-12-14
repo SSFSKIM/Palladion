@@ -1,9 +1,18 @@
 #define VIEW_RESOLVE
 #include "tier1_list.slang"
 
-// One 32-lane group per ticket. Reuse the Resolve push: heads points at
-// this page of (pixel, head) tickets, firstRow is the page's capacity.
+// One 32-thread group per ticket. firstRow is this page's capacity;
+// width is its ticket offset in words. The true width lives in step.
 groupshared uint groupWords[TAIL_LIMIT];
+#if TAIL_LIMIT <= 512
+// At most 12 KiB including the permutation.
+groupshared uint tailKeys[5 * TAIL_LIMIT];
+#else
+// Only for the largest class: the permutation alone is 16 KiB.
+// Reuse the now-dead head and count planes before the tickets. The
+// argument writer clamps active groups to the number of slices.
+#define tailKeys gRes.heads
+#endif
 #include "tail_order.slang"
 #include "resolve_store.slang"
 
@@ -11,9 +20,15 @@ groupshared uint groupWords[TAIL_LIMIT];
 [numthreads(32, 1, 1)]
 void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (gid.x >= gRes.firstRow || gid.y != 0 || gid.z != 0) return;
-    uint pixel = gRes.heads[2 * gid.x];
-    uint head = gRes.heads[2 * gid.x + 1];
-    int2 p = int2(pixel % gRes.width, pixel / gRes.width);
+    uint ticket = gRes.width + 2 * gid.x;
+    uint pixel = gRes.heads[ticket];
+    uint head = gRes.heads[ticket + 1];
+    uint width = gScene.step[0].size.x;
+    int2 p = int2(pixel % width, pixel / width);
+    uint start = 0;
+#if TAIL_LIMIT > 512
+    start = 5 * TAIL_LIMIT * gid.x;
+#endif
     // Coordinate the whole workgroup even if it spans partial subgroups.
     // Borrow slot 0 for the count, then restore the head from the ticket.
     if (lane == 0) {
@@ -28,7 +43,7 @@ void csTail(uint3 gid : SV_GroupID, uint lane : SV_GroupIndex) {
     if (lane == 0) groupWords[0] = head;
     uint extent = tailExtent(count);
     for (uint i = lane; i < extent; i += 32) {
-        if (i < count) tailDepths(groupWords[i]);
+        if (i < count) tailDepths(i, start);
         else groupWords[i] = 0;
     }
     AllMemoryBarrierWithGroupSync();

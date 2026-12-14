@@ -162,12 +162,10 @@ Fragment plan(std::span<const NodeShape> nodes, const PlanContext& pc) {
     uses.push_back(own(Entities, Read, cs));
     uses.push_back({SlotRef::output(Port::Ids), Write, cs});
   }
-  // Preserve all other pixels (including shallow foregrounds) and keep
-  // the original report. Only the tail can recycle private node links.
+  // Preserve all other pixels. Nodes stay read-only. The largest tail
+  // class reuses the dead head and count planes for private depth keys.
   auto& uses = f.passes[Tail].uses;
   uses = f.passes[Resolve].uses;
-  uses[2].access = Read;
-  uses[3].access = ReadWrite;
   uses[8].access = ReadWrite;
   if (nodes.front().ids) uses[10].access = ReadWrite;
   uses.push_back(own(Indirect, Read, gpu::kStageIndirect));
@@ -269,8 +267,9 @@ Sizes sizes(const SizeContext& c, bool apple) {
     const Bytes initial = std::min<Bytes>({limit, std::max<Bytes>(1, cold), 1 + ((pixels - 1) >> shift[k])});
     requested[k] = U(std::min(pixels, demand && demand != UINT64_MAX ? demand : initial));
   }
-  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested, apple);
-  Bytes cells = pixels;
+  const Bytes scratch = tail::scratch_words(pixels);
+  const auto q = tail::reserve(cost, c.dispatch_bound_ps, limit, requested, apple, U(scratch / tail::key_words));
+  Bytes cells = scratch / 2;
   for (U k = 0; k < 4; ++k) {
     if (q.tickets[k] && !fits(q.tickets[k], 2)) {
       s.error = "tail queue exceeds guarded pool addressing";
@@ -382,9 +381,10 @@ void record(RecordContext& c) {
                  gpu::BumpForm::Guarded});
     }
     e->bump({4, offsetof(Report, samples), U(c.sizes.output_bytes[0][4] / 4), 16, 0, gpu::BumpForm::Guarded});
-    const Bytes start = deep && page.count ? 8 * (Bytes(c.width) * c.height + page.first) : 0;
-    const abi::Resolve push{addr(0), addr(1), addr(2) + start, addr(3), ids ? addr(9) : 0,
-                            addr(4) + offsetof(Report, samples), e->address(y[4]), deep ? page.count : U(c.chunk.begin), c.width,
+    const U ticket = deep && page.count ? U(tail::scratch_words(Bytes(c.width) * c.height) + 2 * page.first) : 0;
+    const abi::Resolve push{addr(0), addr(1), addr(2), addr(3), ids ? addr(9) : 0,
+                            addr(4) + offsetof(Report, samples), e->address(y[4]), deep ? page.count : U(c.chunk.begin),
+                            deep ? ticket : c.width,
                             tex(5), tex(6), tex(7), e->handle(y[0]), e->handle(y[1]), e->handle(y[2]),
                             ids ? tex(10) : 0, e->handle(y[3])};
     if (deep)
