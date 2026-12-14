@@ -64,6 +64,7 @@
 //      before the pass, removed and released with the heap
 //   T  L, with the heap removed and released in each cycle the previous cycle's (its texture last used one cycle,
 //      three commits, earlier), the cycle's own kept for the next
+//   U  L and P together: one command buffer object reused, its "use" recording the fill kernel and argument tables
 // After each release, the child prints whether the heap and the texture were deallocated, read from __weak
 // references: "alive" means something other than this program still holds the object (for example the residency set).
 //
@@ -176,6 +177,8 @@ std::vector<Case> cases() {
          kCycleScratch},
         {"T", 'B', kGpuValidation, "order B, one command buffer reused, the heap freed the previous cycle's",
          kReuse | kLag},
+        {"U", 'B', kGpuValidation, "order B, one command buffer reused, the use buffer a fill kernel then the pass",
+         kReuse | kFrame},
     };
 }
 
