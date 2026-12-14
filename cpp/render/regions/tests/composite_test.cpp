@@ -157,13 +157,16 @@ TEST(Composite, IncludeOldFootprintsOnceAndKeepHoles) {
 
 // ---- The bound on one dispatch (C12 N3): today's graph with the motion composite on apple_tile ----------------------
 
-// TODO(advisor session): the estimates of motion.composite (its per-step pass) and of this test's fixture producers,
-// from the advisor's measured figures, in the form of C12 N3's Cost row. None is chosen here. Where motion.composite's
-// own fragment declares one, that is used and its hook is not read. While a hook is empty, apple_tile refuses that
-// compute pass when lowered (it holds every dispatch to dispatch_ns), and the acceptance half of the test below is
-// skipped after it prints the figures of the information form.
+// The estimates, on apple_tile, from the advisor's declarations (936126e84): motion.composite's per-step pass declares its
+// own in its fragment (so `kCompositeCost` is not read and stays empty), and this test's fixture producers carry the
+// same figures as composite_gpu_test.cpp's: 6.5 us a dispatch, and 10 ps for each byte a texel reads or writes (ids
+// included): 92 bytes for the view, 20 for the overlay and 32 for the capture. A hook left empty makes apple_tile refuse
+// that compute pass when lowered, and the acceptance half of the test below is then skipped after it prints the
+// figures of the information form.
 const std::optional<graph::Cost> kCompositeCost;
-const std::optional<graph::Cost> kViewCost, kOverlayCost, kCaptureCost;
+const std::optional<graph::Cost> kViewCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 920}}};
+const std::optional<graph::Cost> kOverlayCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 200}}};
+const std::optional<graph::Cost> kCaptureCost = graph::Cost{6'500'000, 0, {{std::string(graph::kTexels), 320}}};
 
 // Information only, never a declaration: 10 us a dispatch and 0.5 ns a texel, the test kinds' placeholder.
 const graph::Cost kInformationForm{10'000'000, 0, {{std::string(graph::kTexels), 500}}};
@@ -340,8 +343,8 @@ Lowered lower_today(const graph::RegistrySnapshot& r, U width, U height, U steps
 
 // Today's graph with the motion composite at 1080p, 1440p and 4K, at 1 and 8 steps, on apple_tile at its default bound
 // (8 ms): nothing refused, every cut output-neutral against the whole lowering (byte equality is graph-check's). The
-// declarations are the advisor's (the hooks above); until they are given, the figures of the information form are
-// printed and the acceptance half is skipped.
+// declarations are the advisor's (the hooks above); were one empty, the figures of the information form would be
+// printed and the acceptance half skipped.
 TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBound) {
   using namespace graph;
   const std::vector<std::pair<U, U>> sizes{{1920, 1080}, {2560, 1440}, {3840, 2160}};
@@ -383,7 +386,7 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
   const auto acceptance = world(kCompositeCost, kViewCost, kOverlayCost, kCaptureCost, false);
   const Lowered probe = lower_today(*acceptance, 1920, 1080, 1, {});
   if (!probe.instance && probe.error.find("no estimate") != std::string::npos)
-    GTEST_SKIP() << "TODO(advisor session): the declarations of motion.composite and the fixtures are not given yet: "
+    GTEST_SKIP() << "the declarations of motion.composite and the fixtures are not all given: "
                  << probe.error;
   for (const auto [w, h] : sizes)
     for (const U steps : {1u, 8u}) {
@@ -391,6 +394,25 @@ TEST(DispatchBound, TodaysGraphWithTheMotionCompositeOnAppleTileAtTheDefaultBoun
       const Lowered cut = lower_today(*acceptance, w, h, steps, {});
       ASSERT_TRUE(cut.instance) << where << ": " << cut.error;
       EXPECT_TRUE(cut.instance->reports.empty()) << where << ": " << cut.instance->reports.front();
+      {
+        // What the bound made of it: each run's stages, bands and rows, and the largest estimate of each kind's pass.
+        const Unit& u = cut.instance->units.back();
+        std::map<std::string, std::pair<std::size_t, std::uint64_t>> kinds;  // kind -> (passes, largest estimate)
+        for (std::size_t p = 0; p < u.passes.size(); ++p)
+          if (u.passes[p].kind == PassSite::Kind::Work) {
+            const std::string& label = u.labels.passes[p];
+            auto& [n, most] = kinds[label.substr(0, label.find('#'))];
+            ++n;
+            most = std::max(most, u.passes[p].estimate_ps);
+          }
+        std::cout << "declared " << where << ":";
+        for (const RunSite& x : u.runs)
+          std::cout << " run of " << x.works.size() << (x.run == RunSite::kAlone ? " (alone)" : "") << ", " << x.bands
+                    << " bands of " << x.band_rows << " rows;";
+        for (const auto& [kind, f] : kinds)
+          std::cout << " " << kind << " x" << f.first << " at most " << f.second / 1000 << " ns;";
+        std::cout << "\n";
+      }
       const Lowered whole = lower_today(*acceptance, w, h, steps, {{"band_bytes", 0}, {"dispatch_ns", 25'000'000}});
       ASSERT_TRUE(whole.instance) << where << ": " << whole.error;
       ASSERT_EQ(cut.instance->units.size(), whole.instance->units.size());
