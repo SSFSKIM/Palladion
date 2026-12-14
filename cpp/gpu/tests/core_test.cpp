@@ -3200,6 +3200,27 @@ TEST(Outcome, AFailedProducerInvalidatesItsReadersAndTheLaterSegmentsOfItsOwnRec
     EXPECT_EQ(p->state(), ProductState::Failed);
 }
 
+// A Readback slot its frame keeps is not readable once the recording is done (whole-layer read C7, gpu.h readback):
+// the frame may let the block go or a later graph write it, so no view of it outlives the recording's hold.
+TEST(Outcome, AKeptReadbackSlotIsNotReadableOnceTheRecordingIsDone) {
+    Fixture f;
+    auto frame = f.admit(8 * KiB, 0, 4 * KiB);
+    Builder a;
+    const uint32_t rb = a.readback(256, 9);
+    a.slot(rb).kept = true;
+    a.compute({{rb, W, kStageCompute}});
+    GraphLabels la;
+    la.slots = {"counts"};
+    auto r = f.d().record(frame, a.build(), {}, la);
+    ASSERT_TRUE(Fixture::recordAll(*r, a.build()));
+    size_t inHook = 0;
+    r->onSegment([&](SegmentEvent&) { inHook = r->readback(rb).size(); });
+    ASSERT_NE(f.submitAll(r), 0u);
+    f.t->completeAll();
+    EXPECT_EQ(inHook, 256u);
+    EXPECT_TRUE(r->readback(rb).empty()) << "a kept slot's view outlived the recording's hold";
+}
+
 TEST(Outcome, AReadbackSlotIsReadableInTheHookOfTheSegmentHoldingItsLastWrite) {
     Fixture f;
     ThreeSegments t(2, 2);

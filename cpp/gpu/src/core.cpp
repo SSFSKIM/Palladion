@@ -2135,10 +2135,9 @@ void RecordingImpl::releaseHeld(Deferred& d) {
     for (uint32_t s = 0; s < slots.size(); ++s) {
         SlotBind& sb = slots[s];
         if (sb.block) {
-            // Its memory goes back to the frame unless the frame keeps it: then no view of it remains here.
-            const SlotDecl& sd = graph->slots[s];
-            auto k = sd.kept ? frame->kept.find(sd.key) : frame->kept.end();
-            if (k == frame->kept.end() || k->second.block != sb.block) sb.cpu = nullptr;
+            // Its memory goes back to the frame, which may reuse it, or keeps it for a later graph, which may write it
+            // or let it go: no view of it remains here either way, so readback() gives nothing from now (gpu.h).
+            sb.cpu = nullptr;
             frame->unhold(sb.block);
         }
         sb.block = nullptr;
