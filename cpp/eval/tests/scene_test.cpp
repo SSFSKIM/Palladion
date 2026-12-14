@@ -17,6 +17,7 @@
 #include <random>
 #include <set>
 #include <tuple>
+#include <type_traits>
 #include <vector>
 
 #include "../src/scene_impl.h"
@@ -1030,6 +1031,70 @@ TEST(SceneEvaluation, AStrokeScaleOfZeroOrNaNDrawsNoStroke) {
     ASSERT_EQ(count(draws), shows ? 2u : 1u) << scale;
     EXPECT_EQ(draws->Get(0)->stroke(), nullptr) << scale;  // the fill
     if (shows) EXPECT_EQ(draws->Get(1)->stroke()->width(), float(0.1 * scale));
+  }
+}
+
+// StrokeValues (scene.h) is the whole of what the stroke functions read of a node: it has no
+// default, no one-value form and no room for a value its constructors leave unset.
+static_assert(!std::is_default_constructible_v<StrokeValues>);
+static_assert(!std::is_constructible_v<StrokeValues, double>);
+static_assert(std::is_convertible_v<const EvaluatedNode&, StrokeValues>);
+static_assert(sizeof(StrokeValues) == 2 * sizeof(double),
+              "a value added to StrokeValues is set by both its constructors, and this count follows");
+
+TEST(SceneEvaluation, AStrokesValuesAloneGiveItsWidthReachAndBox) {
+  // Every stroke value off its default: StrokeWidth, a StrokeScale on the node and on its
+  // group, StrokeOpacity, and each node's join, cap and miter limit. A view built from the
+  // node, one built from its two values by hand, and a node holding only those two values
+  // (every other field at its default, as cpp/scene's per-thread proxy is) give the same bits.
+  using J = S::LineJoin;
+  using C = S::LineCap;
+  Package s;
+  const auto all = s.frames(10);
+  s.t().root = all;
+  const auto g = s.group();
+  s.base(g, P::StrokeScale, constant({1.5}));
+  s.base(g, P::Scale, constant({3, 3, 1}));
+  std::vector<std::uint32_t> shapes;
+  for (auto [join, cap, limit] : {std::tuple{J::Miter, C::Butt, 7.0}, {J::Round, C::Square, 4.0},
+                                  {J::Bevel, C::Round, 1e300}, {J::Miter, C::Square, 1e300}}) {
+    const auto shape = s.path(g, unit_square());
+    s.pkg->composition->nodes[shape]->kind.AsPath2D()->join = join;
+    s.pkg->composition->nodes[shape]->kind.AsPath2D()->cap = cap;
+    s.pkg->composition->nodes[shape]->kind.AsPath2D()->miter_limit = limit;
+    s.tween(shape, P::StrokeWidth, all, constant({0.3}), constant({0.7}));
+    s.base(shape, P::StrokeScale, constant({0.75}));
+    s.base(shape, P::StrokeOpacity, constant({0.6}));
+    shapes.push_back(shape);
+  }
+  auto built = build(s);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const auto& impl = impl_of(*e);
+  auto bits = [](double v) { return std::bit_cast<std::uint64_t>(v); };
+  for (std::int64_t f : {0, 4, 9}) {
+    const EvaluatedScene sc = e->evaluate(f * s.frame);
+    for (std::uint32_t i : shapes) {
+      SCOPED_TRACE(testing::Message() << "frame " << f << " node " << i);
+      const EvaluatedNode& n = sc.nodes[i];
+      ASSERT_NE(n[P::StrokeWidth][0], 0.04);  // off its default
+      ASSERT_NE(n.stroke_scale, 1.0);
+      const StrokeValues by_hand(n[P::StrokeWidth][0], n.stroke_scale);
+      EvaluatedNode proxy;
+      proxy.properties[std::size_t(P::StrokeWidth)][0] = n[P::StrokeWidth][0];
+      proxy.stroke_scale = n.stroke_scale;
+      const double width = stroke_width(n), reach = stroke_reach(impl, n, i);
+      const std::array<double, 2> half = drawn_half_extents(impl, n, i);
+      EXPECT_EQ(bits(width), bits(n[P::StrokeWidth][0] * n.stroke_scale));
+      EXPECT_GT(reach, 0);
+      for (const StrokeValues& v : {by_hand, StrokeValues(proxy)}) {
+        EXPECT_EQ(bits(stroke_width(v)), bits(width));
+        EXPECT_EQ(bits(stroke_reach(impl, v, i)), bits(reach));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[0]), bits(half[0]));
+        EXPECT_EQ(bits(drawn_half_extents(impl, v, i)[1]), bits(half[1]));
+      }
+    }
   }
 }
 
