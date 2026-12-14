@@ -1136,7 +1136,9 @@ public:
     // frame may write a kept slot: its counters are read in the hook); null otherwise. It takes the frame's readback
     // chunk that holds the slot out of reuse, so slots that share a chunk are held together: nothing of the frame or of
     // a later frame is placed in it, and the chunk stays charged to the budget the frame was admitted under, after the
-    // frame's finish too (the frame's other memory returns as before), until the last hold on it is dropped. The bytes
+    // frame's finish too (the frame's other memory returns as before), until the last hold on it is dropped. So while
+    // a hold lives, the frame's own later recordings cannot reuse that chunk either: one that needs readback memory is
+    // refused at record unless its reservation has room beyond the held chunk or the frame grows (Frame::grow). The bytes
     // are the slot's as its segment's hook saw them: whether they are final is its submission's final outcome
     // (SegmentEvent), which its owner reads from the completion (onDone, Device::onComplete) before using them.
     virtual std::unique_ptr<ReadbackHold> holdReadback(uint32_t slot) = 0;

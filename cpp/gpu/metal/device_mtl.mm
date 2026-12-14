@@ -481,6 +481,7 @@ private:
             FeedbackDomain domain = FeedbackDomain::None;  // and its code (classifyFeedback)
             long code = 0;
             double at = 0, start = 0, end = 0;  // host seconds: its arrival, and its commit's GPU start and end (0: none)
+            int commit = -1;                    // which of the submission's commits reported it (-1: none, injected)
             bool injected = false;              // a test hook's: no feedback carried it
         };
         struct Commits {
@@ -1946,6 +1947,7 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
                   x.code = long(e.code);
                   x.at = hostSeconds();  // as it arrives, not as the completion thread reads it
                   x.start = r.GPUStartTime, x.end = r.GPUEndTime;
+                  x.commit = int(i);
                   it->second.errors.push_back(std::move(x));
               }
               if (i < it->second.times.size()) it->second.times[i] = {r.GPUStartTime, r.GPUEndTime};
@@ -2077,7 +2079,11 @@ void MtlBackend::complete() {
             Incident x;
             x.source = e.injected ? IncidentSource::Injected : IncidentSource::Device;
             x.domain = incidentDomainOf(e.domain), x.code = int64_t(e.code), x.codeName = verdict.name;
-            x.text = std::string("metal command buffer: ") + verdict.name +
+            // The commit that reported it, by its place among the submission's (a Timestamp pass ends one).
+            const std::string which = e.commit < 0 ? std::string()
+                                                   : " (commit " + std::to_string(e.commit + 1) + " of " +
+                                                         std::to_string(c.times.size()) + ")";
+            x.text = std::string("metal command buffer") + which + ": " + verdict.name +
                      (e.domain == FeedbackDomain::Other ? " (" + e.domainName + ")" : std::string()) + ": " +
                      e.description + errorTiming(e, c.committedAt);
             errs.push_back(std::move(x));
