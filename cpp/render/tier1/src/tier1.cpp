@@ -612,7 +612,7 @@ struct Tier1Pass::Impl {
   // per band, kTileStripeStride apart, the words between them Pad) is three words: Nodes, the nodes it
   // issued (from the recording's seed), then RefusedLo and RefusedHi, the allocations it refused.
   struct Readback {
-    enum Kind : uint8_t { Nodes, RefusedLo, RefusedHi, Pad, Unresolved, Layers, Cut };
+    enum Kind : uint8_t { Nodes, RefusedLo, RefusedHi, Pad, Unresolved, Layers, Cut, DeepCount };
     std::vector<Kind> words;
   };
   struct Slot {
@@ -737,12 +737,13 @@ struct Tier1Pass::Impl {
       c.bindGroupLayouts = tile_depth_layouts;
       c.label = "tier1.tile.depth";
       if (!(tile_depth = dev.createComputePipeline(c))) throw std::runtime_error("Tier1Pass: tile depth pipeline");
-      if (!(tile_pass = detail::make_tile_pass(dev, width, height, direct, deep))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
+      if (!(tile_pass = detail::make_tile_pass(dev, width, height, direct, deep, census))) throw std::runtime_error("Tier1Pass: the device has no tile memory");
       return;
     }
     opaque_module = module(shaders::tier1_opaque(), opaque_layouts, 1);
     build_module = module(shaders::tier1_build(), build_layouts, 2);
-    resolve_module = module(direct ? shaders::tier1_direct() : shaders::tier1_resolve(), resolve_layouts, 2);
+    resolve_module = module(census ? (direct ? shaders::census_direct() : shaders::census()) :
+                            (direct ? shaders::tier1_direct() : shaders::tier1_resolve()), resolve_layouts, 2);
     ComputePipelineDesc r;
     r.compute = {resolve_module, "csResolve"};
     r.bindGroupLayouts = resolve_layouts;
@@ -1103,10 +1104,11 @@ void Tier1Pass::Impl::record_tile(CommandEncoder& enc, Slot& S, const Prepared& 
     c->end();
     if (timer) timer->end(enc, Phase::TileDepth);
   }
-  enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
+  enc.copyBufferToBuffer(resolve_counters, 0, S.readback, S.rb.words.size() * 4, 16);
   S.rb.words.push_back(Readback::Unresolved);
   S.rb.words.push_back(Readback::Layers);
   S.rb.words.push_back(Readback::Cut);
+  S.rb.words.push_back(Readback::DeepCount);
 }
 
 Tier1Pass::Tier1Pass(Device& device, uint32_t width, uint32_t height, uint32_t slots, Limits limits, std::string_view variant,
@@ -1362,7 +1364,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p, Direct accum) {
       x.size[2] = uint32_t(std::min<uint64_t>(I.node_cap, 0xFFFFFFFFu));
       x.size[3] = uint32_t(std::min<uint64_t>(I.store_cap, 0xFFFFFFFFu));
       x.band[0] = uint32_t(uint64_t(I.height) * b / I.bands);
-      x.band[3] = I.direct && k>0 && k<7;
+      x.band[3] = (I.direct && k>0 && k<7 ? 1u : 0u) | (I.census ? 2u : 0u);
       x.band[2] = uint32_t(uint64_t(I.height) * (b + 1) / I.bands);
       std::memcpy(&u[(uint64_t(k) * I.bands + b) * kUniformStride], &x, sizeof x);
     }
@@ -1380,7 +1382,7 @@ void Tier1Pass::begin(uint32_t s, const Prepared& p, Direct accum) {
   upload(S.curves, p.curves.data(), uint64_t(p.curves.size()) * 4, "tier1.card.curves");
   upload(S.words, p.words.data(), uint64_t(p.words.size()) * 4, "tier1.card.words");
   const uint64_t node_words = I.tile ? detail::kTileStripes * detail::kTileStripeStride / 4 : 3;
-  I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 3) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
+  I.ensure(S.readback, uint64_t(p.steps3d) * (I.bands * node_words + 4) * 4, kBufReadback | kBufCopyDst, "tier1.readback");
   S.rb.words.clear();
 }
 
@@ -1509,10 +1511,11 @@ const Resolved3D& Tier1Pass::record(CommandEncoder& enc, uint32_t s, const Prepa
     c->end();
     if (timer) timer->end(enc, Phase::Resolve);
   }
-  enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 12);
+  enc.copyBufferToBuffer(I.resolve_counters, 0, S.readback, S.rb.words.size() * 4, 16);
   S.rb.words.push_back(Impl::Readback::Unresolved);
   S.rb.words.push_back(Impl::Readback::Layers);
   S.rb.words.push_back(Impl::Readback::Cut);
+  S.rb.words.push_back(Impl::Readback::DeepCount);
   return I.y10;
 }
 
@@ -1538,6 +1541,7 @@ Usage Tier1Pass::check(uint32_t s) {
       nodes_over = nodes_over || refused != 0;
     }
     if (S.rb.words[i] == Impl::Readback::Unresolved) u.unresolved = std::max<uint64_t>(u.unresolved, w[i]);
+    if (S.rb.words[i] == Impl::Readback::DeepCount) u.deep_pixels+=w[i];
     if (S.rb.words[i] == Impl::Readback::Layers) u.max_layers = std::max(u.max_layers, w[i]);
     if (S.rb.words[i] == Impl::Readback::Cut && w[i] != 0)
       refuse(ir::code("TIER1_LAYERS_EXCEEDED"), "a pixel's transparency list holds more than 4096 fragments, more than the resolve walks");

@@ -48,7 +48,8 @@ bool readNode(uint n, uint s, out Frag f, out uint next) {
 // Sorted in registers (every index constant after unrolling) up to kReg fragments, else by repeated
 // selection of the frontmost fragment behind the last one, exact for any length up to kMaxWalk
 // (S3 abuffer_sort.slang). `cut`: the list is longer than kMaxWalk (acc is then not the sample's).
-uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
+uint compositeList(uint head, uint s, inout Acc acc, out bool cut, out bool spilled) {
+    spilled=false;
     uint layers = 0;
     cut = false;
     if (head == 0) return 0;
@@ -77,6 +78,7 @@ uint compositeList(uint head, uint s, inout Acc acc, out bool cut) {
         }
         return layers;
     }
+    spilled=true;
     Frag last;
     last.z = 2.0; last.id = 0xFFFFFFFFu; last.rg = 0xFFFFFFFFu; last.ba = 0xFFFFFFFFu;
     for (int layer = 0; layer < kMaxWalk; ++layer) {
@@ -114,8 +116,12 @@ void csResolve(uint3 gid : SV_GroupID) {
     if (p.x >= int(gScene.step.size.x)) return;  // a pixel's four lanes leave together
 
     Acc acc = emptyAcc();
-    bool cut;
-    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut);
+    bool cut, spilled;
+    uint layers = compositeList(gRes.heads[uint(p.y) * gScene.step.size.x + uint(p.x)], s, acc, cut, spilled);
+#ifdef CENSUS
+    uint mask = WaveActiveBallot(spilled).x;
+    if (s == 0 && ((mask >> b) & 15u) != 0u) gRes.counters[3].add(1u);
+#endif
     if (cut) gRes.counters[2].max(1u);
     uint od = loadMS(gRes.opaqueDraw, p, int(s));
     float4 oc = od != 0u ? loadMS(gRes.opaqueColor, p, int(s)) : float4(0);
@@ -131,7 +137,7 @@ void csResolve(uint3 gid : SV_GroupID) {
     // Zero overlay throughout the exposure: the unrounded average of the four stored
     // sample words, NOT the rounded half used for Y10's summary on mixed pixels.
     uint width = gScene.step.size.x;
-    bool direct = gScene.step.band.w != 0u && gRes.tiles[(uint(p.y)/4u)*((width+63u)/64u)+uint(p.x)/64u].x==0u;
+    bool direct = (gScene.step.band.w & 1u) != 0u && gRes.tiles[(uint(p.y)/4u)*((width+63u)/64u)+uint(p.x)/64u].x==0u;
     uint mostDirect = WaveActiveMax(layers);
     if (WaveIsFirstLane() && mostDirect > 0) gRes.counters[1].max(mostDirect);
     if(direct) {

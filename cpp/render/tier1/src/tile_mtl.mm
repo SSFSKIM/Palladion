@@ -376,11 +376,17 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     if (uint(gid.x) >= size.x || uint(gid.y) < band.x || uint(gid.y) >= band.z) return;
     uint4 w[4];
     uint front0 = TILE_NO_DRAW, most = 0u;
+#ifdef CENSUS
+    bool spilled=false;
+#endif
     bool cut = false;
     for (ushort s = 0; s < 4; ++s) {
         const TileBlk f = blk.read(lid, s, imageblock_data_rate::sample);
         thread float4 ow = float4(0.0f), st = float4(0.0f, 0.0f, 0.0f, 1.0f);
         thread uint front = TILE_NO_DRAW;
+#ifdef CENSUS
+        spilled = spilled || f.h.z > TILE_LOCAL;
+#endif
         if (f.h.z > TILE_MAX_WALK) cut = true;
         else most = max(most, tileComposite(f.s0, f.h.z, f.h.w, nodes, ow, st, front, &kc));
         w[s] = tileEndStack_0(f.h.x, f.h.y, &ow, &st, &front, &kc);
@@ -388,12 +394,15 @@ kernel void tkTileResolve(imageblock<TileBlk, imageblock_layout_implicit> blk, u
     }
     thread float3 sm;
     thread uint differ;
+#ifdef CENSUS
+    if(spilled) atomic_fetch_add_explicit(counters+3,1u,memory_order_relaxed);
+#endif
     const float4 ow = tileCombine_0(w[0], w[1], w[2], w[3], &sm, &differ);
 #ifdef DIRECT
     if (most > 0u) atomic_fetch_max_explicit(counters + 1, most, memory_order_relaxed);
     if (cut) atomic_fetch_max_explicit(counters + 2, 1u, memory_order_relaxed);
 
-    if (band.w && !tiles[(uint(gid.y)/4u)*((size.x+63u)/64u)+uint(gid.x)/64u].x) {
+    if ((band.w&1u) && !tiles[(uint(gid.y)/4u)*((size.x+63u)/64u)+uint(gid.x)/64u].x) {
         float4 o=ow;
         if(differ) {
             o=0.0f;
@@ -444,12 +453,12 @@ MTL4LibraryFunctionDescriptor* function(id<MTLLibrary> lib, const char* name) {
 
 class MtlTilePass final : public TilePass {
  public:
-  MtlTilePass(Device& d, uint32_t w, uint32_t h, bool direct, bool deep) : dev_(d), width_(w), height_(h) {
+  MtlTilePass(Device& d, uint32_t w, uint32_t h, bool direct, bool deep, bool census) : dev_(d), width_(w), height_(h) {
     id<MTLDevice> device = metal::device(d);
     id<MTL4Compiler> compiler = metal::compiler(d);
     if (!device.areRasterOrderGroupsSupported) throw std::runtime_error("Tier1Pass: the tile variant needs raster order groups");
     const ShaderSource& src = shaders::tier1_tile();
-    const std::string text = std::string(src.msl) + (direct ? "\n#define DIRECT 1\n" : "") + (deep ? "\n#define DEEP 1\n" : "") + kMsl;
+    const std::string text = std::string(src.msl) + (direct ? "\n#define DIRECT 1\n" : "") + (deep ? "\n#define DEEP 1\n" : "") + (census ? "\n#define CENSUS 1\n" : "") + kMsl;
     NSError* err = nil;
     MTL4LibraryDescriptor* ld = [MTL4LibraryDescriptor new];
     ld.source = [[NSString alloc] initWithBytes:text.data() length:text.size() encoding:NSUTF8StringEncoding];
@@ -703,10 +712,10 @@ class MtlTilePass final : public TilePass {
 
 }  // namespace
 
-std::unique_ptr<TilePass> make_tile_pass(Device& d, uint32_t width, uint32_t height, bool direct, bool deep) {
+std::unique_ptr<TilePass> make_tile_pass(Device& d, uint32_t width, uint32_t height, bool direct, bool deep, bool census) {
   if (d.caps().backend != Backend::Metal || !d.caps().tileMemory) return nullptr;
   @autoreleasepool {  // the variant's own Metal calls (native.h)
-    return std::make_unique<MtlTilePass>(d, width, height, direct, deep);
+    return std::make_unique<MtlTilePass>(d, width, height, direct, deep, census);
   }
 }
 

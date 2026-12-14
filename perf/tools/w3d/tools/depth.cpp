@@ -107,7 +107,7 @@ int main(int argc,char**argv) try {
       // Mixed domains, shuffled depth, coplanar pairs, translucent tails that actually affect the result.
       auto mesh=sc.quad_mesh({0,0,double(w),double(h)},10.+double(((i*37)%n)/2)*.75);
       sc.draw(mesh,101+i,(i%3)?S::RadiometricDomain::SceneReferred:S::RadiometricDomain::DisplayReferred,true,
-          {.2+.05*(i%8),.3,.5-.03*(i%8)},.037+.003*(i%5),{.07*(i%11),.04,.08});
+          {.2+.05*(i%8),.3,.5-.03*(i%8)},.037+.003*(i%5),{i%3?.07*(i%11):0.,i%3?.04:0.,i%3?.08:0.});
     }
     cf::Built b;
     sc.finish(b,"test:reinhard-w4",4);
