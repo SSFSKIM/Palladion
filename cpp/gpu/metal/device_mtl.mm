@@ -390,7 +390,8 @@ public:
             case Hook::DropSubmission: return false;  // the trace device's
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission:
-            case Hook::LoseObservedEnd: return false;  // Vulkan's
+            case Hook::LoseObservedEnd:
+            case Hook::LoseCounterRead: return false;  // Vulkan's
         }
         return false;
     }

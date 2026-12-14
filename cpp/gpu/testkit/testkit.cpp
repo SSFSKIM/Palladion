@@ -310,6 +310,7 @@ bool armNext(Device& d, Hook h) {
         case Hook::LoseDeviceUnknownResult: to = H::LoseDeviceUnknownResult; break;
         case Hook::RefuseSubmission: to = H::RefuseSubmission; break;
         case Hook::LoseObservedEnd: to = H::LoseObservedEnd; break;
+        case Hook::LoseCounterRead: to = H::LoseCounterRead; break;
     }
     return detail::backendOf(d).armNext(to);
 }

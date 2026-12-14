@@ -444,6 +444,7 @@ public:
                 if (!observerOn.load()) return false;
                 armObservedLoss = true;
                 return true;
+            case Hook::LoseCounterRead: armCounterLoss = true; return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::ThrowSubmission: armThrow = true; return true;
             case Hook::DropSubmission: return false;  // the trace device's
@@ -638,6 +639,7 @@ private:
     // carries nothing of it.
     std::atomic<bool> observerOn{false}, obsStop{false};
     std::atomic<bool> armObservedLoss{false};  // testing (Hook::LoseObservedEnd): the observer's next wait fails
+    std::atomic<bool> armCounterLoss{false};   // testing (Hook::LoseCounterRead): the watchdog's next read fails
     std::mutex obsM;  // starting and joining it
     std::thread observer;
     void observe();
@@ -2209,7 +2211,9 @@ void VkBackend::watch() {
     std::unique_lock<std::mutex> l(watchM);
     while (!watchCv.wait_for(l, std::chrono::milliseconds(250), [&] { return watchStop; })) {
         uint64_t ended = 0;
-        if (vkGetSemaphoreCounterValue(dev, timeline, &ended) != VK_SUCCESS) ended = 0;
+        VkResult r = vkGetSemaphoreCounterValue(dev, timeline, &ended);
+        if (armCounterLoss.exchange(false)) r = VK_ERROR_DEVICE_LOST;  // testing: Hook::LoseCounterRead
+        if (r != VK_SUCCESS) ended = 0;
         ended = std::max<uint64_t>(ended, doneSerial.load());
         char line[1024];
         const auto now = DeliveryWatch::Clock::now();

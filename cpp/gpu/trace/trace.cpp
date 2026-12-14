@@ -186,6 +186,12 @@ struct TraceDevice::Backend final : detail::BackendImpl {
                     detail::deviceLost("trace", "LoseObservedEnd", "trace", 0, 0, "the end-time observer's wait failed");
                 }).detach();
                 return true;
+            case Hook::LoseCounterRead:  // a fault outside a wait or a submission, on a thread of its own
+                std::thread([] {
+                    detail::deviceLost("trace", "LoseCounterRead", "trace", 0, 0,
+                                       "the watchdog's read of the completion counter failed");
+                }).detach();
+                return true;
             case Hook::LoseCompletionSignal:  // nothing signals here: the test completes each submission
             case Hook::DropFeedback:
             case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
