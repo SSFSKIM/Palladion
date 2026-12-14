@@ -12,6 +12,7 @@
 #include <array>
 #include <atomic>
 #include <condition_variable>
+#include <csignal>
 #include <cstdio>
 #include <chrono>
 #include <mutex>
@@ -3396,6 +3397,27 @@ TEST(Errors, AFaultReportedWhileASegmentsHookRunsFailsItsSubmission) {
 // The watchdog's line says how much CPU the process used over the stall (from the observation that last saw progress
 // to the one that found the stall), beside the wall seconds: near zero is a deadlock, near the wall time times the
 // working threads is work or starvation.
+// A stall's end with stdout's lock held by another thread, output buffered behind it: the line still arrives and the
+// process ends by SIGABRT (status 134), taking no stdio lock; a wait on one would end it by the alarm instead.
+void stallWithStdoutHeld() {
+    std::printf("[watchdog test] buffered behind a held lock");
+    std::atomic<bool> held{false};
+    std::thread([&held] {
+        flockfile(stdout);
+        held = true;
+        for (;;) pause();
+    }).detach();
+    while (!held) std::this_thread::yield();
+    alarm(20);
+    detail::stallAbort("[gpu] the stall's line, stdout's lock held elsewhere\n");
+}
+
+TEST(WatchdogDeathTest, AStallEndsBySigabrtWithItsLineAndTakesNoStdioLock) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(stallWithStdoutHeld(), ::testing::KilledBySignal(SIGABRT),
+                "\\[gpu\\] the stall's line, stdout's lock held elsewhere");
+}
+
 TEST(Watchdog, TheDeliveryLineNamesItsCaseTheCpuTimeOverTheStallAndDeliverysRate) {
     using detail::DeliveryWatch;
     detail::DeliveryProgress p;

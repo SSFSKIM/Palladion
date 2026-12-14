@@ -224,7 +224,8 @@ int deliveryStallLine(char* out, size_t size, const char* api, const StallClock&
                       uint64_t made, uint64_t deviceEnded, uint64_t lastWindow, uint64_t sinceWindow,
                       StallClock::Clock::duration bound, StallKind kind);
 
-// The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then abort(). On an
+// The stall abort: a best-effort diagnostic on stderr that cannot block (a full pipe drops it), then SIGABRT, raised so
+// that it takes no stdio lock (status 134, as abort()). On an
 // Apple GPU an abort does not free a command buffer that loops: the process can stay in its exiting state, holding the
 // GPU, for many minutes (gpu.h); the battery's script refuses to start behind such a process.
 [[noreturn]] void stallAbort(const char* format, ...) __attribute__((format(printf, 1, 2)));

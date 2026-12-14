@@ -13,6 +13,7 @@
 #endif
 
 #include <algorithm>
+#include <csignal>
 #include <cstdarg>
 #include <cstdio>
 #include <cstdlib>
@@ -212,7 +213,17 @@ void stallAbort(const char* format, ...) {
     const int n = std::vsnprintf(text, sizeof text, format, args);
     va_end(args);
     if (n > 0) watchdogWrite(text, std::min<size_t>(size_t(n), sizeof text - 1));
-    std::abort();
+    // Not std::abort(): an abort may flush stdio (POSIX allows it, and macOS's does), and a flush can wait on a stream's
+    // lock another thread holds, on the one path that must always end the process. SIGABRT's default action, raised
+    // here with nothing blocking or catching it, ends it as abort() would (status 134, an abort's crash report, which
+    // the battery's script and anything reading exit codes expect) and takes no lock.
+    std::signal(SIGABRT, SIG_DFL);
+    sigset_t abrt;
+    sigemptyset(&abrt);
+    sigaddset(&abrt, SIGABRT);
+    pthread_sigmask(SIG_UNBLOCK, &abrt, nullptr);
+    std::raise(SIGABRT);
+    _exit(134);  // not reached: the signal's default action ends the process
 }
 
 void watchdogWrite(const char* text, size_t n) {
