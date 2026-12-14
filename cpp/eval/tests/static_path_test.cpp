@@ -1565,5 +1565,99 @@ TEST(StaticPath, AnUnresolvedStillCurveBesideAMoverIsNamedAtEveryStep) {
   }
 }
 
+
+/// Six still squares beside one that moves over frames [2, 10): the moving square's steps vary
+/// within a frame, the still ones' never do.
+std::unique_ptr<Built> one_mover_among_still(Package& s, std::uint32_t& mover) {
+  Spans span{s, {}};
+  for (int k = 0; k < 6; ++k) {
+    const auto p = s.path(0, unit_square());
+    s.base(p, P::Translation, constant({0, double(k) * 0.5, 0}));
+  }
+  mover = s.path(0, unit_square());
+  s.tween(mover, P::Translation, span(2, 8), constant({0, 0, 0}), constant({2, 1, 0}));
+  span.finish(12);
+  return build(s);
+}
+
+// (C3 V1) A later shutter step owns only the nodes of the steps it runs again, and reads every
+// other node from the first step's scene, whose values it holds there bit for bit.
+TEST(StaticPath, ALaterStepOwnsOnlyTheNodesItRunsAgain) {
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const auto times = e->step_times(5, 8);
+  FrameSteps steps;
+  impl.evaluate_steps(times, steps);
+  ASSERT_EQ(steps.size(), times.size());
+  EXPECT_EQ(steps.rerun, impl.varying_steps(times.front(), times.back()));
+  std::set<std::uint32_t> ran;
+  for (std::uint32_t r : steps.rerun) ran.insert(impl.order[r].node);
+  ASSERT_TRUE(ran.count(mover));
+  ASSERT_LT(ran.size(), steps.scenes[0].nodes.size());
+  for (std::size_t k = 0; k < times.size(); ++k) {
+    SCOPED_TRACE(k);
+    const EvaluatedScene full = impl.evaluate(times[k]);
+    if (k > 0) {
+      EXPECT_EQ(steps.scenes[k].nodes.size(), ran.size());
+      EXPECT_EQ(steps.scenes[k].time, times[k]);
+    }
+    for (std::uint32_t i = 0; i < full.nodes.size(); ++i) {
+      const EvaluatedNode& got = steps.node(k, i);
+      const EvaluatedNode& want = full.nodes[i];
+      if (k > 0 && !ran.count(i)) EXPECT_EQ(&got, &steps.scenes[0].nodes[i]) << i;  // shared, not copied
+      EXPECT_EQ(std::memcmp(&got.world, &want.world, sizeof want.world), 0) << i;
+      EXPECT_EQ(std::memcmp(&got.properties, &want.properties, sizeof want.properties), 0) << i;
+      EXPECT_EQ(got.visible, want.visible) << i;
+      EXPECT_EQ(std::bit_cast<std::uint64_t>(got.opacity), std::bit_cast<std::uint64_t>(want.opacity)) << i;
+      EXPECT_EQ(got.geometry.kind, want.geometry.kind) << i;
+      EXPECT_EQ(got.geometry.resource, want.geometry.resource) << i;
+      EXPECT_EQ(std::memcmp(&got.bounds, &want.bounds, sizeof want.bounds), 0) << i;
+    }
+  }
+  // The whole-scene form is the same steps, each later node in place over the first's.
+  std::vector<EvaluatedScene> whole;
+  impl.evaluate_steps(times, whole);
+  ASSERT_EQ(whole.size(), times.size());
+  for (std::size_t k = 1; k < times.size(); ++k)
+    for (std::uint32_t i = 0; i < whole[k].nodes.size(); ++i)
+      EXPECT_EQ(std::memcmp(&whole[k].nodes[i].world, &steps.node(k, i).world, sizeof(Mat4)), 0) << k << " " << i;
+  // A held frame (before the mover starts) is the first scene alone, owning every node.
+  FrameSteps held;
+  impl.evaluate_steps(e->step_times(0, 8), held);
+  EXPECT_EQ(held.size(), 1u);
+  EXPECT_TRUE(held.place.empty());
+  EXPECT_TRUE(held.rerun.empty());
+  same_as_reference("one-mover-among-still", *built);
+}
+
+TEST(StaticPathDeathTest, ALaterStepThatWouldWriteANodeItDoesNotOwnAborts) {
+  // A later step's scene owns the varying steps' nodes alone: a step of any other node run in
+  // it aborts at its write (StepScene::write), in every build, rather than write step 0's node.
+  GTEST_FLAG_SET(death_test_style, "threadsafe");
+  Package s;
+  std::uint32_t mover = 0;
+  auto built = one_mover_among_still(s, mover);
+  ASSERT_TRUE(built);
+  auto e = evaluator(*built);
+  ASSERT_TRUE(e);
+  const SceneEvaluator::Impl& impl = impl_of(*e);
+  const auto times = e->step_times(5, 8);
+  FrameSteps steps;
+  impl.evaluate_steps(times, steps);
+  ASSERT_GT(steps.size(), 1u);
+  std::size_t other = 0;
+  while (other < impl.order.size() && steps.place[impl.order[other].node] >= 0) ++other;
+  ASSERT_LT(other, impl.order.size());
+  const std::uint32_t node = impl.order[other].node;
+  EXPECT_DEATH(impl.run_step(steps.step(1), other, times[1], {}),
+               "a step wrote node " + std::to_string(node) + ", which its scene does not own");
+  impl.run_step(steps.step(1), steps.rerun.front(), times[1], {});  // an owned node's: no abort
+}
+
 }  // namespace
 }  // namespace palladion::eval::test
