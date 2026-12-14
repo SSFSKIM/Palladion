@@ -5,8 +5,9 @@ compared by `pld-overlay2d-strips` under one shutter step and under eight, at ev
 
   python3 cpp/render/overlay2d/tests/strips_corpus.py --out <dir> [--build build/release] [--steps 1,8]
 
-Packages stay in <dir> (scratch; never committed). The daemon runs in a runtime directory of the
-run's own under <dir> and ends itself 30 s after its last job. A scene whose speech is not in the
+Packages stay in <dir> (scratch; never committed). The daemon runs in the gate's per-run
+PALLADION_RUNTIME_DIR when one is set, else in a private short directory under /tmp (removed at the end):
+a socket path under a long <dir> passes macOS's 104-byte limit. It ends itself 30 s after its last job. A scene whose speech is not in the
 local blob store (its build refuses with UNMATERIALIZED_SPEECH_DURATION or LOCK_BLOB_MISSING) is reported and skipped,
 by name; with --require-all it fails the run. Prints the tool's JSON lines and exits non-zero when
 any line is not ok.
@@ -15,8 +16,10 @@ from __future__ import annotations
 
 import argparse
 import os
+import shutil
 import subprocess
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[4]
@@ -44,9 +47,9 @@ def main() -> int:
     a = ap.parse_args()
     build = (ROOT / a.build).resolve()
     out = Path(a.out).resolve()
-    rt = out / "rt"
-    rt.mkdir(parents=True, exist_ok=True)
-    rt.chmod(0o700)
+    out.mkdir(parents=True, exist_ok=True)
+    gate_rt = os.environ.get("PALLADION_RUNTIME_DIR")
+    rt = Path(gate_rt) if gate_rt else Path(tempfile.mkdtemp(prefix="pld-n4-", dir="/tmp"))
     tool = build / "bin" / "pld-overlay2d-strips"
     pld_ir = build / "cpp" / "ir" / "pld-ir"  # the build's timing solve (python/palladion/timeline/solve.py)
     for exe in (tool, pld_ir):
@@ -71,7 +74,10 @@ def main() -> int:
             continue
         r = subprocess.run([str(tool), "--steps", a.steps, "--widths", a.widths, "--size", size, str(dest / "scene.pldn")])
         ok &= r.returncode == 0
+    if not gate_rt:
+        shutil.rmtree(rt, ignore_errors=True)
     if skipped and a.require_all:
+        print(f'{{"require_all": "failed", "skipped": "{",".join(skipped)}"}}', flush=True)
         ok = False
     return 0 if ok else 1
 
