@@ -62,9 +62,9 @@ def made(monkeypatch):
     got: list = []
     real = bake.Builder.call
 
-    def call(self, handle, steps, frame):
+    def call(self, handle, steps, frame, place=None):
         got.extend((frame, fn.__name__, dt) for fn, dt in steps)
-        return real(self, handle, steps, frame)
+        return real(self, handle, steps, frame, place)
 
     monkeypatch.setattr(bake.Builder, "call", call)
     return got
