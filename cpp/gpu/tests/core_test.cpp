@@ -4240,9 +4240,9 @@ TEST(Budget, NeedIsNeverBelowNeedOfWhenADriversFootprintIsSmallerThanTheTexels) 
     f.t->scriptFootprint(0);
 }
 
-// The device refusing a frame's memory part-way: what was made for it stays idle, so the admission waits, and the
-// reclaim step frees it under the pressure the refusal marked (counted), once. A wait while memory may come back
-// (whenRoom then calls); never when nothing can.
+// The device refusing a frame's memory part-way: what was made for it goes back, a rollback (D12: its free is no room
+// for it), retired, and the reclaim step frees it under the pressure the refusal marked (counted), once. A wait while
+// memory may come back (whenRoom then calls); never when nothing can.
 TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhatCanComeBack) {
     Fixture f;
     Reservation r;
@@ -4252,7 +4252,7 @@ TEST(Budget, ADeviceRefusingAFramesMemoryFreesWhatWasMadeOnceAndWaitsOnlyForWhat
     {
         Admission a = f.d().admit(f.d().frameBudget(), r);
         EXPECT_FALSE(a.frame);
-        EXPECT_FALSE(a.never) << "the chunk made for it is idle, and the reclaim step can free it";
+        EXPECT_TRUE(a.never) << "nothing under the budget can come back: the chunk made for it is its own rollback";
         EXPECT_NE(a.what.find("the device refused"), std::string::npos) << a.what;
     }
     EXPECT_EQ(f.d().frameBudget().used(), 0u);

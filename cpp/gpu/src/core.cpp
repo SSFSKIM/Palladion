@@ -513,6 +513,21 @@ struct FramePool {
             auto it = shapes_.lower_bound({int(kind), size});
             return it != shapes_.end() && it->first.first == int(kind) && take(it, out);
         }
+        // The idle chunk with this allocation id, of this kind and size (an admission's own, made for it).
+        bool takeId(MemKind kind, uint64_t size, uint64_t id, Chunk& out) {
+            auto it = shapes_.find({int(kind), size});
+            if (it == shapes_.end()) return false;
+            auto& v = it->second;
+            for (size_t i = v.size(); i-- > 0;)
+                if (v[i].alloc.id == id) {
+                    out = v[i];
+                    v.erase(v.begin() + std::ptrdiff_t(i));
+                    if (v.empty()) shapes_.erase(it);
+                    --count_, bytes_ -= out.alloc.bytes;
+                    return true;
+                }
+            return false;
+        }
         // Whether takeExact and takeAtLeast would find one (decide()'s dry run).
         bool hasExact(MemKind kind, uint64_t size) const {
             auto it = shapes_.find({int(kind), size});
@@ -1273,6 +1288,7 @@ public:
         Serial after = 0;
         BudgetImpl* pool = nullptr;  // a frame pool's chunk: its root, whose pool counts the chunk until it is freed
         bool staging = false;        // an idle staging buffer: counted in stagingHeld_ until it is freed
+        bool rollback = false;       // what a refused attempt made itself: no room that comes back (canComeBack)
     };
     bool allocateNow(MemKind k, SlotKind kind, uint64_t bytes, const TextureDesc& t, Allocation& out) {
         const bool ok = kind == SlotKind::Bytes ? backend_->allocate(k, bytes, out) : backend_->allocateTexture(k, t, out);
@@ -1343,8 +1359,17 @@ public:
     // frame's chunk goes idle. Only the reclaim step frees an idle chunk.
     static constexpr int kGrowthRetries = 8;  // then a call makes its chunk under the lock (another took them each time)
     bool takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Allocation& out, Growth* need = nullptr);
-    bool makeChunk(const Growth& g);
-    Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need);
+    // `made`: the chunk's allocation id when it is made (an admission's own, OwnChunk).
+    bool makeChunk(const Growth& g, uint64_t* made = nullptr);
+    // A chunk an admission made for itself, idle until its retry takes it. Refused by the device, the admission rolls
+    // back those still idle (rollBackOwn): they are no room that comes back for it, and the device's memory goes
+    // back at once, not at a reclaim step whose free would answer it again with nothing gained (D12).
+    struct OwnChunk {
+        MemKind kind = MemKind::Scratch;
+        uint64_t size = 0, id = 0;
+    };
+    void rollBackOwn(BudgetImpl* root, std::vector<OwnChunk>& mine);
+    Admission admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine = nullptr);
     // What a Why::Device wait answers from, sampled under the lock before an attempt leaves it to make memory.
     struct Sample {
         uint64_t released = 0, rolled = 0, credits = 0;
@@ -1354,8 +1379,12 @@ public:
     uint64_t rolledBack_ = 0;
     void rollBack(const Allocation& a) {
         rolledBack_ += a.bytes;
-        freeAlloc(a);
+        Retired r{a};
+        r.rollback = true;
+        retire(r);
     }
+    // Frees outstanding that are no rollback: on the retire list, and at once in progress (canComeBack).
+    uint64_t retiredReturns_ = 0;
     bool deviceReturned(const Need& n) const { return released() > n.device + (rolledBack_ - n.rolled); }
     Need admissionNeed(const Reservation& r, Why why, const Sample& at) const;
     // A creation's refusal (a range, a texture range, a staged copy, a product, a surface): by its budget, or by the
@@ -3193,6 +3222,7 @@ DeviceImpl::~DeviceImpl() {
     // Everything the device holds is freed directly: nothing is in flight.
     std::vector<Retired> all;
     all.swap(retired_);
+    retiredReturns_ = 0;
     for (auto& [chunk, v] : keptImages_)
         for (const KeptImage& k : v) all.push_back({{}, k.texture});
     keptImages_.clear();
@@ -3244,7 +3274,7 @@ bool DeviceImpl::takeChunk(BudgetImpl* root, MemKind kind, uint64_t size, Alloca
     return false;
 }
 
-bool DeviceImpl::makeChunk(const Growth& g) {
+bool DeviceImpl::makeChunk(const Growth& g, uint64_t* made) {
     parkAt(ParkPoint::Growth);
     Allocation a;
     const bool ok = backend_->allocate(g.kind, g.size, a);
@@ -3264,6 +3294,7 @@ bool DeviceImpl::makeChunk(const Growth& g) {
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
     p.idle.push(a, true);
+    if (made) *made = a.id;
     return true;
 }
 
@@ -3345,11 +3376,11 @@ void DeviceImpl::retire(Retired r) {
     // runs under no lock of the layer's): deferred like a callback. A closing device runs nothing deferred, so its are
     // kept below and freed by the destructor.
     if (freesHere() && !m_.closing()) {
-        ++freesInProgress_;  // counted as able to come back until it is published
+        if (!r.rollback) ++freesInProgress_;  // counted as able to come back until it is published
         return m_.defer([this, r] {
             const std::vector<Retired> left = freeNow({r});
             DeviceLock l(m_);
-            --freesInProgress_;
+            if (!r.rollback) --freesInProgress_;
             m_.changed();  // no longer in progress (canComeBack)
             noteReleases();  // memory came back where the backend released it (its reclaim's parked removals too)
             if (left[0].after) return keepHeld(left[0]);
@@ -3359,6 +3390,7 @@ void DeviceImpl::retire(Retired r) {
         spare_.emplace(std::make_pair(int(MemKind::Resident), r.alloc.bytes), r.alloc);
     } else {
         retired_.push_back(r);
+        if (!r.rollback) ++retiredReturns_;
     }
     reclaimCv_.notify_all();
 }
@@ -3391,6 +3423,7 @@ bool DeviceImpl::heldChunkLocked(const BudgetImpl* root) const { return root->po
 void DeviceImpl::keepHeld(const Retired& r) {
     m_.changed();
     retired_.push_back(r);
+    if (!r.rollback) ++retiredReturns_;
     if (r.pool) ++r.pool->pool.backendHeld;
     if (r.after <= delivered_) {  // already due: the step frees it, idle or not
         dueHeld_ = true;
@@ -3434,6 +3467,7 @@ void DeviceImpl::reclaimStep(bool idle) {
                 continue;
             }
             if (r.pool && r.after) --r.pool->pool.backendHeld;  // a held chunk, taken to be asked again
+            if (!r.rollback) --retiredReturns_;
             todo.push_back(r);
         }
         retired_.swap(stay);
@@ -3652,13 +3686,18 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
         if (!a.frame && !a.never) inst.admissionsWaited.fetch_add(1, std::memory_order_relaxed);
         return a;
     };
+    std::vector<OwnChunk> mine;
     for (int attempt = 0;; ++attempt) {
         Growth need;
-        Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr);
+        Admission out = admitOnce(b, r, attempt < kGrowthRetries ? &need : nullptr, &mine);
         if (!need) return counted(out);
-        if (!makeChunk(need)) {
+        uint64_t made = 0;
+        if (makeChunk(need, &made)) {
+            mine.push_back({need.kind, need.size, made});
+        } else {
             DeviceLock l(m_);
-            // What was made for it stays idle, and the reclaim step frees it under the pressure the refusal marked.
+            rollBackOwn(b->root(), mine);
+            // What it made for itself goes back at once (rollBackOwn), a rollback: no room for it or anyone else.
             // Room that came back while the chunk was asked for outside the lock (the epoch moved since admitOnce) is
             // no reason to answer never; and the wait's record is answered against the state now (registerWaiter), so
             // that room is not missed either.
@@ -3673,12 +3712,28 @@ Admission DeviceImpl::admit(Budget& budget, const Reservation& r) {
     }
 }
 
+void DeviceImpl::rollBackOwn(BudgetImpl* root, std::vector<OwnChunk>& mine) {
+    FramePool& p = root->pool;
+    for (const OwnChunk& o : mine) {
+        FramePool::Chunk c;
+        if (!p.idle.takeId(o.kind, o.size, o.id, c)) continue;  // another's now (taken from idle): not this one's
+        // To the retire list, counted in its pool until the reclaim step frees it (the refusal marked pressure); a
+        // rollback, so no room that comes back (canComeBack) and no return when it is released (deviceReturned).
+        rolledBack_ += c.alloc.bytes;
+        Retired x{c.alloc};
+        x.pool = root, x.rollback = true;
+        retired_.push_back(x);
+    }
+    if (!mine.empty()) reclaimCv_.notify_all();
+    mine.clear();
+}
+
 // Whether memory under `b`'s root can come back (a frame's, or what the reclaim step can free): a refusal by the
 // device then is a wait, not a refusal for good.
 bool DeviceImpl::canComeBack(BudgetImpl* b) const {
     if (b->root()->usedLocked() != 0 || b->root()->pool.growing || !spare_.empty() || freesInProgress_) return true;
     // What the reclaim step can free, and what the backend still holds until a submission ends.
-    if (!retired_.empty()) return true;
+    if (retiredReturns_) return true;  // a rollback's free on the list is none
     for (const BudgetImpl* x : {resident_.get(), derived_.get(), frame_.get(), surface_.get()})
         if (!x->pool.idle.empty()) return true;
     return false;
@@ -3699,7 +3754,7 @@ DeviceImpl::Need DeviceImpl::admissionNeed(const Reservation& r, Why why, const 
     return n;
 }
 
-Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* need) {
+Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* need, std::vector<OwnChunk>* mine) {
     DeviceLock l(m_);
     Admission out;
     out.roomEpoch = b->epochLocked() << kTicketBits;
@@ -3763,7 +3818,9 @@ Admission DeviceImpl::admitOnce(BudgetImpl* b, const Reservation& r, Growth* nee
                                    std::to_string(parts[k]) + " bytes: the reclaim step frees idle chunks"
                              : std::string("the device refused ") + std::to_string(parts[k]) + " bytes of " +
                                    memKindName(kinds[k]);
-            // A wait when memory under this budget's root may come back; never when nothing could then answer it.
+            // Refused by the device: what it made itself goes back (rollBackOwn). A wait when memory under this
+            // budget's root may come back; never when nothing could then answer it.
+            if (!bound && mine) rollBackOwn(b->root(), *mine);
             out.never = !canComeBack(b);
             // At the bound, the chunks this one took went back idle: none of them may be under the floor the reclaim
             // step keeps at an idle point, and no frame owes a credit, so only a pressure step makes the room.

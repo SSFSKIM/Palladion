@@ -3169,6 +3169,36 @@ TEST(Pressure, D8ASurfaceFreedIsNoMemoryForADeviceWait) {
     held.frame->release();
 }
 
+// D12: an admission's own chunks, made for it and left idle when the device refuses its next part, are not room
+// that comes back for it: on an empty device capped at 8 KiB, 8 KiB of scratch and 8 KiB of readback end with never
+// or a wait that its own chunk's reclaim does not call, not a retry that repeats itself.
+TEST(Pressure, D12AnAdmissionsOwnChunksAreNoProgress) {
+    DeviceOptions o;
+    o.reclaimThread = false;
+    o.budgets.frame = 64 * KiB;
+    auto t = TraceDevice::create(DeviceClass::VulkanCore, trace::factsFor(DeviceClass::VulkanCore), o);
+    Device& d = t->device();
+    t->capMemory(8 * KiB);
+    Reservation r;
+    r.scratch = 8 * KiB, r.readback = 8 * KiB;
+    std::atomic<int> calls{0};
+    bool ended = false;
+    for (int round = 0; round < 4 && !ended; ++round) {
+        const int before = calls.load();
+        const Admission a = d.admit(d.frameBudget(), r);
+        ASSERT_FALSE(a.frame);
+        if (a.never) {
+            ended = true;
+            break;
+        }
+        d.frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+        d.reclaim();  // the owner's reclaim step, under the pressure the refusal marked
+        ended = calls.load() == before;  // a wait nothing called: its owner waits for a real return
+    }
+    EXPECT_TRUE(ended) << "the admission was called back and refused again " << calls.load() << " times";
+    EXPECT_LE(calls.load(), 1);
+}
+
 TEST(Pressure, D1ATicketPassedBackAfterItsIdWrapped) {
     D1Device x;
     auto full = x.range(64 * KiB);
