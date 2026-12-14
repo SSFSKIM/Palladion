@@ -3,9 +3,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <optional>
 #include <vector>
+
+#include "palladion/curve/stroke.h"
+#include "scene_impl.h"
 
 namespace palladion::eval {
 namespace {
@@ -208,6 +212,169 @@ std::optional<LineCut> cut_line(const Affine& m, const std::array<double, 2>& ha
   return out;
 }
 
+/// The closure's gate (curve_clip.h), necessary only: false only where the stroker cannot close a
+/// subpath from local `first` to local `last` at any draw of this cut, the plain one (its points
+/// narrowed to float32, placed by `s` in double) or one re-based about an anchor q0 with every
+/// coordinate within `reach` of 0 (K5.d; decide_rebase clamps q0 into the bounds of what is cut,
+/// which lie within the input's). Where it passes, the decision is the stroker's own
+/// (uncut_closes, rebased_seam_closes). Both ends must hold in float32: a narrowing that keeps
+/// the subpath whole keeps them. Then per axis, from the row's linear terms g and translation t
+/// (as double): the ends' scene values from their doubles, dF and dL, lie within
+///   e = g (2^-24 (M + reach) + 2^-149)
+/// of what either draw tests (M: the ends' largest coordinate; narrowing a coordinate moves it by
+/// at most 2^-24 of itself, or 2^-149 below float32's normal range, and a re-based coordinate is
+/// p - q0), and a re-based draw's translation, narrowed once with q0 in it, moves both ends
+/// together by at most off = 2^-23 (g reach + |t|) + 2^-149 (reach + 1): two float32 roundings,
+/// of t and of the re-based translation, which is composed from the scene map's coefficients in
+/// double; where `s` holds one only below float32's normal range (or as 0), the two differ by up to
+/// 2^-150, times a coordinate of q0. So the stroker's test can pass only if it passes on ends brought
+/// together by 2e, the last moved out by e + off; a slack of 2^-40 of the magnitudes covers the
+/// double arithmetic on both sides. A bound that is not finite passes.
+bool may_close(const curve::Affine& s, double fx, double fy, double lx, double ly, double reach) {
+  if (!f32(fx, fy) || !f32(lx, ly)) return false;
+  const double big = std::max({std::abs(fx), std::abs(fy), std::abs(lx), std::abs(ly)}) + reach;
+  const double rows[2][3] = {{s.a, s.c, s.e}, {s.b, s.d, s.f}};
+  double moved_first[2], moved_last[2];
+  for (int k = 0; k < 2; ++k) {
+    const double r0 = rows[k][0], r1 = rows[k][1], t = rows[k][2];
+    const double df = r0 * fx + r1 * fy + t, dl = r0 * lx + r1 * ly + t;
+    const double g = std::abs(r0) + std::abs(r1);
+    const double e = g * (0x1p-24 * big + 0x1p-149);
+    const double off = 0x1p-23 * (g * reach + std::abs(t)) + 0x1p-149 * (reach + 1);
+    const double slack = 0x1p-40 * (g * big + std::abs(t) + std::abs(df) + std::abs(dl)) + 0x1p-1000;
+    const double last = std::abs(dl) + e + off + slack;
+    const double gap = std::max(0.0, std::abs(df - dl) - 2 * e - slack);
+    if (!std::isfinite(last) || !std::isfinite(gap)) return true;
+    moved_last[k] = last;
+    moved_first[k] = last - gap;
+  }
+  return curve::manim_points_equal_2d(moved_first[0], moved_first[1], moved_last[0], moved_last[1]);
+}
+
+/// Whether the stroker closes an open run from `a` to `b` at a draw that writes each point less `q0`
+/// narrowed to float32, through `map`: curve::stroker_closures on the two ends alone, which is all
+/// its test reads of an open run. False where an end less q0 does not hold in float32 (the draw
+/// would leave it out).
+bool ends_close(const std::array<double, 2>& a, const std::array<double, 2>& b, const curve::Affine& map,
+                const std::array<double, 2>& q0) {
+  const double ax = a[0] - q0[0], ay = a[1] - q0[1], bx = b[0] - q0[0], by = b[1] - q0[1];
+  if (!f32(ax, ay) || !f32(bx, by)) return false;
+  const curve::Verb verbs[2] = {curve::Verb::Move, curve::Verb::Line};
+  const curve::Point points[2] = {{float(ax), float(ay)}, {float(bx), float(by)}};
+  const std::vector<curve::SubpathClosure> r = curve::stroker_closures(curve::Path::from(verbs, points), map);
+  return r.size() == 1 && r[0].closes;
+}
+
+/// Whether the straight chord from local `a` to local `b`, imaged through `m`, can reach the frame:
+/// false where both images lie on one edge of the box of half extents `half` or beyond it (within
+/// 2^-20 of the half extent, for a cut's rounding). The box is at least the frame plus twice the
+/// stroke's reach on each axis (curve_clip_half_extents), so such a chord's stroke, joins and
+/// antialiasing included, stays at least half a frame off it. A NaN image, or a box that is not
+/// finite on an axis, leaves it able to on that axis.
+bool chord_may_show(const Affine& m, const std::array<double, 2>& a, const std::array<double, 2>& b,
+                    const std::array<double, 2>& half) {
+  const double ia[2] = {m.x(a[0], a[1]), m.y(a[0], a[1])}, ib[2] = {m.x(b[0], b[1]), m.y(b[0], b[1])};
+  for (int k = 0; k < 2; ++k) {
+    const double t = half[k] * (1 - 0x1p-20);
+    if (!std::isfinite(t)) continue;
+    if ((ia[k] >= t && ib[k] >= t) || (ia[k] <= -t && ib[k] <= -t)) return false;
+  }
+  return true;
+}
+
+/// The stroker's closure of the subpath of `path` from point `sub` to point `end` (exclusive) as the
+/// uncut draw reaches it: narrowed as the snapshot narrows it (narrowed_path), then
+/// curve::stroker_closures through `to_scene`. Nothing where the narrowing does not keep it as one
+/// subpath from its first point to its last.
+std::optional<bool> uncut_closes(const EvaluatedPath& path, std::size_t sub, std::size_t end,
+                                 const curve::Affine& to_scene) {
+  EvaluatedPath range;
+  range.verbs.assign(path.verbs.begin() + std::ptrdiff_t(sub), path.verbs.begin() + std::ptrdiff_t(end));
+  range.points.assign(path.points.begin() + std::ptrdiff_t(2 * sub), path.points.begin() + std::ptrdiff_t(2 * end));
+  const S::InlinePathT g = narrowed_path(range);
+  if (g.points.size() != end - sub ||
+      std::count(g.verbs.begin(), g.verbs.end(), std::uint8_t(S::PathVerb::MoveTo)) != 1)
+    return std::nullopt;
+  std::vector<curve::Verb> verbs(g.verbs.size());
+  std::vector<curve::Point> points(g.points.size());
+  for (std::size_t k = 0; k < verbs.size(); ++k) verbs[k] = curve::Verb(g.verbs[k]);  // the same codes
+  for (std::size_t k = 0; k < points.size(); ++k) points[k] = {g.points[k].x(), g.points[k].y()};
+  const std::vector<curve::SubpathClosure> r = curve::stroker_closures(curve::Path::from(verbs, points), to_scene);
+  if (r.size() != 1) return std::nullopt;
+  return r[0].closes;  // an open polyline: no Close of its own
+}
+
+/// How seam `s`'s closed form is made from its open form: the closing piece's verbs (0, 1 or 2), the
+/// run that then ends the subpath (its MoveTo, from `begin`), and whether that run is moved before
+/// the first and joined to it (the clip's weld: two runs or more, the first from `first` as given,
+/// the last ending there).
+struct SeamClosing {
+  std::uint32_t added = 0, last_run = 0;
+  bool welded = false;
+  /// The run the closed form ends with is one the closing made of three points or more: the
+  /// joined run (welded), or the open form's last run with the closing piece after it (one verb
+  /// added). The stroker tests its ends as a subpath's (issue #257), so the closed form is written
+  /// only where they do not pass (CutSeam::closed_run0).
+  bool run_tested() const { return welded || added == 1; }
+};
+SeamClosing seam_closing(const CutSeam& s) {
+  SeamClosing c{0, s.open_last_run, false};
+  std::uint32_t runs = s.open_runs;
+  bool pen = s.pen;
+  if (s.closing_tried) {
+    pen = false;  // a closing edge not kept ends the run
+    if (s.has_closing) {
+      if (s.closing_move) c.last_run = s.open_verbs, ++runs, ++c.added;
+      ++c.added;
+      pen = !s.closing_cut1;
+    }
+  }
+  c.welded = runs >= 2 && s.from_first && pen;
+  return c;
+}
+
+/// Seam `s`'s closed form from its open form, which ends `v` and `q` from verb `begin` (one point a
+/// verb: a cut has MoveTo and LineTo only).
+void close_seam(std::vector<std::uint8_t>& v, std::vector<double>& q, std::size_t begin, const CutSeam& s) {
+  const SeamClosing c = seam_closing(s);
+  if (c.added == 2) {
+    v.push_back(std::uint8_t(S::PathVerb::MoveTo));
+    q.insert(q.end(), s.closing0.begin(), s.closing0.end());
+  }
+  if (c.added >= 1) {
+    v.push_back(std::uint8_t(S::PathVerb::LineTo));
+    q.insert(q.end(), s.closing1.begin(), s.closing1.end());
+  }
+  if (!c.welded) return;
+  const std::size_t last_run = begin + c.last_run;
+  const std::size_t seam = begin + (v.size() - last_run);  // the first run's MoveTo, once moved
+  std::rotate(v.begin() + std::ptrdiff_t(begin), v.begin() + std::ptrdiff_t(last_run), v.end());
+  std::rotate(q.begin() + std::ptrdiff_t(2 * begin), q.begin() + std::ptrdiff_t(2 * last_run), q.end());
+  v.erase(v.begin() + std::ptrdiff_t(seam));
+  q.erase(q.begin() + std::ptrdiff_t(2 * seam), q.begin() + std::ptrdiff_t(2 * seam + 2));
+}
+
+/// Seam `s`'s open form, from its closed form at verbs [s.begin, s.end) of `cut`, appended to `v`, `q`.
+void open_seam(const EvaluatedPath& cut, const CutSeam& s, std::vector<std::uint8_t>& v, std::vector<double>& q) {
+  const SeamClosing c = seam_closing(s);
+  auto copy = [&](std::size_t from, std::size_t to) {  // the cut's verbs [from, to), one point a verb
+    v.insert(v.end(), cut.verbs.begin() + std::ptrdiff_t(from), cut.verbs.begin() + std::ptrdiff_t(to));
+    q.insert(q.end(), cut.points.begin() + std::ptrdiff_t(2 * from), cut.points.begin() + std::ptrdiff_t(2 * to));
+  };
+  if (!c.welded) {  // the closing piece, if any, ends it
+    copy(s.begin, s.begin + s.open_verbs);
+    return;
+  }
+  // Welded: the run that ended the closed form (the open form's last run and the closing piece),
+  // then the first run less its MoveTo, then the runs between. Undone: the first run's MoveTo at
+  // `first`, the runs after it, then the last run less the closing piece.
+  const std::size_t moved = s.open_verbs + c.added - c.last_run;  // the verbs moved to the front
+  v.push_back(std::uint8_t(S::PathVerb::MoveTo));
+  q.insert(q.end(), s.first.begin(), s.first.end());
+  copy(s.begin + moved, s.end);
+  copy(s.begin, s.begin + moved - c.added);
+}
+
 }  // namespace
 
 std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame_size) {
@@ -224,14 +391,27 @@ std::array<double, 2> curve_clip_half_extents(const std::array<double, 2>& frame
   constexpr double kMaxReach = kFloatMax / 2 * kFloatMax;
   if (!(reach > 0)) return {kBoxFrames * w, kBoxFrames * h};  // NaN included
   const double r = std::min(reach, kMaxReach);
-  return {std::max(kBoxFrames * w, w / 2 + r), std::max(kBoxFrames * h, h / 2 + r)};
+  return {std::max(kBoxFrames * w, w + 2 * r), std::max(kBoxFrames * h, h + 2 * r)};
+}
+
+curve::Affine narrowed_transform(const Mat4& world) {
+  return {float(world[0]), float(world[1]), float(world[4]), float(world[5]), float(world[12]), float(world[13])};
 }
 
 std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
                                                 const Bounds& local_bounds, const Mat4& world,
                                                 const std::array<double, 2>& half, std::size_t* grown_box_drops,
-                                                Bounds* cut_bounds) {
+                                                Bounds* cut_bounds, std::vector<CutSeam>* seams) {
+  return clip_curve(path, local_bounds, world, narrowed_transform(world), half, grown_box_drops, cut_bounds, seams);
+}
+
+std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const EvaluatedPath>& path,
+                                                const Bounds& local_bounds, const Mat4& world,
+                                                const curve::Affine& to_scene, const std::array<double, 2>& half,
+                                                std::size_t* grown_box_drops, Bounds* cut_bounds,
+                                                std::vector<CutSeam>* seams) {
   if (cut_bounds) *cut_bounds = local_bounds;  // until a cut is made
+  if (seams) seams->clear();
   if (!path || !path->complete || local_bounds.empty()) return path;
   const Affine m(world);
   // Wholly inside, in constant time (a static plot in view, every frame): an affine map
@@ -267,35 +447,146 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
   // in a finite box is a finite image in it, so neither end is far or extreme); any other segment
   // is passed to cut_line, so the loop's common case is no call.
   const int box_bit = finite(half[0], half[1]) ? 0 : 16;  // folded into the outcodes' test: one branch
+  // One segment of the subpath being written, decided alone: a segment not drawn ends the run, and
+  // the next starts after it. `first`: the subpath's first segment. A segment dropped or cut marks
+  // the subpath cut.
+  // The closure (curve_clip.h): the subpath being written starts at input point `sub` (its outcode
+  // `code_first`) and at output verb `sub_out`; its last run starts at output verb `last_run`;
+  // `runs` it has; `from_first`, its first run starts at its first point as given; `cut`, a segment
+  // of it was dropped or cut, so it is not written as it is.
+  std::size_t sub = 0, sub_out = 0, last_run = 0, runs = 0;
+  bool from_first = false, cut = false, rebound = false;
+  int code_first = 0;
+  // How a segment is drawn, decided alone: its piece in the box, or none.
+  auto decide = [&](double x0, double y0, int code0, double x1, double y1, int code1,
+                    std::size_t* drops) __attribute__((always_inline)) {
+    std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code1)
+    if (!(code0 | code1 | box_bit)) {
+      if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
+        c = LineCut{{x0, y0}, {x1, y1}, false, false};
+    } else if (!(code0 & code1)) {
+      c = cut_line(m, half, x0, y0, x1, y1, drops);
+    }
+    return c;
+  };
+  auto segment = [&](double x0, double y0, int code0, double x1, double y1, int code1,
+                     bool first) __attribute__((always_inline)) {
+    const std::optional<LineCut> c = decide(x0, y0, code0, x1, y1, code1, grown_box_drops);
+    if (!c) {
+      pen = false;
+      cut = true;
+      return;
+    }
+    const auto& [p0, p1, c0, c1] = *c;
+    cut = cut || c0 || c1;
+    if (!pen || c0) {
+      if (!runs) from_first = first && !c0;
+      last_run = out->verbs.size();
+      ++runs;
+      put(S::PathVerb::MoveTo, p0[0], p0[1]);
+    }
+    put(S::PathVerb::LineTo, p1[0], p1[1]);
+    pen = !c1;
+  };
+  // The gate's reach (may_close): where a re-based draw's anchor can lie, within the input's
+  // bounds; 0 where no seam is asked for, so the gate passes only what the plain draw can close.
+  const double reach =
+      seams ? std::max({std::abs(local_bounds.min[0]), std::abs(local_bounds.min[1]), std::abs(local_bounds.max[0]),
+                        std::abs(local_bounds.max[1])})
+            : 0.0;
+  // When a subpath that draws ends (before input point `end`, its last point's outcode `code_last`):
+  // one the clip cut that passes the closure's gate and whose narrowing keeps it whole is a seam
+  // (curve_clip.h CutSeam). Where the stroker closes the uncut draw's, its closed form is written:
+  // its closing edge, from its last point to its first, cut as an authored segment is (none where
+  // the two are the same doubles: it has no length); then, where its last run ends at its first
+  // point as given and its first run starts there, the last run is moved before the first and
+  // joined to it: one run, the seam inside it, written once (the last run's last point is the
+  // first point's own doubles).
+  auto end_subpath = [&](std::size_t end, int code_last) {
+    if (!cut || end - sub < 2) return;
+    const double fx = pts[2 * sub], fy = pts[2 * sub + 1], lx = pts[2 * end - 2], ly = pts[2 * end - 1];
+    if (!may_close(to_scene, fx, fy, lx, ly, reach)) return;
+    // Written as it is (an end its image's rounding put outside, cut to itself): it reaches the
+    // stroker as it is, which decides its closure (curve_clip.h: a subpath the clip does not cut).
+    const std::size_t written = out->verbs.size() - sub_out;
+    if (runs == 1 && written == end - sub &&
+        std::memcmp(&out->points[2 * sub_out], &pts[2 * sub], 2 * written * sizeof(double)) == 0)
+      return;
+    const std::optional<bool> closes = uncut_closes(*path, sub, end, to_scene);
+    if (!closes || (!*closes && !seams)) return;
+    CutSeam r;
+    r.begin = std::uint32_t(sub_out);
+    r.first = {fx, fy};
+    r.last = {lx, ly};
+    r.joined = *closes;
+    r.open_verbs = std::uint32_t(out->verbs.size() - sub_out);
+    r.open_last_run = std::uint32_t(last_run - sub_out);
+    r.open_runs = std::uint32_t(runs);
+    r.from_first = runs && from_first;
+    r.pen = pen;
+    r.closing_tried = std::memcmp(&pts[2 * sub], &pts[2 * end - 2], 2 * sizeof(double)) != 0;
+    std::size_t closing_drops = 0;  // the closing piece's, counted where it is written
+    if (r.closing_tried)
+      if (const auto c = decide(lx, ly, code_last, fx, fy, code_first, grown_box_drops ? &closing_drops : nullptr)) {
+        r.has_closing = true;
+        r.closing_move = !pen || c->cut0;
+        r.closing_cut1 = c->cut1;
+        r.closing0 = c->p0;
+        r.closing1 = c->p1;
+      }
+    // The run the closed form ends with, where the closing makes it (SeamClosing::run_tested): its
+    // start (the closing piece's, where that starts a run, else the open form's last run's) and its
+    // end (the first run's, where it is joined to it, else the closing piece's). Where the stroker
+    // closes it, it would draw a chord between two cuts on the box: where that chord can reach the
+    // frame (chord_may_show), the subpath is written open.
+    const SeamClosing sc = seam_closing(r);
+    if (sc.run_tested()) {
+      const auto at = [&](std::size_t k) { return std::array<double, 2>{out->points[2 * k], out->points[2 * k + 1]}; };
+      r.closed_run0 = sc.last_run == r.open_verbs ? r.closing0 : at(sub_out + r.open_last_run);
+      if (sc.welded) {
+        std::size_t k = sub_out + 1, open_end = sub_out + r.open_verbs;
+        while (k < open_end && out->verbs[k] != std::uint8_t(S::PathVerb::MoveTo)) ++k;
+        r.closed_run1 = at(k - 1);
+      } else {
+        r.closed_run1 = r.closing1;
+      }
+      r.closed_run_tested = chord_may_show(m, r.closed_run0, r.closed_run1, half);
+      if (r.joined && r.closed_run_tested && ends_close(r.closed_run0, r.closed_run1, to_scene, {0, 0}))
+        r.joined = false;
+    }
+    if (r.joined && grown_box_drops) *grown_box_drops += closing_drops;
+    if (r.joined) {
+      close_seam(out->verbs, out->points, sub_out, r);
+      rebound = true;
+    }
+    r.end = std::uint32_t(out->verbs.size());
+    if (seams) seams->push_back(r);
+  };
   int code = 0;
   for (std::size_t i = 0; i < path->verbs.size(); ++i) {
     const double x1 = pts[2 * i], y1 = pts[2 * i + 1];
     const int code0 = code;
     code = outcode(m.x(x1, y1), m.y(x1, y1), half);
     if (path->verbs[i] != std::uint8_t(S::PathVerb::LineTo) || i == 0) {
+      if (i) end_subpath(i, code0);
+      sub = i, sub_out = out->verbs.size(), runs = 0, from_first = false, cut = false, code_first = code;
       // A run's first point: kept alone only where it stays alone and inside.
       pen = false;
       const bool alone = i + 1 == path->verbs.size() || path->verbs[i + 1] != std::uint8_t(S::PathVerb::LineTo);
       if (alone && !code && f32(x1, y1)) put(S::PathVerb::MoveTo, x1, y1);
       continue;
     }
-    // Each segment decided alone: a segment not drawn ends the run, and the next starts after it.
-    const double x0 = pts[2 * i - 2], y0 = pts[2 * i - 1];
-    std::optional<LineCut> c;  // none for a segment beyond one edge (code0 & code)
-    if (!(code0 | code | box_bit)) {
-      if (finite(x0, y0) && finite(x1, y1) && finite(x1 - x0, y1 - y0) && f32(x0, y0) && f32(x1, y1))
-        c = LineCut{{x0, y0}, {x1, y1}, false, false};
-    } else if (!(code0 & code)) {
-      c = cut_line(m, half, x0, y0, x1, y1, grown_box_drops);
+    segment(pts[2 * i - 2], pts[2 * i - 1], code0, x1, y1, code, i == sub + 1);
+  }
+  end_subpath(path->verbs.size(), code);
+  if (rebound) {  // a closed form written past put(): the bounds again, as a pass over what is returned takes them
+    lo_x = lo_y = kInf, hi_x = hi_y = -kInf;
+    for (std::size_t k = 0; k < out->points.size(); k += 2) {
+      lo_x = std::min(lo_x, out->points[k]);
+      lo_y = std::min(lo_y, out->points[k + 1]);
+      hi_x = std::max(hi_x, out->points[k]);
+      hi_y = std::max(hi_y, out->points[k + 1]);
     }
-    if (!c) {
-      pen = false;
-      continue;
-    }
-    const auto& [p0, p1, c0, c1] = *c;
-    if (!pen || c0) put(S::PathVerb::MoveTo, p0[0], p0[1]);
-    put(S::PathVerb::LineTo, p1[0], p1[1]);
-    pen = !c1;
   }
   if (cut_bounds) {
     *cut_bounds = Bounds{};
@@ -305,6 +596,60 @@ std::shared_ptr<const EvaluatedPath> clip_curve(const std::shared_ptr<const Eval
     }
   }
   return out;
+}
+
+EvaluatedPath recut_seams(const EvaluatedPath& cut, std::span<const CutSeam> seams, const std::vector<bool>& close) {
+  EvaluatedPath out;
+  out.complete = cut.complete;
+  out.verbs.reserve(cut.verbs.size() + 2 * seams.size());
+  out.points.reserve(cut.points.size() + 4 * seams.size());
+  std::size_t at = 0;  // the cut's next verb to copy
+  auto copy = [&](std::size_t to) {
+    out.verbs.insert(out.verbs.end(), cut.verbs.begin() + std::ptrdiff_t(at), cut.verbs.begin() + std::ptrdiff_t(to));
+    out.points.insert(out.points.end(), cut.points.begin() + std::ptrdiff_t(2 * at),
+                      cut.points.begin() + std::ptrdiff_t(2 * to));
+    at = to;
+  };
+  for (std::size_t k = 0; k < seams.size(); ++k) {
+    const CutSeam& s = seams[k];
+    if (close[k] == s.joined) continue;
+    copy(s.begin);
+    if (s.joined) {
+      open_seam(cut, s, out.verbs, out.points);
+    } else {
+      const std::size_t begin = out.verbs.size();
+      copy(s.end);
+      close_seam(out.verbs, out.points, begin, s);
+    }
+    at = s.end;
+  }
+  copy(cut.verbs.size());
+  return out;
+}
+
+bool rebased_seam_closes(const CutSeam& s, const curve::Affine& scene_map, const std::array<double, 2>& q0) {
+  return ends_close(s.first, s.last, scene_map, q0) &&
+         !(s.closed_run_tested && ends_close(s.closed_run0, s.closed_run1, scene_map, q0));
+}
+
+static_assert(sizeof(CutSeam) == 128, "same_seams compares every field of CutSeam: add a new one there");
+bool same_seams(std::span<const CutSeam> a, std::span<const CutSeam> b) {
+  if (a.size() != b.size()) return false;
+  const auto bits = [](const std::array<double, 2>& x, const std::array<double, 2>& y) {
+    return std::memcmp(x.data(), y.data(), sizeof x) == 0;  // two doubles, no padding
+  };
+  for (std::size_t k = 0; k < a.size(); ++k) {
+    const CutSeam &x = a[k], &y = b[k];
+    if (x.begin != y.begin || x.end != y.end || !bits(x.first, y.first) || !bits(x.last, y.last) ||
+        x.joined != y.joined || x.open_verbs != y.open_verbs || x.open_last_run != y.open_last_run ||
+        x.open_runs != y.open_runs || x.from_first != y.from_first || x.pen != y.pen ||
+        x.closing_tried != y.closing_tried || x.has_closing != y.has_closing || x.closing_move != y.closing_move ||
+        x.closing_cut1 != y.closing_cut1 || x.closed_run_tested != y.closed_run_tested ||
+        !bits(x.closing0, y.closing0) || !bits(x.closing1, y.closing1) ||
+        !bits(x.closed_run0, y.closed_run0) || !bits(x.closed_run1, y.closed_run1))
+      return false;
+  }
+  return true;
 }
 
 namespace {

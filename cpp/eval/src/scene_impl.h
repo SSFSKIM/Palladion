@@ -20,7 +20,9 @@
 #include <utility>
 #include <vector>
 
+#include "palladion/curve/path.h"
 #include "palladion/eval/captures.h"
+#include "palladion/eval/curve_clip.h"
 #include "palladion/eval/expr_graph.h"
 #include "palladion/eval/expr_path.h"
 #include "palladion/eval/expr_program.h"
@@ -632,11 +634,22 @@ inline S::Vec2f narrowed_point(double x, double y) { return S::Vec2f(static_cast
 /// Node i's Path as the snapshot draws it (frame_snapshot.cpp), before narrowed_path: a
 /// clipped curve (NodePrep::clipped_curve) cut to the box about the view through its world
 /// transform (curve_clip.h), else its evaluated path itself. The scene keeps the whole
-/// curve for every reader; only the drawing is cut.
+/// curve for every reader; only the drawing is cut. `to_scene`: the draw's scene map
+/// (draw_scene_map), which the clip's weld tests a cut subpath's ends through (curve_clip.h).
 /// Where `bounds` is given, it receives the drawn path's bounds (clip_curve's `cut_bounds`;
-/// the node's local bounds for a path drawn as it is).
+/// the node's local bounds for a path drawn as it is). Where `seams` is given, it receives the
+/// cut's seams (clip_curve's), which a writer keeps wherever it keeps the cut, for
+/// RebaseInput::seams; none for a path drawn as it is.
 std::shared_ptr<const EvaluatedPath> drawn_path(const SceneEvaluator::Impl& e, const EvaluatedNode& n,
-                                                std::uint32_t i, Bounds* bounds = nullptr);
+                                                std::uint32_t i, const curve::Affine& to_scene,
+                                                Bounds* bounds = nullptr, std::vector<CutSeam>* seams = nullptr);
+/// The map the stroker's coincidence test reads for an overlay draw (curve::scene_map), as each
+/// snapshot writer writes it: the draw's scene map where it carries one (a node under the view
+/// group: `relative`, the locals below the group composed, Impl::relative), else its transform;
+/// either one's 2D affine narrowed once to float32. Both writers write Draw2D.scene_map from it
+/// and pass it to drawn_path, so what the clip's weld tests and what the stroker reads cannot
+/// drift; and every reuse of a cut keys on it by its bits.
+curve::Affine draw_scene_map(const Mat4& transform, const Mat4* relative);
 /// The half extents of the box drawn_path cuts node i to: curve_clip_half_extents for the
 /// composition's frame, grown by the reach of the stroke the snapshot writes (its width,
 /// in frame units, as the writer writes it, halved, times its join's or cap's factor).
@@ -661,7 +674,10 @@ std::uint64_t clip_entries();
 /// empty or a term is NaN (the comparison then keeps the plain form).
 inline constexpr double kRebaseM0 = 0x1p10;
 /// The q0 a re-based draw is written about (frame_snapshot.cpp): the local point `world` draws at
-/// the frame's centre, clamped axis by axis into `b`, the cut geometry's bounds (b not empty).
+/// the frame's centre, clamped axis by axis into `b`: the cut geometry's bounds, and for a stroke
+/// with seams (RebaseInput::seams) the bounds of each seam's closing piece as the stroke's cut
+/// keeps it, whatever the seam's decision (b not empty). So the anchor never depends on a seam's
+/// decision.
 std::array<double, 2> rebase_anchor(const Mat4& world, const Bounds& b);
 inline double overlay_magnitude(const std::array<double, 6>& a, const Bounds& b) {
   if (b.empty()) return std::numeric_limits<double>::quiet_NaN();
@@ -697,6 +713,14 @@ struct RebaseInput {
   /// a path that is not complete (PLOT_UNRESOLVED), so the plain form records it unresolved.
   const EvaluatedPath* path = nullptr;
   const S::PathData* data = nullptr;
+  /// A clipped plot's seams (clip_curve's `seams`, kept by the writer with the cut `path` is): the
+  /// subpaths of `path` whose closure decide_rebase decides again at the re-based scale. Empty for
+  /// any other draw. Read only within decide_rebase, while the caller holds their owner.
+  std::span<const CutSeam> seams;
+  /// The draw's scene map in double, affine2's order: the view map (the relative transform under
+  /// the view group, Impl::relative), filled at every call. A Written draw's `scene_map` is it
+  /// composed with T(q0) (rebased_affine); decide_rebase reads it for the seams' decisions.
+  std::array<double, 6> to_scene{};
   bool fill = false, stroke = false;  // whether each draw shows (the caller's opacity and width gates)
   double reach = 0;                   // the stroke's: stroke_reach's value
   std::array<double, 2> frame_size{};
@@ -725,14 +749,19 @@ struct RebaseDecision {
     Part part = Part::Absent;
     S::InlinePathT points;        // Written: the cut less q0, narrowed (narrowed_path), not empty
     std::array<double, 2> q0{};   // its anchor: the frame centre's local point clamped into the cut
+                                  // and its seams' closing pieces (rebase_anchor)
   } fill, stroke;
 };
 
 /// K5.d's whole order for one node at one step, pure (values in, values out; no state; any thread):
 /// the form; the source; the magnitude test (Switch only); a world entry that is not finite; the
-/// stroke's reach; the cull, on `bounds`, against the fill's box and the stroke's (2H, and 2H + r,
-/// about the frame's centre); the fill's cut, whose refusal makes the whole draw PlainPastSwitch;
-/// the stroke's cut; each cut's anchor, its points re-based and narrowed. A writer composes a
+/// stroke's reach; the cull, on `bounds` (for the stroke, united with each seam's closing piece),
+/// against the fill's box and the stroke's (2H, and 2H + r, about the frame's centre); the fill's
+/// cut, whose refusal makes the whole draw PlainPastSwitch; the stroke's cut; each cut's anchor
+/// (rebase_anchor); for the stroke, each seam's closure by the stroker's test on its ends re-based
+/// and narrowed (curve_clip.h rebased_seam_closes), and where that differs from the plain form's,
+/// the seam's subpath recut (recut_seams) before the stroke is cut again; the points re-based and
+/// narrowed. A writer composes a
 /// Written draw's `transform` = world T(q0) and `scene_map` = relative T(q0) with rebased_affine.
 RebaseDecision decide_rebase(const RebaseInput& in);
 /// `a` (affine2's order) composed with T(q0), in double.

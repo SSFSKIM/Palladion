@@ -639,7 +639,7 @@ TEST(Warp, ACurveCapturedOutsideTheClipBoxAndWarpedInIsDrawn) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(5));
-  const auto held = drawn_path(impl_of(*e), sc.nodes[line], line);
+  const auto held = drawn_path(impl_of(*e), sc.nodes[line], line, draw_scene_map(sc.nodes[line].world, nullptr));
   const auto& g = *held;
   ASSERT_EQ(g.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
   ASSERT_EQ(g.points.size(), 8u);
@@ -664,7 +664,8 @@ TEST(Warp, AWarpedCurveIsNotClipped) {
   auto e = evaluator(*built);
   ASSERT_TRUE(e);
   const EvaluatedScene sc = e->evaluate(e->grid().frame_start(9));
-  const auto held = drawn_path(impl_of(*e), sc.nodes[line], line);  // what the writer draws
+  // what the writer draws
+  const auto held = drawn_path(impl_of(*e), sc.nodes[line], line, draw_scene_map(sc.nodes[line].world, nullptr));
   ASSERT_TRUE(held);
   const auto& g = *held;
   EXPECT_EQ(g.verbs, (std::vector<std::uint8_t>{std::uint8_t(V::MoveTo), std::uint8_t(V::CubicTo)}));
