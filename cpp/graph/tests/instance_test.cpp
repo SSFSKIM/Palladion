@@ -594,6 +594,338 @@ TEST(Verdict, AnOverflowPrivateToTheFrameCarriesOnlyWhatWasWrittenBeforeIt) {
   EXPECT_EQ(run.frames[0], frame);
 }
 
+// ---- A continued unit's CPU work ---------------------------------------------------------------------------------
+
+/// three_segments with t.stack writing a Stream slot from the CPU: its calls counted, its slot's bytes set by `bytes`
+/// (read each time the stack is sized). The tail pool overflows in the first run, so its unit is retried with the
+/// stack made again.
+struct StreamRetry {
+  std::shared_ptr<std::atomic<std::uint32_t>> calls = std::make_shared<std::atomic<std::uint32_t>>(0);
+  std::shared_ptr<std::atomic<std::uint64_t>> size = std::make_shared<std::atomic<std::uint64_t>>(4096);
+  std::shared_ptr<std::atomic<std::uint64_t>> reserve = std::make_shared<std::atomic<std::uint64_t>>(8192);
+  ExecOptions options() const {
+    ExecOptions o;
+    o.replace = [calls = calls, size = size, reserve = reserve](const std::string& kind) -> std::optional<Implementation> {
+      if (kind != "t.stack") return std::nullopt;
+      Implementation i = impl("t.stack", "t.stack", "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+        Fragment f;
+        f.slots = {bytes("uniforms", gpu::Memory::Stream)};
+        f.passes = {pass("add", gpu::PassKind::Compute,
+                         {use(SlotRef::input(0, SlotRef::kStep), gpu::Access::Read, kC),
+                          use(SlotRef::own(0), gpu::Access::Read, kC), use(SlotRef::output(), gpu::Access::Write, kC, 0, true)},
+                         Axis::Step)};
+        f.cpu = true;
+        return f;
+      });
+      i.exec.sizes = [size, reserve](const SizeContext&) {
+        Sizes s;
+        s.slots = {size->load()};
+        s.reserve = {reserve->load()};  // room for the retry's larger size, so the frame need not grow for it
+        return s;
+      };
+      i.exec.cpu = [calls](const CpuContext& c) {
+        ++*calls;
+        if (!c.stream[0].empty()) std::memset(c.stream[0].data(), 0x5A, c.stream[0].size());
+      };
+      return i;
+    };
+    return o;
+  }
+};
+
+TEST(Prepare, AnUnchangedWorkOfAContinuedUnitMakesNoCpuCall) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+  ASSERT_GE(uniforms, 0) << in.instance->print();
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  ASSERT_EQ(second.segment, 1u);
+
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  EXPECT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  const Unit& r = rt.instance->units[0];
+  ASSERT_EQ(r.continues, std::optional<std::uint32_t>(0));
+  ASSERT_GE(slot_of(r, "t.stack#3.uniforms"), 0) << rt.instance->print();  // the stack is made again
+
+  // The retry's stack reads the region the first run's CPU call wrote, on the same frame: no second call.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 1u);
+  const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+  const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+  ASSERT_GE(region.size(), d.bytes);
+  EXPECT_TRUE(std::all_of(region.begin(), region.begin() + std::ptrdiff_t(d.bytes),
+                          [](std::byte b) { return b == std::byte{0x5A}; }));
+}
+
+TEST(Prepare, AContinuedUnitsStreamSlotOfAChangedSizeIsRefusedByName) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  *s.size = 8192;  // the retry sizes the stack's stream slot larger than the region the frame holds under its key
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  EXPECT_TRUE(again.empty());
+  EXPECT_NE(e.find("t.stack#3.uniforms"), std::string::npos) << e;
+  EXPECT_NE(e.find("4096"), std::string::npos) << e;
+  EXPECT_NE(e.find("8192"), std::string::npos) << e;
+  EXPECT_EQ(*s.calls, 1u);  // refused, not written
+}
+
+TEST(Prepare, AContinuedUnitsWorkHandedOtherSizesIsRunAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+
+  // Same key and bytes, but the work's sizes (what its CPU call is handed, a capacity it may upload among them) differ:
+  // the region is written again.
+  *s.reserve = 6144;
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  run.before = nullptr;
+  const std::vector<UnitOutcome> again = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AContinuedUnitWhoseLastAttemptSubmittedNothingWritesAgain) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const Instantiated in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units[0];
+  const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+  Runner run(*w.td);
+  run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+    if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+  };
+  std::string e;
+  const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+  ASSERT_EQ(out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  const Instantiated rt = retry(*in.instance, out, ctx);
+  ASSERT_TRUE(rt.instance) << rt.error;
+  EXPECT_FALSE(rt.instance->units[0].written.empty());
+
+  // The retry is prepared (its regions may be rewritten, by another work when its pick changed) and submits nothing:
+  // the next retry does not know which work's bytes its regions hold, so it writes them again.
+  run.before = nullptr;
+  const std::vector<UnitOutcome> second_out = run.run(*rt.instance, ctx, &e);
+  ASSERT_EQ(second_out.size(), 1u) << e;
+  ASSERT_EQ(*s.calls, 1u);
+  std::vector<UnitOutcome> none = second_out;
+  for (SegmentOutcome& o : none[0]) o.submitted = false;
+  const Instantiated unsure = retry(*rt.instance, none, ctx);
+  ASSERT_TRUE(unsure.instance) << unsure.error;
+  EXPECT_TRUE(unsure.instance->units[0].written.empty());
+  const std::vector<UnitOutcome> again = run.run(*unsure.instance, ctx, &e);
+  ASSERT_EQ(again.size(), 1u) << e;
+  EXPECT_EQ(all_completed(again), "");
+  EXPECT_EQ(*s.calls, 2u);
+}
+
+TEST(Prepare, AUnitThatDoesNotContinueWritesItsStreamSlots) {
+  StreamRetry s;
+  World w(false, DeviceClass::VulkanCore, s.options());
+  const ResolvedPreset pr = w.preset();
+  const Graph g = three_segments(*w.snapshot());
+  const Planned p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const InstanceContext ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  // Two frames' instances of the same graph, neither a retry: each makes its own call into a region of its own frame.
+  for (std::uint32_t k = 1; k <= 2; ++k) {
+    const Instantiated in = instantiate(ctx);
+    ASSERT_TRUE(in.instance) << in.error;
+    ASSERT_FALSE(in.instance->units[0].continues);
+    Runner run(*w.td);
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*in.instance, ctx, &e);
+    ASSERT_EQ(out.size(), 1u) << e;
+    EXPECT_EQ(all_completed(out), "");
+    EXPECT_EQ(*s.calls, k);
+    const Unit& u = in.instance->units[0];
+    const std::int64_t uniforms = slot_of(u, "t.stack#3.uniforms");
+    ASSERT_GE(uniforms, 0);
+    const gpu::SlotDecl& d = u.graph.slots[std::size_t(uniforms)];
+    const std::span<std::byte> region = run.frames[0]->stream(d.key, d.bytes);
+    ASSERT_GE(region.size(), d.bytes);
+    EXPECT_EQ(region[0], std::byte{0x5A});
+    run.release();
+  }
+}
+
+// ---- Demands from an earlier instance of the frame --------------------------------------------------------------
+
+/// The frame of three_segments under `pr`, run until its tail pool overflows (a demand of 1524 words) and retried:
+/// the retry, grown, as N4 would have it before it finds the grown retry cannot bind.
+struct Grown {
+  World w;
+  ResolvedPreset pr;
+  Graph g;
+  Planned p;
+  std::unique_ptr<FixedResolver> res;
+  InstanceContext ctx;
+  Instantiated first, retried;
+  explicit Grown(std::vector<std::pair<std::string, std::uint64_t>> tuning) {
+    pr = w.preset(tuning);
+    g = three_segments(*w.snapshot());
+    p = plan_of(g, pr, w.r);
+    if (!p.plan) return;
+    res = std::make_unique<FixedResolver>(w.td->device(), Answer::Keep);
+    ctx = w.context(g, p.canonical, *p.plan, pr, *res);
+    first = instantiate(ctx);
+    if (!first.instance) return;
+    const Unit& u = first.instance->units[0];
+    const JudgedSegment& second = u.judged[1].segment == 1 ? u.judged[1] : u.judged[0];
+    Runner run(*w.td);
+    run.before = [&](std::uint32_t, std::uint32_t seg, gpu::Recording& rec) {
+      if (seg == 1) run.words(rec, second.readbacks[0], over(1024, 500));
+    };
+    std::string e;
+    const std::vector<UnitOutcome> out = run.run(*first.instance, ctx, &e);
+    if (out.size() == 1) retried = retry(*first.instance, out, ctx);
+    run.release();
+  }
+};
+
+/// Each slot's bytes by its label.
+std::map<std::string, std::uint64_t> slot_bytes(const Unit& u) {
+  std::map<std::string, std::uint64_t> out;
+  for (std::size_t s = 0; s < u.graph.slots.size(); ++s) out[u.labels.slots[s]] = u.graph.slots[s].bytes;
+  return out;
+}
+
+TEST(Demands, AFreshInstanceIsSizedByTheDemandsItIsGivenWithCapacitiesOff) {
+  Grown f({{"capacities", 0}});
+  ASSERT_TRUE(f.p.plan) << f.p.error;
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  ASSERT_EQ(f.retried.instance->demands.size(), 1u);
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  EXPECT_EQ(demand, 1524u);
+  // A table that learned less, which `capacities` off does not read anyway.
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  ctx.demands = f.retried.instance->demands;
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const Unit& u = fresh.instance->units[0];
+  EXPECT_FALSE(u.continues);
+  const std::int64_t pool = slot_of(u, "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+  // Every slot the grown retry has is the same size here; none is carried.
+  const std::map<std::string, std::uint64_t> grown = slot_bytes(f.retried.instance->units[0]), mine = slot_bytes(u);
+  for (const auto& [label, bytes] : grown) {
+    const auto it = mine.find(label);
+    ASSERT_NE(it, mine.end()) << label;
+    EXPECT_EQ(it->second, bytes) << label;
+  }
+  EXPECT_TRUE(carried(u).empty());
+  EXPECT_EQ(fresh.instance->demands, ctx.demands);
+  EXPECT_EQ(table.size(), 1u);  // not written at instantiation
+  EXPECT_EQ(table.get(id), std::optional<std::uint64_t>(300));
+}
+
+TEST(Demands, AGivenDemandIsUsedBeforeTheLearnedTable) {
+  Grown f({});
+  ASSERT_TRUE(f.retried.instance) << f.retried.error;
+  const auto& [id, demand] = *f.retried.instance->demands.begin();
+  LocalCapacityTable table;
+  table.learn(id, 300);
+  InstanceContext ctx = f.ctx;
+  ctx.capacities = &table;
+  const Instantiated learned = instantiate(ctx);
+  ASSERT_TRUE(learned.instance) << learned.error;
+  const std::int64_t at = slot_of(learned.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(at, 0);
+  EXPECT_EQ(learned.instance->units[0].graph.slots[std::size_t(at)].bytes, 4u * 300);
+  ctx.demands = {{id, demand}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  const std::int64_t pool = slot_of(fresh.instance->units[0], "t.pool#4.pool");
+  ASSERT_GE(pool, 0);
+  EXPECT_EQ(fresh.instance->units[0].graph.slots[std::size_t(pool)].bytes, 4u * 1524);
+}
+
+TEST(Demands, AnIdTheInstanceDoesNotHaveIsIgnored) {
+  Grown f({});
+  ASSERT_TRUE(f.first.instance) << f.first.error;
+  InstanceContext ctx = f.ctx;
+  ctx.demands = {{CapacityId{"t.absent", "t.absent", "pool", f.pr.key}, 99999}};
+  const Instantiated fresh = instantiate(ctx);
+  ASSERT_TRUE(fresh.instance) << fresh.error;
+  EXPECT_EQ(slot_bytes(fresh.instance->units[0]), slot_bytes(f.first.instance->units[0]));
+  EXPECT_EQ(fresh.instance->capacities, f.first.instance->capacities);
+  EXPECT_TRUE(fresh.instance->demands.empty());  // nothing for the caller to learn from it
+}
+
 TEST(Verdict, AProducersOverflowIsRejectedAndItsHostIsProducedAgain) {
   World w;
   const ResolvedPreset pr = w.preset();
@@ -1337,6 +1669,295 @@ TEST(Reads, AStoredProductOfAnotherDescriptionIsRefusedByName) {
   EXPECT_NE(no_size.error.find("no output size"), std::string::npos) << no_size.error;
 }
 
+
+// ---- Output kinds ----------------------------------------------------------------------------------------------
+
+// No output asked for is a legal ask: the frame unit starts from the picture, so a graph with no output root and no
+// cache write instantiates and produces the picture; with the ids root alone, too.
+TEST(OutputKinds, NoOutputStillProducesThePicture) {
+  World s(true);
+  for (bool ids : {false, true}) {
+    GraphBuilder b(*s.snapshot());
+    const std::array<float, 2> size{64, 64};
+    const NodeRef ov = b.add("engine.overlay2d", {Value::of(ir::blake3({})), Value::f32s(size)});
+    const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
+                               {{Input::absent()}, {Input::of(ov)}});
+    b.picture(comp);
+    if (ids) b.root(RootKind::Ids, comp);
+    const BuildResult r = b.build();
+    ASSERT_TRUE(r.graph) << (r.errors.empty() ? "" : r.errors[0].to_string());
+    const ResolvedPreset pr = s.preset();
+    const Planned p = plan_of(*r.graph, pr, s.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver keep(s.td->device(), Answer::Keep);
+    const Instantiated in = instantiate(s.context(*r.graph, p.canonical, *p.plan, pr, keep));
+    ASSERT_TRUE(in.instance) << in.error;
+    const Unit& u = in.instance->units.back();
+    EXPECT_GE(slot_of(u, "t.picture."), 0) << "ids " << ids;
+    EXPECT_LT(slot_of(u, "t.readback8."), 0) << "ids " << ids;
+  }
+}
+
+// ---- Records: a table of records, read whole ---------------------------------------------------------------------
+
+ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
+
+/// t.rec.make (stage 1: a table of `rows` records of 16 bytes, its size from Sizes.outputs unless `unsized`, with a
+/// reach of `reach`), t.rec.use (stage 6: `in` and a Records `table`), the byte form t.records; with `make_form` and
+/// `use_forms` as the implementations' forms.
+struct RecordsWorld {
+  World w;
+  std::string error;  // the first registration refused
+  explicit RecordsWorld(std::string make_form = "t.records", std::vector<std::string> use_table = {},
+                        bool unsized = false, std::uint32_t reach = 0, std::uint32_t row_bytes = 16,
+                        std::uint32_t use_reach = 0) {
+    Component rows;
+    rows.name = "rows";
+    rows.kind = gpu::SlotKind::Bytes;
+    rows.record_bytes = 16;
+    w.r.add_form({"t.records", {rows}, "", false});
+    NodeKind make;
+    make.id = "t.rec.make";
+    make.stage = Stage::Data;
+    make.params = {u32("rows")};
+    make.output = fixed(records());
+    if (reach) {
+      make.reach = [reach](std::span<const Value>) { return reach; };
+      make.entity = EntityRule::Keep;
+    }
+    w.r.add_kind(std::move(make));
+    NodeKind use;
+    use.id = "t.rec.use";
+    use.stage = Stage::Frame;
+    use.inputs = {port("in", display()), port("table", records())};
+    use.output = as_port(0);
+    if (use_reach) {
+      use.reach = [use_reach](std::span<const Value>) { return use_reach; };
+      use.entity = EntityRule::Keep;
+    }
+    w.r.add_kind(std::move(use));
+    Implementation m = impl("t.rec.make", "t.rec.make", "", {make_form, "", {}}, generic);
+    if (!unsized)
+      m.exec.sizes = [row_bytes](const SizeContext& c) {
+        Sizes s;
+        s.outputs = {{std::uint64_t(c.nodes[0]->params[0].u) * row_bytes}};
+        return s;
+      };
+    const auto add_one = [&](Implementation i) {
+      std::string e;
+      if (!w.r.add_implementation(std::move(i), &e) && error.empty()) error = e;
+    };
+    add_one(std::move(m));
+    if (error.empty()) line(w.r, "t.rec.make", {"t.rec.make"});
+    add_one(impl("t.rec.use", "t.rec.use", "", {"t.rgba16", "", {{}, use_table}}, generic));
+    if (error.find("t.rec.use") == std::string::npos) line(w.r, "t.rec.use", {"t.rec.use"});
+  }
+  /// fill -> use.in, make(rows) -> use.table; use is the picture, under an encode root.
+  BuildResult graph(std::uint32_t rows = 37) const {
+    GraphBuilder b(*w.snapshot());
+    const NodeRef use = b.add("t.rec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rec.make", {Value::u32(rows)}))}});
+    b.picture(use);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(use)}}));
+    return b.build();
+  }
+};
+
+// A Records product is a byte slot whose size is its implementation's Sizes.outputs, read whole by its consumer.
+TEST(Records, AProducerAndAConsumerLowerAndInstantiate) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(37);
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  bool typed = false;
+  for (const PlanNode& n : p.plan->nodes)
+    if (n.shape.kind == "t.rec.make") typed = n.shape.type.structure == Structure::Records;
+  EXPECT_TRUE(typed);
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  ASSERT_TRUE(in.instance) << in.error;
+  const Unit& u = in.instance->units.back();
+  const std::int64_t s = slot_of(u, "t.records.rows");
+  ASSERT_GE(s, 0);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].kind, gpu::SlotKind::Bytes);
+  EXPECT_EQ(u.graph.slots[std::size_t(s)].bytes, 37u * 16u);
+}
+
+// T1 both ways, on structure alone (Data and no coverage on each side): a Records table into t.grade's Data/PerPixel
+// field port, and a Data/PerPixel field into a Records port.
+TEST(Records, ARecordsProductFeedsOnlyARecordsPortAndARecordsPortReadsOnlyRecords) {
+  RecordsWorld rw;
+  ASSERT_EQ(rw.error, "");
+  GraphBuilder a(*rw.w.snapshot());
+  const NodeRef t = a.add("t.grade", {Value::f32(1)},
+                          {{Input::of(a.add("t.fill", den1()))}, {Input::of(a.add("t.rec.make", {Value::u32(4)}))}});
+  a.picture(t);
+  a.root(RootKind::Output, a.add("t.encode", {}, {{Input::of(t)}}));
+  const BuildResult ra = a.build();
+  EXPECT_FALSE(ra.graph);
+  EXPECT_EQ(ra.rules(), (std::vector<std::string>{"T1"}));
+  GraphBuilder b(*rw.w.snapshot());
+  const NodeRef f = b.add("t.fill", den1());
+  const NodeRef u = b.add("t.rec.use", {}, {{Input::of(f)}, {Input::of(b.add("t.field", {Value::u32(1)}))}});
+  b.picture(u);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(u)}}));
+  const BuildResult rb = b.build();
+  EXPECT_FALSE(rb.graph);
+  EXPECT_EQ(rb.rules(), (std::vector<std::string>{"T1"}));
+}
+
+// A texture or surface form for Records is refused by name: on a port reading Records when the implementation is
+// registered; for a product of that structure when the plan is lowered (a kind's output type is a function of the
+// graph, so registration cannot know it).
+TEST(Records, ATextureOrSurfaceFormForRecordsIsRefusedByName) {
+  {
+    RecordsWorld rw("t.records", {"t.rgba16"});
+    EXPECT_NE(rw.error.find("t.rec.use"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("'t.rgba16'"), std::string::npos) << rw.error;
+    EXPECT_NE(rw.error.find("Records"), std::string::npos) << rw.error;
+  }
+  {
+    RecordsWorld rw("t.records", {"t.records"});
+    EXPECT_EQ(rw.error, "") << "a byte form on a Records port is accepted";
+  }
+  for (const char* form : {"t.rgba16", "t.surface8"}) {
+    RecordsWorld rw(form);
+    ASSERT_EQ(rw.error, "") << form;
+    const BuildResult b = rw.graph();
+    ASSERT_TRUE(b.graph) << form;
+    const Planned p = plan_of(*b.graph, rw.w.preset(), rw.w.r);
+    EXPECT_FALSE(p.plan) << form;
+    EXPECT_NE(p.error.find("t.rec.make"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find(std::string("'") + form + "'"), std::string::npos) << p.error;
+    EXPECT_NE(p.error.find("Records"), std::string::npos) << p.error;
+  }
+}
+
+// No raster sizes a Records product: an implementation that gives no Sizes.outputs for it is refused by name, where a
+// byte form of a raster product would take the raster's records.
+TEST(Records, ARecordsProductWithNoSizeIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, true);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("t.rec.make"), std::string::npos) << in.error;
+  EXPECT_NE(in.error.find("Records"), std::string::npos) << in.error;
+}
+
+// Reach is pixels of the output's raster: a node that writes Records has none, so a reach on it is refused (T11). On a
+// node that reads Records and writes a raster, reach bounds what it does to its raster inputs; the table is read whole
+// whatever the reach, so nothing refuses it there.
+TEST(Records, AReachOnANodeThatWritesRecordsIsRefused) {
+  RecordsWorld rw("t.records", {}, false, 2);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  EXPECT_FALSE(b.graph);
+  EXPECT_EQ(b.rules(), (std::vector<std::string>{"T11"}));
+}
+
+// A size that is no whole number of records is refused by name: a slot ending in part of a record could be published
+// and then not read back.
+TEST(Records, ARecordsSizeOfPartRecordsIsRefusedByName) {
+  RecordsWorld rw("t.records", {}, false, 0, 17);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph(3);
+  ASSERT_TRUE(b.graph);
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  const Instantiated in = instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep));
+  EXPECT_FALSE(in.instance);
+  EXPECT_NE(in.error.find("51 bytes, which is no whole number of 16-byte records"), std::string::npos) << in.error;
+}
+
+// A node that reads Records and writes a raster may have reach (with its entity rule): it bounds what the node does to
+// its raster inputs, and the table is read whole. Such a node builds, lowers and instantiates.
+TEST(Records, ANodeThatReadsRecordsMayHaveReach) {
+  RecordsWorld rw("t.records", {}, false, 0, 16, 3);
+  ASSERT_EQ(rw.error, "");
+  const BuildResult b = rw.graph();
+  ASSERT_TRUE(b.graph) << (b.errors.empty() ? "" : b.errors[0].to_string());
+  const ResolvedPreset pr = rw.w.preset();
+  const Planned p = plan_of(*b.graph, pr, rw.w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver keep(rw.w.td->device(), Answer::Keep);
+  EXPECT_TRUE(instantiate(rw.w.context(*b.graph, p.canonical, *p.plan, pr, keep)).instance);
+}
+
+std::string all_errors(const BuildResult& r) {
+  std::string s;
+  for (const GraphError& e : r.errors) s += e.to_string() + "\n";
+  return s;
+}
+
+// T3 and T6 leave a table out: a kind turning a raster at half the frame's grid into a table (SrgbEncoded at stage 5,
+// so T2 and T5 hold) is neither a reduction of structure nor a read at another raster. A resampled port on a kind that
+// writes a table still wants a render-to-texture kind on its edge.
+TEST(Records, ATableFromARasterIsNoReductionAndReadsAtAnyRaster) {
+  Registry r;
+  register_test_kinds(r);
+  NodeKind src;
+  src.id = "t.rec.layer";
+  src.stage = Stage::Layer;
+  src.output = fixed({Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, frame_raster(false, 2)});
+  ASSERT_TRUE(r.add_kind(std::move(src)));
+  NodeKind tab;
+  tab.id = "t.rec.tabulate";
+  tab.stage = Stage::Layer;
+  tab.inputs = {port("in", {Domain::SrgbEncoded, Structure::PerPixel, Coverage::None, {}})};
+  tab.output = fixed({Domain::SrgbEncoded, Structure::Records, Coverage::None, {}});
+  ASSERT_TRUE(r.add_kind(std::move(tab)));
+  NodeKind res;
+  res.id = "t.rec.resampled";
+  res.stage = Stage::Data;
+  PortDecl in = port("in", data());
+  in.resampled = true;
+  res.inputs = {in};
+  res.output = fixed(records());
+  ASSERT_TRUE(r.add_kind(std::move(res)));
+  const auto snap = r.freeze();
+  GraphBuilder b(*snap);
+  const NodeRef t = b.add("t.rec.tabulate", {}, {{Input::of(b.add("t.rec.layer", {}))}});
+  const NodeRef s = b.add("t.rec.resampled", {}, {{Input::of(b.add("t.field", {Value::u32(1)}))}});
+  const NodeRef f = b.add("t.fill", den1());
+  b.picture(f);
+  b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(f)}}));
+  b.root(RootKind::Ids, t);  // two roots on the tables, refused under "roots" (no ids port), so that both are built
+  b.root(RootKind::Ids, s);
+  const BuildResult r6 = b.build();
+  ASSERT_EQ(r6.errors.size(), 1u) << all_errors(r6);
+  EXPECT_EQ(r6.errors[0].rule, "T6") << all_errors(r6);
+  EXPECT_NE(r6.errors[0].to_string().find("t.rec.resampled"), std::string::npos) << all_errors(r6);
+}
+
+// A Records port declares no raster, coverage or resampling: none applies to a table.
+TEST(Records, ARecordsPortWithARasterCoverageOrResamplingIsNotRegistered) {
+  for (int k = 0; k < 3; ++k) {
+    Registry r;
+    NodeKind use;
+    use.id = "t.rec.bad";
+    use.stage = Stage::Frame;
+    PortDecl table = port("table", records());
+    if (k == 0) table.raster = frame_raster();
+    if (k == 1) table.coverage = Coverage::Overlay;
+    if (k == 2) table.resampled = true;
+    use.inputs = {port("in", display()), table};
+    use.output = as_port(0);
+    std::string e;
+    EXPECT_FALSE(r.add_kind(std::move(use), &e)) << k;
+    EXPECT_NE(e.find("'table'"), std::string::npos) << e;
+    EXPECT_NE(e.find("Records"), std::string::npos) << e;
+  }
+}
 
 // ---- The layer's threading model (M3, part 1) -------------------------------------------------------------------
 

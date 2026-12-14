@@ -634,10 +634,10 @@ void register_standins(Registry& r, bool with_tuning) {
     line(r, "engine.composite", {"standin.composite"});
   }
 
-  // engine.encode: into Readback memory.
+  // engine.out.rgba8: into Readback memory.
   {
     Implementation i;
-    i.kind = "engine.encode";
+    i.kind = "engine.out.rgba8";
     i.id = "standin.encode";
     i.classes = {gpu::DeviceClass::AppleTile, gpu::DeviceClass::VulkanCore};
     i.forms = {"t.readback8", "", {{"t.picture"}}};
@@ -645,7 +645,7 @@ void register_standins(Registry& r, bool with_tuning) {
     i.exec.plan = generic;
     runs(i.exec, m);
     add(r, std::move(i));
-    line(r, "engine.encode", {"standin.encode"});
+    line(r, "engine.out.rgba8", {"standin.encode"});
   }
 }
 
@@ -682,9 +682,10 @@ BuildResult today_2d(const RegistrySnapshot& r, bool ids, bool cache) {
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0.1f, 0.1f, 0.1f}), Value::f32s(size)},
                              {{Input::absent()}, {Input::of(ov)}});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
+  b.root(RootKind::Output, out);
   if (ids) b.root(RootKind::Ids, comp);
-  if (cache) b.root(RootKind::CacheWrite, comp);
+  if (cache) b.root(RootKind::CacheWrite, out);
   return b.build();
 }
 
@@ -701,9 +702,10 @@ BuildResult today_3d(const RegistrySnapshot& r, std::uint32_t steps, bool ids, b
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  const NodeRef out = b.add("engine.out.rgba8", {}, {{Input::of(comp)}});
+  b.root(RootKind::Output, out);
   if (ids) b.root(RootKind::Ids, comp);
-  if (cache) b.root(RootKind::CacheWrite, comp);
+  if (cache) b.root(RootKind::CacheWrite, out);
   return b.build();
 }
 
@@ -753,7 +755,7 @@ BuildResult today_3d_window(const RegistrySnapshot& r, std::uint32_t steps, std:
   const NodeRef comp = b.add("engine.composite", {Value::f32s(std::array<float, 3>{0, 0, 0}), Value::f32s(size)},
                              {std::move(views), std::move(overlays)});
   b.picture(comp);
-  b.root(RootKind::Output, b.add("engine.encode", {Value::enumeration(std::uint32_t(SinkKind::Frames))}, {{Input::of(comp)}}));
+  b.root(RootKind::Output, b.add("engine.out.rgba8", {}, {{Input::of(comp)}}));
   return b.build();
 }
 
