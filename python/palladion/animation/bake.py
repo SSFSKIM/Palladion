@@ -829,10 +829,10 @@ class Builder:
                             if was is None or len(was) != len(sig) or was[k] != x:
                                 made[(key, k)] = made[key] = fn
                     seen = now
+            changes = _lowered(call)  # within the source's lifetime: an owner's frame is read as it serves it
         last = who[0]
         # the updater whose step last changed the value's component `k`, or any of them
         self.origin = lambda key, k=None: made.get(key if k is None else (key, k), last)
-        changes = call.changes()
         if self.targets is not None:  # the loop's refusals that hold whatever the values are: first
             self.targets({(id(c.node), c.prop): c.node for _, cs in changes for c in cs}, self.origin)
         written = _written(call, changes, self.origin, frame)
@@ -849,7 +849,8 @@ class Builder:
                 item.fn(*item.args, **item.kwargs)
             finally:
                 _CALL.base = None
-        for h, changes in call.changes():
+            changes = _lowered(call)
+        for h, changes in changes:
             c = changes[0]
             raise _diagnostic("BASE_EDIT_AFTER_TIMELINE",
                               f"{item._text()} at {_where(item.site)} changes the {c.prop} of {h!r}, the base of "
@@ -1101,6 +1102,18 @@ class _BakesOwn:
             return self.source.read(node, prop)
         finally:
             STEPPING.reset(token)
+
+
+def _lowered(call) -> list:
+    """`call.changes()`, as the lowering's checks read today: the base, outside the node guard,
+    until they read `Node.current`."""
+    from palladion.core.nodes import _STEPPING as STEPPING
+
+    token = STEPPING.set(None)
+    try:
+        return call.changes()
+    finally:
+        STEPPING.reset(token)
 
 
 def _signatures(call) -> dict:

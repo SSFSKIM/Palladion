@@ -766,3 +766,17 @@ def test_an_arrow_scaled_in_a_step_keeping_its_tips_is_refused_by_name_and_scale
     assert a.submobjects == members  # refused before the tips came off
     got = step(a, lambda m: m.scale(0.5, scale_tips=True))
     assert value(got, a, "scale")[0] == pytest.approx(0.5)
+
+
+def test_a_shift_of_a_member_of_a_still_scaled_owner_reaches_the_final_writes():
+    """The lowering of a member's move reads its owner's frame while the source serves it (after
+    the call it was the traced read, which the write's refusal blamed on another clip)."""
+    from palladion.core import Group as CoreGroup
+    from palladion.mobject import Owner, VMobject
+
+    child = VMobject(key="c").set_points_as_corners([[0, 0, 0], [1, 0, 0], [1, 1, 0]])
+    owner = Owner(CoreGroup(key="o"), child)
+    owner.node.scale = (2.0, 2.0, 1.0)
+    got = step(child, lambda m: m.shift(C.RIGHT))
+    # the move in the owner's coordinates, which its scale of 2 maps to RIGHT in the scene's
+    assert value(got, child) == pytest.approx((0.5, 0.0, 0.0))
