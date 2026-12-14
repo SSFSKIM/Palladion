@@ -155,6 +155,8 @@ struct Pending {
   std::vector<UsePart> parts;
   PassSite site;
   std::string label;
+  /// Per use: a later chunk's whole Write of its slot, recorded as a ReadWrite only because of the cut (CutAxis).
+  std::vector<std::uint8_t> promoted;
 };
 
 std::string slot_name(const Unit& u, std::uint32_t s) {
@@ -172,11 +174,13 @@ std::string pass_name(const Unit& u, std::uint32_t p) {
 // lifts the isolation of a byte slot with ReadWrite uses. `slot_of`, when given,
 // receives per slot of the unit as it was the physical slot it became.
 void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
-                   std::vector<std::uint32_t>* slot_of = nullptr) {
+                   const std::vector<std::uint32_t>& cut_group, std::vector<std::uint32_t>* slot_of = nullptr,
+                   std::vector<std::uint8_t>* cut_slot = nullptr) {
   if (slot_of) {
     slot_of->resize(u.graph.slots.size());
     for (std::uint32_t s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = s;
   }
+  if (cut_slot) cut_slot->assign(u.graph.slots.size(), 0);
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
@@ -198,19 +202,36 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t
   // A bump header is identified by (slot, offset) for the whole recording,
   // not just until its last use. Bumps require a ReadWrite byte use; isolate
   // all such slots but those their fragment declares lifetime-local, which hold
-  // no header (refused at recording when a bump names one).
+  // no header (refused at recording when a bump names one), and those whose
+  // every ReadWrite is a later chunk of one cut whole Write that is their first
+  // use (cut_group; a bump on one is refused once reuse shares the slot).
   std::vector<bool> isolated(g.slots.size());
+  std::vector<std::uint32_t> group(g.slots.size(), kNone);  // per slot: the cut Write its ReadWrites belong to
   for (Id s = 0; s < g.slots.size(); ++s) physical[s] = s;
   for (Id i = 0; i < g.uses.size(); ++i) {
     const Id s = g.uses[i].slot;
     if (first[s] == kNone) first[s] = i;
     last[s] = i;
     const auto& use = g.uses[i];
-    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite && !declared[s]) isolated[s] = true;
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite && !declared[s]) {
+      if (cut_group[i] == kNone || (group[s] != kNone && group[s] != cut_group[i])) isolated[s] = true;
+      group[s] = cut_group[i];
+    }
     // #343: until Vulkan widens transfer-only sources, do not introduce a write
     // after a copy read. The copy need not be the last of several independent readers.
     if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
       isolated[s] = true;
+  }
+  for (Id s = 0; s < g.slots.size(); ++s) {
+    if (isolated[s] || group[s] == kNone) continue;
+    // The cut Write is the slot's first use, whole: its first chunk's pass holds it.
+    const auto& p0 = g.passes[group[s]];
+    const Id i = first[s];
+    if (i < p0.firstUse || i >= p0.firstUse + p0.useCount || g.uses[i].access != gpu::Access::Write || u.parts[i].parts ||
+        u.parts[i].rows)
+      isolated[s] = true;
+    else if (cut_slot)
+      (*cut_slot)[s] = 1;
   }
   bool changed = false;
   for (const auto& pass : g.passes) {
@@ -1665,14 +1686,18 @@ class Build {
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
           UsePart this_part = whole ? UsePart{} : part;
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
+          const bool promoted = later && !ut.accumulate && ut.access == gpu::Access::Write && !this_part.parts &&
+                                !this_part.rows;
           std::uint32_t at = kNone;
           for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
             if (pd.uses[x].slot == slot) at = x;
           if (at == kNone) {
             pd.uses.push_back({slot, acc, ut.stages});
             pd.parts.push_back(this_part);
+            pd.promoted.push_back(promoted);
             at = std::uint32_t(pd.uses.size() - 1);
           } else {
+            pd.promoted[at] = pd.promoted[at] && promoted;
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
@@ -2090,8 +2115,11 @@ class Build {
         seg_of[k] = seg;
       }
     }
+    std::vector<std::uint8_t> promoted;  // per use: Pending::promoted (a hand-off or timestamp's: none)
     for (std::size_t k = 0; k < m; ++k) {
       Pending& pd = seq[k];
+      pd.promoted.resize(pd.uses.size());
+      promoted.insert(promoted.end(), pd.promoted.begin(), pd.promoted.end());
       pd.decl.firstUse = std::uint32_t(g.uses.size());
       pd.decl.useCount = std::uint32_t(pd.uses.size());
       g.uses.insert(g.uses.end(), pd.uses.begin(), pd.uses.end());
@@ -2187,13 +2215,51 @@ class Build {
     std::vector<std::uint32_t> first_use(g.slots.size(), kNone);  // per slot before reuse: its first use
     for (std::uint32_t i = 0; i < g.uses.size(); ++i)
       if (first_use[g.uses[i].slot] == kNone) first_use[g.uses[i].slot] = i;
+    // A Write the time rule cut into chunks is recorded as a Write and then ReadWrites (a later chunk keeps what earlier
+    // ones wrote). Where a cut's chunks exactly cover its axis, each in order, its later chunks' promoted uses are one
+    // whole Write's: cut_group names, per such use, the pass of the Write's first chunk.
+    std::vector<std::uint32_t> cut_group(g.uses.size(), kNone);
+    {
+      std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cuts;
+      for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+        const PassSite& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || site.chunk.count < 2) continue;
+        if (!I_.works[site.work].fragment->passes[site.tmpl].cut) continue;  // a combine is handed a count, not cut
+        cuts[{site.work, site.tmpl, site.repetition}].push_back(p);
+      }
+      for (const auto& [key, passes] : cuts) {
+        const Work& work = I_.works[std::get<0>(key)];
+        const std::uint32_t t = std::get<1>(key);
+        bool exact = t < work.cuts.size() && passes.size() == u.passes[passes[0]].chunk.count;
+        for (std::uint32_t k = 0; exact && k < passes.size(); ++k) {
+          const Chunk& c = u.passes[passes[k]].chunk;
+          exact = c.index == k && c.count == passes.size() && c.begin < c.end &&
+                  c.begin == (k ? u.passes[passes[k - 1]].chunk.end : 0) &&
+                  (k + 1 < passes.size() || c.end == work.cuts[t].extent);
+        }
+        if (!exact) continue;
+        for (std::uint32_t k = 1; k < passes.size(); ++k)
+          for (std::uint32_t i = g.passes[passes[k]].firstUse; i < g.passes[passes[k]].firstUse + g.passes[passes[k]].useCount; ++i)
+            if (promoted[i]) cut_group[i] = passes[0];
+      }
+    }
     std::vector<std::uint32_t> slot_of;
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, &slot_of);
+    std::vector<std::uint8_t> cut_slot;
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, &slot_of, &cut_slot);
     if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
-    if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
-      u.no_header.assign(g.slots.size(), 0);
-      for (std::uint32_t s = 0; s < declared.size(); ++s)
-        if (declared[s]) u.no_header[slot_of.empty() ? s : slot_of[s]] = 1;
+    // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
+    // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
+    {
+      std::vector<std::uint8_t> no_header(g.slots.size());
+      std::vector<std::uint32_t> lifetimes(g.slots.size());
+      for (std::uint32_t s = 0; s < slot_of.size(); ++s) ++lifetimes[slot_of[s]];
+      for (std::uint32_t s = 0; s < declared.size(); ++s) {
+        const std::uint32_t at = slot_of.empty() ? s : slot_of[s];
+        if (declared[s]) no_header[at] = 1;
+        else if (s < cut_slot.size() && cut_slot[s] && lifetimes[at] > 1 && !no_header[at]) no_header[at] = 2;
+      }
+      if (std::find_if(no_header.begin(), no_header.end(), [](std::uint8_t x) { return x != 0; }) != no_header.end())
+        u.no_header = std::move(no_header);
     }
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
@@ -2569,8 +2635,12 @@ class CheckedEncoder final : public gpu::PassEncoder {
       if (s < u_->no_header.size() && u_->no_header[s]) {
         if (reach_->refusal_.empty())
           reach_->refusal_ = "its bump of a pool at use " + std::to_string(pool.use) + " names " + slot_name(*u_, s) +
-                             ", which is declared lifetime-local (SlotTemplate::lifetime_local), so it holds no bump "
-                             "pool's header";
+                             (u_->no_header[s] == 1
+                                  ? ", which is declared lifetime-local (SlotTemplate::lifetime_local), so it holds no "
+                                    "bump pool's header"
+                                  : ", the slot of a cut whole Write that reuse shares with another lifetime: a later "
+                                    "chunk's ReadWrite is the cut's, and the uncut Write's slot could hold no bump "
+                                    "pool's header");
         return;
       }
     }

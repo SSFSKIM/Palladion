@@ -445,8 +445,10 @@ struct Unit {
   std::uint32_t moved_lists = 0, moved_judged = 0;
   /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
   /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
-  /// sharing its storage with such a slot. Empty where no slot is one: the unit's callbacks record straight into the
-  /// layer's encoders and pay nothing.
+  /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
+  /// shares with another lifetime (a later chunk's use is a ReadWrite only because of the cut, and the uncut Write
+  /// could not have been bumped). Empty where no slot is either: the unit's callbacks record straight into the layer's
+  /// list and pay nothing.
   std::vector<std::uint8_t> no_header;
 };
 
