@@ -56,6 +56,12 @@ inline std::shared_ptr<const scene::FrameDescription> overlay_only(const std::sh
   return p;
 }
 
+/// The pipeline warms FrameSetup made itself (none when its caller passes them in): the harness's arms read it.
+inline std::uint64_t& setup_warms() {
+  static std::uint64_t n = 0;
+  return n;
+}
+
 struct FrameSetup {
   gpu::Device& device;
   std::shared_ptr<const graph::RegistrySnapshot> reg;
@@ -80,6 +86,7 @@ struct FrameSetup {
              std::shared_ptr<const graph::Pipelines> warmed = {})
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
     // `warmed`: the registry's pipelines on this device, warmed once by a caller that runs many frames.
+    if (!warmed) ++setup_warms();
     pipelines = warmed ? std::move(warmed) : graph::Pipelines::warm(*reg, device, nullptr, &error);
     if (!pipelines) return;
     auto p = graph::builtin_preset("preview", *reg);

@@ -366,6 +366,7 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
     return total;
   }
   const auto start = Clock::now();
+  const std::uint64_t warms = setup_warms();
   std::uint64_t run_total = 0;
   for (const Entry& e : corpus(store, dev.deviceClass())) {
     Differences r;
@@ -418,9 +419,10 @@ Differences run_corpus(gpu::Device& dev, std::shared_ptr<const RegistrySnapshot>
     total.bs += r.bs;
     total.ids += r.ids;
   }
-  std::printf("{\"arm\": \"%s\", \"frames_run\": %llu, \"seconds\": %.1f}\n", arm, (unsigned long long)run_total,
-              since(start));
+  std::printf("{\"arm\": \"%s\", \"frames_run\": %llu, \"frame_pipeline_warms\": %llu, \"seconds\": %.1f}\n",
+              arm, (unsigned long long)run_total, (unsigned long long)(setup_warms() - warms), since(start));
   std::fflush(stdout);
+  EXPECT_EQ(setup_warms(), warms) << arm << ": the arm's frames warmed pipelines of their own";
   return total;
 }
 
