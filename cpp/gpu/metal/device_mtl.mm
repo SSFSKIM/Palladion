@@ -1770,20 +1770,21 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
         [opts addFeedbackHandler:^(id<MTL4CommitFeedback> r) {
           @autoreleasepool {  // on Metal's thread, which has none: r.error is autoreleased
-              std::lock_guard<std::mutex> l(fb->m);
-              auto it = fb->pending.find(serial);
-              if (it == fb->pending.end() || it->second.dropped) return;
+              // A loss from any commit of the submission ends the process here, as it arrives, before any lock, lookup
+              // or formatting: whatever an earlier commit reported, however late (past the feedback's bound, its entry
+              // gone), and whoever holds the feedback lock (gpu.h, kDeviceLostExit).
               if (NSError* e = r.error) {
-                  // A loss from any commit of the submission ends the process here, as it arrives, whatever an earlier
-                  // commit of it reported (gpu.h, kDeviceLostExit).
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
                   const bool bufferErr = [e.domain isEqualToString:MTLCommandBufferErrorDomain];
                   const FeedbackDomain domain = queueErr    ? FeedbackDomain::Queue
                                                 : bufferErr ? FeedbackDomain::CommandBuffer
                                                             : FeedbackDomain::Other;
                   if (const FeedbackClass k = classifyFeedback(domain, long(e.code)); k.lost)
-                      metalLost(k.name, domain, long(e.code), serial, e.localizedDescription.UTF8String);
+                      metalLost(k.name, domain, long(e.code), serial, "a commit's feedback reported a loss");
               }
+              std::lock_guard<std::mutex> l(fb->m);
+              auto it = fb->pending.find(serial);
+              if (it == fb->pending.end() || it->second.dropped) return;
               if (NSError* e = r.error; e && it->second.error.empty()) {
                   it->second.error = e.localizedDescription.UTF8String;
                   const bool queueErr = [e.domain isEqualToString:MTL4CommandQueueErrorDomain];
