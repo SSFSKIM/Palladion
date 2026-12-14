@@ -935,11 +935,13 @@ public:
     // settled when it returns, not before: a graph that carries a Readback slot this segment last wrote, and writes it,
     // is not submitted from inside the hook (nor by a thread the hook hands it to before returning) but after the hook
     // has returned: from a later event (the next segment's hook, onDone of the last one), or once settled() says so.
-    // Under SyncMode::Oracle, where submit waits for its submission's delivery, a submit made from a hook or a
-    // completion waiter, or from what such a call runs at once (a refused recording's onDone), would wait for the
-    // thread that has to deliver it: it is refused by name and waits for nothing, whether its segments would run or be
-    // empty; one of no segments gives zero and counts nothing. A replaced hook's target is destroyed with no layer lock
-    // held.
+    // Under SyncMode::Oracle, where submit waits for its submission's delivery, a submit made while on the delivering
+    // thread, including calls nested inside delivery (a hook, a completion waiter the delivery runs, or what such a
+    // call runs at once, as a refused recording's onDone), would wait for the thread that has to deliver it: it is
+    // refused by name and waits for nothing, whether its segments would run or be empty; one of no segments gives zero
+    // and counts nothing. A completion waiter registered for a submission already delivered runs at once on the
+    // registering thread, outside delivery unless that thread is delivering, so a submit from it there is accepted and
+    // waits. A replaced hook's target is destroyed with no layer lock held.
     virtual void onSegment(std::function<void(SegmentEvent&)> fn) = 0;
     // Called once after the last of them: at the completion of the recording's last segment or, for one refused or
     // dropped, of the last segment it had submitted (at once when it had submitted none). Its argument carries the
