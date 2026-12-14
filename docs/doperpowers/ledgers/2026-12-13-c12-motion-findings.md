@@ -180,3 +180,20 @@ Medians in ms across eight shutter steps, **unculled → contiguous selected ran
 | Torus | 1.4856 → 1.5383 → 1.3878 | 0.1972 → 1.1234 → 0.5757 | 3.5641 → 3.7805 → 3.5598 | 0.2183 → 1.1734 → 0.5910 |
 
 [Spike 048d3d41c](https://github.com/SSFSKIM/Palladion/tree/048d3d41ca0a91ef263f4045c9c4e223a23f2794), release targets `pld-mesh-work` (counts and every packed primitive checked against the selected intervals) and `pld-mesh-time` (no arguments: Vulkan validation, all colour and ID bytes of all eight steps checked against unculled at both sizes for each of frames 0,17,…,119; not a comparison of hidden layers). Timed hold `20261214-055415-hold-c12-advisor-stream-54284` on palladion-l4, one uptime token in the log: `tools/measure build/release/bin/pld-mesh-time time`, API validation off, one frame in flight, eight warm-ups then 16 rotating triples with the second visit in reverse order. GPU timestamps enclose the eight passes without readback. CPU starts before bounds and selection and ends after submit, excluding snapshot expansion, resident setup, upload of immutable meshes and the completion wait. No Metal timing inferred.
+
+## C12: a held overlay needs just one open run
+
+**Use the 32-byte accumulator for a held or absent overlay. Keep pairing experimental.** A pixel then has no earlier closed run and needs neither a stored overlay for comparison nor a closed subtotal. This halves the run buffer and removes work even when no region is excluded. It changes no sample weighting, shutter order or rounding. Pairing the interior steps (1+2, 3+4, 5+6, zero-based) also saves three dispatches and store/load round trips, but needs two resolved views at once. This test has all views available and cannot price that lifetime in a streamed renderer.
+
+GPU milliseconds, **general 64 B → single run 32 B → single run plus pairing**, 8 → 8 → 5 composition passes. Both dispatch policies see the **same** synthetic input, changing within the upper-left quarter. Full processes every pixel at every step. Local processes 8×8 groups covering that quarter between the first and last full passes. Run MiB excludes all other storage, including the resolved views.
+
+| Dispatch | Run MiB | L4 | mini |
+|---|---:|---:|---:|
+| 1080p full | 126.56 → 63.28 | 10.87 → 7.29 → 5.09 | 14.69 → 9.58 → 6.70 |
+| 1080p local | 31.88 → 15.94 | 3.76 → 2.24 → 2.22 | 4.99 → 3.46 → 2.69 |
+| 4K full | 506.25 → 253.13 | 43.14 → 29.08 → 20.28 | 59.56 → 38.97 → 27.08 |
+| 4K local | 126.56 → 63.28 | 16.44 → 13.22 → 11.02 | 19.72 → 13.65 → 10.63 |
+
+[Experiment 7aba48366](https://github.com/SSFSKIM/Palladion/tree/7aba48366825e7065aef81c783bedd0d11dfe9d6), release target `pld-motion-check`, `--gtest_filter=Fold.Matrix`. N3 over N2, AgX, fixed screen overlay, four samples per pixel, two full rows unresolved and one pixel per 16 elsewhere. GPU timestamps bracket only `motion.composite`; no raster, transfer or sink time. One frame at a time, three warm-ups then 12 measured triples, rotating the starting arm and reversing the order halfway through measurement. Medians within a device; every triple compares every RGBA32Float byte and ID with the general arm. Not the W-3d workload, a frame rate or a timing of [the unpaired implementation](https://github.com/SSFSKIM/Palladion/pull/374).
+
+Validation then timing (`PLD_TIME_FOLD=1` under `tools/measure` with validation off). L4 Vulkan holds `20261214-070533-hold-c12-advisor-stream-29798` and `20261214-070640-hold-c12-advisor-stream-42884`, one uptime token in the timed log. For mini, apply [e0eb420b2](https://github.com/SSFSKIM/Palladion/commit/e0eb420b2760addf839ecd39ce234f10dc0b1e22) on top: fresh Metal command buffers under validation, ordinary reuse when timed. Without it MetalTools crashed during validation, before timing. With it, Metal API and shader validation passed in `20261214-073612-hold-c12-advisor-stream-69094`; timed hold `20261214-073652-hold-c12-advisor-stream-70762`. The fixture and shaders were identical across hosts.
