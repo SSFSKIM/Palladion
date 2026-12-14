@@ -1,0 +1,205 @@
+"""Deterministic entropy inside a baked call (`animation.entropy`; main's ruling of 2026-12-14
+on the bake speed page, form (d)) and its five conditions: scope and restoration, the pinned
+key, identity values left to the system, the named limits, and the per-call cost (measured
+apart). The cases the generator watch refused are `entropy_cases.py`'s, run in two fresh
+processes by `test_bake_watch`."""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import secrets
+import subprocess
+import sys
+import tempfile
+import uuid
+
+import numpy as np
+import pytest
+
+from palladion import Square
+from palladion.animation import bake, entropy
+from palladion.animation.do import Do
+from palladion.ir.diagnostics import DiagnosticError
+from palladion.theme import constants as C
+
+from .test_bake import dot
+
+_KEY = ("scene:Pinned", 3, "('run', 0, ('0',), '-inf')", 0)
+
+
+# -- condition 2: the stream's key, pinned -------------------------------------------------------------
+
+def test_the_stream_is_pinned_for_one_key():
+    """A silent change of the construction (hash, encoding, separator, ordinal width) changes
+    these bytes, and every draw a build serves."""
+    assert entropy.stream(_KEY, 0, 16).hex() == "cf3065f9d11ae7425431801b4fec9c09"
+    assert entropy.stream(_KEY, 1, 16).hex() == "2107760da61e85ea40a5a45b2855a463"
+
+
+@pytest.mark.parametrize("part", range(4), ids=["scene", "frame", "place", "callout"])
+def test_a_change_of_any_part_of_the_key_changes_the_bytes(part):
+    other = list(_KEY)
+    other[part] = {0: "scene:Other", 1: 4, 2: "('run', 1, ('0',), '-inf')", 3: 1}[part]
+    assert entropy.stream(tuple(other), 0, 16) != entropy.stream(_KEY, 0, 16)
+    assert entropy.stream(_KEY, 0, 16) == entropy.stream(_KEY, 0, 16)
+
+
+def test_the_ordinal_advances_per_draw_and_a_call_restarts_it():
+    sq = Square(side_length=0.3)
+    got = []
+
+    def step(m, dt):
+        got.append((np.random.default_rng().random(), np.random.default_rng().random()))
+        m.shift(C.RIGHT * dt)
+
+    b = bake.Builder(bake._Working(None), seed="scene:Pinned")
+    b.call(sq, [(step, 0.1)], 3, place="p")
+    b.call(sq, [(step, 0.1)], 3, place="p")  # same scene, frame and place: the same draws
+    b.call(sq, [(step, 0.1)], 4, place="p")  # another frame
+    b.call(sq, [(step, 0.1)], 3, place="q")  # another place
+    assert got[0][0] != got[0][1]
+    assert got[1] == got[0]
+    assert got[2] != got[0] and got[3] != got[0]
+
+
+# -- condition 1: in force only inside a call, restored on every exit -----------------------------------
+
+def _globals():
+    return random._urandom, os.urandom, random.Random.seed.__code__
+
+
+def test_the_patches_are_restored_after_a_call_that_raised():
+    before = _globals()
+    sq = Square(side_length=0.3)
+
+    def step(m, dt):
+        assert _globals() != before  # in force while the call runs
+        np.random.default_rng()
+        raise ValueError("the author's own error")
+
+    with pytest.raises(ValueError, match="the author's own error"):
+        bake.Builder(bake._Working(None)).call(sq, [(step, 0.1)], 0)
+    assert _globals() == before
+    assert all(a is b for a, b in zip(_globals(), before, strict=True))
+
+
+def test_the_patches_are_restored_after_a_refused_do():
+    before = _globals()
+    d = dot("d")
+    with pytest.raises(DiagnosticError, match="BASE_EDIT_AFTER_TIMELINE"):
+        bake.Builder(bake._Working(None)).run_do(Do(lambda: (random.Random(), d.shift(C.RIGHT))))
+    assert all(a is b for a, b in zip(_globals(), before, strict=True))
+
+
+def test_outside_a_call_the_system_draws():
+    a, b = os.urandom(16), os.urandom(16)
+    assert a != b
+    assert random.Random().random() != random.Random().random()
+
+
+# -- the draws a call serves, and the ones it leaves to the system --------------------------------------
+
+def _drawn(fn):
+    out = []
+    bake.Builder(bake._Working(None), seed="scene:Pinned").run_do(Do(lambda: out.append(fn())), 2, ("do", 0))
+    return out[0]
+
+
+@pytest.mark.parametrize("fn", [
+    lambda: (random.seed(), random.random())[1],
+    lambda: random.Random().random(),
+    lambda: random.Random(None).random(),
+    lambda: random.SystemRandom().random(),
+    lambda: secrets.randbits(64),
+    lambda: os.urandom(8),
+    lambda: np.random.default_rng().random(),
+    lambda: np.random.RandomState().rand(),
+    # numpy's legacy seed(None) sets the key and keeps the generator's position, so a draw after
+    # it follows the module generator's earlier draws too (as many in every run of a script):
+    # the key is the stream's
+    lambda: np.random.seed() or np.random.get_state()[1].tobytes(),
+    lambda: np.random.SeedSequence().entropy,
+    lambda: str(np.random.PCG64().state),
+], ids=["random.seed", "Random()", "Random(None)", "SystemRandom", "secrets.randbits", "os.urandom",
+        "default_rng", "RandomState", "np.random.seed", "SeedSequence", "PCG64"])
+def test_a_draw_in_a_call_is_served_from_the_stream(fn):
+    assert _drawn(fn) == _drawn(fn)
+
+
+@pytest.mark.parametrize("fn", [
+    lambda: str(uuid.uuid4()),
+    lambda: secrets.token_hex(8),
+    lambda: next(tempfile._RandomNameSequence()),
+], ids=["uuid4", "secrets.token_hex", "tempfile name"])
+def test_an_identity_value_in_a_call_stays_the_systems(fn):
+    """Condition 3: a name or token two builds of one scene would otherwise share (two agents,
+    one temp directory) is drawn from the system, in a call too."""
+    assert _drawn(fn) != _drawn(fn)
+
+
+def test_a_seeded_generator_keeps_its_seed():
+    assert _drawn(lambda: np.random.default_rng(7).random()) == np.random.default_rng(7).random()
+    assert _drawn(lambda: random.Random(7).random()) == random.Random(7).random()
+    assert _drawn(lambda: np.random.RandomState(7).rand()) == np.random.RandomState(7).rand()
+    assert _drawn(lambda: np.random.Philox(key=7).random_raw()) == np.random.Philox(key=7).random_raw()
+
+
+def test_an_os_urandom_captured_before_the_call_reads_the_system():
+    """Condition 4's first named limit: a reference taken before the patch is the system's."""
+    captured = os.urandom
+    assert _drawn(lambda: captured(8)) != _drawn(lambda: captured(8))
+
+
+# -- concurrency: two threads, each in a baked call with its own key ------------------------------------
+
+_THREADS = '''
+import json, os, random, sys, threading
+import numpy as np
+from palladion import Square
+from palladion.animation import bake
+from palladion.theme import constants as C
+
+before = (random._urandom, os.urandom, random.Random.seed.__code__)
+gate = threading.Barrier(2, timeout=60)
+got = {}
+
+def run(name):
+    sq = Square(side_length=0.3)
+    def step(m, dt):
+        gate.wait()  # both calls open at once, the patches in force for both
+        got[name] = [np.random.default_rng().random() for _ in range(3)] + [random.Random().random()]
+        gate.wait()
+        m.shift(C.RIGHT * dt)
+    bake.Builder(bake._Working(None), seed="scene:" + name).call(sq, [(step, 0.1)], 1, place="p")
+
+threads = [threading.Thread(target=run, args=(n,), daemon=True) for n in ("A", "B")]
+for t in threads:
+    t.start()
+for t in threads:
+    t.join(120)
+alive = [t.name for t in threads if t.is_alive()]
+alone = {}
+for name in ("A", "B"):  # each key alone, in this thread, after both
+    def step(m, dt, name=name):
+        alone[name] = [np.random.default_rng().random() for _ in range(3)] + [random.Random().random()]
+    bake.Builder(bake._Working(None), seed="scene:" + name).call(Square(side_length=0.3), [(step, 0.1)], 1, place="p")
+after = (random._urandom, os.urandom, random.Random.seed.__code__)
+print(json.dumps({"alive": alive, "got": got, "alone": alone,
+                  "restored": all(a is b for a, b in zip(before, after))}))
+'''
+
+
+def test_two_threads_each_draw_from_their_own_key_and_the_patches_are_restored(tmp_path):
+    """Run in a subprocess the test bounds: a stuck worker or a patched global ends with the
+    process, never in this one."""
+    script = tmp_path / "threads.py"
+    script.write_text(_THREADS)
+    out = subprocess.run([sys.executable, str(script)], capture_output=True, text=True, timeout=180)
+    assert out.returncode == 0, out.stderr[-2000:]
+    r = json.loads(out.stdout.strip().splitlines()[-1])
+    assert r["alive"] == []
+    assert r["got"]["A"] == r["alone"]["A"] and r["got"]["B"] == r["alone"]["B"]
+    assert r["got"]["A"] != r["got"]["B"]
+    assert r["restored"]

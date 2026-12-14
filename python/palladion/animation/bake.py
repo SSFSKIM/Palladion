@@ -57,7 +57,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-from . import running
+from . import entropy, running
 from .schedule import BODY_RESUME, CALL_UPDATER
 from .updaters import UpdaterRefused, _where, made_at_the_line, pending_calls
 from .updaters import _updater_name as _named
@@ -173,129 +173,20 @@ def seed_generators(key: str) -> None:
     np.random.seed(seed)
 
 
-# The generators a step may make, by what is called: each draws from the operating system's
-# entropy when made with no seed (or None). Each takes its seed as its one argument (by
-# position or by keyword), so the call's first argument is the seed wherever one is given.
-_SEEDED_BY = {random.Random: "random.Random", random.seed: "random.seed",
-              np.random.default_rng: "numpy.random.default_rng", np.random.RandomState: "numpy.random.RandomState",
-              np.random.seed: "numpy.random.seed", np.random.SeedSequence: "numpy.random.SeedSequence"}
-_BIT_GENERATORS = tuple(c for c in (getattr(np.random, n, None) for n in ("PCG64", "PCG64DXSM", "MT19937", "Philox",
-                                                                          "SFC64")) if c is not None)
-_SEED_NAMES = ("seed", "x", "a", "entropy")
-_KEYED = tuple(c for c in (getattr(np.random, "Philox", None),) if c is not None)  # seeded by a seed or a key
-_ALWAYS_ENTROPY = {random.SystemRandom: "random.SystemRandom"}  # its draws are the system's, seeded or not
-
-
-def _generator_made(callee, first, shape):
-    """`(name, seeded)` for a call of `callee` that makes a generator, where `first` is the
-    call's first argument and `shape()` gives its `(positional count, keyword names)`
-    (`_call_shape`; None where it spreads them with `*` or `**`): `seeded` True where the
-    seed it takes is seen and not None, False where it takes none or None, None where it is
-    not seen. A `functools.partial` is read as the call it makes: its bound arguments first,
-    then the call's, a keyword of the call over one the partial binds. None for any other
-    call, whose shape is not asked."""
-    import functools
-
-    args, kw = (), {}
-    while isinstance(callee, functools.partial):
-        args, kw = callee.args + args, {**callee.keywords, **kw}
-        callee = callee.func
-    try:
-        name = _SEEDED_BY.get(callee)
-        always = _ALWAYS_ENTROPY.get(callee)
-    except TypeError:  # not hashable: not one of these
-        return None
-    if always is not None:
-        return always, False
-    if name is None and isinstance(callee, type) and callee in _BIT_GENERATORS:
-        name = f"numpy.random.{callee.__name__}"
-    if name is None:
-        return None
-    if args:  # bound by position: no argument of the call takes its place
-        return name, args[0] is not None
-    got = shape()
-    if got is None:  # the call's arguments are spread: its seed, if it passes one, is not seen
-        return name, None
-    npos, names = got
-    seeds = _SEED_NAMES + (("key",) if callee in _KEYED else ())  # Philox: a key seeds it as a seed does
-    known, unseen = {}, False  # the seed arguments whose values are seen, and whether one is not
-    if npos > 0:  # the call's first argument, by position, is the seed; a key after it is not seen
-        known["seed"] = first
-        unseen = callee in _KEYED and (npos > 1 or "key" in names)
-    else:
-        for j, k in enumerate(names):
-            if k in seeds:
-                if j == 0:
-                    known[k] = first
-                else:
-                    unseen = True
-                    known.pop(k, None)
-    for k in seeds:  # the partial's, where the call does not give its own
-        if k in kw and k not in names and not (npos > 0 and k in _SEED_NAMES):
-            known[k] = kw[k]
-    if any(v is not None for v in known.values()):
-        return name, True
-    return name, None if unseen else False
-
-
-_SHAPES: dict = {}  # (code, offset) -> its call's shape (`_call_shape`)
-
-
-def _call_shape(code, offset: int):
-    """`(positional count, keyword names)` of the call at `offset` of `code`, as its bytecode
-    passes them; None for a call that spreads them (`f(*a, **k)`)."""
-    key = (code, offset)
-    if key in _SHAPES:
-        return _SHAPES[key]
-    import dis
-
-    out, prev = None, None
-    for ins in dis.get_instructions(code):
-        if ins.offset == offset:
-            if ins.opname == "CALL":  # 3.12: a KW_NAMES just before it names the keywords
-                names = tuple(prev.argval) if prev is not None and prev.opname == "KW_NAMES" else ()
-                out = (ins.arg - len(names), names)
-            elif ins.opname == "CALL_KW" and prev is not None and isinstance(prev.argval, tuple):  # 3.13
-                out = (ins.arg - len(prev.argval), tuple(prev.argval))
-            break
-        prev = ins
-    _SHAPES[key] = out
-    return out
-
-
 @contextlib.contextmanager
-def _watching(who):
-    """Refuses a generator made with no seed, or with a seed that is None, while a baked
-    step runs (`BAKE_UNSEEDED_GENERATOR`), at the author's line, a `functools.partial` read
-    as the call it makes."""
+def _latching(who):
+    """The latch (M1's section 4.1): a refusal, by any guard or primitive, handled in any code
+    but the SDK's audited catches that keep the value symbolic (`_symbolic_catches`, by code
+    identity) fails the call, the author's own catch included; a primitive's refusal latches as
+    it is raised (`Call.refuse`). Watched through `sys.monitoring`'s EXCEPTION_HANDLED event,
+    on a tool id of the call's own."""
     mon = sys.monitoring
     tool = next((i for i in (5, 4, 3, 2, 1, 0) if mon.get_tool(i) is None), None)
     if tool is None:
         held = ", ".join(sorted({str(mon.get_tool(i)) for i in range(6)}))
-        raise RuntimeError(f"the bake watches a step's calls for unseeded generators through sys.monitoring, and all "
-                           f"six of its tool ids are held by other tools ({held}). Run the build without them.")
+        raise RuntimeError(f"the bake watches a step's caught refusals through sys.monitoring, and all six of its "
+                           f"tool ids are held by other tools ({held}). Run the build without them.")
     thread = threading.get_ident()
-
-    def on_call(code, offset, callee, first):
-        if threading.get_ident() != thread:
-            return None
-        got = _generator_made(callee, first, lambda: _call_shape(code, offset))
-        if got is None or got[1]:
-            return None
-        name = got[0]
-        frame = sys._getframe(1)
-        while frame is not None and not _author_frame(frame):
-            frame = frame.f_back
-        site = (frame.f_code.co_filename, frame.f_lineno) if frame is not None else ("<unknown>", 0)
-        if got[1] is None:
-            raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
-                              f"{_who_at(who, site)} makes a {name} while it steps, and the build does not "
-                              "see from its arguments whether it gives a seed (they are spread with * or **, or the "
-                              "seed follows another argument); one made with none draws from the operating "
-                              "system's entropy, which the build cannot repeat.", site)
-        raise _diagnostic("BAKE_UNSEEDED_GENERATOR",
-                          f"{_who_at(who, site)} makes a {name} with no seed while it steps; its draws come "
-                          "from the operating system's entropy, so the build cannot repeat them.", site)
 
     from palladion.ir.diagnostics import DiagnosticError
     from palladion.mobject.stepping import CALL
@@ -303,10 +194,6 @@ def _watching(who):
     symbolic = _symbolic_catches()
 
     def on_handled(code, offset, exc):
-        # the latch (M1's section 4.1): a refusal, by any guard or primitive, handled in any
-        # code but the SDK's audited catches that keep the value symbolic (`_symbolic_catches`,
-        # by code identity) fails the call, the author's own catch included; a primitive's
-        # refusal latches as it is raised (`Call.refuse`)
         if threading.get_ident() == thread and isinstance(exc, (DiagnosticError, UpdaterRefused)) \
                 and code not in symbolic:
             call = CALL.get()
@@ -314,15 +201,13 @@ def _watching(who):
                 call.latched = exc
 
     handled = mon.events.EXCEPTION_HANDLED
-    mon.use_tool_id(tool, "palladion: unseeded generators and refusals in a baked step")
+    mon.use_tool_id(tool, "palladion: refusals caught in a baked step")
     try:
-        mon.register_callback(tool, mon.events.CALL, on_call)
         mon.register_callback(tool, handled, on_handled)
-        mon.set_events(tool, mon.events.CALL | handled)
+        mon.set_events(tool, handled)
         yield
     finally:
         mon.set_events(tool, 0)
-        mon.register_callback(tool, mon.events.CALL, None)
         mon.register_callback(tool, handled, None)
         mon.free_tool_id(tool)
 
@@ -790,8 +675,14 @@ class Builder:
     once on running views whose reads come from `source`, and gives what they wrote. The caller
     keeps the working values (the loop, `_Loop`; under Y the stage's builder session)."""
 
-    def __init__(self, source: running.Source, targets=None, handles=None):
+    def __init__(self, source: running.Source, targets=None, handles=None, seed=None):
         self.source = source
+        # the scene's part of the entropy stream's key (`entropy`): the scene `record` compiles,
+        # by its name or its class's; empty outside a record (a test driving the builder)
+        if seed is None:
+            scene = getattr(_RECORDING, "scene", None)
+            seed = f"scene:{_stem(scene)}" if scene is not None else ""
+        self.seed = seed
         # the scene's handles' families, whose SDK state each call keeps as it was (`_Watch`); None:
         # the called handle's family alone, and none for a `Do`
         self.watch = None if handles is None else _Watch(_family(handles))
@@ -807,20 +698,25 @@ class Builder:
         # a working value each later call starts from, as Manim's next call does
         self.carried: dict = {}
 
-    def call(self, handle, steps, frame: int) -> dict:
+    def call(self, handle, steps, frame: int, place=None) -> dict:
         """Runs `steps`, each `(fn, dt)` (`dt` None for an updater that takes none), in order on
         `handle` itself (M1's section 4.1: its own class, members and Python state), with the
         SDK's primitives journalling into one call context (`callform.Call`), and returns
         `(id(node), prop) -> (node, components)` for each property they wrote; `origin` then
-        names the updater whose step made each value."""
+        names the updater whose step made each value. `place` names the call among its frame's
+        (the loop's: the run, its calls' keys and their side), for the entropy stream's key;
+        by default the updaters' names."""
         who = [None]
+        if place is None:
+            place = ("call", tuple(_updater_name(fn) for fn, _ in steps))
         made: dict = {}  # (id(node), prop) -> the updater whose step last changed its value
         seen: dict = {}
         watch = self.watch if self.watch is not None else _Watch(_family([handle]))
         whole = self.watch is None or not self.per_frame
         if not whole:
             self.frame_calls.extend(fn for fn, _ in steps)
-        with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole) as call:
+        key = (self.seed, frame, repr(place), 0)  # the callout: 0 until a frame makes more than one
+        with _context(self.source, lambda: _updater_name(who[0]), handle, watch, self.carried, whole, key) as call:
             for fn, dt in steps:
                 who[0] = fn
                 _STEP.fn = fn
@@ -863,11 +759,13 @@ class Builder:
             names = ", ".join(dict.fromkeys(_updater_name(fn) for fn in calls)) or "a call"
             _refuse_sdk_writes(written, lambda: f"a call of frame {frame} ({names})")
 
-    def run_do(self, item) -> None:
+    def run_do(self, item, frame: int = 0, place=None) -> None:
         """Runs `item`'s callable (a `Do`) in a call context of its own, its reads served as a
         step's; it may change Python state only (a handle's base is refused, as after the
-        timeline)."""
-        with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried) as call:
+        timeline). `frame` and `place` (the loop's: the item's root child index) key its
+        entropy stream, as a step's."""
+        key = (self.seed, frame, repr(place if place is not None else ("do", item._text())), 0)
+        with _context(self.source, item._text, None, self.watch or _Watch(()), self.carried, key=key) as call:
             _CALL.base = sys._getframe()
             try:
                 item.fn(*item.args, **item.kwargs)
@@ -885,7 +783,7 @@ class Builder:
 
 
 @contextlib.contextmanager
-def _context(source, who, handle, watch, carried=None, whole: bool = True):
+def _context(source, who, handle, watch, carried=None, whole: bool = True, key=("", 0, "", 0)):
     """One call context (`callform.Call`, set on `mobject.stepping.CALL`) around a baked call
     or a `Do`, from entry to return, refusal or exception: the source's reads, the guards, the
     concrete-use guard and the latch (`Call.check`: the first forbidden operation the call met,
@@ -895,7 +793,8 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True):
     writes while it runs (`_freeze_points`); its undrawn state
     (`_UNDRAWN`) is `carried` from call to call, a working value, and on the handles only
     while a call runs: what the call left is staged on it (`Call.carry`), and the builder
-    merges it once nothing more refuses the call (`_merge`)."""
+    merges it once nothing more refuses the call (`_merge`). The operating system's entropy
+    the call draws is served from `key`'s stream (`entropy.serving`)."""
     from palladion.core.nodes import _STEPPING as STEPPING
     from palladion.mobject.stepping import CALL
 
@@ -914,7 +813,7 @@ def _context(source, who, handle, watch, carried=None, whole: bool = True):
     _CALL.family = call
     try:
         try:
-            with running.concrete(call.reads), _guards(who), _animated_reads(who):
+            with running.concrete(call.reads), _guards(who), _animated_reads(who), entropy.serving(key):
                 yield call
                 _check(call, who)
         except BaseException as e:
@@ -1577,8 +1476,7 @@ def _node_text(node) -> str:
 def _guards(who):
     """What a baked call may not do, each refused at the author's line: make or remove a
     mobject (`BAKE_MAKES_MOBJECT`), edit the updaters' schedule (`BAKE_EDITS_UPDATERS`, raised
-    by `updaters._refuse_in_step`, which reads `_STEP`), make an unseeded generator
-    (`BAKE_UNSEEDED_GENERATOR`)."""
+    by `updaters._refuse_in_step`, which reads `_STEP`); and the latch (`_latching`)."""
     from palladion.mobject.handle import Mobject
     from palladion.timeline.animation import Item
     from palladion.timeline.scene import Scene
@@ -1656,7 +1554,7 @@ def _guards(who):
     Item.__init__ = item
     _STEP.who = who
     try:
-        with _watching(who):
+        with _latching(who):
             yield
     finally:
         for (c, n), f in real.items():
@@ -1947,7 +1845,7 @@ class _Loop:
             self._calls(calls[:cut], index, k, BEFORE)
             for d in dos.get(k, ()):  # among the frame's instants, in the timeline's order
                 self.working.side, self.working.reader = _root_index(self.compiler, d), d._text()
-                self.builder.run_do(d)
+                self.builder.run_do(d, k, ("do", _root_index(self.compiler, d)))
             self._calls(calls[cut:], index, k, AFTER)
             self.builder.settle(k)
             for key, v in self.working.values.items():
@@ -2012,7 +1910,8 @@ class _Loop:
                                      "which a bake does not draw yet: the copies' writes reach the picture through "
                                      "the live rule, not built yet.")
             self.current = (run, k)
-            writes = self.builder.call(run.handle, steps, k)
+            writes = self.builder.call(run.handle, steps, k, ("run", index[id(run)], tuple(repr(g.key) for g in group),
+                                                             repr(at(c))))
             self._refuse_held(run, k)  # also where the call wrote nothing
             for key, (node, value) in writes.items():
                 fn = self.builder.origin(key)  # the updater whose step made the value

@@ -484,26 +484,23 @@ def test_a_step_that_makes_a_mobject_is_refused_and_its_remedy_builds(pld_ir, tm
     assert [ev.prop("x", "fill_opacity", k)[0] for k in range(6)] == [0.0, 0.0, 1.0, 1.0, 1.0, 1.0]
 
 
-def test_an_unseeded_generator_is_refused_and_a_seeded_one_builds(pld_ir, tmp_path):
-    d = dot("d")
+def test_an_unseeded_generator_in_a_step_builds_and_draws_the_same_each_build(pld_ir, tmp_path):
+    """A generator made in a step with no seed draws the bake's entropy stream (`entropy`): the
+    scene builds, its samples are the same in every build of it, and they move frame to frame."""
 
     def jitter(m, dt):
-        r = random.Random()
-        m.shift(C.RIGHT * r.random() * dt)
+        m.shift(C.RIGHT * random.Random().random() * dt + C.UP * np.random.default_rng().random() * dt)
 
-    d.add_updater(jitter)
-    s = scene(d, timeline=Sequential(Wait(0.3)))
-    with pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR") as e:
-        bake.record(s)
-    assert "makes a random.Random with no seed while it steps" in str(e.value)
+    def make():
+        d = dot("d")
+        d.add_updater(jitter)
+        return scene(d, timeline=Sequential(Wait(0.3)))
 
-    def seeded(m, dt):
-        r = random.Random(7)
-        m.shift(C.RIGHT * r.random() * dt)
-
-    d = dot("d")
-    d.add_updater(seeded)
-    s = scene(d, timeline=Sequential(Wait(0.3)))
+    first = bake.record(make())
+    assert bake.record(make()) == first
+    steps = [round(b[0] - a[0], 9) for t in first.tracks for a, b in zip(t.values, t.values[1:])]
+    assert len(set(steps)) > 2  # the draws differ frame to frame
+    s = make()
     baked(s)
     golden.Evaluated(pld_ir, s, tmp_path)
 
@@ -1041,10 +1038,13 @@ DETERMINISM = textwrap.dedent('''
 
     bake.seed_generators("scene:Determinism")  # as a builder run does before the script's first line
     own = random.Random(7)  # the author's own generator, seeded in the script
-    d, e = dot("d"), dot("e")
+    d, e, f = dot("d"), dot("e"), dot("f")
     d.add_updater(lambda m, dt: m.shift(C.RIGHT * random.random() * dt))  # the module's generator
     e.add_updater(lambda m, dt: m.shift(C.UP * own.random() * dt))
-    s = scene(d, e, timeline=Sequential(Wait(0.5)))
+    # generators made in the step with no seed: the bake's entropy stream serves their seeds
+    f.add_updater(lambda m, dt: m.shift(C.RIGHT * np.random.default_rng().random() * dt
+                                        + C.UP * random.Random().random() * dt))
+    s = scene(d, e, f, timeline=Sequential(Wait(0.5)))
     got = bake.record(s)
     bake.provide(s, got)
     wire = s.to_wire()
@@ -1056,8 +1056,9 @@ DETERMINISM = textwrap.dedent('''
 
 def test_a_bake_scene_builds_to_the_same_bytes_in_two_fresh_processes(pld_ir, tmp_path):
     """Two builder runs, each a fresh interpreter with the same PYTHONHASHSEED: a step that
-    draws from the module's generator (seeded from the scene's key) gives the same package
-    bytes, and the author's own seeded generator keeps its draws."""
+    draws from the module's generator (seeded from the scene's key) or from generators it makes
+    with no seed (the bake's entropy stream) gives the same package bytes, and the author's own
+    seeded generator keeps its draws."""
     import os
     from pathlib import Path
 

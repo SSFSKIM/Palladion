@@ -464,6 +464,17 @@ def test_the_line_calls_of_a_recursive_resume_follow_manims_order(pld_ir, monkey
     assert seen and seen[0] == [id(c), id(p), id(c)]
 
 
+def _same_each_build(make):
+    """`make()`'s scene, forced to bake, recorded twice: each builds, and their samples match."""
+    got = []
+    for _ in range(2):
+        s = make()
+        with bake.forced(s):
+            got.append(bake.record(s))
+    assert got[0] == got[1]
+    return got[0]
+
+
 # -- generators and copies -----------------------------------------------------------------------
 
 @pytest.mark.parametrize("make", [
@@ -473,32 +484,34 @@ def test_the_line_calls_of_a_recursive_resume_follow_manims_order(pld_ir, monkey
     lambda: functools.partial(np.random.default_rng, None),
     lambda: functools.partial(functools.partial(np.random.default_rng), seed=None),
 ], ids=["random-none", "random-bare", "numpy-kw-none", "numpy-none", "nested"])
-def test_a_partial_that_makes_an_unseeded_generator_is_refused(pld_ir, make):
+def test_a_partial_that_makes_an_unseeded_generator_builds_and_draws_the_same_each_build(pld_ir, make):
     rng = make()
 
     def jitter(m):
         g = rng()
-        m.set_x(0.0 * g.random())
+        m.set_x(0.1 * g.random())
 
-    d = dot("d")
-    d.add_updater(jitter)
-    s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
-        bake.record(s)
+    def scene_of():
+        d = dot("d")
+        d.add_updater(jitter)
+        return scene(d, timeline=Sequential(Wait(0.2)))
+
+    _same_each_build(scene_of)
 
 
 @pytest.mark.parametrize("call", [lambda: random.Random(x=None), lambda: np.random.default_rng(seed=None)],
                          ids=["random", "numpy"])
-def test_a_seed_keyword_that_is_none_is_refused(pld_ir, call):
+def test_a_seed_keyword_that_is_none_builds_and_draws_the_same_each_build(pld_ir, call):
     def jitter(m):
         g = call()
-        m.set_x(0.0 * g.random())
+        m.set_x(0.1 * g.random())
 
-    d = dot("d")
-    d.add_updater(jitter)
-    s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
-        bake.record(s)
+    def scene_of():
+        d = dot("d")
+        d.add_updater(jitter)
+        return scene(d, timeline=Sequential(Wait(0.2)))
+
+    _same_each_build(scene_of)
 
 
 @pytest.mark.parametrize("make", [
@@ -1004,16 +1017,17 @@ def test_two_resumes_around_an_instant_edit_keep_their_own_places(pld_ir, trace,
     lambda: functools.partial(random.Random, x=7)(x=None),
     lambda: functools.partial(np.random.default_rng, seed=7)(**{"seed": None}),
 ], ids=["numpy", "random", "spread"])
-def test_a_partials_seed_overridden_with_none_is_refused(pld_ir, make):
+def test_a_partials_seed_overridden_with_none_builds_and_draws_the_same_each_build(pld_ir, make):
     def jitter(m):
         g = make()
-        m.set_x(0.0 * g.random())
+        m.set_x(0.1 * g.random())
 
-    d = dot("d")
-    d.add_updater(jitter)
-    s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match="BAKE_UNSEEDED_GENERATOR"):
-        bake.record(s)
+    def scene_of():
+        d = dot("d")
+        d.add_updater(jitter)
+        return scene(d, timeline=Sequential(Wait(0.2)))
+
+    _same_each_build(scene_of)
 
 
 @pytest.mark.parametrize("make", [
@@ -1043,9 +1057,9 @@ def test_a_philox_made_with_a_key_is_seeded(pld_ir):
         baked(s)
 
 
-def test_a_seed_spread_from_a_dict_is_refused_as_unseen_and_the_named_seed_builds(pld_ir):
-    """A seed passed through `**` is not seen by the bake: refused with its facts, and the remedy,
-    a number as the seed where the step makes the generator, builds."""
+def test_a_seed_spread_from_a_dict_builds_as_the_named_seed_does(pld_ir):
+    """A seed passed through `**` is the generator's seed: the step draws what the same seed
+    named at the call draws."""
     kw = {"seed": 7}
 
     def spread(m):
@@ -1054,18 +1068,15 @@ def test_a_seed_spread_from_a_dict_is_refused_as_unseen_and_the_named_seed_build
     def named(m):
         m.set_x(0.1 * np.random.default_rng(7).random())
 
-    d = dot("d")
-    d.add_updater(spread)
-    s = scene(d, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s), pytest.raises(DiagnosticError, match=r"BAKE_UNSEEDED_GENERATOR.*does not see from its "
-                                                              r"arguments whether it gives a seed.*Fix: Give the "
-                                                              r"generator a number"):
-        bake.record(s)
-    e = dot("e")
-    e.add_updater(named)
-    s = scene(e, timeline=Sequential(Wait(0.2)))
-    with bake.forced(s):
-        baked(s)
+    def scene_of(step):
+        def make():
+            d = dot("d")
+            d.add_updater(step)
+            return scene(d, timeline=Sequential(Wait(0.2)))
+        return make
+
+    values = lambda got: [t.values for t in got.tracks]  # noqa: E731
+    assert values(_same_each_build(scene_of(spread))) == values(_same_each_build(scene_of(named)))
 
 
 # -- which updater of a handle's call wrote the value refused ---------------------------------------
