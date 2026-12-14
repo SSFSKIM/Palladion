@@ -1,6 +1,8 @@
 // Bounded pre-preparation demand trial, one pinned package and fixed preset
 // per run. Real descriptors, graph keys and CPU Tier 0, not a hardware sink.
 #include <algorithm>
+#include <chrono>
+#include <string_view>
 #include <cstring>
 #include <iostream>
 #include <numeric>
@@ -236,8 +238,57 @@ void run(const char* file,int steps,bool shuffled) {
   if((!shuffled && !d.hits) || changes<20 || c.positions!=int(order.size()) || c.descriptions>=c.positions/2 || c.builds>=oracle.counts.builds)
     throw std::runtime_error("did not skip work across the holds");
 }
+
+// Fresh process, no registry, scene or worker carried across openings.
+// The second demand repeats a value on the same worker, not a cache lookup.
+void cold(const char* file,int f,int steps) {
+  using Clock=std::chrono::steady_clock;
+  const auto ms=[](auto start,auto end){return std::chrono::duration<double,std::milli>(end-start).count();};
+  ir::Diagnostics d;
+  auto t0=Clock::now();
+  auto package=scene::OpenedScene::open_file(file,d);
+  auto opened=Clock::now();
+  if(!package || f<0 || f>=package->duration()) throw std::runtime_error("invalid package or frame");
+  graph::Registry r;
+  graph::register_today_kinds(r);
+  auto registry=r.freeze();
+  scene::Worker worker(package);
+  auto ready=Clock::now();
+  auto describe=[&]{
+    auto frame=worker.describe(f,steps,d);
+    if(!frame) throw std::runtime_error("description failed");
+    return frame;
+  };
+  auto key=[&](const auto& frame){
+    auto g=graph::build_today(*frame,*registry);
+    if(!g.graph) throw std::runtime_error(g.errors.front().to_string());
+    return graph::frame_key(*g.graph);
+  };
+  auto frame=describe();
+  auto described=Clock::now();
+  auto value=key(frame);
+  auto keyed=Clock::now();
+  auto again=describe();
+  auto described_again=Clock::now();
+  auto next=key(again);
+  auto end=Clock::now();
+  if(scene::to_snapshot(*again)!=scene::to_snapshot(*frame)) throw std::runtime_error("unstable frame");
+  const auto& st=package->stages();
+  std::cout<<"{\"position\":"<<f<<",\"steps\":"<<steps
+           <<",\"open\":"<<ms(t0,opened)<<",\"read\":"<<st.read_ms
+           <<",\"verify\":"<<st.verify_ms<<",\"create\":"<<st.create_ms<<",\"analysis\":"<<st.analysis_ms
+           <<",\"resident\":"<<st.resident_ms<<",\"records\":"<<st.records_ms
+           <<",\"setup\":"<<ms(opened,ready)<<",\"describe\":"<<ms(ready,described)
+           <<",\"graph\":"<<ms(described,keyed)<<",\"to_key\":"<<ms(t0,keyed)
+           <<",\"repeat_describe\":"<<ms(keyed,described_again)<<",\"repeat_graph\":"<<ms(described_again,end)
+           <<",\"key\":\""<<value.hex()<<"\",\"again_key\":\""<<next.hex()<<"\"}\n";
+}
 }
 int main(int argc,char** argv) try {
+  if(argc==5 && std::string_view(argv[1])=="--cold") {
+    cold(argv[2],std::stoi(argv[3]),std::stoi(argv[4]));
+    return 0;
+  }
   if(argc!=2) return 2;
   for(int steps:{1,8}) same_colour_new_ids(argv[1],steps);
   for(int steps:{1,8}) for(bool shuffled:{false,true}) run(argv[1],steps,shuffled);
