@@ -211,7 +211,7 @@ struct Completion {
     //    the staged copies at its head are not touched), or by onDone if none is ever submitted;
     //  - raised inside submit: that submission;
     //  - the device's verdict: that submission (Metal: the commit's feedback, MTL4CommitFeedback.error, per
-    //    commit:count:), or every outstanding one (Vulkan: a lost device, core Vulkan having no narrower report);
+    //    commit:count:);
     //  - raised with no recording or submission in scope (a validation message on a driver thread, a late callback):
     //    every submission outstanding when it is seen, and the next one if none is.
     uint32_t errors = 0;
@@ -219,6 +219,27 @@ struct Completion {
     // Completed, on a device with timestamps made with DeviceOptions::submissionTiming on; else zero.
     uint64_t gpuStartNs = 0, gpuEndNs = 0;
 };
+
+// A lost device ends the process. At the first detection of a loss, on the detecting thread, the layer writes one
+// reason line with a single unbuffered write to stderr and ends the process; no exit handler, static destructor or GPU
+// teardown runs, no callback is called and no lock of the layer's is taken on that path, and there is no hook (crash
+// only: what must be durable already is). The line:
+//   [gpu] device lost: <vulkan|metal|trace> <result name> (<domain>/<code>) serial <n|unknown>: <detail>
+// The detection sites, each with its death test (DeviceLoss.*, named after it, on the trace device and, where a loss
+// injects without undefined behaviour, on hardware):
+//  - a failed wait: the completion thread's wait for a submission fails (Vulkan: any result but success or timeout)
+//    (AFailedWaitEndsTheProcess);
+//  - a queue that refuses or fails a batch (Vulkan: any error of vkQueueSubmit2) (ARefusedBatchEndsTheProcess);
+//  - a device fault the driver reports outside a wait or a submission (ADeviceFaultEndsTheProcess);
+//  - the end-time observer's error (Vulkan: its wait fails) (AnObserverErrorEndsTheProcess);
+//  - Metal's loss errors: a commit's feedback, or a command buffer's error, of a loss class, from any commit of a
+//    submission split over several (AMetalLossErrorEndsTheProcess);
+//  - an exception out of a backend's submit (AThrowingSubmitEndsTheProcess): the fault may be the layer's, so it ends
+//    by SIGABRT after the line, for a dump.
+// Every other loss ends the process: _exit(kDeviceLostExit), no signal and no core file. A loss the list misses ends at
+// the stall watchdog (the backstop, not a design path). Metal's errors of other classes (Timeout among them) fail
+// their submission and lose nothing.
+inline constexpr int kDeviceLostExit = 86;  // outside sysexits (64-78) and the shell's 126 and up
 
 // Thrown by Device::wait for a serial that did not complete.
 struct SubmissionFailed : std::runtime_error {
@@ -1041,13 +1062,10 @@ public:
     // Blocks, and throws SubmissionFailed on Failed or Invalidated. For tests, tools and teardown; nothing that
     // produces frames calls it. Its return means `serial` and every earlier one are delivered: each onSegment hook and
     // each onDone they called has returned. Their onComplete callbacks run after waiters are woken, so wait does not
-    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns, a lost device's included: every submission outstanding
-    // on a lost device is delivered as Failed. An exception out of a backend's submit is a lost device: submit returns
-    // its serial, and it, every submission outstanding and every one made after are delivered Failed. On Vulkan any error of the device's queue, a refused submission
-    // included, is a lost device. On a lost device every submission from the loss on is delivered Failed, an admission
-    // answers never and a waiter for room is called at once, staging and stream memory are refused, and the memory and
-    // objects let go after the loss stay with the device until it is closed. The device holds what it answers with in
-    // fixed memory, so a long-lived device holds the same however many submissions it delivers:
+    // mean those have run (onComplete itself, or a waiter's own signal, says that). wait(mark()) always returns: a lost
+    // device ends the process (kDeviceLostExit) before anything could wait on it.
+    // The device holds what it answers with in fixed memory, so a long-lived device holds the same however many
+    // submissions it delivers:
     //  - a serial among the last 4096 delivered: its whole Completion;
     //  - an older one: Completed (no errors, no timestamps), unless it is one of the last 4096 failures, which keep
     //    their outcome, error count and first error;

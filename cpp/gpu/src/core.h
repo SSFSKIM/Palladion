@@ -317,10 +317,6 @@ struct SubmissionRec {
 
 class Core;
 
-// A backend's answer to a free (BackendImpl::free, unplaceTexture): what it was asked to free is held until teardown
-// (after a lost device, with no evidence that what it names has left the queue).
-constexpr Serial kHeldUntilTeardown = ~Serial(0);
-
 class BackendImpl {
 public:
     virtual ~BackendImpl() = default;
@@ -340,9 +336,8 @@ public:
     }
     // Called only by the core's reclaim step (or at shutdown), for memory no submission of the core's holds: the
     // backend keeps nothing back (the core's pools are the only ones). 0 when it is freed. Otherwise the backend still
-    // needs it and nothing was freed: the serial after whose delivery it may be asked again, or kHeldUntilTeardown
-    // (Vulkan: an image the head of a submission that does not hold it initialises, or memory under one; anything
-    // after a lost device, unless the timeline shows every submission it queued ended). Deciding and freeing are one
+    // needs it and nothing was freed: the serial after whose delivery it may be asked again (Vulkan: an image the head
+    // of a submission that does not hold it initialises, or memory under one). Deciding and freeing are one
     // step of the backend's, so no submission can come to name it in between.
     virtual Serial free(const Allocation&) = 0;
     // The end of a reclaim step: the frees take effect (Metal: the residency set's removals are committed, which a
@@ -385,8 +380,9 @@ public:
         RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
         DropSubmission,           // the trace device: the next submit returns without taking its submission (the
                                   // core's take check; not in testkit.h, a defect no real backend has)
-        ThrowSubmission,          // the trace device and Metal: the next submit throws before taking its submission,
-                                  // before any commit (a submit that throws is a lost device; not in testkit.h)
+        ThrowSubmission,          // the trace device, Metal and Vulkan: the next submit throws before taking its
+                                  // submission, before any commit (a submit that throws ends the process; not in
+                                  // testkit.h)
         ThrowSubmissionAfterCommit,  // Metal: the next submit throws after its commits, before their completion signal
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
     };
@@ -431,15 +427,9 @@ public:
     // Records and commits a submission; never blocks. Reports its end through Core::backendFinished. Called outside
     // the core's lock, by one submitter at a time and in serial order, concurrently with every other call of the
     // backend's (allocations, frees, lists recorded on other threads, recordUpload, the completion thread). Before it
-    // returns it has taken the submission, on every path (a lost device's included): it stores the serial in
+    // returns it has taken the submission, on every path that returns: it stores the serial in
     // lastSubmitted, on the calling thread, and the core checks that it did as submit returns.
     virtual void submit(const std::shared_ptr<const SubmissionRec>&) = 0;
-    // After submit threw (anything: a std::bad_alloc, an Objective-C exception), on the submitting thread, under the
-    // submitters' lock: the device is lost from here (gpu.h). The backend takes the submission if submit had not, as
-    // a submission made on a lost device, with what it truly did (given to the queue, committed, or not), and has its
-    // own completion path run its own loss routine, which fails it and everything outstanding (Core::backendLost)
-    // and every submission made after. It calls nothing of the core's: the submitters' lock is held.
-    virtual void submitThrew(const std::shared_ptr<const SubmissionRec>&, const std::string& what) = 0;
     // Under SyncMode::Oracle, after submit: returns once the submission has ended (Core::backendFinished called).
     virtual void drain(Serial) = 0;
     virtual std::shared_ptr<Pipeline> computePipeline(const ComputePipelineDesc&, std::string& error) = 0;
@@ -485,8 +475,6 @@ public:
     // call per completion, so a completion takes the device's lock once.
     virtual void backendFinished(Serial, bool failed, const std::string& what, uint64_t gpuStartNs = 0,
                                  uint64_t gpuEndNs = 0, uint64_t hostEndNs = 0) = 0;
-    // The device is lost: every outstanding submission fails (Vulkan's lost device).
-    virtual void backendLost(const std::string& what) = 0;
     // A backend or validation error: counted against the submission this thread is making, else the recording whose
     // list this thread is recording, else every outstanding submission (and the next one if none is).
     virtual void raise(const std::string& what) = 0;

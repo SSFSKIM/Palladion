@@ -4,7 +4,7 @@
 // Each world is a few graph templates, a few handles and an alphabet of the public life-cycle operations: record (a
 // graph whole, or its lists left to the alphabet), begin a list, end a list, open a pass against its declaration,
 // submit (the next segment, one out of order, two recordings' in one submission, a recording's next two), complete the oldest submission
-// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), lose the device, drop, release the caller's last handle, release the frame, release or resize a product, and the
+// cleanly or failed or with its owner's rejection of a segment (SegmentEvent::reject), drop, release the caller's last handle, release the frame, release or resize a product, and the
 // reclaim step. Every sequence of the alphabet up to the world's depth is replayed from a new trace device, so the
 // enumeration is sound by construction (no state digest prunes it). Each operation's outcome (accepted, or refused
 // and by what name) and the counts it changes are predicted by the model below, written from gpu.h's sentences; the
@@ -64,13 +64,12 @@ enum class K : uint8_t {
     Resize,          // a: product: component 0 to the same size (new memory)
     ReleaseProduct,  // a: product: the owner's handle
     Reject,          // the oldest pending submission, cleanly, its first Completed segment rejected in its onSegment hook
-    Lose,            // the device is lost (TraceDevice::lose), once
     CompleteByMark,  // the oldest pending submission, cleanly, delivered by mark() while its completing thread waits in
                      // the gap before its own delivery (Core::ParkPoint::Finished): a second deliverer
 };
 const char* kName[] = {"record", "begin", "end", "open-wrong", "submit", "submit-skip", "submit-pair", "submit-both", "complete",
                        "fail", "drop", "release", "release-frame", "reclaim", "resize", "release-product",
-                       "reject", "lose", "complete-by-mark"};
+                       "reject", "complete-by-mark"};
 
 struct Op {
     K k;
@@ -343,13 +342,12 @@ World mixedWorld(sc::Api api) {
         b.compute({{c, W, kStageCompute}});
         w.graphs.push_back(makeGraph("produce+overwrite", b, {{0, 0}}));
     }
-    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject, K::Lose};
+    w.alphabet = {K::Record, K::Submit, K::SubmitPair, K::Drop, K::Complete, K::Fail, K::Reject};
     w.depth = 6;
     w.mustReach = {"a segment accepted as already Invalidated",
                    "a submission of empty segments alone (on the device with no lists)",
                    "a reader of a producer emptied at an earlier submit, submitted alone: empty",
-                   "a segment its owner rejected", "a device lost with submissions outstanding"};
-    // "a submission of empty segments alone outstanding when the device was lost" is reached from depth 7.
+                   "a segment its owner rejected"};
     return w;
 }
 
@@ -466,7 +464,6 @@ struct MRec {
     std::vector<uint8_t> empty;       // per segment: accepted as already Invalidated (runs nothing)
     std::vector<uint8_t> wouldFire;   // per segment: the comparison run's reads
     std::vector<uint8_t> rejected;    // per segment: its owner rejected it in its onSegment hook
-    std::vector<uint8_t> lost;        // per segment: outstanding on the device when it was lost (its record went)
     int onDone = 0;
     bool stateAdopted = false;
     std::vector<uint8_t> begun, ended;
@@ -567,8 +564,7 @@ public:
     std::vector<Op> candidates() const {
         std::vector<Op> c;
         auto has = [&](K k) { return w_.alphabet.count(k) != 0; };
-        // A lost device admits nothing (gpu.h, Device::wait): a frame per recording ends recording at the loss.
-        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings && !(lost_ && w_.frames != Frames::Shared))
+        if (has(K::Record) && int(mr_.size()) < w_.maxRecordings)
             for (size_t g = 0; g < w_.graphs.size(); ++g) {
                 const GraphT& t = w_.graphs[g];
                 bool ok = true;
@@ -609,7 +605,6 @@ public:
             if (has(K::Reject)) c.push_back({K::Reject});
             if (has(K::CompleteByMark)) c.push_back({K::CompleteByMark});
         }
-        if (has(K::Lose) && !lost_) c.push_back({K::Lose});
         if (has(K::ReleaseFrame))
             for (size_t f = 0; f < mf_.size(); ++f)
                 if (!mf_[f].released) c.push_back({K::ReleaseFrame, int(f)});
@@ -632,7 +627,6 @@ public:
             case K::Complete:
             case K::Fail:
             case K::Reject:
-            case K::Lose:
             case K::CompleteByMark:
             case K::Reclaim: return s;
             case K::ReleaseFrame: return s + "(" + std::to_string(o.a) + ")";
@@ -668,7 +662,6 @@ public:
             case K::Fail: complete(true); break;
             case K::Reject: complete(false, true); break;
             case K::CompleteByMark: complete(false, false, true); break;
-            case K::Lose: lose(); break;
             case K::Drop: drop(o.a, false); break;
             case K::Release: drop(o.a, true); break;
             case K::ReleaseFrame: {  // the handle is kept: a record on a released frame is generated
@@ -766,10 +759,8 @@ public:
             if (b[i]->used() != used0_[i])
                 return disagree("after the wind-down, budget " + b[i]->name() + " uses " + std::to_string(b[i]->used()) +
                                 " bytes, " + std::to_string(used0_[i]) + " before");
-        // After a loss what is let go stays with the device until it closes (checkState), so the opening's count is
-        // not reached.
         const uint64_t live = t.liveAllocations() - t.framePool().idleChunks;
-        if (!lost_ && live != live0_)
+        if (live != live0_)
             return disagree("after the wind-down, " + std::to_string(live) +
                             " allocations alive beside the frame pool's idle chunks, " + std::to_string(live0_) +
                             " when the device opened");
@@ -932,7 +923,6 @@ private:
         m.empty.assign(t.segs, 0);
         m.wouldFire.assign(t.segs, 0);
         m.rejected.assign(t.segs, 0);
-        m.lost.assign(t.segs, 0);
         m.begun.assign(t.g.lists.size(), 0);
         m.ended.assign(t.g.lists.size(), 0);
         m.bound.assign(mp_.size(), {PS::Empty, -1, 0});
@@ -946,8 +936,6 @@ private:
         std::string why;
         // gpu.h, Device::record: "a Recording already Refused ..., a frame already released among them".
         if (w_.frames == Frames::Shared && mf_[fi].released) reasons.push_back({"a released frame", ""});
-        // gpu.h, Device::wait, property (b): the start of a recording on a lost device answers lost.
-        if (lost_) reasons.push_back({"a lost device", "lost"});
         if (t.carries) {
             const MKept& k = mf_[fi].kept;
             // gpu.h, Bindings: "a carried slot's key is one the frame's previous recording left kept (a failure, a
@@ -1384,8 +1372,6 @@ private:
     }
 
     void complete(bool fail, bool reject = false, bool byMark = false) {
-        // trace.h, TraceDevice::lose: what is submitted after the loss fails (one error each, as a device's verdict).
-        if (lost_) fail = true;
         const MSub sub = mpending_.front();
         mpending_.pop_front();
         rejectArmed_ = reject;
@@ -1419,27 +1405,6 @@ private:
         // gpu.h, trace.h: a failed completion is "counted as one error against it".
         if (fail) ++errors_;
         deliver(sub, fail, reject);
-        deliverDone();
-    }
-    // gpu.h, Completion::errors: the device's verdict on "every outstanding one (Vulkan: a lost device ...)", counted
-    // as one error; Device::wait: "every submission outstanding on a lost device is delivered as Failed", one of empty
-    // segments alone among them (Outcome: Failed over Invalidated).
-    void lose() {
-        lost_ = true;
-        std::vector<MSub> gone(mpending_.begin(), mpending_.end());
-        mpending_.clear();
-        rejectArmed_ = false;
-        h_->noteSubmissions();  // the checker's program ends at the first submission the loss took
-        h_->trace().lose("VK_ERROR_DEVICE_LOST");
-        ++errors_;
-        for (const MSub& sub : gone) {
-            if (!sub.allEmpty)
-                for (const SegRef& ref : sub.refs)
-                    if (!mr_[ref.rec].empty[ref.seg]) mr_[ref.rec].lost[ref.seg] = 1;
-            if (sub.allEmpty) reached("a submission of empty segments alone outstanding when the device was lost");
-            deliver(sub, true);
-        }
-        if (!gone.empty()) reached("a device lost with submissions outstanding");
         deliverDone();
     }
     void deliver(const MSub& sub, bool fail, bool reject = false) {
@@ -1566,8 +1531,7 @@ private:
         }
     }
     // The lists of submitted segments the device's records hold: an empty segment's are held by the core until its
-    // delivery (`undelivered`), never by the device. A lost segment's are kept with the rest of what the loss took
-    // until the device closes (gpu.h, Device::wait).
+    // delivery (`undelivered`), never by the device.
     uint64_t submittedLists(bool undelivered = false) const {
         uint64_t n = 0;
         for (const MRec& m : mr_) {
@@ -1587,9 +1551,7 @@ private:
             Budget* b = budgets[i];
             b->whenRoom(b->roomEpoch(), [this, b, i]() {
                 waiting_[i] = false;
-                // A waiter woken by a loss (gpu.h, Device::wait: on the first loss every waiter is woken) runs where no
-                // memory came back: nothing after a loss is given back, so there is no list to outlive.
-                if (!lost_) hookCheck("in a room waiter of budget " + b->name());
+                hookCheck("in a room waiter of budget " + b->name());
             });
         }
     }
@@ -1607,11 +1569,6 @@ private:
         if (t.lifetimeViolations() != 0) return disagree("lifetime violation: " + t.lastLifetimeViolation());
         if (t.badFrees() != 0) return disagree("the core freed an allocation that was not alive");
         if (detail::budgetUnderruns(h_->d()) != 0) return disagree("a budget was credited past what it had charged");
-        // gpu.h, Device::wait, property (a): after a loss nothing native is destroyed until the device closes. K::Lose
-        // is offered at every step of every world, so the loss lands at each point of each sequence.
-        if (t.destroysAfterLoss() != 0)
-            return disagree("after the loss " + std::to_string(t.destroysAfterLoss()) +
-                            " native object(s) were destroyed before the device closed");
         const size_t realPending = mpending_.size();
         if (t.pending().size() != realPending)
             return disagree(std::to_string(t.pending().size()) + " submissions pending on the device, the model has " +
@@ -1776,7 +1733,6 @@ private:
     bool closing_ = false;
     bool dying_ = false, waiting_[2] = {false, false};
     bool rejectArmed_ = false;  // K::Reject: the next Completed segment's hook rejects it
-    bool lost_ = false;         // K::Lose: the device was lost
     bool inSubmit_ = false;     // inside Device::submit: no hook runs there under Derived
     // K::CompleteByMark: mark() on this thread is delivering; a hook seen elsewhere meanwhile is a delivery the held
     // completer made.

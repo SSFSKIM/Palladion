@@ -1,5 +1,7 @@
 #include "watchdog.h"
 
+#include "palladion/gpu/gpu.h"  // kDeviceLostExit
+
 #include <dirent.h>
 #include <fcntl.h>
 #include <signal.h>
@@ -213,6 +215,40 @@ void stallAbort(const char* format, ...) {
     const int n = std::vsnprintf(text, sizeof text, format, args);
     va_end(args);
     if (n > 0) watchdogWrite(text, std::min<size_t>(size_t(n), sizeof text - 1));
+    raiseAbort();
+}
+
+namespace {
+// The loss's reason line (deviceLost), built in a fixed stack buffer and written once.
+void writeLossLine(const char* backend, const char* result, const char* domain, long code, uint64_t serial,
+                   const char* detail) {
+    char text[1024];
+    char at[32];
+    if (serial) std::snprintf(at, sizeof at, "%llu", (unsigned long long)serial);
+    else std::snprintf(at, sizeof at, "unknown");
+    const int n = std::snprintf(text, sizeof text, "[gpu] device lost: %s %s (%s/%ld) serial %s: %s\n", backend, result,
+                                domain, code, at, detail ? detail : "");
+    if (n > 0) {
+        size_t len = std::min<size_t>(size_t(n), sizeof text - 1);
+        text[len - 1] = '\n';  // one line, also when cut short
+        watchdogWrite(text, len);
+    }
+}
+}  // namespace
+
+void deviceLost(const char* backend, const char* result, const char* domain, long code, uint64_t serial,
+                const char* detail) {
+    writeLossLine(backend, result, domain, code, serial, detail);
+    _exit(kDeviceLostExit);
+}
+
+void deviceLostByFault(const char* backend, const char* result, const char* domain, long code, uint64_t serial,
+                       const char* detail) {
+    writeLossLine(backend, result, domain, code, serial, detail);
+    raiseAbort();
+}
+
+void raiseAbort() {
     // Not std::abort(): an abort may flush stdio (POSIX allows it, and macOS's does), and a flush can wait on a stream's
     // lock another thread holds, on the one path that must always end the process. SIGABRT's default action, raised
     // here with nothing blocking or catching it, ends it as abort() would (status 134, an abort's crash report, which
@@ -225,6 +261,7 @@ void stallAbort(const char* format, ...) {
     std::raise(SIGABRT);
     _exit(134);  // not reached: the signal's default action ends the process
 }
+
 
 void watchdogWrite(const char* text, size_t n) {
     // Written only where the write cannot wait on a reader: a regular file, or anything else once fd 2 is made

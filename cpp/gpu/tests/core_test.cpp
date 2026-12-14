@@ -3294,50 +3294,7 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
     EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
-// An exception out of the backend's submit is a lost device (gpu.h, wait): nothing escapes submit, which returns the
-// serial, and the loss is published at the throw: a waiter for room is woken and an admission made before any
-// completion answers never. A submission that completed before keeps its outcome; the one outstanding and the thrown
-// one are delivered Failed, in serial order, the thrown one naming the throw; a wait on the thrown serial ends with its
-// failure, and a mark made after returns.
-TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
-    Fixture f;
-    Builder b;
-    b.compute({{b.scratch(), W, kStageCompute}});
-    const PassGraph g = b.build();
-    const Serial done = f.submitAll(f.record(f.admit(), g));
-    f.t->completeAll();
-    const Serial outstanding = f.submitAll(f.record(f.admit(), g));
-    auto r = f.record(f.admit(), g);
-    bool woken = false;  // on a budget nothing here gives room back to: only the loss wakes it
-    f.d().derivedBudget().whenRoom(f.d().derivedBudget().roomEpoch(), [&] { woken = true; });
-    ASSERT_FALSE(woken);
-    ASSERT_TRUE(detail::backendOf(f.d()).armNext(detail::BackendImpl::Hook::ThrowSubmission));
-    Serial thrown = 0;
-    ASSERT_NO_THROW(thrown = f.submitAll(r));
-    ASSERT_EQ(thrown, outstanding + 1);
-    EXPECT_EQ(f.t->pending(), (std::vector<Serial>{outstanding, thrown}));
-    EXPECT_TRUE(woken) << "a waiter for room registered before the throw was left waiting";
-    const Admission late = f.d().admit(f.d().frameBudget(), f.d().need(g));
-    EXPECT_TRUE(late.never && !late.frame) << "an admission after the throw: " << late.what;
-    EXPECT_EQ(late.what, "the device was lost");
-    std::vector<std::pair<Serial, Outcome>> got;
-    std::string what;
-    for (Serial x : {done, outstanding, thrown})
-        f.d().onComplete(x, [&](const Completion& c) {
-            got.push_back({c.serial, c.outcome});
-            if (c.serial == thrown) what = c.what;
-        });
-    f.t->completeAll();
-    EXPECT_EQ(got, (std::vector<std::pair<Serial, Outcome>>{
-                       {done, Outcome::Completed}, {outstanding, Outcome::Failed}, {thrown, Outcome::Failed}}));
-    EXPECT_NE(what.find("submit threw (the trace device's submit threw (testing: ThrowSubmission))"), std::string::npos)
-        << what;
-    EXPECT_EQ(f.d().errorCount(), 2u) << "the throw, counted against its submission, and the loss";
-    EXPECT_THROW(f.d().wait(thrown), SubmissionFailed);
-    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
-}
-
-TEST(Errors, TheDevicesVerdictAndALostDevice) {
+TEST(Errors, TheDevicesVerdictFailsItsOwnSubmissionAlone) {
     Fixture f;
     Builder b;
     const uint32_t s = b.scratch();
@@ -3348,121 +3305,68 @@ TEST(Errors, TheDevicesVerdictAndALostDevice) {
     std::vector<Outcome> got;
     for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
     f.t->complete(serials[0], true, "MTL4CommitFeedback.error");
-    f.t->lose("VK_ERROR_DEVICE_LOST");
-    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
-    EXPECT_EQ(f.d().errorCount(), 2u);
-}
-
-// A lost device fails what was outstanding, and keeps the native lists those submissions held until it closes (gpu.h,
-// Device::wait: nothing let go after a loss goes before the close); at the close they go with no lock of the backend's
-// held (a list's destructor takes it: under the lock this hangs or aborts). A wait on a mark made after the loss
-// returns. Before the loss rule this case asserted the lists went at the loss itself.
-TEST(Errors, ALostDeviceKeepsTheNativeListsOfWhatWasOutstandingUntilItClosesAndDropsThemOutsideItsOwnLock) {
-    Fixture f;
-    Builder b;
-    b.compute({{b.scratch(), W, kStageCompute}});
-    b.compute({{b.scratch(), W, kStageCompute}});
-    const PassGraph g = b.build();
-    std::vector<Serial> serials;
-    for (int i = 0; i < 3; ++i) serials.push_back(f.submitAll(f.record(f.admit(), g)));  // only the submissions hold
-    const uint64_t held = f.t->nativeListsAlive();
-    ASSERT_GT(held, 0u) << "nothing native is held: the case is vacuous";
-    std::vector<Outcome> got;
-    for (Serial x : serials) f.d().onComplete(x, [&](const Completion& c) { got.push_back(c.outcome); });
-    f.t->lose("VK_ERROR_DEVICE_LOST");
-    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Failed, Outcome::Failed}));
-    EXPECT_EQ(f.t->nativeListsAlive(), held) << "a lost submission's native lists went before the device closed";
-    EXPECT_TRUE(f.t->submitted().empty());
-    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
-    for (Serial x : serials) EXPECT_THROW(f.d().wait(x), SubmissionFailed);
-}
-
-// Property (b) of the loss rule (gpu.h, Device::wait): after a loss nothing is lent and no work starts. Every public
-// entry that hands out memory or begins work answers lost: an admission (never), a wait for room (called at once),
-// stage (no bytes), stream (none), a resident range, a texture and a product (refused), the start of a recording on a
-// frame admitted before the loss (refused), and a submission (delivered failed, never run). And property (a): what is
-// let go after the loss is parked, not destroyed, until the close.
-TEST(Errors, AfterALossEveryEntryThatLendsOrStartsWorkAnswersLost) {
-    Fixture f;
-    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "let go");
-    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
-    auto range = f.d().allocate(f.d().residentBudget(), 4 * KiB, "range");
-    ASSERT_NE(range->state(), RangeState::Refused);
-    auto fr = f.admit(8 * KiB, 4 * KiB);
-    ASSERT_TRUE(fr);
-    ASSERT_FALSE(fr->stream(0, 256).empty()) << "no stream memory before the loss: the case is vacuous";
-    Builder b;
-    b.compute({{b.scratch(), W, kStageCompute}});
-    const PassGraph g = b.build();
-    auto before = f.record(fr, g);  // recorded before the loss, submitted after it
-    f.t->lose("VK_ERROR_DEVICE_LOST");
-    auto lostAnswer = [](const std::string& what) { return what.find("lost") != std::string::npos; };
-    Reservation r;
-    r.scratch = 8 * KiB;
-    const Admission a = f.d().admit(f.d().frameBudget(), r);
-    EXPECT_FALSE(a.frame);
-    EXPECT_TRUE(a.never) << "an admission waited on a lost device: " << a.what;
-    EXPECT_TRUE(lostAnswer(a.what)) << a.what;
-    bool called = false;
-    f.d().frameBudget().whenRoom(f.d().frameBudget().roomEpoch(), [&] { called = true; });
-    EXPECT_TRUE(called) << "a waiter for room on a lost device was not called at once";
-    auto staged = f.d().stage(range);
-    EXPECT_TRUE(staged->bytes().empty()) << "a lost device staged bytes";
-    EXPECT_TRUE(fr->stream(1, 256).empty()) << "a lost device gave stream memory";
-    auto range2 = f.d().allocate(f.d().residentBudget(), 4 * KiB, "after");
-    EXPECT_EQ(range2->state(), RangeState::Refused) << "a lost device made a resident range";
-    EXPECT_TRUE(lostAnswer(range2->refusal())) << range2->refusal();
-    auto tex2 = f.d().allocateTexture(f.d().residentBudget(), {Format::RGBA8Unorm, 16, 16, 1, 1, 1, kTexSampled}, "after");
-    EXPECT_EQ(tex2->state(), RangeState::Refused) << "a lost device made a texture";
-    auto p2 = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 4 * KiB, {}, "component"}}, "after");
-    EXPECT_EQ(p2->state(), ProductState::Refused) << "a lost device made a product";
-    EXPECT_TRUE(lostAnswer(p2->refusal())) << p2->refusal();
-    auto late = f.d().record(fr, g);
-    EXPECT_EQ(late->state(), RecordingState::Refused) << "a recording started on a lost device";
-    EXPECT_TRUE(lostAnswer(late->refusal())) << late->refusal();
-    const Serial sub = f.submitAll(before);
-    ASSERT_NE(sub, 0u);
-    Completion done;
-    f.d().onComplete(sub, [&](const Completion& c) { done = c; });
     f.t->completeAll();
-    EXPECT_EQ(done.outcome, Outcome::Failed) << "a submission after the loss was not delivered failed";
-    // (a): let go after the loss, parked until the close.
-    const uint64_t live = f.t->liveBytes();
-    std::weak_ptr<ResidentRange> rangeHeld = range;
-    const uint64_t retiredBefore = detail::coreOf(f.d()).reclaimStats().retired;
-    staged.reset();  // first: a staging holds its range
-    range.reset();
-    EXPECT_TRUE(rangeHeld.expired()) << "something still holds the range: its retirement is not exercised";
-    EXPECT_GT(detail::coreOf(f.d()).reclaimStats().retired, retiredBefore) << "the range's memory was not parked";
-    p.reset(), p2.reset(), range2.reset(), tex2.reset(), late.reset(), before.reset();
-    fr->release();
-    fr.reset();
-    ASSERT_TRUE(f.d().reclaim());
-    EXPECT_EQ(f.t->liveBytes(), live) << "memory let go after the loss was freed before the close";
-    EXPECT_EQ(f.t->destroysAfterLoss(), 0u) << "a native object was destroyed between the loss and the close";
+    EXPECT_EQ(got, (std::vector<Outcome>{Outcome::Failed, Outcome::Completed, Outcome::Completed}));
+    EXPECT_EQ(f.d().errorCount(), 1u);
 }
 
-// Property (b) across an unlock: an admission whose new chunk is made outside the lock (parked there) while the
-// device is lost answers lost when it resumes; the chunk made for it is not lent.
-TEST(Errors, AnAdmissionGrowingThePoolAcrossALossAnswersLost) {
+// A lost device ends the process (gpu.h, kDeviceLostExit). A device fault the driver reports outside a wait or a
+// submission (the trace device's lose): one reason line, serial unknown, then _exit(86), with submissions outstanding
+// and a waiter registered, neither of which is called.
+void faultWithWorkOutstanding() {
     Fixture f;
-    auto& core = detail::coreOf(f.d());
-    core.armPark(detail::Core::ParkPoint::Growth);
-    Admission got;
-    std::thread admitter([&] {
-        Reservation r;
-        r.scratch = 8 * KiB;
-        got = f.d().admit(f.d().frameBudget(), r);
-    });
-    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
-    if (parked) f.t->lose("VK_ERROR_DEVICE_LOST");
-    core.releasePark(detail::Core::ParkPoint::Growth);
-    admitter.join();
-    ASSERT_TRUE(parked) << "the admission did not grow the pool";
-    EXPECT_FALSE(got.frame) << "a lost device lent a frame";
-    if (got.frame) got.frame->release();
-    EXPECT_TRUE(got.never) << got.what;
-    EXPECT_NE(got.what.find("lost"), std::string::npos) << got.what;
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    const Serial s = f.submitAll(f.record(f.admit(), g));
+    f.d().onComplete(s, [](const Completion&) { std::fprintf(stderr, "a callback ran on the way out\n"); });
+    f.t->lose("the driver reported VK_ERROR_DEVICE_LOST");
+}
+TEST(DeviceLoss, ADeviceFaultEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(faultWithWorkOutstanding(), ::testing::ExitedWithCode(kDeviceLostExit),
+                "\\[gpu\\] device lost: trace DeviceFault \\(trace/0\\) serial unknown: the driver reported "
+                "VK_ERROR_DEVICE_LOST");
+}
+
+// The other sites on the trace device: an armed failed wait as the submission completes (its serial in the line), a
+// refused batch at submit, and the observer's error with nothing outstanding. Hardware arms them too
+// (battery/errors_test.cpp, DeviceLoss).
+void armedLoss(detail::BackendImpl::Hook h) {
+    Fixture f;
+    ASSERT_TRUE(detail::backendOf(f.d()).armNext(h));
+    if (h == detail::BackendImpl::Hook::LoseObservedEnd) std::this_thread::sleep_for(std::chrono::seconds(10));
+    Builder b;
+    b.compute({{b.scratch(), W, kStageCompute}});
+    const PassGraph g = b.build();
+    f.submitAll(f.record(f.admit(), g));
+    f.t->completeAll();
+}
+TEST(DeviceLoss, AFailedWaitEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::LoseDevice), ::testing::ExitedWithCode(kDeviceLostExit),
+                "\\[gpu\\] device lost: trace LoseDevice \\(trace/0\\) serial [0-9]+: the completion's wait failed");
+    EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::LoseDeviceUnknownResult),
+                ::testing::ExitedWithCode(kDeviceLostExit), "device lost: trace LoseDeviceUnknownResult .* serial [0-9]+: ");
+}
+TEST(DeviceLoss, ARefusedBatchEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::RefuseSubmission), ::testing::ExitedWithCode(kDeviceLostExit),
+                "\\[gpu\\] device lost: trace RefuseSubmission \\(trace/0\\) serial [0-9]+: the queue refused");
+}
+TEST(DeviceLoss, AnObserverErrorEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::LoseObservedEnd), ::testing::ExitedWithCode(kDeviceLostExit),
+                "\\[gpu\\] device lost: trace LoseObservedEnd \\(trace/0\\) serial unknown: the end-time");
+}
+
+// An exception out of a backend's submit: the fault may be the layer's own, so the process ends by SIGABRT after the
+// line (stallAbort's form), for a dump; the submission's serial is in it, and the exception's text is the detail.
+TEST(DeviceLoss, AThrowingSubmitEndsTheProcess) {
+    GTEST_FLAG_SET(death_test_style, "threadsafe");
+    EXPECT_EXIT(armedLoss(detail::BackendImpl::Hook::ThrowSubmission), ::testing::KilledBySignal(SIGABRT),
+                "\\[gpu\\] device lost: trace SubmitThrew \\(exception/0\\) serial [0-9]+: the trace device's submit "
+                "threw \\(testing: ThrowSubmission\\)");
 }
 
 // A validation message raised as the device closes, after the core has gone (vkDestroyDevice's own findings), reaches
@@ -3479,27 +3383,6 @@ TEST(Errors, AMessageRaisedAsTheDeviceClosesReachesNoCore) {
     }
     EXPECT_EQ(seen->reachedCore, 0u);
     EXPECT_EQ(seen->routedAway, 1u);
-}
-
-// A submission that reaches the backend after it learned of the loss is failed, never run: the backend records the loss
-// under its own lock as it learns of it, and fails what arrives after. Its waiters are told, and wait(mark()) returns.
-TEST(Errors, ASubmissionArrivingAfterALossIsFailedNeverRun) {
-    Fixture f;
-    Builder b;
-    b.compute({{b.scratch(), W, kStageCompute}});
-    const PassGraph g = b.build();
-    f.submitAll(f.record(f.admit(), g));
-    auto late = f.record(f.admit(), g);  // admitted before the loss: a lost device admits nothing
-    f.t->lose("VK_ERROR_DEVICE_LOST");
-    const Serial after = f.submitAll(late);
-    ASSERT_NE(after, 0u);
-    Outcome seen = Outcome::Completed;
-    std::string what;
-    f.d().onComplete(after, [&](const Completion& c) { seen = c.outcome, what = c.what; });
-    f.t->completeAll();
-    EXPECT_EQ(seen, Outcome::Failed) << "a submission made after the loss ran on a lost device";
-    EXPECT_NE(what.find("VK_ERROR_DEVICE_LOST"), std::string::npos) << what;
-    EXPECT_NO_THROW(f.d().wait(f.d().mark()));
 }
 
 // A fault the device reports while the pump is inside a segment's hook (a validation message with nothing in scope,
@@ -4283,6 +4166,27 @@ void admitBesideAGrowth(bool refuseTheGrowth) {
 TEST(FramePool, AnAdmissionBesideAGrowthWaitsAndIsCalledAsTheGrownFrameGoes) { admitBesideAGrowth(false); }
 TEST(FramePool, AnAdmissionBesideARefusedGrowthIsCalledAsTheGrowthIsRefused) { admitBesideAGrowth(true); }
 
+// A refused growth calls only the waiters told to wait beside it, never the grower itself: the grower's answer keeps
+// admitOnce's epoch, so a call from its own refusal would come at once, and its retry would be refused and call it
+// again. With a frame holding memory (room that can come back), the refused grower waits and is called as that frame
+// goes.
+TEST(FramePool, ARefusedGrowthDoesNotCallItsOwnWaiterAtOnce) {
+    Fixture f;
+    auto held = f.admit(8 * KiB);
+    ASSERT_TRUE(held);
+    f.t->capMemory(f.t->liveBytes());
+    Reservation r;
+    r.scratch = 32 * KiB;
+    const Admission a = f.d().admit(f.d().frameBudget(), r);
+    ASSERT_FALSE(a.frame);
+    ASSERT_FALSE(a.never) << a.what;
+    int calls = 0;
+    f.d().frameBudget().whenRoom(a.roomEpoch, [&] { ++calls; });
+    EXPECT_EQ(calls, 0) << "the refused grower's own refusal called its waiter";
+    held->release();
+    EXPECT_EQ(calls, 1) << "the frame holding memory went, and the waiter was not called";
+}
+
 TEST(FramePool, AChunkAboveOneMiBIsRoundedToItsSizeClassAndTheBudgetChargesIt) {
     using detail::framepool::chunkSize;
     EXPECT_EQ(chunkSize(1), 256u);
@@ -4526,41 +4430,35 @@ TEST(FramePool, MemoryTheBackendStillHoldsIsMemoryThatCanComeBack) {
     if (a.frame) a.frame->release();
 }
 
-// A waiter for room registered before a loss is called at the loss: nothing it waits for can come back (what is let
-// go after a loss is parked until the close), and the root it waits on may get no credit from the loss at all (here the
-// derived budget's free is held by the backend, and the failed frame credits only the frame budget). Its retry is
-// answered never.
-TEST(FramePool, AWaiterForRoomRegisteredBeforeALossIsCalledAtTheLoss) {
-    DeviceOptions o;
-    o.budgets.frame = 64 * MiB, o.budgets.resident = 64 * MiB, o.budgets.derived = 64 * MiB;
-    Fixture f(DeviceClass::VulkanCore, o);
-    auto p = f.d().product(f.d().derivedBudget(), {{SlotKind::Bytes, 2 * MiB, {}, "component"}}, "held");
-    ASSERT_EQ(p->state(), ProductState::Empty) << p->refusal();
-    Builder b;
-    b.compute({{b.scratch(), W, kStageCompute}});
-    const PassGraph g = b.build();
-    auto fr = f.admit();
-    const Serial s = f.submitAll(f.record(fr, g));
-    ASSERT_NE(s, 0u);
-    fr->release();
-    f.t->holdFrees(s);
-    p.reset();
-    ASSERT_TRUE(f.d().reclaim());  // the backend holds it until s is delivered
-    f.t->capMemory(f.t->liveBytes());
-    Budget& derived = f.d().derivedBudget();
-    Reservation want;
-    want.scratch = 1 * MiB;
-    const Admission a = f.d().admit(derived, want);
-    ASSERT_FALSE(a.frame);
-    ASSERT_FALSE(a.never) << a.what;
+// An admission whose new chunk the device refuses, while room came back meanwhile (a frame released as the chunk was
+// asked for outside the lock), answers wait with the epoch it was decided at, not never: its waiter is called at once.
+TEST(FramePool, RoomThatCameBackWhileAChunkWasRefusedIsNotMissed) {
+    Fixture f;
+    auto& core = detail::coreOf(f.d());
+    auto fr = f.admit(8 * KiB);
+    ASSERT_TRUE(fr);
+    core.armPark(detail::Core::ParkPoint::Growth);
+    Admission got;
+    std::thread admitter([&] {
+        Reservation r;
+        r.scratch = 16 * KiB;  // no chunk of this size: the pool grows, outside the lock
+        got = f.d().admit(f.d().frameBudget(), r);
+    });
+    const bool parked = core.waitParked(detail::Core::ParkPoint::Growth, 5000);
+    if (parked) {
+        f.t->refuseAllocationsAfter(0);
+        fr->release();  // room comes back while the growth is outside the lock
+        fr.reset();
+    }
+    core.releasePark(detail::Core::ParkPoint::Growth);
+    admitter.join();
+    ASSERT_TRUE(parked) << "the admission did not grow the pool";
+    ASSERT_FALSE(got.frame);
+    EXPECT_FALSE(got.never) << "room came back during the refused growth, and the answer was never: " << got.what;
     bool called = false;
-    derived.whenRoom(a.roomEpoch, [&] { called = true; });
-    ASSERT_FALSE(called);
-    f.t->lose("VK_ERROR_DEVICE_LOST");
-    EXPECT_TRUE(called) << "a waiter registered before the loss was left waiting for room that cannot come";
-    const Admission retry = f.d().admit(derived, want);
-    EXPECT_FALSE(retry.frame);
-    EXPECT_TRUE(retry.never) << retry.what;
+    f.d().frameBudget().whenRoom(got.roomEpoch, [&] { called = true; });
+    EXPECT_TRUE(called) << "the room that came back during the refused growth was missed";
+    f.t->refuseAllocationsAfter(~uint64_t(0));
 }
 
 // A free the backend held comes due when its submission is delivered: the reclaim thread frees it then, though
