@@ -2418,7 +2418,20 @@ def _exported_fixtures(a, b, line, arrow):
         "ClearUpdaters": P.ClearUpdaters(a),
         "SuspendUpdating": P.SuspendUpdating(a), "ResumeUpdating": P.ResumeUpdating(a),
         "Do": P.Do(lambda: None),
+        "ChangingDecimal": _on_a_number(lambda d: P.ChangingDecimal(d, lambda t: 5 * t)),
+        "ChangeDecimalToValue": _on_a_number(lambda d: P.ChangeDecimalToValue(d, 5)),
     }
+
+
+def _on_a_number(make):
+    """`make(number)` on a DecimalNumber of its own, under a provider that answers its structure
+    (V6's numbers declare their glyphs when made, and a value animation makes the number a
+    following one at its line)."""
+    from palladion.mobject.typeset import using_measure_provider
+    from palladion.tex.tests.conftest import FakeStructures
+
+    with using_measure_provider(FakeStructures()):
+        return make(P.DecimalNumber(0))
 
 
 # The ratchet's table (C3's rulings of 2026-12-12): every exported class and what it writes, declared
@@ -2460,6 +2473,9 @@ _RECEIVERS = {
     "SuspendUpdating": ("a",), "ResumeUpdating": ("a",),
     # A `Do` runs a Python function at its instant and names no object: it writes nothing.
     "Do": (),
+    # V6: the number's value tracker (its one key) and the number it puts on screen, both of its own
+    "ChangingDecimal": ("own",),
+    "ChangeDecimalToValue": ("own",),
 }
 
 

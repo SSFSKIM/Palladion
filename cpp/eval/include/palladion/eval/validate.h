@@ -48,6 +48,20 @@ struct Field;
 
 namespace palladion::eval {
 
+/// What a read may not name beyond its shape (read_entry_invalid, reads.h): the one rule for a
+/// Composition.reads entry (validate_expressions refuses it by name) and for a read the external
+/// step stage first meets in a query (step_bake.h). A read whose node is out of range is Fine
+/// here (the shape's to refuse).
+enum class ReadRule : std::uint8_t {
+  Fine,
+  ChoiceNotGlyph,         // a Choice read of a node that is not a Glyph (C3 AD9)
+  BoxHoldsViewGroup,      // a box of a node that holds Composition.view_group: it takes in the camera's content
+  UnframedUnderViewGroup,  // a World or box read of the group or under it, in world coordinates
+  FramedOutsideViewGroup,  // the same, framed at a node that is neither the group nor under it
+};
+ReadRule read_rule(const schema::Composition& comp, std::uint32_t node, schema::ReadChannel channel,
+                   schema::PropertyId property, std::uint32_t frame);
+
 /// Adds PACKAGE_INVALID or RUNTIME_INPUT_IN_BAKED_SINK diagnostics, and MORPH_ENDPOINT for a
 /// Morph on the other side of the view group from its source or its target
 /// (Composition.view_group); true when none.
