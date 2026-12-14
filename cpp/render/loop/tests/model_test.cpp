@@ -531,7 +531,7 @@ TEST(NamedCase, CrossInstanceReader) {
   for (int v = 0; v < 3; ++v) {
     const Result r = run(crossInstanceReader(v));
     ASSERT_TRUE(r.ok) << r.violation;
-    expectClosed(r, v > 0);
+    EXPECT_TRUE(r.complete);
     EXPECT_GT(r.witness.readerWaits, 0u);
   }
 }
