@@ -9,6 +9,9 @@ struct Run {
     uint4 overlay;
 };
 
+// One fixed overlay implies no closed prefix and no previous record to compare.
+struct OpenRun { float4 ow; float4 s; };
+
 struct CompositePush {
     Run* runs;
     float* tables;
@@ -105,9 +108,18 @@ void contribution(uint2 xy, OverlayRec ov, out float4 ow, out float3 s) {
     }
 }
 
-[shader("compute")]
-[numthreads(8, 8, 1)]
-void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
+void storeRun<let single : bool>(uint slot, Run run) {
+    if (single) {
+        OpenRun r;
+        r.ow = run.ow;
+        r.s = run.s;
+        ((OpenRun*)g.runs)[slot] = r;
+    } else {
+        g.runs[slot] = run;
+    }
+}
+
+void compose<let single : bool>(uint3 tid, uint3 gid) {
     bool first = g.step == 0u, last = g.step + 1u == g.count;
     bool sparse = (g.flags & LOCAL) != 0u;
     uint2 xy = tid.xy;
@@ -125,7 +137,7 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
         slot = held ? 0u : (block - 1u) * 64u + (xy.y % 8u) * 8u + xy.x % 8u;
         // The first use is a whole-slot Write, including partial groups at the frame edge.
         if (first && ((!held && any(xy >= g.extent)) || (g.active == 0u && all(xy == 0u))))
-            g.runs[slot] = (Run)0;
+            storeRun<single>(slot, (Run)0);
     }
     if (any(xy >= g.extent)) return;
     if (first && (g.flags & IDS) != 0u) {
@@ -153,6 +165,10 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
             run.ow += ow;
             run.s += float4(s, 1);
         }
+    } else if (!first && single) {
+        OpenRun open = ((OpenRun*)g.runs)[slot];
+        run.ow = open.ow + ow;
+        run.s = open.s + float4(s, 1);
     } else if (!first) {
         Run prev = g.runs[slot];
         run.closed = prev.closed;
@@ -167,6 +183,18 @@ void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
         float3 color = run.closed.xyz + (run.s.w / float(g.count)) * closeRun(run.ow, run.s, ov);
         g.picture[xy] = float4(color, 1);
     } else {
-        g.runs[slot] = run;
+        storeRun<single>(slot, run);
     }
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csComposite(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
+    compose<false>(tid, gid);
+}
+
+[shader("compute")]
+[numthreads(8, 8, 1)]
+void csSingleRun(uint3 tid : SV_DispatchThreadID, uint3 gid : SV_GroupID) {
+    compose<true>(tid, gid);
 }
