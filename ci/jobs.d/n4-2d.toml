@@ -17,6 +17,16 @@ blobs = "ci/blobs/k9.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS"'
 timeout = 120
 
+# W-math (D20): the capture's descriptions at 1080p and 4K, one step, through the same parts (its blob is k5's; its
+# artifacts under wmath/). On mac and l4 only, which carry blobs.
+[[job]]
+name = "n4-2d"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" gpu wmath'
+timeout = 60
+
 # The mini's two spans: (a) alone, then, only once its result has been read as passed at the same head, (b) alone.
 [[job]]
 name = "n4-2d-cover"
@@ -27,12 +37,28 @@ run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover'
 timeout = 50
 
 [[job]]
+name = "n4-2d-cover"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" cover wmath'
+timeout = 30
+
+[[job]]
 name = "n4-2d-identity"
 hosts = ["mac", "l4"]
 needs = ["build"]
 blobs = "ci/blobs/k9.json"
 run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity'
 timeout = 70
+
+[[job]]
+name = "n4-2d-identity"
+hosts = ["mac", "l4"]
+needs = ["build"]
+blobs = "ci/blobs/k5.json"
+run = 'cpp/render/overlay2d/check.sh "$PALLADION_ARTIFACTS" identity wmath'
+timeout = 40
 
 [[job]]
 name = "n4-2d"

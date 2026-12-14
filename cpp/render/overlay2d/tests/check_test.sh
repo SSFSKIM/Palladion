@@ -16,6 +16,7 @@ cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
 printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n'
+printf '  EveryWideTileWidthGivesEqualBytes\n'
 [[ $MODE == missingcase ]] || printf '  AnOverlayThatDrawsNothingWritesZeros\n'
 printf '  TwoPoisonPatternsGiveEqualProducts\n  EachNegativeControlFailsItsOwnComparisonOnly\n'
 STUB
@@ -38,14 +39,14 @@ cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 set -eu
 [[ -z ${GTEST_REPEAT-}${GTEST_SHUFFLE-}${PALLADION_GPU_PIPELINED_RATE-}${PALLADION_GPU_FRAME_CHURN-}${VK_DRIVER_FILES-} ]]
 [[ -z ${PLD_OVERLAY2D_FAIL_REFERENCE+set} ]]
-[[ $PLD_OVERLAY2D_STEPS == 1,8 && -n $PLD_OVERLAY2D_SCENES ]]
+[[ $PLD_OVERLAY2D_STEPS == 1,8 && ( -n $PLD_OVERLAY2D_SCENES || -n ${PLD_OVERLAY2D_PDL-} ) ]]
 case $PLD_OVERLAY2D_FRAMES in
   cover) [[ -z ${PALLADION_GPU_NO_VALIDATION-} ]] ;;
   all) [[ ${PALLADION_GPU_NO_VALIDATION-} == 1 ]] ;;
   *) exit 9 ;;
 esac
 e=$PALLADION_BATTERY_EXECUTORS
-echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}" >> "$CALLS"
+echo "$e $PLD_OVERLAY2D_FRAMES skipped=${PLD_OVERLAY2D_SKIPPED-}${PLD_OVERLAY2D_PDL:+ pdl}" >> "$CALLS"
 echo "== $e"
 n=0
 for t in ${GTEST_FILTER//:/ }; do
@@ -64,7 +65,7 @@ expect() {
   : > "$tmp/calls"
   local got=0
   (cd "$tmp" && env "$@" PALLADION_GATE_HOST="$host" MODE="$mode" CALLS="$tmp/calls" \
-    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} > "$tmp/log" 2>&1) || got=$?
+    bash cpp/render/overlay2d/check.sh "$tmp/out-$host-$mode" ${part-} ${scope-} > "$tmp/log" 2>&1) || got=$?
   if [[ $got != "$want" ]]; then
     echo "FAIL: $host $mode $*: exit $got, wanted $want"; cat "$tmp/log"; exit 1
   fi
@@ -85,6 +86,13 @@ part=cover expect 0 mac ok
 part=identity expect 0 mac ok
 [[ $(calls) == "metal all skipped=|kosmickrisp all skipped=" ]] || { echo "FAIL: mac identity runs: $(calls)"; exit 1; }
 part=covering expect 2 mac ok
+mkdir -p "$tmp/blobs" && : > "$tmp/blobs/W-math.pdl"
+part=gpu scope=wmath expect 0 mac ok PALLADION_GATE_BLOBS="$tmp/blobs"
+[[ $(calls) == "metal cover skipped= pdl|metal all skipped= pdl|kosmickrisp cover skipped= pdl|kosmickrisp all skipped= pdl" ]] ||
+  { echo "FAIL: mac W-math runs: $(calls)"; exit 1; }
+[[ -f $tmp/out-mac-ok/wmath/n4-2d-strips.jsonl ]] || { echo "FAIL: W-math's artifacts are not under wmath/"; exit 1; }
+part=gpu scope=wmath expect 1 mac ok
+part=gpu scope=other expect 2 mac ok
 expect 1 mac missingcase
 expect 1 mac skip
 expect 1 l4 skip
@@ -106,6 +114,7 @@ cat > "$tmp/build/release/bin/pld-overlay2d-check" <<'STUB'
 #!/usr/bin/env bash
 if [[ ${1-} == --gtest_list_tests ]]; then
   printf 'Overlay2dCheck.\n  NodeLevelIdentityWithTodaysResolve\n  AForcedCutToTheFinestChunkGivesEqualBytes\n'
+  printf '  EveryWideTileWidthGivesEqualBytes\n'
   printf '  AnOverlayThatDrawsNothingWritesZeros\n  TwoPoisonPatternsGiveEqualProducts\n'
   printf '  EachNegativeControlFailsItsOwnComparisonOnly\n'
   exit 0

@@ -83,7 +83,7 @@ struct FrameSetup {
              std::shared_ptr<const scene::FrameDescription> desc, overlay2d::Resources paths, bool ids = true,
              graph::Answer answer = graph::Answer::Keep, std::uint32_t steps = 1, std::uint32_t width = 160,
              std::uint32_t height = 90, std::vector<std::pair<std::string, std::uint64_t>> tuning = {},
-             std::shared_ptr<const graph::Pipelines> warmed = {})
+             std::shared_ptr<const graph::Pipelines> warmed = {}, int wide_w = 64)
       : device(dev), reg(std::move(r)), d(std::move(desc)) {
     // `warmed`: the registry's pipelines on this device, warmed once by a caller that runs many frames.
     if (!warmed) ++setup_warms();
@@ -107,7 +107,7 @@ struct FrameSetup {
     settings = *p->settings;
     preset = graph::resolve_preset(*p, *reg, device.deviceClass(), device.facts(), &error);
     if (!preset) return;
-    data = FrameData::make(*d);
+    data = FrameData::make(*d, wide_w);  // D11's width; the harness's width sweep sets it, production runs at 64
     ctx = std::make_unique<regions::FrameContext>(d, settings, std::move(paths), regions::Producers{data, nullptr, nullptr});
     // The capture registry (no view3d) lowers the overlay-only projection; the node's own tests use the real
     // composite's registry and the description as it is.
