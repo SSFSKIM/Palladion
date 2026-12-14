@@ -3,6 +3,8 @@ B5's pole cases (C3 V7 head B): composite frames with section 9.2's reader dot, 
 2026-12-14T04:24:53Z at load 16.85; the head with A2 (7f363f177), started after B2 of 04:28:03Z at load 38.22.
 'drawn at': the red ink's centre read by tests/parity/measure.py; px: the larger of |dx|, |dy| to the release's.
 Between tan's poles every engine's frame is refused for the dot itself (y = 5.48e8 on the head), as the design says.
+Rerun at a0848e2e9 and at f7a962182 (A2 at 2e89090bb), the latter's trunk main cbdcfcf9a (see b2_frames.txt):
+b5_head.json and b5_trunk.json byte-identical to these, pictures too.
 == trunk tan_breaks
     0 [before the first pole]: dot (-2.4214, 0.1069), drawn at (-2.4214, 0.1069) | release drawn at (-2.4214, 0.1069), 0.005 px apart
    30 [before the first pole]: dot (-1.7571, 0.5425), drawn at (-1.7572, 0.5425) | release drawn at none
