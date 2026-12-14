@@ -295,6 +295,15 @@ class Call:
                                    f"{name} while it steps, the value the compile holds, not the frame's. Read "
                                    "get_value() instead."))
 
+    def refuse_tip_rebuild(self, h) -> None:
+        """`Arrow.scale` keeping its tips' size, which takes the tips off and puts new ones on."""
+        from . import bake
+
+        site = bake._author_site()
+        self.refuse(UpdaterRefused(f"{self._at(site)} scales {h!r} while it steps, keeping its tips' size, which takes "
+                                   "the tips off and makes new ones; a package has a fixed set of nodes. Scale it with "
+                                   "scale_tips=True, which scales the tips with the line."))
+
     def refuse_camera(self) -> None:
         """A move of the camera's frame (`timeline.view.set_frame`) from inside the call."""
         from . import bake

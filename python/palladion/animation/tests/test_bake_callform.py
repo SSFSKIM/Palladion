@@ -751,3 +751,18 @@ def test_the_count_returns_to_zero_after_a_refusal_and_an_exception():
         step(d, boom)
     assert nodes._ANY == 0
 
+
+def test_an_arrow_scaled_in_a_step_keeping_its_tips_is_refused_by_name_and_scale_tips_builds():
+    from palladion import Arrow
+
+    a = Arrow(C.LEFT, C.RIGHT)
+    a.node.key = "a"
+    members = list(a.submobjects)
+    with pytest.raises(UpdaterRefused, match=r"scales <Arrow key='a'> while it steps, keeping its tips' size, which "
+                                             r"takes the tips off and makes new ones; a package has a fixed set of "
+                                             r"nodes\. Scale it with scale_tips=True, which scales the tips with the "
+                                             r"line\.$"):
+        step(a, lambda m: m.scale(0.5))
+    assert a.submobjects == members  # refused before the tips came off
+    got = step(a, lambda m: m.scale(0.5, scale_tips=True))
+    assert value(got, a, "scale")[0] == pytest.approx(0.5)
