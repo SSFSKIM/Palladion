@@ -1375,6 +1375,12 @@ public:
         pressure_ = true;
         reclaimCv_.notify_all();
     }
+    // A chunk gone idle while its root's pool holds more than the root's limit (lowered since: Budget::setLimit): the
+    // reclaim step frees idle chunks past the limit only under pressure, which setLimit's own mark may have spent
+    // while the chunk was still held or being made.
+    void idleOverLimit(BudgetImpl* root) {
+        if (root->pool.held > root->limit()) notePressure();
+    }
     // Staging memory (the staging pool): taken at Device::stage on the caller's thread, returned at the copy's
     // completion; idle staging is no budget's, trimmed by the reclaim step.
     static uint64_t stagingClass(uint64_t bytes);
@@ -3514,6 +3520,7 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
     a.kind = g.kind;
     ++p.chunks, ++p.made, p.textureMade += g.kind == MemKind::Textures;
     p.idle.push(a, true);
+    idleOverLimit(g.root);
     if (made) *made = a.id;
     return true;
 }
@@ -3521,6 +3528,7 @@ bool DeviceImpl::makeChunk(Growth& g, uint64_t* made) {
 void DeviceImpl::giveChunk(BudgetImpl* root, const Allocation& a, bool fresh) {
     if (!a.id) return;
     root->pool.idle.push(a, fresh);
+    idleOverLimit(root);
     if (idleLocked()) reclaimCv_.notify_all();
 }
 

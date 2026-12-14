@@ -6628,5 +6628,26 @@ TEST(Delivery, ACursorAtOrPastTheCountReadsNothingAndLosesNothing) {
 }
 
 
+// A chunk that goes idle while its root's pool is over a lowered limit marks pressure, so the reclaim step frees it
+// past the floor it keeps otherwise. (The fix wave's finding 3: setLimit marked pressure once, and a chunk held then
+// came back idle with none marked.)
+TEST(Delivery, AChunkThatGoesIdleOverALoweredLimitIsFreedByTheReclaimStep) {
+    Fixture f;
+    {
+        auto big = f.admit(0, 0, 64 * KiB);
+        big->release();
+    }
+    auto frame = f.admit(0, 0, 8 * KiB);
+    auto h = holdOne(f, frame);
+    ASSERT_TRUE(h);
+    frame->release();
+    frame.reset();
+    f.d().frameBudget().setLimit(4 * KiB);
+    f.d().reclaim();  // the pressure setLimit marked, spent while the chunk is still held
+    h.reset();
+    f.d().reclaim();
+    EXPECT_EQ(f.t->framePool().idleBytes, 0u) << "an idle chunk kept over the lowered limit";
+}
+
 }  // namespace
 }  // namespace palladion::gpu
