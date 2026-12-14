@@ -270,9 +270,11 @@ def test_session_turn_before_its_grant_is_flushed(rt):
     answers is refused by name, since nothing it formed can follow the whole call.
 
     The builder reads no more of the Call until the daemon has read its turn: another
-    connection's Welcome proves that (the daemon reads every readable connection, the turn's
-    among them, before it writes what that pass queued), and the bytes still unwritten prove the
-    Call was not all written then. Draining the Call first would let a daemon whose reader ran
+    connection's Welcome proves that, and the bytes still unwritten prove the Call was not all
+    written then. The proof rests on a property of the daemon's loop (Server::run in
+    cpp/daemon/core/src/server.cpp): each pass reads every connection its poll found readable,
+    the turn's among them, before it writes what that pass queued, the Welcome included. A loop
+    that wrote first would break this test by name. Draining the Call first would let a daemon whose reader ran
     late finish writing it before reading the turn, which it then rightly accepts."""
     rt.started_daemon()
     raw = Raw(rt)
