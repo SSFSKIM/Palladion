@@ -1175,6 +1175,25 @@ TEST(DispatchBound, ARegionalWorkInPartsIsRefusedOnlyWhereTheTimeRuleWouldCutIt)
   ASSERT_TRUE(reported.instance) << reported.error;
   ASSERT_EQ(reported.instance->reports.size(), 1u);
   EXPECT_NE(reported.instance->reports[0].find("in parts"), std::string::npos) << reported.instance->reports[0];
+  // With no slot limit the same work is whole, so the time rule cuts it into a run of one node; what the instance laid
+  // out for its product (Sizes::output_bytes, written before the cut) is still the whole product's bytes.
+  {
+    const Graph g = graph(apple);
+    const ResolvedPreset pr = apple.preset({{"dispatch_ns", 17'000}});
+    const Planned p = plan_of(g, pr, apple.r);
+    ASSERT_TRUE(p.plan) << p.error;
+    FixedResolver res(apple.td->device(), Answer::Keep);
+    const Instantiated cut = instantiate(apple.context(g, p.canonical, *p.plan, pr, res));
+    ASSERT_TRUE(cut.instance) << cut.error;
+    const Unit& u = cut.instance->units.back();
+    ASSERT_EQ(u.runs.size(), 1u) << cut.instance->print();
+    EXPECT_EQ(u.runs[0].run, RunSite::kAlone);
+    EXPECT_EQ(u.runs[0].bands, 4u);
+    const Work& work = cut.instance->works[u.runs[0].works[0]];
+    EXPECT_EQ(work.sizes.output_bytes, (std::vector<std::vector<std::uint64_t>>{{64u * 64 * 4}, {}}));
+    ASSERT_EQ(work.sizes.link_output_bytes.size(), 1u);
+    EXPECT_EQ(work.sizes.link_output_bytes.back(), work.sizes.output_bytes);
+  }
 }
 
 TEST(DispatchBound, OnAppleTileAComputePassWithNoEstimateIsRefusedWhenLowered) {
