@@ -1242,10 +1242,11 @@ def test_a_served_read_and_its_copy_pickle_and_the_copy_is_plain_and_writable() 
     from palladion.mobject import constant_points
     from palladion.mobject.values import Static, Vector
 
-    served = [constant_points._read_only(np.zeros((2, 3)).view(Static)),
-              constant_points._read_only(Vector([1.0, 2.0, 3.0]).reshape(1, 3).view(Vector))]
     live = _line().live.points
-    for read in [*served, live]:
+    cases = [(constant_points._read_only(np.zeros((2, 3)).view(Static)), Static),
+             (constant_points._read_only(Vector([1.0, 2.0, 3.0]).reshape(1, 3).view(Vector)), Vector),
+             (live, Vector)]
+    for read, plain in cases:
         assert not read.flags.writeable
         copies = [read.copy(), copy.copy(read), copy.deepcopy(read)]
         if read is not live:
@@ -1253,6 +1254,6 @@ def test_a_served_read_and_its_copy_pickle_and_the_copy_is_plain_and_writable() 
             assert type(back) is type(read) and np.array_equal(np.asarray(back), np.asarray(read))
             copies.append(pickle.loads(pickle.dumps(read.copy())))
         for made in copies:
-            assert type(made) in (Vector, Static)  # the SDK's own array type: no served machinery
+            assert type(made) is plain  # the SDK's own array type of the read: no served machinery
             assert made.flags.writeable
             made[0, 0] = 12.0

@@ -257,7 +257,7 @@ class _Served:
         return self.copy()
 
     def __deepcopy__(self, memo):
-        return np.ndarray.__deepcopy__(self, memo).view(self._plain)
+        return self.copy()  # its components are numbers and immutable, interned expressions: kept as they are
 
 
 class ServedVector(_Served, Vector):
