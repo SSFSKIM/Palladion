@@ -46,6 +46,8 @@ class Oracle {
     return out;
   }
   std::uint32_t errors() const { return dev_->errorCount(); }
+  /// The cpp/rhi device, for a caller that renders today's whole frame on it (FrameRenderer, the frame-level harness).
+  rhi::Device& device() { return *dev_; }
 
   Planes run(const scene::FrameDescription& d, std::uint32_t steps, std::uint32_t width, std::uint32_t height,
              const Resources& resources, tier0::Mode mode) {
