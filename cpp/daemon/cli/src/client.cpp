@@ -910,6 +910,13 @@ Reply Client::await(const std::string& job, std::uint64_t request) {
       if (const auto* e = m->body_as_ProtocolError())
         throw DaemonError(K::Protocol, "the daemon refused request " + std::to_string(request) + ": " +
                                            (e->message() ? e->message()->str() : ""));
+      // A job that calls its client (Y8's session) is never submitted by this client, which
+      // answers no calls: the connection is closed (by the caller, on this error), which ends
+      // that session in the daemon. Were it ever to submit one, Y8's deadline rule applies:
+      // a deadline runs only while the daemon holds the turn; this client sets none.
+      if (const auto* c = m->body_as_Call(); c && c->request() == request)
+        throw DaemonError(K::Protocol, "job " + job + " called its client (call " + std::to_string(c->call()) +
+                                           "), and the native client answers no calls");
       throw DaemonError(K::Protocol, "an unexpected " + body_name(*m) + " message while waiting for request " +
                                          std::to_string(request) + (started ? ", after its Started" : ""));
     }

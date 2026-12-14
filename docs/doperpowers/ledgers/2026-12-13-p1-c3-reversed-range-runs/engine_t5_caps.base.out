@@ -1,0 +1,65 @@
+bins ok
+load 69.29
+[base] butt
+  frame  0: lit      0  box -                            vs release: >8 codes      0, largest 0
+  frame  1: lit      0  box -                            vs release: >8 codes    281, largest 255
+  frame  2: lit      0  box -                            vs release: >8 codes    535, largest 255
+  frame  3: lit      0  box -                            vs release: >8 codes    790, largest 255
+  frame  4: lit      0  box -                            vs release: >8 codes   1046, largest 255
+  frame  5: lit      0  box -                            vs release: >8 codes   1300, largest 255
+  frame  6: lit      0  box -                            vs release: >8 codes   1556, largest 255
+  frame  7: lit      0  box -                            vs release: >8 codes   1811, largest 255
+  frame  8: lit      0  box -                            vs release: >8 codes   2065, largest 255
+  frame  9: lit      0  box -                            vs release: >8 codes   2321, largest 255
+  frame 10: lit      0  box -                            vs release: >8 codes   2576, largest 255
+  frame 11: lit      0  box -                            vs release: >8 codes   2832, largest 255
+  frame 12: lit      0  box -                            vs release: >8 codes   3086, largest 255
+  frame 13: lit      0  box -                            vs release: >8 codes   3342, largest 255
+  frame 14: lit      0  box -                            vs release: >8 codes   3597, largest 255
+  frame 15: lit      0  box -                            vs release: >8 codes   3852, largest 255
+  frame 16: lit    366  box x 718..739, y 590..619       vs release: >8 codes   3770, largest 255
+  frame 30: lit   5089  box x 718..897, y 527..619       vs release: >8 codes   2677, largest 255
+  frame 45: lit  10152  box x 718..1066, y 460..619      vs release: >8 codes   1503, largest 255
+  frame 59: lit  14875  box x 718..1223, y 397..619      vs release: >8 codes    410, largest 255
+[base] round
+  frame  0: lit      0  box -                            vs release: >8 codes    608, largest 255
+  frame  1: lit      0  box -                            vs release: >8 codes    864, largest 255
+  frame  2: lit      0  box -                            vs release: >8 codes   1117, largest 255
+  frame  3: lit      0  box -                            vs release: >8 codes   1372, largest 255
+  frame  4: lit      0  box -                            vs release: >8 codes   1625, largest 255
+  frame  5: lit      0  box -                            vs release: >8 codes   1879, largest 255
+  frame  6: lit      0  box -                            vs release: >8 codes   2131, largest 255
+  frame  7: lit      0  box -                            vs release: >8 codes   2387, largest 255
+  frame  8: lit      0  box -                            vs release: >8 codes   2634, largest 255
+  frame  9: lit      0  box -                            vs release: >8 codes   2894, largest 255
+  frame 10: lit      0  box -                            vs release: >8 codes   3148, largest 255
+  frame 11: lit      0  box -                            vs release: >8 codes   3401, largest 255
+  frame 12: lit      0  box -                            vs release: >8 codes   3658, largest 255
+  frame 13: lit      0  box -                            vs release: >8 codes   3908, largest 255
+  frame 14: lit      0  box -                            vs release: >8 codes   4168, largest 255
+  frame 15: lit    610  box x 710..737, y 594..620       vs release: >8 codes   3849, largest 255
+  frame 16: lit    949  box x 710..748, y 589..620       vs release: >8 codes   3761, largest 255
+  frame 30: lit   5674  box x 710..905, y 526..620       vs release: >8 codes   2660, largest 255
+  frame 45: lit  10732  box x 710..1074, y 459..620      vs release: >8 codes   1482, largest 255
+  frame 59: lit  15459  box x 710..1232, y 396..620      vs release: >8 codes    389, largest 255
+[base] square
+  frame  0: lit      0  box -                            vs release: >8 codes      0, largest 0
+  frame  1: lit      0  box -                            vs release: >8 codes   1040, largest 255
+  frame  2: lit      0  box -                            vs release: >8 codes   1295, largest 255
+  frame  3: lit      0  box -                            vs release: >8 codes   1550, largest 255
+  frame  4: lit      0  box -                            vs release: >8 codes   1805, largest 255
+  frame  5: lit      0  box -                            vs release: >8 codes   2060, largest 255
+  frame  6: lit      0  box -                            vs release: >8 codes   2315, largest 255
+  frame  7: lit      0  box -                            vs release: >8 codes   2571, largest 255
+  frame  8: lit      0  box -                            vs release: >8 codes   2825, largest 255
+  frame  9: lit      0  box -                            vs release: >8 codes   3081, largest 255
+  frame 10: lit      0  box -                            vs release: >8 codes   3336, largest 255
+  frame 11: lit      0  box -                            vs release: >8 codes   3586, largest 255
+  frame 12: lit      0  box -                            vs release: >8 codes   3841, largest 255
+  frame 13: lit      0  box -                            vs release: >8 codes   4096, largest 255
+  frame 14: lit      0  box -                            vs release: >8 codes   4352, largest 255
+  frame 15: lit      0  box -                            vs release: >8 codes   4606, largest 255
+  frame 16: lit   1117  box x 706..752, y 585..624       vs release: >8 codes   3784, largest 255
+  frame 30: lit   5844  box x 706..909, y 522..624       vs release: >8 codes   2686, largest 255
+  frame 45: lit  10908  box x 706..1078, y 455..624      vs release: >8 codes   1515, largest 255
+  frame 59: lit  15630  box x 706..1236, y 392..624      vs release: >8 codes    417, largest 255

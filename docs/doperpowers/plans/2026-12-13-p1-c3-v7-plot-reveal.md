@@ -1,6 +1,6 @@
 # C3 V7: a plot's reveal without per-frame sampling
 
-> **Status: designed, nothing built (2026-12-13).** Accepted by the C3 design session as its second revision, after one architectural read. Main rules from this page on the schema step (4.2 against 4.3, section 13). The heads, their order and what each waits for are in sections 1 and 11; head C is not scheduled and is carried in the residue of [the V7 plan](2026-12-05-p1-c3-v7-plots.md), whose M2 this page revises.
+> **Status: built, in review (2026-12-13).** Accepted by the C3 design session as its second revision, after one architectural read. Main approved 4.2 (section 13). Head A1 is #344 (in the twenty-sixth landing); heads A2 (`c3/v7-clip-weld`) and B (`c3/v7-plot-reveal`) are built and in review; where this page was wrong about the code, the text is corrected and marked **as built**. The heads, their order and what each waits for are in sections 1 and 11; head C is not scheduled and is carried in the residue of [the V7 plan](2026-12-05-p1-c3-v7-plots.md), whose M2 this page revises.
 
 No code was written for this page. Every figure below comes from a run named with it. The scripts and
 outputs are in the ledger [`../ledgers/2026-12-13-p1-c3-v7-plot-reveal/`](../ledgers/2026-12-13-p1-c3-v7-plot-reveal/), and every evidence
@@ -111,6 +111,17 @@ The 0.12% is inside a piece's short last curve, where the smoothed cubic is not 
 it is the plan's "within 0.36% of the range" case. The last column is the release's own curve against the
 function, not ours: it bounds how close any exact rule can sit to the release between sample points.
 
+**A named difference, measured on the built head** (golden `v7_reveal`'s flash rows, V10's ruling). The
+smoothing also reaches into the curve before a short one: at 59/60 of a `ShowPassingFlash` (`time_width`
+0.4) on [-3, 2.995], the release's start is at x = 2.860393844, inside curve 58 of 60, where the same proportion
+on [-3, 3] gives 2.86. The trim is linear in the parameter within each of Manim's curves (4.2), so the engine
+ends at the knots' parameter, 2.86, and its drawn start is at 2.859987020: **4.07e-4 of an x unit (0.0041 of a
+step), 4.41e-4 scene units, 0.060 px at 1920 x 1080.** Of that, 3.94e-4 is the form's own offset (the curve's
+points at the knots' parameter and at the release's input) and the rest the chord placement of 5.2. It is the
+only end of the golden's rows where the offset passes the curve's tolerance; the test holds it from below
+within the tolerance of the curve's point at the knots' parameter, and from above by the offset computed from
+the golden plus the tolerance, and fails if the offset passes the tolerance at any other end.
+
 ### 2.1 Under a warp, at the empty states, and along a path
 
 **A warp does not change the measure** (`runs-3c-6/results.md`, section 6; the release, another worker's
@@ -199,16 +210,18 @@ order, held between the two ends. Reasons:
   ulps of `s` on [-3, 3]: the knots map's step across it is representable.
 - **A zero span is defined without the division** (ruling 4). Where `t_min == t_max` the curve is one point
   and every `s` is that parameter. The SDK then writes `s = a` for a knot `(a, t)`: the alpha itself. The
-  knots code already accommodates that range; only the new normalization would have divided.
+  knots code already accommodates that range; only the new normalization would have divided. (Head B, as
+  built: every trim but the whole one draws that point, written twice; the whole trim draws the sampling as
+  it stands, which for a zero span holds no point, as on trunk.)
 
 ### 4.2 Recommended form: `Proportion` on a `ParametricCurve` is its parameter range
 
 No enum member. The binary schema does not change, so the fingerprint is version 29's and the number moves
 by the rule in `version.toml` ("what bytes a package may already hold mean"; the precedent is version 8, a
 comment; the read verified the rule against `version.toml`, flatc's invocation and the fingerprint test, and
-did not regenerate it). The number: this page writes 30 for head B, as V1's fix text in 5.6 does; V1's
-reversed-range head lands ahead under its own version, and each takes whatever number is free when it
-lands. Draft:
+did not regenerate it). The number: this page writes 30 for head B; as decided (section 13), V1's reversed-range head (#345)
+took 30, and head B takes whatever number is free when its slot is granted, so read 30 below as that
+number. Draft:
 
 ```
 /// How TrimStart and TrimEnd measure a path (C3 AD8). Both clamp to [0, 1]. The path is drawn whole where
@@ -402,7 +415,9 @@ Added:
   The vertices between are copied. An end in a break takes the neighbouring piece's end, and equal ends
   give the single point (two coincident points, as a path's trim gives today); a reversed range reaches the
   cut as the equal range, by V1's head (4.2). The cut is
-  taken only from a complete sampling (5.5). `draws_as_source` returns the sampling itself once the trim is
+  taken only from a complete sampling (5.5); where the whole sampling is incomplete and there is no dash, the
+  interval is sampled as today, and equal ends there too are the curve's one point written twice (a move
+  and a line to it), not an empty path. `draws_as_source` returns the sampling itself once the trim is
   whole.
 
 Our sampling has no cubic: it is MoveTo and LineTo only (`plot.h`), so "a cut inside a curve" is a cut inside
@@ -570,12 +585,20 @@ it takes `PLOT_UNRESOLVED`'s shape:
 - `realize` collects (node, time), and `snapshot` reports one diagnostic per entry afterwards, only for
   geometry that draws (`frame_snapshot.cpp:1138-1145`). A hidden node under a warp is not refused. The
   self-check compares the fast path's set with the reference path's;
-- a box or points read of that node by another node is refused too (`take_reads`, and a bake step's reads),
-  as a read of an unresolved curve is; and a bake that evaluates geometry applies the same test:
-  `morph_bake` reports through its own `report`;
-- the fix text, V1's: "Reveal the curve before the warp, or reveal a copy and warp the whole one; a partial
-  trim under a warp is measured on the curve's parameter (schema 30), which this evaluator does not yet
-  keep through a warp."
+- a box or points read of that node by another node is **not** refused, and neither is a bake step's read
+  (C3's ruling at execution: head B adds no refusal of reads and changes nothing a read returns). This
+  statement was wrong about the code: trunk refuses no box read of an unresolved curve either; `take_reads`
+  only records. A read of a refused trim sees trunk's proportion of the warp output's segments, flagged
+  incomplete (#2, issuecomment-7664983952, for whoever makes reads honest). A bake that evaluates geometry
+  refuses through the channel it already has: `morph_bake` reports through its own `report`; the step bake
+  keeps trunk's reads;
+- the fix text (as built, 759345686, C3's ruling): one remedy, the one that holds in all three cases (a
+  reveal after a warp, beside one, a warp starting on a part), named as the call the SDK's refusal types:
+  "Warp and reveal a path made of the plot's points instead, whose curves are Manim's:
+  VMobject().add_subpath(plot.points).match_style(plot). A partial trim under a warp is measured on the
+  curve's parameter, which this evaluator does not yet keep through a warp." V1's earlier "reveal the curve
+  before the warp, or reveal a copy and warp the whole one" is dropped: for a warp after a partial reveal it
+  is already so and fixes nothing. A test holds the SDK's remedy and this fix to the same call.
 
 It is decided from each step's values, so:
 
@@ -754,13 +777,13 @@ ends are on the box, off screen, as any clipped run's are. The test of "would cl
 predicate on the points the stroker will see, not a second rule in the clip. A subpath wholly inside the
 box is one run and closes as now; where the seam itself is outside the box there is no join to keep.
 
-**Owners.** The weld is in `curve_clip.cpp` (V7 with V1's read). It reads the stroker's closure rule, which is
-`cpp/curve`'s: its owner confirms that `manim_points_equal_2d` on the first and last points is the whole
-contract the clip must preserve. N1's writer draws a clipped curve through `eval::drawn_path`
-(`cpp/scene/src/writer.cpp:227, 233`), so it inherits the weld; N1 confirms that by a corpus case, and its
-writer still refuses past the rebase switch until M3b. Not run: the seam under a moving view. The rule is
-applied to each frame's own clip, so a pan changes which segments are kept and not the rule; A2c includes a
-panned frame.
+**Owners, and the contract as decided.** The weld is in `curve_clip.cpp` (V7 with V1's read). It preserves `cpp/curve`'s closure contract, which main stated (binding):
+(i) a subpath that draws (has a verb other than a move) is stroked closed when `manim_points_equal_2d(first, last)` passes, on the points placed in scene units in double, in that argument order; the test is asymmetric (its relative term is taken against the second point), so the weld must not swap the ends;
+(ii) an explicit Close verb closes its subpath whatever the points are; dropping a Close opens a loop, and adding one closes a stroke the release leaves open;
+(iii) a Move starts a subpath, and a drawing verb after a Close starts a new one at the same first point; a weld that merges or splits subpaths changes which ends get tested;
+(iv) the stroker decides the snap onto Cairo's 1/256 grid itself, from the exact device points, so a subpath the clip does not cut reaches the stroker with its verbs and points bit-identical; a cut piece's ends are its crossings, and it closes only if they pass (i).
+
+**As built (A2).** The weld's test is the stroker's own on the values the stroker will be given (C12's ruling, through main): the draw's scene map from `eval::draw_scene_map`, which both writers call, and which joins every key that reuses a cut. A subpath that passes the test has its implicit closing segment clipped too, so a closing edge that crosses the frame is kept when every authored edge misses the box (a defect on trunk for untrimmed curves, which A2 fixes). Past the rebase switch, `decide_rebase` cuts again on re-based coordinates; there the weld is not applied (`rebased_draws` takes the unwelded cut, by a flag in `drawn_once`'s key; provisional, pending C12's choice between this and deciding the weld on the re-based values), so a re-based closed stroke cut by the box shows two caps at the seam where the stroker would close, the limit of `view_cut(Stroke)` on #2 (issuecomment-7667151283). Named limit: ends within one 1/256 px device step keep a sub-step segment, since the clip cannot know device pixels (iv).
 
 **Landing.** `!p.ops.any` to `!p.ops.dash` and the weld are one change, head A2. The narrowing does not land
 alone.
@@ -803,11 +826,20 @@ there as it is for a path, where V5's `WALKS_WHOLE_PATH` already refuses the con
 which already asks `compiler.writers(node, "geometry")` and `compiler.before`, about 20 lines and its tests.
 For a member whose reveal is measured on the parameter (a traced plot):
 
-- a reveal class with a warp of that node before it or beside it is refused: "`Uncreate` of <plot> after
-  `ApplyMatrix`: a plot is revealed by its parameter range, which is not yet kept through a warp; reveal it
-  before the warp, or warp and reveal a `VMobject` made of the plot's points, whose curves are Manim's". The
-  remedy is the release's own picture: a path's `Proportion` is its curves, and a warp keeps a path's curves
-  (the control in `runs-3c-6` builds such a `VMobject` by `set_anchors_and_handles`);
+- a reveal class with a warp of that node before it or beside it is refused. As built (5646a8090, V5's
+  read): "`Uncreate` at <file>:<line> of ParametricFunction <key> after ApplyMatrix: a plot is revealed by
+  its parameter range, which this build does not yet keep through a warp; warp and reveal a path made of
+  the plot's points instead, whose curves are Manim's: VMobject().add_subpath(plot.points).match_style(plot)".
+  One remedy for every case, typed as code (`set_points` is refused here; `add_subpath` is Manim's name and
+  returns the path). The path's points are the plot's, so it is the release's own picture: a path's
+  `Proportion` is its curves, and a warp keeps a path's curves. Checked against a run of the release (golden
+  `v7_remedy`, V10's leave): after the warp, and the warp on a part, the engine draws the release's points at
+  every frame to float64 arithmetic (within 6.7e-14). Beside a warp the engine composes the warp with the
+  reveal, while the release shows only the animation listed last (C3 AD18's named difference,
+  `docs/doperpowers/plans/2026-12-05-p1-c3-authoring-math-charts.md:151`; every frame from 1 differs, by
+  1.5 units at the end), so that case is held to the engine's composition. Only warps write a node's
+  geometry (`compiler.warp` is the one recorder), and the engine's geometry track holds only warp clips, so
+  a morph before, beside or after a partial reveal is refused by neither (tested with `ReplacementTransform`);
 - a warp of that node after a reveal is allowed where the trim held when the warp starts is known to be
   whole (`compiler.held(node, "trim_end", at=warp)`, as `_check_whole` reads it): `Create` then `ApplyMatrix`
   builds. Where it is known and not whole (a `Create` held at half by its rate, an `Uncreate`), refused with
@@ -860,7 +892,9 @@ What could break, each checked against the code read:
   copy's independence is the plain rule that two nodes have two trims.
 - **A dashed plot.** `DashedVMobject(plot)` is built from Manim's points as a path resource
   (`geometry/dashed.py:401-405`), never a `ParametricCurve`, so `Create`'s dash-by-dash route is untouched.
-- **`Uncreate` and the flash have no picture test today.** The authoring grid's `graph` cells for the seven
+- **`Uncreate` and the flash have no picture test on trunk** (as built, head B adds it: the golden's rows, the
+  flash's 1/60 included, and `test_an_uncreate_and_a_flash_of_a_traced_plot_draw_the_part_manims_draw`, each
+  end held by 5.2's contract and against the release, the one named difference in section 2). The authoring grid's `graph` cells for the seven
   reveal classes read "builds", but only a qualifying introducer gets the comparison at its final rest
   (`tests/parity/authoring/record.py:59`) and `Uncreate` does not finish whole, so its cell establishes
   nothing about what is drawn. The golden `v7_reveal` holds `Create` (linear) only. **The test that
@@ -885,23 +919,24 @@ Head named in the last column. Sizes are estimates from the code read.
 | V1 (`cpp/eval` shared) | `src/scene.cpp` | `Preparer::geometry`: `prepare_ops_source` for a constant `Kind::Path` source (about 3) | about 3 | A1 |
 | V1 | `src/scene.cpp`, `include/.../scene.h` | `clips_curve`: `!p.ops.any` to `!p.ops.dash`, its comment, and the `Kind::Path` comment | about 8 | A2 |
 | V7 with V1's read | `src/curve_clip.cpp`, `include/.../curve_clip.h` | the closure kept through the clip (6.4); the contract's exemption paragraph (6.1) | about 40, and 15 comment lines | A2 |
-| V7 with V1's read (`K5.d`'s writer) | `src/frame_snapshot.cpp` | no edit. A trimmed curve becomes a `clipped_curve`, so it takes that flag's four routes there: `drawn_once` (348), `rebased_draws` (456), `keeps_plain` (536), `drawn_path` (1007). Each already reads the node's path and local bounds after path operations | 0 lines; the frame test A2e | A2 |
+| V7 with V1's read (`K5.d`'s writer) | `src/frame_snapshot.cpp`, `src/scene_impl.h` | **As built, not none** (V1's read): `eval::draw_scene_map`, the one function that gives the scene map the stroker will be given for a draw (the relative map narrowed once under the view group, otherwise the narrowed world); the Realizer writes `Draw2D.scene_map` from it and passes it to `drawn_once`, `rebased_draws`, `drawn_path` and the clip; `drawn_once`'s key holds it by its bits; the map-less `drawn_path` overload is removed. A trimmed curve becomes a `clipped_curve`, so it takes that flag's routes: `drawn_once`, `rebased_draws`, `keeps_plain`, `drawn_path`. `rebased_draws` takes an unwelded cut (6.4) | about 40; the frame test A2e | A2 |
 | V1 | `src/plot.cpp`, `include/.../plot.h` | `sample_curve` also returns each vertex's parameter | about 20 | B |
 | V1 | `src/scene_impl.h` | `NodePrep::Sampling` holds `params` | about 6 | B |
 | V1 | `src/scene.cpp` | the three sampling sites keep `params` (about 12); the path-operations branch of `run_geometry` calls the parameter cut for a curve, takes 5.5's route where the sampling is incomplete, and marks a partial trim under a warp with its reason, an enum beside `complete` (5.6) (about 35) | about 47 | B |
 | V1 | `src/path_ops.cpp`, `include/.../path_ops.h` | the cut by parameter with its cache by the sampling's identity (5.1); the single point at equal ends; with a dash, the span on the whole sampling; the contract text (5.2) | about 110 | B |
 | V1, its own head ahead of B | `src/path_ops.cpp` (`compute`) and the `TrimMode` header's line | a reversed range drawn and read as the equal range, for every source (4.2) | V1's | V1's |
-| C3 | `cpp/ir/diagnostics/c3.toml` | `PLOT_TRIM_UNDER_WARP`, with V1's fix text (5.6) | about 8 | B |
+| C3 | `cpp/ir/diagnostics/c3.toml` | `PLOT_TRIM_UNDER_WARP`. **As built:** its fix carries the SDK's one remedy, the same call (5.6; a test holds the two together) | about 8 | B |
 | V7 with V1's read | `src/frame_snapshot.cpp` | `realize` collects (node, time) for the new reason; `snapshot` reports one `PLOT_TRIM_UNDER_WARP` per entry, for geometry that draws (1138-1145); the self-check compares the fast path's set with the reference path's | about 20 | B |
-| V1 | `src/reads.cpp` (`take_reads`), a bake step's reads, `morph_bake` | a box or points read of that node by another node is refused, as a read of an unresolved curve is; a bake that evaluates geometry applies the same test and reports through its own `report` | about 20 | B |
+| V1 | `morph_bake` | a bake that evaluates geometry reports a refused trim through its own `report`. **As built:** no edit to `src/reads.cpp` or the step bake; no read is refused and none changes what it returns (C3's ruling at execution; trunk refuses no box read of an unresolved curve either). `frame_snapshot.cpp` reports through `path_refusal` (scene.h), which names both reasons | about 10 | B |
 | V1 | `src/range.cpp`, `src/static_path.cpp`, `src/validate.cpp` | none. `range.cpp` refuses a curve's points for a box read (`path_of`, `Geo::Curve`) and bounds its footprint from the whole curve inflated by the tolerance, which contains any part of it; `static_path.cpp` already lists the trim among geometry's inputs | 0 | B |
-| V1, V7 | `cpp/eval/tests/` | A1: the lift's bytes. A2: `curve_clip_test` (a trimmed pole curve is clipped; the closed loop keeps its join, trimmed and untrimmed; the dashed test stays). B: `plot_test` (parameters parallel to points), `path_ops_test` (the cases of B3 on the evaluated path; T1's function forward, in reverse and fresh; equal ends; a break; a descending range; a zero span; [-1e16, 1]; a dash), `curve_reuse_test` (B1's count; `ATrimOfAReusedCurveRunsAtEveryUse` still holds), the stair of 5.5, the warp refusal in each place of 5.6 (a drawn node, a hidden node, a read by another node, a morph bake) and `Create` then a warp | about 400 | A1, A2, B |
-| N1 | `cpp/scene/src/worker.cpp`, `varies.cpp`, `open.cpp`, `writer.cpp` | **none.** Nothing in `cpp/scene` reads the trim mode. The geometry memo's key (`worker.cpp` `geometry_key`) already holds `TrimStart`, `TrimEnd`, `DashOffset` where `p.ops.any`, the curve's tolerance exponent, the step's reads and the instant where the geometry reads time: every input of the cut. `varies.cpp` counts the trim properties among `kGeometryProps`. `open.cpp:180` already sends a trimmed curve's step through the memo. `writer.cpp` reads `prep(i).clipped_curve` at 227, 261 and 549 and draws through `eval::drawn_path`, so it inherits A2's clip and weld | 0 lines of source; two corpus cases worth N1's adding (a trimmed curve under a moving view, clipped; the closed loop), about 40 lines. M3b's edits to `writer.cpp` and `worker.cpp` do not meet this change | A2, B |
+| V1, V7 | `cpp/eval/tests/` | A1: the lift's bytes. A2: `curve_clip_test` (a trimmed pole curve is clipped; the closed loop keeps its join, trimmed and untrimmed; the dashed test stays). B: `plot_test` (parameters parallel to points), `path_ops_test` (the cases of B3 on the evaluated path; T1's function forward, in reverse and fresh; equal ends; a break; a descending range; a zero span; [-1e16, 1]; a dash), `curve_reuse_test` (B1's count; `ATrimOfAReusedCurveRunsAtEveryUse` still holds), the stair of 5.5, the warp refusal in each place of 5.6 (a drawn node, a hidden node, what a read by another node sees, a morph bake) and `Create` then a warp | about 400 | A1, A2, B |
+| N1 | `cpp/scene/src/worker.cpp`, `writer.cpp`, `writer.h`, `cpp/scene/tests/corpus_test.cpp` | **As built, not none**, all under C12's leave, with N1's author reading the hunks when each pull request is pushed. **A2:** N1's writer builds each draw's scene map through `eval::draw_scene_map` and passes it to `drawn_once`; the map joins, by its bits, the in-frame comparison of a cut (`writer.cpp:229-233`) and the narrowing memo's key (`:281-289`); M3b's cut-memo key is a third, which N1 adds at its merge. The cost: every reuse of a cut already keyed on the world by bits, so a clipped curve in view already missed on every camera frame; the map adds no miss and costs tens of ns per clipped curve per camera frame (N1's read). **B:** N1's frame program is a second snapshot producer: it reports a refused path through `eval::path_refusal` with its reason (`Writer::refusal`), and its verify mode's scene and effect comparisons compare `refusal` where a path is incomplete. **Corpus cases** (in A2 and B): a trimmed curve under a moving view, the trim moving too, clipped; a closed loop that leaves the box and returns, stroked, in all modes, with a panned frame; the weld keyed on the scene map (one world's bits split two ways between the view group and the node); a partial trim under a warp named in every mode. The rest of this cell stands: nothing in `cpp/scene` reads the trim mode; the geometry memo's key (`worker.cpp` `geometry_key`) already holds `TrimStart`, `TrimEnd`, `DashOffset` where `p.ops.any` (head B keeps `ops.any` set for a trimmed traced plot), the curve's tolerance exponent, the step's reads and the instant where the geometry reads time. `clipped_curve` is read at five places (`writer.cpp:223, 259, 583, 605`, `open.cpp:264`), and A2 changes the meaning at none | about 60 of source, about 150 of tests | A2, B |
 | V7 | `python/palladion/plot/functions.py` | section 7: the traced branch, the `ArcLength` refusal, the module docstring's reveal paragraph | about -70, +25 | B |
 | V7 | `python/palladion/plot/tests/test_reveal.py` | 13 lines over about 10 tests read the tracker form (`_revealed_ends`, `_reveal_share`, `t_range == (0, 1)`); rewritten to read the trim. `test_a_mid_reveal_frame_draws_the_half_range_plot` compares ends at 1e-5 units, and the end is now within the tolerance (1.2e-4 units; measured 6e-5): its bound becomes the tolerance. The `ArcLength` test and the three own-trim tests change sides. New: the `Uncreate` and flash test of section 7, the readers of 9.2 at the four empty states | about 180 | B |
-| V7 | `tests/parity/generators/v7_reveal.py`, `tests/parity/goldens/v7_reveal.json` | rows for `Uncreate` and `ShowPassingFlash` (section 7) | about 25, and the regenerated golden | B |
+| V7 (V10's leave) | `tests/parity/generators/v7_reveal.py`, `tests/parity/goldens/v7_reveal.json` | rows for `Uncreate` and `ShowPassingFlash` (section 7), the flash's 1/60 included (V10's note; V10 regenerated them byte-identical) | about 25, and the regenerated golden | B |
+| V7 (V10's leave) | `tests/parity/generators/v7_remedy.py`, `tests/parity/goldens/v7_remedy.json` | **added at execution:** the release's dry run of two scenes the warp check refuses, the plot's points at every frame, which the remedy's path is held to (section 7) | about 60, and the golden | B |
 | V7 (#339) | `perf/workloads/path_reveal/measure.py`, `README.md` | the traced arm's wire differs between trees by design: `wire_identical` exempts it by name and the README says why; the rows | about 15 | A1, B |
-| V5 | `python/palladion/animation/creation.py` and its tests | the warp refusal (section 7), about 20 lines and 4 tests; the dead `ranged` branch, optional, -8 | about 20 | B |
+| V5 | `python/palladion/animation/creation.py` and its tests | the warp refusal (section 7), one typed remedy (`_PLOT_WARP_REMEDY`); tests: the refusals, each remedy built and held to the release's run (or, beside, to the engine's composition), morphs not refused, the remedy and the diagnostic's fix naming one call; the dead `ranged` branch removed, which lands only with V7's `_reveal` change | about 50 | B |
 | V10 | `tests/parity/authoring/outcomes.toml` | the `graph` cells of `Create`, `DrawBorderThenFill`, `ShowPassingFlash` (two), `Uncreate`, `Unwrite`, `Write` read "builds" today and are expected to stay; the warp classes' `graph` cells involve no reveal. Rerun, edit only a cell that moves | 0 expected | B |
 | design session | `docs/doperpowers/plans/2026-12-05-p1-c3-v7-plots.md` | M2's "Create on a plot" bullets and the "Left whole" bullet | | A2, B |
 
@@ -1183,8 +1218,9 @@ here checks a check.
 - B7. Refusals, and what is not refused. At build: `Uncreate` and `ShowPassingFlash` after `ApplyMatrix`,
   and a warp that starts while a partial trim is held, are refused with the remedy; a reveal of a traced
   plot in `ArcLength` mode is refused by name. In the engine, for the same packages written by hand:
-  `PLOT_TRIM_UNDER_WARP` once per (node, time) for geometry that draws, with V1's fix text; none for a
-  hidden node; a box or points read of that node by another node refused; a morph bake over it reporting
+  `PLOT_TRIM_UNDER_WARP` once per (node, time) for geometry that draws, with its one-remedy fix text; none for a
+  hidden node; a box or points read of that node by another node not refused, reading trunk's proportion of
+  the warp output flagged incomplete (as built, C3's ruling); a morph bake over it reporting
   through its own `report`; the self-check's two sets equal. `Create` and then `ApplyMatrix` builds and its
   frames equal trunk's.
 - B8. No frame today's reveal draws is refused: `floor(2048 t)/2048` revealed to 1% draws frames 1, 30 and
@@ -1291,26 +1327,30 @@ Decided by the design session on Revision 2 (2026-12-13):
   from reading). Until it is built, head B refuses a partial trim under a warp by name; nothing in the
   owner's scripts or the examples meets that refusal.
 
+Decided by main (2026-12-13):
+
+- **4.2, as drafted.** No enum member; the fingerprint stays at version 29's; the header text stands as written. An existing hand trim under `Proportion` on a `ParametricCurve` changes its picture (one test in the repository, no scene).
+- **The version rule.** No version is reserved. A head's schema version is taken when its slot is granted, in landing order, as the head's last, separate commit (V1's reversed range took 30; head B takes the next free one). No diagnostic text carries a version number.
+- **`cpp/curve`'s closure contract**, its four items as 6.4 states them, binding on the weld.
+
+Decided by C12 (through main, 2026-12-13):
+
+- **The weld reads the draw's scene map** (6.4), with leave for A2's lines in `cpp/scene`: one function gives the value, both writers call it, and every reuse of a cut includes it by its bits, tested by one world's bits split two ways. Past the rebase switch: pending, between the unwelded cut A2 builds and a weld decided on the re-based values.
+- **Leave for head B's `cpp/scene` lines**: N1's frame program names a refused path by its reason, and its verify comparisons include the reason.
+
 Decided by V1 (2026-12-13):
 
-- **The reversed range leaves head B.** V1 takes it for every source as its own small head, executed by V1
-  ahead of head B, with its own schema version: after the clamp, where `TrimEnd < TrimStart`, the path is
-  drawn and read as at `TrimEnd = TrimStart` (4.2). That head also settles the round-cap dot at equal ends
-  against a run of the release.
-- **The warp refusal's name and shape.** `PLOT_TRIM_UNDER_WARP`, in `cpp/ir/diagnostics/c3.toml`, written by
-  C3 with head B, raised in `PLOT_UNRESOLVED`'s shape with V1's fix text (5.6).
+- **The reversed range leaves head B.** V1 takes it for every source as its own head (#345, schema 30): after the clamp, where `TrimEnd < TrimStart`, the path is drawn and read as at `TrimEnd = TrimStart` (4.2). That head also settles the round-cap dot at equal ends against a run of the release.
 
-Left to decide:
+Decided by C3 at execution (2026-12-13):
 
-1. **Main: 4.2 or 4.3** (4.3 has the read's point and the count). Recommended 4.2, with main's explicit
-   approval that an existing hand trim under `Proportion` on a `ParametricCurve` changes its picture: one
-   test in the repository, no scene.
-2. **The closure's owners** (6.4): `cpp/curve`'s owner confirms the predicate is the whole closure contract;
-   N1 confirms its writer inherits the weld, by a corpus case. Then A2 lands as one change.
+- **The warp refusal's name, shape and text.** `PLOT_TRIM_UNDER_WARP`, in `cpp/ir/diagnostics/c3.toml`, raised in `PLOT_UNRESOLVED`'s shape. Its fix gives the one remedy true in every refused case, the same call as the SDK's refusal: warp and reveal a path made of the plot's points, `VMobject().add_subpath(plot.points).match_style(plot)`; a test holds the two together.
+- **No read is refused** (5.6): head B changes nothing a box or points read returns; the hole, older than head B, is on #2 (issuecomment-7664983952).
+- **V10's ruling on the reveal rows** (section 2): ends on a vertex at float32 rounding, ends inside a chord at the curve's tolerance as 5.2's contract, and one named difference of measured size, held from below and from above by figures computed from the golden.
 
 For #2, present on trunk whatever happens to these heads:
 
-- a closed curve that leaves the clip box loses its closing join (6.4);
+- a closed curve that leaves the clip box loses its closing join (6.4; A2 fixes it below the rebase switch; past it, the view cut's form is on #2, issuecomment-7667151283);
 - a sampled plot with declared discontinuities under a reveal writes 7.5e7 units and the CPU reference path
   refuses the frame (6.3);
 - a reveal of a warped plot draws the whole warped curve silently (5.6);

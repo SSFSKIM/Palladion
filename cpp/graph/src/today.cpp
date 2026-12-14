@@ -87,7 +87,7 @@ void register_today_kinds(Registry& r) {
   r.add_kind(std::move(encode));
 }
 
-BuildResult build_today(const scene::FrameDescription& d, const Registry& registry, const TodayRoots& roots) {
+BuildResult build_today(const scene::FrameDescription& d, const RegistrySnapshot& registry, const TodayRoots& roots) {
   GraphBuilder b(registry);
   const scene::View& view = *d.view;
   const scene::Scene3& s3 = *d.scene3;

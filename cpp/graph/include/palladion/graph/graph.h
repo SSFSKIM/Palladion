@@ -165,7 +165,9 @@ struct BuildResult {
 
 class GraphBuilder {
  public:
-  explicit GraphBuilder(const Registry& registry) : registry_(&registry) {}
+  /// Graph building is on a frame's path (N4 builds each frame's graph), so it reads a snapshot, never the builder. The
+  /// snapshot outlives the builder; the graph's kinds are the snapshot's items, shared with every later snapshot.
+  explicit GraphBuilder(const RegistrySnapshot& registry) : registry_(&registry) {}
   /// A node of `kind`; nodes may read only nodes added before them, a node of their own frame through a port of this
   /// frame and another frame's node through a port that reads other frames. `place` names where in the scene the node
   /// comes from, so another frame's graph can read it (T10); unique per frame in a graph when given. `frame` is the
@@ -185,7 +187,7 @@ class GraphBuilder {
     std::string place;
     std::int32_t frame = 0;
   };
-  const Registry* registry_;
+  const RegistrySnapshot* registry_;
   std::vector<Added> added_;
   std::optional<NodeRef> picture_;
   std::vector<Root> roots_;
