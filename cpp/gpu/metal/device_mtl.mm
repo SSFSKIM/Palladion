@@ -394,8 +394,9 @@ public:
             case Hook::LoseCompletionSignal: armLose = true; return true;
             case Hook::DropFeedback: armDrop = true; return true;
             case Hook::LoseDevice: armLoseDevice = true; return true;
-            case Hook::DropSubmission:
-            case Hook::ThrowSubmission: return false;  // the trace device's
+            case Hook::ThrowSubmission: armThrow = Throw::BeforeCommit; return true;
+            case Hook::ThrowSubmissionAfterCommit: armThrow = Throw::AfterCommit; return true;
+            case Hook::DropSubmission: return false;  // the trace device's
             case Hook::LoseDeviceUnknownResult:
             case Hook::RefuseSubmission:
             case Hook::LoseObservedEnd: return false;  // Vulkan's
@@ -593,7 +594,10 @@ private:
         std::vector<Piece> head;
         uint32_t borrowed = 0;  // the head's first pieces: staged copies' command buffers, which ~MtlUpload gives back
         Inject inject = Inject::None;  // testing: the error its feedback is taken to carry (armNext)
-        bool committed = false;        // false: made after the device was lost, so never committed
+        // Whether a commit of it reached the queue: set as the first commit returns, so a flight made after the loss,
+        // or one whose submit threw before committing, says false (the close waits only for committed ones).
+        bool committed = false;
+        bool signalled = false;  // the shared event's signal of its serial is on the queue, after its commits
     };
     // After a loss nothing native is released or returned to a pool until teardown: a lost device's flights, kept
     // whole (the graveyard), and what giveBack and the pipelines would give back (lostParked). The close waits for the
@@ -636,6 +640,8 @@ private:
     std::map<Serial, std::vector<std::pair<double, double>>> recentTimes;  // the last 64 completed (testkit's hook)
     void settleBrackets();  // under m
     bool armFail = false, armLose = false, armDrop = false, armLoseDevice = false;
+    enum class Throw : uint8_t { None, BeforeCommit, AfterCommit };
+    Throw armThrow = Throw::None;  // testing (Hook::ThrowSubmission, ThrowSubmissionAfterCommit): submit throws there
     std::atomic<Serial> doneSerial{0};
     std::condition_variable cv;
     bool stopping = false;
@@ -1742,7 +1748,16 @@ void MtlBackend::submit(const std::shared_ptr<const SubmissionRec>& rec) {
         submitInto(rec, f);
     } catch (...) {
         // What it holds may be on the queue already (a commit made before the throw): kept for submitThrew, so no last
-        // reference to an allocator or command buffer the GPU may still run is dropped on the way out.
+        // reference to an allocator or command buffer the GPU may still run is dropped on the way out. A commit that
+        // reached the queue gets its serial's signal behind it, so the close's wait for it ends when its work does,
+        // not at the feedback's bound.
+        if (f.committed && !f.signalled) {
+            try {
+                [queue signalEvent:event value:rec->serial];
+                f.signalled = true;
+            } catch (...) {  // the queue's own failure: the close waits for it up to the bound
+            }
+        }
         std::lock_guard<std::mutex> l(m);
         thrown = std::move(f);
         throw;
@@ -1813,6 +1828,7 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
             poolFatal("metal commit", "committed at two places of one commit", *at);
     }
     bool lose, drop;
+    Throw throwAt;
     const double committedAt = hostSeconds();
     {
         std::lock_guard<std::mutex> l(m);
@@ -1821,6 +1837,7 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
                                                        : Inject::None;
         lose = std::exchange(armLose, false);
         drop = std::exchange(armDrop, false);
+        throwAt = std::exchange(armThrow, Throw::None);
         t.sub.serial = rec->serial;
         t.sub.committedAt = committedAt;
         t.sub.doneAtCommit = doneSerial.load();
@@ -1840,6 +1857,7 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
     const Serial serial = rec->serial;
     const bool timing = submissionTiming;
     claimRemoved(serial);  // what free() removed stays alive until this submission completes
+    if (throwAt == Throw::BeforeCommit) throw std::runtime_error("the Metal submit threw before its commit (testing: ThrowSubmission)");
     for (size_t i = 0; i < commits.size(); ++i) {
         std::shared_ptr<Feedback> fb = feedback;
         MTL4CommitOptions* opts = [MTL4CommitOptions new];
@@ -1871,6 +1889,7 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
           }
         }];
         [queue commit:commits[i].data() count:commits[i].size() options:opts];
+        f.committed = true;
         if (afterTimestamp[i]) {
             // Nothing after the timestamp starts before its sample is written (the file's header comment).
             std::lock_guard<std::mutex> l(m);
@@ -1878,7 +1897,9 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
             [queue waitForEvent:tsEvent value:tsEventValue];
         }
     }
-    if (!lose) [queue signalEvent:event value:serial];  // testing: a lost completion signal (the watchdog's case)
+    if (throwAt == Throw::AfterCommit)
+        throw std::runtime_error("the Metal submit threw after its commit (testing: ThrowSubmissionAfterCommit)");
+    if (!lose) [queue signalEvent:event value:serial], f.signalled = true;  // testing: a lost completion signal
     f.committed = true;
     {
         std::lock_guard<std::mutex> l(m);
@@ -1888,9 +1909,9 @@ void MtlBackend::submitInto(const std::shared_ptr<const SubmissionRec>& rec, Fli
     cv.notify_all();
 }
 
-// A submit that threw (core.h): the device is lost. The submission is taken if submit had not taken it, as committed:
-// how far its commits got is not known, so its record and lists are kept, as a lost device's flight whose work may
-// still run, until the shared event shows it ended (the graveyard). The completion thread then runs the loss routine
+// A submit that threw (core.h): the device is lost. The submission is taken if submit had not taken it, with what the
+// throwing submit held and whether a commit of it reached the queue: its record and lists are kept, as a lost device's
+// flight whose work may still run, until the close (the graveyard). The completion thread then runs the loss routine
 // (lose), never this thread: it holds the front flight outside the lock. What submit's frame held of Objective-C objects
 // leaks on the way out (this file is not built with -fobjc-arc-exceptions), which is acceptable: the device is
 // terminal from here.
@@ -1900,10 +1921,9 @@ void MtlBackend::submitThrew(const std::shared_ptr<const SubmissionRec>& rec, co
         const bool present = std::any_of(flights.begin(), flights.end(), [&](const Flight& x) { return x.serial == rec->serial; });
         Flight f = std::move(thrown);  // what the throwing submit held: its allocator and command buffers, kept
         thrown = Flight{};
-        if (!present) {
+        if (!present) {  // committed as far as its commits got (Flight::committed)
             f.serial = rec->serial;
             f.rec = rec;
-            f.committed = true;
             if (lastSubmitted.load(std::memory_order_relaxed) < rec->serial)
                 lastSubmitted.store(rec->serial, std::memory_order_relaxed);
             flights.push_back(std::move(f));

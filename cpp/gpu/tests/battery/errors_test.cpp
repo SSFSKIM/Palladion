@@ -247,6 +247,60 @@ TEST_P(LossAsASubmissionCompletes, FailsWhatIsOutstandingAndWhatComesAfter) {
                 testkit::executor().c_str(), GetParam() == testkit::Hook::LoseDevice ? "named loss" : "unknown result");
 }
 
+// Metal: a submit that throws is a lost device (gpu.h, Device::wait), before its first commit or after its commits
+// and before their completion signal. Nothing escapes submit; the thrown submission fails naming the throw, and what is
+// made after it is refused. What the throwing submit held is kept until the close, and the close waits only for work
+// that reached the queue: a submission that never committed is not waited for, and one that did is signalled behind its
+// commits, so the close ends with its work, not at the feedback's bound (10 s), and prints no "did not signal" line.
+class SubmitThatThrows : public ::testing::TestWithParam<detail::BackendImpl::Hook> {};
+INSTANTIATE_TEST_SUITE_P(Errors, SubmitThatThrows,
+                         ::testing::Values(detail::BackendImpl::Hook::ThrowSubmission,
+                                           detail::BackendImpl::Hook::ThrowSubmissionAfterCommit),
+                         [](const auto& i) {
+                             return std::string(i.param == detail::BackendImpl::Hook::ThrowSubmission ? "BeforeCommit"
+                                                                                                      : "AfterCommit");
+                         });
+TEST_P(SubmitThatThrows, IsALostDeviceAndTheCloseWaitsOnlyForWhatReachedTheQueue) {
+    PLD_GPU_OPEN(d, testkit::options());
+    Kernels k(*d);
+    auto write = k.compute(shaders::basics(), "csWrite");
+    ASSERT_TRUE(write);
+    const Written w;
+    auto f = testkit::admit(*d, w.g);
+    ASSERT_TRUE(f);
+    auto r = d->record(f, w.g);
+    if (!detail::backendOf(*d).armNext(GetParam())) GTEST_SKIP() << "no injected throw on this backend";
+    Serial thrown = 0;
+    ASSERT_NO_THROW(thrown = recordAndSubmit(*d, r, w.g, 0, *f, writeAll(*write, 9)));
+    ASSERT_NE(thrown, 0u);
+    const Admission late = d->admit(d->frameBudget(), d->need(w.g));
+    EXPECT_TRUE(late.never && !late.frame) << "an admission after the throw: " << late.what;
+    Completion seen;
+    try {
+        seen = d->wait(thrown);
+    } catch (const SubmissionFailed& e) {
+        seen.outcome = e.outcome, seen.what = e.what();
+    }
+    EXPECT_EQ(seen.outcome, Outcome::Failed);
+    EXPECT_NE(seen.what.find("submit threw"), std::string::npos) << seen.what;
+    EXPECT_NO_THROW(d->wait(d->mark()));
+    f->release();
+    r.reset();
+    EXPECT_TRUE(noValidationErrors(*d));
+    ::testing::internal::CaptureStderr();
+    const auto t0 = std::chrono::steady_clock::now();
+    d.reset();
+    const double closeS = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    const std::string closing = ::testing::internal::GetCapturedStderr();
+    std::fputs(closing.c_str(), stderr);
+    EXPECT_LT(closeS, 5.0) << "the close waited for a submission that cannot signal";
+    EXPECT_EQ(closing.find("did not signal"), std::string::npos) << closing;
+    std::printf("[gpu-battery] %s: a submit that threw %s: it failed, admission answers lost, the close took %.3f s\n",
+                testkit::executor().c_str(),
+                GetParam() == detail::BackendImpl::Hook::ThrowSubmission ? "before its commit" : "after its commits",
+                closeS);
+}
+
 // Metal: a loss reported on a submission that is not the oldest outstanding (a revoked queue reports it on what comes
 // after) is delivered while the oldest still runs, not after it ends nor at the watchdog's bound: the oldest and it
 // fail together. The oldest's length is measured first, alone (at least 0.6 s, so half of it is three times the event

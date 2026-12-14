@@ -448,7 +448,8 @@ public:
                 return true;
             case Hook::DropFeedback: return false;  // Metal's: Vulkan has no commit feedback
             case Hook::DropSubmission:
-            case Hook::ThrowSubmission: return false;  // the trace device's
+            case Hook::ThrowSubmission: return false;  // the trace device's and Metal's
+            case Hook::ThrowSubmissionAfterCommit: return false;  // Metal's
         }
         return false;
     }

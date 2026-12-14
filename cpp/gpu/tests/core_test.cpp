@@ -3295,10 +3295,10 @@ TEST(Errors, AnErrorWithNothingOutstandingPassesAMarkByForTheNextWork) {
 }
 
 // An exception out of the backend's submit is a lost device (gpu.h, wait): nothing escapes submit, which returns the
-// serial, and the loss is published at the throw, so an admission made before any completion answers never. A
-// submission that completed before keeps its outcome; the one outstanding and the thrown one are delivered Failed, in
-// serial order, the thrown one naming the throw; a wait on the thrown serial ends with its failure, and a mark made
-// after returns.
+// serial, and the loss is published at the throw: a waiter for room is woken and an admission made before any
+// completion answers never. A submission that completed before keeps its outcome; the one outstanding and the thrown
+// one are delivered Failed, in serial order, the thrown one naming the throw; a wait on the thrown serial ends with its
+// failure, and a mark made after returns.
 TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
     Fixture f;
     Builder b;
@@ -3308,11 +3308,15 @@ TEST(Errors, AnExceptionOutOfTheBackendsSubmitIsALostDevice) {
     f.t->completeAll();
     const Serial outstanding = f.submitAll(f.record(f.admit(), g));
     auto r = f.record(f.admit(), g);
+    bool woken = false;  // on a budget nothing here gives room back to: only the loss wakes it
+    f.d().derivedBudget().whenRoom(f.d().derivedBudget().roomEpoch(), [&] { woken = true; });
+    ASSERT_FALSE(woken);
     ASSERT_TRUE(detail::backendOf(f.d()).armNext(detail::BackendImpl::Hook::ThrowSubmission));
     Serial thrown = 0;
     ASSERT_NO_THROW(thrown = f.submitAll(r));
     ASSERT_EQ(thrown, outstanding + 1);
     EXPECT_EQ(f.t->pending(), (std::vector<Serial>{outstanding, thrown}));
+    EXPECT_TRUE(woken) << "a waiter for room registered before the throw was left waiting";
     const Admission late = f.d().admit(f.d().frameBudget(), f.d().need(g));
     EXPECT_TRUE(late.never && !late.frame) << "an admission after the throw: " << late.what;
     EXPECT_EQ(late.what, "the device was lost");

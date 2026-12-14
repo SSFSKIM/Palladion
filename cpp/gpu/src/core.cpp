@@ -1235,6 +1235,12 @@ public:
     // what is let go is parked on the retire list, held until teardown. Set under the lock before backendLost pumps.
     std::atomic<bool> lost_{false};
     static constexpr const char* kLostAnswer = "the device was lost";
+    // Under the lock: the device is lost from here. On the first loss every waiter for room already registered is woken
+    // (run as this hold unlocks): nothing it waits for can come back, and its retry answers lost.
+    void publishLoss() {
+        if (lost_.exchange(true)) return;
+        for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
+    }
     void park(Retired r) {  // under the lock
         r.after = kHeldUntilTeardown;
         retired_.push_back(r);
@@ -4727,7 +4733,7 @@ void DeviceImpl::handToBackend(const std::shared_ptr<SubmissionRec>& rec) {
         // lock, and which delivers this serial and every outstanding one Failed.
         {
             DeviceLock l(m_);
-            lost_.store(true);
+            publishLoss();
         }
         raise(what);
         backend_->submitThrew(rec, what);
@@ -4919,10 +4925,7 @@ void DeviceImpl::backendLost(const std::string& what) {
     RoleScope role_(Role::Delivering);
     {
         DeviceLock l(m_);
-        // Before the pump: what its deliveries let go is parked. On the first loss every waiter for room already
-        // registered is woken (run as this hold unlocks): nothing it waits for can come back, and its retry answers lost.
-        if (!lost_.exchange(true))
-            for (BudgetImpl* b : {resident_.get(), derived_.get(), frame_.get(), surface_.get()}) b->wakeAll(m_);
+        publishLoss();  // before the pump: what its deliveries let go is parked
         ++errors_;
         for (auto& [serial, s] : subs_) {
             if (s->rec->mark) continue;

@@ -385,8 +385,9 @@ public:
         RefuseSubmission,         // the queue refuses the next submission's batch (Vulkan only: a loss)
         DropSubmission,           // the trace device: the next submit returns without taking its submission (the
                                   // core's take check; not in testkit.h, a defect no real backend has)
-        ThrowSubmission,          // the trace device: the next submit throws before taking its submission (a submit
-                                  // that throws is a lost device; not in testkit.h)
+        ThrowSubmission,          // the trace device and Metal: the next submit throws before taking its submission,
+                                  // before any commit (a submit that throws is a lost device; not in testkit.h)
+        ThrowSubmissionAfterCommit,  // Metal: the next submit throws after its commits, before their completion signal
         LoseObservedEnd,  // the end-time observer's next wait fails, nothing outstanding (Vulkan only: a loss)
     };
     // Each backend names the hooks it has in a switch with no default, and refuses every other one: a hook added here
