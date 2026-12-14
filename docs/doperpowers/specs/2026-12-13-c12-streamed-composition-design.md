@@ -9,7 +9,7 @@ Let a 2D frame reach its sink without a redundant full-screen intermediate, and 
 - [x] Direction approved by the owner on 2026-12-13; implementation authorized, including the comparison on both native devices.
 - [x] Independent architectural read of `b56d5cb2f`: distinguish broadcast multiplicity, separate reduction from chain elision, isolate legacy arithmetic differences.
 - [x] Singleton fusion, scratch reuse and initial native kernel comparison at `57a97d86a`.
-- [ ] Registered multi-step reductions and an independently selectable step order, following the native comparison.
+- [x] Registered reductions and opt-in step order at `6fa05d304`. High review passed after the two initial fixes; ten graph suites passed in release and sanitize. In run `20261214-004347-c12-advisor-stream-6fa05d3-51794` all 13 graph checks passed on each of Metal, Vulkan and KosmicKrisp, including the stored, scratch-reusing, reordered and fused analytic shutter against an integer CPU reference, with the whole job repeated under the synchronization oracle and poison controls.
 - [ ] Production comparison at the renderer port (N4/N5); requires the real passes and sinks, not just graph-check.
 
 ## Contract
@@ -49,3 +49,18 @@ Local spike `spike/c12-shutter-cost`, `c7e84b04d`, from that head. Two moving an
 | L4 3840 | 12.673 | 11.461 | 18.443 | 18.393 | 19.098 | 18.074 | 11.234 |
 
 Holds: mini `20261214-003540-hold-c12-advisor-stream-48014`, load 3.67; L4 `20261214-003455-hold-c12-advisor-stream-47632`, load 0.74, uptime token `5607c7d4-2e28-4e98-9293-7fc9393da689`. L4 4K spread is wide (stored 17.82–24.16 vs both 17.85–24.08 ms): do not rank those arms. At 1080p on L4, ready alone was slower (4.294–4.304 vs 4.036–4.054). Reuse saves memory even where it saves no time. The local arm is a bespoke shader with no need to store or load per-step products, not a claim about raster geometry. This is why the graph supplies a separate reduction form and does not prioritize ready steps by default. The real port comparison remains open.
+
+### Registered implementation
+
+Local timing harness `spike/c12-shutter-registered` at `3c3e96923` on `6fa05d304`, same protocol and sink. This time all variants execute the same logical graph. Producer phases are permuted, the reduction consumes the actual values in list order, and the harness checks that it was selected and no step-resolve pass remains. Every output byte matched at both sizes in every arm. One hold per device; these are within-run comparisons. No claim about the relative speed of the two different experiments.
+
+| Device, width | 1 stored | 1 fused | 8 stored | ready | reuse | both | registered reduction |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| mini 1920 | 1.701 | 0.817 | 9.123 | 9.149 | 9.366 | 9.108 | 0.588 |
+| mini 3840 | 5.066 | 2.210 | 37.242 | 37.261 | 37.245 | 37.251 | 2.372 |
+| L4 1920 | 2.761 | 2.638 | 4.049 | 4.295 | 3.944 | 4.291 | 2.640 |
+| L4 3840 | 12.146 | 11.291 | 18.303 | 18.379 | 18.690 | 18.136 | 11.296 |
+
+At 4K the eight-step device reservation (bytes, stored → scratch reuse → registered reduction) was 2,405,498,880 → 1,469,644,800 → 266,403,840 on the mini and 2,538,222,336 → 1,602,362,880 → 399,115,008 on the L4. These are the two-layer fixture's reservations, not the 3D trace figures above, and include the readback. Eight-step 4K GPU interval ranges (ms): mini 36.49–40.24 stored vs 2.28–2.47 reduced; L4 17.75–26.82 vs 11.14–12.41. The analytic source can be computed from a few coefficients without any geometry work. The corresponding test on the real path must include the cost of making a step, not assume its inputs are free.
+
+Holds: mini `20261214-004842-hold-c12-advisor-stream-55113`, load 3.10; L4 `20261214-004742-hold-c12-advisor-stream-54500`, load 0.87, same uptime token as above. Build the spike's `graph-check` on each gate host; within its timed hold run `tools/measure env PALLADION_REQUIRE_GPU=1 PALLADION_GPU_NO_VALIDATION=1 build/release/bin/graph-check --gtest_filter=StreamCost.Compare`. Neither spike is linked into production.
