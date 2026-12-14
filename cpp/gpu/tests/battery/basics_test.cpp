@@ -936,8 +936,10 @@ TEST(HeapChurn, CommandBuffersAcrossReleasedHeaps) {
     if (testkit::executor() != "metal")
         GTEST_SKIP() << testkit::executor() << ": the case is Metal's (its command buffers under its validation)";
     PLD_GPU_OPEN(d, testkit::options());
-    const char* arm = d->validationState().on() ? "validated arm (fresh command buffers)"
-                                                : "unvalidated arm (pooled command buffers)";
+    // The unvalidated arm is the pooled path only when nothing validates: asked for, it is asserted (as BumpCost does).
+    if (const char* nv = std::getenv("PALLADION_GPU_NO_VALIDATION"); nv && std::string(nv) == "1")
+        ASSERT_TRUE(testkit::unvalidated(*d));
+    const char* arm = d->validationState().on() ? "validated arm" : "unvalidated arm";
     constexpr uint64_t KiB = 1024, MiB = KiB * KiB, kTotal = uint64_t(7) << 29, kSpareBound = uint64_t(2) << 30;
     std::map<std::pair<int, uint64_t>, uint32_t> spare;  // the replay of MtlBackend::allocate and ::free
     uint64_t spareBytes = 0, made = 0, reused = 0, evictedBuffers = 0, evictedHeaps = 0;
