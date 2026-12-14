@@ -20,6 +20,23 @@ def drawn(pld_ir, s, frames) -> dict:
     return {f: [k for k, _ in row] for f, row in built(pld_ir, s, frames).items()}
 
 
+def z_above_target():
+    s = TL.Scene(fps=10)
+    a, b = P.Square(key="a").set_z_index(2), P.Circle(key="b")
+    s.add(a)
+    s.timeline = TL.Sequential(P.FadeTransform(a, b, key="fz"))
+    return s
+
+
+def test_a_fade_copy_keeps_its_own_z_index(pld_ir, needs_solver) -> None:
+    """Read finding 1: the release copies the target at z_index 0 and its camera sorts the
+    family by z_index, so the copy draws below a source of z_index 2 all through the play
+    (`[copy:Circle, a]`); the copy keeps its own z_index, never its source's."""
+    got = drawn(pld_ir, z_above_target(), range(11))
+    assert all(got[f] == ["fz.target.0", "a"] for f in range(1, 10)), got
+    assert got[10] == ["b"]
+
+
 def pinned_after_short_fade():
     s = TL.Scene(fps=10)
     x = P.Square(key="x")
@@ -37,6 +54,33 @@ def test_a_remover_shorter_than_a_frame_before_a_pinned_sibling_builds_as_the_tr
     assert pinned_after_short_fade().to_wire() == pinned_after_short_fade()._to_wire(LP.TREE)
     got = drawn(pld_ir, pinned_after_short_fade(), range(12))
     assert all(got[f] == ["x"] for f in range(10)) and got[10] == [] and got[11] == [], got
+
+
+def fades_ending_apart(under: bool):
+    s = TL.Scene(fps=10)
+    a, b, c = P.Square(key="a"), P.Square(key="b").shift(P.LEFT), P.Square(key="c").shift(P.RIGHT)
+    if under:
+        s.add(P.Circle(key="d").shift(2 * P.UP))
+    s.add_foreground_mobjects(a, b, c)
+    s.timeline = TL.Sequential(TL.Parallel(P.FadeTransform(a, P.Circle(key="ta"), key="f"),
+                                           P.FadeTransform(b, P.Star(key="tb"), key="g", run_time=.5),
+                                           P.FadeTransform(c, P.Triangle(key="tc"), key="h")))
+    return s
+
+
+@pytest.mark.parametrize("under", [False, True], ids=["below_all", "above_a_node"])
+def test_fade_copies_sharing_a_place_keep_their_fades_order(under, pld_ir, needs_solver) -> None:
+    """Read finding 3: three fades in one play, the middle one shorter (the model's plays
+    with one begin, `scenelist._CoBegin`), their copies sharing one place below the
+    foreground: the release draws them in its fades' order, `f, g, h`, under the foreground
+    `a, b, c`, with nothing under them or above `d` (`[d,] copy:Circle, copy:Star,
+    copy:Triangle, a, b, c`). After the play the release restores each source, which the
+    foreground still holds, on top (`FadeTransform.clean_up_from_scene`)."""
+    got = drawn(pld_ir, fades_ending_apart(under), range(11))
+    head = ["d"] if under else []
+    for f in range(1, 5):
+        assert got[f] == head + ["f.target.0", "g.target.0", "h.target.0", "a", "b", "c"], (f, got[f])
+    assert got[10][-3:] == ["a", "b", "c"], got[10]
 
 
 def introducers_around_a_nested_group():
@@ -72,6 +116,24 @@ def test_a_zero_add_in_a_nested_sequential_keeps_a_present_subject_in_place(pld_
     assert "nested in a Parallel" in (_stop_of(zero_add_in_a_nested_sequential()) or "")
     got = drawn(pld_ir, zero_add_in_a_nested_sequential(), [5, 10, 15, 19])
     assert all(v == ["x", "y"] for v in got.values()), got
+
+
+def owner_parts_replaced():
+    from palladion.animation.tests.golden import Owned
+
+    s = TL.Scene(fps=10)
+    a, b = P.Square(key="a"), P.Circle(key="b")
+    s.add(Owned(a, b, key="o"))
+    s.timeline = TL.Sequential(TL.Parallel(P.ReplacementTransform(a, P.Star(key="u")),
+                                           P.ReplacementTransform(b, P.Triangle(key="v"))), TL.Wait(1))
+    return s
+
+
+def test_an_owners_replaced_parts_keep_their_order(pld_ir, needs_solver) -> None:
+    """Read finding 6: the release's `VGroup(a, b)` holds `u, v` after the two replacements,
+    drawn `u, v` through the Wait; the owner's targets move above it as one block."""
+    got = drawn(pld_ir, owner_parts_replaced(), [10, 15, 19])
+    assert all(v == ["u", "v"] for v in got.values()), got
 
 
 def _nested_shapes():

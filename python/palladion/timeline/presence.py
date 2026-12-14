@@ -688,6 +688,7 @@ class PresenceMixin:
         intro: dict = {}  # id(node) -> the step a play brings it on at
         outro: dict = {}  # id(node) -> the first step after that where it goes off: it leaves the order there
         anchor: dict = {}  # id(node) -> the top node whose slot it takes
+        stands: dict = {}  # id(node) -> the replaced top node whose band it paints in (a stand-in's, not a copy's)
         for c in tops:
             if id(c) in named or id(c) not in events:
                 continue
@@ -700,11 +701,11 @@ class PresenceMixin:
                 offs = [k for k in offs if k is not None and k > intro[id(c)]]
                 if offs:
                     outro[id(c)] = min(offs)
-            src = after.get(id(c), copied.get(id(c)))
-            while src is not None and src.parent is not None and src.parent is not root:
-                src = src.parent
-            if src is not None:
-                anchor[id(c)] = src
+            for src, into in ((after.get(id(c)), stands), (after.get(id(c), copied.get(id(c))), anchor)):
+                while src is not None and src.parent is not None and src.parent is not root:
+                    src = src.parent
+                if src is not None:
+                    into[id(c)] = src
         out = ModelOrder(initial=list(model.initial))
         active: list = []
         for k, s in enumerate(model.steps):
@@ -712,13 +713,20 @@ class PresenceMixin:
             active += [c for c in tops if intro.get(id(c)) == k]
             seq = list(s.drawn)
             placed: dict = {}  # id(c) -> the top node it went in above, this step (a fade's slot or its anchor)
-            bottom = 0  # how many of the fade copies drawn below every top node went in, this step
+            rank: dict = {}  # id(a fade's copy placed this step) -> its fade's place among the step's copies
+            order = {i: r for r, i in enumerate(s.copies)}  # Manim's paint order of the open fades' copies
+            bottom: list = []  # the ranks of the fade copies drawn below every top node, this step
             for c in active:
                 a = anchor.get(id(c))
-                slot = next((s.copies[i] for i in copy_of.get(id(c), ()) if i in s.copies), False)
-                if slot is None:  # a fade's copy drawn below every top node, after the copies before it
-                    seq.insert(bottom, c)
-                    bottom += 1
+                mine = next((i for i in copy_of.get(id(c), ()) if i in s.copies), None)
+                slot = s.copies[mine] if mine is not None else False
+                if mine is not None:
+                    rank[id(c)] = order[mine]
+                if slot is None:  # a fade's copy drawn below every top node: copies of fades that share
+                    # the place keep Manim's order of their fades, and each fade's its members' order
+                    at = sum(r <= order[mine] for r in bottom)
+                    seq.insert(at, c)
+                    bottom.insert(at, order[mine])
                     continue
                 if slot is not False:  # where the model's lists draw the copy (`listpresence._drawn_and_copies`)
                     a = slot
@@ -729,25 +737,33 @@ class PresenceMixin:
                     seq.append(c)
                     continue
                 # past what went in above the same node before it: a fade's copies keep their
-                # members' order, as Manim's group draws them (L'.0 ... L'.N)
-                while at < len(seq) and placed.get(id(seq[at]), anchor.get(id(seq[at]))) is a:
+                # members' order, as Manim's group draws them (L'.0 ... L'.N), and copies of fades
+                # that share the place Manim's order of their fades (`s.copies`)
+                while at < len(seq) and placed.get(id(seq[at]), anchor.get(id(seq[at]))) is a and \
+                        (id(c) not in rank or rank.get(id(seq[at]), -1) <= rank[id(c)]):
                     at += 1
                 seq.insert(at, c)
                 placed[id(c)] = a
-            for nid, (n, owner) in (band_of or {}).items():  # a part's target paints directly above its owner,
-                # where Manim's replace puts it among the owner's members (the tree's `_band`; a named difference)
-                if nid in named and any(x is n for x in seq) and any(x is owner for x in seq):
-                    seq.remove(n)
-                    at = next(i for i, x in enumerate(seq) if x is owner) + 1
-                    seq.insert(at, n)
+            parts: dict = {}  # id(owner) -> its parts' targets drawn here, in the model's order
+            for x in seq:
+                got = (band_of or {}).get(id(x))
+                if got is not None and id(x) in named and any(o is got[1] for o in seq):
+                    parts.setdefault(id(got[1]), (got[1], []))[1].append(x)
+            for owner, block in parts.values():  # a part's target paints directly above its owner, where
+                # Manim's replace puts it among the owner's members (the tree's `_band`; a named difference):
+                # an owner's targets move as one block, in the model's order
+                seq = [x for x in seq if not any(x is n for n in block)]
+                at = next(i for i, x in enumerate(seq) if x is owner) + 1
+                seq[at:at] = block
             out.steps.append((s, seq))
         band = {id(n): n for n in named.values()}
         for nid, (_, owner) in (band_of or {}).items():  # one in an owner's slot (a part's target): the owner's
             if nid in band:
                 band[nid] = owner
         for c in tops:
-            if id(c) in intro:
-                band[id(c)] = anchor.get(id(c), c)  # one in an owner's slot orders by the owner's z_index
+            if id(c) in intro:  # a stand-in orders by the z_index of the node it replaces; a fade's copy keeps
+                # its own, as Manim's camera sorts the target's copy by its own z_index
+                band[id(c)] = stands.get(id(c), c)
         out.band = band
         return out
 
