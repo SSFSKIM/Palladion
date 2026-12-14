@@ -177,6 +177,75 @@ TEST(ShutterStorage, ViewsShareOnlyDeadScratchAndConsumeInOrder) {
   }
 }
 
+// The layer tracks a bump pool's capacity and invocation count by (slot, offset)
+// across the entire recording. Each header needs its own identity even after reset.
+TEST(ShutterStorage, BumpHeadersWithDifferentCapacitiesRecordSeparately) {
+  ExecOptions opts;
+  opts.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.pool") return std::nullopt;
+    auto i = impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("header")};
+      f.passes = {pass("clear", gpu::PassKind::Fill, {use(SlotRef::own(0), gpu::Access::Write, gpu::kStageCopy)}),
+                  pass("bump", gpu::PassKind::Compute,
+                       {use(SlotRef::own(0), gpu::Access::ReadWrite, kC), use(SlotRef::input(0), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC)})};
+      return f;
+    });
+    i.exec.record = [](RecordContext& c) {
+      if (c.tmpl.kind == gpu::PassKind::Fill) {
+        c.list.fill(c.pass, 0, sizeof(gpu::BumpCounterWords), 0);
+      } else if (auto* enc = c.open()) {
+        enc->bump({.use = 0, .capacity = c.nodes[0]->params[0].u, .maxRequest = 1});
+        enc->dispatch(c.pipelines[0], nullptr, 0, 1);
+        enc->end();
+      }
+    };
+    return i;
+  };
+  World w(false, DeviceClass::VulkanCore, opts);
+  const auto pr = w.preset();
+  const auto g = chain(*w.snapshot(), {{"t.pool", seed(256)}, {"t.pool", seed(512)}});
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const auto ctx = w.context(g, p.canonical, *p.plan, pr, res);
+  const auto in = instantiate(ctx);
+  ASSERT_TRUE(in.instance) << in.error;
+  Runner run(*w.td);
+  std::string error;
+  const auto out = run.run(*in.instance, ctx, &error);
+  EXPECT_EQ(out.size(), 1u) << error;
+  EXPECT_EQ(all_completed(out), "");
+  run.release();
+}
+
+TEST(ShutterStorage, JudgedAccumulatorNeverStraddlesItsProducersVerdict) {
+  ExecOptions opts;
+  opts.replace = [](const std::string& kind) -> std::optional<Implementation> {
+    if (kind != "t.stack") return std::nullopt;
+    return impl(kind, kind, "", {"t.rgba16", "", {}}, [](std::span<const NodeShape>, const PlanContext&) {
+      Fragment f;
+      f.slots = {bytes("status", gpu::Memory::Readback)};
+      f.passes = {pass("accumulate", gpu::PassKind::Compute,
+                       {use(SlotRef::input(0, SlotRef::kStep), gpu::Access::Read, kC),
+                        use(SlotRef::output(), gpu::Access::Write, kC, 0, true),
+                        use(SlotRef::own(0), gpu::Access::Write, kC, UseTemplate::kPerRepetition)}, Axis::Step)};
+      f.judged = {{"check", {0}}};
+      return f;
+    });
+  };
+  World w(false, DeviceClass::VulkanCore, opts);
+  const auto pr = w.preset();
+  const auto g = three_segments(*w.snapshot());
+  const auto p = plan_of(g, pr, w.r);
+  ASSERT_TRUE(p.plan) << p.error;
+  FixedResolver res(w.td->device(), Answer::Keep);
+  const auto in = instantiate(w.context(g, p.canonical, *p.plan, pr, res));
+  ASSERT_TRUE(in.instance) << in.error;
+  EXPECT_EQ(in.instance->units.back().judged.size(), 3u);
+}
+
 // ---- L5's checks refuse ---------------------------------------------------------------------------------------
 
 /// The error of instantiating fill -> tint -> offset -> encode with t.tint's implementation replaced by `replacement`.

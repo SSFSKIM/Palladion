@@ -177,18 +177,23 @@ void reuse_scratch(Unit& u) {
   };
   std::map<decltype(descriptor(0)), std::vector<Id>> free;
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
+  // A bump header is identified by (slot, offset) for the whole recording,
+  // not just until its last use. Bumps require a ReadWrite byte use; isolate
+  // all such slots until a fragment distinguishes headers from other updates.
+  std::vector<bool> isolated(g.slots.size());
   for (Id s = 0; s < g.slots.size(); ++s) physical[s] = s;
   for (Id i = 0; i < g.uses.size(); ++i) {
     const Id s = g.uses[i].slot;
     if (first[s] == kNone) first[s] = i;
     last[s] = i;
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && g.uses[i].access == gpu::Access::ReadWrite) isolated[s] = true;
   }
   bool changed = false;
   for (const auto& pass : g.passes) {
     const Id end = pass.firstUse + pass.useCount;
     for (Id i = pass.firstUse; i < end; ++i) {
       const Id s = g.uses[i].slot;
-      if (first[s] != i || !candidate(s) || g.uses[i].access != gpu::Access::Write || u.parts[i].parts) continue;
+      if (first[s] != i || isolated[s] || !candidate(s) || g.uses[i].access != gpu::Access::Write || u.parts[i].parts) continue;
       auto& pool = free[descriptor(s)];
       if (pool.empty()) continue;
       physical[s] = pool.back();
@@ -201,7 +206,7 @@ void reuse_scratch(Unit& u) {
     // one pass overlap.
     for (Id i = pass.firstUse; i < end; ++i) {
       const Id s = g.uses[i].slot;
-      if (last[s] == i && candidate(s)) free[descriptor(s)].push_back(physical[s]);
+      if (last[s] == i && !isolated[s] && candidate(s)) free[descriptor(s)].push_back(physical[s]);
     }
   }
   if (!changed) return;
@@ -1165,9 +1170,12 @@ class Build {
       // Within each precedence class, consume a ready step before starting
       // more producers. The accumulator's ReadWrite edges serialize the sum.
       for (std::size_t i = 0; i < n; ++i) {
-        const auto& pt = I_.works[work_of_pass[i]].fragment->passes[prog[i].site.tmpl];
-        const bool fold = pt.repeat == Axis::Step && std::any_of(pt.uses.begin(), pt.uses.end(),
-                                                                [](const UseTemplate& v) { return v.accumulate; });
+        const auto& f = *I_.works[work_of_pass[i]].fragment;
+        const auto& pt = f.passes[prog[i].site.tmpl];
+        // Never open a judged fold ahead of a later step's judged producer:
+        // the producer's boundary could split the fold's readback.
+        const bool fold = f.judged.empty() && pt.repeat == Axis::Step &&
+                          std::any_of(pt.uses.begin(), pt.uses.end(), [](const UseTemplate& v) { return v.accumulate; });
         late[i] = 2 * late[i] + !fold;
       }
       const auto encoder = [&](std::size_t i) -> int { return int(encoder_kind(prog[i].decl)); };
