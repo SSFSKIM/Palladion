@@ -180,12 +180,13 @@ TEST(GraphCheck, Unorm8EncodeEqualsTheModel) {
 
 // The acceptance runs' captures, then the 8-bit encode's words (Unorm8EncodeEqualsTheModel's inputs and helper): the
 // oracle and poison passes cross-check every required case.
-testkit::Case whole_job(bool reuse_scratch = true) {
-  return [reuse_scratch](gpu::Device& d) {
+testkit::Case whole_job(bool reuse_scratch = true, std::uint32_t lifetime_fill = 0) {
+  return [reuse_scratch, lifetime_fill](gpu::Device& d) {
     EXPECT_TRUE(validated(d));
     Exec ex = exec(d);
     if (!ex.device) return testkit::Captures{};
     ex.reuse_scratch = reuse_scratch;
+    ex.lifetime_fill = lifetime_fill;
     testkit::Captures out = job_captures(ex);
     const std::vector<float> in = unorm8_boundary_inputs();
     std::string error;
@@ -431,8 +432,12 @@ TEST(GraphCheck, TheWholeJobUnderTheOracle) {
   EXPECT_TRUE(testkit::derivedEqualsOracle(whole_job()));
 }
 
-// Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns,
-// and require pooled captures to match the separate ones byte for byte under each pattern.
+// Poison at bind reaches only a slot's first lifetime. Compare separate slots across both patterns, and require pooled
+// captures to match the separate ones byte for byte under each pattern (comparison b). The pooled job runs under the
+// per-lifetime fill (InstanceContext::lifetime_fill), which fills each lifetime of a reused slot before its first
+// Write, twice with different fills, and its bytes must not depend on the fill (comparison a): a pass that reads a word
+// its own lifetime never wrote (a false lifetime-local declaration, or a Write-first pass that writes fewer words than
+// it declares) shows there, where the bind poison sees only the first lifetime.
 TEST(GraphCheck, TheWholeJobUnderThePoison) {
   if (!testkit::open()) {
     if (testkit::required()) FAIL() << "no device";
@@ -441,12 +446,44 @@ TEST(GraphCheck, TheWholeJobUnderThePoison) {
   bool equal = false;
   const auto compare = [](gpu::Device& d) {
     auto separate = whole_job(false)(d);
-    const auto pooled = whole_job(true)(d);
+    const auto pooled = whole_job(true, 1)(d);
+    const auto refilled = whole_job(true, 2)(d);
     EXPECT_EQ(testkit::difference(separate, pooled), "") << "scratch reuse changed the job's bytes";
+    EXPECT_EQ(testkit::difference(pooled, refilled), "")
+        << "the job's bytes depend on the per-lifetime fill: a pass read a word its lifetime never wrote";
     return separate;
   };
   EXPECT_TRUE(testkit::poisonRuns(compare, equal));
   EXPECT_TRUE(equal) << "the job's bytes depend on the poison pattern";
+}
+
+// The per-lifetime fill's negative control (g.lifetime.false: a false lifetime-local declaration, reading a record its
+// lifetime never wrote): its bytes under two fills, reuse on, must differ, or the fill could not catch what it is for.
+// The positive (g.lifetime) runs in the whole job above, equal under both fills and to reuse off.
+TEST(GraphCheck, TheLifetimeFillCatchesAFalseDeclaration) {
+  PLD_GPU_OPEN(d, testkit::options());
+  ASSERT_TRUE(validated(*d));
+  {
+    const Exec base = exec(*d);
+    ASSERT_TRUE(base.device);
+    ASSERT_TRUE(base.kernels) << "the comparison needs the real kernels";
+    std::string error;
+    Exec ex = lifetime_exec(base, &error);
+    ASSERT_TRUE(ex.pipelines) << error;
+    const check::Run r = lifetime_run(true);
+    std::vector<std::vector<std::uint8_t>> under[2];
+    for (const std::uint32_t fill : {1u, 2u}) {
+      ex.lifetime_fill = fill;
+      const Outcome o = execute(ex, r);
+      ASSERT_EQ(o.error, "") << r.name;
+      for (const Capture& c : o.captures) under[fill - 1].push_back(c.bytes);
+    }
+    ASSERT_FALSE(under[0].empty()) << r.name;
+    EXPECT_NE(testkit::difference(under[0], under[1]), "")
+        << r.name << " (g.lifetime.false): its bytes are the same under two per-lifetime fills, so comparison (a) cannot "
+                     "catch the record it reads and never wrote";
+  }
+  EXPECT_TRUE(testkit::noErrors(*d));
 }
 
 }  // namespace

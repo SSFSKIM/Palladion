@@ -276,7 +276,18 @@ struct InstanceContext {
   /// node, which it supersedes; `timed` still sets the order. Off by default; it is not tuning and enters no key and no
   /// plan, so no production path pays for it.
   bool time_each_dispatch = false;
+  /// Check-only (graph-check's per-lifetime fill, modelled on time_each_dispatch: off by default, not tuning, in no key,
+  /// hash or plan). Nonzero: with reuse_scratch, a Fill pass (PassSite::Kind::LifetimeFill) goes before the first use
+  /// of each lifetime of every Scratch byte slot that reuse made hold more than one, filling its words with
+  /// lifetime_fill_pattern(lifetime_fill, the lifetime's index in the slot). A read of a word its own lifetime never
+  /// wrote then depends on the fill, where the layer's poison at bind reaches only a slot's first lifetime. Not at the
+  /// gpu layer: a regional band's Write stays a Write, and poisoning every Write would wipe earlier bands' rows.
+  std::uint32_t lifetime_fill = 0;
 };
+
+/// The 32-bit word InstanceContext::lifetime_fill fills lifetime `lifetime` of a reused slot with, under fill `fill`:
+/// different for every lifetime and every fill.
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime);
 
 /// How one pass template of a work is cut under dispatch_ns (Cost, CutAxis): the extent of its axis (rows of the
 /// raster for a regional work, its CutAxis's count otherwise, 1 with no axis) and the most units one chunk may hold.
@@ -317,7 +328,7 @@ struct Work {
 };
 
 struct PassSite {
-  enum class Kind : std::uint8_t { Work, HandOff, Timestamp };
+  enum class Kind : std::uint8_t { Work, HandOff, Timestamp, LifetimeFill /* InstanceContext::lifetime_fill */ };
   Kind kind = Kind::Work;
   std::uint32_t work = 0;
   std::uint32_t tmpl = 0, repetition = 0, count = 1;
@@ -333,6 +344,8 @@ struct PassSite {
   /// picoseconds; `estimated` false where the template declares none (a Copy or Fill pass declares none).
   std::uint64_t estimate_ps = 0;
   bool estimated = false;
+  /// Kind::LifetimeFill: the word its Fill writes over its one use's slot (lifetime_fill_pattern).
+  std::uint32_t pattern = 0;
 };
 
 /// A frame-local slot's key (gpu::SlotDecl::key) names its node and what it is, so it is the same in every instance and
@@ -430,6 +443,13 @@ struct Unit {
   /// apple_tile (L4): the list starts and the judged segment starts this unit moved to the end of a run of render
   /// passes on the same attachments. Counts only: outside every hash and print.
   std::uint32_t moved_lists = 0, moved_judged = 0;
+  /// Per graph slot, nonzero where the slot holds no bump pool's header, so a record callback's bump naming it is
+  /// refused (record_list): 1, an own slot its fragment declares lifetime-local (SlotTemplate::lifetime_local), or one
+  /// sharing its storage with such a slot; 2, the slot of a Write the time rule cut into chunks (CutAxis) that reuse
+  /// shares with another lifetime (a later chunk's use is a ReadWrite only because of the cut, and the uncut Write
+  /// could not have been bumped). Empty where no slot is either: the unit's callbacks record straight into the layer's
+  /// list and pay nothing.
+  std::vector<std::uint8_t> no_header;
 };
 
 /// The resolver's answer for a product of the plan, as this instance took it. Every product the plan stores Shared that
@@ -508,6 +528,14 @@ bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t lis
 /// Every list of the unit's recording, in order, on this thread; then the recording's state.
 bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error = nullptr);
+/// As above, with the refusal's type where it has one: a record callback's context refused (a bump naming a slot that
+/// holds no header, Unit::no_header; a pin with no recording) is a Refusal::Kind::Defect of the pass's node. Untyped
+/// (left as it was) for anything else.
+bool record_list(const Instance& instance, std::uint32_t unit, std::uint32_t list, gpu::Recording& recording,
+                 const gpu::Device& device, const InstanceContext& ctx, std::string* error,
+                 std::optional<Refusal>* refusal);
+bool record(const Instance& instance, std::uint32_t unit, gpu::Recording& recording, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal);
 
 // ---- The verdict ------------------------------------------------------------------------------------------------
 

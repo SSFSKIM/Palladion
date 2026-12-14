@@ -155,13 +155,32 @@ struct Pending {
   std::vector<UsePart> parts;
   PassSite site;
   std::string label;
+  /// Per use: a later chunk's whole Write of its slot, recorded as a ReadWrite only because of the cut (CutAxis).
+  std::vector<std::uint8_t> promoted;
 };
+
+std::string slot_name(const Unit& u, std::uint32_t s) {
+  return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
+}
+std::string pass_name(const Unit& u, std::uint32_t p) {
+  return "pass " + std::to_string(p) + (p < u.labels.passes.size() ? " '" + u.labels.passes[p] + "'" : std::string());
+}
 
 // Colour lifetimes only after pass order is fixed. Reuse one slot, not two
 // bindings to the same memory: N2 sees the WAR/WAW edges even across lists.
 // A temporary starting with a read or part write stays separate so a previous
-// lifetime can never mask an L5 initialization error.
-void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
+// lifetime can never mask an L5 initialization error. `declared`: per slot, its
+// fragment declares it lifetime-local (SlotTemplate::lifetime_local), which
+// lifts the isolation of a byte slot with ReadWrite uses. `slot_of`, when given,
+// receives per slot of the unit as it was the physical slot it became.
+void reuse_scratch(Unit& u, gpu::DeviceClass cls, const std::vector<std::uint8_t>& declared,
+                   const std::vector<std::uint32_t>& cut_group, std::vector<std::uint32_t>* slot_of = nullptr,
+                   std::vector<std::uint8_t>* cut_slot = nullptr) {
+  if (slot_of) {
+    slot_of->resize(u.graph.slots.size());
+    for (std::uint32_t s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = s;
+  }
+  if (cut_slot) cut_slot->assign(u.graph.slots.size(), 0);
   auto& g = u.graph;
   const auto candidate = [&](std::uint32_t s) {
     const auto& d = g.slots[s];
@@ -182,19 +201,37 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
   std::vector<Id> first(g.slots.size(), kNone), last(g.slots.size()), physical(g.slots.size());
   // A bump header is identified by (slot, offset) for the whole recording,
   // not just until its last use. Bumps require a ReadWrite byte use; isolate
-  // all such slots until a fragment distinguishes headers from other updates.
+  // all such slots but those their fragment declares lifetime-local, which hold
+  // no header (refused at recording when a bump names one), and those whose
+  // every ReadWrite is a later chunk of one cut whole Write that is their first
+  // use (cut_group; a bump on one is refused once reuse shares the slot).
   std::vector<bool> isolated(g.slots.size());
+  std::vector<std::uint32_t> group(g.slots.size(), kNone);  // per slot: the cut Write its ReadWrites belong to
   for (Id s = 0; s < g.slots.size(); ++s) physical[s] = s;
   for (Id i = 0; i < g.uses.size(); ++i) {
     const Id s = g.uses[i].slot;
     if (first[s] == kNone) first[s] = i;
     last[s] = i;
     const auto& use = g.uses[i];
-    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite) isolated[s] = true;
+    if (g.slots[s].kind == gpu::SlotKind::Bytes && use.access == gpu::Access::ReadWrite && !declared[s]) {
+      if (cut_group[i] == kNone || (group[s] != kNone && group[s] != cut_group[i])) isolated[s] = true;
+      group[s] = cut_group[i];
+    }
     // #343: until Vulkan widens transfer-only sources, do not introduce a write
     // after a copy read. The copy need not be the last of several independent readers.
     if (cls == gpu::DeviceClass::VulkanCore && (use.stages & gpu::kStageCopy) && use.access != gpu::Access::Write)
       isolated[s] = true;
+  }
+  for (Id s = 0; s < g.slots.size(); ++s) {
+    if (isolated[s] || group[s] == kNone) continue;
+    // The cut Write is the slot's first use, whole: its first chunk's pass holds it.
+    const auto& p0 = g.passes[group[s]];
+    const Id i = first[s];
+    if (i < p0.firstUse || i >= p0.firstUse + p0.useCount || g.uses[i].access != gpu::Access::Write || u.parts[i].parts ||
+        u.parts[i].rows)
+      isolated[s] = true;
+    else if (cut_slot)
+      (*cut_slot)[s] = 1;
   }
   bool changed = false;
   for (const auto& pass : g.passes) {
@@ -239,8 +276,87 @@ void reuse_scratch(Unit& u, gpu::DeviceClass cls) {
   u.bindings.slots.resize(n);
   u.labels.slots.resize(n);
   for (auto& use : g.uses) use.slot = compact[physical[use.slot]];
+  if (slot_of)
+    for (Id s = 0; s < slot_of->size(); ++s) (*slot_of)[s] = compact[physical[s]];
   for (auto& j : u.judged)
     for (auto& s : j.readbacks) s = compact[s];
+}
+
+std::uint32_t pattern_mix(std::uint32_t a, std::uint32_t b) {
+  std::uint32_t x = (a * 0x9E3779B1u) ^ ((b + 0x7F4A7C15u) * 0x85EBCA77u);
+  x ^= x >> 16;
+  x *= 0x7FEB352Du;
+  x ^= x >> 15;
+  x *= 0x846CA68Bu;
+  x ^= x >> 16;
+  return x;
+}
+
+/// InstanceContext::lifetime_fill: a Fill pass before the first use of each lifetime of each Scratch byte slot reuse
+/// made hold several (`slot_of`: each slot as it was, the physical slot it became; `first_use`: each one's first use,
+/// by the uses' order, which reuse keeps). The lists keep their passes and gain the fills before them.
+void fill_lifetimes(Unit& u, const std::vector<std::uint32_t>& slot_of, const std::vector<std::uint32_t>& first_use,
+                    std::uint32_t fill) {
+  gpu::PassGraph& g = u.graph;
+  std::vector<std::vector<std::uint32_t>> lifetimes(g.slots.size());  // per physical slot: its slots' first uses
+  for (std::uint32_t s = 0; s < slot_of.size(); ++s)
+    if (first_use[s] != kNone) lifetimes[slot_of[s]].push_back(first_use[s]);
+  std::vector<std::uint32_t> pass_of(g.uses.size());
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+    for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) pass_of[i] = p;
+  std::vector<std::vector<std::pair<std::uint32_t, std::uint32_t>>> before(g.passes.size());  // (slot, lifetime)
+  bool any = false;
+  for (std::uint32_t s = 0; s < g.slots.size(); ++s) {
+    const gpu::SlotDecl& d = g.slots[s];
+    if (lifetimes[s].size() < 2 || d.kind != gpu::SlotKind::Bytes || d.memory != gpu::Memory::Scratch || d.bytes < 4)
+      continue;
+    std::sort(lifetimes[s].begin(), lifetimes[s].end());
+    for (std::uint32_t k = 0; k < lifetimes[s].size(); ++k) before[pass_of[lifetimes[s][k]]].push_back({s, k});
+    any = true;
+  }
+  if (!any) return;
+  gpu::PassGraph out;
+  out.slots = std::move(g.slots);
+  out.segments = std::move(g.segments);
+  std::vector<UsePart> parts;
+  std::vector<std::string> labels;
+  std::vector<PassSite> sites;
+  std::vector<std::uint32_t> start(g.passes.size() + 1);
+  for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+    start[p] = std::uint32_t(out.passes.size());
+    for (const auto& [s, k] : before[p]) {
+      gpu::PassDecl f;
+      f.kind = gpu::PassKind::Fill;
+      f.firstUse = std::uint32_t(out.uses.size());
+      f.useCount = 1;
+      out.passes.push_back(f);
+      out.uses.push_back({s, gpu::Access::Write, gpu::kStageCopy});
+      parts.push_back({});
+      labels.push_back("lifetime-fill " + std::to_string(k) + " of " + u.labels.slots[s]);
+      PassSite site;
+      site.kind = PassSite::Kind::LifetimeFill;
+      site.pattern = lifetime_fill_pattern(fill, k);
+      sites.push_back(std::move(site));
+    }
+    gpu::PassDecl d = g.passes[p];
+    d.firstUse = std::uint32_t(out.uses.size());
+    for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+      out.uses.push_back(g.uses[i]);
+      parts.push_back(u.parts[i]);
+    }
+    out.passes.push_back(d);
+    labels.push_back(std::move(u.labels.passes[p]));
+    sites.push_back(std::move(u.passes[p]));
+  }
+  start[g.passes.size()] = std::uint32_t(out.passes.size());
+  for (gpu::ListDecl l : g.lists) {
+    const std::uint32_t a = start[l.firstPass], b = start[l.firstPass + l.passCount];
+    out.lists.push_back({a, b - a});
+  }
+  g = std::move(out);
+  u.parts = std::move(parts);
+  u.labels.passes = std::move(labels);
+  u.passes = std::move(sites);
 }
 
 class Build {
@@ -1570,14 +1686,18 @@ class Build {
         for (const auto& [slot, whole] : resolve(a, w, ut, rep, count)) {
           UsePart this_part = whole ? UsePart{} : part;
           this_part.row0 = by_rows.row0, this_part.row1 = by_rows.row1, this_part.rows = by_rows.rows;
+          const bool promoted = later && !ut.accumulate && ut.access == gpu::Access::Write && !this_part.parts &&
+                                !this_part.rows;
           std::uint32_t at = kNone;
           for (std::uint32_t x = 0; x < pd.uses.size(); ++x)
             if (pd.uses[x].slot == slot) at = x;
           if (at == kNone) {
             pd.uses.push_back({slot, acc, ut.stages});
             pd.parts.push_back(this_part);
+            pd.promoted.push_back(promoted);
             at = std::uint32_t(pd.uses.size() - 1);
           } else {
+            pd.promoted[at] = pd.promoted[at] && promoted;
             pd.uses[at].access = merge(pd.uses[at].access, acc);
             pd.uses[at].stages |= ut.stages;
             UsePart& had = pd.parts[at];
@@ -1995,8 +2115,11 @@ class Build {
         seg_of[k] = seg;
       }
     }
+    std::vector<std::uint8_t> promoted;  // per use: Pending::promoted (a hand-off or timestamp's: none)
     for (std::size_t k = 0; k < m; ++k) {
       Pending& pd = seq[k];
+      pd.promoted.resize(pd.uses.size());
+      promoted.insert(promoted.end(), pd.promoted.begin(), pd.promoted.end());
       pd.decl.firstUse = std::uint32_t(g.uses.size());
       pd.decl.useCount = std::uint32_t(pd.uses.size());
       g.uses.insert(g.uses.end(), pd.uses.begin(), pd.uses.end());
@@ -2058,7 +2181,86 @@ class Build {
                           std::to_string(kMaxCapacitiesPerSegment) +
                           " a verdict holds without allocating (kMaxCapacitiesPerSegment)");
     }
-    if (ctx_.reuse_scratch) reuse_scratch(u, cls_);
+    // Lifetime-local slots (SlotTemplate::lifetime_local): each lifetime begins with a whole Write, checked here on the
+    // unit's own slots before reuse merges any, since after it an earlier lifetime's Write would stand for a later
+    // one's (as L5 sees them). A Write by rows is a part.
+    std::vector<std::uint8_t> declared(g.slots.size());
+    for (std::uint32_t s = 0; s < g.slots.size(); ++s)
+      if (u.slots[s].role == SlotSite::Role::Own) {
+        const Fragment& f = *I_.works[u.slots[s].index].fragment;
+        declared[s] = u.slots[s].component < f.slots.size() && f.slots[u.slots[s].component].lifetime_local;
+      }
+    if (std::find(declared.begin(), declared.end(), 1) != declared.end()) {
+      std::vector<std::uint8_t> seen(g.slots.size());
+      for (std::uint32_t p = 0; p < g.passes.size(); ++p)
+        for (std::uint32_t i = g.passes[p].firstUse; i < g.passes[p].firstUse + g.passes[p].useCount; ++i) {
+          const std::uint32_t s = g.uses[i].slot;
+          if (!declared[s] || seen[s]) continue;
+          seen[s] = 1;
+          const UsePart& part = u.parts[i];
+          const gpu::Access acc = g.uses[i].access;
+          if (acc == gpu::Access::Write && !part.parts && !part.rows) continue;
+          const std::string what = acc == gpu::Access::Read        ? "a Read"
+                                   : acc == gpu::Access::ReadWrite ? "a ReadWrite"
+                                   : part.rows ? "a Write of rows [" + std::to_string(part.row0) + ", " +
+                                                     std::to_string(part.row1) + ")"
+                                               : "a Write of part " + std::to_string(part.part) + " of " +
+                                                     std::to_string(part.parts);
+          return refuse(Refusal::Kind::Defect, u.slots[s].node,
+                        "lifetime-local: " + slot_name(u, s) + " is declared lifetime-local (SlotTemplate::lifetime_local), "
+                        "and its first use, by " + pass_name(u, p) + ", is " + what +
+                            ", not a whole Write: each of its lifetimes begins with one");
+        }
+    }
+    std::vector<std::uint32_t> first_use(g.slots.size(), kNone);  // per slot before reuse: its first use
+    for (std::uint32_t i = 0; i < g.uses.size(); ++i)
+      if (first_use[g.uses[i].slot] == kNone) first_use[g.uses[i].slot] = i;
+    // A Write the time rule cut into chunks is recorded as a Write and then ReadWrites (a later chunk keeps what earlier
+    // ones wrote). Where a cut's chunks exactly cover its axis, each in order, its later chunks' promoted uses are one
+    // whole Write's: cut_group names, per such use, the pass of the Write's first chunk.
+    std::vector<std::uint32_t> cut_group(g.uses.size(), kNone);
+    {
+      std::map<std::tuple<std::uint32_t, std::uint32_t, std::uint32_t>, std::vector<std::uint32_t>> cuts;
+      for (std::uint32_t p = 0; p < g.passes.size(); ++p) {
+        const PassSite& site = u.passes[p];
+        if (site.kind != PassSite::Kind::Work || site.chunk.count < 2) continue;
+        if (!I_.works[site.work].fragment->passes[site.tmpl].cut) continue;  // a combine is handed a count, not cut
+        cuts[{site.work, site.tmpl, site.repetition}].push_back(p);
+      }
+      for (const auto& [key, passes] : cuts) {
+        const Work& work = I_.works[std::get<0>(key)];
+        const std::uint32_t t = std::get<1>(key);
+        bool exact = t < work.cuts.size() && passes.size() == u.passes[passes[0]].chunk.count;
+        for (std::uint32_t k = 0; exact && k < passes.size(); ++k) {
+          const Chunk& c = u.passes[passes[k]].chunk;
+          exact = c.index == k && c.count == passes.size() && c.begin < c.end &&
+                  c.begin == (k ? u.passes[passes[k - 1]].chunk.end : 0) &&
+                  (k + 1 < passes.size() || c.end == work.cuts[t].extent);
+        }
+        if (!exact) continue;
+        for (std::uint32_t k = 1; k < passes.size(); ++k)
+          for (std::uint32_t i = g.passes[passes[k]].firstUse; i < g.passes[passes[k]].firstUse + g.passes[passes[k]].useCount; ++i)
+            if (promoted[i]) cut_group[i] = passes[0];
+      }
+    }
+    std::vector<std::uint32_t> slot_of;
+    std::vector<std::uint8_t> cut_slot;
+    if (ctx_.reuse_scratch) reuse_scratch(u, cls_, declared, cut_group, &slot_of, &cut_slot);
+    if (ctx_.lifetime_fill && !slot_of.empty()) fill_lifetimes(u, slot_of, first_use, ctx_.lifetime_fill);
+    // The slots that hold no header: a declared one; and a cut whole Write's that reuse shares with another lifetime,
+    // whose later chunks' ReadWrite uses would otherwise let a callback bump what the uncut Write never could.
+    {
+      std::vector<std::uint8_t> no_header(g.slots.size());
+      std::vector<std::uint32_t> lifetimes(g.slots.size());
+      for (std::uint32_t s = 0; s < slot_of.size(); ++s) ++lifetimes[slot_of[s]];
+      for (std::uint32_t s = 0; s < declared.size(); ++s) {
+        const std::uint32_t at = slot_of.empty() ? s : slot_of[s];
+        if (declared[s]) no_header[at] = 1;
+        else if (s < cut_slot.size() && cut_slot[s] && lifetimes[at] > 1 && !no_header[at]) no_header[at] = 2;
+      }
+      if (std::find_if(no_header.begin(), no_header.end(), [](std::uint8_t x) { return x != 0; }) != no_header.end())
+        u.no_header = std::move(no_header);
+    }
     // As the device places the slots (Device::need: a texture's padding and alignment included); the device-free
     // needOf, a lower bound, only for an instance made to inspect.
     u.reservation = ctx_.device ? ctx_.device->need(g) : gpu::needOf(g, cls_);
@@ -2104,14 +2306,9 @@ class Build {
   std::vector<std::vector<Piece>> own_layout_;  // per product read from the store: this frame's own pieces (adopt)
 };
 
-std::string slot_name(const Unit& u, std::uint32_t s) {
-  return "slot " + std::to_string(s) + (s < u.labels.slots.size() ? " '" + u.labels.slots[s] + "'" : std::string());
-}
-std::string pass_name(const Unit& u, std::uint32_t p) {
-  return "pass " + std::to_string(p) + (p < u.labels.passes.size() ? " '" + u.labels.passes[p] + "'" : std::string());
-}
-
 }  // namespace
+
+std::uint32_t lifetime_fill_pattern(std::uint32_t fill, std::uint32_t lifetime) { return pattern_mix(fill, lifetime); }
 
 std::uint64_t PassCut::at(std::uint64_t units) const {
   using U = unsigned __int128;
@@ -2401,8 +2598,109 @@ bool prepare(const Instance& inst, std::uint32_t ui, gpu::Frame& frame, [[maybe_
   return true;
 }
 
+// ---- The checking encoder ---------------------------------------------------------------------------------------
+
+namespace detail {
+
+/// The layer's encoder for one pass of a unit with a slot that holds no bump pool's header (Unit::no_header): every
+/// call forwarded, but a bump whose use names such a slot, which is refused by name through the context's refusal and
+/// never reaches the layer.
+class CheckedEncoder final : public gpu::PassEncoder {
+ public:
+  CheckedEncoder(gpu::PassEncoder& in, const Unit& u, std::uint32_t pass, const RecordingReach& reach)
+      : in_(&in), u_(&u), pass_(pass), reach_(&reach) {}
+  std::uint64_t address(std::uint32_t use) const override { return in_->address(use); }
+  std::uint64_t handle(std::uint32_t use) const override { return in_->handle(use); }
+  gpu::Location location(std::uint32_t use) const override { return in_->location(use); }
+  void dispatch(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t x, std::uint32_t y,
+                std::uint32_t z) override {
+    in_->dispatch(p, push, bytes, x, y, z);
+  }
+  void dispatchIndirect(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t use,
+                        std::uint64_t offset) override {
+    in_->dispatchIndirect(p, push, bytes, use, offset);
+  }
+  void draw(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t vertices,
+            std::uint32_t instances) override {
+    in_->draw(p, push, bytes, vertices, instances);
+  }
+  void drawIndirect(gpu::Pipeline* p, const void* push, std::uint32_t bytes, std::uint32_t use,
+                    std::uint64_t offset) override {
+    in_->drawIndirect(p, push, bytes, use, offset);
+  }
+  void bump(const gpu::BumpPool& pool) override {
+    const gpu::PassGraph& g = u_->graph;
+    if (pass_ < g.passes.size() && pool.use < g.passes[pass_].useCount) {
+      const std::uint32_t s = g.uses[g.passes[pass_].firstUse + pool.use].slot;
+      if (s < u_->no_header.size() && u_->no_header[s]) {
+        if (reach_->refusal_.empty())
+          reach_->refusal_ = "its bump of a pool at use " + std::to_string(pool.use) + " names " + slot_name(*u_, s) +
+                             (u_->no_header[s] == 1
+                                  ? ", which is declared lifetime-local (SlotTemplate::lifetime_local), so it holds no "
+                                    "bump pool's header"
+                                  : ", the slot of a cut whole Write that reuse shares with another lifetime: a later "
+                                    "chunk's ReadWrite is the cut's, and the uncut Write's slot could hold no bump "
+                                    "pool's header");
+        return;
+      }
+    }
+    in_->bump(pool);
+  }
+  void* native() override { return in_->native(); }
+  void end() override { in_->end(); }
+
+ private:
+  gpu::PassEncoder* in_;
+  const Unit* u_;
+  std::uint32_t pass_;
+  const RecordingReach* reach_;
+};
+
+/// The list a unit with a slot that holds no header hands its record callbacks (RecordContext::list): its compute,
+/// render and native passes open a CheckedEncoder over the layer's; every other call is the layer's list's.
+class CheckedList final : public gpu::List {
+ public:
+  CheckedList(gpu::List& in, const Unit& u) : in_(&in), u_(&u) {}
+  /// The context of the pass being recorded, whose refusal a refused bump is.
+  const RecordingReach* reach = nullptr;
+  gpu::PassEncoder* compute(std::uint32_t pass) override { return checked(in_->compute(pass), pass); }
+  gpu::PassEncoder* render(std::uint32_t pass, std::span<const gpu::Attachment> a, gpu::RenderArea area) override {
+    return checked(in_->render(pass, a, area), pass);
+  }
+  gpu::PassEncoder* native(std::uint32_t pass, gpu::NativeSafety safety) override {
+    return checked(in_->native(pass, safety), pass);
+  }
+  bool copy(std::uint32_t pass, std::uint64_t src, std::uint64_t dst, std::uint64_t size, std::uint32_t level,
+            std::uint32_t bytesPerRow) override {
+    return in_->copy(pass, src, dst, size, level, bytesPerRow);
+  }
+  bool fill(std::uint32_t pass, std::uint64_t offset, std::uint64_t size, std::uint32_t value) override {
+    return in_->fill(pass, offset, size, value);
+  }
+  bool handOff(std::uint32_t pass) override { return in_->handOff(pass); }
+  bool timestamp(std::uint32_t pass) override { return in_->timestamp(pass); }
+  bool end() override { return in_->end(); }
+
+ private:
+  gpu::PassEncoder* checked(gpu::PassEncoder* e, std::uint32_t pass) {
+    if (!e || !reach) return e;
+    encoder_.emplace(*e, *u_, pass, *reach);  // a list's passes are open one at a time
+    return &*encoder_;
+  }
+  gpu::List* in_;
+  const Unit* u_;
+  std::optional<CheckedEncoder> encoder_;
+};
+
+}  // namespace detail
+
 bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
-                 [[maybe_unused]] const InstanceContext& ctx, std::string* error) {
+                 const InstanceContext& ctx, std::string* error) {
+  return record_list(inst, ui, l, rec, device, ctx, error, nullptr);
+}
+
+bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::Recording& rec, const gpu::Device& device,
+                 [[maybe_unused]] const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal) {
   const Unit& u = inst.units[ui];
   const gpu::PassGraph& g = u.graph;
   const auto fail = [&](std::string m) {
@@ -2412,6 +2710,10 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
   if (l >= g.lists.size()) return fail("list " + std::to_string(l) + " is not one of the unit's " + std::to_string(g.lists.size()));
   gpu::List* list = rec.list(l);
   if (!list) return fail("list " + std::to_string(l) + " is not open");
+  // Only a unit with a slot that holds no header hands its callbacks a checking list; any other, the layer's.
+  std::optional<detail::CheckedList> checked;
+  if (!u.no_header.empty()) checked.emplace(*list, u);
+  gpu::List& handed = checked ? static_cast<gpu::List&>(*checked) : *list;
   for (std::uint32_t p = g.lists[l].firstPass; p < g.lists[l].firstPass + g.lists[l].passCount; ++p) {
     const PassSite& site = u.passes[p];
     if (site.kind == PassSite::Kind::HandOff) {
@@ -2422,6 +2724,11 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!list->timestamp(p)) return fail(pass_name(u, p) + " was refused");
       continue;
     }
+    if (site.kind == PassSite::Kind::LifetimeFill) {
+      const std::uint64_t bytes = g.slots[g.uses[g.passes[p].firstUse].slot].bytes / 4 * 4;
+      if (!list->fill(p, 0, bytes, site.pattern)) return fail(pass_name(u, p) + " was refused");
+      continue;
+    }
     const Work& work = inst.works[site.work];
     const PassTemplate& pt = work.fragment->passes[site.tmpl];
     if (work.exec->record) {
@@ -2429,13 +2736,17 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
       if (!work.warmed)
         return fail(pass_name(u, p) + ": implementation '" + work.implementation +
                     "' is not in the instance's warmed pipelines (Pipelines::warm), and a record callback creates nothing");
-      RecordContext rc{*list,     device,           work.pipelines,           g,           p,          pt,
+      RecordContext rc{handed,    device,           work.pipelines,           g,           p,          pt,
                        site.tmpl, site.repetition,  site.count,               site.uses,   work.nodes, work.sizes,
                        work.width, work.height,     work.frame,               RecordingReach(rec)};
       rc.region = site.region;
       rc.chunk = site.chunk;
+      if (checked) checked->reach = &rc.recording;
       work.exec->record(rc);
-      if (!rc.refusal().empty()) return fail(pass_name(u, p) + ": " + rc.refusal());
+      if (!rc.refusal().empty()) {
+        if (refusal) *refusal = Refusal{Refusal::Kind::Defect, work.node};
+        return fail(pass_name(u, p) + ": " + rc.refusal());
+      }
       continue;
     }
     switch (g.passes[p].kind) {
@@ -2446,11 +2757,12 @@ bool record_list(const Instance& inst, std::uint32_t ui, std::uint32_t l, gpu::R
         if (!list->fill(p, 0, 4, 0)) return fail(pass_name(u, p) + " was refused");
         break;
       default: {
-        RecordContext rc{*list,     device,          {},         g,         p,          pt,
+        RecordContext rc{handed,    device,          {},         g,         p,          pt,
                          site.tmpl, site.repetition, site.count, site.uses, work.nodes, work.sizes,
                          work.width, work.height,    work.frame, RecordingReach(rec)};
         rc.region = site.region;
         rc.chunk = site.chunk;
+        if (checked) checked->reach = &rc.recording;
         gpu::PassEncoder* enc = rc.open();
         if (!enc) return fail(pass_name(u, p) + " was refused");
         enc->end();
@@ -2474,8 +2786,13 @@ gpu::Pin RecordContext::pin(const std::shared_ptr<gpu::ResidentRange>& range) co
 
 bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
             const InstanceContext& ctx, std::string* error) {
+  return record(inst, ui, rec, device, ctx, error, nullptr);
+}
+
+bool record(const Instance& inst, std::uint32_t ui, gpu::Recording& rec, const gpu::Device& device,
+            const InstanceContext& ctx, std::string* error, std::optional<Refusal>* refusal) {
   for (std::uint32_t l = 0; l < inst.units[ui].graph.lists.size(); ++l)
-    if (!record_list(inst, ui, l, rec, device, ctx, error)) return false;
+    if (!record_list(inst, ui, l, rec, device, ctx, error, refusal)) return false;
   if (rec.state() != gpu::RecordingState::Refused) return true;
   if (error) *error = "the recording was refused: " + rec.refusal();
   return false;

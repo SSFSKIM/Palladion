@@ -116,6 +116,14 @@ const std::vector<Chain>& chains();
 /// g.layers (moving coverage and ordered over), g.shutter (list resolve), and their singleton fused form.
 void register_shutter(Registry& r);
 
+/// The per-lifetime fill's kinds (InstanceContext::lifetime_fill), an extension of the world like the shutter's:
+///   g.lifetime        {in}: a picture through own scratch declared lifetime-local (SlotTemplate::lifetime_local),
+///                     written whole ("stage", csToBytes), rewritten under a ReadWrite use ("touch") and read back
+///                     ("unstage", csFromBytes); two in one unit share the scratch under reuse
+///   g.lifetime.false  the same with a false declaration: "stage" and "touch" skip the last record, which "unstage"
+///                     reads, so its output depends on what the slot held before its lifetime (the negative control)
+void register_lifetime(Registry& r);
+
 /// L8's regional kinds (g.run.*, above), an extension of the world like the shutter's: outside the warmed class that
 /// graph-cost salts and times (their pipelines repeat module and entry pairs the world already declares). With them a
 /// Records table (g.rec.table) and its regional reader (g.run.rec). Their regional passes declare the placeholder's

@@ -104,6 +104,15 @@ void timestamps_arm(const Exec& base, const std::vector<std::pair<std::uint32_t,
 /// to `captures` (job_captures, so the oracle and poison passes cover banding too).
 void runs_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);
 
+/// The per-lifetime fill's extension (register_lifetime) over `base`'s world, warmed on its device.
+Exec lifetime_exec(const Exec& base, std::string* error);
+/// g.source -> g.lifetime -> g.lifetime -> g.encode (g.lifetime.false for both with `false_declaration`): two
+/// declared staging slots of one descriptor in one unit, which reuse shares.
+Run lifetime_run(bool false_declaration);
+/// lifetime_run(false)'s picture appended to `captures` (job_captures: the poison pass compares it across two
+/// per-lifetime fills, and against reuse off).
+void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures);
+
 /// Every run over the base snapshot, in arm order. The shutter runs use a separate extension (shutter_arm).
 /// The hardware-rounding record's runs are not among them (recorded, failing nothing).
 std::vector<Run> acceptance_runs();

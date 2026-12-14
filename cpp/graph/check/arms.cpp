@@ -893,6 +893,36 @@ std::map<std::string, bool> pointwise_against_model(const Exec& ex, const std::s
   return equal;
 }
 
+Exec lifetime_exec(const Exec& base, std::string* error) {
+  Registry reg(*(base.registry ? base.registry : world()));
+  register_lifetime(reg);
+  Exec ex = base;
+  ex.registry = reg.freeze();
+  ex.pipelines = Pipelines::warm(*ex.registry, *base.device, base.pipelines.get(), error);
+  return ex;
+}
+
+Run lifetime_run(bool false_declaration) {
+  const std::string kind = false_declaration ? "g.lifetime.false" : "g.lifetime";
+  return run("lifetime." + kind, [kind](const RegistrySnapshot& r) {
+    GraphBuilder b(r);
+    const NodeRef src = b.add("g.source", {Value::u32(23)});
+    const NodeRef a = b.add(kind, {}, {{Input::of(src)}});
+    encode(b, b.add(kind, {}, {{Input::of(a)}}));
+    return b.build();
+  });
+}
+
+void lifetime_captures(const Exec& base, std::vector<std::vector<std::uint8_t>>* captures) {
+  std::string error;
+  const Exec ex = lifetime_exec(base, &error);
+  ASSERT_TRUE(ex.pipelines) << error;
+  const Run r = lifetime_run(false);
+  const Outcome o = go(ex, r);
+  if (!picture(o, r.name)) return;
+  for (const Capture& c : o.captures) captures->push_back(c.bytes);
+}
+
 std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   std::vector<std::vector<std::uint8_t>> out;
   for (const Run& r : acceptance_runs()) {
@@ -902,6 +932,7 @@ std::vector<std::vector<std::uint8_t>> job_captures(const Exec& ex) {
   }
   shutter_arm(ex, &out);
   runs_captures(ex, &out);
+  lifetime_captures(ex, &out);
   return out;
 }
 

@@ -245,6 +245,7 @@ Outcome execute(const Exec& ex, const Run& run) {
   ctx.frame = &frame_data;
   ctx.reuse_scratch = ex.reuse_scratch && run.reuse_scratch;
   ctx.time_each_dispatch = run.time_each_dispatch;
+  ctx.lifetime_fill = ex.lifetime_fill;
   Instantiated inst = instantiate(ctx);
   if (!inst.instance) return fail("not instantiated: " + inst.error);
   const Instance& I = *inst.instance;
