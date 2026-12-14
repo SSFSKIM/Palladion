@@ -483,9 +483,10 @@ struct Executable {
   std::function<Judgement(std::uint32_t point, std::span<const std::span<const std::byte>> words)> judge;
   std::function<void(const CpuContext&)> cpu;
   std::optional<Pointwise> pointwise;
-  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each input only
-  /// within that rectangle grown by the node's reach, with no judged point, render pass or repetition axis of its own.
-  /// It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
+  /// Regional (L8): its passes compute any rectangle of its main output, at frame coordinates, reading each raster input
+  /// within that rectangle grown by the node's reach, and a Records input whole, with no judged point, render pass or
+  /// repetition axis of its own. A node that writes Records is in no run and is not cut by rows, whatever it declares (a
+  /// table has no rows; the plan's print says so beside it). It may have CPU work, which runs once per instance before any pass and writes only stream data its passes read.
   /// The lowering may then run a chain of consecutive regional nodes rectangle by rectangle (plan.h, Runs), handing
   /// each pass its rectangle (RecordContext::region), and the bytes are those of the whole-extent lowering. Each of
   /// its fragments is checked when it is lowered: every pass Compute, on no axis, no judged point, no use a part or an

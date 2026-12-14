@@ -775,6 +775,108 @@ TEST(Runs, OwnScratchWrittenAndReadByTwoPassesIsStillARun) {
   EXPECT_EQ(rows_hold(u), "");
 }
 
+// ---- Records and runs --------------------------------------------------------------------------------------------
+
+ProductType records() { return {Domain::Data, Structure::Records, Coverage::None, {}}; }
+
+/// Beside the run kinds: the byte form t.rrows (16-byte records); t.rrec.make (stage 1, `rows` records, regional by
+/// declaration) and t.rrec.use (stage 6: `in` and a Records `table`, regional, writing t.rgba16).
+void register_records_kinds(Registry& r) {
+  Component rows;
+  rows.name = "rows";
+  rows.kind = gpu::SlotKind::Bytes;
+  rows.record_bytes = 16;
+  r.add_form({"t.rrows", {rows}, "", false});
+  NodeKind make;
+  make.id = "t.rrec.make";
+  make.stage = Stage::Data;
+  make.params = {u32("rows")};
+  make.output = fixed(records());
+  r.add_kind(std::move(make));
+  NodeKind use;
+  use.id = "t.rrec.use";
+  use.stage = Stage::Frame;
+  use.inputs = {port("in", display()), port("table", records())};
+  use.output = as_port(0);
+  r.add_kind(std::move(use));
+  Implementation m = impl("t.rrec.make", "t.rrec.make", "", {"t.rrows", "", {}}, generic);
+  m.exec.regional = true;
+  m.exec.outputs = [](const SizeContext& c) {
+    return std::vector<std::vector<std::uint64_t>>{{std::uint64_t(c.nodes[0]->params[0].u) * 16}};
+  };
+  add(r, std::move(m));
+  line(r, "t.rrec.make", {"t.rrec.make"});
+  Implementation u = impl("t.rrec.use", "t.rrec.use", "", {"t.rgba16", "", {{}, {"t.rrows"}}}, generic);
+  u.exec.regional = true;
+  add(r, std::move(u));
+  line(r, "t.rrec.use", {"t.rrec.use"});
+}
+
+struct RecordRuns : Runs {
+  RecordRuns() { register_records_kinds(r); }
+  /// fill -> use(in), make(rows) -> use(table) -> blur -> encode; the blur is the picture.
+  Graph graph(std::uint32_t rows = 37) const {
+    GraphBuilder b(*snapshot());
+    const NodeRef use = b.add("t.rrec.use", {}, {{Input::of(b.add("t.fill", den1()))}, {Input::of(b.add("t.rrec.make", {Value::u32(rows)}))}});
+    const NodeRef blur = b.add("t.blur", radius(1), {{Input::of(use)}});
+    b.picture(blur);
+    b.root(RootKind::Output, b.add("t.encode", {}, {{Input::of(blur)}}));
+    return built(b.build());
+  }
+};
+
+// (a) A node that writes Records is in no run, even declared regional, and the plan's print names why beside it.
+TEST(RecordsRuns, ANodeThatWritesRecordsIsInNoRunAndThePrintSaysWhy) {
+  RecordRuns w;
+  const auto m = make(w, w.graph(), {{"band_bytes", 4096}});
+  ASSERT_TRUE(m->in.instance);
+  const Plan& p = *m->p.plan;
+  for (const PlanRun& run : p.runs)
+    for (std::uint32_t v : run.nodes) EXPECT_NE(p.nodes[v].shape.kind, "t.rrec.make") << p.print();
+  const std::string print = p.print();
+  const std::size_t at = print.find(" t.rrec.make ");
+  ASSERT_NE(at, std::string::npos);
+  const std::string line = print.substr(at, print.find('\n', at) - at);
+  EXPECT_NE(line.find("writes Records"), std::string::npos) << line;
+  EXPECT_EQ(print.find("writes Records", print.find('\n', at)), std::string::npos) << "only beside that node";
+  // Nor does the time rule cut it by rows: a table has no rows.
+  for (const Unit& u : m->instance().units)
+    for (const RunSite& x : u.runs)
+      for (std::uint32_t wk : x.works) EXPECT_NE(m->p.plan->nodes[m->instance().works[wk].node].shape.kind, "t.rrec.make");
+}
+
+// (b) A regional consumer in a run reads its Records table whole in every band: no part, no rows, the same slot.
+TEST(RecordsRuns, ARegionalConsumerReadsItsRecordsTableWholeInEveryBand) {
+  RecordRuns w;
+  const auto m = make(w, w.graph(), {{"band_bytes", 4096}});
+  ASSERT_TRUE(m->in.instance);
+  const Unit& u = frame_unit(*m);
+  ASSERT_EQ(u.runs.size(), 1u) << m->instance().print();
+  ASSERT_EQ(u.runs[0].works.size(), 2u) << "t.rrec.use -> t.blur";
+  ASSERT_GT(u.runs[0].bands, 1u);
+  std::set<std::uint32_t> slots;
+  std::set<std::uint32_t> bands;
+  for (std::uint32_t p = 0; p < u.graph.passes.size(); ++p) {
+    if (u.passes[p].run < 0 || u.passes[p].work != u.runs[0].works[0]) continue;
+    bands.insert(u.passes[p].band);
+    bool table = false;
+    for (std::uint32_t k = 0; k < u.graph.passes[p].useCount; ++k) {
+      const std::uint32_t ui = u.graph.passes[p].firstUse + k;
+      if (u.labels.slots[u.graph.uses[ui].slot].find("t.rrows") == std::string::npos) continue;
+      table = true;
+      slots.insert(u.graph.uses[ui].slot);
+      EXPECT_EQ(u.graph.uses[ui].access, gpu::Access::Read);
+      EXPECT_EQ(u.parts[ui].parts, 0u) << "no part";
+      EXPECT_EQ(u.parts[ui].rows, 0u) << "not by rows: the whole table";
+    }
+    EXPECT_TRUE(table) << u.labels.passes[p];
+  }
+  EXPECT_EQ(bands.size(), u.runs[0].bands) << "a pass in every band";
+  EXPECT_EQ(slots.size(), 1u) << "the same slot in every band";
+  EXPECT_EQ(rows_hold(u), "");
+  EXPECT_EQ(check_unit(u, w.cls), "");
+}
+
 // ---- The bound on one dispatch (Cost, Cut axis, dispatch_ns) -------------------------------------------------------
 
 Params costed(std::uint32_t reach, std::uint32_t items = 0, std::uint32_t worst = 0) {

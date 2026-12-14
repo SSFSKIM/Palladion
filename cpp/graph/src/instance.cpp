@@ -405,7 +405,7 @@ class Build {
       PassCut& c = w.cuts[t];
       if (pt.kind == gpu::PassKind::Copy || pt.kind == gpu::PassKind::Fill) continue;  // no dispatch
       const std::string pass = where + ", pass " + std::to_string(t) + " '" + pt.name + "'";
-      if (w.exec->regional) {
+      if (w.exec->regional && ctx_.plan->nodes[w.node].outside_runs.empty()) {  // a Records table has no rows
         c.axis = PassCut::Axis::Rows;
         c.extent = w.height;
       } else if (pt.cut) {
