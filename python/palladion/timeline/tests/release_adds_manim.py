@@ -105,6 +105,21 @@ SHAPES = {
                                                                    M.FadeOut(s.y, s.z)]][1:],
     "fade_copy_and_introduction": lambda s: fade_copy(s),
     "foreground_replaced": lambda s: foreground_replaced(s),
+    # the oracle's s15 (C3 AD17 stage C): a Parallel nested in a Parallel, which the release writes
+    # as the structural `AnimationGroup(group=Group())`: its play adds that empty group, not the
+    # Indicate's subject a play before took off
+    "nested_parallel": lambda s: [on("x", "y")(s), [M.FadeOut(s.x)],
+                                  [M.AnimationGroup(M.Indicate(s.x), M.Wait(1), group=M.Group(),
+                                                    suspend_mobject_updating=False), M.Wait(1)],
+                                  "wait"][1:],
+    # the oracle's s15q pair: a Sequential nested in a Parallel, which the release writes as the
+    # structural `Succession(group=Group())`, its subject's play first or after a Wait
+    "seq_in_parallel": lambda s: [on("x", "y")(s), [M.FadeOut(s.x)],
+                                  [M.Succession(M.Indicate(s.x), M.Wait(1), group=M.Group()), M.Wait(1)],
+                                  "wait"][1:],
+    "seq_in_parallel_later": lambda s: [on("x", "y")(s), [M.FadeOut(s.x)],
+                                        [M.Succession(M.Wait(1), M.Indicate(s.x), group=M.Group()), M.Wait(1)],
+                                        "wait"][1:],
 }
 
 

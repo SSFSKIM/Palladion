@@ -1532,6 +1532,22 @@ def _bind_all(play, scene) -> None:
                                                "target": a.to_add, "fact": "unknown"})
 
 
+def _structural_stop(play, scene) -> None:
+    """A `structural` play (`from_timeline`) whose begin would add a subject absent from the
+    scene: the release's structural group adds only its empty group there, so the subject
+    stays off, which the model's play does not port (the oracle's s15 and s15q,
+    `test_release_adds`' `nested_parallel` and `seq_in_parallel`). A Wait's empty mobject
+    draws nothing either way."""
+    if not getattr(play, "structural", False):
+        return
+    curr = scene.get_mobject_family_members()
+    for a in play.animations:
+        if a.is_introducer() or isinstance(a, Wait) or a.mobject is None or id(a.mobject) in curr:
+            continue
+        raise Unmodelled(f"{_label(play)} is in a group nested in a Parallel, whose structural group "
+                         "(the release's) adds none of its members' subjects, and its subject is off the scene")
+
+
 def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
     play = ev.play
     scene._play = play  # the play a guard's record names as its own (`_guard`, `SceneList._padded_edit`)
@@ -1547,6 +1563,8 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
             _guard(p, scene)
             _bind_all(p, scene)
         scene._play = play
+        for p in co.plays:
+            _structural_stop(p, scene)
         scene._doing = (None, "start")
         scene.add_mobjects_from_animations(co.animations)
         for a in co.animations:
@@ -1558,6 +1576,7 @@ def _apply(ev: _Event, scene: SceneList, plans: dict, fps: float) -> None:
         plans[id(play)] = plan = _Plan()
         _guard(play, scene)
         _bind_all(play, scene)
+        _structural_stop(play, scene)
         scene._doing = (None, "start")  # what a stop names as its cause: the play's adding its subjects
         scene.add_mobjects_from_animations(play.animations)
         for a in play.animations:
@@ -2527,7 +2546,7 @@ def _scene_remove(item, root: bool) -> bool:
 
 
 def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: set | None = None, classify=None,
-                  scene_adds: bool = False, _root: bool = True, solved: dict | None = None):
+                  scene_adds: bool = False, _root: bool = True, solved: dict | None = None, _pars: int = 0):
     """The plays of the SDK's timeline tree `root` (the module's docstring): a `Seq`,
     `Par` or `Play`, or None when it plays nothing. Given the scene's `frame` (in
     Flicks), a `Parallel` whose times are fixed before the solve up to that grid is
@@ -2544,7 +2563,12 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
     `animation_of` gives it. `solved`, given (the build's solved frames by SDK item,
     `_Order`'s), merges a `Parallel`'s leaves into one play only where their solved
     frames coincide too (the solve page's B6): leaves with unequal solved ends are plays
-    of their own."""
+    of their own. With `scene_adds`, a play under a group (`Parallel` or `Sequential`) nested
+    at any depth in a `Parallel` is `structural`: the release writes that group as Manim's
+    structural `AnimationGroup(group=Group())` or `Succession(group=Group())`, whose play adds
+    the empty group and none of its members' subjects (`_structural_stop` stops where the
+    model's play would add one). `_pars`: 0 under no `Parallel`, 1 a child of one at play
+    level, 2 inside a group nested in one."""
     from .animation import Animation as SdkAnimation, Parallel, Sequential, played
 
     item = played(root)
@@ -2563,7 +2587,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                 if scene_adds and _between(c) else
                 Play(SceneRemove(c.mobject, item=c, label=getattr(c, "key", None)), item=c)
                 if scene_adds and _scene_remove(c, _root) else
-                from_timeline(c, frame, path and ok, _targets, classify, scene_adds, False, solved)
+                from_timeline(c, frame, path and ok, _targets, classify, scene_adds, False, solved,
+                              0 if _pars == 0 else 2)
                 for c, ok in zip(item.items, reversed(clear), strict=True)]
         kids = [k for k in kids if k is not None]
         return Seq(*kids, item=item) if kids else None
@@ -2582,7 +2607,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
                     out.append(got)
                 got.append(c)
             else:
-                kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False, solved)
+                kid = from_timeline(c, frame, path, _targets, classify, scene_adds, False, solved,
+                                    1 if _pars == 0 else 2)
                 if kid is not None:
                     out.append(kid)
         made = {id(a): animation_of(a, classify=classify) for k in out if isinstance(k, list) for a in k}
@@ -2591,6 +2617,9 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
         if not kids:
             return None
         groups = [p for p, k in zip(kids, out, strict=True) if isinstance(k, list)]
+        if scene_adds and _pars >= 1:  # nested in a Parallel, or in a group under one: a structural group
+            for p in groups:
+                p.structural = True
         if scene_adds and len(groups) > 1:  # plays of one Manim play, split by their ends: one begin
             # (the model's verdicts only: the owners' table keeps the base's plays)
             co = _CoBegin(groups, [made[id(played(c))] for c in item.items if id(played(c)) in made])
@@ -2600,5 +2629,8 @@ def from_timeline(root, frame: int | None = None, _path: bool = True, _targets: 
             not any(id(x) in _targets for x in _subtree(item))
         return kids[0] if len(kids) == 1 else Par(*kids, item=item, timed=frame if timed else None)
     if isinstance(item, SdkAnimation):
-        return Play(animation_of(item, classify=classify), item=item)
+        p = Play(animation_of(item, classify=classify), item=item)
+        if scene_adds and _pars >= 2:  # a leaf of a group nested in a Parallel (as above)
+            p.structural = True
+        return p
     return None  # a narration plays nothing on the scene's lists

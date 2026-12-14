@@ -81,6 +81,17 @@ SHAPES = {
                                                                   P.FadeIn(o["b"]))]),
     "foreground_replaced": ((), lambda o: [P.ReplacementTransform(o["x"], o["z"], key="r"), P.Indicate(o["y"])],
                             lambda s, o: (s.add_foreground_mobjects(o["x"], o["y"]), s.add(o["p"]))),
+    # the oracle's s15: a Parallel nested in a Parallel (the release's structural group)
+    "nested_parallel": (("x", "y"), lambda o: [P.FadeOut(o["x"]), TL.Parallel(TL.Parallel(P.Indicate(o["x"]),
+                                                                                          TL.Wait(1)), TL.Wait(1)),
+                                               WAIT]),
+    # the oracle's s15q pair: a Sequential nested in a Parallel (the release's structural Succession)
+    "seq_in_parallel": (("x", "y"), lambda o: [P.FadeOut(o["x"]), TL.Parallel(TL.Sequential(P.Indicate(o["x"]),
+                                                                                          TL.Wait(1)), TL.Wait(1)),
+                                               WAIT]),
+    "seq_in_parallel_later": (("x", "y"), lambda o: [P.FadeOut(o["x"]),
+                                                     TL.Parallel(TL.Sequential(TL.Wait(1), P.Indicate(o["x"])),
+                                                                 TL.Wait(1)), WAIT]),
 }
 # as the release's record names them: the fade's copy of its target, and the morph a replacement of
 # x draws in x's place (Manim morphs x itself)
@@ -221,6 +232,30 @@ def test_a_high_reads_repros_build_and_draw_the_releases_frames(name, pld_ir, ne
     a fade's copy beside an introduction (in its source's slot); a replacement in the
     foreground (Manim's `list_update`)."""
     assert not differences(pld_ir, name)
+
+
+@pytest.mark.parametrize("name", ["seq_in_parallel", "seq_in_parallel_later"])
+def test_a_sequential_nested_in_a_parallel_draws_the_releases_frames(name, pld_ir, needs_solver) -> None:
+    """The oracle's s15q pair against their pinned release runs: the release writes the inner
+    Sequential as the structural `Succession(group=Group())`, which sets the `Indicate` up
+    without adding its subject, first or after a Wait (frames 10 and 20); the model stops
+    (`scenelist._structural_stop`) and the tree draws them, as on trunk."""
+    from .test_listpresence import _stop_of
+
+    assert "nested in a Parallel" in (_stop_of(scene(name)) or "")
+    assert not differences(pld_ir, name)
+
+
+def test_a_parallel_nested_in_a_parallel_draws_the_releases_frames(pld_ir, needs_solver) -> None:
+    """The oracle's s15 against its pinned release run: the release writes the inner Parallel
+    as the structural `AnimationGroup(group=Group())`, whose play adds that empty group and
+    not the `Indicate`'s subject, which the FadeOut before took off; x stays off. The model,
+    whose play there would add x, stops (`scenelist._structural_stop`), so the tree draws it,
+    as on trunk."""
+    from .test_listpresence import _stop_of
+
+    assert "nested in a Parallel" in (_stop_of(scene("nested_parallel")) or "")
+    assert not differences(pld_ir, "nested_parallel")
 
 
 def test_a_held_frame_the_model_does_not_draw_is_the_trees_compile(monkeypatch) -> None:
