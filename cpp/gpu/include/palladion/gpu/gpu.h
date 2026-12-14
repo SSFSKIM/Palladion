@@ -923,6 +923,9 @@ class SegmentEvent {
 public:
     virtual ~SegmentEvent() = default;
     virtual uint32_t segment() const = 0;
+    // The submission's serial, outcome, errors and what, as far as delivered. Its GPU interval (gpuStartNs, gpuEndNs) is
+    // zero inside the hook: it is filled after the hooks, and the Completion that wait returns for the submission
+    // carries it (DeviceOptions::submissionTiming).
     virtual const Completion& completion() const = 0;
     // The owner's verdict, for a reason the layer cannot see: an overflow its own kernels reported in a Readback slot,
     // a count that did not fit. A rejected segment is as a Failed one, and both act slot by slot:
