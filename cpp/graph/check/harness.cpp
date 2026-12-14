@@ -275,6 +275,8 @@ Outcome execute(const Exec& ex, const Run& run) {
       f.stages = std::uint32_t(x.works.size());
       f.width = x.width, f.height = x.height, f.band_rows = x.band_rows, f.bands = x.bands;
       f.reaches = x.reaches, f.lags = x.lags;
+      f.cut_rows = x.cut_rows;
+      f.alone = x.run == RunSite::kAlone;
       for (std::uint32_t w : x.works) f.kinds.push_back(plan.nodes[I.works[w].node].shape.kind);
       f.covered.assign(x.works.size(), 0);
       f.rects.resize(x.works.size());
@@ -456,6 +458,42 @@ Outcome execute(const Exec& ex, const Run& run) {
       }
     }
     if (!waited.empty()) return fail(finish(waited));
+    // With `timed`: each bracket's interval, from its two Timestamp passes (gpu.h, Recording::timestamp), and the
+    // estimates of the Work passes between them. A timestamp the device has not answered yet is asked again, briefly.
+    {
+      std::optional<std::size_t> open;
+      TimedNode t;
+      const auto stamp = [&](std::uint32_t p) -> std::optional<std::uint64_t> {
+        for (int tries = 0; tries < 200; ++tries) {
+          const std::optional<std::uint64_t> v = rec->timestamp(p);
+          if (!v || *v != gpu::kTimestampNotYet) return v;
+          std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        }
+        return std::nullopt;
+      };
+      std::optional<std::uint64_t> began;
+      for (std::uint32_t p = 0; p < u.passes.size(); ++p) {
+        const PassSite& ps = u.passes[p];
+        if (ps.kind == PassSite::Kind::Timestamp) {
+          if (!open) {
+            open = p;
+            t = TimedNode{};
+            t.unit = ui;
+            began = stamp(p);
+          } else {
+            const std::optional<std::uint64_t> ended = stamp(p);
+            if (began && ended && *ended >= *began) t.measured_ns = *ended - *began;
+            out.timed.push_back(t);
+            open.reset();
+          }
+          continue;
+        }
+        if (!open || ps.kind != PassSite::Kind::Work) continue;
+        if (t.label.empty()) t.label = u.labels.passes[p];
+        ++t.passes;
+        if (ps.estimated) ++t.estimated, t.estimate_ps += ps.estimate_ps;
+      }
+    }
     // Each submission's GPU interval (DeviceOptions::submissionTiming) from the Completion its wait returns, by serial:
     // all have completed, so each wait returns at once.
     for (const gpu::Serial sv : serials) {

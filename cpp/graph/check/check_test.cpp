@@ -126,6 +126,24 @@ TEST_P(Trace, EntityRule) { entity_arm(ex_); }
 TEST_P(Trace, Tuning) { tuning_arm(ex_); }
 // L8's structure at sizes whose band heights leave a short last band (the bytes are graph-check's, at 1440p and 4K).
 TEST_P(Trace, Runs) { runs_arm(ex_, {{200, 150}, {96, 64}}); }
+// The timestamp case's plumbing on the trace device (which times nothing): under `timed` every node's passes are
+// bracketed, and each single-pass node's bracket carries its pass's estimate.
+TEST_P(Trace, TimedBracketsCarryTheEstimates) {
+  std::string e;
+  const Exec rx = runs_exec(ex_, &e);
+  ASSERT_TRUE(rx.pipelines) << e;
+  const Outcome o = execute(rx, run_of(run_chains().back(), "timed.records", 200, 150, {{"band_bytes", 0}, {"timed", 1}}));
+  ASSERT_EQ(o.error, "");
+  std::size_t single = 0;
+  for (const TimedNode& t : o.timed) {
+    EXPECT_GT(t.passes, 0u) << t.label;
+    if (t.passes == 1 && t.estimated == 1) {
+      ++single;
+      EXPECT_EQ(t.estimate_ps, 10'000'000u + 200u * 150u * 500u) << t.label << ": the placeholder at 200 by 150";
+    }
+  }
+  EXPECT_GE(single, 4u) << "g.source and the chain's three stages";
+}
 // What graph-cost's runs arm prints, on the trace device: the elided products against their rings, and a dependency
 // per band where the whole lowering has one per stage.
 TEST_P(Trace, RunFiguresForTheCostArm) {

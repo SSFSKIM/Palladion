@@ -96,6 +96,8 @@ struct RunFigure {
   std::uint32_t stages = 0, width = 0, height = 0, band_rows = 0, bands = 0;
   std::vector<std::string> kinds;            // per stage: its node's kind (a fused stage: its last link's)
   std::vector<std::uint32_t> reaches, lags;  // per stage
+  std::vector<std::uint32_t> cut_rows;       // per stage: the time rule's most rows a dispatch (RunSite::cut_rows)
+  bool alone = false;                        // a run of one node, cut by the time rule (RunSite::kAlone)
   /// Per stage, in emission order: each pass's band and rectangle, as the unit handed it (PassSite::band, ::region).
   struct Rect {
     std::uint32_t band = 0, x = 0, y = 0, width = 0, height = 0;
@@ -112,6 +114,18 @@ struct RunFigure {
   std::uint64_t elided_bytes = 0, ring_bytes = 0;
 };
 
+/// A node's passes as `timed` brackets them (a Timestamp before and after; a run's stages together), with the GPU
+/// interval the two timestamps give and the estimates its passes declare (exec.h, Cost): graph-check's comparison of
+/// measured time with the bound's estimates.
+struct TimedNode {
+  std::uint32_t unit = 0;
+  std::string label;            // its first pass's label
+  std::uint32_t passes = 0;     // its Work passes between the timestamps
+  std::uint32_t estimated = 0;  // of those, the ones that declare an estimate
+  std::uint64_t estimate_ps = 0;  // their estimates, summed
+  std::optional<std::uint64_t> measured_ns;  // the interval, where the device gave both timestamps
+};
+
 struct Outcome {
   std::string error;              // empty when the run planned, instantiated, recorded and completed
   std::vector<Capture> captures;  // per Output and Ids root, in the plan's root order
@@ -124,6 +138,7 @@ struct Outcome {
   std::uint32_t own_textures = 0;  // physical frame-unit texture slots private to implementations
   std::uint64_t errors = 0;       // backend errors counted on the device during the run
   std::vector<RunFigure> runs;    // every unit's runs, in unit order
+  std::vector<TimedNode> timed;   // with tuning `timed`: every bracket of every unit, in pass order
   /// Wall time of the record_list calls, per segment from the first list's start to the last list's end, summed over
   /// segments and units (CPU record time; with `threads`, a segment's lists overlap).
   double record_ms = 0;
