@@ -263,6 +263,7 @@ std::shared_ptr<const OpenedScene> OpenedScene::open_bytes(std::vector<std::uint
   if (carry.on() && camera_moves) {
     o.inexact.assign(count, 0);
     for (std::uint32_t i = 0; i < count; ++i) o.inexact[i] = carry.under[i] && !carry.read_node[i];
+    o.any_inexact = std::find(o.inexact.begin(), o.inexact.end(), char(1)) != o.inexact.end();
   }
   // A resident node under the moving group writes the plain form in view, which K5.d's switch and the
   // header's range decide per step (Writer::exceptions): the overlay is walked, not one realization.

@@ -842,6 +842,68 @@ TEST(SceneCarry, AnUnknownReadTurnsTheDecisionOffAndThePackageRunsAsBefore) {
     }
 }
 
+// -- the walk without D19 ----------------------------------------------------------------------------
+
+/// With no node whose world can be inexact, the writer walks the overlay without D19
+/// (Writer::overlay_step_exact, chosen once a frame on whether a bit of the opened scene's mask is set):
+/// a package with no view group, and one whose view group pans with only a read node under it (a
+/// lattice), whose mask is made and holds no bit. Each equals production and the oracle in every mode
+/// with the self-check on (expect_same), as the walk with D19 does on the other fixtures.
+TEST(SceneCarry, WithNoInexactNodeTheOverlayIsWalkedWithoutDNineteen) {
+  for (const bool group : {false, true}) {
+    Package s;
+    Spans span{s, {}};
+    if (group) {
+      const auto view = s.group();
+      s.pkg->composition->view_group = view;
+      s.tween(view, P::Translation, span(0, 12), constant({0, 0, 0}), constant({-1.5, 0.75, 0}));
+      S::LatticeLinesT l;
+      l.origin = std::make_unique<S::Vec2>(0, 0);
+      l.step = std::make_unique<S::Vec2>(1, 1);
+      l.x_first = -7;
+      l.x_last = 7;
+      l.y_first = -3;
+      l.y_last = 3;
+      l.domain_min = std::make_unique<S::Vec2>(-64.0 / 9, -4);
+      l.domain_max = std::make_unique<S::Vec2>(64.0 / 9, 4);
+      l.follows_view = true;
+      l.ratios = {2, 5};
+      S::Path2DT p;
+      p.source.Set(std::move(l));
+      S::NodeKindUnion k;
+      k.Set(std::move(p));
+      const auto lattice = s.add(std::move(k), view, "LatticeLines");
+      s.base(lattice, P::StrokeWidth, constant({0.02}));
+      s.base(lattice, P::StrokeOpacity, constant({0.8}));
+    }
+    const auto a = s.path(0, unit_square());
+    styled(s, a);
+    s.tween(a, P::Translation, span(3, 6), constant({0, 0, 0}), constant({1, 0.5, 0}));
+    s.tween(a, P::FillColor, span(0, 8), constant({0.2, 0.4, 0.8}), constant({0.9, 0.1, 0.1}));
+    const auto b = s.path(0, unit_square());
+    styled(s, b, 0.08, 0);  // stroke only
+    s.base(b, P::Scale, constant({0.5, 0.5, 1}));
+    s.tween(b, P::Opacity, span(12, 4), constant({1}), constant({0.25}));
+    span.finish(24);
+    auto built = build(s);
+    ASSERT_TRUE(built);
+    const std::string name = group ? "exact-walk-lattice-pan" : "exact-walk-no-group";
+    expect_same(name, *built);
+    ir::Diagnostics d;
+    const auto o = OpenedScene::open(built->file, d);
+    ASSERT_TRUE(o) << messages(d);
+    const OpenCounts& n = o->counts();
+    EXPECT_EQ(n.inexact_nodes, 0u) << name;
+    EXPECT_FALSE(n.overlay_resident) << name;  // the overlay is walked
+    if (group) {
+      EXPECT_EQ(n.carry, OpenCounts::Carry::On) << n.carry_why;
+      EXPECT_TRUE(n.camera_moves);
+      EXPECT_GT(n.under_group, 0u);
+      EXPECT_EQ(n.read_nodes, n.under_group);
+    }
+  }
+}
+
 // -- condition (c): records shared across workers ----------------------------------------------------
 
 /// Several workers take their first frame at once on a camera zoom (each realizing or reading the

@@ -211,6 +211,15 @@ class Writer {
   /// group, not a read node, and read from a worker's or the resident scene (readers.h).
   NodeRef at(const Scene& sc, std::uint32_t i) const { return {sc.node(i), i, exact(i)}; }
   bool exact(std::uint32_t i) const { return ctx_.oracle || o_.inexact.empty() || !o_.inexact[i]; }
+  /// Node i as `R` reads it: through at() (NodeRef), or as it is (ExactRef: a node whose three fields
+  /// are its own).
+  template <bool C>
+  NodeRefOf<C> ref(const Scene& sc, std::uint32_t i) const {
+    if constexpr (C)
+      return at(sc, i);
+    else
+      return {sc.node(i), i};
+  }
   /// Whether `sc` is the shared resident scene (whole), which the writer never writes.
   bool is_resident(const Scene& sc) const { return &sc == ctx_.resident_view; }
   eval::Mat4 relative(const eval::Mat4& m) const;
@@ -224,7 +233,8 @@ class Writer {
   /// of a cut keys on it by its bits. Where `seams` is given, it is pointed at the cut's seams (an
   /// empty list for a path drawn as it is), valid while the cut is held and no other drawn_once of
   /// node i runs (cuts_ is node-based: a rehash moves no element).
-  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const NodeRef& r, const curve::Affine& map,
+  template <class R>
+  std::shared_ptr<const eval::EvaluatedPath> drawn_once(const R& r, const curve::Affine& map,
                                                         eval::Bounds* bounds = nullptr,
                                                         const std::optional<ir::Hash>& identity = std::nullopt,
                                                         const std::vector<eval::CutSeam>** seams = nullptr);
@@ -233,24 +243,31 @@ class Writer {
   std::optional<ir::Hash> source_identity(std::uint32_t i, std::size_t k) const;
   /// The draw's geometry: a resource by its hash, or a generated output (through the narrowing
   /// memo where the source's value is known, or the resident slot of a constant path).
-  std::optional<GeometryRef> geometry(const NodeRef& r, std::size_t k, const curve::Affine& map);
-  std::optional<GeometryRef> narrowed(const NodeRef& r, const ir::Hash& identity, bool clipped, const curve::Affine& map);
+  template <class R>
+  std::optional<GeometryRef> geometry(const R& r, std::size_t k, const curve::Affine& map);
+  template <class R>
+  std::optional<GeometryRef> narrowed(const R& r, const ir::Hash& identity, bool clipped, const curve::Affine& map);
   /// C3 V7's A2: whether node i's plot, in view in scene `k` and below K5.d's switch, is placed
   /// apart from where the clip's weld took it. Its stroke's closing chords were kept off the frame
   /// through narrowed_transform(world) (eval::chord_stays_off); the consumers compose its step's
   /// header with its placement instead (compose.h composed_transform). True where the two differ in
   /// any bit and its cut, by `map`, holds a seam. `relative`: its view map (view_map). Its node is a
   /// clipped curve, a read node under the view group (D19, W4), so its world is exact.
-  bool weld_placed_apart(const NodeRef& r, std::size_t k, const Scene& sc, const eval::Mat4& relative,
+  template <class R>
+  bool weld_placed_apart(const R& r, std::size_t k, const Scene& sc, const eval::Mat4& relative,
                          const curve::Affine& map);
-  void lattice(const NodeRef& r, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
+  template <class R>
+  void lattice(const R& r, std::vector<Draw2>& out, const Scene* scene, std::size_t k);
   /// Realizer::draws: node i's draws from scene `k` of the frame (or the resident scene) into `out`,
   /// placed by its world; or a card's content's (`frame`: its transform in the card's frame).
   /// `plain` (D19, a node whose world is not exact): the plain form in view, which reads no world,
   /// with what decides it per step.
   /// `known` (an exact draw of a node with a plain form not decided per step): its record's range,
   /// within, and its width below the group, as the form holds them.
-  void draws(const NodeRef& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
+  /// `R`: NodeRef, or ExactRef (a node whose three fields are its own), which takes neither `plain`
+  /// nor `known` and tests nothing of D19.
+  template <class R>
+  void draws(const R& r, std::int64_t time, std::vector<Draw2>& out, const Scene* scene, std::size_t k,
              const eval::Mat4* frame = nullptr, PlainForm* plain = nullptr, const PlainForm* known = nullptr);
   /// D19's exact values on demand: node i's world transform and stroke scale in scene k, made by the
   /// evaluator's own fold from the view group's (below(), parent first; the stroke scale's left
@@ -277,7 +294,8 @@ class Writer {
   std::shared_ptr<std::vector<Draw2>> exact_draws(std::uint32_t i, std::size_t k, const PlainForm& pf,
                                                   std::optional<ExactValues>* made = nullptr);
   /// The plain form's q for node i (compare.h certifies_plain), from the locals below the group.
-  std::array<double, 4> switch_q(const NodeRef& r, const Scene& sc) const;
+  template <class R>
+  std::array<double, 4> switch_q(const R& r, const Scene& sc) const;
   /// Impl::relative of node i to the view group in `sc`, which keeps its products in sc.in_frame:
   /// the writer's one write into a scene. The resident scene is never written: its products were
   /// made at open.
@@ -297,7 +315,8 @@ class Writer {
   /// D19: resident node i's plain form, made in `out` (into its run's form, or again by the self-check).
   void make_form(std::uint32_t i, PlainForm& out);
   bool inexact_resident(std::uint32_t i) const { return !o_.inexact.empty() && o_.inexact[i]; }
-  const ConstantGeometry& constant_geometry(const NodeRef& r);
+  template <class R>
+  const ConstantGeometry& constant_geometry(const R& r);
   template <class T>
   const T& realize(Slot<T>& slot, std::unique_ptr<T> made, std::uint64_t draws, std::uint64_t paths);
 
@@ -306,8 +325,14 @@ class Writer {
   std::optional<Card> card(std::uint32_t root);
   std::shared_ptr<const View> view(bool tier1_empty) const;
   /// The overlay of scene k in paint order: resident records by reference to the generation's
-  /// slots, a varying node's by reference to its kept block.
+  /// slots, a varying node's by reference to its kept block. The walk with D19 (a frame with inexact
+  /// nodes, carry_), its exceptions and plain forms per node and per run.
   std::shared_ptr<const OverlayStep> overlay_step(std::size_t k);
+  /// The same walk for a frame with no inexact node: written apart from overlay_step, as it stood
+  /// before D19 (every node read as it is, a run's records appended whole), so a package without a
+  /// moving view group pays nothing of D19 per node, per run or per frame. Its description and hashes
+  /// are overlay_step's on such a frame.
+  std::shared_ptr<const OverlayStep> overlay_step_exact(std::size_t k);
   /// The oracle's overlay of scene k (FrameContext::oracle).
   std::shared_ptr<const OverlayStep> oracle_step(std::size_t k);
   std::vector<std::shared_ptr<const OverlayStep>> overlay();
@@ -315,6 +340,9 @@ class Writer {
   /// step on it or an ancestor below the view group, and no Opacity or Visible step on the group
   /// or above, since they were written; and K5.d's decision still the plain form (keeps_plain).
   bool still_holds(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
+  /// still_holds in a frame with no inexact node (overlay_step_exact): no plain form, and K5.d's
+  /// test on the node's world as it is.
+  bool still_holds_exact(std::uint32_t i, const Kept& kept, const Kept::Node& kn, const Scene& sc);
   /// Which way node i's draws place their points (D18), by structure: in view under the view
   /// group, own for a lattice in view, direct otherwise (a card's content included); a draw past
   /// K5.d's switch is written own by rebased_draws, not here.
@@ -340,6 +368,10 @@ class Writer {
   std::span<const Scene* const> scenes_;
   std::span<const std::int64_t> times_;
   FrameContext& ctx_;
+  /// D19's choice for the frame, made once: whether a node's world may not be exact (a bit of
+  /// OpenedScene::Impl::inexact set, outside the full evaluation). Without one the overlay is
+  /// overlay_step_exact's walk.
+  const bool carry_ = !ctx_.oracle && o_.any_inexact;
   std::array<double, 3> origin_{};
   std::vector<std::uint32_t> inline_;  // of e_.ops_on_resources, those some step draws cut: ascending
   std::vector<std::pair<std::uint32_t, std::int64_t>> unresolved_;
@@ -349,14 +381,16 @@ class Writer {
   bool finite_ = true;
   /// K5.d's cheap test (Realizer::keeps_plain): whether node i's draw at `transform` keeps the
   /// plain form before anything is looked up (the form; a resource's and a path's own bounds).
-  bool keeps_plain(const NodeRef& r, const eval::Mat4& transform) const;
+  template <class R>
+  bool keeps_plain(const R& r, const eval::Mat4& transform) const;
   /// K5.d's re-based form (Realizer::rebased_draws, decide_rebase): true when node i's draws at
   /// `transform` are past the switch and written own into `out` (or culled, or empty); false for
   /// the plain form. `fill` and `stroke`: the alphas of the draws that show, as production gates
   /// them (stroke_shows on the width with the group's factor). `map`: the draw's scene map, and
   /// `relative` the view map it was narrowed from (view_map, made once by draws()), which the
   /// seams' decisions and a Written draw's scene map read.
-  bool rebased_draws(const NodeRef& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
+  template <class R>
+  bool rebased_draws(const R& r, const eval::Mat4& transform, std::vector<Draw2>& out, std::size_t k,
                      std::optional<float> fill, std::optional<float> stroke, float width, float opacity,
                      const curve::Affine& map, const eval::Mat4& relative);
   struct Cut {  // drawn_once: a clipped curve's last cut in this frame, and what it was cut from

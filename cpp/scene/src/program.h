@@ -119,10 +119,14 @@ class Varies {
   bool placement_varies(std::uint32_t node, Span span) const;  // a layout key pose or a travel
   bool own_varies(const EvalStep& step, Span span) const;
   bool read_varies(std::uint32_t r, std::uint32_t at, Span span, Scratch& scratch) const;
-  /// Step ever()[slot]: whether it varies over the span, its flags set in `scratch`.
+  /// Step ever()[slot]: whether it varies over the span, its flags set in `scratch`. `C`: D19's
+  /// analysis (a node under the group, carried_), chosen once a query, so a package with none takes
+  /// none of its tests per step.
+  template <bool C>
   bool step_varies(std::uint32_t slot, Span span, Scratch& scratch) const;
   /// Whether step s of Impl::order was found varying in this query.
   bool reached(std::uint32_t s, const Scratch& scratch) const;
+  template <bool C>
   void clear(Scratch& scratch) const;
 
   const EvalImpl& e_;
@@ -130,6 +134,7 @@ class Varies {
   bool every_step_ = false;
   // D19 (empty when off): per node, under the group, and a read node.
   std::vector<char> under_, read_node_;
+  bool carried_ = false;  // a bit of under_ set: D19's analysis per step
   std::uint32_t group_ = eval::kWorldFrame;
   std::vector<Track> tracks_;
   std::vector<char> base_time_;      // per node * kPropertyCount: the base value has a Time leaf of its own
@@ -368,6 +373,9 @@ struct OpenedScene::Impl {
   /// no read node, whose transform and paint steps run only where something other than what the
   /// header carries varies. Empty: none (readers.h reads every node's).
   std::vector<char> inexact;
+  /// Whether a bit of `inexact` is set: what chooses the writer's walk (a group under which every
+  /// node is a read node holds the mask all clear).
+  bool any_inexact = false;
   /// D19: the kept stretches of the walk's owned nodes (Node and Check items of inexact nodes that
   /// draw and have no resident records, consecutive in the walk, at most kStretch to a stretch):
   /// per node its stretch, or kNoStretch; stretch g is stretch_nodes[stretch_starts[g],

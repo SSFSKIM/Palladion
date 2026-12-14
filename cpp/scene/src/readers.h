@@ -39,10 +39,6 @@ enum class Reader : std::uint8_t {
 };
 const char* reader_name(Reader r);
 
-/// A node as cpp/scene reads it: every evaluated value, and whether its world, world bounds and
-/// stroke scale are the full evaluation's (`exact`). They are not exactly for a node under a moving
-/// view group that is not a read node, read from a worker's or the resident scene (D19); a node a
-/// full evaluation holds (the oracle), and a value made on demand, are exact.
 /// D19's exact values of a node made on demand (Writer::exact_world): its world transform and stroke
 /// scale by the evaluator's own fold, and the world bounds the transform step writes from them. A
 /// NodeRef that carries them reads these three fields from them and every other value from its node,
@@ -56,12 +52,33 @@ struct ExactValues {
   bool check = false;
 };
 
-struct NodeRef {
+/// A node as cpp/scene reads it: every evaluated value, and (`Carried`) whether its world, world
+/// bounds and stroke scale are the full evaluation's.
+template <bool Carried>
+struct NodeRefOf;
+/// A node of a scene with inexact nodes: `exact` says whether its three fields are the full
+/// evaluation's. They are not for a node under a moving view group that is not a read node, read from
+/// a worker's or the resident scene (D19); a node a full evaluation holds (the oracle), and a value made
+/// on demand, are exact.
+template <>
+struct NodeRefOf<true> {
+  static constexpr bool carried = true;
   const eval::EvaluatedNode& n;
   std::uint32_t i = 0;
   bool exact = true;
   const ExactValues* x = nullptr;  // the three fields made on demand (then `exact`)
 };
+/// A node whose three fields are its own, read with no test: every node of a scene with no inexact
+/// node (no bit of OpenedScene::Impl::inexact set), which the writer's walk without D19 reads
+/// (Writer::carry_, chosen once a frame), and a resident node that is not inexact.
+template <>
+struct NodeRefOf<false> {
+  static constexpr bool carried = false;
+  const eval::EvaluatedNode& n;
+  std::uint32_t i = 0;
+};
+using NodeRef = NodeRefOf<true>;
+using ExactRef = NodeRefOf<false>;
 
 /// Aborts, naming the node, the field and the reader: an inexact value requested (D19's first trap).
 [[noreturn]] void inexact_read(std::uint32_t node, const char* field, Reader reader);
@@ -77,42 +94,72 @@ double exact_stroke_width(const NodeRef& r);
 double exact_stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
 std::array<double, 2> exact_drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r);
 
-inline const eval::Mat4& world(const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "world transform", reader);
-  return r.x ? r.x->world : r.n.world;
+// Each reader of a node of a scene with inexact nodes tests its exactness and whether it carries values
+// made on demand; a node of a scene with none (ExactRef) is read as it is.
+template <bool C>
+const eval::Mat4& world(const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "world transform", reader);
+    if (r.x) return r.x->world;
+  }
+  return r.n.world;
 }
-inline const eval::Bounds& world_bounds(const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "world bounds", reader);
-  return r.x ? r.x->bounds : r.n.bounds;
+template <bool C>
+const eval::Bounds& world_bounds(const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "world bounds", reader);
+    if (r.x) return r.x->bounds;
+  }
+  return r.n.bounds;
 }
-inline double stroke_scale(const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? r.x->stroke_scale : r.n.stroke_scale;
+template <bool C>
+double stroke_scale(const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "stroke scale", reader);
+    if (r.x) return r.x->stroke_scale;
+  }
+  return r.n.stroke_scale;
 }
 /// eval::stroke_width: StrokeWidth times the node's inherited stroke scale.
-inline double stroke_width(const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? exact_stroke_width(r) : eval::stroke_width(r.n);
+template <bool C>
+double stroke_width(const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "stroke scale", reader);
+    if (r.x) return exact_stroke_width(r);
+  }
+  return eval::stroke_width(r.n);
 }
 /// eval::stroke_reach: the stroke's width as written, times its join's or cap's factor.
-inline double stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? exact_stroke_reach(e, r) : eval::stroke_reach(e, r.n, r.i);
+template <bool C>
+double stroke_reach(const eval::SceneEvaluator::Impl& e, const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "stroke scale", reader);
+    if (r.x) return exact_stroke_reach(e, r);
+  }
+  return eval::stroke_reach(e, r.n, r.i);
 }
 /// eval::drawn_half_extents: the box about the view grown by the stroke's reach.
-inline std::array<double, 2> drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRef& r, Reader reader) {
-  if (!r.exact) inexact_read(r.i, "stroke scale", reader);
-  return r.x ? exact_drawn_half_extents(e, r) : eval::drawn_half_extents(e, r.n, r.i);
+template <bool C>
+std::array<double, 2> drawn_half_extents(const eval::SceneEvaluator::Impl& e, const NodeRefOf<C>& r, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact) inexact_read(r.i, "stroke scale", reader);
+    if (r.x) return exact_drawn_half_extents(e, r);
+  }
+  return eval::drawn_half_extents(e, r.n, r.i);
 }
 /// eval::drawn_path. It reads the world and the stroke scale only for a clipped curve (its first
 /// branch returns any other node's path and local bounds as they are), so only a clipped curve's
 /// request needs them exact; every clipped curve under the view group is a read node (W4), so none
 /// is read with values made on demand.
-inline std::shared_ptr<const eval::EvaluatedPath> drawn_path(const eval::SceneEvaluator::Impl& e, const NodeRef& r,
-                                                             const curve::Affine& map, eval::Bounds* bounds,
-                                                             std::vector<eval::CutSeam>* seams, Reader reader) {
-  if (!r.exact && e.nodes[r.i].clipped_curve) inexact_read(r.i, "world transform", reader);
-  if (r.x && e.nodes[r.i].clipped_curve) return eval::drawn_path(e, with_exact(r), r.i, map, bounds, seams);
+template <bool C>
+std::shared_ptr<const eval::EvaluatedPath> drawn_path(const eval::SceneEvaluator::Impl& e, const NodeRefOf<C>& r,
+                                                      const curve::Affine& map, eval::Bounds* bounds,
+                                                      std::vector<eval::CutSeam>* seams, Reader reader) {
+  if constexpr (C) {
+    if (!r.exact && e.nodes[r.i].clipped_curve) inexact_read(r.i, "world transform", reader);
+    if (r.x && e.nodes[r.i].clipped_curve)
+      return eval::drawn_path(e, with_exact(r), r.i, map, bounds, seams);
+  }
   return eval::drawn_path(e, r.n, r.i, map, bounds, seams);
 }
 
