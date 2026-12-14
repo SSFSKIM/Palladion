@@ -33,6 +33,7 @@ constexpr U width = 320, height = 180, count = width * height, steps = 8;
 constexpr char output[] = "control.rgba8-and-linear";
 
 struct Result : frame::CpuFrame {
+  A composite_ns = 0;
   std::vector<U> linear;  // compare float bits, including differences hidden by sRGB rounding
 };
 
@@ -282,6 +283,10 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   auto registry = r.freeze();
   auto preset = builtin_preset("preview", *registry);
   ASSERT_TRUE(preset);
+  auto timed = std::make_unique<schema::TuningEntryT>();
+  timed->name = "timed";
+  timed->value = 1;
+  preset->tuning->entries.push_back(std::move(timed));
   auto& s = *preset->settings;
   s.output_width = width;
   s.output_height = height;
@@ -380,6 +385,21 @@ void run_graph(gpu::Device& d, gpu::trace::TraceDevice* trace, const scene::Fram
   ASSERT_FALSE(failed);
   ASSERT_EQ(judged, refs.size());
   ASSERT_EQ(copied, 3u);
+  if (!trace) {
+    std::vector<A> stamps;
+    for (U i=0;i<u.passes.size();++i) {
+      const auto& p = u.passes[i];
+      if (p.kind!=PassSite::Kind::Timestamp ||
+          inst.instance->works.at(p.work).node!=plan.plan->picture) continue;
+      auto t = rec->timestamp(i);
+      ASSERT_TRUE(t);
+      ASSERT_NE(*t,gpu::kTimestampNotYet);
+      stamps.push_back(*t);
+    }
+    ASSERT_EQ(stamps.size(),2u);
+    ASSERT_GT(stamps[1],stamps[0]);
+    result.composite_ns=stamps[1]-stamps[0];
+  }
 }
 
 // The producer still renders all eight 3D views. Change only how their
@@ -496,6 +516,18 @@ TEST(ViewControl, LegacyOverlayAfterOverlayFree) {
     compare_pixels(actual, repeat);
     ASSERT_EQ(actual.linear, repeat.linear);
     ASSERT_EQ(actual.entity, expected.entity);
+    // Discard the three warmups. Four ABBA blocks, alternating the leader.
+    for (int block=0;block<4;++block) for (int i=0;i<4;++i) {
+      bool pinned=(i==0 || i==3) != bool(block%2);
+      Result measured;
+      ASSERT_NO_FATAL_FAILURE(run_graph(*d,nullptr,*desc,resources,cache,shapes,y,measured,
+                               Fold::Whole,pinned?Arithmetic::Pinned:Arithmetic::Default));
+      const auto& ref=pinned?actual:control;
+      compare_pixels(ref,measured);
+      ASSERT_EQ(ref.linear,measured.linear);
+      std::cout<<"SAMPLE overlay="<<with_overlay<<" block="<<block<<" pinned="<<pinned
+               <<" ns="<<measured.composite_ns<<std::endl;
+    }
     U classified = 0;
     for (U j = 0; j < 4 * count; ++j) {
       const int a = control.rgba8[j], b = actual.rgba8[j];
