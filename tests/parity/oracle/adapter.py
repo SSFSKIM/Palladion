@@ -132,7 +132,11 @@ def compile_scene(s):
         if re_ is not None:
             LP.entries = re_
     v = got.get("v")
-    label = {"writer": "tree (no verdict)" if v is None else ("tree (model stop)" if v.stop else "model"),
+    if not hasattr(LP, "MODEL"):  # a head before AD17's stage C: the tree's presence draws every scene
+        writer = "tree (the head has no model arm)"
+    else:
+        writer = "tree (no verdict)" if v is None else ("tree (model stop)" if v.stop else "model")
+    label = {"writer": writer,
              "stop": None if v is None else v.stop, "fact": None if v is None else v.fact}
     return wire, label
 
