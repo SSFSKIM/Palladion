@@ -7,7 +7,7 @@ generated timelines and hand rows, and the owners differential's random timeline
 wire read back (`wiremodel.Model`). Its intervals are laid out here from the wire's own
 timing (`solve`: the earliest times its groups and constraints allow, each length on the
 frame grid), and the keyed shapes drawn at a frame are the root's children whose
-`visible` holds there, in paint order (`z_index`, stably over the root's order), as the
+`visible` holds there, in paint order (`z_index`, then `paint_rank`, stably over the root's order), as the
 engine sorts siblings.
 
 **Manim's side is the pinned Manim's record itself** wherever it holds the drawn order:
@@ -158,7 +158,8 @@ class Read:
         m = self.model
         top = [i for i in range(m.comp.NodesLength()) if m.parents[i] == 0]
         on = [i for i in top if self.prop(i, P.Visible, frame)[0] > 0.5]
-        on.sort(key=lambda i: self.prop(i, P.ZIndex, frame)[0])  # stable over the root's order
+        # the engine's order: z_index, then paint_rank, stably over the root's order
+        on.sort(key=lambda i: (self.prop(i, P.ZIndex, frame)[0], self.prop(i, P.PaintRank, frame)[0]))
         return [m.keys[i] for i in on]
 
     def end(self) -> int:
@@ -187,7 +188,7 @@ def manim_boundaries(case: dict, holders: list | None = None) -> tuple[list, lis
 
     def drawn(scene) -> list:
         fam: list = []
-        for m in [*scene.mobjects, *[f for f in scene.foreground_mobjects if f not in scene.mobjects]]:
+        for m in SL.list_update(scene.mobjects, scene.foreground_mobjects):
             fam.extend(scene.get_family(m))
         fam = SL._remove_list_redundancies(fam)
         return [rp.names.get(id(x)) for x in fam if not isinstance(x, SL.Made) and scene.has_points(x)
@@ -259,8 +260,9 @@ class Unheld(Exception):
 
 
 def record_drawn(case: dict, state: dict) -> list:
-    """The case's shapes a state of the pinned Manim's record draws, in paint order: the
-    scene list, then the foreground entries not on it, each entry's family flattened
+    """The case's shapes a state of the pinned Manim's record draws, in paint order: Manim's
+    renderer's `list_update(mobjects, foreground)` (the scene list without its foreground
+    entries, then the whole foreground in its order), each entry's family flattened
     through the record's member lists (`members`, and `made` for TransformMatchingShapes'
     groups), each object at its last place. `Unheld` where an entry's members are not in
     the record (a `Wait`'s empty mobject, a fade's copy of its target, `x'`, and a padding
@@ -290,7 +292,7 @@ def record_drawn(case: dict, state: dict) -> list:
         return out
 
     flat: list = []
-    for x in [*state["mobjects"], *[f for f in state["foreground"] if f not in state["mobjects"]]]:
+    for x in [*[m for m in state["mobjects"] if m not in state["foreground"]], *state["foreground"]]:
         flat.extend(family(x))
     seen, kept = set(), []
     for x in reversed(flat):
@@ -404,7 +406,7 @@ def cases() -> dict:
             continue
         sc = rp.scene
         fam: list = []
-        for m in [*sc.mobjects, *[f for f in sc.foreground_mobjects if f not in sc.mobjects]]:
+        for m in SL.list_update(sc.mobjects, sc.foreground_mobjects):
             fam.extend(sc.get_family(m))
         drawn = [rp.names.get(id(x)) for x in SL._remove_list_redundancies(fam)
                  if not isinstance(x, SL.Made) and sc.has_points(x)]
@@ -443,7 +445,8 @@ def reading(case: dict, build=None, arm=None) -> dict | None:
     `{"refused": type}` (the SDK refuses it), `{"rejected": True}` (`build(wire)`, given,
     returns False: the engine rejects the wire), `{"unsolved": True}` (`solve` does not lay
     it out), else the boundaries that differ, `presence` and `order` counted apart, and
-    their `causes`. `arm`: the presence that draws the case (`arms.py`; None, the default)."""
+    their `causes`. `arm`: the presence that draws the case (`arms.py`; None, the default: the
+    model's arm since AD17's stage C)."""
     try:
         scene = scene_of(case)
         wire = scene._to_wire(arm)
