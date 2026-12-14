@@ -5,10 +5,13 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 cp "$(dirname "$0")/../check.sh" "$tmp/check.sh"
 mkdir -p "$tmp/cpp/gpu/testkit"
+export composite=OrderedLocalCompositeMatchesEveryDisplayWordAndId
+export cluster=ClusteredSubmissionPreservesColourAndOriginalIds
 cat > "$tmp/list" <<'LIST'
 #!/usr/bin/env bash
 [[ $1 == --gtest_list_tests ]] || exit 2
-printf 'RegionsGpu.\n  Picture\n  Mesh\n'
+if [[ $MODE == one ]]; then printf 'RegionsGpu.\n  %s\n' "$composite"; exit 0; fi
+printf 'RegionsGpu.\n  %s\n  %s\n  Extra\n' "$composite" "$cluster"
 LIST
 cat > "$tmp/cpp/gpu/testkit/run_battery.sh" <<'STUB'
 #!/usr/bin/env bash
@@ -25,13 +28,15 @@ for e in ${PALLADION_BATTERY_EXECUTORS//,/ }; do
   [[ $e == kosmickrisp && $MODE == absent ]] && break
   echo "== $e DRIVER=/private/a"
   echo '/private/log: NOTE text NAME=abc'
-  echo '[       OK ] RegionsGpu.Picture (4 ms)'
+  echo "[       OK ] RegionsGpu.$composite (4 ms)"
+  if [[ $MODE == one ]]; then echo '[==========] 1 test from 1 test suite ran. (4 ms total)'; continue; fi
+  echo "[       OK ] RegionsGpu.$cluster (3 ms)"
   case "$e:$MODE" in
-    metal:skip) echo '[  SKIPPED ] RegionsGpu.Mesh' ;;
+    metal:skip) echo '[  SKIPPED ] RegionsGpu.Extra' ;;
     metal:other) echo '[       OK ] RegionsGpu.Other (3 ms)' ;;
-    *) echo '[       OK ] RegionsGpu.Mesh (3 ms)' ;;
+    *) echo '[       OK ] RegionsGpu.Extra (3 ms)' ;;
   esac
-  [[ $e == metal && $MODE == crash ]] || echo '[==========] 2 tests from 1 test suite ran. (7 ms total)'
+  [[ $e == metal && $MODE == crash ]] || echo '[==========] 3 tests from 1 test suite ran. (10 ms total)'
 done
 exit 0
 STUB
@@ -48,6 +53,16 @@ for mode in good absent skip other crash; do
     grep -Eq 'kosmickrisp|metal' log
   fi
   if grep -E '/private/|DRIVER=|NAME=' log; then exit 1; fi
+done
+# A stale binary can pass every listed test but lack one of the required witnesses.
+if MODE=one bash check.sh ./list out >log 2>&1; then echo 'false pass with one witness'; exit 1; fi
+grep -Fq "RegionsGpu.$cluster" log
+for witness in composite cluster; do
+  missing=${!witness}
+  if env MODE=good "$witness=${missing}Other" bash check.sh ./list out >log 2>&1; then
+    echo "false pass without $missing"; exit 1
+  fi
+  grep -Fq "RegionsGpu.$missing" log
 done
 export PALLADION_GATE_HOST=linux PALLADION_LAVAPIPE_ICD="$tmp/manifest"
 if MODE=good bash check.sh ./list out >log 2>&1; then exit 1; fi

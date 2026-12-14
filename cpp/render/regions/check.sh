@@ -21,8 +21,13 @@ for name in $(compgen -e); do
 done
 export PALLADION_BATTERY_EXECUTORS="$executors" GTEST_FILTER='RegionsGpu.*'
 listing=$("$bin" --gtest_list_tests 2>/dev/null) || { echo 'n4-motion: cannot list tests' >&2; exit 1; }
-tests=$(awk '/^RegionsGpu\./ { suite=1; next } /^[^ ]/ { suite=0 } suite && /^  / { print "RegionsGpu." $1 }' <<<"$listing" | paste -sd, -)
+tests=$(awk '/^RegionsGpu\.[[:space:]]*$/ { suite=1; next } /^[^ ]/ { suite=0 } suite && /^  / { print "RegionsGpu." $1 }' <<<"$listing" | paste -sd, -)
 [[ -n $tests ]] || { echo 'n4-motion: no tests listed' >&2; exit 1; }
+# A stale binary can pass every discovered test while omitting a required witness.
+for required in RegionsGpu.OrderedLocalCompositeMatchesEveryDisplayWordAndId \
+                RegionsGpu.ClusteredSubmissionPreservesColourAndOriginalIds; do
+  [[ ,$tests, == *",$required,"* ]] || { echo "n4-motion: missing $required in test listing" >&2; exit 1; }
+done
 mkdir -p "$out"
 cpp/gpu/testkit/run_battery.sh "$bin" "$out" 2>&1 | awk -v hosts="$executors" -v cases="$tests" '
   BEGIN { n=split(hosts,host,","); m=split(cases,test,",") }

@@ -107,6 +107,22 @@ TEST(Regions, BandsPartitionTheUnionEvenWithOverlappingHalosAndRaggedEdges) {
   }
 }
 
+TEST(Regions, ProjectionRejectsNonfiniteEndpointsEvenOnAnUnusedAxis) {
+  scene::Mat4 m{};
+  m[0] = m[5] = m[15] = 1;  // Zero times an infinite upper z produces a NaN that min/max can hide.
+  Box box{{-1, -1, -1}, {1, 1, 1}};
+  const std::span<const Box> boxes(&box, 1);
+  ASSERT_TRUE(project(boxes, m, 200, 100));
+  for (float bad : {INFINITY, NAN}) {
+    box.hi[2] = bad;
+    EXPECT_FALSE(project(boxes, m, 200, 100));
+    box.hi[2] = 1;
+    box.lo[2] = -bad;
+    EXPECT_FALSE(project(boxes, m, 200, 100));
+    box.lo[2] = -1;
+  }
+}
+
 TEST(Regions, ProjectionContainsFloatVerticesWithPerspectiveAndRejectsUnboundedInput) {
   Box box{{-1, -1, -1}, {1, 1, 1}};
   const std::span<const Box> boxes(&box, 1);
